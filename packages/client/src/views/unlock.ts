@@ -10,8 +10,16 @@ export const unlock =
 export const unlockError =
     'flex items-center justify-between gap-2.5 rounded-[8px] bg-[#faeee8] p-3 leading-[1.8] dark:bg-[#2b2623]';
 
-/** Its main buttons (the accounts, Sign in, Continue). */
-export const primary = 'border-[#7689d3] bg-[#7689d3] text-[12px] text-white enabled:hover:bg-[#6177c5]';
+/** Its main buttons (the accounts, Sign in, Continue), on the theme's primary (the Socio mint). */
+export const primary =
+    'border-primary bg-primary text-primary-foreground enabled:hover:bg-primary-hover enabled:active:bg-primary-hover';
+
+/**
+ * The sign-in screen's buttons, one size for all: a plain `<button>`
+ * (style.css's base rule draws its outline, radius and hover), full width,
+ * its icon and words a centered group. With `primary`, the filled one.
+ */
+export const choice = 'h-10 w-full justify-center gap-2 text-[14px] font-medium [&_svg]:size-4 [&_svg]:shrink-0';
 
 /** Its column of account buttons, each a name with a role beside it. */
 export const accounts =

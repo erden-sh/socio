@@ -1,3 +1,4 @@
+import { KeyRound } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 
@@ -12,7 +13,7 @@ import type { SignInView } from '@socio/shared/web/web';
 import { api } from '../lib/api';
 import { useBrandingDocument } from '../lib/branding-meta';
 import { Mascot } from '../locals/Mascot';
-import { accounts, primary, unlock, unlockError } from '../views/unlock';
+import { accounts, choice, primary, unlock, unlockError } from '../views/unlock';
 
 import {
     authSession,
@@ -30,6 +31,7 @@ import {
 
 import { SocialLogo } from '@/components/social-logos';
 import { Separator } from '@/components/ui/separator';
+import { cn } from '@/lib/utils';
 
 const message = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
 
@@ -264,20 +266,20 @@ function AccountSignIn({
             )}
             <h1>{t('shell.sign-in:welcome')}</h1>
             <p>{t('shell.sign-in:sign-in-to', { name: brand.name })}</p>
-            <div className={accounts}>
+            <div className="my-4.5 flex flex-col gap-2.5">
                 {methods.passkey && mode === 'sign-in' && (
-                    <button className={primary} disabled={busy} onClick={() => void run(signInWithPasskey)}>
+                    <button className={choice} disabled={busy} onClick={() => void run(signInWithPasskey)}>
+                        <KeyRound aria-hidden="true" />
                         {t('shell.sign-in:passkey')}
                     </button>
                 )}
                 {mode === 'sign-in' &&
                     social.map((provider) => (
-                        // A plain button, like the passkey's and "Forgot password?":
-                        // a data-slot would drop the base button rule (style.css).
+                        // A plain button (a data-slot would drop style.css's base rule).
                         <button
                             key={`social-${provider}`}
                             data-social={provider}
-                            className="text-[12px]"
+                            className={choice}
                             disabled={busy}
                             onClick={() =>
                                 void run(
@@ -286,16 +288,14 @@ function AccountSignIn({
                                 )
                             }
                         >
-                            <span className="flex items-center gap-2">
-                                {/* As tall as the 12 px label's line: the button keeps the passkey's height. */}
-                                <SocialLogo provider={provider} className="size-3.5" />
-                                {t('shell.sign-in:social', { name: SOCIAL_PROVIDER_NAMES[provider] })}
-                            </span>
+                            <SocialLogo provider={provider} />
+                            {t('shell.sign-in:social', { name: SOCIAL_PROVIDER_NAMES[provider] })}
                         </button>
                     ))}
                 {methods.providers.map((provider) => (
                     <button
                         key={provider.id}
+                        className={choice}
                         disabled={busy}
                         onClick={() => void run(() => signInWithProvider(provider.id))}
                     >
@@ -303,7 +303,7 @@ function AccountSignIn({
                     </button>
                 ))}
                 {methods.signInLink && !methods.password && mode === 'sign-in' && (
-                    <button disabled={busy} onClick={() => setMode('link')}>
+                    <button className={choice} disabled={busy} onClick={() => setMode('link')}>
                         {t('shell.sign-in:send-link')}
                     </button>
                 )}
@@ -352,7 +352,7 @@ function AccountSignIn({
                             onChange={(e) => setPassword(e.target.value)}
                         />
                     )}
-                    <button className={primary} disabled={busy}>
+                    <button className={cn(choice, primary)} disabled={busy}>
                         {mode === 'forgot'
                             ? t('shell.sign-in:send-reset')
                             : mode === 'link'
@@ -362,22 +362,22 @@ function AccountSignIn({
                                 : t('shell.sign-in:sign-in')}
                     </button>
                     {mode === 'sign-in' && methods.emailReset && (
-                        <button type="button" onClick={() => setMode('forgot')}>
+                        <button type="button" className={choice} onClick={() => setMode('forgot')}>
                             {t('shell.sign-in:forgot')}
                         </button>
                     )}
                     {mode === 'sign-in' && methods.signInLink && (
-                        <button type="button" onClick={() => setMode('link')}>
+                        <button type="button" className={choice} onClick={() => setMode('link')}>
                             {t('shell.sign-in:send-link')}
                         </button>
                     )}
                     {mode === 'sign-in' && offerSignUp && (
-                        <button type="button" onClick={() => setMode('sign-up')}>
+                        <button type="button" className={choice} onClick={() => setMode('sign-up')}>
                             {t('shell.sign-in:sign-up')}
                         </button>
                     )}
                     {mode !== 'sign-in' && (
-                        <button type="button" onClick={() => setMode('sign-in')}>
+                        <button type="button" className={choice} onClick={() => setMode('sign-in')}>
                             {t('shell.sign-in:back')}
                         </button>
                     )}
@@ -388,9 +388,6 @@ function AccountSignIn({
                 <p className={unlockError} role="alert">
                     {error}
                 </p>
-            )}
-            {!methods.signUp && (
-                <p>{methods.emailReset ? t('shell.sign-in:invite-only') : t('shell.sign-in:invite-only-reset')}</p>
             )}
         </main>
     );
@@ -408,8 +405,8 @@ function SignInWithLink({ token }: { token: string }) {
             <Mascot />
             <h1>{t('shell.sign-in:link.title')}</h1>
             <p>{t('shell.sign-in:link.once')}</p>
-            <div className={accounts}>
-                <button className={primary} onClick={() => completeSignInLink(token)}>
+            <div className="my-4.5 flex flex-col">
+                <button className={cn(choice, primary)} onClick={() => completeSignInLink(token)}>
                     {t('shell.sign-in:link.continue')}
                 </button>
             </div>
@@ -466,7 +463,7 @@ function SetPassword({ token, onDone }: { token: string; onDone: () => void }) {
                     value={repeat}
                     onChange={(e) => setRepeat(e.target.value)}
                 />
-                <button className={primary} disabled={busy}>
+                <button className={cn(choice, primary)} disabled={busy}>
                     {t('shell.sign-in:set-password.submit')}
                 </button>
             </form>
