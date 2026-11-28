@@ -4,7 +4,7 @@ import { useTranslation } from '@socio/i18n/react';
 import type { CodingSandboxList as SandboxList, CodingSandboxView } from '@socio/shared/coding/coding-sessions';
 import { inertText } from '@socio/shared/text/inert-text';
 
-import { useInlinedOrOnDemand } from '../../i18n/on-demand';
+import { useOnDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
 import { plainHover } from '../../lib/plain-button';
 
@@ -66,7 +66,7 @@ export function CodingSandboxList({ dotId, active }: { dotId: string; active: bo
     const latestT = useRef(t);
     latestT.current = t;
     // Its words load while the list does: nothing shows until they're in.
-    const ready = useInlinedOrOnDemand(LIST_NAMESPACES);
+    const ready = useOnDemand(LIST_NAMESPACES);
     const ageText = useAgeText();
     const sandboxStatus = useSandboxStatus();
     const [list, setList] = useState<SandboxList>();

@@ -2,7 +2,7 @@ import { useTranslation } from '@socio/i18n/react';
 import { type CodingRuntimeCard } from '@socio/shared/coding/coding-sessions';
 import { inertText } from '@socio/shared/text/inert-text';
 
-import { inlinedOrOnDemand } from '../../i18n/on-demand';
+import { onDemand } from '../../i18n/on-demand';
 
 /**
  * A runtime-request approval's card body (CB-326 step 4): the socio's name
@@ -10,7 +10,7 @@ import { inlinedOrOnDemand } from '../../i18n/on-demand';
  * monospace — modelled on T3's approvals. Everything the agent wrote is shown
  * as plain text, never Markdown or links.
  */
-export const CodingRuntimeBody = inlinedOrOnDemand(
+export const CodingRuntimeBody = onDemand(
     ['coding.card'],
     function CodingRuntimeBody({ card }: { card: CodingRuntimeCard }) {
         const { t } = useTranslation(['coding.card']);

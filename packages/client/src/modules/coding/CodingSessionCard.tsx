@@ -5,7 +5,7 @@ import { Trans, useTranslation } from '@socio/i18n/react';
 import type { CodingSessionCard, CodingSessionView } from '@socio/shared/coding/coding-sessions';
 import { inertText } from '@socio/shared/text/inert-text';
 
-import { inlinedOrOnDemand, useInlinedOrOnDemand } from '../../i18n/on-demand';
+import { onDemand, useOnDemand } from '../../i18n/on-demand';
 import { api, ApiError } from '../../lib/api';
 
 import { CodingExchangesSection } from './CodingExchangesSection';
@@ -45,7 +45,7 @@ export function useSessionState() {
 }
 
 /** The approval card's body for `coding_session_read` and `_push`. */
-export const CodingStartBody = inlinedOrOnDemand(
+export const CodingStartBody = onDemand(
     ['coding.card'],
     function CodingStartBody({ card }: { card: CodingSessionCard }) {
         const { t } = useTranslation(['coding.card']);
@@ -160,7 +160,7 @@ const POLL_MS = 3_000;
 export function CodingSessionPanel({ id }: { id: string }) {
     const { t } = useTranslation(['coding.session']);
     // Its words load while the session does: nothing shows until both are in.
-    const ready = useInlinedOrOnDemand(SESSION_NAMESPACES);
+    const ready = useOnDemand(SESSION_NAMESPACES);
     const stateLabel = useSessionState();
     const [view, setView] = useState<CodingSessionView | null>(null);
     // Which failure, put in words at render: it may come before the words do.
