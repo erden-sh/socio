@@ -13,6 +13,9 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 const when = dateTimeFormat({ dateStyle: 'medium', timeStyle: 'short' });
 const sentence = (line: string) => `${line[0].toUpperCase()}${line.slice(1)}.`;
 
+/** A failure the server gave no reason for: its words are looked up at render, once they're in. */
+const NO_REASON = Symbol('no reason');
+
 /**
  * The continuous copy of the database (CB-109): Litestream's replica on
  * the backup volume, how new its newest copy is, and the last write. Not
@@ -26,14 +29,14 @@ export function ContinuousCopyCard() {
     const ready = useOnDemand(['operator.data']);
     const continuousLine = useContinuousLine();
     const [copy, setCopy] = useState<ContinuousCopyStatus | null>();
-    const [error, setError] = useState('');
+    const [error, setError] = useState<string | typeof NO_REASON>('');
     useEffect(() => {
         const controller = new AbortController();
         api<{ continuous: ContinuousCopyStatus | null }>('/operator/replication', 'GET', undefined, controller.signal)
             .then((next) => !controller.signal.aborted && setCopy(next.continuous))
             .catch((e: unknown) => {
                 if (!controller.signal.aborted) {
-                    setError(e instanceof Error ? e.message : latestT.current('operator.data:load-failed'));
+                    setError(e instanceof Error ? e.message : NO_REASON);
                 }
             });
         return () => controller.abort();
@@ -48,7 +51,9 @@ export function ContinuousCopyCard() {
                 <CardDescription>{t('operator.data:copy.description')}</CardDescription>
             </CardHeader>
             <CardContent className="grid gap-1 text-sm">
-                {error && <p className="text-destructive">{error}</p>}
+                {error && (
+                    <p className="text-destructive">{error === NO_REASON ? t('operator.data:load-failed') : error}</p>
+                )}
                 {copy && (
                     <>
                         <p className={copy.behind ? 'text-destructive' : undefined}>{sentence(continuousLine(copy))}</p>

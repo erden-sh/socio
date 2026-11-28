@@ -1,5 +1,5 @@
 import { GitBranch } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { Trans, useTranslation } from '@socio/i18n/react';
 import type { CodingSessionCard, CodingSessionView } from '@socio/shared/coding/coding-sessions';
@@ -159,14 +159,12 @@ const POLL_MS = 3_000;
  */
 export function CodingSessionPanel({ id }: { id: string }) {
     const { t } = useTranslation(['coding.session']);
-    // The latest t, for callbacks and effects that shouldn't run again when the language changes.
-    const latestT = useRef(t);
-    latestT.current = t;
     // Its words load while the session does: nothing shows until both are in.
     const ready = useInlinedOrOnDemand(SESSION_NAMESPACES);
     const stateLabel = useSessionState();
     const [view, setView] = useState<CodingSessionView | null>(null);
-    const [error, setError] = useState<string | null>(null);
+    // Which failure, put in words at render: it may come before the words do.
+    const [error, setError] = useState<'private' | 'load-failed' | null>(null);
     const live = !view || view.state === 'starting' || (view.state === 'ready' && view.run?.state === 'running');
     useEffect(() => {
         const controller = new AbortController();
@@ -189,9 +187,7 @@ export function CodingSessionPanel({ id }: { id: string }) {
                     setError(
                         // Someone else's session (a room's other members) reads as
                         // the neutral line, nothing of it.
-                        failure instanceof ApiError && failure.status === 404
-                            ? latestT.current('coding.session:private')
-                            : latestT.current('coding.session:load-failed'),
+                        failure instanceof ApiError && failure.status === 404 ? 'private' : 'load-failed',
                     );
                 },
             );
@@ -210,7 +206,7 @@ export function CodingSessionPanel({ id }: { id: string }) {
     if (error && !view) {
         return (
             <p className="m-0 text-sm text-muted-foreground" role="status">
-                {error}
+                {t(`coding.session:${error}`)}
             </p>
         );
     }
@@ -331,7 +327,7 @@ export function CodingSessionPanel({ id }: { id: string }) {
             <CodingExchangesSection id={view.id} />
             {error && (
                 <p className="m-0 text-xs text-muted-foreground" role="status">
-                    {error}
+                    {t(`coding.session:${error}`)}
                 </p>
             )}
         </section>

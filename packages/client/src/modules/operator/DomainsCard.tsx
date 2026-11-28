@@ -24,6 +24,9 @@ import { Skeleton } from '@/components/ui/skeleton';
 const time = dateTimeFormat({ dateStyle: 'medium', timeStyle: 'short' });
 const when = (ms: number) => time.format(ms);
 
+/** A failure the server gave no reason for: its words are looked up at render, once they're in. */
+const NO_REASON = Symbol('no reason');
+
 /** The card's words that more than one part uses: an operation's name, a certificate's expiry. */
 function useDomainWords() {
     const { t } = useTranslation(['operator.domains']);
@@ -100,7 +103,7 @@ export function DomainsCard() {
     const ready = useOnDemand(['operator.domains']);
     const words = useDomainWords();
     const [status, setStatus] = useState<DomainsStatus>();
-    const [failedLoad, setFailedLoad] = useState('');
+    const [failedLoad, setFailedLoad] = useState<string | typeof NO_REASON>('');
     const [hostname, setHostname] = useState('');
     const load = useCallback(
         () =>
@@ -109,9 +112,7 @@ export function DomainsCard() {
                     setStatus(next);
                     setFailedLoad('');
                 })
-                .catch((e) =>
-                    setFailedLoad(e instanceof Error ? e.message : latestT.current('operator.domains:load-failed')),
-                ),
+                .catch((e) => setFailedLoad(e instanceof Error ? e.message : NO_REASON)),
         [],
     );
     useEffect(() => void load(), [load]);
@@ -185,7 +186,11 @@ export function DomainsCard() {
             </CardHeader>
             <CardContent className="grid gap-4 text-sm">
                 {!status && !failedLoad && <Skeleton className="h-16" />}
-                {failedLoad && <p className="text-destructive">{failedLoad}</p>}
+                {failedLoad && (
+                    <p className="text-destructive">
+                        {failedLoad === NO_REASON ? t('operator.domains:load-failed') : failedLoad}
+                    </p>
+                )}
                 {status && !status.enabled && (
                     <p className="text-muted-foreground" data-slot="domains-off">
                         {t('operator.domains:off', { names: status.missing })}

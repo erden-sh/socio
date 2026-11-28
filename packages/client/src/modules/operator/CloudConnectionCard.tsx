@@ -18,6 +18,9 @@ import { Skeleton } from '@/components/ui/skeleton';
 const when = dateTimeFormat({ dateStyle: 'medium', timeStyle: 'short' });
 const dateTime = (value: number) => when.format(value);
 
+/** A failure the server gave no reason for: its words are looked up at render, once they're in. */
+const NO_REASON = Symbol('no reason');
+
 const VARIANT: Record<CloudConnection, 'default' | 'secondary' | 'destructive' | 'outline'> = {
     off: 'outline',
     'not-connected': 'outline',
@@ -41,7 +44,7 @@ export function CloudConnectionCard() {
     latestT.current = t;
     const ready = useOnDemand(['operator.cloud']);
     const [status, setStatus] = useState<CloudStatus>();
-    const [loadError, setLoadError] = useState('');
+    const [loadError, setLoadError] = useState<string | typeof NO_REASON>('');
     const load = useCallback(
         () =>
             api<CloudStatus>('/cloud')
@@ -49,9 +52,7 @@ export function CloudConnectionCard() {
                     setStatus(next);
                     setLoadError('');
                 })
-                .catch((e: unknown) =>
-                    setLoadError(e instanceof Error ? e.message : latestT.current('operator.cloud:load-failed')),
-                ),
+                .catch((e: unknown) => setLoadError(e instanceof Error ? e.message : NO_REASON)),
         [],
     );
     useEffect(() => void load(), [load]);
@@ -79,7 +80,11 @@ export function CloudConnectionCard() {
             </CardHeader>
             <CardContent className="grid gap-3 text-sm">
                 {!status && !loadError && <Skeleton className="h-16" />}
-                {loadError && <p className="text-destructive">{loadError}</p>}
+                {loadError && (
+                    <p className="text-destructive">
+                        {loadError === NO_REASON ? t('operator.cloud:load-failed') : loadError}
+                    </p>
+                )}
                 {status && (
                     <>
                         <p className="text-muted-foreground" data-slot="cloud-explain">

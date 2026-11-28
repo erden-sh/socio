@@ -1155,7 +1155,31 @@ async function renderOnDemand(node: ReactNode) {
     root = createRoot(hostElement);
     await act(async () => root!.render(<I18nextProvider i18n={instance}>{node}</I18nextProvider>));
     await settle(8);
+    return instance;
 }
+
+it('words a session’s failure once its words are in, when the failure comes first', async () => {
+    // The session answers 404 (someone else's) at once; its words come later.
+    let release!: () => void;
+    const words = new Promise<void>((resolve) => (release = resolve));
+    const fetch = globalThis.fetch;
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+        const path = String(input);
+        if (path.startsWith('/api/gateway/sessions/')) {
+            return Response.json({ error: 'Not found.' }, { status: 404 });
+        }
+        if (path.startsWith('/i18n/')) {
+            await words;
+        }
+        return fetch(input, init);
+    });
+    const { CodingSessionPanel } = await import('../src/modules/coding/CodingSessionCard');
+    await renderOnDemand(<CodingSessionPanel id="sess-9" />);
+    release();
+    // At once, not at the next poll (3 s): the failure is kept as what it is, and worded at render.
+    await settle(4);
+    expect(hostElement.textContent).toBe(pseudo('coding.session').private);
+});
 
 it('renders a socio’s Coding tab in en-XA, its words loaded on demand', async () => {
     const list: CodingSandboxList = {

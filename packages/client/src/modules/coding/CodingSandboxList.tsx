@@ -30,6 +30,9 @@ const button = cn(
 );
 const hint = 'text-[11px] text-[#596373] dark:text-[#abb6c8]';
 
+/** A failure the server gave no reason for: its words are looked up at render, once they're in. */
+const NO_REASON = Symbol('no reason');
+
 /** "3 min ago", "2 hr, 5 min ago", "4 days ago": how long ago, roughly, in the page's language. */
 export function useAgeText() {
     const { t } = useTranslation(['coding.computer']);
@@ -67,7 +70,7 @@ export function CodingSandboxList({ dotId, active }: { dotId: string; active: bo
     const ageText = useAgeText();
     const sandboxStatus = useSandboxStatus();
     const [list, setList] = useState<SandboxList>();
-    const [error, setError] = useState('');
+    const [error, setError] = useState<string | typeof NO_REASON>('');
     const [stopping, setStopping] = useState<string | null>(null);
     const [now, setNow] = useState(() => Date.now());
     const controller = useRef<AbortController | null>(null);
@@ -86,7 +89,7 @@ export function CodingSandboxList({ dotId, active }: { dotId: string; active: bo
             if (controller.current?.signal.aborted) {
                 return;
             }
-            setError(cause instanceof Error ? cause.message : latestT.current('coding.computer:load-failed'));
+            setError(cause instanceof Error ? cause.message : NO_REASON);
         }
     }, [dotId]);
     useEffect(() => {
@@ -131,7 +134,7 @@ export function CodingSandboxList({ dotId, active }: { dotId: string; active: bo
     if (!list) {
         return (
             <p className="mt-2 mb-3" role={error ? 'alert' : 'status'}>
-                {error || t('coding.computer:loading')}
+                {error === NO_REASON ? t('coding.computer:load-failed') : error || t('coding.computer:loading')}
             </p>
         );
     }
@@ -142,7 +145,7 @@ export function CodingSandboxList({ dotId, active }: { dotId: string; active: bo
                     className="mt-2 mb-3 rounded-[5px] bg-[#fff0f0] p-2.5 text-[#a32b32] [overflow-wrap:anywhere] dark:bg-[#2a2323] dark:text-[#ff9894]"
                     role="alert"
                 >
-                    {error}
+                    {error === NO_REASON ? t('coding.computer:load-failed') : error}
                 </p>
             )}
             {list.sandboxes.length === 0 ? (

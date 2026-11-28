@@ -17,6 +17,9 @@ const ms = numberFormat({ style: 'unit', unit: 'millisecond', unitDisplay: 'shor
 const megabytes = (bytes: number) => mb.format(bytes / 1024 / 1024);
 const millis = (value: number | null) => (value === null ? '–' : ms.format(value));
 
+/** A failure the server gave no reason for: its words are looked up at render, once they're in. */
+const NO_REASON = Symbol('no reason');
+
 /** The index's parts, and the earlier versions of pages kept on edits (only here, as counts; search never reads them). */
 export function usePageSearchLines() {
     const { t } = useTranslation(['operator.data']);
@@ -51,14 +54,14 @@ export function PageSearchCard() {
     const ready = useOnDemand(['operator.data']);
     const lines = usePageSearchLines();
     const [stats, setStats] = useState<SearchStatsView>();
-    const [error, setError] = useState('');
+    const [error, setError] = useState<string | typeof NO_REASON>('');
     useEffect(() => {
         const controller = new AbortController();
         api<SearchStatsView>('/operator/page-search', 'GET', undefined, controller.signal)
             .then((next) => !controller.signal.aborted && setStats(next))
             .catch((e: unknown) => {
                 if (!controller.signal.aborted) {
-                    setError(e instanceof Error ? e.message : latestT.current('operator.data:load-failed'));
+                    setError(e instanceof Error ? e.message : NO_REASON);
                 }
             });
         return () => controller.abort();
@@ -73,7 +76,9 @@ export function PageSearchCard() {
                 <CardDescription>{t('operator.data:search.description')}</CardDescription>
             </CardHeader>
             <CardContent className="grid gap-3 text-sm">
-                {error && <p className="text-destructive">{error}</p>}
+                {error && (
+                    <p className="text-destructive">{error === NO_REASON ? t('operator.data:load-failed') : error}</p>
+                )}
                 {!stats && !error && <Skeleton className="h-16" />}
                 {stats && (
                     <p className="text-muted-foreground" data-slot="page-search-index">

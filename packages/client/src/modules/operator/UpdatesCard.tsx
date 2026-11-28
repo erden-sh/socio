@@ -42,6 +42,9 @@ const failed = (e: unknown, fallback: string) => toast.error(e instanceof Error 
 const field =
     'h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-2 text-base shadow-xs md:text-sm dark:bg-input/30';
 
+/** A failure the server gave no reason for: its words are looked up at render, once they're in. */
+const NO_REASON = Symbol('no reason');
+
 const bad = (phase: UpdatePhase) => phase === 'failed' || phase === 'rolled_back' || phase === 'rollback_failed';
 
 /** The steps a release lists, as a short label. */
@@ -72,7 +75,7 @@ export function UpdatesCard() {
     latestT.current = t;
     const ready = useOnDemand(['operator.updates']);
     const [view, setView] = useState<UpdatesView>();
-    const [loadError, setLoadError] = useState('');
+    const [loadError, setLoadError] = useState<string | typeof NO_REASON>('');
     const [busy, setBusy] = useState('');
     const [applying, setApplying] = useState<FeedRelease>();
     const load = useCallback(
@@ -82,9 +85,7 @@ export function UpdatesCard() {
                     setView(next);
                     setLoadError('');
                 })
-                .catch((e: unknown) =>
-                    setLoadError(e instanceof Error ? e.message : latestT.current('operator.updates:load-failed')),
-                ),
+                .catch((e: unknown) => setLoadError(e instanceof Error ? e.message : NO_REASON)),
         [],
     );
     useEffect(() => void load(), [load]);
@@ -137,7 +138,11 @@ export function UpdatesCard() {
                 {!view && !loadError && <Skeleton className="h-24" />}
                 {loadError && (
                     <p className="text-destructive" role="status">
-                        {active ? t('operator.updates:restarting') : loadError}
+                        {active
+                            ? t('operator.updates:restarting')
+                            : loadError === NO_REASON
+                              ? t('operator.updates:load-failed')
+                              : loadError}
                     </p>
                 )}
                 {view && (
