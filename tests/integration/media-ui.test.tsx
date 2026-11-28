@@ -10,6 +10,8 @@ import type { MediaItem, MediaListing } from '@socio/shared/media-types';
 import type { Dot } from '@socio/shared/types';
 
 import type { Shell } from '../../packages/client/src/shell/shell-context';
+// The page in en-US, every namespace in, as the client's tests have it.
+import '../../packages/client/tests/setup/en-us-i18n';
 import { DEFAULT_DATA_LIMITS } from '../../src/server/dataspace/contract';
 
 declare global {
@@ -260,7 +262,8 @@ it('browses folders, filters by kind and shows where each file came from', async
     expect(image.getAttribute('loading')).toBe('lazy');
     expect(cards[2].querySelector('img')).toBeNull();
     expect(cards[2].querySelector('svg')).not.toBeNull();
-    expect(text()).toContain('512.0 MB of 1024.0 MB used (50%)');
+    // Decimal units, as the shared bytes formatter counts: 512 MiB of 1 GiB.
+    expect(text()).toContain('536.9 MB of 1.1 GB used (50%)');
 
     click(button('Images'));
     await until(() => listed().some((call) => call.path === '/api/media?kind=image'), 'the kind filter');
