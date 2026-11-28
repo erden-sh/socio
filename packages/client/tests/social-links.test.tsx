@@ -72,6 +72,15 @@ it('lists the links and offers Link only for a website provider not linked yet',
     expect(host.textContent).toContain('Apple (ada@example.com): linked');
     expect(button('Link Apple')).toBeUndefined();
     expect(button('Unlink')).toBeTruthy();
+    // Outlined, each with its provider's logo (hidden from screen readers).
+    for (const [found, logo] of [
+        [button('Unlink')!, 'svg[fill="currentColor"]'],
+        [button('Link Google')!, 'path[fill="#4285F4"]'],
+    ] as const) {
+        expect(found.dataset.variant).toBe('outline');
+        expect(found.querySelector(logo)).toBeTruthy();
+        expect(found.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+    }
     await act(async () => button('Link Google')!.click());
     await until(() => assign.mock.calls.length > 0);
     expect(requests.at(-1)).toEqual({

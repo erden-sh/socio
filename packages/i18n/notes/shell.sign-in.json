@@ -44,6 +44,7 @@
     "errors.method-off": "That sign-in method is turned off on this server; an operator runs the server.",
     "errors.not-linked": "The provider (Google…) didn't confirm the email address of an existing account.",
     "social": "Button on the website's sign-in screen; {{name}} is Google or Apple, brand names not to translate.",
+    "or": "Between the sign-in buttons (passkey, Google, Apple) and the email and password form: either way works. Lowercase, one short word.",
     "social-errors.canceled": "After the person canceled at Google's or Apple's sign-in.",
     "social-errors.expired": "After a Google or Apple sign-in on the website that took too long and expired.",
     "social-errors.provider-unavailable": "After a Google or Apple sign-in on the website when this server can't offer that provider right now.",
