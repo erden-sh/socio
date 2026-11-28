@@ -29,13 +29,28 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+## v0.59.0 (2026-11-28)
+
+You can now sign in to the website with Google or Apple, on deployments connected to Socio's cloud. The code in Add a device goes in boxes, the Socio app can remove a workspace from the device, and more of the web is ready for other languages.
+
+- Sign in with Google or Apple on the website
+- Add a device's code in boxes (CB-575)
+- Remove a workspace from the Socio app with a long press (CB-573)
+- More of the web ready for other languages
+
 ### New
 
 - **Sign in with Google or Apple on the website.** The sign-in page offers **Continue with Google** and **Continue with Apple** for people who linked one of those accounts, and anyone signed in can link or unlink Google and Apple under **Settings → Account**, so a link works on the website and in the Socio app alike. It goes through Socio's sign-in page at auth.socio.sh, so the server still holds no Google or Apple client id; as in the app, it finds only an account that linked that Google or Apple account and never makes one. It needs the cloud connection with `social:verify` and the cloud's website flow, and a provider shows only while the cloud offers it for the web. The access policy keeps one switch per provider, now named **Google (app and website)** and **Apple (app and website)**.
 
 ### Changed
 
+- **More of the web is ready for other languages.** Schedules, Runs and Activity, Plugins and Apps, and the account menu now take their words from the translation files. Everything is still English, and every string now carries a note telling translators what it is and where it appears.
+- **Remove a workspace from the Socio app (CB-573).** Press and hold a workspace in the Workspaces drawer to remove it from this device, after a question that says what goes and what stays; the open one also offers Settings. Workspace logos follow the workspace's branding. It comes with app 0.2.10.
 - In **Add a device**, the code from the new device now goes in six boxes, three and three, instead of one plain field. It still sends itself on the last digit or a paste, and a pasted "123 456" or "123-456" still works (CB-575).
+
+### Upgrading
+
+- **Website sign-in with Google and Apple.** Auth migration 18 (expand only) adds the `auth_social_web_nonce` table. The release before runs on it; no setting to apply. The buttons show only on deployments connected to Socio's cloud, and only while the cloud offers a provider for the web.
 
 ## v0.58.0 (2026-11-27)
 
