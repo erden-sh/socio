@@ -11,6 +11,7 @@ import { api } from '../../lib/api';
 import { useLiveTopic } from '../../lib/change-channel';
 import { LocalTime } from '../../lib/local-time';
 import { useLoaderSeed } from '../../lib/page-loader';
+import { useCodingBodyShown } from '../coding/CodingSessionCard';
 import { openAppPath } from '../pages/page-navigation';
 import { SocioAccessCardBody, useAllowLabel } from '../settings/SocioAccessCard';
 
@@ -227,8 +228,11 @@ function WordedApprovalCard({
     const statusLabel = useStatusLabel();
     const { view, error, busy, decide, undo, reload } = useApproval(id, initial);
     const waitHint = useId();
+    // A coding card's body loads its words on demand: no Allow before it shows.
+    const bodyShown = useCodingBodyShown(view?.card);
+    const held = busy || !bodyShown;
     // In a chat, the composer's approval bar decides through this card (CB-66).
-    useReportApproval(registry, id, view, busy, decide);
+    useReportApproval(registry, id, view, held, decide);
     const open = view?.status === 'pending';
     // Only a decision seen in progress here is followed: one carried on
     // before the chat opened is in its history already.
@@ -310,7 +314,7 @@ function WordedApprovalCard({
                     <>
                         <Button
                             size="sm"
-                            disabled={busy || mustOpenFirst(view)}
+                            disabled={held || mustOpenFirst(view)}
                             aria-describedby={mustOpenFirst(view) ? waitHint : undefined}
                             onClick={() => void decide('approve').then(onDecided)}
                         >

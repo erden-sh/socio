@@ -89,7 +89,7 @@ const ON_DEMAND = [
 // Also served: what other modules load on demand on these pages (the
 // header's connection badge, the Report issue dialog, Settings' cards), so
 // they never show keys whenever they come.
-const SERVED = [...ON_DEMAND, 'shell.status', 'issues.report', 'issues.form', 'issues.terms'];
+const SERVED = [...ON_DEMAND, 'shell.status', 'issues.report', 'issues.form', 'issues.terms', 'approvals.card'];
 const manifest = {
     release: '1.0.0',
     locales: {
@@ -1245,6 +1245,46 @@ it('renders a socio’s Coding tab in en-XA, its words loaded on demand', async 
     await until(() => !!document.querySelector('[data-slot="coding-sandboxes"]'), 'the list');
     expect(fetched).toEqual(expect.arrayContaining(['coding', 'coding.computer']));
     expect(untranslated(readable(hostElement))).toEqual([]);
+});
+
+it('holds Allow on a coding approval until its body shows', async () => {
+    // The request is pending; the card's own words come at once, the coding body's later.
+    let release!: () => void;
+    const words = new Promise<void>((resolve) => (release = resolve));
+    const view = {
+        id: 'ap1',
+        dotId: 'd1',
+        dotName: 'Bob',
+        capability: 'coding_runtime',
+        capabilityLabel: 'Omicron',
+        summary: 'Omicron',
+        details: [],
+        status: 'pending',
+        createdAt: 1,
+        expiresAt: now + DAY,
+        card: RUNTIME,
+    };
+    const fetch = globalThis.fetch;
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+        const path = String(input);
+        if (path.startsWith('/api/approvals/')) {
+            return Response.json(view);
+        }
+        if (path.includes('/coding.card.')) {
+            await words;
+        }
+        return fetch(input, init);
+    });
+    const { ApprovalCard } = await import('../src/modules/approvals/ApprovalCard');
+    await renderOnDemand(<ApprovalCard id="ap1" initial={view as never} />);
+    await until(() => !!hostElement.querySelector('[data-slot="approval-card"] footer button'), 'the card');
+    const allow = () => hostElement.querySelector<HTMLButtonElement>('[data-slot="approval-card"] footer button')!;
+    // No command shown yet, so nothing to allow.
+    expect(hostElement.textContent).not.toContain('pnpm test');
+    expect(allow().disabled).toBe(true);
+    release();
+    await until(() => hostElement.textContent!.includes('pnpm test'), 'the command');
+    expect(allow().disabled).toBe(false);
 });
 
 /** A server render with the root's namespaces only (its instance has no backend). */

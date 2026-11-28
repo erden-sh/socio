@@ -44,6 +44,20 @@ export function useSessionState() {
     };
 }
 
+/**
+ * Whether an approval card's coding body (CodingStartBody,
+ * CodingRuntimeBody) shows: at once for any other card; for a coding one,
+ * once its words (coding.card, on demand) are in. Until then the body is
+ * empty, so the card's Allow, and the composer's approval bar, wait too:
+ * nobody approves a command or a session they can't see.
+ */
+export function useCodingBodyShown(card: { kind: string } | null | undefined): boolean {
+    const coding = card?.kind === 'coding_session' || card?.kind === 'coding_runtime';
+    // Only a coding card asks for coding.card; any other asks for what every page has.
+    const ready = useOnDemand(coding ? ['coding.card'] : ['common']);
+    return !coding || ready;
+}
+
 /** The approval card's body for `coding_session_read` and `_push`. */
 export const CodingStartBody = onDemand(
     ['coding.card'],
