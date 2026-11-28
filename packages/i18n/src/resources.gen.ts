@@ -1936,7 +1936,7 @@ export interface EnglishResources {
         drop: 'Drop to upload into {{folder}}';
         'load-failed': 'Could not load your files.';
         'more-failed': 'Could not load more files.';
-        'too-big': '{{names, list}}: files can be at most {{max, bytes}}.';
+        'too-big': '{{names, list(type: unit; style: short)}}: files can be at most {{max, bytes}}.';
         'upload-failed': 'Could not upload {{name}}.';
         uploaded_one: 'Uploaded {{count, number}} file.';
         uploaded_other: 'Uploaded {{count, number}} files.';

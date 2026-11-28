@@ -13,7 +13,6 @@ import {
     type QueryResult,
     type RowsPage,
 } from '@socio/shared/data-types';
-import { listFormat } from '@socio/shared/locale';
 import { MODULE_IDS } from '@socio/shared/modules';
 import type { PageTreeItem } from '@socio/shared/pages/page-library';
 
@@ -49,9 +48,6 @@ import { Textarea } from '@/components/ui/textarea';
 
 const PAGE = 50;
 const failed = (e: unknown, fallback: string) => toast.error(e instanceof Error ? e.message : fallback);
-
-/** Columns as one line: `a · b · c`, the separator each language puts between list items. */
-const columnList = listFormat({ type: 'unit', style: 'narrow' });
 
 /** A cell as the table browser shows it: text, a number, or a BLOB's size. */
 function useCell() {
@@ -563,15 +559,15 @@ export function DatasetPage({
                                             </div>
                                         )}
                                         <p className="break-words">
-                                            {columnList.format(
-                                                item.columns.map((column) =>
+                                            {item.columns
+                                                .map((column) =>
                                                     t('dataspace.dataset:tables.column', {
                                                         name: column.name,
                                                         type: column.type,
                                                         context: column.primaryKey ? 'key' : undefined,
                                                     }),
-                                                ),
-                                            )}
+                                                )
+                                                .join(' · ')}
                                         </p>
                                         {/* Declared indexes (CB-355), read-only: socios and apps add them. */}
                                         {!!item.indexes?.length && (
