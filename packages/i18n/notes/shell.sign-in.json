@@ -15,8 +15,6 @@
     "forgot": "Link under the sign-in form: switches to the form that sends a password reset link.",
     "sign-up": "Link under the sign-in form: switches to the form for creating a new account.",
     "back": "Link on the forgot-password and create-account forms: back to the sign-in form.",
-    "invite-only": "Shown when people can't sign up themselves.",
-    "invite-only-reset": "The same, when the server can't email a password reset: an admin can send a link to set a new password.",
     "link-sent": "After asking for a sign-in link. Telegram is the messaging app; don't translate it.",
     "reset-sent": "Shown after asking for a password reset link. It doesn't say whether the address has an account, on purpose.",
     "password-set": "Shown on the sign-in screen after a new password was set.",

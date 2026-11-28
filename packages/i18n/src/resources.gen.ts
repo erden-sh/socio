@@ -7777,8 +7777,6 @@ export interface EnglishResources {
         forgot: 'Forgot password?';
         'sign-up': 'Create an account';
         back: 'Back to sign-in';
-        'invite-only': 'Accounts are by invitation. Ask an admin for one.';
-        'invite-only-reset': 'Accounts are by invitation. Ask an admin for one, or for a new password link.';
         'link-sent': 'If that account can receive links, one is on its way. Check your Telegram.';
         'reset-sent': 'If that address has an account, a link to set a new password is on its way.';
         'password-set': 'Password set. Sign in with it.';

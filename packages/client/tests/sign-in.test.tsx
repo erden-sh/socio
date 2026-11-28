@@ -111,7 +111,8 @@ it('shows the configured methods with Better Auth and signs in by password', asy
     expect(host.textContent).not.toContain('Development sign-in');
     expect(host.textContent).not.toContain('Forgot password?');
     expect(host.textContent).not.toContain('Create an account');
-    expect(host.textContent).toContain('Accounts are by invitation');
+    // No line about invitations under the form.
+    expect(host.textContent).not.toContain('Accounts are by invitation');
     // No channel delivers sign-in links: no button for one.
     expect(host.textContent).not.toContain('sign-in link');
     act(() => fill('Email', 'ada@example.com'));
@@ -183,6 +184,18 @@ it('offers Google and Apple from the website list, and starts there', async () =
         expect(found.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
     }
     expect(button('Continue with Google').querySelector('path[fill="#4285F4"]')).toBeTruthy();
+    // One size for every button, content centered; the passkey is outlined
+    // with its key, and only the form's Sign in is filled, in the theme's
+    // primary (no leftover periwinkle).
+    for (const label of ['Sign in with a passkey', 'Continue with Google', 'Continue with Apple', 'Sign in']) {
+        const classes = button(label).classList;
+        expect(classes).toContain('h-10');
+        expect(classes).toContain('justify-center');
+        expect(classes).toContain('text-[14px]');
+        expect(classes.contains('bg-primary')).toBe(label === 'Sign in');
+    }
+    expect(button('Sign in with a passkey').querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+    expect(host.innerHTML).not.toContain('7689d3');
     expect(button('Continue with Apple').querySelector('svg')?.getAttribute('fill')).toBe('currentColor');
     await act(async () => button('Continue with Google').click());
     await until(() => assign.mock.calls.length > 0);
