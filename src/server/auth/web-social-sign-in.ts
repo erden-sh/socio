@@ -102,18 +102,36 @@ export const WEB_SOCIAL_COMPLETE_PATH = '/api/auth/web/social/complete';
 const escapeHtml = (text: string) => text.replace(/[&"'<>]/g, (char) => `&#${char.charCodeAt(0)};`);
 
 /**
- * The page the browser lands on back from Socio's sign-in page: a form of
- * this origin, sent at once by a script with this response's CSP nonce,
- * and a Continue button without JavaScript. The form's request is
- * same-origin, so the session cookie (SameSite=Strict) comes along, which
- * the cross-site return itself can't carry.
+ * The landing page's look: the sign-in page's canvas, ink and outlined
+ * button (packages/client: globals.css, style.css, views/unlock.ts), light
+ * or dark as the system is, and a spinner in the Socio mint. Inline, so the
+ * page loads nothing.
  */
-export function webSocialLanding(action: string, fields: Record<string, string | undefined>, nonce: string): string {
-    const inputs = Object.entries(fields)
-        .filter((entry): entry is [string, string] => entry[1] !== undefined)
-        .map(([name, value]) => `<input type="hidden" name="${escapeHtml(name)}" value="${escapeHtml(value)}">`)
-        .join('');
-    return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>Signing in</title></head><body style="font-family:system-ui,sans-serif;margin:2rem"><form id="continue" method="get" action="${escapeHtml(action)}">${inputs}<p>Finishing signing in…</p><button type="submit">Continue</button></form><script nonce="${escapeHtml(nonce)}">document.getElementById('continue').submit()</script></body></html>`;
+const LANDING_STYLE = [
+    ':root{color-scheme:light dark;--bg:#fff;--ink:#333641;--muted:#999dab;--line:#e7e7e7;--button:#fff;--hover:#f4f4f9;--mint:#438c81}',
+    '@media (prefers-color-scheme:dark){:root{--bg:#141415;--ink:#ededed;--muted:#9da1af;--line:#2c2c2f;--button:#19191b;--hover:#252527;--mint:#7cc3b6}}',
+    "*{box-sizing:border-box}html,body{height:100%}body{margin:0;display:flex;align-items:center;justify-content:center;background:var(--bg);color:var(--ink);font:14px -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}",
+    'main{width:100%;max-width:380px;padding:25px;text-align:center}',
+    '.spin{width:28px;height:28px;margin:0 auto 18px;border-radius:50%;border:3px solid color-mix(in srgb,var(--mint) 22%,transparent);border-top-color:var(--mint);animation:spin .8s linear infinite}',
+    '@keyframes spin{to{transform:rotate(360deg)}}@media (prefers-reduced-motion:reduce){.spin{animation-duration:2.4s}}',
+    'h1{margin:0 0 6px;font-size:18px;font-weight:600}p{margin:0 0 18px;font-size:12px;color:var(--muted)}',
+    'a{display:flex;align-items:center;justify-content:center;height:40px;width:100%;border:1px solid var(--line);border-radius:9px;background:var(--button);color:inherit;text-decoration:none;font-weight:500}',
+    'a:hover{background:var(--hover)}a:focus-visible{outline:3px solid #b8c4fa;outline-offset:3px}',
+].join('');
+
+/**
+ * The page the browser lands on back from Socio's sign-in page. It goes on
+ * to `action` with the same query at once by a meta refresh, without
+ * JavaScript, and offers a link in case nothing happens. Both are
+ * navigations from this origin, so the session cookie (SameSite=Strict)
+ * comes along, which the cross-site return itself can't carry.
+ */
+export function webSocialLanding(action: string, fields: Record<string, string | undefined>): string {
+    const query = new URLSearchParams(
+        Object.entries(fields).filter((entry): entry is [string, string] => entry[1] !== undefined),
+    ).toString();
+    const to = escapeHtml(query ? `${action}?${query}` : action);
+    return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><meta name="referrer" content="no-referrer"><meta http-equiv="refresh" content="0;url=${to}"><title>Signing in</title><style>${LANDING_STYLE}</style></head><body><main><div class="spin" aria-hidden="true"></div><h1 role="status">Finishing signing in…</h1><p>This takes a moment.</p><a href="${to}">Continue</a></main></body></html>`;
 }
 
 export type WebSocialStarted = { ok: true; url: string; binding: string; maxAgeS: number };
