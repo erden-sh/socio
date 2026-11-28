@@ -28,6 +28,9 @@ import {
     startWebSocial,
 } from './auth-client';
 
+import { SocialLogo } from '@/components/social-logos';
+import { Separator } from '@/components/ui/separator';
+
 const message = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
 
 /**
@@ -216,6 +219,11 @@ function AccountSignIn({
         // Once, on arrival: later navigations carry no ?error to drop.
         // oxlint-disable-next-line react-hooks/exhaustive-deps
     }, []);
+    const form = methods.password || mode === 'link';
+    // Buttons over the form get an "or" between them and it.
+    const buttonsAbove =
+        (mode === 'sign-in' && (methods.passkey || social.length > 0 || (methods.signInLink && !methods.password))) ||
+        methods.providers.length > 0;
     const run = async (action: () => Promise<unknown>, after = onSignedIn) => {
         setBusy(true);
         setError('');
@@ -264,9 +272,12 @@ function AccountSignIn({
                 )}
                 {mode === 'sign-in' &&
                     social.map((provider) => (
+                        // A plain button, like the passkey's and "Forgot password?":
+                        // a data-slot would drop the base button rule (style.css).
                         <button
                             key={`social-${provider}`}
-                            data-slot={`social-${provider}`}
+                            data-social={provider}
+                            className="text-[12px]"
                             disabled={busy}
                             onClick={() =>
                                 void run(
@@ -275,7 +286,11 @@ function AccountSignIn({
                                 )
                             }
                         >
-                            {t('shell.sign-in:social', { name: SOCIAL_PROVIDER_NAMES[provider] })}
+                            <span className="flex items-center gap-2">
+                                {/* As tall as the 12 px label's line: the button keeps the passkey's height. */}
+                                <SocialLogo provider={provider} className="size-3.5" />
+                                {t('shell.sign-in:social', { name: SOCIAL_PROVIDER_NAMES[provider] })}
+                            </span>
                         </button>
                     ))}
                 {methods.providers.map((provider) => (
@@ -293,7 +308,17 @@ function AccountSignIn({
                     </button>
                 )}
             </div>
-            {(methods.password || mode === 'link') && (
+            {buttonsAbove && form && (
+                <div
+                    data-or
+                    className="-mt-1 mb-3.5 flex items-center gap-3 text-[12px] text-[#999dab] dark:text-[#9da1af]"
+                >
+                    <Separator className="flex-1" />
+                    {t('shell.sign-in:or')}
+                    <Separator className="flex-1" />
+                </div>
+            )}
+            {form && (
                 <form onSubmit={submit} aria-label={t('shell.sign-in:form')}>
                     {mode === 'sign-up' && (
                         <input

@@ -34,6 +34,7 @@ import { DevicesCard } from './DevicesCard';
 
 import { ConfirmDelete } from '@/components/confirm-delete';
 import { nativeSelect } from '@/components/form-fields';
+import { SocialLogo } from '@/components/social-logos';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -252,8 +253,9 @@ export function SocialLinks({ offered }: { offered: readonly SocialProvider[] })
                                       })}
                             </span>
                             <Button
-                                variant="ghost"
+                                variant="outline"
                                 size="sm"
+                                data-slot={`unlink-${link.provider}`}
                                 disabled={busy}
                                 onClick={async () => {
                                     setBusy(true);
@@ -272,6 +274,7 @@ export function SocialLinks({ offered }: { offered: readonly SocialProvider[] })
                                     }
                                 }}
                             >
+                                <SocialLogo provider={link.provider} />
                                 {t('settings.account:social.unlink')}
                             </Button>
                         </li>
@@ -295,6 +298,7 @@ export function SocialLinks({ offered }: { offered: readonly SocialProvider[] })
                                     }
                                 }}
                             >
+                                <SocialLogo provider={provider} />
                                 {t('settings.account:social.link', { name: SOCIAL_PROVIDER_NAMES[provider] })}
                             </Button>
                         ))}

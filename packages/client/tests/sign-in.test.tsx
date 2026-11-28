@@ -163,6 +163,27 @@ it('offers Google and Apple from the website list, and starts there', async () =
     act(() => show());
     await until(() => !!host.textContent?.includes('Continue with Google'));
     expect(button('Continue with Apple')).toBeTruthy();
+    // Buttons like the passkey's (no data-slot: style.css's base rule draws
+    // them), each with its logo hidden from screen readers; then "or", then
+    // the form.
+    const order = [...host.querySelectorAll('main button, main form, main [data-or]')].map((el) =>
+        el.tagName === 'FORM' ? 'form' : el.textContent?.trim(),
+    );
+    expect(order.slice(0, 5)).toEqual([
+        'Sign in with a passkey',
+        'Continue with Google',
+        'Continue with Apple',
+        'Sign in with Logto',
+        'or',
+    ]);
+    expect(order[5]).toBe('form');
+    for (const label of ['Continue with Google', 'Continue with Apple']) {
+        const found = button(label);
+        expect(found.hasAttribute('data-slot')).toBe(false);
+        expect(found.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+    }
+    expect(button('Continue with Google').querySelector('path[fill="#4285F4"]')).toBeTruthy();
+    expect(button('Continue with Apple').querySelector('svg')?.getAttribute('fill')).toBe('currentColor');
     await act(async () => button('Continue with Google').click());
     await until(() => assign.mock.calls.length > 0);
     expect(requests.at(-1)).toEqual({

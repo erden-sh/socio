@@ -7764,6 +7764,7 @@ export interface EnglishResources {
         passkey: 'Sign in with a passkey';
         provider: 'Sign in with {{name}}';
         social: 'Continue with {{name}}';
+        or: 'or';
         'send-link': 'Send me a sign-in link';
         form: 'Sign in with email';
         name: 'Name';
