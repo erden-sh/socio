@@ -79,6 +79,30 @@
         "label": "Everywhere · Product name",
         "where": "Words any screen may use, such as the product name Socio, which appears for example as the author of automatic comments on an issue."
     },
+    "dataspace": {
+        "label": "Data · Shared words",
+        "where": "Words both Data pages show: the page title and crumb, the badge saying where a dataset comes from, the space-used bar, Read and write choices, and the audit trail's table (on the Data page's Audit tab and a dataset's page)."
+    },
+    "dataspace.dataset": {
+        "label": "Data · A dataset's page",
+        "where": "The page of one dataset, opened from the Data page: its settings (retention, sharing, row history, compacting), its tables and rows, the query box and its results, and its audit trail."
+    },
+    "dataspace.dialogs": {
+        "label": "Data · Delete and row history dialogs",
+        "where": "Confirmations on the Data pages: deleting a dataset, a row of a company socio's shared table, or a shared table or file, and turning a table's row history off."
+    },
+    "dataspace.fields": {
+        "label": "Data · Fields panel",
+        "where": "The Fields panel on a dataset's page, for people who may change the dataset: each column's kind, label and settings (currency, decimals, options and their colors), and the warning before removing options rows still use."
+    },
+    "dataspace.page": {
+        "label": "Data · Data page",
+        "where": "The Data page (Data in the sidebar): its tabs for your datasets, files, data shared by company socios, each socio's access grants, the audit trail, and your usage and limits."
+    },
+    "dataspace.retention": {
+        "label": "Data · Retention of an analytical table",
+        "where": "On a dataset's page, under a plugin's analytical table, for admins: how many days its partitions are kept, buttons to override or clear that, and the confirmation that lists what the next nightly run would drop."
+    },
     "issues": {
         "label": "Issues · Board and list",
         "where": "The Issues page, the team's issue tracker: the board with one column per status, the list view, the search and filter toolbar, voting, and Select mode for changing several issues at once (admins only)."
@@ -102,6 +126,18 @@
     "issues.terms": {
         "label": "Issues · Statuses, priorities and labels",
         "where": "The fixed words of the issue tracker, used on badges, board columns, filters and menus everywhere issues appear: each status, priority, kind, product area and label, and the names of plugin and app components."
+    },
+    "media": {
+        "label": "Media · Media page",
+        "where": "The Media page (Media in the sidebar): your files and chat attachments by folder, the folder tree and breadcrumbs, search, the kind and view buttons, the grid and list of files, uploads, moving by dragging, and their messages."
+    },
+    "media.dialogs": {
+        "label": "Media · Move, folder and delete dialogs",
+        "where": "Dialogs on the Media page: moving or renaming a file or folder, a new folder, which socios may read a folder, and the confirmations before deleting a file or a folder."
+    },
+    "media.preview": {
+        "label": "Media · File preview",
+        "where": "The dialog that opens a file on the Media page: the picture or the start of a text file, the file's details and its buttons. A text file's preview in a chat's attachment viewer uses its messages too."
     },
     "operations": {
         "label": "Operations · Dashboard navigation",

@@ -1,0 +1,19 @@
+{
+    "delete": "The confirm button of a delete confirmation.",
+    "cancel": "The button that closes a confirmation without doing anything.",
+    "delete-row.title": "Title of the confirmation before deleting a row of a company socio's shared table.",
+    "delete-row.body": "Its text.",
+    "delete-row.failed": "Error toast when deleting the row failed.",
+    "history-off.title": "Title of the confirmation before turning a table's row history off. {{table}} is the table's name.",
+    "history-off.body": "Its text: what turning it off does.",
+    "history-off.confirm": "Its confirm button.",
+    "delete-dataset.title": "Title of the confirmation before deleting a dataset. {{name}} is its name.",
+    "delete-dataset.plugin": "First sentence of its text when a plugin writes the dataset. {{plugin}} is the plugin's name.",
+    "delete-dataset.body": "Its text. The forms: _shared when the dataset is shared with a Space, _workspace when it is the workspace's (a plugin's), _workspace-shared for both.",
+    "delete-dataset.confirm": "Its confirm button.",
+    "delete-dataset.deleted": "Toast after the dataset was deleted. {{name}} is its name.",
+    "delete-dataset.failed": "Error toast when deleting it failed.",
+    "shared-delete.title": "Title of the confirmation before deleting a shared table or file. {{name}} is the table's name or the file's path.",
+    "shared-delete.body": "Its text.",
+    "shared-delete.failed": "Error toast when deleting it failed."
+}

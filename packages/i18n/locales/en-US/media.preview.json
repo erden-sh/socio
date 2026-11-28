@@ -1,0 +1,14 @@
+{
+    "failed": "The preview could not be loaded.",
+    "loading": "Loading…",
+    "first-part": "(The first 256 KB. Download it for the rest.)",
+    "none": "No preview for this file. Download it to open it on your device.",
+    "type": "Type",
+    "size": "Size",
+    "from": "From",
+    "saved-by": "Saved by",
+    "updated": "Updated",
+    "delete": "Delete",
+    "move": "Move or rename",
+    "download": "Download"
+}
