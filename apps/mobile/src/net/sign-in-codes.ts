@@ -94,6 +94,13 @@ export interface CodeField {
     readonly hint: string | null;
 }
 
+/** The code's boxes on the screen: 4 – 4, as the code is written (ABCD-EFGH). */
+export const SIGN_IN_CODE_GROUPS: readonly number[] = [SIGN_IN_CODE_LENGTH / 2, SIGN_IN_CODE_LENGTH / 2];
+
+/** The line under the boxes until the code has a problem. */
+/** Its dash doesn't break (U+2011), so the example never wraps in two. */
+export const CODE_FIELD_HINT = 'Type or paste the 8 letters and digits, like ABCD\u2011EFGH.';
+
 /** Symbols the codes never use, because they look like others. */
 const LOOK_ALIKES = /[01ILOU]/i;
 

@@ -5,7 +5,17 @@ build's "What to Test" in TestFlight (AGENTS.md, Versions). An entry is `## <ver
 <YYYY-MM-DD>)`, or `(build pending)` until it is uploaded, then a short **What to test** list in plain
 words, grouped by screen.
 
-## 0.2.10 (build pending)
+## 0.2.11 (build pending)
+
+Sign-in codes in boxes, like the web.
+
+**What to test**
+
+Sign in with a code
+
+- Choose Email me a code: the code now has its own boxes, four, a dash, then four, and the box for the next letter is highlighted. Type it, paste it (with or without the dash) or tap the code the keyboard suggests from Mail or Messages: it signs in as soon as the last box fills, with no button. A wrong code empties the boxes and says how many tries are left. Try it in dark mode and with a large text size too.
+
+## 0.2.10 (build 4033, 2026-11-28)
 
 Your two notes on 0.2.9: remove a workspace from this phone, and workspace logos that follow the web; plus reply reports and a full-screen Update Socio.
 

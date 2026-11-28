@@ -8,6 +8,7 @@ import type { PendingCodeView } from '../data/code-flow';
 import type { StagedLogo } from '../data/logo';
 import type { SignInOutcome } from '../data/sign-in-flow';
 import {
+    CODE_FIELD_HINT,
     CODE_REQUEST_GONE,
     type CodeChannel,
     codeEmailHint,
@@ -20,9 +21,11 @@ import {
     readCodeField,
     sendAgainLabel,
     sendAgainSeconds,
+    SIGN_IN_CODE_GROUPS,
 } from '../net/sign-in-codes';
 import { codeFlow, listenForFilledCode, takeFilledCode } from '../platform/code-sign-in';
-import { Banner, Button, Field, Screen, Text } from '../ui';
+import { cleanCode } from '../shell/code-boxes';
+import { Banner, Button, CodeBoxes, Field, Screen, Text } from '../ui';
 
 import type { ConfirmWorkspaceParams } from './confirm-workspace';
 import { COMMIT_FAILED, settle, type Shown } from './sign-in';
@@ -33,12 +36,15 @@ import { WorkspaceHost } from './workspace-host';
 // params: the pending request names the workspace). Two steps:
 // - the email, then Send code: a fresh request (src/data/code-flow.ts). Nothing on the screen says
 //   whether the email has an account: the server answers the same either way.
-// - "Enter the code we sent to your email" (or "…to your Telegram"): the field takes the code with
-//   or without its dash, pasted or typed, any case (`readCodeField`); the code's link fills it in.
+// - "Enter the code we sent to your email" (or "…to your Telegram"): the code in 8 boxes, 4 – 4
+//   (`CodeBoxes`, CB-575: one hidden field behind them, which keeps the system's one-time-code
+//   autofill), taking it with or without its dash, pasted or typed, any case (`readCodeField`); the
+//   code's link fills it in.
 //   There is no Sign in button (the owner, 2026-11-26): the field submits itself on its last symbol,
 //   a paste or the link's code (`codeToSubmit`), and redeems and commits as the password form does
 //   (`settle`: the same another-person question), with the codes' own words for each refusal
-//   (`codeRefusal`). A wrong code clears the field and says the tries left (`codeWrongLine`). A dead
+//   (`codeRefusal`). A wrong code clears the field and says the tries left under it
+//   (`codeWrongLine`), where the keyboard, which stays up, doesn't cover it. A dead
 //   request (expired, its 5 tries used, another build's, its channel changed, the method off) goes
 //   back to the email with its line.
 //   Send again waits a minute after each send; "Use another email" starts over.
@@ -78,6 +84,11 @@ export function SignInCodeScreen({ route }: StaticScreenProps<SignInCodeParams>)
     const [queued, setQueued] = useState<string | null>(null);
     /** The wrong codes this screen saw for the pending request: the tries left are counted from it. */
     const [wrong, setWrong] = useState(0);
+    /**
+     * The last wrong code's line, under the boxes (the field's error, as the web's): the keyboard stays
+     * up for the next try and would cover the screen's banner. It goes with the next key.
+     */
+    const [wrongLine, setWrongLine] = useState<string | null>(null);
     const [busy, setBusy] = useState(false);
     const [shown, setShown] = useState<Shown | null>(null);
     const [now, setNow] = useState(() => Date.now());
@@ -114,7 +125,7 @@ export function SignInCodeScreen({ route }: StaticScreenProps<SignInCodeParams>)
                         setEmail(mine.email);
                         setPhase('code');
                         if (filled !== null) {
-                            setCodeText(formatCode(filled));
+                            setCodeText(cleanCode(filled, 'letters'));
                             setQueued(formatCode(filled));
                         }
                     } else {
@@ -136,8 +147,9 @@ export function SignInCodeScreen({ route }: StaticScreenProps<SignInCodeParams>)
             listenForFilledCode(() => {
                 const filled = takeFilledCode();
                 if (filled !== null) {
-                    setCodeText(formatCode(filled));
+                    setCodeText(cleanCode(filled, 'letters'));
                     setShown(null);
+                    setWrongLine(null);
                     setQueued(formatCode(filled));
                 }
             }),
@@ -169,6 +181,7 @@ export function SignInCodeScreen({ route }: StaticScreenProps<SignInCodeParams>)
                     setNow(Date.now());
                     setCodeText('');
                     setWrong(0);
+                    setWrongLine(null);
                     setPhase('code');
                 }
             } else {
@@ -217,12 +230,15 @@ export function SignInCodeScreen({ route }: StaticScreenProps<SignInCodeParams>)
             setPending(null);
             setCodeText('');
             setWrong(0);
+            setWrongLine(null);
             setPhase('email');
         } else if (wrongCode && next !== null) {
-            // A wrong code: the field empties for the next try, and the line says how many are left.
+            // A wrong code: the field empties for the next try, and the line under it says how many
+            // are left.
             setCodeText('');
             setWrong(wrong + 1);
-            next = { ...next, line: codeWrongLine(wrong + 1) };
+            setWrongLine(codeWrongLine(wrong + 1));
+            next = null;
         }
         setShown(next !== null && next.line === '' ? null : next);
     };
@@ -242,8 +258,16 @@ export function SignInCodeScreen({ route }: StaticScreenProps<SignInCodeParams>)
     }, [queued, busy, phase, pending]);
 
     const changeCode = (text: string) => {
+        // The boxes keep the keyboard while a code goes (a field turned off would drop it, and on
+        // Android not take it back), so keys pressed meanwhile are let go here.
+        if (busy) {
+            return;
+        }
         const whole = codeToSubmit(codeText, text);
         setCodeText(text);
+        if (text !== '') {
+            setWrongLine(null);
+        }
         if (whole !== null) {
             setShown(null);
             setQueued(text);
@@ -258,6 +282,7 @@ export function SignInCodeScreen({ route }: StaticScreenProps<SignInCodeParams>)
         setPending(null);
         setCodeText('');
         setWrong(0);
+        setWrongLine(null);
         setPhase('email');
         codeFlow()
             .clear()
@@ -311,20 +336,17 @@ export function SignInCodeScreen({ route }: StaticScreenProps<SignInCodeParams>)
                     <Text variant="subheadline" tone="muted" className="text-center" testID="sign-in-code-sent">
                         {codeSentLine(channel, pending.email)}
                     </Text>
-                    <Field
+                    <CodeBoxes
                         label="Code"
-                        hint={field.hint === null ? 'Like ABCD-EFGH. With or without the dash.' : undefined}
-                        error={field.hint ?? undefined}
+                        hint={field.hint === null && wrongLine === null ? CODE_FIELD_HINT : undefined}
+                        error={field.hint ?? wrongLine ?? undefined}
                         value={codeText}
                         onChangeText={changeCode}
-                        autoCapitalize="characters"
-                        autoCorrect={false}
-                        autoComplete="one-time-code"
-                        textContentType="oneTimeCode"
+                        groups={SIGN_IN_CODE_GROUPS}
+                        symbols="letters"
                         maxLength={24}
-                        returnKeyType="go"
                         onSubmitEditing={() => void signIn(codeText)}
-                        editable={!busy}
+                        busy={busy}
                         autoFocus
                         testID="sign-in-code-field"
                     />
