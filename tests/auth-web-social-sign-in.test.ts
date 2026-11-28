@@ -37,6 +37,15 @@ const CALLBACK = '/api/auth/web/social/callback';
 const COMPLETE = '/api/auth/web/social/complete';
 const unescapeHtml = (text: string) =>
     text.replace(/&#(\d+);/g, (_, code: string) => String.fromCharCode(Number(code)));
+/** Where the landing page's meta refresh goes, as the browser reads it (same origin). */
+const refreshTarget = (html: string) => {
+    const content = /<meta http-equiv="refresh" content="([^"]+)">/.exec(html)?.[1];
+    const url = /^0;url=(.+)$/.exec(unescapeHtml(content ?? ''))?.[1];
+    expect(url).toBeTruthy();
+    const to = new URL(url!, ORIGIN);
+    expect(to.origin).toBe(ORIGIN);
+    return to;
+};
 const BINDING = '__Host-socio-social';
 const SESSION = '__Host-cb.session_token';
 const WEB_CONFIG = { google: { serverClientId: 'test-web-client.apps.example.test', web: true }, apple: { web: true } };
@@ -218,21 +227,15 @@ async function brain(options: { config?: Record<string, unknown>; enroll?: boole
         call(jar, `${CALLBACK}?${query}`, { site: 'cross-site', headers: { 'sec-fetch-mode': 'navigate' } });
     /**
      * The browser's return: the cross-site GET (Strict cookies withheld)
-     * answers a page of this origin, whose form the browser sends on, from
-     * this origin, with every cookie. The page's last answer.
+     * answers a page of this origin, whose meta refresh the browser follows,
+     * from this origin, with every cookie. The page's last answer.
      */
     const back = async (jar: Jar, query: string) => {
         const page = await landing(jar, query);
         expect(page.status).toBe(200);
-        const html = await page.text();
-        const form = /<form id="continue" method="get" action="([^"]+)">/.exec(html);
-        expect(form?.[1]).toBe(COMPLETE);
-        const fields = new URLSearchParams(
-            [...html.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)">/g)].map(
-                ([, name, value]) => [name!, unescapeHtml(value!)] as [string, string],
-            ),
-        );
-        return call(jar, `${COMPLETE}?${fields}`, { headers: { 'sec-fetch-mode': 'navigate' } });
+        const to = refreshTarget(await page.text());
+        expect(to.pathname).toBe(COMPLETE);
+        return call(jar, `${to.pathname}${to.search}`, { headers: { 'sec-fetch-mode': 'navigate' } });
     };
     /** Start, sign in at the provider as `sub`, and come back. */
     const flow = async (
@@ -602,15 +605,18 @@ describe('the return from Socio’s sign-in page', () => {
         expect(page.headers.get('cache-control')).toBe('no-store');
         expect(page.headers.get('referrer-policy')).toBe('no-referrer');
         const html = await page.text();
-        // Its one script carries the CSP's nonce; no other inline script runs.
-        const nonce = /<script nonce="([^"]+)">/.exec(html)?.[1];
-        expect(nonce).toBeTruthy();
-        const csp = page.headers.get('content-security-policy')!;
-        expect(csp).toContain(`'nonce-${nonce}'`);
-        expect(csp).toContain("form-action 'self'");
-        expect(html.match(/<script/g)).toHaveLength(1);
-        // Without JavaScript, a button.
-        expect(html).toContain('<button type="submit">Continue</button>');
+        // It goes on by a meta refresh to complete, with the same query; no
+        // script, and a policy that runs none and allows no form.
+        const to = refreshTarget(html);
+        expect(to.pathname).toBe(COMPLETE);
+        expect(to.searchParams.get('r')).toBe(r);
+        expect(html).not.toMatch(/<script|<form/i);
+        expect(page.headers.get('content-security-policy')).toBe(
+            "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        );
+        // If nothing happens, a link to the same place.
+        const link = /<a href="([^"]+)">Continue<\/a>/.exec(html)?.[1];
+        expect(unescapeHtml(link!)).toBe(`${to.pathname}${to.search}`);
         // Nothing redeemed, the binding kept, nothing linked yet.
         expect(b.issuer.requests.some((request) => request.path === '/v1/social/web/redeem')).toBe(false);
         expect(web.cookies.has(BINDING)).toBe(true);
@@ -622,11 +628,12 @@ describe('the return from Socio’s sign-in page', () => {
 
     it('escapes what the return carried', async () => {
         const b = await brain();
-        const html = await (
-            await b.landing(new Jar(), `error=${encodeURIComponent('"><script>alert(1)</script>')}`)
-        ).text();
-        expect(html).not.toContain('<script>alert');
-        expect(html.match(/<script/g)).toHaveLength(1);
+        const carried = '"><script>alert(1)</script>';
+        const html = await (await b.landing(new Jar(), `error=${encodeURIComponent(carried)}&r=a"b`)).text();
+        expect(html).not.toMatch(/<script/i);
+        const to = refreshTarget(html);
+        expect(to.searchParams.get('error')).toBe(carried);
+        expect(to.searchParams.get('r')).toBe('a"b');
     });
 
     it('redeems only on this origin’s own request: complete from another site is refused', async () => {

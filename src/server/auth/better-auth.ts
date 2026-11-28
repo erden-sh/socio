@@ -2275,23 +2275,17 @@ export class BetterAuthProvider implements AuthProvider {
         // The browser's return from Socio's sign-in page: a cross-site
         // navigation, which carries the Lax binding cookie but not the Strict
         // session cookie a link needs. So it redeems nothing: it answers a
-        // page of this origin that goes on to `complete` at once (or with a
-        // click, without JavaScript), a same-origin request with every cookie.
+        // page of this origin that goes on to `complete` at once by a meta
+        // refresh (or a link), a same-origin navigation with every cookie.
+        // No script runs on it: the page goes on without JavaScript.
         app.get(WEB_SOCIAL_CALLBACK_PATH, (c) => {
-            const nonce = randomBytes(16).toString('base64');
-            // Its one inline script runs by this response's nonce; it loads
-            // nothing, and its form goes only to this origin. (The pages'
-            // policy, if it applies, allows the same nonce: security-headers.ts.)
-            c.set('cspNonce', nonce);
             c.header(
                 'content-security-policy',
-                `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,
+                "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
             );
             c.header('cache-control', 'no-store');
             c.header('referrer-policy', 'no-referrer');
-            return c.html(
-                webSocialLanding(WEB_SOCIAL_COMPLETE_PATH, { r: query(c, 'r'), error: query(c, 'error') }, nonce),
-            );
+            return c.html(webSocialLanding(WEB_SOCIAL_COMPLETE_PATH, { r: query(c, 'r'), error: query(c, 'error') }));
         });
         // The landing page's request: the one place a result is redeemed.
         // Same-origin only (a cross-site request is refused before it: it
