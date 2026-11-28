@@ -141,6 +141,8 @@
                 "packages/client/src/modules/activity/**",
                 "packages/client/src/modules/plugins/**",
                 "packages/client/src/modules/apps/**",
+                "packages/client/src/modules/dataspace/**",
+                "packages/client/src/modules/media/**",
                 "packages/client/src/shell/**",
                 "packages/client/src/root.tsx",
                 "packages/client/src/components/nav-user.tsx",

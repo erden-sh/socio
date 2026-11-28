@@ -54,7 +54,10 @@ async function routeI18n(
         | 'plugins:manage'
         | 'plugins:frame'
         | 'apps'
-        | 'apps:open',
+        | 'apps:open'
+        | 'data'
+        | 'data:dataset'
+        | 'media',
 ): Promise<PageI18n> {
     return (
         (await services.i18n?.(ROUTES[id])) ?? {
@@ -190,8 +193,8 @@ export async function pageLoaders(seed: SeededWorkspace): Promise<PageLoader[]> 
             address: () => '/media',
             // The route's loader returns the address's query with the listing.
             load: async (services) => ({
-                query: { folder: '', q: '', kind: '' },
-                listing: await services.media({}),
+                i18n: await routeI18n(services, 'media'),
+                seed: { query: { folder: '', q: '', kind: '' }, listing: await services.media({}) },
             }),
         },
         {
@@ -205,14 +208,17 @@ export async function pageLoaders(seed: SeededWorkspace): Promise<PageLoader[]> 
             route: 'data',
             kept: true,
             address: () => '/data',
-            load: (services) => services.data(),
+            load: async (services) => ({ i18n: await routeI18n(services, 'data'), data: await services.data() }),
         },
         {
             page: '/data/datasets/:datasetId',
             route: 'data:dataset',
             kept: true,
             address: (as) => `/data/datasets/${datasetOf(as)}`,
-            load: (services, as) => services.dataset(datasetOf(as)),
+            load: async (services, as) => ({
+                i18n: await routeI18n(services, 'data:dataset'),
+                dataset: await services.dataset(datasetOf(as)),
+            }),
         },
         {
             page: '/schedules',
