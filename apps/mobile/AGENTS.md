@@ -554,7 +554,10 @@ Signing in is `src/net/sign-in.ts` and `sign-in-copy.ts`, then
   and keeps the pending request (request id, verifier, origin, name, email, channel, variant, `sentAt`) as
   `socio.code` through `store.keys` (`src/data/code-flow.ts`) for 15 minutes; a refused Send again keeps
   the last. Its words never say whether the email has an account. The field takes the code with or
-  without its dash, any case (`readCodeField`), and has no Sign in button (the owner, 2026-11-26): it
+  without its dash, any case (`readCodeField`), drawn as 8 boxes, 4 – 4 (`CodeBoxes`, `ui/code-boxes.tsx`, rules in
+  `src/shell/code-boxes.ts`; CB-575, the web's InputOTP: one hidden TextInput behind the boxes, the one
+  element screen readers find, which keeps iOS's `oneTimeCode` and Android's `sms-otp` autofill and a
+  paste; the boxes size to the row and the font scale), and has no Sign in button (the owner, 2026-11-26): it
   submits itself once it holds a whole code, typed to its last symbol, pasted or filled in by the link,
   never the same code twice in a row (`codeToSubmit`); a wrong code clears it and says the tries left
   (`codeWrongLine`, counted from the wrong answers the screen saw). Send again waits 60 s (`sendAgainSeconds`). The code's
