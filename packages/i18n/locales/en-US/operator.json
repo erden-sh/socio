@@ -1,0 +1,55 @@
+{
+    "intro": "The models socios run on and the subscriptions people may bring. Changes apply from the next turn.",
+    "development": {
+        "badge": "Development",
+        "title": "APP_ENV=development: admins may stop all running work."
+    },
+    "load-failed": "Could not load the inference settings.",
+    "work-load-failed": "Could not load the running work.",
+    "save-failed": "Could not save.",
+    "backends": {
+        "title": "Inference backends",
+        "description": "Shared models everyone’s chats, titles and learning fall back to. The default one is used; there is no automatic failover. Keys are write-only.",
+        "add": "Add backend",
+        "empty": "No backends yet. Add a self-hosted OpenAI-compatible server, or allow users to bring their own subscription below.",
+        "status": {
+            "ready": "Ready",
+            "disabled": "Disabled",
+            "incomplete": "Incomplete",
+            "key_unreadable": "Key unreadable"
+        },
+        "default": "Default",
+        "enabled": "Enabled",
+        "enable": "Enable {{label}}",
+        "images": "images (up to {{max, number}})",
+        "text-only": "text only",
+        "completion_one": "{{count, number}} completion token",
+        "completion_other": "{{count, number}} completion tokens",
+        "context": "{{tokens, number}}-token context",
+        "key-stored": "key stored",
+        "no-key": "no key",
+        "test-passed": "Test passed: {{detail}} <muted>(<when/>)</muted>",
+        "test-failed": "Test failed: {{detail}} <muted>(<when/>)</muted>",
+        "test": "Test",
+        "testing": "Testing…",
+        "test-label": "Test {{label}}",
+        "edit": "Edit",
+        "edit-label": "Edit {{label}}",
+        "make-default": "Make default",
+        "make-default-label": "Make {{label}} the default",
+        "delete": "Delete",
+        "delete-label": "Delete {{label}}",
+        "confirm-delete": "Delete {{label}}?",
+        "confirm-delete_default": "Delete {{label}}? It is the default: chats then need their own subscription or another backend."
+    },
+    "byo": {
+        "title": "Bring your own subscription",
+        "description": "Kinds people may connect in Account → Inference. Their own chats and scheduled tasks then run on their subscription; the rest stays on the default backend.",
+        "empty": "No subscription kinds are installed on this server yet.",
+        "allow": "Allow {{label}}",
+        "model": "Model",
+        "model-label": "{{label}} model",
+        "choice": "{{label}}",
+        "choice_default": "{{label}} (default)"
+    }
+}

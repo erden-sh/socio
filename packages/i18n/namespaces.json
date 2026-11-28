@@ -239,6 +239,34 @@
         "label": "Operations · Value",
         "where": "Admin-only Operations dashboard, Value page: how sessions end (completed, answered, abandoned), by intent, plus approvals, reactions to answers, and lists of socios and sessions."
     },
+    "operator": {
+        "label": "Platform · Backends and subscriptions",
+        "where": "Settings › Platform, for operators only: the page's introduction, the shared inference backends with their status, tests and actions, and which personal AI subscriptions people may connect."
+    },
+    "operator.backend": {
+        "label": "Platform · Backend editor",
+        "where": "The page opened from Settings › Platform to add or edit an inference backend: its name, address, model, API key, image and token limits, and title options."
+    },
+    "operator.cloud": {
+        "label": "Platform · Cloud connection and reply reports",
+        "where": "Two cards on Settings › Platform: how this server is connected to Ingenio's cloud services, and the switch that shares AI reply reports with Ingenio, with its confirmation."
+    },
+    "operator.data": {
+        "label": "Platform · Page search and continuous copy",
+        "where": "Two cards at the bottom of Settings › Platform: page search's counts and timings by day with the index's size, and the database's continuous copy."
+    },
+    "operator.domains": {
+        "label": "Platform · Domains",
+        "where": "The Domains card on Settings › Platform: the base domain and the host names the server sets up through its proxy and DNS, their certificates, and recent operations."
+    },
+    "operator.updates": {
+        "label": "Platform · Updates",
+        "where": "The Updates card on Settings › Platform: the running version, newer releases with their upgrading steps and notes, an update in progress, the update confirmation and the release feed's settings."
+    },
+    "operator.work": {
+        "label": "Platform · Running work",
+        "where": "A card at the bottom of Settings › Platform, shown only on a development server, and its confirmation dialog, that stop every turn, task and job running now."
+    },
     "pages": {
         "label": "Pages · Page view",
         "where": "A page open in a Space: its header with save status and menu, title and cover, the side list of the Space's pages, folder contents, the chat about the page beside it, and the message shown when a page was deleted or not found."

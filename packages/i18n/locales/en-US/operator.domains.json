@@ -1,0 +1,69 @@
+{
+    "title": "Domains",
+    "description": "Host names through Nginx Proxy Manager and Cloudflare DNS.",
+    "description_settings": "{{base}} and *.{{base}} through Nginx Proxy Manager, A records in {{zone}} to {{ip}} (DNS only), forwarding to {{upstream}}.",
+    "load-failed": "Could not load domains.",
+    "start-failed": "Could not start.",
+    "kind": {
+        "ensure_base": "Set up base",
+        "provision": "Provision",
+        "remove": "Remove"
+    },
+    "op": "{{kind}} {{hostname}}",
+    "started": "{{kind}} {{hostname}}: started.",
+    "running": "{{kind}} {{hostname}}: running…",
+    "running-steps_one": "{{kind}} {{hostname}}: running ({{count, number}} step done)…",
+    "running-steps_other": "{{kind}} {{hostname}}: running ({{count, number}} steps done)…",
+    "certificate": {
+        "none": "no certificate",
+        "pending": "certificate pending",
+        "expired": "certificate expired {{date, datetime(dateStyle: medium)}}",
+        "until_one": "certificate until {{date, datetime(dateStyle: medium)}} ({{count, number}} day)",
+        "until_other": "certificate until {{date, datetime(dateStyle: medium)}} ({{count, number}} days)"
+    },
+    "proxy": {
+        "ok": "Proxy host ok",
+        "drifted": "Proxy host drifted",
+        "none": "No proxy host"
+    },
+    "a-record": "A {{address}}",
+    "no-a-record": "no A record",
+    "remove": "Remove",
+    "remove-label": "Remove {{hostname}}",
+    "repair": "Repair",
+    "set-up": "Set up domains",
+    "off": "Off: set {{names, list(type: unit; style: short)}} (docs/SETUP.md, “Domains”).",
+    "no-acme": "DOMAINS_ACME_EMAIL is not set: new certificates are refused.",
+    "base": "Base",
+    "base-state": {
+        "ready": "Ready",
+        "repair": "Needs repair",
+        "none": "Not set up"
+    },
+    "hosts": "Provisioned host names",
+    "hosts-empty": "None. Names one label under the base are covered by the wildcard already.",
+    "host-input": "Host name to provision",
+    "host-placeholder": "name.{{zone}}",
+    "provision": "Provision",
+    "recent": "Recent operations",
+    "status": {
+        "running": "running",
+        "ok": "ok",
+        "failed": "failed"
+    },
+    "step": "{{item}} {{name}} {{action}}",
+    "item": {
+        "dns": "DNS",
+        "certificate": "certificate",
+        "proxy_host": "proxy host"
+    },
+    "action": {
+        "created": "created",
+        "updated": "updated",
+        "kept": "kept",
+        "deleted": "deleted",
+        "renewed": "renewed",
+        "skipped": "skipped"
+    },
+    "nothing-to-change": "nothing to change"
+}

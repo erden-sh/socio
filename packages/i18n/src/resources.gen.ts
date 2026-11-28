@@ -3863,6 +3863,410 @@ export interface EnglishResources {
             people_other: '{{count, number}} people';
         };
     };
+    operator: {
+        intro: 'The models socios run on and the subscriptions people may bring. Changes apply from the next turn.';
+        development: {
+            badge: 'Development';
+            title: 'APP_ENV=development: admins may stop all running work.';
+        };
+        'load-failed': 'Could not load the inference settings.';
+        'work-load-failed': 'Could not load the running work.';
+        'save-failed': 'Could not save.';
+        backends: {
+            title: 'Inference backends';
+            description: 'Shared models everyone’s chats, titles and learning fall back to. The default one is used; there is no automatic failover. Keys are write-only.';
+            add: 'Add backend';
+            empty: 'No backends yet. Add a self-hosted OpenAI-compatible server, or allow users to bring their own subscription below.';
+            status: {
+                ready: 'Ready';
+                disabled: 'Disabled';
+                incomplete: 'Incomplete';
+                key_unreadable: 'Key unreadable';
+            };
+            default: 'Default';
+            enabled: 'Enabled';
+            enable: 'Enable {{label}}';
+            images: 'images (up to {{max, number}})';
+            'text-only': 'text only';
+            completion_one: '{{count, number}} completion token';
+            completion_other: '{{count, number}} completion tokens';
+            context: '{{tokens, number}}-token context';
+            'key-stored': 'key stored';
+            'no-key': 'no key';
+            'test-passed': 'Test passed: {{detail}} <muted>(<when/>)</muted>';
+            'test-failed': 'Test failed: {{detail}} <muted>(<when/>)</muted>';
+            test: 'Test';
+            testing: 'Testing…';
+            'test-label': 'Test {{label}}';
+            edit: 'Edit';
+            'edit-label': 'Edit {{label}}';
+            'make-default': 'Make default';
+            'make-default-label': 'Make {{label}} the default';
+            delete: 'Delete';
+            'delete-label': 'Delete {{label}}';
+            'confirm-delete': 'Delete {{label}}?';
+            'confirm-delete_default': 'Delete {{label}}? It is the default: chats then need their own subscription or another backend.';
+        };
+        byo: {
+            title: 'Bring your own subscription';
+            description: 'Kinds people may connect in Account → Inference. Their own chats and scheduled tasks then run on their subscription; the rest stays on the default backend.';
+            empty: 'No subscription kinds are installed on this server yet.';
+            allow: 'Allow {{label}}';
+            model: 'Model';
+            'model-label': '{{label}} model';
+            choice: '{{label}}';
+            choice_default: '{{label}} (default)';
+        };
+    };
+    'operator.backend': {
+        crumb: {
+            new: 'Add a backend';
+            edit: 'Edit backend';
+        };
+        gone: 'That backend is gone. <back>Back to Platform</back>';
+        'title-new': 'Add a backend';
+        'title-edit': 'Edit {{label}}';
+        description: 'A self-hosted server that speaks the OpenAI Chat Completions API. Changes apply from the next turn.';
+        name: 'Name';
+        'name-placeholder': 'Homelab';
+        'base-url': 'Base URL';
+        model: 'Model';
+        'api-key': 'API key';
+        'key-stored': 'Stored; leave blank to keep it';
+        'key-optional': 'Optional; keyless servers need none';
+        'remove-key': 'Remove the stored key';
+        images: 'The model takes images';
+        'max-images': 'Images per request';
+        'max-tokens': 'Completion tokens per turn';
+        context: 'Context window (tokens)';
+        'context-placeholder': 'Default: {{tokens, number}}';
+        'context-hint': 'Long chats are tidied to fit about 70% of it.';
+        'context-hint_default': 'Blank uses {{tokens, number}} tokens. Long chats are tidied to fit about 70% of it.';
+        'title-options': 'Title request options (JSON, optional)';
+        'json-error': 'Title request options must be a JSON object.';
+        cancel: 'Cancel';
+        save: 'Save';
+        saving: 'Saving…';
+        add: 'Add backend';
+        saved: 'Backend saved';
+        added: 'Backend added';
+        'save-failed': 'Could not save the backend.';
+    };
+    'operator.cloud': {
+        title: 'Cloud connection';
+        description: 'This server’s identity at Ingenio’s cloud services: its daily sync, and AI reply reports while admins share them.';
+        'load-failed': 'Could not load the cloud connection.';
+        state: {
+            off: 'Off';
+            'not-connected': 'Not connected';
+            connected: 'Connected';
+            paused: 'Paused';
+            revoked: 'Revoked';
+            lost: 'Identity lost';
+        };
+        explain: {
+            off: 'SOCIO_CLOUD=off is set, so this server never calls the cloud services.';
+            'not-connected': 'This server has no cloud identity yet. Hosted deployments connect when provisioning sets an enrollment token (docs/SETUP.md, “Cloud connection”).';
+            connected: 'This server holds a key the cloud services know, and gets short-lived tokens with it.';
+            paused: 'The cloud services are holding tokens back until Ingenio confirms a change of this server’s address. Nothing is needed from you; it resumes by itself.';
+            revoked: 'The cloud services refused this server’s key, so nothing more is sent. Ask Ingenio about it; connecting again needs a new enrollment.';
+            lost: 'An identity is stored but this server’s data key can’t open it, most likely because the data key changed. Restore the previous data key, or enroll again with SOCIO_CLOUD_REPLACE_LOST=true and a new token.';
+        };
+        issuer: 'Issuer';
+        deployment: 'Deployment';
+        mode: 'Deployment mode';
+        hosted: 'Hosted';
+        'self-hosted': 'Self-hosted';
+        allowed: 'Allowed';
+        'allowed-none': 'Nothing';
+        enrolled: 'Enrolled';
+        'last-sync': 'Last sync';
+        'not-yet': 'Not yet';
+        'reports-not-sent': 'Reply reports not sent';
+        'reports-not-sent-count': '{{n, number}} (refused, or unsent for 7 days)';
+        reports: {
+            label: 'Share AI reply reports with Ingenio';
+            body: 'When someone gives a socio’s reply a thumbs-down and confirms it, the reply, the message it answered, the reason and their note go to Ingenio, who make Socio, to keep it safe. Those texts go as written, with any names, emails or other details in them; only keys and passwords are taken out. Ingenio keeps each report for a year. People’s accounts (names, emails, user ids), the rest of the conversation and files stay here. Turning it off drops reports not sent yet.';
+            paused: 'The cloud connection can’t send reports now, so they wait or aren’t made until it can.';
+            'save-failed': 'Could not save.';
+            'turned-on': 'Turned on';
+            by: 'By {{name}}, <when/>';
+            'by-you': 'By you, <when/>';
+            queued: 'Waiting to send';
+            failed: 'Couldn’t be sent';
+            confirm: {
+                title: 'Share AI reply reports with Ingenio?';
+                each: 'Each person confirms every report before it goes.';
+                cancel: 'Cancel';
+                'turn-on': 'Turn on sharing';
+            };
+        };
+    };
+    'operator.data': {
+        'load-failed': 'Could not load.';
+        search: {
+            title: 'Page search';
+            description: 'How fast searches answer, by day (UTC), from ⌘K, the Space libraries and the socios. Counts and timings only; no search words are kept.';
+            'index-now': 'Index now: {{sizes}}';
+            sizes_one: '{{count, number}} page · words {{words}} · trigram {{trigram}} · text {{text}}';
+            sizes_other: '{{count, number}} pages · words {{words}} · trigram {{trigram}} · text {{text}}';
+            pages_one: '{{count, number}} page';
+            pages_other: '{{count, number}} pages';
+            revisions_one: 'Earlier versions kept: {{count, number}} revision of {{pages}} · {{size, bytes}}, not searched';
+            revisions_other: 'Earlier versions kept: {{count, number}} revisions of {{pages}} · {{size, bytes}}, not searched';
+            empty: 'No searches yet.';
+            day: 'Day';
+            searches: 'Searches';
+            'nothing-found': 'Nothing found';
+            corrected: 'Corrected';
+            p50: 'p50';
+            p95: 'p95';
+            p99: 'p99';
+            index: 'Index';
+        };
+        copy: {
+            title: 'Continuous copy';
+            description: 'Litestream copies each write to the database onto the backup volume within seconds and keeps 14 days, to restore to any point in them (docs/SETUP.md, “Continuous copy”). The daily backups are apart from it.';
+            'last-write': 'Last write to the database: {{when}}.';
+        };
+    };
+    'operator.domains': {
+        title: 'Domains';
+        description: 'Host names through Nginx Proxy Manager and Cloudflare DNS.';
+        description_settings: '{{base}} and *.{{base}} through Nginx Proxy Manager, A records in {{zone}} to {{ip}} (DNS only), forwarding to {{upstream}}.';
+        'load-failed': 'Could not load domains.';
+        'start-failed': 'Could not start.';
+        kind: {
+            ensure_base: 'Set up base';
+            provision: 'Provision';
+            remove: 'Remove';
+        };
+        op: '{{kind}} {{hostname}}';
+        started: '{{kind}} {{hostname}}: started.';
+        running: '{{kind}} {{hostname}}: running…';
+        'running-steps_one': '{{kind}} {{hostname}}: running ({{count, number}} step done)…';
+        'running-steps_other': '{{kind}} {{hostname}}: running ({{count, number}} steps done)…';
+        certificate: {
+            none: 'no certificate';
+            pending: 'certificate pending';
+            expired: 'certificate expired {{date, datetime(dateStyle: medium)}}';
+            until_one: 'certificate until {{date, datetime(dateStyle: medium)}} ({{count, number}} day)';
+            until_other: 'certificate until {{date, datetime(dateStyle: medium)}} ({{count, number}} days)';
+        };
+        proxy: {
+            ok: 'Proxy host ok';
+            drifted: 'Proxy host drifted';
+            none: 'No proxy host';
+        };
+        'a-record': 'A {{address}}';
+        'no-a-record': 'no A record';
+        remove: 'Remove';
+        'remove-label': 'Remove {{hostname}}';
+        repair: 'Repair';
+        'set-up': 'Set up domains';
+        off: 'Off: set {{names, list(type: unit; style: short)}} (docs/SETUP.md, “Domains”).';
+        'no-acme': 'DOMAINS_ACME_EMAIL is not set: new certificates are refused.';
+        base: 'Base';
+        'base-state': {
+            ready: 'Ready';
+            repair: 'Needs repair';
+            none: 'Not set up';
+        };
+        hosts: 'Provisioned host names';
+        'hosts-empty': 'None. Names one label under the base are covered by the wildcard already.';
+        'host-input': 'Host name to provision';
+        'host-placeholder': 'name.{{zone}}';
+        provision: 'Provision';
+        recent: 'Recent operations';
+        status: {
+            running: 'running';
+            ok: 'ok';
+            failed: 'failed';
+        };
+        step: '{{item}} {{name}} {{action}}';
+        item: {
+            dns: 'DNS';
+            certificate: 'certificate';
+            proxy_host: 'proxy host';
+        };
+        action: {
+            created: 'created';
+            updated: 'updated';
+            kept: 'kept';
+            deleted: 'deleted';
+            renewed: 'renewed';
+            skipped: 'skipped';
+        };
+        'nothing-to-change': 'nothing to change';
+    };
+    'operator.updates': {
+        title: 'Updates';
+        description: 'Releases newer than this server, from the release feed you set below. Read each one’s Upgrading steps before updating. With the updater installed, an update backs up first, changes only the image tags through Portainer, checks the new version’s health and rolls back if it fails.';
+        'check-now': 'Check now';
+        checking: 'Checking…';
+        'load-failed': 'Could not load updates.';
+        'act-failed': 'Could not do that.';
+        restarting: 'The app is restarting for the update; this page reconnects on its own.';
+        runs: 'This server runs <strong>Socio v{{version}}</strong>.';
+        runs_commit: 'This server runs <strong>Socio v{{version}}</strong> ({{commit}}).';
+        preparing: {
+            'backing-up': 'Backing up before updating to {{target}}…';
+            failed: 'The update to {{target}} did not start: {{error}}';
+        };
+        phase: {
+            backing_up: 'Backing up';
+            checking: 'Checking';
+            applying: 'Applying';
+            verifying: 'Checking health';
+            rolling_back: 'Rolling back';
+            succeeded: 'Updated';
+            rolled_back: 'Rolled back';
+            failed: 'Not applied';
+            rollback_failed: 'Rollback failed';
+        };
+        steps: {
+            unavailable: 'Notes unavailable';
+            count_one: '{{count, number}} upgrading step';
+            count_other: '{{count, number}} upgrading steps';
+            none: 'No upgrading steps';
+        };
+        stale: {
+            security_one: '{{tags, list(type: unit; style: short)}} fixes a security issue: update soon.';
+            security_other: '{{tags, list(type: unit; style: short)}} fix security issues: update soon.';
+            behind_one: 'This server is {{count, number}} day behind {{newest}}.';
+            behind_other: 'This server is {{count, number}} days behind {{newest}}.';
+            'came-out-age_one': 'v{{version}} came out {{count, number}} day before {{newest}}, past the {{window, number}}-day window set below. Read the notes below, then update.';
+            'came-out-age_other': 'v{{version}} came out {{count, number}} days before {{newest}}, past the {{window, number}}-day window set below. Read the notes below, then update.';
+            'came-out-security_one': 'v{{version}} came out {{count, number}} day before {{newest}}. Security releases warn right away. Read the notes below, then update.';
+            'came-out-security_other': 'v{{version}} came out {{count, number}} days before {{newest}}. Security releases warn right away. Read the notes below, then update.';
+            'older-age': 'v{{version}} is older than {{newest}}, past the {{window, number}}-day window set below. Read the notes below, then update.';
+            'older-security': 'v{{version}} is older than {{newest}}. Security releases warn right away. Read the notes below, then update.';
+        };
+        check: {
+            'no-feed': 'No release feed is set: set one below to see new releases.';
+            'not-yet': 'Not checked yet.';
+            newer_one: '{{count, number}} newer release.';
+            newer_other: '{{count, number}} newer releases.';
+            'up-to-date': 'Up to date.';
+            failed: 'The last check failed: {{error}}';
+            checked: 'Checked <when/>.';
+            every_one: 'Checks every {{count, number}} hour.';
+            every_other: 'Checks every {{count, number}} hours.';
+            'on-ask': 'Checks only when you ask.';
+        };
+        updater: {
+            none: 'No updater is installed, so updates are notify-only: apply them through your deployment (Help → Upgrades and recovery).';
+            'none-error': 'No updater is installed, so updates are notify-only: apply them through your deployment (Help → Upgrades and recovery). {{error}}.';
+            unreachable: 'The updater is unreachable: {{error}}';
+            changes: 'The updater changes {{keys, list(type: unit; style: short)}} on stack {{stack}}, after a local backup.';
+            changes_offsite: 'The updater changes {{keys, list(type: unit; style: short)}} on stack {{stack}}, after a backup that includes the off-site copy.';
+        };
+        job: {
+            last: 'Last update: v{{from}} → {{target}}';
+            updating: 'Updating: v{{from}} → {{target}}';
+            automatic: 'automatic';
+        };
+        release: {
+            security: 'Security';
+            'auto-target': 'Automatic update target';
+            'update-to': 'Update to {{tag}}';
+            upgrading: 'Upgrading';
+            'read-notes': 'Read the notes';
+            'hide-notes': 'Hide the notes';
+            'no-notes': 'This feed has no notes for it: read the release before updating.';
+            'on-github': 'The release on GitHub';
+        };
+        apply: {
+            title: 'Update to {{tag}}?';
+            description: 'From v{{version}}. The app takes a backup first; if that fails, nothing changes. Then the updater sets {{keys, list(type: unit; style: short)}} to {{tag}}, keeping every other stack setting, and the app restarts. If the new version isn’t healthy in time, the previous one is put back.';
+            description_offsite: 'From v{{version}}. The app takes a backup first, with its off-site copy; if that fails, nothing changes. Then the updater sets {{keys, list(type: unit; style: short)}} to {{tag}}, keeping every other stack setting, and the app restarts. If the new version isn’t healthy in time, the previous one is put back.';
+            through: {
+                unavailable: '{{tag}}: notes unavailable';
+                count_one: '{{tag}}: {{count, number}} upgrading step';
+                count_other: '{{tag}}: {{count, number}} upgrading steps';
+                none: '{{tag}}: no upgrading steps';
+            };
+            'notes-missing': 'Its notes aren’t in the feed: read the release first.';
+            'confirm-label': 'I have read these steps';
+            confirm: 'I have read these steps and done the ones that come before an update (secrets, images, settings).';
+            cancel: 'Cancel';
+            starting: 'Starting…';
+            start: 'Update to {{tag}}';
+            started: 'Backing up, then updating to {{tag}}.';
+            failed: 'Could not start the update.';
+        };
+        feed: {
+            title: 'Release feed';
+            source: 'Source';
+            none: 'None';
+            github: 'GitHub releases';
+            ghcr: 'GHCR image tags';
+            image: 'Image (owner/image)';
+            repository: 'Repository (owner/repo)';
+            'repository-placeholder': 'owner/socio';
+            token: 'Read token';
+            'token-saved-placeholder': 'Saved; leave blank to keep it';
+            'token-placeholder': 'For a private repository: read-only access';
+            'token-line': {
+                settings: 'A read token is saved (sealed; it is never shown).';
+                environment: 'The read token comes from UPDATES_FEED_TOKEN_FILE.';
+                none: 'No read token: only a public feed can be read.';
+                unreadable: 'The saved token can’t be opened (its data key is gone): enter it again.';
+            };
+            'token-goes': 'It goes only to {{host}}; checks send no workspace or personal details.';
+            'remove-token': 'Remove the saved token';
+            hours: 'Check every (hours)';
+            'hours-hint': '0 checks only when you ask.';
+            'stale-days': 'Warn when behind by (days)';
+            'stale-hint': 'When the newest release came out more than this many days after the one running, this card and a notice say so. A release marked security warns right away. 0 turns the warning off.';
+            auto: 'Update automatically';
+            'auto-hint': 'Off by default. Only releases whose notes list no Upgrading steps, each after its backup; a release whose update failed is never retried on its own.';
+            'needs-updater': 'Needs the updater.';
+            'use-environment': 'Use the environment’s';
+            save: 'Save';
+            saving: 'Saving…';
+            saved: 'Update settings saved.';
+            'save-failed': 'Could not save the update settings.';
+            'reset-failed': 'Could not reset the update settings.';
+        };
+    };
+    'operator.work': {
+        title: 'Running work';
+        description: 'Development only: stop every running turn now, so a deploy doesn’t wait for them.';
+        draining: 'New work is held until the server restarts.';
+        'stop-all': 'Stop all running work';
+        running: {
+            turns_one: '{{count, number}} running turn';
+            turns_other: '{{count, number}} running turns';
+            scheduled_one: '{{count, number}} scheduled task';
+            scheduled_other: '{{count, number}} scheduled tasks';
+            computer_one: '{{count, number}} computer action';
+            computer_other: '{{count, number}} computer actions';
+            jobs_one: '{{count, number}} job run';
+            jobs_other: '{{count, number}} job runs';
+        };
+        stopped: {
+            turns_one: '{{count, number}} turn';
+            turns_other: '{{count, number}} turns';
+            scheduled_one: '{{count, number}} scheduled task';
+            scheduled_other: '{{count, number}} scheduled tasks';
+            computer_one: '{{count, number}} computer action';
+            computer_other: '{{count, number}} computer actions';
+            jobs_one: '{{count, number}} job run';
+            jobs_other: '{{count, number}} job runs';
+            line: 'Stopped {{items, list(type: unit; style: short)}}.';
+            nothing: 'Nothing was running.';
+        };
+        dialog: {
+            title: 'Stop all running work?';
+            description: 'Each stopped turn tells its user “Stopped by an operator for a deploy.” The computers keep running.';
+            hold: 'Hold new work until the server restarts (for a deploy)';
+            cancel: 'Cancel';
+            stop: 'Stop all running work';
+            stopping: 'Stopping…';
+            failed: 'Could not stop the running work.';
+        };
+    };
     pages: {
         document: {
             label: 'Document workspace';
