@@ -138,6 +138,8 @@ describe('socio/no-literal-text', () => {
         expect(folders).toContain('packages/client/src/modules/schedules/**');
         expect(folders).toContain('packages/client/src/modules/runs/**');
         expect(folders).toContain('packages/client/src/modules/activity/**');
+        expect(folders).toContain('packages/client/src/modules/coding/**');
+        expect(folders).toContain('packages/client/src/modules/operator/**');
         expect(folders).toContain('packages/client/src/modules/dataspace/**');
         expect(folders).toContain('packages/client/src/modules/media/**');
         expect(folders.some((glob) => `${LANGUAGE}/`.startsWith(glob.replace(/\*\*$/, '')))).toBe(true);
