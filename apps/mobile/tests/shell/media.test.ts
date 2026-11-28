@@ -41,8 +41,11 @@ import {
 // MediaPreview, under Node, and where the app opens them from.
 
 const src = (path: string) => readFileSync(join(import.meta.dirname, '../../src', path), 'utf8');
-const web = (path: string) =>
-    readFileSync(join(import.meta.dirname, '../../../../packages/client/src/modules/media', path), 'utf8');
+/** The web's Media words, from its en-US dictionaries (media, media.preview). */
+const web = (ns: 'media' | 'media.preview') =>
+    JSON.parse(
+        readFileSync(join(import.meta.dirname, '../../../../packages/i18n/locales/en-US', `${ns}.json`), 'utf8'),
+    ) as Record<string, string & Record<string, string>>;
 
 const T = Date.UTC(2026, 10, 9, 15, 30);
 const names: Record<string, string> = { d1: 'Sebas' };
@@ -94,11 +97,13 @@ describe('Media’s folders', () => {
         expect(folderLabel('dots/d1/', socioName)).toBe('Sebas');
         expect(folderLabel('dots/gone/', socioName)).toBe('A deleted socio');
         expect(folderLabel('reports/q3/', socioName)).toBe('q3');
-        // The web's own words (media-api.ts), so the two never drift.
-        const api = web('media-api.ts');
-        for (const words of ['All files', 'Chat attachments', 'Socios', 'A deleted socio']) {
-            expect(api).toContain(`'${words}'`);
-        }
+        // The web's own words (its media namespace), so the two never drift.
+        expect(Object.values(web('media').folder)).toEqual([
+            'All files',
+            'Chat attachments',
+            'Socios',
+            'A deleted socio',
+        ]);
     });
 
     it('walks up and down a path', () => {
@@ -128,10 +133,11 @@ describe('Media’s folders', () => {
 
 describe('Media’s list', () => {
     it('keeps the web’s intro, kinds and search words', () => {
-        expect(web('MediaPage.tsx')).toContain(MEDIA_INTRO);
+        expect(web('media').description).toContain(MEDIA_INTRO);
         expect(MEDIA_KINDS.map((kind) => kind.label)).toEqual(['All', 'Images', 'Text', 'PDFs', 'Other']);
+        const kinds = web('media').kind;
         for (const kind of MEDIA_KINDS) {
-            expect(web('MediaPage.tsx')).toContain(`{ value: '${kind.value}', label: '${kind.label}' }`);
+            expect(kinds[kind.value || 'all']).toBe(kind.label);
         }
         expect(searchLabel('')).toBe('Search files');
         expect(searchLabel('a/')).toBe('Search this folder');
@@ -231,7 +237,7 @@ describe('Media’s list', () => {
         expect(mediaListState({ ...base, listing: listing(), files: 2 })).toEqual({ state: 'rows' });
         // A copy kept from before still shows when the read fails.
         expect(mediaListState({ ...base, listing: listing(), files: 1, failed: true })).toEqual({ state: 'rows' });
-        expect(web('MediaPage.tsx')).toContain(MEDIA_NOTHING_MATCHES);
+        expect(web('media')['no-match']).toBe(MEDIA_NOTHING_MATCHES);
     });
 });
 
@@ -295,9 +301,14 @@ describe('a file’s page', () => {
         expect(view.details.find((detail) => detail.label === 'From')?.threadId).toBe('t1');
         expect(view.details.find((detail) => detail.label === 'In Media')?.folder).toBe('reports/q3/');
         // The web's rows, by its own labels.
-        for (const label of ['Type', 'Size', 'From', 'Saved by', 'Updated']) {
-            expect(web('MediaPreview.tsx')).toContain(`>${label}</dt>`);
-        }
+        const preview = web('media.preview');
+        expect([preview.type, preview.size, preview.from, preview['saved-by'], preview.updated]).toEqual([
+            'Type',
+            'Size',
+            'From',
+            'Saved by',
+            'Updated',
+        ]);
     });
 
     it('keeps an attachment’s own bytes when the library has its item', () => {
