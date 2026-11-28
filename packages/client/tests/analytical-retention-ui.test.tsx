@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import type { AnalyticalRetention, AnalyticalRetentionPreview } from '@socio/shared/dataspace/analytics';
 
-import { AnalyticalRetentionControl, retentionLine } from '../src/modules/dataspace/AnalyticalRetention';
+import { AnalyticalRetentionControl, useRetentionLine } from '../src/modules/dataspace/AnalyticalRetention';
 
 declare global {
     var IS_REACT_ACT_ENVIRONMENT: boolean;
@@ -72,6 +72,15 @@ const type = (value: string) => {
 };
 const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
 
+/** The line the dataset's page shows for `retention`. */
+const retentionLine = (retention: AnalyticalRetention) => {
+    function Line() {
+        return <p>{useRetentionLine()(retention)}</p>;
+    }
+    act(() => root.render(<Line />));
+    return host.textContent;
+};
+
 it('says where the retention comes from', () => {
     expect(retentionLine(manifest)).toBe('Retention: 30 days, from the plugin.');
     expect(retentionLine({ ...manifest, days: null, source: 'override', override: null })).toBe(
@@ -90,7 +99,7 @@ it('previews a lower retention and saves it only once confirmed', async () => {
     await settle();
     expect(requests).toEqual([{ path: `/api${BASE}/tables/occupancy/retention/preview?days=10`, method: 'GET' }]);
     const dialog = document.querySelector('[data-slot="table-retention-preview"]')!;
-    expect(dialog.textContent).toMatch(/drops 5 partition\(s\), 2026-09-26 to 2026-10-31: 1200 row\(s\), 4/);
+    expect(dialog.textContent).toMatch(/drops 5 partitions, 2026-09-26 to 2026-10-31: 1,200 rows, 4\.1 kB\./);
     act(() => button(/Drop them and save/).click());
     await settle();
     expect(requests.at(-1)).toEqual({

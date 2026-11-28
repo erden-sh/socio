@@ -1,0 +1,25 @@
+{
+    "keep-label": "Keep partitions for (days)",
+    "days-label": "Days {{table}} keeps its partitions",
+    "save": "Save override",
+    "keep-all": "Keep everything",
+    "clear": "Clear override ({{keeps}})",
+    "explain": "An override wins over the plugin’s updates until you clear it. The plugin declares {{declared}}; the workspace default is {{fallback}}.",
+    "days_one": "{{count, number}} day",
+    "days_other": "{{count, number}} days",
+    "every": "every partition",
+    "none": "none",
+    "saved": "Retention saved.",
+    "save-failed": "Could not save the retention.",
+    "preview-failed": "Could not preview the retention.",
+    "confirm": {
+        "title": "Keep {{table}}’s partitions {{keeps}}?",
+        "body": "The next nightly run drops {{partitions}}, {{first}} to {{last}}: {{rows}}, {{size, bytes}}. Queries stop reading them then; backups keep them for a while.",
+        "partitions_one": "{{count, number}} partition",
+        "partitions_other": "{{count, number}} partitions",
+        "rows_one": "{{count, number}} row",
+        "rows_other": "{{count, number}} rows",
+        "cancel": "Cancel",
+        "drop": "Drop them and save"
+    }
+}

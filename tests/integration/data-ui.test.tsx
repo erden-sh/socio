@@ -345,7 +345,8 @@ it('lists the user’s datasets, and shows everyone’s usage to admins only', a
     expect(all.textContent).toContain('Bob');
     // CB-64: what they deleted is kept, and shown apart from their usage.
     expect(all.textContent).toContain('Deleted, kept');
-    expect(all.textContent).toContain('3 MB');
+    // Decimal units, as the shared bytes formatter counts: 3 MiB.
+    expect(all.textContent).toContain('3.1 MB');
 });
 
 it('points the Files tab to Media', async () => {

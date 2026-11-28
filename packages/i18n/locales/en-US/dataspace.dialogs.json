@@ -1,0 +1,30 @@
+{
+    "delete": "Delete",
+    "cancel": "Cancel",
+    "delete-row": {
+        "title": "Delete this row?",
+        "body": "It is removed from the shared table for everyone who uses this socio. Its previous contents are kept in history.",
+        "failed": "Could not delete this row."
+    },
+    "history-off": {
+        "title": "Turn row history off for “{{table}}”?",
+        "body": "Changes to its rows are no longer kept, and the rows it kept so far are deleted tonight. Use it for tables that are rebuilt from others. Older backups still have them.",
+        "confirm": "Turn it off"
+    },
+    "delete-dataset": {
+        "title": "Delete “{{name}}”?",
+        "plugin": "The {{plugin}} plugin can no longer write to it; enabling the plugin again starts a new, empty one.",
+        "body": "It’s removed from your data. Socios lose access to it, and views of it on pages stop showing its rows.",
+        "body_shared": "It’s removed from your data and from the Space it’s shared with. Socios lose access to it, and views of it on pages stop showing its rows.",
+        "body_workspace": "It’s removed from the workspace’s data. Socios lose access to it, and views of it on pages stop showing its rows.",
+        "body_workspace-shared": "It’s removed from the workspace’s data and from the Space it’s shared with. Socios lose access to it, and views of it on pages stop showing its rows.",
+        "confirm": "Delete dataset",
+        "deleted": "Deleted {{name}}.",
+        "failed": "Could not delete the dataset."
+    },
+    "shared-delete": {
+        "title": "Delete {{name}}?",
+        "body": "This removes it from the shared area for everyone who uses this socio. A deleted copy is kept for recovery.",
+        "failed": "Could not delete this item."
+    }
+}

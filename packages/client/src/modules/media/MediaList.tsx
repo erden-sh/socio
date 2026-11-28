@@ -1,13 +1,13 @@
 import { Download, Folder } from 'lucide-react';
 import { Link } from 'react-router';
 
+import { useTranslation } from '@socio/i18n/react';
 import { mediaContentUrl, type MediaItem } from '@socio/shared/media-types';
-import { formatSize } from '@socio/shared/text/format-size';
 
 import { LocalTime } from '../../lib/local-time';
 
 import { ItemMenu, type MediaItemActions } from './ItemMenu';
-import { folderLabel, formatTime } from './media-api';
+import { formatTime, useFolderLabel } from './media-api';
 import { dropClass, fileDrag, folderDrag, movableFolder } from './media-dnd';
 import { typeIcon } from './MediaGrid';
 
@@ -21,19 +21,21 @@ import { cn } from '@/lib/utils';
  * Nothing for a file that was never attached.
  */
 export function AttachedFrom({ item }: { item: MediaItem }) {
+    const { t } = useTranslation(['media']);
     const from = item.attachments[0];
     if (!from) {
         return null;
     }
     if (from.source === 'telegram' && !from.threadTitle) {
-        return <>Telegram</>;
+        return <>{t('media:from.telegram')}</>;
     }
     if (!from.threadId) {
-        return <span className="text-muted-foreground">A chat not sent yet</span>;
+        return <span className="text-muted-foreground">{t('media:from.unsent')}</span>;
     }
     if (!from.threadTitle) {
-        return <span className="text-muted-foreground">A deleted conversation</span>;
+        return <span className="text-muted-foreground">{t('media:from.deleted')}</span>;
     }
+    const telegram = from.source === 'telegram';
     return (
         <Link
             className="underline-offset-4 hover:underline"
@@ -41,23 +43,35 @@ export function AttachedFrom({ item }: { item: MediaItem }) {
             data-slot="media-from"
             draggable={false}
         >
-            {from.threadTitle}
-            {from.dotName ? ` · ${from.dotName}` : ''}
-            {from.source === 'telegram' ? ' (Telegram)' : ''}
+            {from.dotName
+                ? t(telegram ? 'media:from.socio-telegram' : 'media:from.socio', {
+                      title: from.threadTitle,
+                      socio: from.dotName,
+                  })
+                : telegram
+                  ? t('media:from.telegram-title', { title: from.threadTitle })
+                  : from.threadTitle}
         </Link>
     );
 }
 
-/** The type as people say it: PNG, Markdown, PDF, or the media type. */
-export function typeLabel(item: Pick<MediaItem, 'mediaType'>) {
+/**
+ * The type as people say it: PNG, Markdown, PDF, or the media type. Plain
+ * text and an unknown binary are words (`words`, English by default, as
+ * the chat's attachment viewer shows them); the rest are formats' names.
+ */
+export function typeLabel(
+    item: Pick<MediaItem, 'mediaType'>,
+    words: { text: string; file: string } = { text: 'Text', file: 'File' },
+) {
     const type = item.mediaType.split(';')[0];
     const known: Record<string, string> = {
         'text/markdown': 'Markdown',
-        'text/plain': 'Text',
+        'text/plain': words.text,
         'text/csv': 'CSV',
         'application/json': 'JSON',
         'application/pdf': 'PDF',
-        'application/octet-stream': 'File',
+        'application/octet-stream': words.file,
     };
     if (known[type]) {
         return known[type];
@@ -69,6 +83,19 @@ export function typeLabel(item: Pick<MediaItem, 'mediaType'>) {
         return type.slice(7);
     }
     return type;
+}
+
+/** `typeLabel` in the page's words (media). */
+export function useTypeLabel() {
+    const { t } = useTranslation(['media']);
+    return (item: Pick<MediaItem, 'mediaType'>) =>
+        typeLabel(item, { text: t('media:type.text'), file: t('media:type.file') });
+}
+
+/** Who saved a file: the person, or the socio by name. */
+export function useSavedBy() {
+    const { t } = useTranslation(['media']);
+    return (item: MediaItem) => (item.createdByDotId ? (item.dotName ?? t('media:deleted-socio')) : t('media:you'));
 }
 
 /**
@@ -92,25 +119,29 @@ export function MediaList({
     onOpenFolder: (folder: string) => void;
     onOpen: (item: MediaItem) => void;
 } & MediaItemActions) {
+    const { t } = useTranslation(['media']);
+    const folderLabel = useFolderLabel(dotName);
+    const typeName = useTypeLabel();
+    const savedBy = useSavedBy();
     return (
         <Table data-slot="media-list">
             <TableHeader>
                 <TableRow>
-                    <TableHead>Name</TableHead>
-                    <TableHead>Type</TableHead>
-                    <TableHead className="text-right">Size</TableHead>
-                    <TableHead>From</TableHead>
-                    <TableHead>Saved by</TableHead>
-                    <TableHead>Updated</TableHead>
+                    <TableHead>{t('media:list.name')}</TableHead>
+                    <TableHead>{t('media:list.type')}</TableHead>
+                    <TableHead className="text-right">{t('media:list.size')}</TableHead>
+                    <TableHead>{t('media:list.from')}</TableHead>
+                    <TableHead>{t('media:list.saved-by')}</TableHead>
+                    <TableHead>{t('media:list.updated')}</TableHead>
                     <TableHead className="w-12">
-                        <span className="sr-only">Actions</span>
+                        <span className="sr-only">{t('media:list.actions')}</span>
                     </TableHead>
                 </TableRow>
             </TableHeader>
             <TableBody>
                 {folders.map((folder) => {
                     const movable = movableFolder(folder);
-                    const label = folderLabel(folder, dotName);
+                    const label = folderLabel(folder);
                     return (
                         <TableRow
                             key={folder}
@@ -154,7 +185,7 @@ export function MediaList({
                                     type="button"
                                     data-slot="media-open"
                                     className="flex max-w-full items-center gap-2 text-left font-medium underline-offset-4 hover:underline"
-                                    aria-label={`Open ${item.name}`}
+                                    aria-label={t('media:item.open', { name: item.name })}
                                     onClick={() => onOpen(item)}
                                 >
                                     <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
@@ -163,12 +194,12 @@ export function MediaList({
                                     </span>
                                 </button>
                             </TableCell>
-                            <TableCell>{typeLabel(item)}</TableCell>
-                            <TableCell className="text-right">{formatSize(item.size)}</TableCell>
+                            <TableCell>{typeName(item)}</TableCell>
+                            <TableCell className="text-right">{t('media:size', { size: item.size })}</TableCell>
                             <TableCell className="max-w-56 truncate">
                                 <AttachedFrom item={item} />
                             </TableCell>
-                            <TableCell>{item.createdByDotId ? (item.dotName ?? 'A deleted socio') : 'You'}</TableCell>
+                            <TableCell>{savedBy(item)}</TableCell>
                             <TableCell className="whitespace-nowrap">
                                 <LocalTime value={item.updatedAt} format={formatTime} />
                             </TableCell>
@@ -178,7 +209,7 @@ export function MediaList({
                                         <a
                                             href={mediaContentUrl(item.id, true)}
                                             download={item.name}
-                                            aria-label={`Download ${item.name}`}
+                                            aria-label={t('media:item.download', { name: item.name })}
                                             // The row is what drags, not the link.
                                             draggable={false}
                                         >

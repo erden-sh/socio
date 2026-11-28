@@ -1,0 +1,20 @@
+{
+    "keep-label": "Label of the box for how many days a plugin's analytical table keeps its partitions (an admin's override).",
+    "days-label": "Accessible name of that box. {{table}} is the table's name.",
+    "save": "Button that saves the number of days as an override of the plugin's setting.",
+    "keep-all": "Button that keeps every partition, overriding the plugin's setting.",
+    "clear": "Button that removes the override. {{keeps}} is what applies then (30 days, every partition).",
+    "explain": "Under the buttons: {{declared}} is what the plugin declares (30 days, or none) and {{fallback}} the workspace's default (30 days, every partition).",
+    "days": "A number of days, for {{keeps}}, {{declared}} and {{fallback}}.",
+    "every": "For {{keeps}} and {{fallback}}: every partition is kept.",
+    "none": "For {{declared}}: the plugin declares nothing.",
+    "saved": "Toast after the retention was saved.",
+    "save-failed": "Error toast when saving it failed.",
+    "preview-failed": "Error toast when the preview of what would be dropped could not load.",
+    "confirm.title": "Title of the confirmation before a lower retention. {{table}} is the table's name, {{keeps}} the new retention (10 days).",
+    "confirm.body": "Its text: {{partitions}} is a line like 5 partitions, {{first}} and {{last}} the first and last of them (dates such as 2026-09-26), {{rows}} a line like 1,200 rows, and {{size}} a size.",
+    "confirm.partitions": "For {{partitions}}: how many partitions are dropped.",
+    "confirm.rows": "For {{rows}}: how many rows they hold.",
+    "confirm.cancel": "Button that closes the confirmation without saving.",
+    "confirm.drop": "Button that saves the retention; the next nightly run drops those partitions."
+}

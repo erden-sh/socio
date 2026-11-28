@@ -1,4 +1,6 @@
+import { useTranslation } from '@socio/i18n/react';
 import type { GrantAccess, GrantView } from '@socio/shared/data-types';
+import { dateTimeFormat } from '@socio/shared/locale';
 import type { MediaItem, MediaKind, MediaListing } from '@socio/shared/media-types';
 
 import { api } from '../../lib/api';
@@ -62,21 +64,24 @@ export const dotFolderId = (folder: string) => /^dots\/([^/]+)\/$/.exec(folder)?
  * A folder as people read it: the root is "All files", `attachments/` is
  * "Chat attachments", a Dot's folder carries the Dot's name.
  */
-export function folderLabel(folder: string, dotName: (id: string) => string | undefined) {
-    if (!folder) {
-        return 'All files';
-    }
-    if (folder === 'attachments/') {
-        return 'Chat attachments';
-    }
-    if (folder === 'dots/') {
-        return 'Socios';
-    }
-    const dotId = dotFolderId(folder);
-    if (dotId) {
-        return dotName(dotId) ?? 'A deleted socio';
-    }
-    return folderName(folder);
+export function useFolderLabel(dotName: (id: string) => string | undefined) {
+    const { t } = useTranslation(['media']);
+    return (folder: string) => {
+        if (!folder) {
+            return t('media:folder.root');
+        }
+        if (folder === 'attachments/') {
+            return t('media:folder.attachments');
+        }
+        if (folder === 'dots/') {
+            return t('media:folder.socios');
+        }
+        const dotId = dotFolderId(folder);
+        if (dotId) {
+            return dotName(dotId) ?? t('media:folder.deleted-socio');
+        }
+        return folderName(folder);
+    };
 }
 
 /**
@@ -93,11 +98,10 @@ export function collapseCrumbs(crumbs: readonly string[], keep = 2) {
     };
 }
 
-export const formatTime = (at: number) =>
-    new Date(at).toLocaleString(undefined, {
-        dateStyle: 'medium',
-        timeStyle: 'short',
-    });
+const time = dateTimeFormat({ dateStyle: 'medium', timeStyle: 'short' });
+
+/** A time in the app's locale (it follows a language change), in the reader's zone. */
+export const formatTime = (at: number) => time.format(at);
 
 /** Native selects; `data-slot` keeps the legacy element styles off them. */
 export const fieldClass = 'h-9 rounded-md border border-input bg-transparent px-2 text-sm shadow-xs dark:bg-input/30';

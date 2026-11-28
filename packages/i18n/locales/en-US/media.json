@@ -1,0 +1,89 @@
+{
+    "title": "Media",
+    "description": "Files you and your socios keep, and what you attached in chats. Drop files anywhere here, or paste them, to upload into the open folder. Drag files and folders onto a folder to move them.",
+    "new-folder": "New folder",
+    "upload": "Upload",
+    "upload-label": "Upload files",
+    "size": "{{size, bytes}}",
+    "usage": {
+        "label": "Data space used",
+        "line": "{{used, bytes}} of {{max, bytes}} used ({{share, number}}%)"
+    },
+    "uploading": "Uploading {{name}} ({{at, number}} of {{total, number}}, {{progress, number}}%)…",
+    "moving": "Moving {{name}}. Drop it on a folder, in the tree or the breadcrumbs. Esc cancels.",
+    "folder": {
+        "root": "All files",
+        "attachments": "Chat attachments",
+        "socios": "Socios",
+        "deleted-socio": "A deleted socio"
+    },
+    "folders": "Folders",
+    "crumbs": "Breadcrumbs",
+    "earlier": "Earlier folders",
+    "folder-actions": "Folder actions",
+    "access": "Socio access",
+    "rename": "Rename or move",
+    "delete-folder": "Delete folder",
+    "search": "Search files",
+    "search-folder": "Search this folder",
+    "kind": {
+        "label": "Kind",
+        "all": "All",
+        "image": "Images",
+        "text": "Text",
+        "pdf": "PDFs",
+        "file": "Other"
+    },
+    "view": {
+        "label": "View",
+        "grid": "Grid",
+        "list": "List"
+    },
+    "no-match": "Nothing matches.",
+    "empty": "No files here yet. Upload some, or drop them on the page.",
+    "load-more": "Load more",
+    "drop": "Drop to upload into {{folder}}",
+    "load-failed": "Could not load your files.",
+    "more-failed": "Could not load more files.",
+    "too-big": "{{names, list(type: unit; style: short)}}: files can be at most {{max, bytes}}.",
+    "upload-failed": "Could not upload {{name}}.",
+    "uploaded_one": "Uploaded {{count, number}} file.",
+    "uploaded_other": "Uploaded {{count, number}} files.",
+    "move-failed": "Could not move {{name}}.",
+    "moved-to": "Moved to {{path}}.",
+    "moved-merged": "Moved {{name}} into {{folder}}, together with the {{name}} folder already there.",
+    "moved": "Moved {{name}} to {{folder}}.",
+    "undo": "Undo",
+    "moved-back": "Moved {{name}} back.",
+    "move-back-failed": "Could not move {{name}} back.",
+    "item": {
+        "open": "Open {{name}}",
+        "download": "Download {{name}}",
+        "more": "More actions for {{name}}",
+        "move": "Move to…",
+        "delete": "Delete"
+    },
+    "list": {
+        "name": "Name",
+        "type": "Type",
+        "size": "Size",
+        "from": "From",
+        "saved-by": "Saved by",
+        "updated": "Updated",
+        "actions": "Actions"
+    },
+    "you": "You",
+    "deleted-socio": "A deleted socio",
+    "from": {
+        "telegram": "Telegram",
+        "unsent": "A chat not sent yet",
+        "deleted": "A deleted conversation",
+        "socio": "{{title}} · {{socio}}",
+        "telegram-title": "{{title}} (Telegram)",
+        "socio-telegram": "{{title}} · {{socio}} (Telegram)"
+    },
+    "type": {
+        "text": "Text",
+        "file": "File"
+    }
+}

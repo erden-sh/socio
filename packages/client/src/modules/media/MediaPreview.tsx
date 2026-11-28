@@ -1,12 +1,14 @@
 import { Download, FolderInput, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
+import { useTranslation } from '@socio/i18n/react';
 import { mediaContentUrl, type MediaItem } from '@socio/shared/media-types';
-import { formatSize } from '@socio/shared/text/format-size';
+
+import { onDemand, useOnDemand } from '../../i18n/on-demand';
 
 import { formatTime } from './media-api';
 import { typeIcon } from './MediaGrid';
-import { AttachedFrom, typeLabel } from './MediaList';
+import { AttachedFrom, useSavedBy, useTypeLabel } from './MediaList';
 
 import { Button } from '@/components/ui/button';
 import {
@@ -23,9 +25,13 @@ export const TEXT_PREVIEW_BYTES = 256 * 1024;
 
 /**
  * The first 256 KB of a text file at `url`, read-only in a monospace
- * `<pre>`. Chat attachments use it too.
+ * `<pre>`. Chat attachments use it too. Its few words load on demand
+ * (media.preview); the text shows as soon as it's read, the words when
+ * they're in.
  */
 export function TextPreview({ url }: { url: string }) {
+    const { t } = useTranslation(['media.preview']);
+    const ready = useOnDemand(['media.preview']);
     const [text, setText] = useState<string>();
     const [more, setMore] = useState(false);
     const [failed, setFailed] = useState(false);
@@ -51,16 +57,16 @@ export function TextPreview({ url }: { url: string }) {
         return () => controller.abort();
     }, [url]);
     if (failed) {
-        return <p className="text-sm text-muted-foreground">The preview could not be loaded.</p>;
+        return <p className="text-sm text-muted-foreground">{ready && t('media.preview:failed')}</p>;
     }
     return (
         <pre
             data-slot="media-text-preview"
             className="max-h-[55svh] overflow-auto rounded-md bg-muted p-3 font-mono text-xs whitespace-pre-wrap"
         >
-            {text ?? 'Loading…'}
-            {text !== undefined && more && (
-                <span className="block pt-2 text-muted-foreground">(The first 256 KB. Download it for the rest.)</span>
+            {text ?? (ready ? t('media.preview:loading') : null)}
+            {text !== undefined && more && ready && (
+                <span className="block pt-2 text-muted-foreground">{t('media.preview:first-part')}</span>
             )}
         </pre>
     );
@@ -69,76 +75,83 @@ export function TextPreview({ url }: { url: string }) {
 /**
  * A file, previewed by kind: an image at full size, text in a `<pre>`,
  * anything else as its details. Download, move or rename, and delete.
+ * Its words load on demand (media.preview).
  */
-export function MediaPreview({
-    item,
-    onClose,
-    onMove,
-    onDelete,
-}: {
-    item: MediaItem;
-    onClose: () => void;
-    onMove: () => void;
-    onDelete: () => void;
-}) {
-    const Icon = typeIcon(item);
-    return (
-        <Dialog open onOpenChange={(open) => !open && onClose()}>
-            <DialogContent className="max-h-[92svh] overflow-y-auto sm:max-w-4xl" data-slot="media-preview">
-                <DialogHeader>
-                    <DialogTitle className="truncate pr-8">{item.name}</DialogTitle>
-                    <DialogDescription className="font-mono text-xs break-all">{item.path}</DialogDescription>
-                </DialogHeader>
-                {item.kind === 'image' ? (
-                    <img
-                        src={mediaContentUrl(item.id)}
-                        alt={item.name}
-                        className="max-h-[60svh] w-full rounded-md object-contain"
-                    />
-                ) : item.kind === 'text' ? (
-                    <TextPreview url={mediaContentUrl(item.id)} />
-                ) : (
-                    <div className="flex items-center gap-3 rounded-md bg-muted p-4 text-sm">
-                        <Icon className="size-8 text-muted-foreground" aria-hidden />
-                        <span>No preview for this file. Download it to open it on your device.</span>
-                    </div>
-                )}
-                <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
-                    <dt className="text-muted-foreground">Type</dt>
-                    <dd>
-                        {typeLabel(item)} <span className="text-muted-foreground">({item.mediaType})</span>
-                    </dd>
-                    <dt className="text-muted-foreground">Size</dt>
-                    <dd>{formatSize(item.size)}</dd>
-                    {item.attachments.length > 0 && (
-                        <>
-                            <dt className="text-muted-foreground">From</dt>
-                            <dd>
-                                <AttachedFrom item={item} />
-                            </dd>
-                        </>
+export const MediaPreview = onDemand(
+    ['media.preview'],
+    function MediaPreview({
+        item,
+        onClose,
+        onMove,
+        onDelete,
+    }: {
+        item: MediaItem;
+        onClose: () => void;
+        onMove: () => void;
+        onDelete: () => void;
+    }) {
+        const { t } = useTranslation(['media', 'media.preview']);
+        const typeLabel = useTypeLabel();
+        const savedBy = useSavedBy();
+        const Icon = typeIcon(item);
+        return (
+            <Dialog open onOpenChange={(open) => !open && onClose()}>
+                <DialogContent className="max-h-[92svh] overflow-y-auto sm:max-w-4xl" data-slot="media-preview">
+                    <DialogHeader>
+                        <DialogTitle className="truncate pr-8">{item.name}</DialogTitle>
+                        <DialogDescription className="font-mono text-xs break-all">{item.path}</DialogDescription>
+                    </DialogHeader>
+                    {item.kind === 'image' ? (
+                        <img
+                            src={mediaContentUrl(item.id)}
+                            alt={item.name}
+                            className="max-h-[60svh] w-full rounded-md object-contain"
+                        />
+                    ) : item.kind === 'text' ? (
+                        <TextPreview url={mediaContentUrl(item.id)} />
+                    ) : (
+                        <div className="flex items-center gap-3 rounded-md bg-muted p-4 text-sm">
+                            <Icon className="size-8 text-muted-foreground" aria-hidden />
+                            <span>{t('media.preview:none')}</span>
+                        </div>
                     )}
-                    <dt className="text-muted-foreground">Saved by</dt>
-                    <dd>{item.createdByDotId ? (item.dotName ?? 'A deleted socio') : 'You'}</dd>
-                    <dt className="text-muted-foreground">Updated</dt>
-                    <dd>{formatTime(item.updatedAt)}</dd>
-                </dl>
-                <DialogFooter className="gap-2 sm:justify-between">
-                    <Button variant="ghost" className="text-destructive" onClick={onDelete}>
-                        <Trash2 /> Delete
-                    </Button>
-                    <div className="flex gap-2">
-                        <Button variant="outline" onClick={onMove}>
-                            <FolderInput /> Move or rename
+                    <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+                        <dt className="text-muted-foreground">{t('media.preview:type')}</dt>
+                        <dd>
+                            {typeLabel(item)} <span className="text-muted-foreground">({item.mediaType})</span>
+                        </dd>
+                        <dt className="text-muted-foreground">{t('media.preview:size')}</dt>
+                        <dd>{t('media:size', { size: item.size })}</dd>
+                        {item.attachments.length > 0 && (
+                            <>
+                                <dt className="text-muted-foreground">{t('media.preview:from')}</dt>
+                                <dd>
+                                    <AttachedFrom item={item} />
+                                </dd>
+                            </>
+                        )}
+                        <dt className="text-muted-foreground">{t('media.preview:saved-by')}</dt>
+                        <dd>{savedBy(item)}</dd>
+                        <dt className="text-muted-foreground">{t('media.preview:updated')}</dt>
+                        <dd>{formatTime(item.updatedAt)}</dd>
+                    </dl>
+                    <DialogFooter className="gap-2 sm:justify-between">
+                        <Button variant="ghost" className="text-destructive" onClick={onDelete}>
+                            <Trash2 /> {t('media.preview:delete')}
                         </Button>
-                        <Button asChild>
-                            <a href={mediaContentUrl(item.id, true)} download={item.name}>
-                                <Download /> Download
-                            </a>
-                        </Button>
-                    </div>
-                </DialogFooter>
-            </DialogContent>
-        </Dialog>
-    );
-}
+                        <div className="flex gap-2">
+                            <Button variant="outline" onClick={onMove}>
+                                <FolderInput /> {t('media.preview:move')}
+                            </Button>
+                            <Button asChild>
+                                <a href={mediaContentUrl(item.id, true)} download={item.name}>
+                                    <Download /> {t('media.preview:download')}
+                                </a>
+                            </Button>
+                        </div>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
+        );
+    },
+);

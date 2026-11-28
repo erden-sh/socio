@@ -1,0 +1,14 @@
+{
+    "failed": "Shown in place of a text file's preview when it could not load (on Media and in a chat's attachment viewer).",
+    "loading": "Shown while a text file's preview loads.",
+    "first-part": "Under a long text file's preview: only its first 256 KB show. Write the size the way your language does.",
+    "none": "Shown for a file that has no preview (not a picture or text).",
+    "type": "Label in the file's details: its type (PNG, Markdown, PDF…).",
+    "size": "Label in the details: its size.",
+    "from": "Label in the details: the chat it was attached in.",
+    "saved-by": "Label in the details: who saved it, the person or a socio.",
+    "updated": "Label in the details: when it last changed.",
+    "delete": "Button that asks before deleting the file.",
+    "move": "Button that opens the dialog to move or rename the file.",
+    "download": "Button that downloads the file."
+}

@@ -1,0 +1,49 @@
+{
+    "title": "Data",
+    "crumb-dataset": "Dataset",
+    "size": "{{size, bytes}}",
+    "usage": {
+        "label": "Data space used",
+        "line": "{{used, bytes}} of {{max, bytes}} used ({{share, number}}%)"
+    },
+    "kind": {
+        "written-by": "Written by {{plugin}}",
+        "was-written-by": "Was written by {{plugin}}",
+        "shared-with": "Shared with {{socio}}",
+        "shared-with-unknown": "Shared with a socio",
+        "workspace": "Workspace · {{socio}}",
+        "workspace-unknown": "Workspace · a socio",
+        "shared-by": "Shared by {{owner}}",
+        "deleted-socio": "From a deleted socio",
+        "scratch": "Scratch · {{socio}}",
+        "scratch-unknown": "Scratch · Socio",
+        "space": "Shared with a Space",
+        "dataset": "Dataset"
+    },
+    "access": {
+        "label": "Access",
+        "read": "Read",
+        "write": "Read and write"
+    },
+    "audit": {
+        "empty": "Nothing recorded yet.",
+        "when": "When",
+        "who": "Who",
+        "action": "Action",
+        "on": "On",
+        "outcome": "Outcome",
+        "detail": "Detail",
+        "you": "You",
+        "system": "Socio",
+        "plugin": "Plugin",
+        "computer": "{{socio}} (computer)",
+        "deleted": "A deleted socio",
+        "deleted-computer": "A deleted socio (computer)",
+        "outcomes": {
+            "ok": "ok",
+            "denied": "denied",
+            "error": "error",
+            "pending": "pending"
+        }
+    }
+}
