@@ -29,6 +29,15 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### Changed
+
+- **A cleaner sign-in page.** Every button on the sign-in page is now the same size, with its icon and words centered: **Sign in with a passkey** (now with a key icon), **Continue with Google** and **Continue with Apple** (with their logos), then an "or" before email and password. **Sign in** is in Socio's mint instead of the old purple, and the line about invitations under **Forgot password?** is gone. **Settings → Account** shows the Google and Apple logos on their Link and Unlink buttons.
+
+### Fixed
+
+- **Continue with Google** and **Continue with Apple** on the sign-in page showed as plain text instead of buttons.
+- After choosing a Google or Apple account, the website could stop on a plain white "Finishing signing in…" page until you clicked **Continue**. It now goes on by itself, even without JavaScript, and looks like the rest of Socio.
+
 ## v0.59.0 (2026-11-28)
 
 You can now sign in to the website with Google or Apple, on deployments connected to Socio's cloud. The code in Add a device goes in boxes, the Socio app can remove a workspace from the device, and more of the web is ready for other languages.
