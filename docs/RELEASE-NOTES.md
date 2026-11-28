@@ -29,6 +29,15 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+## v0.59.0 (2026-11-28)
+
+You can now sign in to the website with Google or Apple, on deployments connected to Socio's cloud. The code in Add a device goes in boxes, the Socio app can remove a workspace from the device, and more of the web is ready for other languages.
+
+- Sign in with Google or Apple on the website
+- Add a device's code in boxes (CB-575)
+- Remove a workspace from the Socio app with a long press (CB-573)
+- More of the web ready for other languages
+
 ### New
 
 - **Sign in with Google or Apple on the website.** The sign-in page offers **Continue with Google** and **Continue with Apple** for people who linked one of those accounts, and anyone signed in can link or unlink Google and Apple under **Settings → Account**, so a link works on the website and in the Socio app alike. It goes through Socio's sign-in page at auth.socio.sh, so the server still holds no Google or Apple client id; as in the app, it finds only an account that linked that Google or Apple account and never makes one. It needs the cloud connection with `social:verify` and the cloud's website flow, and a provider shows only while the cloud offers it for the web. The access policy keeps one switch per provider, now named **Google (app and website)** and **Apple (app and website)**.
