@@ -208,12 +208,16 @@ export interface DeviceSignInEvent {
 export interface SocialVerifier {
     /** The providers offered now, with Google's server client id; null while none can be verified. */
     config(): Promise<{ google?: { serverClientId: string; web?: true }; apple?: { web?: true } } | null>;
-    verify(input: {
-        provider: SocialProvider;
-        idToken: string;
-        nonce: string;
-    }): Promise<
-        | { ok: true; provider: SocialProvider; sub: string; email?: string; emailVerified?: boolean; nonce: string }
+    verify(input: { provider: SocialProvider; idToken: string; nonce: string }): Promise<
+        | {
+              ok: true;
+              provider: SocialProvider;
+              sub: string;
+              email?: string;
+              emailVerified?: boolean;
+              hostedDomain?: string;
+              nonce: string;
+          }
         | { ok: false; code: 'invalid_token' | 'nonce_invalid' | 'too_many' | 'provider_unavailable' }
     >;
     /**
@@ -228,11 +232,16 @@ export interface SocialVerifier {
         { ok: true; url: string } | { ok: false; code: 'provider_unavailable' | 'too_many'; retryAfterS?: number }
     >;
     /** The result the browser brought back, redeemed for the person; the nonce is the statement's. */
-    redeemWeb?(input: {
-        provider: SocialProvider;
-        result: string;
-    }): Promise<
-        | { ok: true; provider: SocialProvider; sub: string; email?: string; emailVerified?: boolean; nonce: string }
+    redeemWeb?(input: { provider: SocialProvider; result: string }): Promise<
+        | {
+              ok: true;
+              provider: SocialProvider;
+              sub: string;
+              email?: string;
+              emailVerified?: boolean;
+              hostedDomain?: string;
+              nonce: string;
+          }
         | { ok: false; code: 'invalid_token' | 'nonce_invalid' | 'too_many' | 'provider_unavailable' }
     >;
 }

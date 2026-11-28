@@ -159,9 +159,15 @@ export interface SocialPerson {
     provider: SocialProviderId;
     /** The provider's stable subject id. */
     sub: string;
-    /** For display only: never used to find an account. */
+    /**
+     * Shown with the link, and the one way a sign-in may find an account
+     * without one: verified, and only where the provider is the address's
+     * authority (auth/social-auto-link.ts).
+     */
     email?: string;
     emailVerified?: boolean;
+    /** Google's `hd`: the Google Workspace domain the account belongs to, absent for others. */
+    hostedDomain?: string;
     /** The raw nonce the token was made with, as this server issued it. */
     nonce: string;
 }

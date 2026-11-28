@@ -15,7 +15,7 @@
  *   → 200 `{statement}`, a compact JWS: header `alg: EdDSA`, `typ: social+jwt`,
  *   `kid`; claims `iss` (the issuer), `aud` (this deployment's id),
  *   `provider`, `sub`, `nonce`, `iat`, `exp` (`iat` + 60 s), and `email`,
- *   `emailVerified` when the token had them. A 403 (`insufficient_scope`)
+ *   `emailVerified` and `hostedDomain` (Google's `hd`) when the token had them. A 403 (`insufficient_scope`)
  *   means the deployment lacks `social:verify`.
  *
  * - `POST /v1/social/web/start` `{provider, purpose, nonce}` → 200
@@ -460,6 +460,7 @@ export class CloudSocial implements SocialVerificationShape {
             return bad('sub');
         }
         const email = text(claims.email, 320);
+        const hostedDomain = text(claims.hostedDomain, 253);
         return {
             ok: true,
             provider: input.provider,
@@ -467,6 +468,7 @@ export class CloudSocial implements SocialVerificationShape {
             nonce,
             ...(email ? { email } : {}),
             ...(typeof claims.emailVerified === 'boolean' ? { emailVerified: claims.emailVerified } : {}),
+            ...(hostedDomain ? { hostedDomain } : {}),
         };
     }
 }

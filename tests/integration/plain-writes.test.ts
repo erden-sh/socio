@@ -69,7 +69,7 @@ const KNOWN = new Map<string, number>([
     // connection like the above: a nonce made and used up, a link made or
     // replaced and an unlink, and the sessions an unlinked one made, each in one
     // SAVEPOINT (social-sign-in.ts `atomically`).
-    ['src/server/auth/social-sign-in.ts', 7],
+    ['src/server/auth/social-sign-in.ts', 8],
     // Google and Apple on the website, the same way: a flow's nonce made (with
     // the day-old ones cleaned up, in one SAVEPOINT), dropped when the cloud
     // made no page, its one redeem taken, and used up (or spent on a refusal).
