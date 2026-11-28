@@ -1,0 +1,147 @@
+{
+    "loading": "Loading…",
+    "load-failed": "Could not load.",
+    "save-failed": "Could not save.",
+    "models": {
+        "title": "Models",
+        "description": "The only models a coding session can use, each on one of the shared backends. A session uses just the model its approval card names. Models on an outside provider are offered only for the repositories you allow below; the others keep code on your own servers.",
+        "empty": "No models are listed yet.",
+        "line": "{{upstream}} on {{backend}} · up to {{tokens, number}} output tokens",
+        "line_host": "{{upstream}} on {{backend}} ({{host}}) · up to {{tokens, number}} output tokens",
+        "removed-backend": "a removed backend",
+        "outside": "Outside provider",
+        "own": "Your servers",
+        "off": "Off",
+        "not-ready": "Backend not ready",
+        "edit": "Edit",
+        "remove": "Remove",
+        "removed": "Model removed",
+        "add": "Add a model",
+        "no-backends": "Add a shared backend under Settings → Platform first."
+    },
+    "repositories": {
+        "label": "Allowed for these repositories (code from them goes to {{host}})",
+        "label_unknown": "Allowed for these repositories (code from them goes to this provider)",
+        "placeholder": "owner/name, one a line",
+        "saved": "Repositories saved",
+        "invalid": "“{{name}}” is not owner/name."
+    },
+    "form": {
+        "name": "Name (what the agent asks for)",
+        "label": "Label (on the approval card)",
+        "label-placeholder": "Homelab (qwen38)",
+        "backend": "Backend",
+        "backend-option": "{{label}}",
+        "backend-option_host": "{{label}} ({{host}})",
+        "backend-option_not-ready": "{{label}} — not ready",
+        "backend-option_host-not-ready": "{{label}} ({{host}}) — not ready",
+        "upstream": "Upstream model",
+        "max-output": "Max output tokens",
+        "context": "Context window (optional)",
+        "where": "Where code goes",
+        "where-auto": "By the backend’s address (your servers)",
+        "where-auto_outside": "By the backend’s address (outside provider)",
+        "where-no": "Your servers",
+        "where-yes": "An outside provider",
+        "images": "Takes images",
+        "on": "On",
+        "done": "Done",
+        "add": "Add model",
+        "cancel": "Cancel",
+        "saved": "Model saved",
+        "added": "Model added",
+        "add-failed": "Could not add. Retry.",
+        "invalid-name": "The name is lowercase letters, digits, periods, dashes and underscores.",
+        "missing": "Give the model a label and an upstream model.",
+        "invalid-output": "Max output tokens is a whole number.",
+        "invalid-context": "The context window is at least {{min, number}} tokens."
+    },
+    "limits": {
+        "title": "Limits",
+        "description": "Token budgets per session, and per person and per socio over a rolling 24 hours, plus how much may run at once. There is no server-wide token budget: these bound the total.",
+        "default": "Server default {{value, number}} ({{env}}).",
+        "invalid": "{{label}}: use a whole number from {{min, number}} to {{max, number}}.",
+        "saved": "Coding limits saved",
+        "reset": "Use the server’s defaults",
+        "reset-done": "Coding limits back to the server’s defaults",
+        "sessionTokens": {
+            "label": "Tokens per session",
+            "help": "Prompt and completion tokens one coding session may use in all."
+        },
+        "personDailyTokens": {
+            "label": "Tokens per person, last 24 hours",
+            "help": "Across all of a person’s coding sessions, over a rolling 24 hours."
+        },
+        "socioDailyTokens": {
+            "label": "Tokens per socio, last 24 hours",
+            "help": "Across everyone’s coding sessions on one socio, over a rolling 24 hours."
+        },
+        "sessionsPerPerson": {
+            "label": "Sessions at once per person",
+            "help": "Coding sessions one person may have running."
+        },
+        "sessionsPerSocio": {
+            "label": "Sessions at once per socio",
+            "help": "Coding sessions running on one socio, for everyone."
+        },
+        "sessionsPerInstance": {
+            "label": "Sessions at once on this server",
+            "help": "Coding sessions running on this server in all."
+        },
+        "requestsPerMinute": {
+            "label": "Model requests a minute per session",
+            "help": "Counted on each server process, so at most doubled while a deploy overlaps."
+        },
+        "inFlightPerSession": {
+            "label": "Model requests in flight per session",
+            "help": "Counted across server processes."
+        },
+        "inFlightPerPerson": {
+            "label": "Model requests in flight per person",
+            "help": "Counted across server processes."
+        },
+        "inFlightPerInstance": {
+            "label": "Model requests in flight on this server",
+            "help": "Counted across server processes."
+        }
+    },
+    "plans": {
+        "title": "Personal plans",
+        "description": "Let people run their own coding sessions on their own ChatGPT plan, the one they connected under Account → Inference, instead of a model listed above. The repository’s code then goes to OpenAI through that person’s plan, for any listed repository they may use; the session’s card says so. Never in rooms, and never for anyone else’s sessions. Socio holds the person’s sign-in; the sandbox never sees it.",
+        "toggle": "People may use their own plan for their own coding sessions",
+        "default": "Server default: off",
+        "default_on": "Server default: on",
+        "changed": "changed here",
+        "saved": "Personal plans saved",
+        "save-failed": "Could not save. Retry.",
+        "use-default": "Use the server default"
+    },
+    "agents": {
+        "title": "Coding agents",
+        "description": "The coding agents a socio may start a session with. Each runs in the session’s sandbox and reaches models only through Socio’s model gateway, with the session’s own short-lived credential, so the models, budgets and limits above apply to all of them. The person’s card names the agent. To turn one off, list it in <code>CODING_HARNESSES_DISABLED</code> on the server.",
+        "default": "Default",
+        "off": "Turned off",
+        "available": "Available",
+        "models": "Models",
+        "route": "Through Socio’s model gateway",
+        "route_personal": "Through Socio’s model gateway; may run on a person’s own plan",
+        "route_subscription": "Directly with a subscription, outside Socio’s gateway",
+        "route_subscription-personal": "Directly with a subscription, outside Socio’s gateway; may run on a person’s own plan",
+        "built-for": "Built for",
+        "checked": "Terms checked",
+        "not-checked": "Not checked yet",
+        "terms": "Terms"
+    },
+    "usage": {
+        "title": "Usage, last 24 hours",
+        "description": "Tokens through the model gateway. Prompts and answers are never stored, only these counts.",
+        "none": "None.",
+        "name": "Name",
+        "requests": "Requests",
+        "prompt": "Prompt",
+        "completion": "Completion",
+        "by-person": "By person",
+        "by-socio": "By socio",
+        "by-model": "By model"
+    }
+}

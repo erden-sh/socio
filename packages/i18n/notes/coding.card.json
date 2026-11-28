@@ -1,0 +1,19 @@
+{
+    "wants": "First line of an approval card asking the person to let a socio (an AI agent) work on a code repository. <strong> wraps {{socio}}, the socio's name, and {{duration}} (\"30 minutes\", \"2 hours\"); <repo> wraps {{repository}}, as owner/name. Keep the tags.",
+    "minutes": "How long the session may last, in minutes; it fills {{duration}} above.",
+    "hours": "How long the session may last, in whole hours; it fills {{duration}} above.",
+    "agent": "Term on the approval card: the coding agent (the program that edits code) the session runs.",
+    "agent-route": "The coding agent and how it reaches models. {{agent}} is its name (a product, not translated); Socio's model gateway is the server's own route to the models. The _subscription form: it uses a subscription, outside that gateway.",
+    "base": "Term: the base branch the session starts from (a branch name follows).",
+    "branch": "Term: the branch the session pushes to (a branch name pattern follows).",
+    "model": "Term: the model the session uses.",
+    "model-route": "The model and where it runs. {{model}} is its name. Plain form: on the operator's servers. _plan: on the person's own plan. _outside: at {{host}}, an outside provider's host name. _outside-unknown: at an outside provider whose host isn't known.",
+    "budget": "Term: how many tokens the session may use.",
+    "budget-tokens": "The token budget; {{n}} is a number written short (\"2M\").",
+    "plan": "Warning when the session runs on the person's own AI plan. {{plan}} is the plan's name (as ChatGPT Plus). OpenAI is a company's name.",
+    "outside": "Warning: the code goes to {{host}}, an outside provider's host name. The _unknown form, when the host isn't known.",
+    "can": "Heading of the list of what the session may do (the server's own lines follow, in English).",
+    "visible": "Warning in a room (a group chat): what the socio writes is seen by everyone in it. {{socio}} is the socio's name, {{room}} the room's name.",
+    "says": "Caption above the socio's own words about the task, quoted. {{socio}} is its name.",
+    "runtime": "An approval card's line when a coding agent asks to run a command or make a change. {{socio}} is the socio's name, {{kind}} the kind of request (from the server, in English), {{repository}} as owner/name."
+}

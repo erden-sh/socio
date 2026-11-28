@@ -1,6 +1,8 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
+import { useTranslation } from '@socio/i18n/react';
 import type { GatewayExchangeView, GatewayExchangesPage } from '@socio/shared/coding/coding-sessions';
+import { dateTimeFormat } from '@socio/shared/locale';
 import { inertText } from '@socio/shared/text/inert-text';
 
 import { api, ApiError } from '../../lib/api';
@@ -20,10 +22,12 @@ import { Button } from '@/components/ui/button';
  */
 
 const inert = (value: string, max = 200) => inertText(value, { max });
+const time = dateTimeFormat({ timeStyle: 'medium' });
 
 /** One row of the exchange log. */
 function ExchangeRow({ exchange }: { exchange: GatewayExchangeView }) {
-    const when = new Date(exchange.requestAt).toLocaleTimeString();
+    const { t } = useTranslation(['coding.session']);
+    const when = time.format(exchange.requestAt);
     return (
         <li className="grid min-w-0 gap-0.5">
             <p className="m-0 [overflow-wrap:anywhere]">
@@ -41,15 +45,30 @@ function ExchangeRow({ exchange }: { exchange: GatewayExchangeView }) {
                 {inert(exchange.route, 120)}
             </p>
             <p className="m-0 text-xs text-muted-foreground">
-                {exchange.requestBytes ?? 0}→{exchange.responseBytes ?? 0} bytes
-                {exchange.requestHash && <span className="ml-1">req {inert(exchange.requestHash, 16)}</span>}
-                {exchange.responseHash && <span className="ml-1">res {inert(exchange.responseHash, 16)}</span>}
+                {t('coding.session:exchanges.bytes', {
+                    request: exchange.requestBytes ?? 0,
+                    response: exchange.responseBytes ?? 0,
+                })}
+                {exchange.requestHash && (
+                    <span className="ml-1">
+                        {t('coding.session:exchanges.request-hash', { hash: inert(exchange.requestHash, 16) })}
+                    </span>
+                )}
+                {exchange.responseHash && (
+                    <span className="ml-1">
+                        {t('coding.session:exchanges.response-hash', { hash: inert(exchange.responseHash, 16) })}
+                    </span>
+                )}
             </p>
         </li>
     );
 }
 
 export function CodingExchangesSection({ id }: { id: string }) {
+    const { t } = useTranslation(['coding.session']);
+    // The latest t, for a load that answers after the language changed.
+    const latestT = useRef(t);
+    latestT.current = t;
     const [open, setOpen] = useState(false);
     const [rows, setRows] = useState<GatewayExchangeView[]>([]);
     const [after, setAfter] = useState(0);
@@ -70,7 +89,9 @@ export function CodingExchangesSection({ id }: { id: string }) {
             setError(null);
         } catch (failure) {
             setError(
-                failure instanceof ApiError && failure.status === 404 ? null : 'The exchange log couldn’t be loaded.',
+                failure instanceof ApiError && failure.status === 404
+                    ? null
+                    : latestT.current('coding.session:exchanges.load-failed'),
             );
         } finally {
             setLoading(false);
@@ -88,7 +109,7 @@ export function CodingExchangesSection({ id }: { id: string }) {
                     void load(0);
                 }}
             >
-                Show gateway exchanges
+                {t('coding.session:exchanges.show')}
             </Button>
         );
     }
@@ -96,16 +117,16 @@ export function CodingExchangesSection({ id }: { id: string }) {
     return (
         <div className="grid min-w-0 gap-1.5">
             <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                <span className="text-xs font-medium">Gateway exchanges</span>
+                <span className="text-xs font-medium">{t('coding.session:exchanges.title')}</span>
                 <a
                     href={`/api/gateway/sessions/${encodeURIComponent(id)}/exchanges/export`}
                     className="text-xs underline underline-offset-3"
                     download
                 >
-                    Export as JSON Lines
+                    {t('coding.session:exchanges.export')}
                 </a>
                 <Button type="button" size="sm" variant="ghost" onClick={() => setOpen(false)}>
-                    Hide
+                    {t('coding.session:exchanges.hide')}
                 </Button>
             </div>
             {error && (
@@ -114,7 +135,7 @@ export function CodingExchangesSection({ id }: { id: string }) {
                 </p>
             )}
             {rows.length === 0 && !loading && !error && (
-                <p className="m-0 text-xs text-muted-foreground">No gateway exchanges logged yet.</p>
+                <p className="m-0 text-xs text-muted-foreground">{t('coding.session:exchanges.empty')}</p>
             )}
             <ol className="m-0 grid min-w-0 list-none gap-1.5 p-0">
                 {rows.map((exchange) => (
@@ -123,7 +144,7 @@ export function CodingExchangesSection({ id }: { id: string }) {
             </ol>
             {rows.length > 0 && (
                 <Button type="button" size="sm" variant="ghost" disabled={loading} onClick={() => void load(after)}>
-                    {loading ? 'Loading…' : 'Load more'}
+                    {loading ? t('coding.session:exchanges.loading') : t('coding.session:exchanges.more')}
                 </Button>
             )}
         </div>
