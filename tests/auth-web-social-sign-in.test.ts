@@ -907,15 +907,21 @@ describe('what the sign-in page offers', () => {
 // social-auto-link.ts), here through the real cloud adapter's statement.
 describe('the automatic link by verified email', () => {
     type Claims = { email?: string; emailVerified?: boolean; hostedDomain?: string };
-    async function auto(options: { mailer?: 'none' | 'fails' } = {}) {
+    async function auto(options: { mailer?: 'none' | 'fails' | 'held' } = {}) {
         const mails: { to: string; subject: string; text: string }[] = [];
+        // 'held': each email waits for `release` (true: sent, false: it fails).
+        let asked!: () => void;
+        const mailAsked = new Promise<void>((resolve) => (asked = resolve));
+        let release!: (sent: boolean) => void;
+        const released = new Promise<boolean>((resolve) => (release = resolve));
         const b = await brain(
             options.mailer === 'none'
                 ? {}
                 : {
                       mailer: {
                           send: async (message) => {
-                              if (options.mailer === 'fails') {
+                              asked();
+                              if (options.mailer === 'fails' || (options.mailer === 'held' && !(await released))) {
                                   throw new Error('smtp down');
                               }
                               mails.push(message);
@@ -934,7 +940,10 @@ describe('the automatic link by verified email', () => {
                     "SELECT userId, providerId, accountId FROM auth_account WHERE providerId IN ('google-native', 'apple-native') ORDER BY providerId, accountId",
                 )
                 .all();
-        return { ...b, mails, signInAs, links };
+        const pending = () => b.db.prepare('SELECT count(*) AS n FROM auth_social_pending_link').get();
+        const sessions = (accountId: string) =>
+            b.db.prepare('SELECT count(*) AS n FROM auth_session WHERE userId = ?').get(accountId);
+        return { ...b, mails, signInAs, links, pending, sessions, mailAsked, release };
     }
 
     const accepted = [
@@ -1087,7 +1096,7 @@ describe('the automatic link by verified email', () => {
         expect(logs).toContain('Social sign-in: no automatic link (this server sends no email).');
     });
 
-    it('undoes the link when the notice can’t be sent', async () => {
+    it('makes no link when the notice can’t be sent', async () => {
         const b = await auto({ mailer: 'fails' });
         await b.account('ada@gmail.com', 'Ada');
         const { jar, error } = await b.signInAs('google', 'google-sub-ada', vouched);
@@ -1118,14 +1127,81 @@ describe('the automatic link by verified email', () => {
         expect(b.db.prepare('SELECT count(*) AS n FROM auth_user').get()).toEqual(accounts);
     });
 
-    it('makes one link of two sign-ins at once', async () => {
+    // While its notice is out, a link is pending: no sign-in can use it.
+    it.each([
+        ['the email is sent: the first signs in, and the link is made', true],
+        ['the email fails: nobody signs in, and no link is made', false],
+    ] as const)('a second sign-in while the notice is out is not_linked; %s', async (_, sent) => {
+        const b = await auto({ mailer: 'held' });
+        const ada = await b.account('ada@gmail.com', 'Ada');
+        const first = b.signInAs('google', 'google-sub-ada', vouched);
+        await b.mailAsked;
+        expect(b.pending()).toEqual({ n: 1 });
+        expect(b.links()).toEqual([]);
+        const second = await b.signInAs('google', 'google-sub-ada', vouched);
+        expect(second.error).toBe('social_not_linked');
+        expect(second.jar.cookies.has(SESSION)).toBe(false);
+        expect(b.sessions(ada.id)).toEqual({ n: 0 });
+        b.release(sent);
+        const done = await first;
+        expect(b.pending()).toEqual({ n: 0 });
+        if (sent) {
+            expect(done.error).toBeNull();
+            expect(await b.signedIn(done.jar)).not.toBeNull();
+            expect(b.links()).toEqual([{ userId: ada.id, providerId: 'google-native', accountId: 'google-sub-ada' }]);
+            expect(b.sessions(ada.id)).toEqual({ n: 1 });
+        } else {
+            expect(done.error).toBe('social_not_linked');
+            expect(done.jar.cookies.has(SESSION)).toBe(false);
+            expect(b.links()).toEqual([]);
+            expect(b.sessions(ada.id)).toEqual({ n: 0 });
+        }
+    });
+
+    it('makes no link when the notice takes too long, nor when it is sent after', async () => {
+        const b = await auto({ mailer: 'held' });
+        b.provider.socialSignIn().noticeMs = 100;
+        const ada = await b.account('ada@gmail.com', 'Ada');
+        const first = b.signInAs('google', 'google-sub-ada', vouched);
+        await b.mailAsked;
+        expect((await b.signInAs('google', 'google-sub-ada', vouched)).error).toBe('social_not_linked');
+        expect((await first).error).toBe('social_not_linked');
+        b.release(true);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(b.links()).toEqual([]);
+        expect(b.pending()).toEqual({ n: 0 });
+        expect(b.sessions(ada.id)).toEqual({ n: 0 });
+    });
+
+    it('makes no link when the method is turned off while the notice is out', async () => {
+        const b = await auto({ mailer: 'held' });
+        const ada = await b.account('ada@gmail.com', 'Ada');
+        const first = b.signInAs('google', 'google-sub-ada', vouched);
+        await b.mailAsked;
+        b.savePolicy({ google: false });
+        b.release(true);
+        expect((await first).error).toBe('social_method_off');
+        expect(b.links()).toEqual([]);
+        expect(b.pending()).toEqual({ n: 0 });
+        expect(b.sessions(ada.id)).toEqual({ n: 0 });
+    });
+
+    it('never signs in with a pending link a crash left behind, which expires and is cleared', async () => {
         const b = await auto();
         const ada = await b.account('ada@gmail.com', 'Ada');
-        const [one, two] = await Promise.all([
-            b.signInAs('google', 'google-sub-ada', vouched),
-            b.signInAs('google', 'google-sub-ada', vouched),
-        ]);
-        expect([one.error, two.error]).toEqual([null, null]);
+        b.db
+            .prepare(
+                `INSERT INTO auth_social_pending_link(id, providerId, accountId, userId, linkEmail, createdAt, expiresAt)
+             VALUES ('left', 'google-native', 'google-sub-ada', ?, 'ada@gmail.com', ?, ?)`,
+            )
+            .run(ada.id, Date.now(), Date.now() + 10 * 60_000);
+        expect((await b.signInAs('google', 'google-sub-ada', vouched)).error).toBe('social_not_linked');
+        expect((await b.signInAs('google', 'google-sub-ada', {})).error).toBe('social_not_linked');
+        expect(b.sessions(ada.id)).toEqual({ n: 0 });
+        expect(b.mails).toEqual([]);
+        b.db.prepare("UPDATE auth_social_pending_link SET expiresAt = ? WHERE id = 'left'").run(Date.now() - 1);
+        expect((await b.signInAs('google', 'google-sub-ada', vouched)).error).toBeNull();
+        expect(b.db.prepare('SELECT id FROM auth_social_pending_link').all()).toEqual([]);
         expect(b.links()).toEqual([{ userId: ada.id, providerId: 'google-native', accountId: 'google-sub-ada' }]);
         expect(b.mails).toHaveLength(1);
     });

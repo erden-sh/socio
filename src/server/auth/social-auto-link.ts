@@ -20,7 +20,11 @@ import type { SocialProvider } from '@socio/shared/device-sign-in';
  *    private relay address never is.
  * 4. Exactly one account has that email, active and a person's, with no
  *    other subject of this provider linked.
- * 5. The workspace can email the person a notice (the caller sends it).
+ * 5. The workspace can email the person a notice (the caller sends it,
+ *    and makes the link only once it was sent).
+ *
+ * Neither the subject nor the account may have a pending automatic link
+ * (`auth_social_pending_link`, one waiting on its notice) meanwhile.
  *
  * The access policy's per-provider switch is the caller's to check.
  */
@@ -65,7 +69,9 @@ export type AutoLinkMiss =
     | 'account email unverified'
     | 'account inactive'
     | 'not a person'
-    | 'another subject linked';
+    | 'another subject linked'
+    | 'subject linked'
+    | 'pending';
 
 /**
  * The one account `email` (already vouched for) may link to, or why none.
@@ -76,7 +82,17 @@ export function autoLinkAccount(
     db: DatabaseSync,
     providerId: string,
     email: string,
+    /** The provider's subject to link. */
+    sub: string,
 ): { ok: true; accountId: string } | { ok: false; why: AutoLinkMiss } {
+    if (db.prepare('SELECT 1 FROM auth_account WHERE providerId = ? AND accountId = ?').get(providerId, sub)) {
+        return { ok: false, why: 'subject linked' };
+    }
+    if (
+        db.prepare('SELECT 1 FROM auth_social_pending_link WHERE providerId = ? AND accountId = ?').get(providerId, sub)
+    ) {
+        return { ok: false, why: 'pending' };
+    }
     const rows = db
         .prepare('SELECT id, appUserId, emailVerified, banned FROM auth_user WHERE lower(email) = ? LIMIT 2')
         .all(email) as { id: string; appUserId: string | null; emailVerified: unknown; banned: unknown }[];
@@ -98,6 +114,11 @@ export function autoLinkAccount(
     }
     if (db.prepare('SELECT 1 FROM auth_account WHERE userId = ? AND providerId = ?').get(row.id, providerId)) {
         return { ok: false, why: 'another subject linked' };
+    }
+    if (
+        db.prepare('SELECT 1 FROM auth_social_pending_link WHERE userId = ? AND providerId = ?').get(row.id, providerId)
+    ) {
+        return { ok: false, why: 'pending' };
     }
     return { ok: true, accountId: row.id };
 }

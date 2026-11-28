@@ -464,6 +464,8 @@ it('gives a fresh database and a release-1 database the same schema, keeping its
         ['auth_session', 0],
         // CB-570: native Google and Apple sign-in's nonces (auth 17).
         ['auth_social_nonce', 0],
+        // Automatic links waiting on their notice email (auth 19).
+        ['auth_social_pending_link', 0],
         // The website's Google and Apple flows' nonces (auth 18).
         ['auth_social_web_nonce', 0],
         ['auth_user', 0],

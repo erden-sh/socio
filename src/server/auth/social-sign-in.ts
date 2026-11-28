@@ -38,8 +38,10 @@ import { autoLinkAccount, autoLinkNotice, vouchedEmail, type StatedEmail } from 
  * same session.
  */
 
-/** How long an automatic link's notice may take to send before the link is undone. */
+/** How long an automatic link's notice may take to send before no link is made. */
 export const AUTO_LINK_NOTICE_MS = 15_000;
+/** How long a pending automatic link lives: one a crash left behind expires then. */
+export const PENDING_LINK_MS = 10 * 60_000;
 
 /** How long a nonce waits for its token; and how long used and expired ones are kept. */
 export const SOCIAL_NONCE_MS = 5 * 60_000;
@@ -147,6 +149,9 @@ const NONCE_MATCH = `nonceHash = ? AND provider = ? AND purpose = ? AND usedAt I
 
 /** The nonces, the links and the verifier, over the auth database. */
 export class SocialSignIn {
+    /** How long an automatic link's notice may take to send (tests shorten it). */
+    noticeMs = AUTO_LINK_NOTICE_MS;
+
     constructor(
         private readonly deps: {
             db: () => DatabaseSync;
@@ -352,9 +357,14 @@ export class SocialSignIn {
      * nonce used up (`claim`) in one unit of work with the lookup, and the
      * app's sign-in and the website's both come here. An existing link
      * wins. Without one, the one account the statement's email may link
-     * to (social-auto-link.ts) is linked in that same unit, so two
-     * sign-ins at once make one link; then its owner is emailed, and the
-     * link is undone when that fails: no link without a notice.
+     * to (social-auto-link.ts) gets a pending link, in that same unit, in
+     * `auth_social_pending_link`, which no sign-in reads: while its notice
+     * email goes out, the same subject signs in nowhere (another sign-in
+     * meanwhile is `not_linked`). Once the email was sent, a second unit
+     * checks the pending link is still this one's, the method still on and
+     * the account still eligible, and only then makes the link. A failed
+     * or slow email removes it; one a crash left expires and is cleared by
+     * the next attempt. No link without a notice.
      */
     async signInChecked(
         provider: SocialProvider,
@@ -365,7 +375,7 @@ export class SocialSignIn {
         const mailer = this.deps.mailer?.();
         type Found =
             | { ok: true; accountId: string; autoLinked: false }
-            | { ok: true; accountId: string; autoLinked: true; linkId: string; to: string }
+            | { ok: true; accountId: string; autoLinked: true; pendingId: string; to: string }
             | SocialRefusal;
         const found = atomically(this.db, (): Found => {
             if (!claim()) {
@@ -387,18 +397,34 @@ export class SocialSignIn {
             if (!sessionAllowed(provider, this.deps.saved())) {
                 return socialRefusal('method_off');
             }
-            const account = autoLinkAccount(this.db, providerId, email);
+            const now = Date.now();
+            // A pending link a crash left behind never becomes a link: it expires here.
+            this.db.prepare('DELETE FROM auth_social_pending_link WHERE expiresAt <= ?').run(now);
+            const account = autoLinkAccount(this.db, providerId, email, checked.sub);
             if (!account.ok) {
                 this.deps.log(`Social sign-in: no automatic link (${account.why}).`);
                 return socialRefusal('not_linked');
             }
-            const { id } = this.insertLink(account.accountId, providerId, checked.sub, checked.email);
-            return { ok: true, accountId: account.accountId, autoLinked: true, linkId: id, to: email };
+            const pendingId = randomUUID();
+            this.db
+                .prepare(
+                    'INSERT INTO auth_social_pending_link(id, providerId, accountId, userId, linkEmail, createdAt, expiresAt) VALUES (?, ?, ?, ?, ?, ?, ?)',
+                )
+                .run(
+                    pendingId,
+                    providerId,
+                    checked.sub,
+                    account.accountId,
+                    checked.email ?? null,
+                    now,
+                    now + PENDING_LINK_MS,
+                );
+            return { ok: true, accountId: account.accountId, autoLinked: true, pendingId, to: email };
         });
         if (!found.ok || !found.autoLinked) {
             return found;
         }
-        const { accountId, linkId, to } = found;
+        const { accountId, pendingId, to } = found;
         const notice = autoLinkNotice(provider, this.deps.origin!);
         let timer: ReturnType<typeof setTimeout> | undefined;
         const sent = await Promise.race([
@@ -407,19 +433,37 @@ export class SocialSignIn {
                 () => false,
             ),
             new Promise<false>((resolve) => {
-                timer = setTimeout(() => resolve(false), AUTO_LINK_NOTICE_MS);
+                timer = setTimeout(() => resolve(false), this.noticeMs);
             }),
         ]);
         clearTimeout(timer);
-        if (!sent) {
-            // Undone, with any session it made meanwhile.
-            atomically(this.db, () => {
-                if (this.db.prepare('DELETE FROM auth_account WHERE id = ?').run(linkId).changes) {
-                    this.endSessions(accountId, provider);
-                }
-            });
-            this.deps.log(`Social sign-in: the automatic ${provider} link was undone (its notice could not be sent).`);
-            return socialRefusal('not_linked');
+        const made = atomically(this.db, (): SocialRefusal | null => {
+            const pending = this.db
+                .prepare('DELETE FROM auth_social_pending_link WHERE id = ? RETURNING expiresAt, linkEmail')
+                .get(pendingId) as { expiresAt: number; linkEmail: string | null } | undefined;
+            if (!sent) {
+                this.deps.log(`Social sign-in: no automatic ${provider} link (its notice could not be sent).`);
+                return socialRefusal('not_linked');
+            }
+            if (!pending || Number(pending.expiresAt) <= Date.now()) {
+                this.deps.log(`Social sign-in: no automatic ${provider} link (it expired while its notice went out).`);
+                return socialRefusal('not_linked');
+            }
+            // What may have changed while the email went out: the policy, the
+            // account (deactivated, its email, another link) and the subject.
+            if (!sessionAllowed(provider, this.deps.saved())) {
+                return socialRefusal('method_off');
+            }
+            const still = autoLinkAccount(this.db, providerId, to, checked.sub);
+            if (!still.ok || still.accountId !== accountId) {
+                this.deps.log(`Social sign-in: no automatic link (${still.ok ? 'account changed' : still.why}).`);
+                return socialRefusal('not_linked');
+            }
+            this.insertLink(accountId, providerId, checked.sub, pending.linkEmail ?? undefined);
+            return null;
+        });
+        if (made) {
+            return made;
         }
         this.deps.log(`Auth: account=${accountId} linked ${provider} sign-in automatically (its verified email).`);
         return { ok: true, accountId, autoLinked: true };
