@@ -29,6 +29,15 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+## v0.60.0 (2026-11-29)
+
+Google and Apple sign-in now link themselves to your account when your email matches, with a code for company addresses. The sign-in page gets a brand panel, and forms on other sites can add rows to a dataset with an intake token.
+
+- Google and Apple link themselves by email
+- A code for company and school addresses
+- A brand panel on the sign-in page
+- Intake tokens for outside forms
+
 ### New
 
 - **Intake tokens for outside forms.** An admin can make an intake token in Settings → Data API for a form on another site, such as a sponsor inquiry form. It may only add rows to one table of one company dataset, and it skips a row that is already there instead of changing it. It doesn't expire unless you give it an expiry, and it stops if its maker is no longer an admin. If you turn it on, each new row also files a card on the Improvements board.
