@@ -1,0 +1,8 @@
+{
+    "audit": {
+        "capability": "Solicitudes",
+        "events": {
+            "executed": "Aprobaciones"
+        }
+    }
+}
