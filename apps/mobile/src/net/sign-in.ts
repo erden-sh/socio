@@ -2,6 +2,8 @@ import {
     type AppVariant,
     DEVICE_AUTH_PATH,
     type DevicePlatform,
+    socialCodeResentSchema,
+    socialCodeSentSchema,
     type SocialProvider,
 } from '@socio/shared/device-sign-in';
 
@@ -51,6 +53,13 @@ import { readJson, readText } from './read-body';
 // `POST /api/auth/device/social/redeem` `{provider, idToken, nonce, installId, platform, label, variant}`,
 // the token the phone's own Google or Apple sign-in made with the nonce the server's
 // `social/start` gave (social-sign-in.ts). Its session answer has no email either.
+//
+// The emailed code (docs/specs/SOCIAL-SIGN-IN-EMAIL-CODE.md): a redeem with `emailCode: true`, sent
+// only to a server whose manifest has `methods.socialEmailCode`, may answer 202 `email_code_sent`
+// with no cookie: a challenge, bound to the redeem's install id, and the account's address masked.
+// The 6 digits go to `POST /api/auth/device/social/code/verify {challenge, code, installId}`, which
+// takes step 2's place and answers as the redeem does; `…/code/resend {challenge, installId}`
+// emails a new code. The challenge and the code go into the requests' bodies and nowhere else.
 
 /** Better Auth's email and password sign-in. */
 export const SIGN_IN_PATH = '/api/auth/sign-in/email';
@@ -274,7 +283,59 @@ export interface RedeemSocialOptions extends StagingOptions {
     /** What the person's device list calls this device (`deviceLabel`). */
     readonly label: string;
     readonly variant: AppVariant;
+    /**
+     * The app can take an emailed code: the redeem carries `emailCode: true`. Only for a server
+     * whose manifest has `methods.socialEmailCode`: an older one refuses the unknown field.
+     */
+    readonly emailCode?: boolean;
 }
+
+/** A Google or Apple sign-in's emailed code, with its challenge, for a device session in `Set-Cookie`. */
+export const SOCIAL_CODE_VERIFY_PATH = `${DEVICE_AUTH_PATH}/social/code/verify`;
+/** A new emailed code for a Google or Apple sign-in's challenge. */
+export const SOCIAL_CODE_RESEND_PATH = `${DEVICE_AUTH_PATH}/social/code/resend`;
+
+/**
+ * A Google or Apple sign-in that needs the code emailed to the account first (202
+ * `email_code_sent`): no session yet. `email` is the account's address as the server masked it.
+ */
+export interface SocialCodeSent {
+    readonly provider: SocialProvider;
+    readonly challenge: string;
+    readonly email: string;
+    readonly expiresAt: string;
+}
+
+/** The redeem's answers: every sign-in's, or the emailed code's challenge. */
+export type SocialRedeemResult = SignInResult | { readonly ok: 'email-code'; readonly sent: SocialCodeSent };
+
+/** The emailed code checked (`POST /api/auth/device/social/code/verify`). */
+export interface VerifySocialCodeOptions extends StagingOptions {
+    readonly challenge: string;
+    /** The 6 digits, as typed. */
+    readonly code: string;
+    /** The redeem's install id: the challenge is bound to it. The body carries it, and the header too. */
+    readonly installId: string;
+}
+
+/** A new emailed code (`POST /api/auth/device/social/code/resend`). */
+export interface ResendSocialCodeOptions {
+    readonly origin: string;
+    readonly fetch: FetchFunction;
+    readonly userAgent: string;
+    readonly challenge: string;
+    /** The redeem's install id. */
+    readonly installId: string;
+    readonly signal?: AbortSignal;
+    readonly now?: () => number;
+}
+
+export type SocialCodeResendResult =
+    | {
+          readonly ok: true;
+          readonly resent: { readonly provider: SocialProvider; readonly email: string; readonly expiresAt: string };
+      }
+    | { readonly ok: false; readonly problem: SignInProblem };
 
 /** Add a device's redeem: the claim, with the verifier, for a device session in `Set-Cookie` once the web typed the digits. */
 export const PAIR_REDEEM_PATH = `${DEVICE_AUTH_PATH}/pair/redeem`;
@@ -356,6 +417,22 @@ const SOCIAL_REDEEM_CODES: ProblemCodes = new Map([
     ['code_invalid', 'unknown'],
 ]);
 
+/**
+ * The emailed code's verify and resend. `code_invalid` is a wrong code with tries left;
+ * `code_expired` a dead challenge (expired, used, its 5 tries spent, another install's); 429
+ * `too_many` asks to wait (`rate-limited`, by its status); `not_linked` the account changed meanwhile.
+ */
+const SOCIAL_CODE_CODES: ProblemCodes = new Map([
+    ['code_invalid', 'code-invalid'],
+    ['code_expired', 'code-expired'],
+    ['not_linked', 'not-linked'],
+    ['not_authorized', 'not-authorized'],
+    ['method_off', 'social-off'],
+    ['deactivated', 'deactivated'],
+    ['BANNED_USER', 'deactivated'],
+    ['provider_unavailable', 'provider-unavailable'],
+]);
+
 /** A code worth keeping: an identifier, never a sentence. */
 const CODE = /^[A-Za-z0-9_.-]{1,64}$/;
 /** An email as the session answer may hold one: short, one `@`, no spaces. */
@@ -370,7 +447,8 @@ type Exchange =
           readonly personName: string | null;
           readonly workspaceName: string;
       }
-    | { readonly ok: false; readonly problem: SignInProblem };
+    | { readonly ok: false; readonly problem: SignInProblem }
+    | { readonly ok: 'email-code'; readonly sent: SocialCodeSent };
 
 /**
  * Signs in to the workspace at `origin` through a fresh staging jar.
@@ -441,27 +519,96 @@ export function redeemPairing(options: RedeemPairingOptions): Promise<SignInResu
  * token and the nonce go into the request's body and nowhere else: no problem, error or log holds
  * them. The person's email comes from Better Auth's session answer, best effort.
  */
-export function redeemSocialToken(options: RedeemSocialOptions): Promise<SignInResult> {
+export function redeemSocialToken(options: RedeemSocialOptions): Promise<SocialRedeemResult> {
     const { provider, idToken, nonce, installId, platform, label, variant } = options;
+    const emailCode = options.emailCode === true;
     return stageSignIn(options, {
         path: SOCIAL_REDEEM_PATH,
-        body: { provider, idToken, nonce, installId, platform, label, variant },
+        // Never `emailCode: false`, and never the flag to a server without the capability: the body is strict.
+        body: { provider, idToken, nonce, installId, platform, label, variant, ...(emailCode ? { emailCode } : {}) },
         personEmail: null,
         codes: SOCIAL_REDEEM_CODES,
+        emailCode: emailCode ? provider : undefined,
     });
+}
+
+/**
+ * Checks a Google or Apple sign-in's emailed code through a fresh staging jar, as
+ * `redeemSocialToken` redeems: the same session check, release and problems, with the code's own
+ * refusals. The challenge and the code go into the request's body and nowhere else.
+ */
+export function verifySocialCode(options: VerifySocialCodeOptions): Promise<SignInResult> {
+    const { challenge, code, installId } = options;
+    return stageSignIn(options, {
+        path: SOCIAL_CODE_VERIFY_PATH,
+        body: { challenge, code, installId },
+        personEmail: null,
+        codes: SOCIAL_CODE_CODES,
+    });
+}
+
+/**
+ * Asks for a new emailed code, with no session: a fresh jar in memory, emptied and closed after,
+ * and the redeem's install id in the header and the body. Rejects only with AbortedError.
+ */
+export async function resendSocialCode(options: ResendSocialCodeOptions): Promise<SocialCodeResendResult> {
+    const { origin, fetch, userAgent, signal, now, challenge, installId } = options;
+    const jar = await openCookieJar({ origin, store: memoryJarStore(), now });
+    const scope = new AbortController();
+    const stop = () => scope.abort(signal?.reason);
+    if (signal?.aborted) {
+        stop();
+    }
+    signal?.addEventListener('abort', stop, { once: true });
+    try {
+        const request = createAuthedFetch({ origin, jar, fetch, userAgent, signal: scope.signal, installId });
+        let answer: Response;
+        try {
+            answer = await request(SOCIAL_CODE_RESEND_PATH, { method: 'POST', json: { challenge, installId } });
+        } catch (error) {
+            return { ok: false, problem: failedRequest(error) };
+        }
+        if (!answer.ok) {
+            return { ok: false, problem: await problemOf(answer, scope.signal, SOCIAL_CODE_CODES) };
+        }
+        let body: unknown;
+        try {
+            body = await readJson(answer, scope.signal);
+        } catch (error) {
+            onlyAbort(error);
+            return { ok: false, problem: { kind: 'unknown', status: answer.status, code: null } };
+        }
+        const parsed = socialCodeResentSchema.safeParse(body);
+        if (!parsed.success) {
+            return { ok: false, problem: { kind: 'unknown', status: answer.status, code: null } };
+        }
+        const { provider, email, expiresAt } = parsed.data;
+        return { ok: true, resent: { provider, email, expiresAt } };
+    } finally {
+        signal?.removeEventListener('abort', stop);
+        await jar.clear().catch(() => undefined);
+        await jar.close().catch(() => undefined);
+    }
 }
 
 /** What a sign-in sends, and how its refusals read. */
 interface SignInExchange {
     readonly path: string;
-    readonly body: Record<string, string>;
+    readonly body: Record<string, string | boolean>;
     /** The email the request carried; null reads it from the session answer. */
     readonly personEmail: string | null;
     readonly codes: ProblemCodes;
+    /** A Google or Apple redeem that sent `emailCode`: its 202 is that provider's emailed code. */
+    readonly emailCode?: SocialProvider;
 }
 
 /** Steps 1 to 5 above, for any sign-in request that answers with a session cookie. */
-async function stageSignIn(options: StagingOptions, exchange: SignInExchange): Promise<SignInResult> {
+function stageSignIn(
+    options: StagingOptions,
+    exchange: SignInExchange & { readonly emailCode?: undefined },
+): Promise<SignInResult>;
+function stageSignIn(options: StagingOptions, exchange: SignInExchange): Promise<SocialRedeemResult>;
+async function stageSignIn(options: StagingOptions, exchange: SignInExchange): Promise<SocialRedeemResult> {
     const { origin, fetch, userAgent, signal, now } = options;
     const installId = options.installId ?? null;
     const store = options.stagingStore ?? memoryJarStore();
@@ -483,7 +630,8 @@ async function stageSignIn(options: StagingOptions, exchange: SignInExchange): P
     let staged = false;
     try {
         const checked = await signInAndCheck(request, exchange, scope.signal);
-        if (!checked.ok) {
+        if (checked.ok !== true) {
+            // A refusal, or the emailed code's challenge: no session either way, and the jar is released.
             return checked;
         }
         const personEmail = exchange.personEmail ?? (await sessionEmail(request, scope.signal));
@@ -542,6 +690,9 @@ async function signInAndCheck(request: AuthedFetch, exchange: SignInExchange, si
     if (!answer.ok) {
         return { ok: false, problem: await problemOf(answer, signal, exchange.codes) };
     }
+    if (exchange.emailCode !== undefined && answer.status === 202) {
+        return codeSentIn(answer, signal, exchange.emailCode);
+    }
     // Read to the end so the connection is let go; nothing in it is used (step 3). Its cookie is already in the jar.
     await readText(answer, signal).catch(onlyAbort);
 
@@ -567,6 +718,23 @@ async function signInAndCheck(request: AuthedFetch, exchange: SignInExchange, si
         throw error;
     }
     return whoSignedIn(body, session.status);
+}
+
+/** The redeem's 202: the emailed code's challenge, for the provider redeemed, or `unknown`. */
+async function codeSentIn(answer: Response, signal: AbortSignal, provider: SocialProvider): Promise<Exchange> {
+    let body: unknown;
+    try {
+        body = await readJson(answer, signal);
+    } catch (error) {
+        onlyAbort(error);
+        return { ok: false, problem: { kind: 'unknown', status: answer.status, code: null } };
+    }
+    const parsed = socialCodeSentSchema.safeParse(body);
+    if (!parsed.success || parsed.data.provider !== provider) {
+        return { ok: false, problem: { kind: 'unknown', status: answer.status, code: null } };
+    }
+    const { challenge, email, expiresAt } = parsed.data;
+    return { ok: 'email-code', sent: { provider, challenge, email, expiresAt } };
 }
 
 /** The app user id, name and workspace name in a session answer; `not-signed-in` for `user: null`. */

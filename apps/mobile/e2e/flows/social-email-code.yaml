@@ -1,0 +1,107 @@
+# The emailed code for Google and Apple (CB-570, docs/specs/SOCIAL-SIGN-IN-EMAIL-CODE.md), on
+# servers.mjs --social --social-code --count 2 with a development build. Workspace B can't email a
+# code, so the app sends no flag and the unlinked test account ACCOUNT (`--env ACCOUNT=ben`: its
+# address is Ben's; a run links it, so the next run takes another unlinked one, such as `ada`) is
+# `not_linked`, as before. On A, the same account gets the code screen ("We sent a code to the email
+# on your account, b•••@…");
+# a wrong code empties the boxes and says the tries left; after 30 s "Send a new code" emails another;
+# that code, typed to its 6th digit, signs in with no button. PROVIDER (run.mjs --env PROVIDER=google)
+# picks the button; SHOT names the shots.
+appId: ${APP_ID}
+name: social-email-code
+---
+- runFlow: launch.yaml
+- runFlow:
+    file: common/add-workspace.yaml
+    env:
+      ORIGIN: ${ORIGIN_B}
+- extendedWaitUntil:
+    visible:
+      id: sign-in-test-account
+    timeout: 20000
+- tapOn:
+    id: sign-in-test-account
+- inputText: ${ACCOUNT}
+- pressKey: Enter
+- waitForAnimationToEnd
+- tapOn:
+    id: sign-in-${PROVIDER}
+- extendedWaitUntil:
+    visible:
+      text: 'No Socio account uses this .* account\. Sign in another way, then link it in Settings → Account\.'
+    timeout: 20000
+- takeScreenshot: ${SHOT}-1-no-capability
+# Workspace A can email the code.
+- runFlow: launch.yaml
+- runFlow:
+    file: common/add-workspace.yaml
+    env:
+      ORIGIN: ${ORIGIN_A}
+- extendedWaitUntil:
+    visible:
+      id: sign-in-test-account
+    timeout: 20000
+- runScript:
+    file: common/social-code.js
+    env:
+      LETTER: A
+      MODE: count
+- tapOn:
+    id: sign-in-test-account
+- inputText: ${ACCOUNT}
+- pressKey: Enter
+- waitForAnimationToEnd
+- tapOn:
+    id: sign-in-${PROVIDER}
+- extendedWaitUntil:
+    visible:
+      id: social-code-field-boxes
+    timeout: 20000
+- assertVisible:
+    text: 'We sent a code to the email on your account, .*@example\.test\.'
+- takeScreenshot: ${SHOT}-2-code-screen
+- inputText: '000000'
+- extendedWaitUntil:
+    visible:
+      text: 'That code isn’t right. 4 tries left.'
+    timeout: 20000
+- takeScreenshot: ${SHOT}-3-wrong
+- extendedWaitUntil:
+    visible:
+      text: 'Send a new code'
+    timeout: 45000
+- runScript:
+    file: common/social-code.js
+    env:
+      LETTER: A
+      MODE: count
+# The number pad covers the button. iOS's has a Go key over it, which puts the keyboard away (the
+# boxes hold no whole code, so nothing is sent); Android's leaves the button in view.
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn: 'Go'
+      - waitForAnimationToEnd
+- tapOn:
+    id: social-code-resend
+- extendedWaitUntil:
+    visible:
+      id: social-code-notice
+    timeout: 20000
+- takeScreenshot: ${SHOT}-4-resent
+- runScript:
+    file: common/social-code.js
+    env:
+      LETTER: A
+      MODE: wait
+      BEFORE: ${output.socialCodes}
+# The boxes take the keyboard back after a new code; a tap makes sure on every platform.
+- tapOn:
+    id: social-code-field
+- inputText: ${output.socialCode}
+- extendedWaitUntil:
+    visible:
+      id: home-screen
+    timeout: 30000
+- takeScreenshot: ${SHOT}-5-home

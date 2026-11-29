@@ -15,6 +15,10 @@ Sign in with a code
 
 - Choose Email me a code: the code now has its own boxes, four, a dash, then four, and the box for the next letter is highlighted. Type it, paste it (with or without the dash) or tap the code the keyboard suggests from Mail or Messages: it signs in as soon as the last box fills, with no button. A wrong code empties the boxes and says how many tries are left. Try it in dark mode and with a large text size too.
 
+Sign in with Google or Apple
+
+- Continue with Google or Apple when your Socio account uses a work email that isn't linked yet: Socio now emails a 6-digit code to your account's address, and the next screen says where it went (part of the address is hidden). Type or paste the code: it signs in as soon as the sixth digit is in, with no button. A wrong code empties the boxes and says how many tries are left. "Send a new code" waits 30 seconds after each email, and "Sign in another way" goes back to the other ways in.
+
 ## 0.2.10 (build 4033, 2026-11-28)
 
 Your two notes on 0.2.9: remove a workspace from this phone, and workspace logos that follow the web; plus reply reports and a full-screen Update Socio.

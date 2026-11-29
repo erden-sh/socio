@@ -287,15 +287,25 @@ export async function setSocialPolicy(server, opalEmail, password, wanted) {
 }
 
 /**
+ * The 6-digit code a Google or Apple sign-in's email holds (src/server/auth/social-auto-link.ts's
+ * `autoLinkCodeEmail`: the code on a line of its own, as `123 456`), without its space; null with none.
+ * @param {string} text
+ */
+export function socialCodeIn(text) {
+    const found = /^(\d{3}) ?(\d{3})$/m.exec(text);
+    return found ? `${found[1]}${found[2]}` : null;
+}
+
+/**
  * Everything the workspace sent by email and Telegram, newest last, with the
- * sign-in code each holds.
+ * sign-in code each holds, and a Google or Apple sign-in's 6 digits (`socialCode`).
  * @param {{ mail: Array<{ to: string, subject: string, text: string, at: number }> }} sink
- * @param {{ calls: Array<{ method: string, body: Record<string, unknown> }> }} telegram
+ * @param {{ calls: Array<{ method: string, body: Record<string, unknown> }> } | null} telegram none with --social-code alone
  */
 export function outbox(sink, telegram) {
     return {
-        mail: sink.mail.map((entry) => ({ ...entry, code: codeIn(entry.text) })),
-        telegram: telegram.calls
+        mail: sink.mail.map((entry) => ({ ...entry, code: codeIn(entry.text), socialCode: socialCodeIn(entry.text) })),
+        telegram: (telegram?.calls ?? [])
             .filter((call) => call.method === 'sendMessage')
             .map((call) => {
                 const text = String(call.body.text ?? '');

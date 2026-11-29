@@ -149,6 +149,9 @@ export async function settle(
         case 'commit-failed':
             console.warn('[sign-in] commit failed', outcome.error.step, outcome.error.rolledBack);
             return { line: COMMIT_FAILED, detail: TEST_BUILD ? `step ${outcome.error.step}` : null, openWeb: false };
+        case 'email-code':
+            // Only a Google or Apple redeem answers it, and signInWithSocial turns it into its own kind.
+            return { line: COMMIT_FAILED, detail: null, openWeb: false };
     }
 }
 
@@ -203,6 +206,9 @@ async function socialShown(provider: SocialProvider, outcome: SocialSignInOutcom
         }
         case 'signed':
             return settle(outcome.outcome, (problem) => socialSignInLine(provider, problem));
+        case 'email-code':
+            // The code screen opens; nothing shows here.
+            return null;
     }
 }
 
@@ -310,18 +316,18 @@ export function SignInScreen({ route }: StaticScreenProps<SignInParams>) {
         setShown(null);
         setShownBySocial(true);
         let next: Shown | null;
+        let codeSent = false;
         try {
-            next = await socialShown(
+            const outcome = await socialSignIn({
                 provider,
-                await socialSignIn({
-                    provider,
-                    origin,
-                    logo,
-                    manifest,
-                    signal: own.signal,
-                    testAccount: testAccountOf(testAccount),
-                }),
-            );
+                origin,
+                logo,
+                manifest,
+                signal: own.signal,
+                testAccount: testAccountOf(testAccount),
+            });
+            codeSent = outcome.kind === 'email-code';
+            next = await socialShown(provider, outcome);
         } catch (error) {
             if (error instanceof AbortedError || own.signal.aborted) {
                 return;
@@ -335,6 +341,10 @@ export function SignInScreen({ route }: StaticScreenProps<SignInParams>) {
         setBusy(false);
         setSocialBusy(null);
         setShown(next !== null && next.line === '' ? null : next);
+        if (codeSent) {
+            // The challenge waits in memory (platform/social-sign-in.ts); the params carry only the host.
+            navigation.navigate('SocialCode', { origin, host });
+        }
     };
 
     // A Google or Apple refusal shows under its buttons, the other ways' with the form.
