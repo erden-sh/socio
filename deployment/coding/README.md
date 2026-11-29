@@ -27,7 +27,7 @@ docker build -f deployment/coding/coding.Dockerfile \
   --build-arg GROK_COMMIT=<commit> --build-arg GROK_SOURCE_REV=<source_rev> -t socio-coding .
 ```
 
-The build fails without `OPENCODE_SHA256`, `CODEX_SHA512`, `CLAUDE_CODE_SHA512`, `GEMINI_CLI_SHA512`, `GROK_COMMIT` or `GROK_SOURCE_REV`. It downloads from GitHub (OpenCode; Grok Build's source, protoc and ripgrep), the npm registry, crates.io and Debian on the build host, and nothing from `x.ai`. Compiling Grok Build (a multi-stage build, Rust 1.94.0) takes a while and several GB of memory on the build node; the image gets only its binary. The owner's live checks below (security review, "Before building", item 3: that release's `opencode run` flags and config precedence) come before `CODING_SANDBOX_IMAGE` is set on the supervisor.
+The build fails without `OPENCODE_SHA256`, `CODEX_SHA512`, `CLAUDE_CODE_SHA512`, `GEMINI_CLI_SHA512`, `GROK_COMMIT` or `GROK_SOURCE_REV`. The image builds for linux/amd64 and linux/arm64 (each natively, `release-images.yml`), and BuildKit's `TARGETARCH` picks each download: amd64 takes exactly the files below, arm64 the same versions' arm64 builds from each pin's `arm64_*` keys (and `PROTOC_ARM64_SHA256`, `RIPGREP_ARM64_SHA256` in the Dockerfile); any other architecture fails the build. It downloads from GitHub (OpenCode; Codex's and Claude Code's arm64 builds; Grok Build's source, protoc and ripgrep), the npm registry, crates.io and Debian on the build host, and nothing from `x.ai`. Compiling Grok Build (a multi-stage build, Rust 1.94.0) takes a while and several GB of memory on the build node; the image gets only its binary. The owner's live checks below (security review, "Before building", item 3: that release's `opencode run` flags and config precedence) come before `CODING_SANDBOX_IMAGE` is set on the supervisor.
 
 ### Pinning the image
 
@@ -44,6 +44,9 @@ sha256=<64 lowercase hex: the archive's SHA-256>
 url=https://github.com/anomalyco/opencode/releases/download/v<version>/<asset>
 fetched=<YYYY-MM-DD>
 verified=<one line: how the checksum was checked>
+arm64_asset=opencode-linux-arm64.tar.gz
+arm64_sha256=<64 lowercase hex: that archive's SHA-256>
+arm64_url=https://github.com/anomalyco/opencode/releases/download/v<version>/<arm64_asset>
 ```
 
 **The pin is OpenCode 2.2.0** (owner's choice, 2026-10-28). The sandbox was first written against 2.1.4, but `v2.1.4` is only a tag in anomalyco/opencode (commit `68bc26b`, "release: v2.1.4"): GitHub has no published release for it (`GET /repos/anomalyco/opencode/releases/tags/v2.1.4` answers 404) and its archive URL answers 404 too. `v2.2.0` is the latest published 2.x release (2026-10-27). Its checksum is the release asset's `digest`, checked against `sha256sum` of the downloaded archive, whose listing is one regular file, `opencode` (0755, root), never run. Its release notes change nothing the sandbox uses in `opencode run` (`--standalone` is now accepted anywhere in the command, and `--format json` reports server connection errors as JSON); the owner's live check (below) still runs it against the gateway before `CODING_SANDBOX_IMAGE` is set.
@@ -51,8 +54,8 @@ verified=<one line: how the checksum was checked>
 To pin or re-pin, with no credentials and a generic User-Agent (`research-script/0.1`; never a personal address):
 
 1. Confirm the repository is OpenCode's own: `GET https://api.github.com/repos/anomalyco/opencode` (homepage `opencode.ai`, not a fork); `https://api.github.com/repos/sst/opencode` redirects to the same repository id.
-2. Read the release: `GET https://api.github.com/repos/anomalyco/opencode/releases/tags/v<version>` (`Accept: application/vnd.github+json`), the `opencode-linux-x64.tar.gz` asset's `digest` (`sha256:…`). No release or no asset: stop; don't pick another one.
-3. Download the archive into a new empty directory (`mktemp -d`), compare `sha256sum` with the digest, and list it without running anything from it: `tar -tzvf` must show one regular file, `opencode`, at the top level (no other members, links, absolute or `..` paths). Delete the download.
+2. Read the release: `GET https://api.github.com/repos/anomalyco/opencode/releases/tags/v<version>` (`Accept: application/vnd.github+json`), the `opencode-linux-x64.tar.gz` and `opencode-linux-arm64.tar.gz` assets' `digest` (`sha256:…`). No release or no asset: stop; don't pick another one.
+3. Download each archive into a new empty directory (`mktemp -d`), compare `sha256sum` with the digest, and list it without running anything from it: `tar -tzvf` must show one regular file, `opencode`, at the top level (no other members, links, absolute or `..` paths). Delete the download.
 4. Write `opencode.pin`, set `OPENCODE_VERSION` in `coding.Dockerfile` (and the default in `.docker/compose.computers.yml`) if the version changed, run `pnpm exec vitest run tests/integration/build-images.test.ts`, commit, then build.
 
 ### Pinning Codex and Claude Code
@@ -67,14 +70,19 @@ sha512=<128 lowercase hex: the tarball's SHA-512>
 integrity=sha512-<base64>   (the registry's dist.integrity: the same digest)
 fetched=<YYYY-MM-DD>
 verified=<one line>
+arm64_url=https://github.com/<owner>/<repo>/releases/download/<tag>/<file>   (Codex and Claude Code only)
+arm64_sha256=<64 lowercase hex: that asset's SHA-256>
 ```
+
+The arm64 image takes the same version's arm64 build from the project's own GitHub release, checked by SHA-256: Codex's `codex-npm-linux-arm64-<version>.tgz` from `openai/codex`'s `rust-v<version>` release (the release attaches the very npm tarballs: its `codex-npm-linux-x64-<version>.tgz` has the x64 pin's SHA-512), unpacked from `package/vendor/aarch64-unknown-linux-musl/`; and Claude Code's `claude-linux-arm64.tar.gz` from `anthropics/claude-code`'s `v<version>` release (one file, `claude`; the release's `claude-linux-x64.tar.gz` holds a `claude` byte-identical to the npm tarball's). A pin has both `arm64_*` keys exactly when `coding.Dockerfile` has an `ARG <P>_ARM64_URL` default: Gemini CLI's one tarball serves every platform and has none.
 
 **The pins are Codex 0.166.0** (npm `latest` on 2026-11-01) **and Claude Code 2.1.309**. Claude Code's pin follows npm's **`stable`** dist-tag, not `latest` (owner decision, 2026-11-01): on 2026-11-01 `stable` was 2.1.309 and `latest` 2.1.316. To pin or re-pin, with no credentials and a generic User-Agent (`research-script/0.1`; never a personal address):
 
 1. `GET https://registry.npmjs.org/@openai%2fcodex/latest` (Claude Code: `@anthropic-ai%2fclaude-code/stable`, never `latest`): the version, and its `optionalDependencies`' linux-x64 entry (`@openai/codex@<version>-linux-x64`, `@anthropic-ai/claude-code-linux-x64@<version>`).
 2. `GET` that platform package's version document: `dist.tarball` and `dist.integrity`.
-3. Download the tarball into a new empty directory, check that the base64 SHA-512 equals `dist.integrity`, and list it without running anything: Codex's binary is `package/vendor/x86_64-unknown-linux-musl/bin/codex` (and `codex-path/rg`), Claude Code's `package/claude`. Delete the download.
-4. Write the pin, set the `ARG …_VERSION` default in `coding.Dockerfile` if the version changed, run `pnpm exec vitest run tests/integration/build-images.test.ts`, commit, then build.
+3. For arm64: `GET https://api.github.com/repos/openai/codex/releases/tags/rust-v<version>` (Claude Code: `anthropics/claude-code`, `v<version>`), the arm64 asset above and its `digest`; download it into a new empty directory, compare `sha256sum` with the digest (Claude Code: also with the release's `SHASUMS256.txt`), and list it the same way. For Codex, also download the release's `codex-npm-linux-x64-<version>.tgz` and check its SHA-512 is the x64 pin's.
+4. Download the tarball into a new empty directory, check that the base64 SHA-512 equals `dist.integrity`, and list it without running anything: Codex's binary is `package/vendor/x86_64-unknown-linux-musl/bin/codex` (and `codex-path/rg`), Claude Code's `package/claude`. Delete the download.
+5. Write the pin, set the `ARG …_VERSION` default in `coding.Dockerfile` if the version changed, run `pnpm exec vitest run tests/integration/build-images.test.ts`, commit, then build.
 
 ### Pinning Gemini CLI and Grok Build
 
@@ -98,7 +106,7 @@ verified=<one line>
 **The pins are Gemini CLI 0.66.0** (npm `latest` on 2026-11-01; `preview` was 0.67.0-preview.0) **and Grok Build 1.0.45, commit `2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8`** (the head of `main` on 2026-11-01, synced 2026-09-29). The repository publishes **no release tags or releases** (it's a periodic sync of xAI's monorepo), so the pin is the commit and has no `tag`. Its source is behind xAI's downloadable binary, which was 1.0.70 on 2026-11-01. To pin or re-pin, with no credentials and a generic User-Agent (`research-script/0.1`; never a personal address):
 
 1. Gemini CLI: `GET https://registry.npmjs.org/@google%2fgemini-cli`: `dist-tags.latest`, and that version's `dist.tarball` and `dist.integrity`; check it still has no `dependencies` and no `scripts`. Grok Build: `GET https://api.github.com/repos/xai-org/grok-build/tags` (and `/releases`): use the newest release tag's commit if there is one, else `GET .../branches/main` for the head commit.
-2. Gemini CLI: download into a new empty directory, check that the base64 SHA-512 equals `dist.integrity`, and list it (`tar -tzvf`: regular files under `package/` only, no links, absolute or `..` paths). Grok Build: download that commit's source archive into a new empty directory and read, never build or run, it: `crates/codegen/xai-grok-version/Cargo.toml`'s `version`, `SOURCE_REV`, `LICENSE` (Apache-2.0), `rust-toolchain.toml` (if the Rust version changed, update the `grok-build` stage's image, by digest, and `RUSTUP_TOOLCHAIN`), `bin/protoc` (protoc's version and linux-x86_64 SHA-256: `PROTOC_*`), the `RG_VER` in `crates/codegen/xai-grok-tools/build.rs` and `crates/codegen/xai-grok-shell/build.rs` (`RIPGREP_*`, from ripgrep's published `.sha256`), and any new network fetch in a `build.rs`. Delete the download.
+2. Gemini CLI: download into a new empty directory, check that the base64 SHA-512 equals `dist.integrity`, and list it (`tar -tzvf`: regular files under `package/` only, no links, absolute or `..` paths). Grok Build: download that commit's source archive into a new empty directory and read, never build or run, it: `crates/codegen/xai-grok-version/Cargo.toml`'s `version`, `SOURCE_REV`, `LICENSE` (Apache-2.0), `rust-toolchain.toml` (if the Rust version changed, update the `grok-build` stage's image, by digest, and `RUSTUP_TOOLCHAIN`), `bin/protoc` (protoc's version and its linux-x86_64 and linux-aarch64 SHA-256: `PROTOC_SHA256`, `PROTOC_ARM64_SHA256`), the `RG_VER` in `crates/codegen/xai-grok-tools/build.rs` and `crates/codegen/xai-grok-shell/build.rs` (`RIPGREP_*`, from ripgrep's published `.sha256` for `x86_64-unknown-linux-musl` and, since ripgrep publishes no aarch64 musl build, `aarch64-unknown-linux-gnu`), and any new network fetch in a `build.rs`. Delete the download.
 3. Write the pin, set the `ARG GROK_VERSION` default (or `ARG GEMINI_CLI_VERSION`) in `coding.Dockerfile` if the version changed, run `pnpm exec vitest run tests/integration/build-images.test.ts tests/coding-sandbox-image.test.ts`, commit, then build.
 
 ## The supervisor's API

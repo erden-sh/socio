@@ -2,33 +2,42 @@
 # release tag push. Triggered by `git push origin vX.Y.Z`; nothing fires on
 # branches (ci.yml handles those).
 #
-# Images are published under this repository's owner, as multi-platform
-# manifest lists (amd64 now, arm64 later):
+# Images are published under this repository's owner, each tag a
+# multi-platform index holding a linux/amd64 and a linux/arm64 image (for
+# example AWS Graviton), both from the same commit:
 #   ghcr.io/<owner>/company-brain:<tag>             (app)
 #   ghcr.io/<owner>/company-brain-apps:<tag>        (apps-runtime)
 #   ghcr.io/<owner>/company-brain-coding-git:<tag>  (coding-git)
 #   ghcr.io/<owner>/socio-coding:<tag>              (coding sandbox)
 #   ghcr.io/<owner>/company-brain-supervisor:<tag>  (computers supervisor)
 #
-# Runtime composes pin the index digest:
+# Runtime composes pin the index digest, and each host pulls its own
+# architecture from it:
 #   image: ghcr.io/<owner>/company-brain:vX.Y.Z@sha256:<index-digest>
 #
-# Runs on Blacksmith's runners. Every build reads and writes a registry
-# layer cache in its own package, ghcr.io/<owner>/<name>:buildcache
-# (mode=max, so intermediate stages too), so the next release reuses the
-# layers of the last build that finished. `buildcache` is not a release tag:
-# verify and release only ever read <name>:<release tag>, and the update feed
-# lists only v-tags. A cache that can't be written never fails the build
-# (ignore-error=true).
+# Docker's "distribute build across multiple runners" pattern: every image
+# builds once per architecture, natively (no QEMU): amd64 on Blacksmith's
+# runners, arm64 on GitHub's ubuntu-24.04-arm. Each build pushes its image
+# by digest only (no tag) and hands the digest to the merge job as an
+# artifact; merge then writes the release tag as one index of both with
+# `docker buildx imagetools create`. A tag appears only once both
+# architectures built. Each per-arch push carries buildx's default
+# provenance attestation, as the single-platform builds did, and
+# imagetools create carries it into the index (no SBOM, as before).
+#
+# Every build reads and writes a registry layer cache per architecture in
+# its own package, ghcr.io/<owner>/<name>:buildcache-<arch> (mode=max, so
+# intermediate stages too), so the next release reuses the layers of the
+# last build that finished and the two architectures never overwrite each
+# other. `buildcache-*` is not a release tag: verify and release only ever
+# read <name>:<release tag>, and the update feed lists only v-tags. A cache
+# that can't be written never fails the build (ignore-error=true).
 #
 # Security: only maintainers push release tags, and this workflow runs only
 # on tag pushes, never on pull requests. Each job logs in to GHCR with the
 # auto-provided GITHUB_TOKEN; no extra secret. Permissions are per job:
-# build jobs packages:write, verify packages:read, release contents:write.
-#
-# arm64 later: add linux/arm64 to --platform (with a docker/setup-qemu-action
-# step). The tag stays the same; the index gains an arm64 entry and its
-# digest changes, so composes repin the index digest once.
+# build and merge jobs packages:write, verify packages:read, release
+# contents:write. The artifacts carry only digests, within this run.
 name: Release images
 
 on:
@@ -45,10 +54,10 @@ env:
 
 jobs:
   # The three root-Dockerfile targets: single Dockerfile, repo context, no
-  # external trees. Parallel; each builds one image and pushes a manifest
-  # list (amd64) to GHCR.
+  # external trees. Parallel; each builds one image for one architecture and
+  # pushes it by digest.
   root:
-    runs-on: blacksmith-4vcpu-ubuntu-2604
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     permissions:
       contents: read # check out the repo
@@ -56,49 +65,92 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
+        build:
           - { target: app, image: company-brain }
-          - { target: apps, image: company-brain-apps, df_target: apps-runtime }
+          - { target: apps-runtime, image: company-brain-apps }
           - { target: coding-git, image: company-brain-coding-git }
+        arch: [amd64, arm64]
+        include:
+          - { arch: amd64, runner: blacksmith-4vcpu-ubuntu-2604 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
     steps:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1
+        if: matrix.arch == 'amd64'
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: matrix.arch == 'arm64'
         with:
           persist-credentials: false
       - uses: useblacksmith/setup-docker-builder@00b770997181b0ea829a64add3dbd306fe9cfa25 # v1
+        if: matrix.arch == 'amd64'
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: matrix.arch == 'arm64'
       - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Build and push ${{ matrix.image }}
+      - name: Build and push ${{ matrix.build.image }} (${{ matrix.arch }}) by digest
         run: |
           docker buildx build \
-            --platform linux/amd64 \
-            --target ${{ matrix.df_target || matrix.target }} \
-            --tag $REGISTRY/$OWNER/${{ matrix.image }}:${GITHUB_REF_NAME} \
-            --cache-from type=registry,ref=$REGISTRY/$OWNER/${{ matrix.image }}:buildcache \
-            --cache-to type=registry,ref=$REGISTRY/$OWNER/${{ matrix.image }}:buildcache,mode=max,ignore-error=true \
+            --platform linux/${{ matrix.arch }} \
+            --target ${{ matrix.build.target }} \
+            --output type=image,name=$REGISTRY/$OWNER/${{ matrix.build.image }},push-by-digest=true,name-canonical=true,push=true \
+            --metadata-file /tmp/build-metadata.json \
+            --cache-from type=registry,ref=$REGISTRY/$OWNER/${{ matrix.build.image }}:buildcache-${{ matrix.arch }} \
+            --cache-to type=registry,ref=$REGISTRY/$OWNER/${{ matrix.build.image }}:buildcache-${{ matrix.arch }},mode=max,ignore-error=true \
             --build-arg APP_COMMIT=${GITHUB_SHA} \
             --label org.opencontainers.image.revision=${GITHUB_SHA} \
             --label org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY} \
-            --push .
+            .
+      - name: Keep the digest for merge
+        run: |
+          set -eu
+          digest=$(jq -r '."containerimage.digest"' /tmp/build-metadata.json)
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "FAIL: no image digest in the build metadata"; exit 1; }
+          mkdir -p /tmp/digests
+          touch "/tmp/digests/${digest#sha256:}"
+          echo "${{ matrix.build.image }} linux/${{ matrix.arch }}: $digest"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: digests-${{ matrix.build.image }}-${{ matrix.arch }}
+          path: /tmp/digests/*
+          if-no-files-found: error
+          retention-days: 1
 
   # The coding sandbox image. Needs pin files (deployment/coding/*.pin,
   # committed) as build args; coding.Dockerfile fetches the pinned
-  # OpenCode/Codex/Claude-Code/Gemini-CLI/Grok and compiles grok from source.
-  # Heavier than the root targets. Tagged with the release tag only, like every
-  # other image here: all five carry the same version.
+  # OpenCode/Codex/Claude-Code/Gemini-CLI for its architecture (the arm64_*
+  # pins on arm64) and compiles grok from source. Heavier than the root
+  # targets, and the arm64 runner has no cache the first time, so arm64 gets
+  # longer. Tagged with the release tag only, like every other image here:
+  # all five carry the same version.
   socio-coding:
-    runs-on: blacksmith-4vcpu-ubuntu-2604
-    timeout-minutes: 60
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: ${{ matrix.timeout }}
     permissions:
       contents: read # check out the repo
       packages: write # push the image and its build cache to ghcr.io/<owner>/<name>
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: blacksmith-4vcpu-ubuntu-2604, timeout: 60 }
+          - { arch: arm64, runner: ubuntu-24.04-arm, timeout: 120 }
     steps:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1
+        if: matrix.arch == 'amd64'
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: matrix.arch == 'arm64'
         with:
           persist-credentials: false
       - uses: useblacksmith/setup-docker-builder@00b770997181b0ea829a64add3dbd306fe9cfa25 # v1
+        if: matrix.arch == 'amd64'
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: matrix.arch == 'arm64'
       - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
         with:
           registry: ${{ env.REGISTRY }}
@@ -111,6 +163,7 @@ jobs:
           OC=deployment/coding/opencode.pin
           echo "OPENCODE_VERSION=$(pins version $OC)" >> $GITHUB_ENV
           echo "OPENCODE_SHA256=$(pins sha256 $OC)" >> $GITHUB_ENV
+          echo "OPENCODE_ARM64_SHA256=$(pins arm64_sha256 $OC)" >> $GITHUB_ENV
           for p in codex:CODEX claude-code:CLAUDE_CODE gemini-cli:GEMINI_CLI; do
             name="${p%%:*}"; arg="${p##*:}"
             f="deployment/coding/$name.pin"
@@ -118,27 +171,41 @@ jobs:
             echo "${arg}_URL=$(pins url $f)" >> $GITHUB_ENV
             echo "${arg}_SHA512=$(pins sha512 $f)" >> $GITHUB_ENV
           done
+          # The platform builds' arm64 downloads (Gemini CLI's one tarball
+          # serves every platform).
+          for p in codex:CODEX claude-code:CLAUDE_CODE; do
+            name="${p%%:*}"; arg="${p##*:}"
+            f="deployment/coding/$name.pin"
+            echo "${arg}_ARM64_URL=$(pins arm64_url $f)" >> $GITHUB_ENV
+            echo "${arg}_ARM64_SHA256=$(pins arm64_sha256 $f)" >> $GITHUB_ENV
+          done
           GR=deployment/coding/grok.pin
           echo "GROK_VERSION=$(pins version $GR)" >> $GITHUB_ENV
           echo "GROK_TAG=$(pins tag $GR)" >> $GITHUB_ENV
           echo "GROK_COMMIT=$(pins commit $GR)" >> $GITHUB_ENV
           echo "GROK_SOURCE_REV=$(pins source_rev $GR)" >> $GITHUB_ENV
-      - name: Build and push socio-coding
+      - name: Build and push socio-coding (${{ matrix.arch }}) by digest
         run: |
           docker buildx build \
-            --platform linux/amd64 \
+            --platform linux/${{ matrix.arch }} \
             --file deployment/coding/coding.Dockerfile \
-            --tag $REGISTRY/$OWNER/socio-coding:${GITHUB_REF_NAME} \
-            --cache-from type=registry,ref=$REGISTRY/$OWNER/socio-coding:buildcache \
-            --cache-to type=registry,ref=$REGISTRY/$OWNER/socio-coding:buildcache,mode=max,ignore-error=true \
+            --output type=image,name=$REGISTRY/$OWNER/socio-coding,push-by-digest=true,name-canonical=true,push=true \
+            --metadata-file /tmp/build-metadata.json \
+            --cache-from type=registry,ref=$REGISTRY/$OWNER/socio-coding:buildcache-${{ matrix.arch }} \
+            --cache-to type=registry,ref=$REGISTRY/$OWNER/socio-coding:buildcache-${{ matrix.arch }},mode=max,ignore-error=true \
             --build-arg OPENCODE_VERSION \
             --build-arg OPENCODE_SHA256 \
+            --build-arg OPENCODE_ARM64_SHA256 \
             --build-arg CODEX_VERSION \
             --build-arg CODEX_URL \
             --build-arg CODEX_SHA512 \
+            --build-arg CODEX_ARM64_URL \
+            --build-arg CODEX_ARM64_SHA256 \
             --build-arg CLAUDE_CODE_VERSION \
             --build-arg CLAUDE_CODE_URL \
             --build-arg CLAUDE_CODE_SHA512 \
+            --build-arg CLAUDE_CODE_ARM64_URL \
+            --build-arg CLAUDE_CODE_ARM64_SHA256 \
             --build-arg GEMINI_CLI_VERSION \
             --build-arg GEMINI_CLI_URL \
             --build-arg GEMINI_CLI_SHA512 \
@@ -148,7 +215,21 @@ jobs:
             --build-arg GROK_SOURCE_REV \
             --label org.opencontainers.image.revision=${GITHUB_SHA} \
             --label org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY} \
-            --push .
+            .
+      - name: Keep the digest for merge
+        run: |
+          set -eu
+          digest=$(jq -r '."containerimage.digest"' /tmp/build-metadata.json)
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "FAIL: no image digest in the build metadata"; exit 1; }
+          mkdir -p /tmp/digests
+          touch "/tmp/digests/${digest#sha256:}"
+          echo "socio-coding linux/${{ matrix.arch }}: $digest"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: digests-socio-coding-${{ matrix.arch }}
+          path: /tmp/digests/*
+          if-no-files-found: error
+          retention-days: 1
 
   # The computers supervisor image. supervisor.Dockerfile uses
   # `COPY --from=openbot`, so OpenBot (a separate repo, pinned at
@@ -156,16 +237,30 @@ jobs:
   # build context. Checkout OpenBot at that pinned rev into a sibling dir
   # and pass it via --build-context openbot=…
   supervisor:
-    runs-on: blacksmith-4vcpu-ubuntu-2604
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     permissions:
       contents: read # check out the repo
       packages: write # push the image and its build cache to ghcr.io/<owner>/<name>
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: blacksmith-4vcpu-ubuntu-2604 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
     steps:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1
+        if: matrix.arch == 'amd64'
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: matrix.arch == 'arm64'
         with:
           persist-credentials: false
       - uses: useblacksmith/setup-docker-builder@00b770997181b0ea829a64add3dbd306fe9cfa25 # v1
+        if: matrix.arch == 'amd64'
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: matrix.arch == 'arm64'
       - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
         with:
           registry: ${{ env.REGISTRY }}
@@ -176,26 +271,83 @@ jobs:
           git clone --depth 1 https://github.com/CopilotKit/OpenBot.git /tmp/openbot
           git -C /tmp/openbot fetch --depth 1 origin b6932d31a8d6e7896c15139dfc27a6c6911deb27
           git -C /tmp/openbot checkout b6932d31a8d6e7896c15139dfc27a6c6911deb27
-      - name: Build and push supervisor
+      - name: Build and push supervisor (${{ matrix.arch }}) by digest
         run: |
           docker buildx build \
-            --platform linux/amd64 \
+            --platform linux/${{ matrix.arch }} \
             --file deployment/computers/supervisor.Dockerfile \
-            --tag $REGISTRY/$OWNER/company-brain-supervisor:${GITHUB_REF_NAME} \
-            --cache-from type=registry,ref=$REGISTRY/$OWNER/company-brain-supervisor:buildcache \
-            --cache-to type=registry,ref=$REGISTRY/$OWNER/company-brain-supervisor:buildcache,mode=max,ignore-error=true \
+            --output type=image,name=$REGISTRY/$OWNER/company-brain-supervisor,push-by-digest=true,name-canonical=true,push=true \
+            --metadata-file /tmp/build-metadata.json \
+            --cache-from type=registry,ref=$REGISTRY/$OWNER/company-brain-supervisor:buildcache-${{ matrix.arch }} \
+            --cache-to type=registry,ref=$REGISTRY/$OWNER/company-brain-supervisor:buildcache-${{ matrix.arch }},mode=max,ignore-error=true \
             --build-context openbot=/tmp/openbot \
             --label org.opencontainers.image.revision=${GITHUB_SHA} \
             --label org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY} \
-            --push .
+            .
+      - name: Keep the digest for merge
+        run: |
+          set -eu
+          digest=$(jq -r '."containerimage.digest"' /tmp/build-metadata.json)
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "FAIL: no image digest in the build metadata"; exit 1; }
+          mkdir -p /tmp/digests
+          touch "/tmp/digests/${digest#sha256:}"
+          echo "company-brain-supervisor linux/${{ matrix.arch }}: $digest"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: digests-company-brain-supervisor-${{ matrix.arch }}
+          path: /tmp/digests/*
+          if-no-files-found: error
+          retention-days: 1
 
-  # Verify every published tag is a manifest list (index), not a
-  # single-platform manifest, so the arm64 append path stays open. Fails the
-  # workflow if any tag came back as a plain manifest. Uses .Manifest (the
-  # whole manifest JSON), since Buildx's imagetools template exposes the
-  # manifest there, not at .MediaType/.Manifests.
-  verify:
+  # One index per image under the release tag, from its two per-arch
+  # digests (Docker's multi-runner pattern). It runs only once every build
+  # finished, so no tag is written unless all ten builds pushed.
+  merge:
     needs: [root, socio-coding, supervisor]
+    runs-on: blacksmith-4vcpu-ubuntu-2604
+    timeout-minutes: 10
+    permissions:
+      packages: write # write the release tag's index to ghcr.io/<owner>/<name>
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - company-brain
+          - company-brain-apps
+          - company-brain-coding-git
+          - socio-coding
+          - company-brain-supervisor
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: /tmp/digests
+          pattern: digests-${{ matrix.image }}-*
+          merge-multiple: true
+      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Create ${{ matrix.image }}:<tag> from the amd64 and arm64 digests
+        working-directory: /tmp/digests
+        run: |
+          set -eu
+          digests=(*)
+          [ "${#digests[@]}" -eq 2 ] || { echo "FAIL: expected 2 digests (amd64, arm64), got ${digests[*]}"; exit 1; }
+          docker buildx imagetools create \
+            --tag $REGISTRY/$OWNER/${{ matrix.image }}:${GITHUB_REF_NAME} \
+            $(printf "$REGISTRY/$OWNER/${{ matrix.image }}@sha256:%s " "${digests[@]}")
+
+  # Verify every published tag is an index holding exactly one linux/amd64
+  # and one linux/arm64 image, and print its index digest (the release flow
+  # reads it with `imagetools inspect <img>:vX --format '{{json
+  # .Manifest.Digest}}'`). The manifest is parsed with jq, never grepped:
+  # imagetools prints it pretty, and attestation manifests (platform
+  # unknown/unknown) are ignored. Uses .Manifest (the whole manifest JSON),
+  # since Buildx's imagetools template exposes the manifest there, not at
+  # .MediaType/.Manifests.
+  verify:
+    needs: merge
     runs-on: blacksmith-4vcpu-ubuntu-2604
     timeout-minutes: 5
     permissions:
@@ -217,11 +369,23 @@ jobs:
           )
           for t in "${tags[@]}"; do
             echo "## $t"
-            docker buildx imagetools inspect "$REGISTRY/$OWNER/$t" \
-              --format '{{json .Manifest}}' | tee /tmp/inspect
-            grep -q "image.index" /tmp/inspect || { echo "FAIL: $t is not a manifest list"; exit 1; }
+            ref="$REGISTRY/$OWNER/$t"
+            docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' > /tmp/inspect
+            jq -e '.mediaType == "application/vnd.oci.image.index.v1+json"
+                   or .mediaType == "application/vnd.docker.distribution.manifest.list.v2+json"' /tmp/inspect > /dev/null \
+              || { echo "FAIL: $t is not an index"; exit 1; }
+            for arch in amd64 arm64; do
+              jq -e --arg arch "$arch" \
+                '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == $arch)] | length == 1' \
+                /tmp/inspect > /dev/null \
+                || { echo "FAIL: $t has no single linux/$arch image"; exit 1; }
+            done
+            jq -r '.manifests[] | select(.platform.os == "linux") | "  \(.platform.os)/\(.platform.architecture) \(.digest)"' /tmp/inspect
+            digest=$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest.Digest}}')
+            echo "  index digest: $digest"
+            echo "\`$ref@$(jq -r . <<< "$digest")\`" >> "$GITHUB_STEP_SUMMARY"
           done
-          echo "all tags are manifest lists (amd64 index)"
+          echo "all tags are indexes of linux/amd64 and linux/arm64"
 
   # Publish the GitHub release after image verification. scripts/release.mjs
   # commits and tags locally but never publishes; this job creates the
