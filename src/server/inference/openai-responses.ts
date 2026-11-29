@@ -294,7 +294,9 @@ export function openAIResponsesAdapter(options: {
         mapOptionsToRequest(this: unknown, request: unknown): Json;
         processStreamChunks: Step;
     };
-    const carry = withReasoningCarry(target, `responses:${base}`, options.toolCallExtras);
+    // By URL and model: another model behind the same URL never gets this
+    // one's reasoning items (encrypted for it, or not readable to it).
+    const carry = withReasoningCarry(target, `responses:${key}`, options.toolCallExtras);
     const map = target.mapOptionsToRequest;
     target.mapOptionsToRequest = function (request) {
         const shaped = statelessRequest(map.call(this, request), key);

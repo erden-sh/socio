@@ -240,6 +240,50 @@ describe.each(['vllm', 'openai'] as const)('a Dot turn on the Responses API, %s-
     });
 });
 
+it('never gives one model’s kept reasoning to another model behind the same URL', async () => {
+    const baseUrl = freshUrl();
+    const saved = new Map<string, Map<string, unknown>>();
+    const store: ToolCallExtrasStore = {
+        load: (source) => saved.get(source) ?? new Map(),
+        save: (id, source, value) => saved.set(source, (saved.get(source) ?? new Map()).set(id, value)),
+    };
+    const history = [
+        { role: 'user', content: 'Look it up.' },
+        {
+            role: 'assistant',
+            content: null,
+            toolCalls: [{ id: 'call_1', type: 'function', function: { name: 'lookup', arguments: '{}' } }],
+        },
+        { role: 'tool', toolCallId: 'call_1', content: '{"ok":true}' },
+    ];
+    const tools = [{ name: 'lookup', description: 'Looks up.', inputSchema: { type: 'object' } }];
+    const network = vi
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(toolCallTurn('openai', 'lookup', {}))
+        .mockResolvedValueOnce(textTurn('Done.'))
+        .mockResolvedValueOnce(textTurn('Done.'));
+    const send = async (model: string, messages: unknown[]) => {
+        const adapter = modelOf(baseUrl, undefined, { model }).adapter({ maxRetries: 0, toolCallExtras: store });
+        for await (const _chunk of chat({
+            adapter,
+            messages,
+            tools,
+            threadId: 'thread',
+            debug: false,
+        } as never) as AsyncIterable<unknown>) {
+            // drained
+        }
+    };
+    // A round on model A that calls `lookup` (its reasoning kept with the run).
+    await send('model-a', [{ role: 'user', content: 'Look it up.' }]);
+    expect(saved.size).toBe(1);
+    // A later run on model B, same URL, with the call and its result.
+    await send('model-b', history);
+    const later = requests(network).at(-1)!.body;
+    expect(later.model).toBe('model-b');
+    expect((later.input as Json[]).some((item) => item.type === 'reasoning')).toBe(false);
+});
+
 /** The model an OpenAI-compatible backend gives a turn. */
 const modelOf = (
     baseUrl: string,

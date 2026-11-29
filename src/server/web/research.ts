@@ -91,7 +91,9 @@ export async function research(
         config,
         {
             model: config.model,
-            temperature: 0.3,
+            // On Chat Completions as before; the Responses API leaves sampling to
+            // the model (OpenAI's reasoning models refuse `temperature`).
+            ...(wireApiOf(config) === 'chat' ? { temperature: 0.3 } : {}),
             max_tokens: config.maxCompletionTokens ?? 1800,
             messages: [
                 {
