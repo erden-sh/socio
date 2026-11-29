@@ -621,7 +621,8 @@ function SocialCodeSignIn({
                         </p>
                     </div>
                 )}
-                <div className={accounts}>
+                {/* Not `accounts`: its justify-between would push the words to the start. */}
+                <div className="my-4.5 flex flex-col gap-2.5">
                     {!dead && (
                         <button className={choice} disabled={busy} onClick={() => void resend()}>
                             {t('shell.sign-in:social-code.resend')}
