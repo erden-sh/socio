@@ -120,6 +120,11 @@ it('says where the code went, with the address redacted, and has no submit butto
     expect(host.querySelector('button[type="submit"]')).toBeNull();
     expect(button('Send a new code')).toBeTruthy();
     expect(button('Sign in another way')).toBeTruthy();
+    // The sign-in page's brand panel stands beside it on wide screens (hidden below lg).
+    const panel = host.querySelector('[data-slot="sign-in-panel"]')!;
+    expect(panel.classList).toContain('hidden');
+    expect(panel.classList).toContain('lg:flex');
+    expect(host.querySelector('main')!.classList).toContain('w-full');
 });
 
 it('sends the code on the sixth digit, once, then goes where the server says', async () => {

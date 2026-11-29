@@ -1,5 +1,5 @@
 import { KeyRound } from 'lucide-react';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 
 import { useTranslation } from '@socio/i18n/react';
@@ -128,7 +128,13 @@ export function SignIn({
         );
     }
     if (challenge) {
-        return <SocialCodeSignIn challenge={challenge} onAnotherWay={() => setChallenge(null)} />;
+        return (
+            <SocialCodeSignIn
+                brand={session?.branding ?? brand}
+                challenge={challenge}
+                onAnotherWay={() => setChallenge(null)}
+            />
+        );
     }
     if (methods === null) {
         return <MockSignIn onSignedIn={onSignedIn} />;
@@ -282,145 +288,154 @@ function AccountSignIn({
         }
     };
     return (
-        // Wide screens: the brand panel on the left, the form on the right as
-        // it is on narrow ones (where the panel is hidden).
-        <div className="lg:grid lg:min-h-screen lg:grid-cols-2">
-            <SignInPanel brand={brand} />
-            <div className="lg:flex lg:flex-col lg:justify-center">
-                {/* w-full: in the column, auto margins alone would shrink it to its content. */}
-                <main className={cn(unlock, 'w-full')}>
-                    {brand.logo === DEFAULT_BRANDING.logo ? (
-                        <Mascot />
-                    ) : (
-                        <img src={brand.logo} alt="" className="size-32 object-contain" />
+        <SignInSplit brand={brand}>
+            <main className={cn(unlock, 'w-full')}>
+                {brand.logo === DEFAULT_BRANDING.logo ? (
+                    <Mascot />
+                ) : (
+                    <img src={brand.logo} alt="" className="size-32 object-contain" />
+                )}
+                <h1>{t('shell.sign-in:welcome')}</h1>
+                <p>{t('shell.sign-in:sign-in-to', { name: brand.name })}</p>
+                <div className="my-4.5 flex flex-col gap-2.5">
+                    {methods.passkey && mode === 'sign-in' && (
+                        <button className={choice} disabled={busy} onClick={() => void run(signInWithPasskey)}>
+                            <KeyRound aria-hidden="true" />
+                            {t('shell.sign-in:passkey')}
+                        </button>
                     )}
-                    <h1>{t('shell.sign-in:welcome')}</h1>
-                    <p>{t('shell.sign-in:sign-in-to', { name: brand.name })}</p>
-                    <div className="my-4.5 flex flex-col gap-2.5">
-                        {methods.passkey && mode === 'sign-in' && (
-                            <button className={choice} disabled={busy} onClick={() => void run(signInWithPasskey)}>
-                                <KeyRound aria-hidden="true" />
-                                {t('shell.sign-in:passkey')}
-                            </button>
-                        )}
-                        {mode === 'sign-in' &&
-                            social.map((provider) => (
-                                // A plain button (a data-slot would drop style.css's base rule).
-                                <button
-                                    key={`social-${provider}`}
-                                    data-social={provider}
-                                    className={choice}
-                                    disabled={busy}
-                                    onClick={() =>
-                                        void run(
-                                            () => startWebSocial(provider, 'signin'),
-                                            () => {},
-                                        )
-                                    }
-                                >
-                                    <SocialLogo provider={provider} />
-                                    {t('shell.sign-in:social', { name: SOCIAL_PROVIDER_NAMES[provider] })}
-                                </button>
-                            ))}
-                        {methods.providers.map((provider) => (
+                    {mode === 'sign-in' &&
+                        social.map((provider) => (
+                            // A plain button (a data-slot would drop style.css's base rule).
                             <button
-                                key={provider.id}
+                                key={`social-${provider}`}
+                                data-social={provider}
                                 className={choice}
                                 disabled={busy}
-                                onClick={() => void run(() => signInWithProvider(provider.id))}
+                                onClick={() =>
+                                    void run(
+                                        () => startWebSocial(provider, 'signin'),
+                                        () => {},
+                                    )
+                                }
                             >
-                                {t('shell.sign-in:provider', { name: provider.name })}
+                                <SocialLogo provider={provider} />
+                                {t('shell.sign-in:social', { name: SOCIAL_PROVIDER_NAMES[provider] })}
                             </button>
                         ))}
-                        {methods.signInLink && !methods.password && mode === 'sign-in' && (
-                            <button className={choice} disabled={busy} onClick={() => setMode('link')}>
+                    {methods.providers.map((provider) => (
+                        <button
+                            key={provider.id}
+                            className={choice}
+                            disabled={busy}
+                            onClick={() => void run(() => signInWithProvider(provider.id))}
+                        >
+                            {t('shell.sign-in:provider', { name: provider.name })}
+                        </button>
+                    ))}
+                    {methods.signInLink && !methods.password && mode === 'sign-in' && (
+                        <button className={choice} disabled={busy} onClick={() => setMode('link')}>
+                            {t('shell.sign-in:send-link')}
+                        </button>
+                    )}
+                </div>
+                {buttonsAbove && form && (
+                    <div
+                        data-or
+                        className="-mt-1 mb-3.5 flex items-center gap-3 text-[12px] text-[#999dab] dark:text-[#9da1af]"
+                    >
+                        <Separator className="flex-1" />
+                        {t('shell.sign-in:or')}
+                        <Separator className="flex-1" />
+                    </div>
+                )}
+                {form && (
+                    <form onSubmit={submit} aria-label={t('shell.sign-in:form')}>
+                        {mode === 'sign-up' && (
+                            <input
+                                aria-label={t('shell.sign-in:name')}
+                                placeholder={t('shell.sign-in:name-placeholder')}
+                                autoComplete="name"
+                                value={name}
+                                maxLength={80}
+                                required
+                                onChange={(e) => setName(e.target.value)}
+                            />
+                        )}
+                        <input
+                            type="email"
+                            aria-label={t('shell.sign-in:email')}
+                            placeholder={t('shell.sign-in:email')}
+                            autoComplete="username"
+                            value={email}
+                            required
+                            onChange={(e) => setEmail(e.target.value)}
+                        />
+                        {mode !== 'forgot' && mode !== 'link' && (
+                            <input
+                                type="password"
+                                aria-label={t('shell.sign-in:password')}
+                                placeholder={t('shell.sign-in:password')}
+                                autoComplete={mode === 'sign-up' ? 'new-password' : 'current-password'}
+                                value={password}
+                                minLength={mode === 'sign-up' ? 10 : undefined}
+                                required
+                                onChange={(e) => setPassword(e.target.value)}
+                            />
+                        )}
+                        <button className={cn(choice, primary)} disabled={busy}>
+                            {mode === 'forgot'
+                                ? t('shell.sign-in:send-reset')
+                                : mode === 'link'
+                                  ? t('shell.sign-in:send-link')
+                                  : mode === 'sign-up'
+                                    ? t('shell.sign-in:create-account')
+                                    : t('shell.sign-in:sign-in')}
+                        </button>
+                        {mode === 'sign-in' && methods.emailReset && (
+                            <button type="button" className={choice} onClick={() => setMode('forgot')}>
+                                {t('shell.sign-in:forgot')}
+                            </button>
+                        )}
+                        {mode === 'sign-in' && methods.signInLink && (
+                            <button type="button" className={choice} onClick={() => setMode('link')}>
                                 {t('shell.sign-in:send-link')}
                             </button>
                         )}
-                    </div>
-                    {buttonsAbove && form && (
-                        <div
-                            data-or
-                            className="-mt-1 mb-3.5 flex items-center gap-3 text-[12px] text-[#999dab] dark:text-[#9da1af]"
-                        >
-                            <Separator className="flex-1" />
-                            {t('shell.sign-in:or')}
-                            <Separator className="flex-1" />
-                        </div>
-                    )}
-                    {form && (
-                        <form onSubmit={submit} aria-label={t('shell.sign-in:form')}>
-                            {mode === 'sign-up' && (
-                                <input
-                                    aria-label={t('shell.sign-in:name')}
-                                    placeholder={t('shell.sign-in:name-placeholder')}
-                                    autoComplete="name"
-                                    value={name}
-                                    maxLength={80}
-                                    required
-                                    onChange={(e) => setName(e.target.value)}
-                                />
-                            )}
-                            <input
-                                type="email"
-                                aria-label={t('shell.sign-in:email')}
-                                placeholder={t('shell.sign-in:email')}
-                                autoComplete="username"
-                                value={email}
-                                required
-                                onChange={(e) => setEmail(e.target.value)}
-                            />
-                            {mode !== 'forgot' && mode !== 'link' && (
-                                <input
-                                    type="password"
-                                    aria-label={t('shell.sign-in:password')}
-                                    placeholder={t('shell.sign-in:password')}
-                                    autoComplete={mode === 'sign-up' ? 'new-password' : 'current-password'}
-                                    value={password}
-                                    minLength={mode === 'sign-up' ? 10 : undefined}
-                                    required
-                                    onChange={(e) => setPassword(e.target.value)}
-                                />
-                            )}
-                            <button className={cn(choice, primary)} disabled={busy}>
-                                {mode === 'forgot'
-                                    ? t('shell.sign-in:send-reset')
-                                    : mode === 'link'
-                                      ? t('shell.sign-in:send-link')
-                                      : mode === 'sign-up'
-                                        ? t('shell.sign-in:create-account')
-                                        : t('shell.sign-in:sign-in')}
+                        {mode === 'sign-in' && offerSignUp && (
+                            <button type="button" className={choice} onClick={() => setMode('sign-up')}>
+                                {t('shell.sign-in:sign-up')}
                             </button>
-                            {mode === 'sign-in' && methods.emailReset && (
-                                <button type="button" className={choice} onClick={() => setMode('forgot')}>
-                                    {t('shell.sign-in:forgot')}
-                                </button>
-                            )}
-                            {mode === 'sign-in' && methods.signInLink && (
-                                <button type="button" className={choice} onClick={() => setMode('link')}>
-                                    {t('shell.sign-in:send-link')}
-                                </button>
-                            )}
-                            {mode === 'sign-in' && offerSignUp && (
-                                <button type="button" className={choice} onClick={() => setMode('sign-up')}>
-                                    {t('shell.sign-in:sign-up')}
-                                </button>
-                            )}
-                            {mode !== 'sign-in' && (
-                                <button type="button" className={choice} onClick={() => setMode('sign-in')}>
-                                    {t('shell.sign-in:back')}
-                                </button>
-                            )}
-                        </form>
-                    )}
-                    {notice && <p role="status">{notice}</p>}
-                    {error && (
-                        <p className={unlockError} role="alert">
-                            {error}
-                        </p>
-                    )}
-                </main>
-            </div>
+                        )}
+                        {mode !== 'sign-in' && (
+                            <button type="button" className={choice} onClick={() => setMode('sign-in')}>
+                                {t('shell.sign-in:back')}
+                            </button>
+                        )}
+                    </form>
+                )}
+                {notice && <p role="status">{notice}</p>}
+                {error && (
+                    <p className={unlockError} role="alert">
+                        {error}
+                    </p>
+                )}
+            </main>
+        </SignInSplit>
+    );
+}
+
+/**
+ * Wide screens (lg, 1024 px and up): the brand panel on the left, the
+ * screen's `<main>` on the right as it is on narrow ones, where the panel
+ * is hidden. The `<main>` takes `w-full`: in the column, auto margins alone
+ * would shrink it to its content.
+ */
+function SignInSplit({ brand, children }: { brand: Branding; children: ReactNode }) {
+    return (
+        <div className="lg:grid lg:min-h-screen lg:grid-cols-2">
+            <SignInPanel brand={brand} />
+            <div className="lg:flex lg:flex-col lg:justify-center">{children}</div>
         </div>
     );
 }
@@ -488,7 +503,15 @@ const CODE_ERROR_KEYS = {
  * button); this browser's code cookie binds it. Words for refusals come
  * from the closed list, never the server's text.
  */
-function SocialCodeSignIn({ challenge, onAnotherWay }: { challenge: string; onAnotherWay: () => void }) {
+function SocialCodeSignIn({
+    brand,
+    challenge,
+    onAnotherWay,
+}: {
+    brand: Branding;
+    challenge: string;
+    onAnotherWay: () => void;
+}) {
     const { t } = useTranslation(['shell.sign-in']);
     const location = useLocation();
     const navigate = useNavigate();
@@ -544,76 +567,78 @@ function SocialCodeSignIn({ challenge, onAnotherWay }: { challenge: string; onAn
         }
     };
     return (
-        <main className={unlock}>
-            <Mascot />
-            <h1>{t('shell.sign-in:social-code.title')}</h1>
-            {info && (
-                <p>
-                    {t('shell.sign-in:social-code.sent', {
-                        email: info.email,
-                        name: SOCIAL_PROVIDER_NAMES[info.provider],
-                    })}
-                </p>
-            )}
-            {!dead && (
-                <div className="flex flex-col items-center gap-2">
-                    <InputOTP
-                        ref={field}
-                        aria-label={t('shell.sign-in:social-code.label')}
-                        aria-describedby="social-code-hint"
-                        name="social-code"
-                        inputMode="numeric"
-                        autoComplete="one-time-code"
-                        maxLength={6}
-                        pattern={REGEXP_ONLY_DIGITS}
-                        // A pasted "123 456" or "123-456" keeps its digits.
-                        pasteTransformer={pasteDigits}
-                        containerClassName="justify-center"
-                        autoFocus
-                        disabled={busy}
-                        value={digits}
-                        onChange={(next) => {
-                            setDigits(next);
-                            // The 6th digit, typed or pasted, sends it: there is no submit button.
-                            if (next.length === 6 && next !== digits) {
-                                void confirm(next);
-                            }
-                        }}
-                    >
-                        <InputOTPGroup>
-                            <InputOTPSlot index={0} />
-                            <InputOTPSlot index={1} />
-                            <InputOTPSlot index={2} />
-                        </InputOTPGroup>
-                        <InputOTPSeparator />
-                        <InputOTPGroup>
-                            <InputOTPSlot index={3} />
-                            <InputOTPSlot index={4} />
-                            <InputOTPSlot index={5} />
-                        </InputOTPGroup>
-                    </InputOTP>
-                    <p id="social-code-hint" className="text-sm text-muted-foreground">
-                        {t('shell.sign-in:social-code.hint')}
+        <SignInSplit brand={brand}>
+            <main className={cn(unlock, 'w-full')}>
+                <Mascot />
+                <h1>{t('shell.sign-in:social-code.title')}</h1>
+                {info && (
+                    <p>
+                        {t('shell.sign-in:social-code.sent', {
+                            email: info.email,
+                            name: SOCIAL_PROVIDER_NAMES[info.provider],
+                        })}
                     </p>
-                </div>
-            )}
-            <div className={accounts}>
-                {!dead && (
-                    <button className={choice} disabled={busy} onClick={() => void resend()}>
-                        {t('shell.sign-in:social-code.resend')}
-                    </button>
                 )}
-                <button className={choice} disabled={busy} onClick={onAnotherWay}>
-                    {t('shell.sign-in:social-code.another-way')}
-                </button>
-            </div>
-            {notice && <p role="status">{notice}</p>}
-            {error && (
-                <p className={unlockError} role="alert">
-                    {t(`shell.sign-in:social-code.errors.${CODE_ERROR_KEYS[error]}`)}
-                </p>
-            )}
-        </main>
+                {!dead && (
+                    <div className="flex flex-col items-center gap-2">
+                        <InputOTP
+                            ref={field}
+                            aria-label={t('shell.sign-in:social-code.label')}
+                            aria-describedby="social-code-hint"
+                            name="social-code"
+                            inputMode="numeric"
+                            autoComplete="one-time-code"
+                            maxLength={6}
+                            pattern={REGEXP_ONLY_DIGITS}
+                            // A pasted "123 456" or "123-456" keeps its digits.
+                            pasteTransformer={pasteDigits}
+                            containerClassName="justify-center"
+                            autoFocus
+                            disabled={busy}
+                            value={digits}
+                            onChange={(next) => {
+                                setDigits(next);
+                                // The 6th digit, typed or pasted, sends it: there is no submit button.
+                                if (next.length === 6 && next !== digits) {
+                                    void confirm(next);
+                                }
+                            }}
+                        >
+                            <InputOTPGroup>
+                                <InputOTPSlot index={0} />
+                                <InputOTPSlot index={1} />
+                                <InputOTPSlot index={2} />
+                            </InputOTPGroup>
+                            <InputOTPSeparator />
+                            <InputOTPGroup>
+                                <InputOTPSlot index={3} />
+                                <InputOTPSlot index={4} />
+                                <InputOTPSlot index={5} />
+                            </InputOTPGroup>
+                        </InputOTP>
+                        <p id="social-code-hint" className="text-sm text-muted-foreground">
+                            {t('shell.sign-in:social-code.hint')}
+                        </p>
+                    </div>
+                )}
+                <div className={accounts}>
+                    {!dead && (
+                        <button className={choice} disabled={busy} onClick={() => void resend()}>
+                            {t('shell.sign-in:social-code.resend')}
+                        </button>
+                    )}
+                    <button className={choice} disabled={busy} onClick={onAnotherWay}>
+                        {t('shell.sign-in:social-code.another-way')}
+                    </button>
+                </div>
+                {notice && <p role="status">{notice}</p>}
+                {error && (
+                    <p className={unlockError} role="alert">
+                        {t(`shell.sign-in:social-code.errors.${CODE_ERROR_KEYS[error]}`)}
+                    </p>
+                )}
+            </main>
+        </SignInSplit>
     );
 }
 
