@@ -106,6 +106,9 @@ const KNOWN = new Map<string, number>([
     // CB-194: a turn's references, one autocommit insert each on the runner's
     // own connection, as before: moved from runs' infra.
     ['packages/foundation/src/runs/run-refs.ts', 1],
+    // A turn's tool calls' provider extras (thought signatures), one
+    // autocommit update each on the runner's own connection, as run refs.
+    ['packages/foundation/src/runs/tool-call-extras.ts', 1],
     // The page search and revision migrations' backfills (pages 5 and 7),
     // in the migration's transaction.
     ['src/server/pages/pages.ts', 2],

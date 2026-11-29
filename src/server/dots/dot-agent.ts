@@ -704,6 +704,9 @@ export class DotAgentCore extends AbstractAgent {
                     const markers = this.services.markers();
                     let newestUserId: string | undefined;
                     let personal: Promise<{ lines: string[]; language: boolean }> | undefined;
+                    // Tool calls' provider data (Gemini's thought signatures) kept
+                    // with the run, for a later turn that sends the calls back.
+                    const toolCallExtras = this.options.extensions?.toolCallExtras?.(input.runId, input.threadId);
                     // The adapter's layers, inside out:
                     // 1. tracer.adapter: the model's own stream, so each request is
                     //    timed as the model ran it (a too-long refusal and its retry
@@ -740,7 +743,10 @@ export class DotAgentCore extends AbstractAgent {
                     const fitted = (turnModel: InferenceModel) => {
                         assertSkillsFit(skillNotes, turnModel.capabilities);
                         return this.services.fitContext(
-                            retried(tracer.adapter(turnModel.adapter({ maxRetries: 0 })), tracer.retries),
+                            retried(
+                                tracer.adapter(turnModel.adapter({ maxRetries: 0, toolCallExtras })),
+                                tracer.retries,
+                            ),
                             {
                                 capabilities: turnModel.capabilities,
                                 key: timingKey(turnModel),

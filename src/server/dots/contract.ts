@@ -21,6 +21,7 @@ import type { AgentLoopStrategy, AnyTextAdapter, AnyTool, ChatMiddleware } from 
 import { Context } from 'effect';
 
 import type { SearchWebConfig } from '@socio/foundation/search/providers';
+import type { ToolCallExtrasStore } from '@socio/foundation/turns/tool-call-extras';
 import type { ToolImageSource } from '@socio/foundation/turns/tool-images';
 import type { ComputerHooks, DotTurn, MessageTurn } from '@socio/foundation/turns/turn';
 import type { ContextSettings } from '@socio/shared/context-settings';
@@ -98,6 +99,12 @@ export interface DotExtensions {
     toolImages?: (threadId: string, userId?: string) => ToolImageSource;
     /** Where a turn records what grounded it (CB-194, `DotTurn.ref`). */
     runRefs?: (runId: string, threadId: string) => RunRefRecorder;
+    /**
+     * Where a turn keeps its tool calls' provider data (Gemini's thought
+     * signatures) with its run, for a turn of the thread that sends the
+     * calls back later.
+     */
+    toolCallExtras?: (runId: string, threadId: string) => ToolCallExtrasStore;
 }
 
 /**
