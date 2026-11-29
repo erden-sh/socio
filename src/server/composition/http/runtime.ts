@@ -30,13 +30,21 @@ export function mountDraining(app: Hono<AppEnv>, edge: AppEdge) {
 /**
  * Liveness for container health checks; reveals nothing but readiness and
  * the release running (CB-165), which a deploy checks against its tag.
+ * Answered from memory only (CB-318): the process is up, its event loop
+ * turns and it listens. The status details come from a snapshot reloaded
+ * after the call, so a database held by another process (a new version's
+ * backup and migrations at an upgrade) can't fail the check.
  */
 export function mountHealth(app: Hono<AppEnv>, edge: AppEdge, leader: LeaderLease) {
     const status = Context.get(edge.services, AppStatus);
-    app.get('/healthz', async (c) =>
+    // Read once, now: the first check doesn't read the release file.
+    const { version } = releaseData();
+    // The first details, loaded before the server listens.
+    void status.refreshHealth();
+    app.get('/healthz', (c) =>
         c.json({
-            ...(await status.health()),
-            version: releaseData().version,
+            ...status.liveness(),
+            version,
             // CB-108: whether this task leads (a deploy checks the handover).
             leader: leader.state,
         }),

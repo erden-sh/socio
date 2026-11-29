@@ -8,6 +8,7 @@
  */
 import { Context, Effect, Layer } from 'effect';
 
+import { readsWithoutWaiting } from '@socio/data/lock-probe';
 import { callsSetup } from '@socio/foundation/voice/speech-provider';
 import {
     dictationSetup,
@@ -32,6 +33,7 @@ import { Ports } from '../ports.js';
 import { LegacyTranscriptionKeys } from '../voice.js';
 
 import { DataKeyAdmin, type DataKeyAdminShape } from './data-keys.js';
+import { HealthSnapshot, type HealthSnapshotOptions } from './health-snapshot.js';
 
 /** What `/healthz` answers (`AppStatus.health`). */
 export interface HealthStatus {
@@ -54,6 +56,18 @@ export interface HealthStatus {
     litestream?: 'off' | CopyAlertLevel;
 }
 
+/**
+ * What `/healthz` answers (`AppStatus.liveness`), from memory only: `ok`
+ * and `draining` live, the rest of `HealthStatus` from a snapshot no older
+ * than `HEALTH_STALE_MS`. Without one (`details`: before the first load,
+ * or too old) it has only `ok` and `draining`.
+ */
+export type LivenessStatus = Partial<Omit<HealthStatus, 'ok' | 'draining'>> & {
+    ok: true;
+    draining?: true;
+    details?: 'pending' | 'stale';
+};
+
 /** The app's status: what `/setup`, `/healthz` and the shell's version read. */
 export interface AppStatusShape {
     /**
@@ -69,8 +83,19 @@ export interface AppStatusShape {
     statusEpoch(): number;
     /** What admins see on top of `setup()`: the data key, backups and missing dataset files. */
     adminSetup(): Promise<Pick<SetupStatus, 'dataKey' | 'backup' | 'datasetFiles'>>;
-    /** `/healthz`. */
+    /**
+     * The full health status, read now (it reads the database): what
+     * `/healthz` serves from its snapshot.
+     */
     health(): Promise<HealthStatus>;
+    /**
+     * `/healthz` (CB-318): memory only, never the database, so a lock held
+     * by another process (an upgrade's backup and migrations) can't make
+     * the container's liveness check time out.
+     */
+    liveness(): LivenessStatus;
+    /** Reloads `/healthz`'s snapshot now; whether it was (not while the database is busy). */
+    refreshHealth(): Promise<boolean>;
 }
 
 /** The app's status, one per runtime (`composition/app/status.ts`). */
@@ -92,12 +117,35 @@ export interface StatusSources {
     backups(): BackupService | undefined;
     /** Whether the server drains (its late-bound port), read at the moment of use. */
     draining(): boolean;
+    /** How `/healthz`'s snapshot reloads: whether the database is free, the clock (tests). */
+    snapshot?: Omit<HealthSnapshotOptions<HealthStatus>, 'load'>;
 }
 
 /** The app's status over its sources (`AppStatus`). */
 export class Status implements AppStatusShape {
     private epoch = { epoch: 0, fingerprint: '' };
-    constructor(private readonly sources: StatusSources) {}
+    private readonly snapshot: HealthSnapshot<HealthStatus>;
+    constructor(private readonly sources: StatusSources) {
+        this.snapshot = new HealthSnapshot({ ...sources.snapshot, load: () => this.health() });
+    }
+
+    liveness(): LivenessStatus {
+        const read = this.snapshot.read();
+        let details: Omit<HealthStatus, 'ok' | 'draining'> | undefined;
+        if (read.state === 'fresh') {
+            const { ok: _ok, draining: _draining, ...rest } = read.value;
+            details = rest;
+        }
+        return {
+            ok: true,
+            ...(details ?? { details: read.state as 'pending' | 'stale' }),
+            ...(this.sources.draining() ? { draining: true as const } : {}),
+        };
+    }
+
+    refreshHealth(): Promise<boolean> {
+        return this.snapshot.refresh();
+    }
 
     /**
      * `/healthz`. Stays 200 while draining: it is a liveness check, and a
@@ -257,9 +305,12 @@ const AppStatusLive = Layer.effect(
         // Dictation's relays, built once by their leaf step (`app/dictation.ts`).
         const dictation = yield* Dictation;
         const { modules, context } = (yield* ModuleHost).use((modules, context) => ({ modules, context }));
+        const store = yield* LegacyStore;
+        // The file the shared connection reads; none in memory (tests).
+        const databasePath = store.connection.location();
         const status = new Status({
             config: yield* LegacyConfig,
-            store: yield* LegacyStore,
+            store,
             inference: yield* LegacyInference,
             transcriptionKeys: yield* LegacyTranscriptionKeys,
             analytics: yield* LegacyAnalytics,
@@ -269,6 +320,7 @@ const AppStatusLive = Layer.effect(
             dictation: () => dictation,
             backups: () => ports.backups.peek(),
             draining: () => ports.draining.get(),
+            ...(databasePath ? { snapshot: { free: () => readsWithoutWaiting(databasePath) } } : {}),
         });
         ports.setup.fill({ setup: (userId) => status.setup(userId) });
         return AppStatus.of(status);
