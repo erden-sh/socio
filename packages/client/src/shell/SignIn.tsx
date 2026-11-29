@@ -287,7 +287,8 @@ function AccountSignIn({
         <div className="lg:grid lg:min-h-screen lg:grid-cols-2">
             <SignInPanel brand={brand} />
             <div className="lg:flex lg:flex-col lg:justify-center">
-                <main className={unlock}>
+                {/* w-full: in the column, auto margins alone would shrink it to its content. */}
+                <main className={cn(unlock, 'w-full')}>
                     {brand.logo === DEFAULT_BRANDING.logo ? (
                         <Mascot />
                     ) : (
