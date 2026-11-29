@@ -169,6 +169,8 @@ it('shows the brand panel on wide screens only, with the workspace’s name and 
     expect(panel.querySelectorAll('blockquote')).toHaveLength(1);
     const words = Object.values(enSignIn.panel.items);
     expect(words).toContain(panel.querySelector('blockquote')!.textContent);
+    // Quotes and facts alike sign it: "— Name, year" or "— Source, year".
+    expect(panel.querySelector('figcaption')?.textContent).toMatch(/^— .+, \d{4}$/);
     // The form is still there beside it.
     expect(button('Sign in with a passkey')).toBeTruthy();
 });
@@ -182,9 +184,14 @@ it('has words for every panel item, and picks each', () => {
     expect(pickSignInPanelItem(SIGN_IN_PANEL_ITEMS, 0)).toBe(SIGN_IN_PANEL_ITEMS[0]);
     expect(pickSignInPanelItem(SIGN_IN_PANEL_ITEMS, 0.999)).toBe(SIGN_IN_PANEL_ITEMS.at(-1));
     expect(pickSignInPanelItem([], 0.5)).toBeUndefined();
-    // A quote is signed; the attribution line is the dictionary's.
-    expect(SIGN_IN_PANEL_ITEMS.find((item) => item.kind === 'quote')?.attribution).toBe('Alan Kay');
-    expect(enSignIn.panel.attribution).toContain('{{name}}');
+    // Every item is signed ("Name, year" or "Source, year") and keeps where it was checked.
+    for (const item of SIGN_IN_PANEL_ITEMS) {
+        expect(item.attribution).toMatch(/^.+, \d{4}$/);
+        expect(item.source).toMatch(/^https:\/\//);
+    }
+    expect(SIGN_IN_PANEL_ITEMS.filter((item) => item.kind === 'quote')).toHaveLength(8);
+    expect(SIGN_IN_PANEL_ITEMS.filter((item) => item.kind === 'fact')).toHaveLength(6);
+    expect(enSignIn.panel.attribution).toBe('— {{name}}');
 });
 
 it('offers Google and Apple from the website list, and starts there', async () => {
