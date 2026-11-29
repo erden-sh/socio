@@ -33,7 +33,7 @@ const FILES: Record<string, string> = {
         '',
     ].join('\n'),
     // Outside the ratchet's folders: literal text is still allowed.
-    'packages/client/src/modules/learning/Literal.tsx': 'export const A = () => <p title="Help">Hello there</p>;\n',
+    'packages/client/src/views/Literal.tsx': 'export const A = () => <p title="Help">Hello there</p>;\n',
     'packages/client/src/modules/chat/translate.tsx': [
         "import i18n from 'i18next';",
         "import { useTranslation } from 'react-i18next';",
@@ -118,7 +118,7 @@ describe('socio/no-literal-text', () => {
     });
 
     it('isn’t on outside the folders it lists', () => {
-        expect(of('packages/client/src/modules/learning/Literal.tsx')).toEqual([]);
+        expect(of('packages/client/src/views/Literal.tsx')).toEqual([]);
     });
 
     it('covers all of Settings (Settings › Language first), and its list only grows', () => {
@@ -149,6 +149,14 @@ describe('socio/no-literal-text', () => {
         expect(folders).toContain('packages/client/src/components/confirm-delete.tsx');
         expect(folders).toContain('packages/client/src/components/charts/SeriesChart.tsx');
         expect(folders).toContain('packages/client/src/components/infinite-list/InfiniteList.tsx');
+        expect(folders).toContain('packages/client/src/modules/whats-new/**');
+        expect(folders).toContain('packages/client/src/modules/dots/**');
+        expect(folders).toContain('packages/client/src/modules/agents/**');
+        expect(folders).toContain('packages/client/src/modules/learning/**');
+        expect(folders).toContain('packages/client/src/modules/memories/**');
+        expect(folders).toContain('packages/client/src/modules/onboarding/**');
+        expect(folders).toContain('packages/client/src/modules/docs/**');
+        expect(folders).toContain('packages/client/src/modules/help/**');
         // Every file of a listed folder is in: the embedded plugin's frame was the last left out.
         expect(
             overrides

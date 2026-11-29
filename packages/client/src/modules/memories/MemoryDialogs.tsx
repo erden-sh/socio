@@ -1,17 +1,19 @@
 import { X } from 'lucide-react';
 import { useState, type FormEvent, type ReactNode } from 'react';
 
+import { useTranslation } from '@socio/i18n/react';
 import {
     MEMORY_TEXT_MAX,
     PROFILE_FIELD_MAX,
     PROFILE_FIELDS,
-    PROFILE_LABELS,
     type MemoryItem,
     type ProfileField,
     type ProfileFields,
     type UserProfile,
 } from '@socio/shared/memory';
 import { ianaTimeZone } from '@socio/shared/time-zone';
+
+import { useOnDemand } from '../../i18n/on-demand';
 
 import { PermissionRow } from '@/components/form-fields';
 import { Button } from '@/components/ui/button';
@@ -29,18 +31,24 @@ const area = 'min-h-26 rounded-[9px] p-3 leading-[1.65] md:text-xs';
 /** The dialogs' type scale, for other dialogs in their look (CB-181). */
 export const memoryDialogStyles = { label, note, field, area };
 
-const PLACEHOLDERS: Partial<Record<ProfileField, string>> = {
-    name: 'Sam',
-    pronouns: 'she/her',
-    role: 'Design lead, growth team',
-    timezone: 'Europe/Madrid',
-    language: 'English, Spanish for chit-chat',
-    style: 'Short answers, bullet points, no preamble.',
-    instructions: 'Ask before scheduling anything on Fridays.',
-};
 const LONG = new Set<ProfileField>(['style', 'instructions']);
 
-/** A dialog in the shell's look: eyebrow, title, the form and Save. */
+/** A profile field's name ("Preferred name"), as the page and the profile's dialog show it (`memories`). */
+export function useProfileLabel() {
+    const { t } = useTranslation(['memories']);
+    return (field: ProfileField) => t(`memories:profile.fields.${field}`);
+}
+
+/** A profile field's example, in its empty box (`memories.dialogs`). */
+function usePlaceholder() {
+    const { t } = useTranslation(['memories.dialogs']);
+    return (field: ProfileField) => t(`memories.dialogs:profile.placeholders.${field}`);
+}
+
+/**
+ * A dialog in the shell's look: eyebrow, title, the form and Save. Its
+ * words load on demand (`memories.dialogs`); it shows once they're in.
+ */
 export function MemoryDialog({
     title,
     slot,
@@ -55,6 +63,8 @@ export function MemoryDialog({
     onSave: () => Promise<string | undefined>;
     children: ReactNode;
 }) {
+    const worded = useOnDemand(['memories.dialogs']);
+    const { t } = useTranslation(['memories.dialogs', 'common']);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
     const submit = async (event: FormEvent) => {
@@ -69,6 +79,9 @@ export function MemoryDialog({
             onClose();
         }
     };
+    if (!worded) {
+        return null;
+    }
     return (
         <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
             <DialogContent
@@ -83,12 +96,14 @@ export function MemoryDialog({
                         variant="ghost"
                         size="icon"
                         className="absolute top-[15px] right-[15px] size-7.5 text-muted-foreground"
-                        aria-label="Close dialog"
+                        aria-label={t('memories.dialogs:close')}
                     >
                         <X className="size-4.5" />
                     </Button>
                 </DialogClose>
-                <span className="text-xs font-semibold tracking-[1.7px] text-muted-foreground">SOCIO</span>
+                <span className="text-xs font-semibold tracking-[1.7px] text-muted-foreground uppercase">
+                    {t('common:product')}
+                </span>
                 <DialogTitle className="mt-[13px] mb-2 text-[25px] leading-tight font-[550] tracking-[-0.04em] sm:text-[27px]">
                     {title}
                 </DialogTitle>
@@ -103,16 +118,13 @@ export function MemoryDialog({
                         </p>
                     )}
                     <Button className="mt-[15px] w-full text-xs" disabled={busy}>
-                        {busy ? 'Saving…' : 'Save'}
+                        {busy ? t('memories.dialogs:saving') : t('memories.dialogs:save')}
                     </Button>
                 </form>
             </DialogContent>
         </Dialog>
     );
 }
-
-const TEAM_NOTE =
-    'Chats with other people in them, such as a Telegram team topic, use it too. Off, it stays in your own chats.';
 
 /** Add a memory, or edit one (a proposal too, before approving it). */
 export function MemoryEditor({
@@ -124,17 +136,18 @@ export function MemoryEditor({
     onClose: () => void;
     onSave: (body: { text: string; shareable: boolean }) => Promise<string | undefined>;
 }) {
+    const { t } = useTranslation(['memories.dialogs']);
     const [text, setText] = useState(memory?.text ?? '');
     const [shareable, setShareable] = useState(memory?.shareable ?? false);
     return (
         <MemoryDialog
-            title={memory ? 'Keep it accurate.' : 'Something to remember.'}
+            title={memory ? t('memories.dialogs:memory.title-edit') : t('memories.dialogs:memory.title')}
             slot="memory-editor"
             onClose={onClose}
             onSave={() => onSave({ text: text.trim(), shareable })}
         >
             <label className={label} htmlFor="memory-text">
-                Preference or context
+                {t('memories.dialogs:memory.label')}
             </label>
             <Textarea
                 id="memory-text"
@@ -145,13 +158,15 @@ export function MemoryEditor({
                 value={text}
                 onChange={(event) => setText(event.target.value)}
             />
-            <PermissionRow compact title="Use in team chats" checked={shareable} onCheckedChange={setShareable}>
-                {TEAM_NOTE}
+            <PermissionRow
+                compact
+                title={t('memories.dialogs:team.title')}
+                checked={shareable}
+                onCheckedChange={setShareable}
+            >
+                {t('memories.dialogs:team.note')}
             </PermissionRow>
-            <p className={cn(note, 'mt-2')}>
-                Your socios get the memories that bear on what you ask, with your message. Avoid secrets: memories in
-                use go to your model provider.
-            </p>
+            <p className={cn(note, 'mt-2')}>{t('memories.dialogs:memory.note')}</p>
         </MemoryDialog>
     );
 }
@@ -162,6 +177,7 @@ export function MemoryEditor({
  * Socios give the person times in it.
  */
 function TimeZoneField({ detected, ...props }: Parameters<typeof Input>[0] & { detected: boolean }) {
+    const { t } = useTranslation(['memories.dialogs']);
     const [zones] = useState(() => Intl.supportedValuesOf('timeZone'));
     return (
         <>
@@ -173,10 +189,10 @@ function TimeZoneField({ detected, ...props }: Parameters<typeof Input>[0] & { d
             </datalist>
             <p className={cn(note, 'mt-2')} data-slot="profile-timezone-note">
                 {detected
-                    ? 'Detected from your browser. Change it if it’s wrong: your socios give you times in it.'
+                    ? t('memories.dialogs:profile.time-zone.detected')
                     : props.value && !ianaTimeZone(props.value)
-                      ? 'Not a time zone name your socios can use: they use your browser’s until you pick one, like Europe/Madrid.'
-                      : 'A time zone name. Your socios give you times in it; empty, they use your browser’s.'}
+                      ? t('memories.dialogs:profile.time-zone.invalid')
+                      : t('memories.dialogs:profile.time-zone.note')}
             </p>
         </>
     );
@@ -192,21 +208,24 @@ export function ProfileEditor({
     onClose: () => void;
     onSave: (body: { fields: ProfileFields; shareable: boolean }) => Promise<string | undefined>;
 }) {
+    const { t } = useTranslation(['memories.dialogs']);
+    const profileLabel = useProfileLabel();
+    const placeholder = usePlaceholder();
     const [fields, setFields] = useState<ProfileFields>(profile?.fields ?? {});
     const [shareable, setShareable] = useState(profile?.shareable ?? false);
     return (
         <MemoryDialog
-            title="Tell your socios about you."
+            title={t('memories.dialogs:profile.title')}
             slot="profile-editor"
             onClose={onClose}
             onSave={() => onSave({ fields, shareable })}
         >
-            <p className={note}>Everything is optional. Only your socios read it, in your chats.</p>
+            <p className={note}>{t('memories.dialogs:profile.intro')}</p>
             {PROFILE_FIELDS.map((name) => {
                 const props = {
                     id: `profile-${name}`,
                     maxLength: PROFILE_FIELD_MAX[name],
-                    placeholder: PLACEHOLDERS[name],
+                    placeholder: placeholder(name),
                     value: fields[name] ?? '',
                     onChange: (event: { target: { value: string } }) =>
                         setFields((current) => ({
@@ -217,7 +236,7 @@ export function ProfileEditor({
                 return (
                     <div key={name}>
                         <label className={label} htmlFor={props.id}>
-                            {PROFILE_LABELS[name]}
+                            {profileLabel(name)}
                         </label>
                         {LONG.has(name) ? (
                             <Textarea className={area} rows={3} {...props} />
@@ -232,13 +251,15 @@ export function ProfileEditor({
                     </div>
                 );
             })}
-            <PermissionRow compact title="Use in team chats" checked={shareable} onCheckedChange={setShareable}>
-                {TEAM_NOTE}
+            <PermissionRow
+                compact
+                title={t('memories.dialogs:team.title')}
+                checked={shareable}
+                onCheckedChange={setShareable}
+            >
+                {t('memories.dialogs:team.note')}
             </PermissionRow>
-            <p className={cn(note, 'mt-2')}>
-                It shapes how socios talk with you. It can’t change what they may do: permissions and approvals stay as
-                they are.
-            </p>
+            <p className={cn(note, 'mt-2')}>{t('memories.dialogs:profile.note')}</p>
         </MemoryDialog>
     );
 }

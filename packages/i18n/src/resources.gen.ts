@@ -41,6 +41,40 @@ export interface EnglishResources {
         };
         crumb: 'Activity';
     };
+    agents: {
+        title: 'Connected agents';
+        description: 'External agents, such as Claude Code, that people connected to act for them. Each acts as its person, with the scopes they approved, and never beyond that person’s role. Disconnecting one ends its access at once.';
+        'load-failed': 'Could not load the connected agents.';
+        none: '—';
+        list: {
+            person: 'Person';
+            agent: 'Agent';
+            from: 'From';
+            scopes: 'Scopes';
+            connected: 'Connected';
+            'last-used': 'Last used';
+            empty: 'Nobody has connected an agent.';
+        };
+        disconnect: {
+            button: 'Disconnect';
+            title: 'Disconnect {{agent}}?';
+            description: 'It can’t act for {{person}} any more, from now on. They can connect it again.';
+            done: '{{agent}} disconnected';
+            failed: 'Could not disconnect the agent.';
+        };
+        domains: {
+            title: 'Allowed client domains';
+            on: 'Only agents whose metadata comes from these domains (or their subdomains) can connect or act: {{domains, list}}. An unverified local app only claims its domain.';
+            'on-none': 'Only agents whose metadata comes from these domains (or their subdomains) can connect or act: none. An unverified local app only claims its domain.';
+            off: 'Off: an agent from any domain can ask to connect. Each person still approves it. An unverified local app only claims its domain.';
+            placeholder: 'claude.ai, cursor.com';
+            save: 'Save';
+            any: 'Allow any domain';
+            saved: 'Allowed domains saved';
+            'any-saved': 'Any domain is allowed';
+            'save-failed': 'Could not save the allowed domains.';
+        };
+    };
     approvals: {
         title: 'Approvals';
         description: 'Actions with side effects wait for you: a new dataset, changes to a shared one, access to your data. Approve or deny them here or in the chat, or let auto review decide the routine ones. Reading and querying data a socio may use never needs approval.';
@@ -1988,6 +2022,116 @@ export interface EnglishResources {
             drop: 'Drop them and save';
         };
     };
+    docs: {
+        title: 'Socio help';
+        'page-title': '{{title}} · Socio help';
+        workspace: 'Workspace';
+        formats: {
+            label: 'Article formats';
+            markdown: 'Markdown';
+            agents: 'Docs for agents';
+        };
+        'not-found': {
+            'page-title': 'Not found · Socio help';
+            title: 'Article not found';
+            description: 'There’s no help article here. The link may be out of date.';
+            label: 'Find an article';
+            back: 'Back to the help center';
+            search: 'Search the help center';
+        };
+    };
+    dots: {
+        title: 'Socios';
+        description: 'Every socio in the workspace: the company’s, and each person’s own. Open one for its settings, who uses it and its audit: every turn, filing, approval and computer, web and data action, with who it acted for.';
+        'load-failed': 'Could not load the socios.';
+        none: '—';
+        count: '{{n, number}}';
+        status: {
+            archived: 'archived';
+            active: 'active';
+        };
+        list: {
+            socio: 'Socio';
+            owner: 'Owner';
+            chats: 'Chats';
+            people: 'People';
+            'last-activity': 'Last activity';
+            company: 'Company';
+        };
+        detail: {
+            'load-failed': 'Could not load the socio.';
+            'change-failed': 'Could not change the socio.';
+            'more-failed': 'Could not load more.';
+            own: '{{name}}’s own socio';
+            company: 'A company socio';
+            summary: '{{owner}} · made {{made}}';
+            'summary-archived': '{{owner}} · made {{made}} · archived {{archived}} by {{by}}';
+            settings: 'Settings';
+            usage: '{{chats}} with {{people}} · {{filings}} · {{goals}}';
+            chats_one: '{{count, number}} chat';
+            chats_other: '{{count, number}} chats';
+            people_one: '{{count, number}} person';
+            people_other: '{{count, number}} people';
+            filings_one: '{{count, number}} board filing';
+            filings_other: '{{count, number}} board filings';
+            goals_one: '{{count, number}} active goal of {{total, number}}';
+            goals_other: '{{count, number}} active goals of {{total, number}}';
+            soul: '<soul>Soul</soul>: its role, voice and every version';
+            'soul-version': '<soul>Soul, version {{version, number}}</soul>: its role, voice and every version';
+            switches: 'Research {{research}} · memories {{memories}} · Improvements board filing {{filing}} · {{spaces}}';
+            on: 'on';
+            off: 'off';
+            spaces: 'Spaces: {{spaces, list}}';
+            'no-spaces': 'Spaces: none';
+            archive: 'Archive';
+            unarchive: 'Unarchive';
+        };
+        audit: {
+            title: 'Audit';
+            description: 'Newest first: what this socio did and who changed it, with the person it acted for. Metadata only, never chat, page or data contents.';
+            empty: 'Nothing yet.';
+            when: 'When';
+            what: 'What';
+            by: 'By';
+            for: 'For';
+            detail: 'Detail';
+            older: 'Older';
+        };
+        kind: {
+            settings: 'settings';
+            turn: 'turn';
+            filing: 'filing';
+            issue: 'issue';
+            comment: 'comment';
+            vote: 'vote';
+            approval: 'approval';
+            computer: 'computer';
+            web: 'web';
+            data: 'data';
+            job: 'job';
+            goal: 'goal';
+        };
+        chats: {
+            title: 'Chats';
+            description: 'Owners and dates only: each chat is its owner’s to read.';
+            started: '· started {{when}}';
+            empty: 'No chats.';
+            all: '← All socios';
+        };
+    };
+    'dots.parts': {
+        soul: {
+            title: 'Soul';
+            version: 'Soul · version {{version, number}}';
+            link: 'Role, voice and history on its Soul page';
+        };
+        coding: {
+            working: 'Working on the coding session…';
+        };
+    };
+    help: {
+        guides: 'Getting started & guides';
+    };
     issues: {
         crumb: 'Issues';
         'not-found': 'Not found';
@@ -2437,6 +2581,172 @@ export interface EnglishResources {
             note: '({{note}})';
         };
     };
+    learning: {
+        crumb: 'Learning';
+        'crumb-member': 'Skills';
+        page: {
+            title: 'What your socios are learning.';
+            'title-member': 'Skills.';
+            description: 'Proposals come from the team’s finished conversations. Nothing reaches a socio until you publish it.';
+            'description-member': 'Procedures your socios have learned, reviewed by an admin.';
+        };
+        loading: 'Loading…';
+        'more-failed': 'Could not load more.';
+        'update-failed': 'Could not update.';
+        scopes: 'Manage scopes';
+        skills: {
+            title: 'Published skills';
+            description: 'Reviewed procedures your socios can load. Admins choose what is published.';
+            empty: 'No skills yet.';
+        };
+        containers: {
+            label: 'Learning containers';
+            summary: '{{pending, number}} to review · {{published, number}} published';
+            'summary-analyzing': '{{pending, number}} to review · {{published, number}} published · analyzing';
+            empty: 'No learning containers. Set one in a socio’s settings to start collecting evidence.';
+        };
+        container: {
+            label: 'Container {{id}}';
+            new_one: '{{count, number}} new conversation since the last analysis.';
+            new_other: '{{count, number}} new conversations since the last analysis.';
+            cancel: 'Cancel analysis';
+            analyze: 'Analyze now';
+        };
+        run: {
+            line: 'Last run: {{status}} ({{trigger}}), {{parts, list(type: unit; style: short)}}.';
+            status: {
+                running: 'running';
+                succeeded: 'succeeded';
+                failed: 'failed';
+                cancelled: 'canceled';
+            };
+            trigger: {
+                threshold: 'threshold';
+                schedule: 'schedule';
+                manual: 'manual';
+                intent: 'intent';
+            };
+            proposals_one: '{{count, number}} proposal';
+            proposals_other: '{{count, number}} proposals';
+            dropped: '{{n, number}} dropped';
+            'dropped-why': '{{n, number}} dropped ({{reasons, list(type: unit; style: short)}})';
+            drop: {
+                malformed: '{{n, number}} malformed';
+                'no-evidence': '{{n, number}} citing no conversation in the batch';
+                'private-data': '{{n, number}} with private details';
+                rejected: '{{n, number}} already rejected';
+                published: '{{n, number}} already published';
+                'model-duplicate': '{{n, number}} judged a repeat by the model';
+                'model-private': '{{n, number}} judged private by the model';
+            };
+            skipped_one: '{{count, number}} conversation left out by triage';
+            skipped_other: '{{count, number}} conversations left out by triage';
+            tokens_one: '{{count, number}} token';
+            tokens_other: '{{count, number}} tokens';
+            cost: '{{cost, currency(currency: USD; minimumFractionDigits: 4; maximumFractionDigits: 4)}}';
+        };
+        readiness: {
+            unconfigured: 'Analysis needs an enabled default shared model. An operator can configure it under Settings → Inference; personal chat subscriptions are not used for Learning.';
+            'no-evidence': 'No new finished conversations to analyze. Conversations started after a socio joins this scope become evidence when they finish.';
+            'daily-now': 'Analysis runs daily after 02:00 server time, catches up after downtime, or starts now with Analyze now.';
+            daily: 'Analysis runs daily after 02:00 server time and catches up after downtime.';
+        };
+        proposals: {
+            title: 'Proposals';
+            meta: '{{status}} · {{n, number}} evidence';
+            status: {
+                pending: 'pending';
+                published: 'published';
+                rejected: 'rejected';
+            };
+            empty: 'No proposals yet. Analysis runs daily after 02:00 or after 15 new conversations.';
+            'empty-now': 'No proposals yet. Analysis runs daily after 02:00, after 15 new conversations, or when you press Analyze now.';
+            more: 'Load more';
+        };
+        published: {
+            title: 'Published';
+            revision: 'revision {{revision, number}}';
+            revoke: 'Revoke';
+            empty: 'Nothing published in this container.';
+        };
+        deliver: {
+            title: 'Deliver';
+            label: 'Delivered revision';
+            latest: 'the latest (revision {{revision, number}})';
+            pinned: 'revision {{revision, number}} (pinned)';
+        };
+        label: {
+            repeatable: 'Shows a repeatable procedure';
+            'one-off': 'One-off';
+        };
+        triage: {
+            title: 'Triage';
+            on: 'On, with {{model}}.';
+            'on-no-model': 'On, with no model: set up a default shared model.';
+            passed: 'Its answers count: conversations it is sure are one-off stay out of the analysis, and it checks proposals for repeats and private details.';
+            suggestions: 'Suggestions only until this version passes an evaluation against admins’ labels ({{golden, number}} of at least {{min, number}}); it still drops proposals it is sure hold private details.';
+            recurrence_one: 'An analysis also starts when one intent recurs in {{count, number}} session.';
+            recurrence_other: 'An analysis also starts when one intent recurs in {{count, number}} sessions.';
+            off: 'Off. With Learning triage on, the workspace’s model reads each new conversation’s title and what people asked, scrubbed of contact details and secrets, and only conversations that show a repeatable procedure go to the analysis.';
+            usage: 'Last 24 hours: {{calls, number}} of {{perDay, number}} calls · {{tokens, number}} tokens · {{cost}}.';
+            cost: '{{cost, currency(currency: USD; minimumFractionDigits: 4; maximumFractionDigits: 4)}}';
+            'no-cost': 'cost not reported';
+            settings: 'Switch, threshold and daily cap: <link>Operations → Settings</link>.';
+            'label-failed': 'Could not save the label.';
+            untitled: 'Untitled conversation';
+            new: 'new';
+            analyzed: 'analyzed';
+            'not-triaged': 'Not triaged yet.';
+            'label-group': 'Label {{title}}';
+            'label-group-untitled': 'Label this conversation';
+            'label-admin': '{{label}} (admin)';
+            score: 'model: {{score, number(style: percent; maximumFractionDigits: 0)}} repeatable';
+            intent: 'intent: {{intent}}';
+        };
+    };
+    'learning.review': {
+        scopes: {
+            'load-failed': 'Could not load scopes.';
+            'save-failed': 'Could not save scope.';
+            title: 'Learning scopes';
+            description: 'Assign a socio to a new or existing scope. Changes apply to new conversations; existing evidence and published skills stay in their original scope.';
+            socio: 'Socio';
+            id: 'Scope ID';
+            'id-placeholder': 'research-workflow';
+            'id-help': 'Use lowercase letters, numbers and hyphens. Leave blank to stop collecting new evidence for this socio.';
+            use: 'Use this scope’s published skills';
+            saving: 'Saving…';
+            save: 'Save scope';
+            saved: 'Scope saved. Start new conversations to collect evidence.';
+            'no-socio': 'Create a socio first, then assign its Learning scope here.';
+        };
+        review: {
+            label: 'Proposal review';
+            'save-failed': 'Could not save.';
+            name: 'Name';
+            description: 'When to use it';
+            body: 'SKILL.md';
+            changes: 'Changes from published revision {{revision, number}}';
+            new: 'New skill';
+            evidence_one: 'Evidence: {{count, number}} conversation. Check that nothing private made it into the skill.';
+            evidence_other: 'Evidence: {{count, number}} conversations. Check that nothing private made it into the skill.';
+            'unknown-owner': 'unknown owner';
+            triage: 'Triage: {{line}}';
+            why: 'Why: {{rationale}}';
+            approve: 'Approve and publish';
+            save: 'Save edits';
+            reject: 'Reject';
+            published: 'This proposal was published.';
+            rejected: 'This proposal was rejected.';
+        };
+    };
+    'learning.widget': {
+        title: 'Learning';
+        pending_one: '{{count, number}} proposal to review';
+        pending_other: '{{count, number}} proposals to review';
+        none: 'Nothing to review';
+        description: 'Skills reach a socio only once you publish them.';
+    };
     lists: {
         'try-again': 'Try again';
         'load-more': 'Load more';
@@ -2604,6 +2914,297 @@ export interface EnglishResources {
         delete: 'Delete';
         move: 'Move or rename';
         download: 'Download';
+    };
+    memories: {
+        title: 'Memories';
+        description: 'What your socios know about you, in every chat with them: your profile and the memories you approve. Only you see them.';
+        add: 'Add memory';
+        'load-failed': 'Could not load memories.';
+        'save-failed': 'Could not save. Try again.';
+        off: 'An admin turned memory off for the workspace: socios don’t use these for now.';
+        origin: {
+            'a-socio': 'A socio';
+            you: 'Added by you';
+            asked: 'You asked {{socio}} to remember it';
+            'asked-in': 'You asked {{socio}} to remember it in <chat>{{title}}</chat>';
+            proposed: 'Proposed by {{socio}}';
+            'proposed-in': 'Proposed by {{socio}} in <chat>{{title}}</chat>';
+            'proposed-notes': 'Proposed by {{socio}}, from the chat’s notes';
+            'proposed-in-notes': 'Proposed by {{socio}} in <chat>{{title}}</chat>, from the chat’s notes';
+        };
+        profile: {
+            title: 'About you';
+            'time-zone-moved': 'Your time zone is now {{zone}} (detected from your browser).';
+            fields: {
+                name: 'Preferred name';
+                pronouns: 'Pronouns';
+                role: 'Role and team';
+                timezone: 'Time zone';
+                language: 'Language';
+                style: 'How I like answers';
+                instructions: 'Standing instructions';
+            };
+            detected: '· detected from your browser';
+            empty: 'How to address you, your role, and how you like answers: written once, used in every chat.';
+            updated: 'Your chats only · Updated <time/>';
+            'updated-shared': 'Your chats and team chats · Updated <time/>';
+            'not-filled': 'Not filled in';
+            clear: 'Clear profile';
+            edit: 'Edit profile';
+            add: 'Add profile';
+        };
+        proposals: {
+            title: 'Waiting for you';
+            remember: 'Remember';
+            edit: 'Edit';
+            'not-now': 'Not now';
+        };
+        kept: {
+            title: 'Remembered';
+            team: 'Team chats too';
+            confirmed: 'Confirmed <time/>';
+            'still-true': 'Still true';
+            edit: 'Edit memory';
+            forget: 'Forget memory';
+        };
+        empty: {
+            title: 'A little context goes a long way.';
+            description: 'Add a preference like “Keep my research briefs short,” or say “remember that” in a chat and approve it here. You can change or forget it anytime.';
+        };
+        forget: {
+            title: 'Forget this memory?';
+            action: 'Forget';
+            description: 'Your socios stop using it in every chat at once. It stays in the workspace’s records and backups, as anything deleted does.';
+        };
+        clear: {
+            title: 'Clear your profile?';
+            action: 'Clear';
+            description: 'Your socios stop using it in every chat at once. Earlier versions stay in the workspace’s records and backups.';
+        };
+    };
+    'memories.dialogs': {
+        close: 'Close dialog';
+        saving: 'Saving…';
+        save: 'Save';
+        team: {
+            title: 'Use in team chats';
+            note: 'Chats with other people in them, such as a Telegram team topic, use it too. Off, it stays in your own chats.';
+        };
+        memory: {
+            title: 'Something to remember.';
+            'title-edit': 'Keep it accurate.';
+            label: 'Preference or context';
+            note: 'Your socios get the memories that bear on what you ask, with your message. Avoid secrets: memories in use go to your model provider.';
+        };
+        profile: {
+            title: 'Tell your socios about you.';
+            intro: 'Everything is optional. Only your socios read it, in your chats.';
+            note: 'It shapes how socios talk with you. It can’t change what they may do: permissions and approvals stay as they are.';
+            placeholders: {
+                name: 'Sam';
+                pronouns: 'she/her';
+                role: 'Design lead, growth team';
+                timezone: 'Europe/Madrid';
+                language: 'English, Spanish for chit-chat';
+                style: 'Short answers, bullet points, no preamble.';
+                instructions: 'Ask before scheduling anything on Fridays.';
+            };
+            'time-zone': {
+                detected: 'Detected from your browser. Change it if it’s wrong: your socios give you times in it.';
+                invalid: 'Not a time zone name your socios can use: they use your browser’s until you pick one, like Europe/Madrid.';
+                note: 'A time zone name. Your socios give you times in it; empty, they use your browser’s.';
+            };
+        };
+    };
+    'memories.episodes': {
+        title: 'From your chats';
+        description: 'What your socios keep of your own chats once they get long: decisions, results and what each chat was about. They recall them in your other chats of your own, never in team chats or rooms.';
+        'description-retention_one': 'What your socios keep of your own chats once they get long: decisions, results and what each chat was about. They recall them in your other chats of your own, never in team chats or rooms. Each is deleted after {{count, number}} day without coming up.';
+        'description-retention_other': 'What your socios keep of your own chats once they get long: decisions, results and what each chat was about. They recall them in your other chats of your own, never in team chats or rooms. Each is deleted after {{count, number}} days without coming up.';
+        'load-failed': 'Could not load episodes.';
+        'delete-failed': 'Could not delete. Try again.';
+        search: 'Search episodes';
+        count_one: '{{count, number}} episode';
+        count_other: '{{count, number}} episodes';
+        'delete-all': 'Delete all';
+        summary: 'What the chat was about';
+        'from-chat': 'From <chat>{{title}}</chat> with {{socio}} · <time/>';
+        'from-a-chat': 'From a chat with {{socio}} · <time/>';
+        delete: 'Delete episode';
+        'no-match': 'No episode matches. Try other words.';
+        empty: 'Nothing yet. Episodes come from your own chats once they are long enough to be compacted, or when you send /compact.';
+        'delete-one': {
+            title: 'Delete this episode?';
+            description: 'Your socios stop recalling it at once, and it is removed from the workspace. Backups keep it until they age out. The chat it came from is not changed.';
+        };
+        'delete-all-confirm': {
+            title: 'Delete all your episodes?';
+            description_one: 'All {{count, number}} episode go at once, and your socios stop recalling them. Your chats and memories are not changed. New ones are kept as your chats go on.';
+            description_other: 'All {{count, number}} episodes go at once, and your socios stop recalling them. Your chats and memories are not changed. New ones are kept as your chats go on.';
+        };
+    };
+    onboarding: {
+        offer: {
+            label: 'Getting started guide';
+            title: 'Find your way around Socio';
+            'title-continue': 'Continue your guide';
+            description: 'An optional guide to socios, conversations and shared pages. You stay in control.';
+            start: 'Start guide';
+            continue: 'Continue guide';
+            skip: 'Skip';
+            later: 'Later: Help → Help and guides';
+        };
+        menu: {
+            title: 'Help & getting started';
+            description: 'Choose a short guide. Read More opens its article in a separate tab so your place stays here.';
+            'help-center': 'Open the help center';
+            start: 'Start {{guide}}';
+            continue: 'Continue {{guide}}';
+            restart: 'Restart {{guide}}';
+        };
+        guides: {
+            'getting-started': {
+                title: 'Getting started';
+                description: 'Your socios, a first conversation, shared pages and approvals.';
+            };
+            'goals-schedules': {
+                title: 'Goals and schedules';
+                description: 'Plan ongoing work and understand recurring tasks.';
+            };
+            improvements: {
+                title: 'The Improvements board';
+                description: 'Find reports, follow progress and contribute useful details.';
+            };
+            administration: {
+                title: 'Admin guide';
+                description: 'Socios, service accounts, connections, settings and Learning.';
+            };
+            operations: {
+                title: 'Running Socio';
+                description: 'Deployment, secrets, upgrades, backups and storage.';
+            };
+        };
+        'save-failed': 'Your guide progress could not be saved. Use Help to retry before signing out.';
+        retry: 'Retry saving';
+        unavailable: 'This guide is no longer available for your account or this workspace.';
+        close: 'Close guide';
+    };
+    'onboarding.tour': {
+        progress: '{{current, number}} of {{total, number}}';
+        next: 'Next';
+        previous: 'Previous';
+        done: 'Done';
+        close: 'Close guide';
+        'read-more': 'Read More';
+        'read-more-label': 'Read More about {{step}} (opens in a new tab)';
+        'open-page': 'Open this page';
+        hidden: '{{text}} This control is not visible right now. Continue, or close the guide to open the relevant page, then return through Help. No action will be performed for you.';
+        steps: {
+            welcome: {
+                title: 'Welcome to Socio';
+                text: 'This optional guide explains the controls. Nothing is sent, created, saved or approved for you. Close it at any time; Help lets you return or restart.';
+            };
+            'choose-socio': {
+                title: 'Choose a socio';
+                text: 'Open a socio to see its conversations and plans. Each has its own instructions. Choose one that fits your task.';
+            };
+            'first-conversation': {
+                title: 'Start with a conversation';
+                text: 'Write a request here, then choose Send when you are ready. The guide never writes or sends a message. You can keep a draft without sending it.';
+            };
+            privacy: {
+                title: 'Personal and workspace content';
+                text: 'A personal socio and its conversations belong to you. A workspace socio is shared. Pages in Spaces are shared with the workspace; check where you are writing before sharing sensitive information.';
+            };
+            spaces: {
+                title: 'Find Spaces and pages';
+                text: 'Spaces organize the team’s shared pages. Open an existing page to read or edit it. Search finds pages without asking a socio.';
+            };
+            'create-page': {
+                title: 'Create a page when you need one';
+                text: 'New page creates a shared page in this Space when you choose it. You can also open a page to edit. The guide does not press this button or create a sample page.';
+            };
+            'edit-page': {
+                title: 'Write and review your page';
+                text: 'On an open page, edit the title and content, then save when you decide it is ready. Unsaved changes keep their normal navigation warning. Open a page yourself to try this control.';
+            };
+            'page-conversation': {
+                title: 'Talk about this page';
+                text: 'The page conversation keeps a focused discussion alongside the document. Choose its specialist and type your request yourself. Suggestions still need the normal review and save actions.';
+            };
+            approvals: {
+                title: 'You decide about actions';
+                text: 'Approvals shows requests from your socios and their outcomes. Review what an action will do before approving it. This guide never makes that decision for you.';
+            };
+            'read-more': {
+                title: 'Help is always here';
+                text: 'Read More opens the relevant article in a separate tab and leaves this step in place. Help also offers focused guides, Continue, and an explicit Restart.';
+            };
+            goals: {
+                title: 'Goals describe the outcome';
+                text: 'Goals keep the result you want visible, with its current progress. Review existing goals here; decide yourself whether to ask a socio to start new work.';
+            };
+            schedules: {
+                title: 'Schedules repeat work';
+                text: 'Schedules run a conversation or job at its configured time. Check the timing and time zone, and review the next run before enabling one.';
+            };
+            'scheduled-approvals': {
+                title: 'Scheduled work still has boundaries';
+                text: 'The normal capability and approval rules still apply. Review requests in Approvals; the guide never enables a schedule, runs a job or approves an action.';
+            };
+            board: {
+                title: 'Find an improvement';
+                text: 'The board tracks bugs, ideas and their status. Search first so you can add useful detail to an existing report rather than filing a duplicate.';
+            };
+            report: {
+                title: 'Describe a useful report';
+                text: 'Explain what you tried, what happened and what you expected. Include a small reproduction when possible. You choose whether to file; this guide never submits a report.';
+            };
+            follow: {
+                title: 'Follow the work';
+                text: 'Open an item to read its discussion, dependencies and recorded history. A status or a vote is not proof that a change has shipped.';
+            };
+            'admin-socios': {
+                title: 'Manage socios deliberately';
+                text: 'Review instructions, access and sharing. A private socio’s conversation access remains separate from administrative settings access.';
+            };
+            'service-accounts': {
+                title: 'Scope service accounts';
+                text: 'Give integrations only the access they need. Treat issued keys as secrets and revoke keys that are no longer used.';
+            };
+            'admin-connections': {
+                title: 'Understand connected agents';
+                text: 'A connected agent acts for the person who approved it, within its grant. Review connection and revocation behavior; never share another person’s credential.';
+            };
+            'admin-settings': {
+                title: 'Review workspace settings';
+                text: 'Workspace settings change how the team uses Socio. Read the effect of each setting and save only a change you intend.';
+            };
+            learning: {
+                title: 'Review before publishing';
+                text: 'Learning proposals are reviewed before they become shared skills. Read the proposal and evidence; this guide never accepts or publishes one.';
+            };
+            deployment: {
+                title: 'Know the deployment boundary';
+                text: 'Platform shows the configuration admins may manage. Infrastructure deployment belongs to the reviewed operational workflow, not a tour action.';
+            };
+            secrets: {
+                title: 'Handle secrets outside the guide';
+                text: 'Use the documented secret-management workflow. Do not put credentials into chat messages, shared pages, screenshots or tour state.';
+            };
+            upgrades: {
+                title: 'Verify an upgrade';
+                text: 'Review the exact release, compatibility and health gates. An accepted update request is not a verified deployment.';
+            };
+            backups: {
+                title: 'Prove backup and restore readiness';
+                text: 'Check the documented database and userdata backup procedure and its offsite and restore evidence before a risky change.';
+            };
+            storage: {
+                title: 'Preserve the data boundary';
+                text: 'Understand the configured storage driver, volumes and ownership. Follow the storage guide before moving persistent data.';
+            };
+        };
     };
     operations: {
         title: 'Operations';
@@ -10036,6 +10637,41 @@ export interface EnglishResources {
             key_insecure: 'Nothing is sent: its key goes only over https (or to this machine). Change the URL to https.';
             'no-speech': 'No speech server: devices speak.';
             defaulted: 'Speech server back to the server’s default';
+        };
+    };
+    'whats-new': {
+        title: 'What’s new';
+        version: 'v{{version}}';
+        panel: {
+            empty: 'No release notes to show right now.';
+            all: 'All releases';
+            'early-access': 'Early access ({{n, number}})';
+        };
+        card: {
+            label: 'Version {{version}}';
+        };
+        plugin: {
+            list: 'Plugins';
+            label: '{{name}} v{{version}}';
+            earlier: 'Earlier versions ({{n, number}})';
+            versions: 'Versions ({{n, number}})';
+        };
+        modal: {
+            description: 'Here’s what changed since you last looked.';
+            more_one: 'And {{count, number}} more version in What’s new.';
+            more_other: 'And {{count, number}} more versions in What’s new.';
+            see: 'See everything';
+            close: 'Got it';
+        };
+        person: {
+            label: 'Releases {{name}} has seen';
+            'load-failed': 'Could not load their releases.';
+            loading: 'Loading…';
+            last: 'Last opened What’s new at v{{version}}.';
+            never: 'Last opened What’s new at no release yet.';
+            list: 'Releases seen';
+            'first-seen': 'first seen <time/>';
+            none: 'They haven’t been shown any release yet.';
         };
     };
 }

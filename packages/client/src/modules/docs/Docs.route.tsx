@@ -15,27 +15,30 @@ import {
 } from 'react-router';
 import { Fragment, jsx, jsxs } from 'react/jsx-runtime';
 
+import { useTranslation } from '@socio/i18n/react';
 import { DEFAULT_BRANDING } from '@socio/shared/branding';
 import type { DocsScreen, DocsTree } from '@socio/shared/docs';
+import type { PageI18n } from '@socio/shared/web/web';
 
+import { routeI18n } from '../../i18n/page-i18n';
+import { addPageResources } from '../../i18n/page-instance';
 import { web } from '../../lib/web-context';
 import { AppError } from '../../views/RouteError';
 
 import docsCss from './docs.css?url';
 
 export const links = () => [{ rel: 'stylesheet', href: docsCss }];
-export const meta: MetaFunction = ({ loaderData }) => [
-    {
-        title: loaderData ? `${(loaderData as DocsScreen).page.title} · Socio help` : 'Not found · Socio help',
-    },
+// The page's title is a <title> its view renders, in its words (`docs`).
+export const meta: MetaFunction = () => [
     // Docs is a pathless route outside the shell, so it doesn't inherit the
     // shell's brand icon; emit the built-in here as the SSR fallback (CB-300).
     { tagName: 'link', rel: 'icon', href: DEFAULT_BRANDING.logo },
 ];
-/** What a 404 carries to the error boundary. */
+/** What a 404 carries to the error boundary, its words (`docs`) among it. */
 export interface DocsNotFoundData {
     tree: DocsTree;
     nonce: string;
+    i18n?: PageI18n;
 }
 const EMPTY_TREE: DocsTree = { name: 'Socio help', children: [] };
 
@@ -43,7 +46,10 @@ export async function loader({ context, params }: LoaderFunctionArgs) {
     const { services } = web(context);
     await services.user();
     const slug = params['*'] ?? '';
-    const found = await services.docsPage?.('/docs' + (slug ? '/' + slug : ''));
+    const [i18n, found] = await Promise.all([
+        routeI18n(context, 'docs'),
+        services.docsPage?.('/docs' + (slug ? '/' + slug : '')),
+    ]);
     // Missing and hidden articles get the same 404, carrying only the
     // viewer's own navigation, so the page never says which one it was.
     if (!found) {
@@ -51,11 +57,12 @@ export async function loader({ context, params }: LoaderFunctionArgs) {
             {
                 tree: (await services.docsTree?.()) ?? EMPTY_TREE,
                 nonce: web(context).nonce,
+                i18n,
             } satisfies DocsNotFoundData,
             { status: 404 },
         );
     }
-    return { ...found, nonce: web(context).nonce };
+    return { ...found, nonce: web(context).nonce, i18n };
 }
 /** Always refetch on navigation: a previously privileged browser has no role cache. */
 export const shouldRevalidate = () => true;
@@ -64,6 +71,7 @@ export const shouldRevalidate = () => true;
  * search, around an article or the not-found notice.
  */
 function DocsChrome({ tree, nonce, children }: { tree: DocsTree; nonce: string; children: ReactNode }) {
+    const { t } = useTranslation(['docs']);
     const navigation = useMemo(() => structuredClone(tree) as PageTree, [tree]);
     // A BFCache restore or returning to a background tab must check revoked roles again.
     useEffect(() => {
@@ -90,8 +98,8 @@ function DocsChrome({ tree, nonce, children }: { tree: DocsTree; nonce: string; 
             <RootProvider theme={{ enabled: false }} search={{ options: { api: '/docs/search' } }}>
                 <DocsLayout
                     tree={navigation}
-                    nav={{ title: 'Socio help', url: '/docs' }}
-                    links={[{ text: 'Workspace', url: '/', external: true }]}
+                    nav={{ title: t('docs:title'), url: '/docs' }}
+                    links={[{ text: t('docs:workspace'), url: '/', external: true }]}
                     themeSwitch={{ enabled: false }}
                 >
                     {children}
@@ -102,14 +110,16 @@ function DocsChrome({ tree, nonce, children }: { tree: DocsTree; nonce: string; 
 }
 
 export function DocsView({ page, tree, nonce }: DocsScreen & { nonce: string }) {
+    const { t } = useTranslation(['docs']);
     return (
         <DocsChrome tree={tree} nonce={nonce}>
+            <title>{t('docs:page-title', { title: page.title })}</title>
             <DocsPage toc={page.toc}>
                 <DocsTitle>{page.title}</DocsTitle>
                 <DocsDescription>{page.description}</DocsDescription>
-                <nav aria-label="Article formats" className="docs-formats">
-                    <a href={page.url + '.md'}>Markdown</a>
-                    <a href="/llms.txt">Docs for agents</a>
+                <nav aria-label={t('docs:formats.label')} className="docs-formats">
+                    <a href={page.url + '.md'}>{t('docs:formats.markdown')}</a>
+                    <a href="/llms.txt">{t('docs:formats.agents')}</a>
                 </nav>
                 <DocsBody>{toJsxRuntime(page.body, { Fragment, jsx, jsxs })}</DocsBody>
             </DocsPage>
@@ -119,13 +129,14 @@ export function DocsView({ page, tree, nonce }: DocsScreen & { nonce: string }) 
 
 /** Opens the help center's search, as the sidebar's search box does. */
 function SearchButton() {
+    const { t } = useTranslation(['docs']);
     const { enabled, setOpenSearch } = useSearchContext();
     if (!enabled) {
         return null;
     }
     return (
         <button type="button" onClick={() => setOpenSearch(true)}>
-            Search the help center
+            {t('docs:not-found.search')}
         </button>
     );
 }
@@ -136,13 +147,15 @@ function SearchButton() {
  * it depends on the address.
  */
 export function DocsNotFound({ tree, nonce }: DocsNotFoundData) {
+    const { t } = useTranslation(['docs']);
     return (
         <DocsChrome tree={tree} nonce={nonce}>
+            <title>{t('docs:not-found.page-title')}</title>
             <DocsPage toc={[]} breadcrumb={{ enabled: false }} footer={{ enabled: false }}>
-                <DocsTitle>Article not found</DocsTitle>
-                <DocsDescription>There&apos;s no help article here. The link may be out of date.</DocsDescription>
-                <nav aria-label="Find an article" className="docs-formats docs-not-found">
-                    <a href="/docs">Back to the help center</a>
+                <DocsTitle>{t('docs:not-found.title')}</DocsTitle>
+                <DocsDescription>{t('docs:not-found.description')}</DocsDescription>
+                <nav aria-label={t('docs:not-found.label')} className="docs-formats docs-not-found">
+                    <a href="/docs">{t('docs:not-found.back')}</a>
                     <SearchButton />
                 </nav>
             </DocsPage>
@@ -153,8 +166,11 @@ export function DocsNotFound({ tree, nonce }: DocsNotFoundData) {
 /** A 404 is the not-found page; anything else is the app's error page. */
 export function ErrorBoundary() {
     const error = useRouteError();
+    const { i18n } = useTranslation();
     if (isRouteErrorResponse(error) && error.status === 404) {
         const found = error.data as Partial<DocsNotFoundData> | null;
+        // A thrown 404 has no loader data: its words come with it.
+        addPageResources(i18n, found?.i18n);
         return <DocsNotFound tree={found?.tree ?? EMPTY_TREE} nonce={found?.nonce ?? ''} />;
     }
     return <AppError />;

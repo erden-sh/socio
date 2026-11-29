@@ -1,0 +1,14 @@
+{
+    "title": "Name of the help center, at the top of its sidebar. “Socio” is the product’s name.",
+    "page-title": "The browser tab’s title on a help article; {{title}} is the article’s title (the articles themselves are in English).",
+    "workspace": "Link at the top of the help center back to the Socio app itself (the workspace).",
+    "formats.label": "Accessible name of the links under an article’s title to the same article in other formats.",
+    "formats.markdown": "Link to the article as a Markdown file. “Markdown” is the format’s name.",
+    "formats.agents": "Link to the help center as one text file for AI agents (llms.txt).",
+    "not-found.page-title": "The browser tab’s title when the help center has no article at the address.",
+    "not-found.title": "Heading of the help center’s page when there is no article at the address (or the reader may not see it).",
+    "not-found.description": "Text under that heading.",
+    "not-found.label": "Accessible name of the links on that page that help find an article.",
+    "not-found.back": "Link on that page to the help center’s first page.",
+    "not-found.search": "Button on that page that opens the help center’s search."
+}

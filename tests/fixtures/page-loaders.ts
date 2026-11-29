@@ -59,7 +59,8 @@ async function routeI18n(
         | 'data:dataset'
         | 'media'
         | 'operator'
-        | 'operator-backend',
+        | 'operator-backend'
+        | 'learning',
 ): Promise<PageI18n> {
     return (
         (await services.i18n?.(ROUTES[id])) ?? {
@@ -244,16 +245,20 @@ export async function pageLoaders(seed: SeededWorkspace): Promise<PageLoader[]> 
             route: 'learning',
             kept: true,
             address: () => '/learning',
-            // What the route's loader asks for, by role.
+            // What the route's loader asks for, by role, and its words.
             load: async (services, as) => {
+                const i18n = await routeI18n(services, 'learning');
                 if (as.role !== 'admin') {
-                    return { admin: false, skills: await services.learningSkills() };
+                    return { i18n, initial: { admin: false, skills: await services.learningSkills() } };
                 }
                 const containers = await services.learningContainers();
                 return {
-                    admin: true,
-                    containers,
-                    open: await services.learningContainer(containers![0]!.id),
+                    i18n,
+                    initial: {
+                        admin: true,
+                        containers,
+                        open: await services.learningContainer(containers![0]!.id),
+                    },
                 };
             },
         },

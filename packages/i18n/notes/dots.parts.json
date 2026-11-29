@@ -1,0 +1,6 @@
+{
+    "soul.title": "Heading of the box about a socio’s Soul (its role, voice and instructions) in the socio’s settings dialog. “Soul” is a product name.",
+    "soul.version": "The same heading with the version of the Soul in use; {{version}} is its number.",
+    "soul.link": "Link in that box that opens the socio’s Soul page, where its role, voice and every version are read and edited.",
+    "coding.working": "Shown in a chat while a socio starts or uses a coding session and the session’s card isn’t ready yet."
+}

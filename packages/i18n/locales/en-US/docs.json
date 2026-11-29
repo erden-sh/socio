@@ -1,0 +1,18 @@
+{
+    "title": "Socio help",
+    "page-title": "{{title}} · Socio help",
+    "workspace": "Workspace",
+    "formats": {
+        "label": "Article formats",
+        "markdown": "Markdown",
+        "agents": "Docs for agents"
+    },
+    "not-found": {
+        "page-title": "Not found · Socio help",
+        "title": "Article not found",
+        "description": "There’s no help article here. The link may be out of date.",
+        "label": "Find an article",
+        "back": "Back to the help center",
+        "search": "Search the help center"
+    }
+}

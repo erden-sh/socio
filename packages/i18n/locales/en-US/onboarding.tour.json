@@ -1,0 +1,117 @@
+{
+    "progress": "{{current, number}} of {{total, number}}",
+    "next": "Next",
+    "previous": "Previous",
+    "done": "Done",
+    "close": "Close guide",
+    "read-more": "Read More",
+    "read-more-label": "Read More about {{step}} (opens in a new tab)",
+    "open-page": "Open this page",
+    "hidden": "{{text}} This control is not visible right now. Continue, or close the guide to open the relevant page, then return through Help. No action will be performed for you.",
+    "steps": {
+        "welcome": {
+            "title": "Welcome to Socio",
+            "text": "This optional guide explains the controls. Nothing is sent, created, saved or approved for you. Close it at any time; Help lets you return or restart."
+        },
+        "choose-socio": {
+            "title": "Choose a socio",
+            "text": "Open a socio to see its conversations and plans. Each has its own instructions. Choose one that fits your task."
+        },
+        "first-conversation": {
+            "title": "Start with a conversation",
+            "text": "Write a request here, then choose Send when you are ready. The guide never writes or sends a message. You can keep a draft without sending it."
+        },
+        "privacy": {
+            "title": "Personal and workspace content",
+            "text": "A personal socio and its conversations belong to you. A workspace socio is shared. Pages in Spaces are shared with the workspace; check where you are writing before sharing sensitive information."
+        },
+        "spaces": {
+            "title": "Find Spaces and pages",
+            "text": "Spaces organize the team’s shared pages. Open an existing page to read or edit it. Search finds pages without asking a socio."
+        },
+        "create-page": {
+            "title": "Create a page when you need one",
+            "text": "New page creates a shared page in this Space when you choose it. You can also open a page to edit. The guide does not press this button or create a sample page."
+        },
+        "edit-page": {
+            "title": "Write and review your page",
+            "text": "On an open page, edit the title and content, then save when you decide it is ready. Unsaved changes keep their normal navigation warning. Open a page yourself to try this control."
+        },
+        "page-conversation": {
+            "title": "Talk about this page",
+            "text": "The page conversation keeps a focused discussion alongside the document. Choose its specialist and type your request yourself. Suggestions still need the normal review and save actions."
+        },
+        "approvals": {
+            "title": "You decide about actions",
+            "text": "Approvals shows requests from your socios and their outcomes. Review what an action will do before approving it. This guide never makes that decision for you."
+        },
+        "read-more": {
+            "title": "Help is always here",
+            "text": "Read More opens the relevant article in a separate tab and leaves this step in place. Help also offers focused guides, Continue, and an explicit Restart."
+        },
+        "goals": {
+            "title": "Goals describe the outcome",
+            "text": "Goals keep the result you want visible, with its current progress. Review existing goals here; decide yourself whether to ask a socio to start new work."
+        },
+        "schedules": {
+            "title": "Schedules repeat work",
+            "text": "Schedules run a conversation or job at its configured time. Check the timing and time zone, and review the next run before enabling one."
+        },
+        "scheduled-approvals": {
+            "title": "Scheduled work still has boundaries",
+            "text": "The normal capability and approval rules still apply. Review requests in Approvals; the guide never enables a schedule, runs a job or approves an action."
+        },
+        "board": {
+            "title": "Find an improvement",
+            "text": "The board tracks bugs, ideas and their status. Search first so you can add useful detail to an existing report rather than filing a duplicate."
+        },
+        "report": {
+            "title": "Describe a useful report",
+            "text": "Explain what you tried, what happened and what you expected. Include a small reproduction when possible. You choose whether to file; this guide never submits a report."
+        },
+        "follow": {
+            "title": "Follow the work",
+            "text": "Open an item to read its discussion, dependencies and recorded history. A status or a vote is not proof that a change has shipped."
+        },
+        "admin-socios": {
+            "title": "Manage socios deliberately",
+            "text": "Review instructions, access and sharing. A private socio’s conversation access remains separate from administrative settings access."
+        },
+        "service-accounts": {
+            "title": "Scope service accounts",
+            "text": "Give integrations only the access they need. Treat issued keys as secrets and revoke keys that are no longer used."
+        },
+        "admin-connections": {
+            "title": "Understand connected agents",
+            "text": "A connected agent acts for the person who approved it, within its grant. Review connection and revocation behavior; never share another person’s credential."
+        },
+        "admin-settings": {
+            "title": "Review workspace settings",
+            "text": "Workspace settings change how the team uses Socio. Read the effect of each setting and save only a change you intend."
+        },
+        "learning": {
+            "title": "Review before publishing",
+            "text": "Learning proposals are reviewed before they become shared skills. Read the proposal and evidence; this guide never accepts or publishes one."
+        },
+        "deployment": {
+            "title": "Know the deployment boundary",
+            "text": "Platform shows the configuration admins may manage. Infrastructure deployment belongs to the reviewed operational workflow, not a tour action."
+        },
+        "secrets": {
+            "title": "Handle secrets outside the guide",
+            "text": "Use the documented secret-management workflow. Do not put credentials into chat messages, shared pages, screenshots or tour state."
+        },
+        "upgrades": {
+            "title": "Verify an upgrade",
+            "text": "Review the exact release, compatibility and health gates. An accepted update request is not a verified deployment."
+        },
+        "backups": {
+            "title": "Prove backup and restore readiness",
+            "text": "Check the documented database and userdata backup procedure and its offsite and restore evidence before a risky change."
+        },
+        "storage": {
+            "title": "Preserve the data boundary",
+            "text": "Understand the configured storage driver, volumes and ownership. Follow the storage guide before moving persistent data."
+        }
+    }
+}

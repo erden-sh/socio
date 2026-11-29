@@ -3,9 +3,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { toast } from 'sonner';
 
-import { PROFILE_FIELDS, PROFILE_LABELS, type MemoriesState, type MemoryItem } from '@socio/shared/memory';
+import { Trans, useTranslation } from '@socio/i18n/react';
+import { dateTimeFormat } from '@socio/shared/locale';
+import { PROFILE_FIELDS, type MemoriesState, type MemoryItem } from '@socio/shared/memory';
 import { MODULE_IDS } from '@socio/shared/modules';
-import { movedTimeZoneText } from '@socio/shared/time-zone';
 
 import { api, apiIfChanged, PollTags, UNCHANGED } from '../../lib/api';
 import { useLiveTopic } from '../../lib/change-channel';
@@ -17,7 +18,7 @@ import { useShell } from '../../shell/shell-context';
 import { WorkspacePage } from '../../views/WorkspacePage';
 
 import { EpisodesSection } from './EpisodesSection';
-import { MemoryEditor, ProfileEditor } from './MemoryDialogs';
+import { MemoryEditor, ProfileEditor, useProfileLabel } from './MemoryDialogs';
 
 import { ConfirmDelete } from '@/components/confirm-delete';
 import { Badge } from '@/components/ui/badge';
@@ -25,7 +26,8 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 
 /** "Oct 12, 2026", in the reader's words once hydrated. */
-const day = (value: number) => new Date(value).toLocaleDateString(undefined, { dateStyle: 'medium' });
+const dayFormat = dateTimeFormat({ dateStyle: 'medium' });
+const day = (value: number) => dayFormat.format(value);
 const EMPTY: MemoriesState = { profile: null, memories: [], proposals: [] };
 const failure = (error: unknown, fallback: string) => (error instanceof Error ? error.message : fallback);
 
@@ -46,6 +48,10 @@ const ghost = 'size-7.25 text-muted-foreground';
  */
 export function MemoriesPage({ initial }: { initial?: MemoriesState } = {}) {
     const shell = useShell();
+    const { t } = useTranslation(['memories']);
+    const latestT = useRef(t);
+    latestT.current = t;
+    const profileLabel = useProfileLabel();
     const { workspace, state: shellState } = shell;
     const [state, setState] = useState<MemoriesState | undefined>(initial);
     const [editing, setEditing] = useState<Editing>();
@@ -65,7 +71,7 @@ export function MemoriesPage({ initial }: { initial?: MemoriesState } = {}) {
                     setState(answer.data);
                     tags.set('/memories', answer.tag);
                 })
-                .catch((error: unknown) => toast.error(failure(error, 'Could not load memories.'))),
+                .catch((error: unknown) => toast.error(failure(error, latestT.current('memories:load-failed')))),
         [tags],
     );
     // A socio's proposal arrives from the server: a poll finds it.
@@ -95,7 +101,7 @@ export function MemoriesPage({ initial }: { initial?: MemoriesState } = {}) {
             await load();
             return undefined;
         } catch (error) {
-            return failure(error, 'Could not save. Try again.');
+            return failure(error, t('memories:save-failed'));
         }
     };
     const act = async (path: string, method: string) => {
@@ -104,7 +110,8 @@ export function MemoriesPage({ initial }: { initial?: MemoriesState } = {}) {
             toast.error(failed);
         }
     };
-    const dotName = (id: string | null) => workspace.dots.find((dot) => dot.id === id)?.name ?? 'A socio';
+    const dotName = (id: string | null) =>
+        workspace.dots.find((dot) => dot.id === id)?.name ?? t('memories:origin.a-socio');
     const chat = (id: string | null) =>
         id ? [...workspace.conversations, ...(workspace.archived ?? [])].find((thread) => thread.id === id) : undefined;
     const { profile, memories, proposals, timeZoneMoved } = state ?? EMPTY;
@@ -126,25 +133,39 @@ export function MemoriesPage({ initial }: { initial?: MemoriesState } = {}) {
         // Asked of a socio in a chat (CB-172), it is the person's own too.
         const asked = memory.source === 'person' && !!memory.dotId;
         if (memory.source === 'person' && !asked) {
-            return 'Added by you';
+            return t('memories:origin.you');
         }
         const thread = chat(memory.threadId);
+        const socio = dotName(memory.dotId);
+        const notes = memory.source === 'notes';
+        if (!thread) {
+            return asked
+                ? t('memories:origin.asked', { socio })
+                : notes
+                  ? t('memories:origin.proposed-notes', { socio })
+                  : t('memories:origin.proposed', { socio });
+        }
         return (
-            <>
-                {asked ? `You asked ${dotName(memory.dotId)} to remember it` : `Proposed by ${dotName(memory.dotId)}`}
-                {thread && (
-                    <>
-                        {' in '}
+            <Trans
+                t={t}
+                i18nKey={
+                    // The three take the same values.
+                    (asked
+                        ? 'memories:origin.asked-in'
+                        : notes
+                          ? 'memories:origin.proposed-in-notes'
+                          : 'memories:origin.proposed-in') as 'memories:origin.asked-in'
+                }
+                values={{ socio, title: thread.title }}
+                components={{
+                    chat: (
                         <Link
                             className="underline underline-offset-2 hover:text-foreground"
                             to={`/chats/${encodeURIComponent(thread.id)}`}
-                        >
-                            {thread.title}
-                        </Link>
-                    </>
-                )}
-                {memory.source === 'notes' && ', from the chat’s notes'}
-            </>
+                        />
+                    ),
+                }}
+            />
         );
     };
 
@@ -152,26 +173,26 @@ export function MemoriesPage({ initial }: { initial?: MemoriesState } = {}) {
         <WorkspacePage
             slot="memories-page"
             module={MODULE_IDS.memories}
-            title="Memories"
+            title={t('memories:title')}
             actions={
                 <Button size="sm" onClick={() => setEditing({ kind: 'memory' })}>
                     <Plus />
-                    Add memory
+                    {t('memories:add')}
                 </Button>
             }
-            description="What your socios know about you, in every chat with them: your profile and the memories you approve. Only you see them."
+            description={t('memories:description')}
         >
             {!allowed && (
                 <p
                     data-slot="memories-off"
                     className="mb-5 rounded-xl border border-dashed p-4 text-xs text-muted-foreground"
                 >
-                    An admin turned memory off for the workspace: socios don’t use these for now.
+                    {t('memories:off')}
                 </p>
             )}
 
             <section aria-labelledby="memories-profile" className="mb-8">
-                <SectionTitle id="memories-profile">About you</SectionTitle>
+                <SectionTitle id="memories-profile">{t('memories:profile.title')}</SectionTitle>
                 <Card data-slot="memory-profile" className="gap-0 rounded-xl p-5.5 shadow-none">
                     <UserRound size={18} className="text-slate-400" />
                     {movedNote && (
@@ -180,7 +201,7 @@ export function MemoriesPage({ initial }: { initial?: MemoriesState } = {}) {
                             data-slot="time-zone-moved"
                             className="mt-4 -mb-2 text-xs leading-[1.6] text-muted-foreground"
                         >
-                            {movedTimeZoneText(movedNote)}
+                            {t('memories:profile.time-zone-moved', { zone: movedNote })}
                         </p>
                     )}
                     {profile ? (
@@ -188,7 +209,7 @@ export function MemoriesPage({ initial }: { initial?: MemoriesState } = {}) {
                             {PROFILE_FIELDS.filter((name) => profile.fields[name]).map((name) => (
                                 <div key={name} className="contents">
                                     <dt className="text-xs text-muted-foreground max-[700px]:mt-2">
-                                        {PROFILE_LABELS[name]}
+                                        {profileLabel(name)}
                                     </dt>
                                     <dd className="whitespace-pre-wrap">
                                         {profile.fields[name]}
@@ -197,7 +218,8 @@ export function MemoriesPage({ initial }: { initial?: MemoriesState } = {}) {
                                                 className="text-muted-foreground"
                                                 data-slot="profile-timezone-detected"
                                             >
-                                                {' · detected from your browser'}
+                                                {' '}
+                                                {t('memories:profile.detected')}
                                             </span>
                                         )}
                                     </dd>
@@ -206,19 +228,23 @@ export function MemoriesPage({ initial }: { initial?: MemoriesState } = {}) {
                         </dl>
                     ) : (
                         <p className="mt-4 mb-5 text-[13px] leading-[1.7] text-muted-foreground">
-                            How to address you, your role, and how you like answers: written once, used in every chat.
+                            {t('memories:profile.empty')}
                         </p>
                     )}
                     <div className="flex flex-wrap items-center gap-0.75">
                         <small className="mr-auto text-xs text-muted-foreground">
                             {profile ? (
-                                <>
-                                    {profile.shareable ? 'Your chats and team chats' : 'Your chats only'}
-                                    {' · Updated '}
-                                    <LocalTime value={profile.updatedAt} format={day} />
-                                </>
+                                <Trans
+                                    t={t}
+                                    i18nKey={
+                                        profile.shareable
+                                            ? 'memories:profile.updated-shared'
+                                            : 'memories:profile.updated'
+                                    }
+                                    components={{ time: <LocalTime value={profile.updatedAt} format={day} /> }}
+                                />
                             ) : (
-                                'Not filled in'
+                                t('memories:profile.not-filled')
                             )}
                         </small>
                         {profile && (
@@ -226,7 +252,7 @@ export function MemoriesPage({ initial }: { initial?: MemoriesState } = {}) {
                                 variant="ghost"
                                 size="icon-sm"
                                 className={ghost}
-                                aria-label="Clear profile"
+                                aria-label={t('memories:profile.clear')}
                                 onClick={() => setEditing({ kind: 'clear-profile' })}
                             >
                                 <Trash2 className="size-3.75" />
@@ -238,7 +264,7 @@ export function MemoriesPage({ initial }: { initial?: MemoriesState } = {}) {
                             className="text-xs"
                             onClick={() => setEditing({ kind: 'profile' })}
                         >
-                            {profile ? 'Edit profile' : 'Add profile'}
+                            {profile ? t('memories:profile.edit') : t('memories:profile.add')}
                         </Button>
                     </div>
                 </Card>
@@ -246,7 +272,7 @@ export function MemoriesPage({ initial }: { initial?: MemoriesState } = {}) {
 
             {proposals.length > 0 && (
                 <section aria-labelledby="memories-proposals" className="mb-8">
-                    <SectionTitle id="memories-proposals">Waiting for you</SectionTitle>
+                    <SectionTitle id="memories-proposals">{t('memories:proposals.title')}</SectionTitle>
                     <div data-slot="memory-proposals" className="grid grid-cols-2 gap-4 max-[920px]:grid-cols-1">
                         {proposals.map((memory) => (
                             <Card
@@ -271,7 +297,7 @@ export function MemoriesPage({ initial }: { initial?: MemoriesState } = {}) {
                                         }
                                     >
                                         <Check className="size-3.5" />
-                                        Remember
+                                        {t('memories:proposals.remember')}
                                     </Button>
                                     <Button
                                         variant="outline"
@@ -279,7 +305,7 @@ export function MemoriesPage({ initial }: { initial?: MemoriesState } = {}) {
                                         className="text-xs"
                                         onClick={() => setEditing({ kind: 'memory', memory })}
                                     >
-                                        Edit
+                                        {t('memories:proposals.edit')}
                                     </Button>
                                     <Button
                                         variant="ghost"
@@ -287,7 +313,7 @@ export function MemoriesPage({ initial }: { initial?: MemoriesState } = {}) {
                                         className="text-xs text-muted-foreground"
                                         onClick={() => void act(`/memories/${encodeURIComponent(memory.id)}`, 'DELETE')}
                                     >
-                                        Not now
+                                        {t('memories:proposals.not-now')}
                                     </Button>
                                 </div>
                             </Card>
@@ -298,7 +324,7 @@ export function MemoriesPage({ initial }: { initial?: MemoriesState } = {}) {
 
             {memories.length > 0 && (
                 <section aria-labelledby="memories-kept">
-                    <SectionTitle id="memories-kept">Remembered</SectionTitle>
+                    <SectionTitle id="memories-kept">{t('memories:kept.title')}</SectionTitle>
                     <div data-slot="memory-list" className="grid grid-cols-2 gap-4 max-[920px]:grid-cols-1">
                         {memories.map((memory) => (
                             <Card
@@ -311,7 +337,7 @@ export function MemoriesPage({ initial }: { initial?: MemoriesState } = {}) {
                                     <BookOpen size={18} className="text-slate-400" />
                                     {memory.shareable && (
                                         <Badge variant="secondary" className="py-0 leading-5">
-                                            Team chats too
+                                            {t('memories:kept.team')}
                                         </Badge>
                                     )}
                                 </div>
@@ -321,15 +347,25 @@ export function MemoriesPage({ initial }: { initial?: MemoriesState } = {}) {
                                 </small>
                                 <div className="flex items-center gap-0.75">
                                     <small className="mr-auto text-xs text-muted-foreground">
-                                        {'Confirmed '}
-                                        <LocalTime value={memory.confirmedAt ?? memory.updatedAt} format={day} />
+                                        <Trans
+                                            t={t}
+                                            i18nKey="memories:kept.confirmed"
+                                            components={{
+                                                time: (
+                                                    <LocalTime
+                                                        value={memory.confirmedAt ?? memory.updatedAt}
+                                                        format={day}
+                                                    />
+                                                ),
+                                            }}
+                                        />
                                     </small>
                                     <Button
                                         variant="ghost"
                                         size="icon-sm"
                                         className={ghost}
-                                        aria-label="Still true"
-                                        title="Still true"
+                                        aria-label={t('memories:kept.still-true')}
+                                        title={t('memories:kept.still-true')}
                                         onClick={() =>
                                             void act(`/memories/${encodeURIComponent(memory.id)}/confirm`, 'POST')
                                         }
@@ -340,7 +376,7 @@ export function MemoriesPage({ initial }: { initial?: MemoriesState } = {}) {
                                         variant="ghost"
                                         size="icon-sm"
                                         className={ghost}
-                                        aria-label="Edit memory"
+                                        aria-label={t('memories:kept.edit')}
                                         onClick={() => setEditing({ kind: 'memory', memory })}
                                     >
                                         <MoreHorizontal className="size-4.25" />
@@ -349,7 +385,7 @@ export function MemoriesPage({ initial }: { initial?: MemoriesState } = {}) {
                                         variant="ghost"
                                         size="icon-sm"
                                         className={ghost}
-                                        aria-label="Forget memory"
+                                        aria-label={t('memories:kept.forget')}
                                         onClick={() => setEditing({ kind: 'forget', memory })}
                                     >
                                         <Trash2 className="size-3.75" />
@@ -363,13 +399,8 @@ export function MemoriesPage({ initial }: { initial?: MemoriesState } = {}) {
             {state && !memories.length && !proposals.length && (
                 <div data-slot="memories-empty" className="mx-auto my-15 max-w-110 text-center max-[700px]:mt-7.5">
                     <Mascot className="size-35 opacity-85" />
-                    <h2 className="mb-4.5 text-[22px] font-semibold tracking-tight">
-                        A little context goes a long way.
-                    </h2>
-                    <p className="text-xs leading-[1.9] text-muted-foreground">
-                        Add a preference like “Keep my research briefs short,” or say “remember that” in a chat and
-                        approve it here. You can change or forget it anytime.
-                    </p>
+                    <h2 className="mb-4.5 text-[22px] font-semibold tracking-tight">{t('memories:empty.title')}</h2>
+                    <p className="text-xs leading-[1.9] text-muted-foreground">{t('memories:empty.description')}</p>
                 </div>
             )}
 
@@ -395,32 +426,30 @@ export function MemoriesPage({ initial }: { initial?: MemoriesState } = {}) {
             )}
             {editing?.kind === 'forget' && (
                 <ConfirmDelete
-                    title="Forget this memory?"
+                    title={t('memories:forget.title')}
                     slot="forget-memory"
-                    action="Forget"
+                    action={t('memories:forget.action')}
                     onClose={() => setEditing(undefined)}
                     onConfirm={async () => {
                         await act(`/memories/${encodeURIComponent(editing.memory.id)}`, 'DELETE');
                         setEditing(undefined);
                     }}
                 >
-                    Your socios stop using it in every chat at once. It stays in the workspace’s records and backups, as
-                    anything deleted does.
+                    {t('memories:forget.description')}
                 </ConfirmDelete>
             )}
             {editing?.kind === 'clear-profile' && (
                 <ConfirmDelete
-                    title="Clear your profile?"
+                    title={t('memories:clear.title')}
                     slot="clear-profile"
-                    action="Clear"
+                    action={t('memories:clear.action')}
                     onClose={() => setEditing(undefined)}
                     onConfirm={async () => {
                         await act('/memories/profile', 'DELETE');
                         setEditing(undefined);
                     }}
                 >
-                    Your socios stop using it in every chat at once. Earlier versions stay in the workspace’s records
-                    and backups.
+                    {t('memories:clear.description')}
                 </ConfirmDelete>
             )}
         </WorkspacePage>

@@ -1,5 +1,6 @@
 import { Link } from 'react-router';
 
+import { useTranslation } from '@socio/i18n/react';
 import { earlyAccessForIssue } from '@socio/shared/flags';
 import { dateTimeFormat } from '@socio/shared/locale';
 import type { ReleaseSummary } from '@socio/shared/updates/releases';
@@ -47,6 +48,7 @@ export function ReleaseCard({
     /** Called when one of its links is followed (the header closes its list). */
     onOpen?: () => void;
 }) {
+    const { t } = useTranslation(['whats-new']);
     const seen = useReleaseView(release.version);
     const when = dayValue(release.date);
     const highlights = release.highlights.slice(0, CARD_HIGHLIGHTS);
@@ -55,7 +57,7 @@ export function ReleaseCard({
             ref={seen}
             data-slot="release-card"
             data-version={release.version}
-            aria-label={`Version ${release.version}`}
+            aria-label={t('whats-new:card.label', { version: release.version })}
             className={cn(
                 'relative grid min-w-0 grid-cols-1 gap-1.5 rounded-xl border bg-card p-3 text-card-foreground shadow-xs transition-colors hover:border-ring/40 hover:bg-accent/40 has-[[data-slot=release-link]:focus-visible]:ring-[3px] has-[[data-slot=release-link]:focus-visible]:ring-ring/50',
                 className,
@@ -68,7 +70,7 @@ export function ReleaseCard({
                     onClick={onOpen}
                     className="truncate text-sm font-semibold outline-none after:absolute after:inset-0 after:rounded-[inherit]"
                 >
-                    v{release.version}
+                    {t('whats-new:version', { version: release.version })}
                 </Link>
                 <span className="ml-auto shrink-0 text-xs text-muted-foreground">
                     {when === undefined ? release.date : <LocalTime value={when} format={releaseDay} />}

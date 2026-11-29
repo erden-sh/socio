@@ -1,0 +1,34 @@
+{
+    "title": "Connected agents",
+    "description": "External agents, such as Claude Code, that people connected to act for them. Each acts as its person, with the scopes they approved, and never beyond that person’s role. Disconnecting one ends its access at once.",
+    "load-failed": "Could not load the connected agents.",
+    "none": "—",
+    "list": {
+        "person": "Person",
+        "agent": "Agent",
+        "from": "From",
+        "scopes": "Scopes",
+        "connected": "Connected",
+        "last-used": "Last used",
+        "empty": "Nobody has connected an agent."
+    },
+    "disconnect": {
+        "button": "Disconnect",
+        "title": "Disconnect {{agent}}?",
+        "description": "It can’t act for {{person}} any more, from now on. They can connect it again.",
+        "done": "{{agent}} disconnected",
+        "failed": "Could not disconnect the agent."
+    },
+    "domains": {
+        "title": "Allowed client domains",
+        "on": "Only agents whose metadata comes from these domains (or their subdomains) can connect or act: {{domains, list}}. An unverified local app only claims its domain.",
+        "on-none": "Only agents whose metadata comes from these domains (or their subdomains) can connect or act: none. An unverified local app only claims its domain.",
+        "off": "Off: an agent from any domain can ask to connect. Each person still approves it. An unverified local app only claims its domain.",
+        "placeholder": "claude.ai, cursor.com",
+        "save": "Save",
+        "any": "Allow any domain",
+        "saved": "Allowed domains saved",
+        "any-saved": "Any domain is allowed",
+        "save-failed": "Could not save the allowed domains."
+    }
+}

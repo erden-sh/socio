@@ -1,0 +1,35 @@
+{
+    "title": "What’s new",
+    "version": "v{{version}}",
+    "panel": {
+        "empty": "No release notes to show right now.",
+        "all": "All releases",
+        "early-access": "Early access ({{n, number}})"
+    },
+    "card": {
+        "label": "Version {{version}}"
+    },
+    "plugin": {
+        "list": "Plugins",
+        "label": "{{name}} v{{version}}",
+        "earlier": "Earlier versions ({{n, number}})",
+        "versions": "Versions ({{n, number}})"
+    },
+    "modal": {
+        "description": "Here’s what changed since you last looked.",
+        "more_one": "And {{count, number}} more version in What’s new.",
+        "more_other": "And {{count, number}} more versions in What’s new.",
+        "see": "See everything",
+        "close": "Got it"
+    },
+    "person": {
+        "label": "Releases {{name}} has seen",
+        "load-failed": "Could not load their releases.",
+        "loading": "Loading…",
+        "last": "Last opened What’s new at v{{version}}.",
+        "never": "Last opened What’s new at no release yet.",
+        "list": "Releases seen",
+        "first-seen": "first seen <time/>",
+        "none": "They haven’t been shown any release yet."
+    }
+}

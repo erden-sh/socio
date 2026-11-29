@@ -1,0 +1,6 @@
+{
+    "title": "Title of the Learning card on the home page, for admins.",
+    "pending": "The card’s number: how many skill proposals wait for the admin’s review.",
+    "none": "The card’s line when no proposal waits.",
+    "description": "Text on the card: a skill (a procedure socios learn) reaches the socios only once an admin publishes it."
+}

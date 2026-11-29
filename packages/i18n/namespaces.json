@@ -3,6 +3,10 @@
         "label": "Activity · Scheduled tasks page",
         "where": "The Activity page (Scheduled & activity in the sidebar): the tasks you scheduled from a conversation with the clock button, their search box and status chips, and the details of an open task with its buttons to run, pause, repeat or cancel it."
     },
+    "agents": {
+        "label": "Connected agents · Admin page",
+        "where": "Admin › Connected agents: every outside agent (such as Claude Code) people connected to act for them, with its scopes and Disconnect, and the card that limits which domains agents may come from. For admins only."
+    },
     "approvals": {
         "label": "Approvals · Approvals page",
         "where": "The Approvals page, where you see requests waiting for you, choose per socio how each kind of action is approved (manual, auto or bypass), write guidance for auto review, and browse recent decisions and the audit log."
@@ -147,6 +151,22 @@
         "label": "Data · Retention of an analytical table",
         "where": "On a dataset's page, under a plugin's analytical table, for admins: how many days its partitions are kept, buttons to override or clear that, and the confirmation that lists what the next nightly run would drop."
     },
+    "docs": {
+        "label": "Help center · Frame and not found",
+        "where": "The help center at /docs: its sidebar title and link back to the app, the links under an article to other formats, and the page shown when an article isn’t found. The articles themselves stay in English."
+    },
+    "dots": {
+        "label": "Socios · Admin pages",
+        "where": "Admin › Socios: the list of every socio in the workspace with its owner, chats and last activity, and one socio’s page with its settings, audit and chats. For admins only."
+    },
+    "dots.parts": {
+        "label": "Socios · Soul box and coding status",
+        "where": "The box about a socio’s Soul in its settings dialog, and the line a chat shows while a socio starts a coding session."
+    },
+    "help": {
+        "label": "Help · Account menu item",
+        "where": "The item in the account menu, under the person’s name in the sidebar, that opens the product guides."
+    },
     "issues": {
         "label": "Issues · Board and list",
         "where": "The Issues page, the team's issue tracker: the board with one column per status, the list view, the search and filter toolbar, voting, and Select mode for changing several issues at once (admins only)."
@@ -171,6 +191,18 @@
         "label": "Issues · Statuses, priorities and labels",
         "where": "The fixed words of the issue tracker, used on badges, board columns, filters and menus everywhere issues appear: each status, priority, kind, product area and label, and the names of plugin and app components."
     },
+    "learning": {
+        "label": "Learning · Learning page",
+        "where": "The Learning page: for admins, the containers of skills socios learn from finished conversations, with their runs, proposals, triage and published skills; for members (where it is called Skills), the published skills."
+    },
+    "learning.review": {
+        "label": "Learning · Proposal review and scopes",
+        "where": "On the Learning page, for admins: an open skill proposal with its fields, evidence and Approve, Save and Reject buttons, and the form opened by Manage scopes that assigns socios to Learning scopes."
+    },
+    "learning.widget": {
+        "label": "Learning · Home card",
+        "where": "The Learning card on the home page, for admins, with how many skill proposals wait for review."
+    },
     "lists": {
         "label": "Lists · Loading more",
         "where": "The words at the end of long lists that load as you scroll, as on the Operations dashboard: the Load more and Try again buttons, and what screen readers hear while and after a part loads."
@@ -186,6 +218,26 @@
     "media.preview": {
         "label": "Media · File preview",
         "where": "The dialog that opens a file on the Media page: the picture or the start of a text file, the file's details and its buttons. A text file's preview in a chat's attachment viewer uses its messages too."
+    },
+    "memories": {
+        "label": "Memories · Memories page",
+        "where": "The Memories page: the person’s profile, the memories their socios proposed that wait for approval, the memories in use, and the dialogs confirming a memory is forgotten or the profile cleared."
+    },
+    "memories.dialogs": {
+        "label": "Memories · Memory and profile dialogs",
+        "where": "The dialogs on the Memories page that add or edit a memory and edit the person’s profile, with their Use in team chats switch; also the frame of a Space memory’s dialog."
+    },
+    "memories.episodes": {
+        "label": "Memories · Episodes from your chats",
+        "where": "The From your chats section of the Memories page: what socios keep of a person’s long chats, with its search, Delete all, and the dialogs confirming a delete."
+    },
+    "onboarding": {
+        "label": "Help · Guides offer and list",
+        "where": "The box offering the Getting started guide on the home page, the dialog listing the product guides (from Help), and the notices when a guide’s progress can’t be saved or a guide isn’t available."
+    },
+    "onboarding.tour": {
+        "label": "Help · Guide steps",
+        "where": "The bubbles of a running product guide, each pointing at a part of the app, with their title, text, Read More link and Next, Previous and Done buttons."
     },
     "operations": {
         "label": "Operations · Dashboard navigation",
@@ -634,5 +686,9 @@
     "voice.settings": {
         "label": "Settings · Dictation, transcription and calls",
         "where": "For admins, far down Settings › General: which ways to dictate are allowed, the speech-to-text server and its key, live text, and how voice calls run, with their speech server."
+    },
+    "whats-new": {
+        "label": "What’s new · Release notes",
+        "where": "What’s new, opened from the header’s Help menu: Socio’s release cards and installed plugins’ notes; the dialog that shows once after an update; and, for admins, the releases a person has seen in Settings › People."
     }
 }
