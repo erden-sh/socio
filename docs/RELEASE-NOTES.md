@@ -29,6 +29,15 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+## v0.60.1 (2026-11-29)
+
+Socios using Gemini can use tools, and every release image now runs on ARM servers as well as x86 and is published to a public registry. Android apps older than 0.2.10 are asked to update.
+
+- Gemini tool calls work
+- Release images for ARM servers
+- A public image registry, dcr.socio.sh
+- Android recommends app 0.2.10
+
 ### Changed
 
 - **Release images now run on ARM servers too.** Every image is built for both amd64 and arm64 (for example AWS Graviton) under the same tag.
