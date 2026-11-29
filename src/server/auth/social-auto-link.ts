@@ -16,8 +16,10 @@ import type { SocialProvider } from '@socio/shared/device-sign-in';
  *    admin made the account for that address, or its owner confirmed it).
  * 3. The provider is the authority for the address: Google for gmail.com
  *    and googlemail.com, or a Google Workspace account whose `hd` is the
- *    address's domain; Apple for icloud.com, me.com and mac.com. An Apple
- *    private relay address never is.
+ *    address's domain; Apple for icloud.com, me.com and mac.com. For any
+ *    other domain the person proves the address instead, with a code
+ *    emailed to it (`SocialSignIn`'s email code), where the client can
+ *    take one. An Apple private relay address never qualifies.
  * 4. Exactly one account has that email, active and a person's, with no
  *    other subject of this provider linked.
  * 5. The workspace can email the person a notice (the caller sends it,
@@ -42,8 +44,15 @@ export interface StatedEmail {
     hostedDomain?: string;
 }
 
-/** The address, lowercased, when the statement verifies it and the provider is its authority; else undefined. */
-export function vouchedEmail(provider: SocialProvider, stated: StatedEmail): string | undefined {
+/**
+ * The address, lowercased, when the statement verifies it, with whether
+ * the provider is its authority (rule 3); undefined for an unverified,
+ * unusual or private relay address, which never links.
+ */
+export function statedAddress(
+    provider: SocialProvider,
+    stated: StatedEmail,
+): { email: string; authoritative: boolean } | undefined {
     if (stated.emailVerified !== true || typeof stated.email !== 'string' || !PLAIN_ADDRESS.test(stated.email)) {
         return undefined;
     }
@@ -52,14 +61,25 @@ export function vouchedEmail(provider: SocialProvider, stated: StatedEmail): str
     if (domain === APPLE_RELAY || domain.endsWith(`.${APPLE_RELAY}`)) {
         return undefined;
     }
-    if (provider === 'apple') {
-        return APPLE_DOMAINS.has(domain) ? email : undefined;
-    }
-    if (GOOGLE_DOMAINS.has(domain)) {
-        return email;
-    }
-    return typeof stated.hostedDomain === 'string' && stated.hostedDomain.toLowerCase() === domain ? email : undefined;
+    const authoritative =
+        provider === 'apple'
+            ? APPLE_DOMAINS.has(domain)
+            : GOOGLE_DOMAINS.has(domain) ||
+              (typeof stated.hostedDomain === 'string' && stated.hostedDomain.toLowerCase() === domain);
+    return { email, authoritative };
 }
+
+/** The address, lowercased, when the statement verifies it and the provider is its authority; else undefined. */
+export function vouchedEmail(provider: SocialProvider, stated: StatedEmail): string | undefined {
+    const address = statedAddress(provider, stated);
+    return address?.authoritative ? address.email : undefined;
+}
+
+/** An address as a screen shows it: its first character and its domain (`a•••@example.com`). */
+export const redactedEmail = (email: string) => {
+    const at = email.lastIndexOf('@');
+    return at > 0 ? `${email[0]}•••${email.slice(at)}` : '•••';
+};
 
 /** Why no account was found to link, for the operational log (never the address). */
 export type AutoLinkMiss =
@@ -141,6 +161,19 @@ export function autoLinkNotice(provider: SocialProvider, origin: string) {
             `Someone signed in with a ${name} account that uses this email address, and ${name} confirmed the address, so it was linked to your account.`,
             `You can remove it under Settings → Account: ${origin}/settings/account#sign-in-methods`,
             `If this wasn't you, contact an admin of your workspace.`,
+        ].join('\n\n'),
+    };
+}
+
+/** The email with a code to add the provider to the account: it is the notice too. */
+export function autoLinkCodeEmail(provider: SocialProvider, origin: string, code: string, minutes: number) {
+    const name = NAMES[provider];
+    return {
+        subject: `Your code to add ${name} sign-in to Socio`,
+        text: [
+            `Enter this code to add ${name} sign-in to your Socio account at ${origin}:`,
+            `${code.slice(0, 3)} ${code.slice(3)}`,
+            `It works for ${minutes} minutes. If this wasn't you, ignore this email.`,
         ].join('\n\n'),
     };
 }

@@ -73,9 +73,15 @@ import { isAdmin, normalizeRole, ROLES } from '@socio/shared/roles';
 import type { Role, User } from '@socio/shared/types';
 import {
     WEB_SOCIAL_CALLBACK_PATH,
+    WEB_SOCIAL_CODE_PARAM,
+    WEB_SOCIAL_CODE_PATH,
+    WEB_SOCIAL_CODE_RESEND_PATH,
     WEB_SOCIAL_ERROR_PREFIX,
     WEB_SOCIAL_LINK_PARAM,
     WEB_SOCIAL_START_PATH,
+    webSocialChallengeSchema,
+    webSocialCodeBodySchema,
+    webSocialCodeResendBodySchema,
 } from '@socio/shared/web-social';
 
 import { AgentGrantError, type GrantsShape } from '../agents/contract.js';
@@ -130,14 +136,16 @@ import { retireOperatorRows } from './retire-operator.js';
 import { adminByEmail, claimGroups, effectiveRole, oauthAccess, type AccessRules } from './rules.js';
 import { acceptableUrl, type OAuthProviderSettings } from './settings.js';
 import type { BetterAuthSettings } from './settings.js';
-import { NATIVE_PROVIDER_IDS, SocialSignIn, socialRefusal } from './social-sign-in.js';
+import { NATIVE_PROVIDER_IDS, PENDING_LINK_MS, SocialSignIn, socialRefusal } from './social-sign-in.js';
 import { expiredStepUp, STEP_UP_LOCKED, STEP_UP_SECONDS, StepUpChallenges } from './step-up.js';
 import {
     WEB_SOCIAL_COMPLETE_PATH,
+    WEB_SOCIAL_CODE_VERIFY_PATH,
     WEB_SOCIAL_FINISH_PATH,
     WebSocialSignIn,
     webSocialLanding,
     webSocialPlugin,
+    type WebSocialCodeChecked,
     type WebSocialFinished,
 } from './web-social-sign-in.js';
 
@@ -506,6 +514,9 @@ export class BetterAuthProvider implements AuthProvider {
     private webSocial?: WebSocialSignIn;
     private webSocialStarts = new RateLimits(WEB_SOCIAL_STARTS_PER_MINUTE, 60_000);
     private webSocialCompletes = new RateLimits(WEB_SOCIAL_COMPLETES_PER_MINUTE, 60_000);
+    /** Website email codes per client address: 10 checks a minute, 5 new codes per 10 minutes. */
+    private webSocialCodeChecks = new RateLimits(10, 60_000);
+    private webSocialCodeSends = new RateLimits(5, 10 * 60_000);
 
     constructor(
         private settings: BetterAuthSettings,
@@ -845,7 +856,7 @@ export class BetterAuthProvider implements AuthProvider {
                             // A device endpoint chose the method (the approving
                             // session's, CB-352) and the device itself.
                             // A website Google or Apple sign-in: the finish chose the method.
-                            if (ctx?.path === WEB_SOCIAL_FINISH_PATH) {
+                            if (ctx?.path === WEB_SOCIAL_FINISH_PATH || ctx?.path === WEB_SOCIAL_CODE_VERIFY_PATH) {
                                 const method = (session as { signInMethod?: SignInMethodId | null }).signInMethod;
                                 if (
                                     (method !== 'google' && method !== 'apple') ||
@@ -1770,6 +1781,8 @@ export class BetterAuthProvider implements AuthProvider {
                 addDevice: appLinkVariant(settings.origin, settings) !== null,
                 // CB-570: verified by the cloud now, and on in the access policy.
                 social,
+                // A Google or Apple sign-in may answer an email code: this server sends email.
+                socialEmailCode: social.length > 0 && !!this.mailer,
             },
         };
     }
@@ -2237,6 +2250,31 @@ export class BetterAuthProvider implements AuthProvider {
         return this.settings.secure ? '__Host-socio-social' : 'socio-social';
     }
 
+    /** The cookie that binds a website email code to this browser: HttpOnly, Strict, only its hash stored. */
+    private get webSocialCodeCookie() {
+        return this.settings.secure ? '__Host-socio-social-code' : 'socio-social-code';
+    }
+
+    private webSocialCodeCookieHeader(value: string, maxAgeS: number) {
+        return [
+            `${this.webSocialCodeCookie}=${value}`,
+            `Max-Age=${maxAgeS}`,
+            'Path=/',
+            'HttpOnly',
+            ...(this.settings.secure ? ['Secure'] : []),
+            'SameSite=Strict',
+        ].join('; ');
+    }
+
+    private cookieValue(c: Context<AppEnv>, name: string) {
+        const prefix = `${name}=`;
+        return (c.req.header('cookie') ?? '')
+            .split(';')
+            .map((part) => part.trim())
+            .find((part) => part.startsWith(prefix))
+            ?.slice(prefix.length);
+    }
+
     private webSocialCookieHeader(value: string, maxAgeS: number) {
         return [
             `${this.webSocialCookie}=${value}`,
@@ -2329,7 +2367,12 @@ export class BetterAuthProvider implements AuthProvider {
             if (to.origin !== origin) {
                 to = new URL('/', origin);
             }
-            if (done.purpose === 'link') {
+            const headers = new Headers({ 'cache-control': 'no-store' });
+            if (done.purpose === 'code') {
+                // A code went to the account's address: the sign-in page asks for it, in this browser only.
+                to.searchParams.set(WEB_SOCIAL_CODE_PARAM, done.challenge);
+                headers.append('set-cookie', this.webSocialCodeCookieHeader(done.binding, PENDING_LINK_MS / 1000));
+            } else if (done.purpose === 'link') {
                 to.searchParams.set(WEB_SOCIAL_LINK_PARAM, done.ok ? 'linked' : done.code);
                 if (done.ok && done.changed) {
                     console.log(`Auth: account=${done.accountId} linked ${done.provider} sign-in on the website.`);
@@ -2340,13 +2383,88 @@ export class BetterAuthProvider implements AuthProvider {
             } else if (!done.ok) {
                 to.searchParams.set('error', `${WEB_SOCIAL_ERROR_PREFIX}${done.code}`);
             }
-            const headers = new Headers({ location: to.href, 'cache-control': 'no-store' });
+            headers.set('location', to.href);
             // The binding is spent, whatever happened.
             headers.append('set-cookie', this.webSocialCookieHeader('', 0));
             for (const cookie of this.cookies.outgoing(answer.headers.getSetCookie())) {
                 headers.append('set-cookie', cookie);
             }
             return new Response(null, { status: 302, headers });
+        });
+        // The email code's screen: what it shows, the code, and a new code.
+        // Each needs this browser's code cookie with the challenge.
+        const ip = (c: Context<AppEnv>) => `ip:${this.clientIp(c) ?? 'unknown'}`;
+        const refused = (c: Context<AppEnv>, refusal: { status: number; body: unknown }, retry?: number) => {
+            if (retry) {
+                c.header('retry-after', String(retry));
+            }
+            return c.json(refusal.body, refusal.status as 400);
+        };
+        app.get(WEB_SOCIAL_CODE_PATH, (c) => {
+            c.header('cache-control', 'no-store');
+            const challenge = webSocialChallengeSchema.safeParse(query(c, 'challenge'));
+            const binding = this.cookieValue(c, this.webSocialCodeCookie);
+            const info =
+                challenge.success && binding
+                    ? this.socialSignIn().describeCode('web', challenge.data, binding)
+                    : socialRefusal('code_expired');
+            return 'ok' in info ? refused(c, info) : c.json(info);
+        });
+        app.post(WEB_SOCIAL_CODE_PATH, async (c) => {
+            c.header('cache-control', 'no-store');
+            if (!this.webSocialCodeChecks.take(ip(c))) {
+                return refused(c, socialRefusal('too_many'), 60);
+            }
+            const body = webSocialCodeBodySchema.safeParse(await c.req.json().catch(() => null));
+            const binding = this.cookieValue(c, this.webSocialCodeCookie);
+            if (!body.success || !binding) {
+                return refused(c, socialRefusal(body.success ? 'code_expired' : 'code_invalid'));
+            }
+            let answer: { headers: Headers; response: WebSocialCodeChecked };
+            try {
+                answer = await (
+                    await this.auth()
+                ).api.webSocialCodeVerify({
+                    body: { ...body.data, binding },
+                    headers: this.cookies.incoming(c.req.raw.headers),
+                    returnHeaders: true,
+                });
+            } catch (error) {
+                reportFailure('Website social code check failed', [safeFailure(error)]);
+                return refused(c, socialRefusal('provider_unavailable'));
+            }
+            const done = answer.response;
+            if (!done.ok) {
+                return refused(c, done);
+            }
+            const { origin } = new URL(this.settings.origin);
+            let to = new URL(done.next, origin);
+            if (to.origin !== origin) {
+                to = new URL('/', origin);
+            }
+            const headers = new Headers({ 'content-type': 'application/json', 'cache-control': 'no-store' });
+            headers.append('set-cookie', this.webSocialCodeCookieHeader('', 0));
+            for (const cookie of this.cookies.outgoing(answer.headers.getSetCookie())) {
+                headers.append('set-cookie', cookie);
+            }
+            return new Response(JSON.stringify({ next: `${to.pathname}${to.search}${to.hash}` }), { headers });
+        });
+        app.post(WEB_SOCIAL_CODE_RESEND_PATH, async (c) => {
+            c.header('cache-control', 'no-store');
+            if (!this.webSocialCodeSends.take(ip(c))) {
+                return refused(c, socialRefusal('too_many'), 600);
+            }
+            const body = webSocialCodeResendBodySchema.safeParse(await c.req.json().catch(() => null));
+            const binding = this.cookieValue(c, this.webSocialCodeCookie);
+            if (!body.success || !binding) {
+                return refused(c, socialRefusal(body.success ? 'code_expired' : 'code_invalid'));
+            }
+            const resent = await this.socialSignIn().resendCode({
+                via: 'web',
+                challenge: body.data.challenge,
+                bind: binding,
+            });
+            return 'ok' in resent ? refused(c, resent) : c.json(resent);
         });
     }
 
@@ -2414,6 +2532,8 @@ export class BetterAuthProvider implements AuthProvider {
                 path === '/sign-in/magic-link' ||
                 // The website's Google and Apple finish: the callback's alone.
                 path === WEB_SOCIAL_FINISH_PATH ||
+                // Its email code's check: the code route's alone.
+                path === WEB_SOCIAL_CODE_VERIFY_PATH ||
                 path.startsWith('/admin/') ||
                 // Groups (CB-376) change only through the admin routes.
                 /^\/+organization(\/|$)/i.test(path) ||

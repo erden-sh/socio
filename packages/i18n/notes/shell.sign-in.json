@@ -52,5 +52,20 @@
     "social-errors.deactivated": "After a Google or Apple sign-in on the website for an account an admin deactivated.",
     "social-errors.too-many": "After too many Google or Apple sign-in attempts on the website in a short time.",
     "social-errors.failed": "After a Google or Apple sign-in on the website failed for another reason.",
-    "errors.failed": "Generic error on the sign-in screen when no specific reason is known."
+    "errors.failed": "Generic error on the sign-in screen when no specific reason is known.",
+    "social-code.title": "Heading of the screen that asks for the code emailed after a Google or Apple sign-in on the website.",
+    "social-code.sent": "{{email}} is the account's address with most of it hidden (a•••@example.com); {{name}} is Google or Apple, brand names not to translate. The code proves the person owns the address.",
+    "social-code.label": "Accessible name of the six code boxes.",
+    "social-code.hint": "Under the code boxes: how long the emailed code works.",
+    "social-code.resend": "Button: emails a new code to the same address.",
+    "social-code.resent": "Status after a new code was emailed.",
+    "social-code.another-way": "Button: leaves the code screen for the usual sign-in screen.",
+    "social-code.errors.invalid": "After a wrong code was typed; a few more tries are left.",
+    "social-code.errors.expired": "After the code ran out (10 minutes) or was typed wrong too often: the person signs in with Google or Apple again.",
+    "social-code.errors.too-many": "After too many codes or tries in a short time.",
+    "social-code.errors.method-off": "After an admin turned Google or Apple sign-in off while the code was on its way.",
+    "social-code.errors.not-linked": "After the account changed while the code was on its way (another email, deactivated, linked another way), so nothing is added.",
+    "social-code.errors.deactivated": "After the account was deactivated by an admin.",
+    "social-code.errors.unavailable": "When the server couldn't send the email with a new code.",
+    "social-code.errors.failed": "When checking the code failed for another reason."
 }

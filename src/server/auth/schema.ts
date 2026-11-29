@@ -334,5 +334,29 @@ CREATE INDEX auth_social_web_nonce_expiresAt_idx ON auth_social_web_nonce(expire
             up: `CREATE TABLE auth_social_pending_link(id TEXT PRIMARY KEY, providerId TEXT NOT NULL CHECK(providerId IN ('google-native','apple-native')), accountId TEXT NOT NULL, userId TEXT NOT NULL REFERENCES auth_user(id) ON DELETE CASCADE, linkEmail TEXT, createdAt INTEGER NOT NULL, expiresAt INTEGER NOT NULL, UNIQUE(providerId, accountId), UNIQUE(userId, providerId));
 CREATE INDEX auth_social_pending_link_expiresAt_idx ON auth_social_pending_link(expiresAt);`,
         },
+        {
+            // A pending link whose address the provider isn't the authority
+            // for waits on a code emailed to the account's address: the
+            // SHA-256 of its challenge id (the client holds the id), of the
+            // challenge and code together, and of what binds it to one client
+            // (the website's code cookie, the app's install id), which client
+            // (`web`, `app`), the wrong tries and the emails sent, and what
+            // the sign-in resumes with (the app's device as JSON, the
+            // website's next path). Only adds nullable columns: the previous
+            // release reads none of them and never sees a code row as a link.
+            version: 20,
+            name: 'email codes for pending google and apple links',
+            phase: 'expand',
+            up: `ALTER TABLE auth_social_pending_link ADD COLUMN challengeHash TEXT;
+ALTER TABLE auth_social_pending_link ADD COLUMN codeHash TEXT;
+ALTER TABLE auth_social_pending_link ADD COLUMN bindHash TEXT;
+ALTER TABLE auth_social_pending_link ADD COLUMN via TEXT CHECK(via IN ('web','app'));
+ALTER TABLE auth_social_pending_link ADD COLUMN tries INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE auth_social_pending_link ADD COLUMN sends INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE auth_social_pending_link ADD COLUMN sentAt INTEGER;
+ALTER TABLE auth_social_pending_link ADD COLUMN device TEXT;
+ALTER TABLE auth_social_pending_link ADD COLUMN next TEXT;
+CREATE INDEX auth_social_pending_link_challenge_idx ON auth_social_pending_link(challengeHash);`,
+        },
     ],
 };

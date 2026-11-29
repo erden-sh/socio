@@ -19,6 +19,10 @@ import {
     pairClaimBodySchema,
     pairConfirmBodySchema,
     pairRedeemBodySchema,
+    SOCIAL_CODE_SENT,
+    socialCodeResendBodySchema,
+    socialCodeVerifyBodySchema,
+    type SocialCodeSent,
     SHEET_CODE_LENGTH,
     SIGN_IN_CODE_LENGTH,
     type PairState,
@@ -69,6 +73,8 @@ export const DEVICE_SIGN_IN_PATHS: ReadonlySet<string> = new Set([
     '/device/code/redeem',
     // CB-570: native Google and Apple sign-in.
     '/device/social/redeem',
+    // Its email code, when the provider isn't the address's authority.
+    '/device/social/code/verify',
 ]);
 
 /** Sign-in codes the app asks for: 15 minutes, and 5 tries per request, counted in the database. */
@@ -925,6 +931,11 @@ export function deviceSignIn(
                 if (!redeemed.ok) {
                     throw socialError(redeemed);
                 }
+                if ('codeSent' in redeemed) {
+                    // Only for an app that sent `emailCode`: a code went to the account's address.
+                    ctx.setStatus(202);
+                    return ctx.json({ code: SOCIAL_CODE_SENT, ...redeemed.codeSent } satisfies SocialCodeSent);
+                }
                 if (deps.isBanned(redeemed.accountId)) {
                     throw new APIError('FORBIDDEN', { message: 'This account is deactivated.', code: 'deactivated' });
                 }
@@ -963,6 +974,81 @@ export function deviceSignIn(
                 }
                 return ctx.json({ deviceId });
             }),
+            // An email code for a Google or Apple sign-in at a domain the
+            // provider isn't the authority for: from the install that redeemed.
+            deviceSocialCodeVerify: createAuthEndpoint(
+                '/device/social/code/verify',
+                { method: 'POST' },
+                async (ctx) => {
+                    const parsed = socialCodeVerifyBodySchema.safeParse(ctx.body);
+                    if (!parsed.success) {
+                        throw refuse('BAD_REQUEST', 'code_invalid', 'This code is not valid.');
+                    }
+                    const { challenge, code, installId } = parsed.data;
+                    const verified = deps.social.verifyCode({ via: 'app', challenge, code, bind: installId });
+                    if (!verified.ok) {
+                        throw socialError(verified);
+                    }
+                    if (deps.isBanned(verified.accountId)) {
+                        throw new APIError('FORBIDDEN', {
+                            message: 'This account is deactivated.',
+                            code: 'deactivated',
+                        });
+                    }
+                    const device = verified.device ?? { platform: null, label: 'Socio app', variant: null };
+                    const { deviceId, session, user } = await signInDevice(
+                        ctx,
+                        {
+                            userId: verified.accountId,
+                            sessionId: null,
+                            signInMethod: verified.provider,
+                            label: device.label,
+                            installId,
+                            platform: device.platform,
+                            variant: device.variant,
+                        },
+                        Date.now(),
+                        () =>
+                            deps.social.linkedAccount(verified.provider, verified.sub) === verified.accountId
+                                ? null
+                                : new APIError('NOT_FOUND', {
+                                      message: 'This account is no longer linked.',
+                                      code: 'not_linked',
+                                  }),
+                    );
+                    await setSessionCookie(ctx, { session, user });
+                    try {
+                        deps.signedIn({
+                            accountId: verified.accountId,
+                            deviceId,
+                            label: device.label,
+                            method: verified.provider,
+                        });
+                    } catch {
+                        // The notice and audit never undo a sign-in.
+                    }
+                    return ctx.json({ deviceId });
+                },
+            ),
+            deviceSocialCodeResend: createAuthEndpoint(
+                '/device/social/code/resend',
+                { method: 'POST' },
+                async (ctx) => {
+                    const parsed = socialCodeResendBodySchema.safeParse(ctx.body);
+                    if (!parsed.success) {
+                        throw refuse('BAD_REQUEST', 'code_invalid', 'This request is not valid.');
+                    }
+                    const resent = await deps.social.resendCode({
+                        via: 'app',
+                        challenge: parsed.data.challenge,
+                        bind: parsed.data.installId,
+                    });
+                    if ('ok' in resent) {
+                        throw socialError(resent);
+                    }
+                    return ctx.json(resent);
+                },
+            ),
             deviceRedeem: createAuthEndpoint('/device/redeem', { method: 'POST' }, async (ctx) => {
                 const parsed = deviceRedeemBodySchema.safeParse(ctx.body);
                 if (!parsed.success) {
@@ -1023,6 +1109,9 @@ export function deviceSignIn(
             // CB-570: as the sheet's start and redeem.
             { pathMatcher: (path: string) => path === '/device/social/start', window: 60, max: 20 },
             { pathMatcher: (path: string) => path === '/device/social/redeem', window: 60, max: 10 },
+            // Email codes: checks and new codes per address (the account's own limits are SocialSignIn's).
+            { pathMatcher: (path: string) => path === '/device/social/code/verify', window: 60, max: 10 },
+            { pathMatcher: (path: string) => path === '/device/social/code/resend', window: 600, max: 5 },
         ],
     } satisfies BetterAuthPlugin;
 }

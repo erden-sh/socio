@@ -8,7 +8,10 @@ import {
 } from '@socio/shared/leave-workspace';
 import {
     WEB_SOCIAL_START_PATH,
+    WEB_SOCIAL_CODE_PATH,
+    WEB_SOCIAL_CODE_RESEND_PATH,
     webSocialSignInError,
+    type WebSocialCodeInfo,
     type WebSocialPurpose,
     type WebSocialSignInError,
     type WebSocialStartAnswer,
@@ -125,6 +128,23 @@ export async function startWebSocial(provider: SocialProvider, purpose: WebSocia
     }
     globalThis.location.assign(url);
 }
+
+/**
+ * The email code after a website Google or Apple sign-in at a domain the
+ * provider isn't the authority for: what the screen shows, the code
+ * (signs in; answers where to go) and a new code. This browser's code
+ * cookie comes along; `api` adds the `/api`.
+ */
+const CODE_PATH = WEB_SOCIAL_CODE_PATH.replace(/^\/api/, '');
+export const socialCodeInfo = (challenge: string) =>
+    api<WebSocialCodeInfo>(`${CODE_PATH}?${new URLSearchParams({ challenge })}`);
+export const verifySocialCode = (challenge: string, code: string) =>
+    api<{ next: string }>(CODE_PATH, 'POST', { challenge, code }).then((answer) => {
+        signedInWithoutPasskey();
+        return answer;
+    });
+export const resendSocialCode = (challenge: string) =>
+    api<WebSocialCodeInfo>(WEB_SOCIAL_CODE_RESEND_PATH.replace(/^\/api/, ''), 'POST', { challenge });
 
 /** The account's Google and Apple links, and unlinking one (the app's routes, CB-570). */
 export const listSocialLinks = () => api<SocialLink[]>('/auth/social/links');

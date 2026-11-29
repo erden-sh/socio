@@ -1,5 +1,5 @@
 import { KeyRound } from 'lucide-react';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 
 import { useTranslation } from '@socio/i18n/react';
@@ -7,10 +7,17 @@ import type { SignInMethods } from '@socio/shared/auth';
 import { DEFAULT_BRANDING, type Branding } from '@socio/shared/branding';
 import { roleLabel } from '@socio/shared/roles';
 import type { User } from '@socio/shared/types';
-import { SOCIAL_PROVIDER_NAMES } from '@socio/shared/web-social';
+import {
+    SOCIAL_PROVIDER_NAMES,
+    WEB_SOCIAL_CODE_PARAM,
+    webSocialChallengeSchema,
+    webSocialCodeError,
+    type WebSocialCodeError,
+    type WebSocialCodeInfo,
+} from '@socio/shared/web-social';
 import type { SignInView } from '@socio/shared/web/web';
 
-import { api } from '../lib/api';
+import { api, ApiError } from '../lib/api';
 import { useBrandingDocument } from '../lib/branding-meta';
 import { Mascot } from '../locals/Mascot';
 import { accounts, choice, primary, unlock, unlockError } from '../views/unlock';
@@ -20,16 +27,27 @@ import {
     completeSignInLink,
     requestPasswordReset,
     requestSignInLink,
+    resendSocialCode,
     setPasswordFromLink,
     useSignInError,
     signInWithPasskey,
     signInWithPassword,
     signInWithProvider,
     signUp,
+    socialCodeInfo,
     startWebSocial,
+    verifySocialCode,
 } from './auth-client';
 
 import { SocialLogo } from '@/components/social-logos';
+import {
+    InputOTP,
+    InputOTPGroup,
+    InputOTPSeparator,
+    InputOTPSlot,
+    pasteDigits,
+    REGEXP_ONLY_DIGITS,
+} from '@/components/ui/input-otp';
 import { Separator } from '@/components/ui/separator';
 import { cn } from '@/lib/utils';
 
@@ -82,6 +100,8 @@ export function SignIn({
     const [token, setToken] = useState(() => (location.pathname === '/reset-password' ? query.get('token') : null));
     const [notice, setNotice] = useState('');
     const linkToken = location.pathname === '/sign-in-link' ? query.get('token') : null;
+    const parsedChallenge = webSocialChallengeSchema.safeParse(query.get(WEB_SOCIAL_CODE_PARAM));
+    const [challenge, setChallenge] = useState(parsedChallenge.success ? parsedChallenge.data : null);
     // Signed out in this tab, its words come before the loader's (or on
     // demand, for a session that ended): the screen waits for them.
     if (!ready) {
@@ -105,6 +125,9 @@ export function SignIn({
                 }}
             />
         );
+    }
+    if (challenge) {
+        return <SocialCodeSignIn challenge={challenge} onAnotherWay={() => setChallenge(null)} />;
     }
     if (methods === null) {
         return <MockSignIn onSignedIn={onSignedIn} />;
@@ -387,6 +410,153 @@ function AccountSignIn({
             {error && (
                 <p className={unlockError} role="alert">
                     {error}
+                </p>
+            )}
+        </main>
+    );
+}
+
+const CODE_ERROR_KEYS = {
+    code_invalid: 'invalid',
+    code_expired: 'expired',
+    too_many: 'too-many',
+    method_off: 'method-off',
+    not_linked: 'not-linked',
+    deactivated: 'deactivated',
+    provider_unavailable: 'unavailable',
+    failed: 'failed',
+} as const satisfies Record<WebSocialCodeError, string>;
+
+/**
+ * `?social_code=…`: back from a Google or Apple sign-in whose address the
+ * provider isn't the authority for, so a code went to the account's
+ * address. The six boxes send it on the last digit or a paste (no submit
+ * button); this browser's code cookie binds it. Words for refusals come
+ * from the closed list, never the server's text.
+ */
+function SocialCodeSignIn({ challenge, onAnotherWay }: { challenge: string; onAnotherWay: () => void }) {
+    const { t } = useTranslation(['shell.sign-in']);
+    const location = useLocation();
+    const navigate = useNavigate();
+    const [info, setInfo] = useState<WebSocialCodeInfo>();
+    const [digits, setDigits] = useState('');
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState<WebSocialCodeError>();
+    const [notice, setNotice] = useState('');
+    const field = useRef<HTMLInputElement>(null);
+    const words = (failure: unknown) => webSocialCodeError(failure instanceof ApiError ? failure.code : undefined);
+    useEffect(() => {
+        socialCodeInfo(challenge)
+            .then(setInfo)
+            .catch((failure) => setError(words(failure)));
+        // The challenge stays out of the address bar's history once read.
+        const rest = new URLSearchParams(location.search);
+        rest.delete(WEB_SOCIAL_CODE_PARAM);
+        void navigate(`${location.pathname}${rest.size ? `?${rest}` : ''}`, { replace: true });
+        // Once, for this challenge.
+        // oxlint-disable-next-line react-hooks/exhaustive-deps
+    }, [challenge]);
+    const dead =
+        error === 'code_expired' || error === 'not_linked' || error === 'method_off' || error === 'deactivated';
+    const confirm = async (code: string) => {
+        if (busy) {
+            return;
+        }
+        setBusy(true);
+        setError(undefined);
+        setNotice('');
+        try {
+            const { next } = await verifySocialCode(challenge, code);
+            globalThis.location.assign(next);
+        } catch (failure) {
+            setError(words(failure));
+            setDigits('');
+            field.current?.focus();
+        } finally {
+            setBusy(false);
+        }
+    };
+    const resend = async () => {
+        setBusy(true);
+        setError(undefined);
+        setNotice('');
+        try {
+            setInfo(await resendSocialCode(challenge));
+            setNotice(t('shell.sign-in:social-code.resent'));
+        } catch (failure) {
+            setError(words(failure));
+        } finally {
+            setBusy(false);
+        }
+    };
+    return (
+        <main className={unlock}>
+            <Mascot />
+            <h1>{t('shell.sign-in:social-code.title')}</h1>
+            {info && (
+                <p>
+                    {t('shell.sign-in:social-code.sent', {
+                        email: info.email,
+                        name: SOCIAL_PROVIDER_NAMES[info.provider],
+                    })}
+                </p>
+            )}
+            {!dead && (
+                <div className="flex flex-col items-center gap-2">
+                    <InputOTP
+                        ref={field}
+                        aria-label={t('shell.sign-in:social-code.label')}
+                        aria-describedby="social-code-hint"
+                        name="social-code"
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
+                        maxLength={6}
+                        pattern={REGEXP_ONLY_DIGITS}
+                        // A pasted "123 456" or "123-456" keeps its digits.
+                        pasteTransformer={pasteDigits}
+                        containerClassName="justify-center"
+                        autoFocus
+                        disabled={busy}
+                        value={digits}
+                        onChange={(next) => {
+                            setDigits(next);
+                            // The 6th digit, typed or pasted, sends it: there is no submit button.
+                            if (next.length === 6 && next !== digits) {
+                                void confirm(next);
+                            }
+                        }}
+                    >
+                        <InputOTPGroup>
+                            <InputOTPSlot index={0} />
+                            <InputOTPSlot index={1} />
+                            <InputOTPSlot index={2} />
+                        </InputOTPGroup>
+                        <InputOTPSeparator />
+                        <InputOTPGroup>
+                            <InputOTPSlot index={3} />
+                            <InputOTPSlot index={4} />
+                            <InputOTPSlot index={5} />
+                        </InputOTPGroup>
+                    </InputOTP>
+                    <p id="social-code-hint" className="text-sm text-muted-foreground">
+                        {t('shell.sign-in:social-code.hint')}
+                    </p>
+                </div>
+            )}
+            <div className={accounts}>
+                {!dead && (
+                    <button className={choice} disabled={busy} onClick={() => void resend()}>
+                        {t('shell.sign-in:social-code.resend')}
+                    </button>
+                )}
+                <button className={choice} disabled={busy} onClick={onAnotherWay}>
+                    {t('shell.sign-in:social-code.another-way')}
+                </button>
+            </div>
+            {notice && <p role="status">{notice}</p>}
+            {error && (
+                <p className={unlockError} role="alert">
+                    {t(`shell.sign-in:social-code.errors.${CODE_ERROR_KEYS[error]}`)}
                 </p>
             )}
         </main>
