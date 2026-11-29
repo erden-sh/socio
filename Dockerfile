@@ -70,7 +70,7 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
        node_modules/.pnpm/katex@* node_modules/.pnpm/@upsetjs+venn.js@* \
     && rm -rf node_modules/.pnpm/lucide-react@0.525.0* node_modules/.pnpm/lucide-react@0.542.0* \
        node_modules/.pnpm/lucide-react@1.61.0* node_modules/.pnpm/lucide@0.525.0* \
-    && rm -rf node_modules/.pnpm/typescript@* node_modules/.pnpm/@typescript+typescript-linux-x64@*
+    && rm -rf node_modules/.pnpm/typescript@* node_modules/.pnpm/@typescript+typescript-linux-*@*
 # CB-331: the strips above remove client-only packages from the same
 # layer as the install, so COPY --from=prod-deps never copies them. A
 # later `rm` in the app stage would only add a whiteout layer, not
@@ -84,10 +84,12 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
 #   (1.61.0), and the stubbed-out web-inspector (lucide). At runtime all
 #   externalized `from "lucide-react"` imports resolve to 1.48.0 (the
 #   app's direct dep), so the older copies are dead weight.
-# - typescript + @typescript/typescript-linux-x64 (34 MB): a peer dep of
+# - typescript + @typescript/typescript-linux-<arch> (34 MB): a peer dep of
 #   react-router, drizzle-orm, tanstack/db, valibot. Not hoisted to the
 #   app's node_modules (require.resolve('typescript') already fails in
-#   the image), so nothing loads it at runtime. The Shiki grammar chunks
+#   the image), so nothing loads it at runtime. pnpm installs only the
+#   build platform's binary (linux-x64 on amd64, linux-arm64 on arm64),
+#   so the glob takes whichever one is there. The Shiki grammar chunks
 #   in dist/web/server/assets/ are from @shikijs/langs, not the compiler.
 # Apples-to-apples on v0.30.0: 1732 MB -> 1495 MB (237 MB / 13.7% saved).
 
@@ -122,7 +124,8 @@ COPY vendor ./vendor
 COPY --from=prod-deps /app/node_modules ./node_modules
 RUN node vendor/check-stubs.cjs && mkdir -p /data /backups && chown node:node /data /backups
 # The Operations analytics store's DuckDB binding (CB-186): about 94 MB
-# unpacked (2.0.0-r.1, linux-x64 glibc), the image's growth. It must load
+# unpacked (2.0.0-r.1, linux-x64 glibc; the linux-arm64 glibc binding on
+# arm64), the image's growth. It must load
 # here, with no network, and the build fails past 120 MB so that growth is
 # a decision. pnpm keeps the files in node_modules/.pnpm (node_modules/@duckdb
 # holds only links), so the size is measured there, following the links.

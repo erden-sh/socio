@@ -58,7 +58,8 @@ const buildModule = import('../../scripts/build-images.mjs') as Promise<{
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const codingDockerfile = readFileSync(join(root, 'deployment/coding/coding.Dockerfile'), 'utf8');
 const SHA = 'ab'.repeat(32);
-const { version: VERSION, asset: ASSET } = dockerfileOpencode(codingDockerfile);
+const ARM64_SHA = 'cd'.repeat(32);
+const { version: VERSION, asset: ASSET, arm64Asset: ARM64_ASSET } = dockerfileOpencode(codingDockerfile);
 const pinText = (overrides: Record<string, string | undefined> = {}) =>
     Object.entries({
         version: VERSION,
@@ -67,6 +68,9 @@ const pinText = (overrides: Record<string, string | undefined> = {}) =>
         url: `https://github.com/anomalyco/opencode/releases/download/v${VERSION}/${ASSET}`,
         fetched: '2026-10-28',
         verified: 'test fixture',
+        arm64_asset: ARM64_ASSET,
+        arm64_sha256: ARM64_SHA,
+        arm64_url: `https://github.com/anomalyco/opencode/releases/download/v${VERSION}/${ARM64_ASSET}`,
         ...overrides,
     })
         .filter(([, value]) => value !== undefined)
@@ -200,6 +204,7 @@ describe('the socio-coding pin is checked before anything is sent', () => {
             pinText({
                 version: '9.9.9',
                 url: `https://github.com/anomalyco/opencode/releases/download/v9.9.9/${ASSET}`,
+                arm64_url: `https://github.com/anomalyco/opencode/releases/download/v9.9.9/${ARM64_ASSET}`,
             }),
             /is for 9\.9\.9, coding\.Dockerfile installs/,
         ],
@@ -211,6 +216,15 @@ describe('the socio-coding pin is checked before anything is sent', () => {
             }),
             /coding\.Dockerfile downloads/,
         ],
+        [
+            'another arm64 asset',
+            pinText({
+                arm64_asset: 'opencode-linux-arm64-musl.tar.gz',
+                arm64_url: `https://github.com/anomalyco/opencode/releases/download/v${VERSION}/opencode-linux-arm64-musl.tar.gz`,
+            }),
+            /coding\.Dockerfile downloads opencode-linux-arm64\.tar\.gz on arm64/,
+        ],
+        ['no arm64 checksum', pinText({ arm64_sha256: undefined }), /has no arm64_sha256/],
         [
             'another host',
             pinText({
@@ -369,6 +383,11 @@ describe('the OpenCode pin file (deployment/coding/opencode.pin)', () => {
         expect(dockerfile.url).toBe(
             'https://github.com/anomalyco/opencode/releases/download/v${OPENCODE_VERSION}/opencode-linux-x64.tar.gz',
         );
+        // The arm64 image's archive, from the same release.
+        expect(dockerfile.arm64Asset).toBe('opencode-linux-arm64.tar.gz');
+        expect(dockerfile.arm64Url).toBe(
+            'https://github.com/anomalyco/opencode/releases/download/v${OPENCODE_VERSION}/opencode-linux-arm64.tar.gz',
+        );
     });
 
     it('accepts a well-formed pin and ignores comments', () => {
@@ -376,6 +395,8 @@ describe('the OpenCode pin file (deployment/coding/opencode.pin)', () => {
             version: VERSION,
             asset: ASSET,
             sha256: SHA,
+            arm64_asset: ARM64_ASSET,
+            arm64_sha256: ARM64_SHA,
         });
         expect(checkOpencodePin(pinText(), codingDockerfile).sha256).toBe(SHA);
     });
@@ -386,6 +407,8 @@ describe('the OpenCode pin file (deployment/coding/opencode.pin)', () => {
         ['no verified note', pinText({ verified: undefined })],
         ['a v-prefixed version', pinText({ version: `v${VERSION}` })],
         ['a path in the asset', pinText({ asset: `../${ASSET}` })],
+        ['an uppercase arm64 checksum', pinText({ arm64_sha256: ARM64_SHA.toUpperCase() })],
+        ['an arm64 url on another host', pinText({ arm64_url: `https://example.com/${ARM64_ASSET}` })],
     ])('refuses %s', (_label, text) => {
         expect(() => checkOpencodePin(text, codingDockerfile)).toThrow();
     });
@@ -397,6 +420,8 @@ describe('the OpenCode pin file (deployment/coding/opencode.pin)', () => {
             expect(pin.sha256).toMatch(/^[0-9a-f]{64}$/);
             expect(pin.version).toBe(dockerfile.version);
             expect(pin.asset).toBe(dockerfile.asset);
+            expect(pin.arm64_sha256).toMatch(/^[0-9a-f]{64}$/);
+            expect(pin.arm64_asset).toBe(dockerfile.arm64Asset);
         },
     );
 });
@@ -421,6 +446,47 @@ describe('the Codex, Claude Code and Gemini CLI pin files (CB-326)', () => {
             expect(dockerfileNpm(codingDockerfile, harness.arg).version).toBe(pin.version);
         },
     );
+
+    it("pins Codex's and Claude Code's arm64 builds from their GitHub releases; Gemini CLI's one tarball serves both", () => {
+        const [codex, claude, gemini] = NPM_PINS.map((harness) =>
+            checkNpmPin(read(harness.path), codingDockerfile, harness),
+        );
+        expect(codex.arm64_url).toBe(
+            `https://github.com/openai/codex/releases/download/rust-v${codex.version}/codex-npm-linux-arm64-${codex.version}.tgz`,
+        );
+        expect(claude.arm64_url).toBe(
+            `https://github.com/anthropics/claude-code/releases/download/v${claude.version}/claude-linux-arm64.tar.gz`,
+        );
+        for (const pin of [codex, claude]) {
+            expect(pin.arm64_sha256).toMatch(/^[0-9a-f]{64}$/);
+        }
+        expect(gemini.arm64_url).toBeUndefined();
+        expect(dockerfileNpm(codingDockerfile, 'GEMINI_CLI').arm64Url).toBeUndefined();
+    });
+
+    it('refuses an arm64 build the Dockerfile does not match, or a half of one', () => {
+        const [codexTarget, , geminiTarget] = NPM_PINS;
+        const codex = read('deployment/coding/codex.pin');
+        const without = codex.replace(/^arm64_url=.*\n/m, '').replace(/^arm64_sha256=.*\n/m, '');
+        expect(() => checkNpmPin(without, codingDockerfile, codexTarget!)).toThrow(/has no arm64_url/);
+        expect(() => parseNpmPin(codex.replace(/^arm64_sha256=.*\n/m, ''), 'Codex')).toThrow(/has no arm64_sha256/);
+        expect(() =>
+            parseNpmPin(codex.replace(/^arm64_url=.*$/m, 'arm64_url=https://example.com/codex-0.166.0.tgz'), 'Codex'),
+        ).toThrow(/GitHub release asset/);
+        expect(() =>
+            checkNpmPin(
+                codex.replace(/^arm64_url=.*$/m, (line) =>
+                    line.replace('codex-npm-linux-arm64', 'codex-npm-linux-x64'),
+                ),
+                codingDockerfile,
+                codexTarget!,
+            ),
+        ).toThrow(/arm64_url is not coding\.Dockerfile/);
+        const geminiPin = read('deployment/coding/gemini-cli.pin');
+        const { version } = parseNpmPin(geminiPin);
+        const gemini = `${geminiPin}arm64_url=https://github.com/google-gemini/gemini-cli/releases/download/v${version}/gemini-cli-${version}.tgz\narm64_sha256=${'ab'.repeat(32)}\n`;
+        expect(() => checkNpmPin(gemini, codingDockerfile, geminiTarget!)).toThrow(/doesn’t use/);
+    });
 
     it("pins Claude Code from npm's stable channel (owner decision, 2026-11-01)", () => {
         const pin = parseNpmPin(read('deployment/coding/claude-code.pin'), 'Claude Code');

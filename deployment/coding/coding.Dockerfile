@@ -49,12 +49,21 @@ ARG GROK_COMMIT=
 ARG GROK_SOURCE_REV=
 ARG PROTOC_VERSION=29.3
 ARG PROTOC_SHA256=3e866620c5be27664f3d2fa2d656b5f3e09b5152b42f1bedbf427b333e90021a
+ARG PROTOC_ARM64_SHA256=6427349140e01f06e049e707a58709a4f221ae73ab9a0425bc4a00c8d0e1ab32
 # A release build of its source otherwise downloads ripgrep, unchecked, to
 # embed it (xai-grok-tools' and xai-grok-shell's build.rs): this stage
 # fetches the same release, checks it against the SHA-256 ripgrep publishes
 # and hands it over with GROK_*_BUNDLE_RG_PATH.
 ARG RIPGREP_VERSION=15.0.0
 ARG RIPGREP_SHA256=253ad0fd5fef0d64cba56c70dccdacc1916d4ed70ad057cc525fcdb0c3bbd2a7
+# The image builds natively for amd64 and arm64 (release-images.yml), and
+# BuildKit sets TARGETARCH: amd64 takes the x86_64 protoc and the musl
+# ripgrep above, arm64 the aarch_64 protoc (the SHA-256 in grok-build's own
+# bin/protoc manifest) and ripgrep's aarch64 build, which is glibc-only
+# (needs GLIBC 2.18; bookworm has 2.36) and checked against the SHA-256
+# ripgrep publishes.
+ARG RIPGREP_ARM64_SHA256=15f8cc2fab12d88491c54d49f38589922a9d6a7353c29b0a0856727bcdf80754
+ARG TARGETARCH
 # The image's toolchain, not rust-toolchain.toml's channel plus components
 # (which would make rustup download rustfmt and clippy); the same version.
 ENV DEBIAN_FRONTEND=noninteractive RUSTUP_TOOLCHAIN=1.94.0 CARGO_TERM_COLOR=never CARGO_INCREMENTAL=0
@@ -66,13 +75,20 @@ RUN echo "$GROK_COMMIT" | grep -Eqx '[0-9a-f]{40}' \
  && apt-get install -y --no-install-recommends cmake unzip \
  && rm -rf /var/lib/apt/lists/* \
  && rustc --version | grep -q '^rustc 1\.94\.0 '
-RUN curl -fsSL "https://github.com/protocolbuffers/protobuf/releases/download/v${PROTOC_VERSION}/protoc-${PROTOC_VERSION}-linux-x86_64.zip" -o /tmp/protoc.zip \
- && echo "$PROTOC_SHA256  /tmp/protoc.zip" | sha256sum -c - \
+RUN case "$TARGETARCH" in \
+      amd64) protoc_arch=x86_64 protoc_sha256="$PROTOC_SHA256" \
+             rg_target=x86_64-unknown-linux-musl rg_sha256="$RIPGREP_SHA256" ;; \
+      arm64) protoc_arch=aarch_64 protoc_sha256="$PROTOC_ARM64_SHA256" \
+             rg_target=aarch64-unknown-linux-gnu rg_sha256="$RIPGREP_ARM64_SHA256" ;; \
+      *) echo "socio-coding builds for amd64 and arm64, not '$TARGETARCH'." >&2; exit 1 ;; \
+    esac \
+ && curl -fsSL "https://github.com/protocolbuffers/protobuf/releases/download/v${PROTOC_VERSION}/protoc-${PROTOC_VERSION}-linux-${protoc_arch}.zip" -o /tmp/protoc.zip \
+ && echo "$protoc_sha256  /tmp/protoc.zip" | sha256sum -c - \
  && mkdir -p /opt/protoc && unzip -q /tmp/protoc.zip -d /opt/protoc && rm /tmp/protoc.zip \
- && curl -fsSL "https://github.com/BurntSushi/ripgrep/releases/download/${RIPGREP_VERSION}/ripgrep-${RIPGREP_VERSION}-x86_64-unknown-linux-musl.tar.gz" -o /tmp/rg.tgz \
- && echo "$RIPGREP_SHA256  /tmp/rg.tgz" | sha256sum -c - \
+ && curl -fsSL "https://github.com/BurntSushi/ripgrep/releases/download/${RIPGREP_VERSION}/ripgrep-${RIPGREP_VERSION}-${rg_target}.tar.gz" -o /tmp/rg.tgz \
+ && echo "$rg_sha256  /tmp/rg.tgz" | sha256sum -c - \
  && mkdir -p /opt/rg \
- && tar -xzf /tmp/rg.tgz -C /opt/rg --strip-components=1 "ripgrep-${RIPGREP_VERSION}-x86_64-unknown-linux-musl/rg" \
+ && tar -xzf /tmp/rg.tgz -C /opt/rg --strip-components=1 "ripgrep-${RIPGREP_VERSION}-${rg_target}/rg" \
  && rm /tmp/rg.tgz
 # The source, fetched by its commit id (and checked), with its SOURCE_REV
 # and its lockstepped version (crates/codegen/xai-grok-version) checked too.
@@ -183,8 +199,8 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
 # as siblings, so the entry resolves `tsx` from its own location (ESM
 # `--import tsx` resolves from node_modules up the entry's path, like every
 # ESM import; it does NOT use NODE_PATH). The build and run platforms match
-# (both linux-x64 on the same Debian base), so @esbuild's platform binary is
-# correct.
+# (each architecture builds natively, on the same Debian base), so
+# @esbuild's platform binary is correct.
 FROM node:26.13.0-bookworm-slim@sha256:bc0a2afd3b74ce12222fc8bab99271e66257f021078f5f4a5d687a77d280c1d9 AS tsx-deps
 RUN mkdir -p /opt/tsx && printf '{"name":"tsx","private":true}\n' > /opt/tsx/package.json \
  && cd /opt/tsx && npm install --no-save tsx@4.23.15 \
@@ -195,16 +211,32 @@ FROM node:26.13.0-bookworm-slim@sha256:bc0a2afd3b74ce12222fc8bab99271e66257f0210
 ARG OPENCODE_VERSION=2.2.0
 ARG OPENCODE_SHA256=
 ARG OPENCODE_URL=https://github.com/anomalyco/opencode/releases/download/v${OPENCODE_VERSION}/opencode-linux-x64.tar.gz
-# Codex and Claude Code (CB-326): each one linux-x64 platform tarball
-# from the npm registry, the binary the package's launcher or install script
-# would pick, checked against the pinned SHA-512 and unpacked without running
-# any package script.
+# The image builds natively for amd64 and arm64 (release-images.yml), and
+# BuildKit sets TARGETARCH. The amd64 build takes exactly the downloads
+# above and below; arm64 takes the same version's arm64 build, pinned in the
+# same pin file (arm64_* keys) and passed as *_ARM64_* by
+# scripts/build-images.mjs and release-images.yml.
+ARG TARGETARCH
+ARG OPENCODE_ARM64_SHA256=
+ARG OPENCODE_ARM64_URL=https://github.com/anomalyco/opencode/releases/download/v${OPENCODE_VERSION}/opencode-linux-arm64.tar.gz
+# Codex and Claude Code (CB-326): on amd64 each one linux-x64 platform
+# tarball from the npm registry, the binary the package's launcher or
+# install script would pick, checked against the pinned SHA-512 and unpacked
+# without running any package script. On arm64 the same version's arm64
+# build from the project's own GitHub release, checked against the pinned
+# SHA-256: Codex's linux-arm64 npm tarball as its release attaches it, and
+# Claude Code's linux-arm64 archive (its linux-x64 twin holds the very
+# binary the npm tarball does).
 ARG CODEX_VERSION=0.166.0
 ARG CODEX_SHA512=
 ARG CODEX_URL=https://registry.npmjs.org/@openai/codex/-/codex-${CODEX_VERSION}-linux-x64.tgz
+ARG CODEX_ARM64_SHA256=
+ARG CODEX_ARM64_URL=https://github.com/openai/codex/releases/download/rust-v${CODEX_VERSION}/codex-npm-linux-arm64-${CODEX_VERSION}.tgz
 ARG CLAUDE_CODE_VERSION=2.1.309
 ARG CLAUDE_CODE_SHA512=
 ARG CLAUDE_CODE_URL=https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-${CLAUDE_CODE_VERSION}.tgz
+ARG CLAUDE_CODE_ARM64_SHA256=
+ARG CLAUDE_CODE_ARM64_URL=https://github.com/anthropics/claude-code/releases/download/v${CLAUDE_CODE_VERSION}/claude-linux-arm64.tar.gz
 # Gemini CLI (CB-326): the npm tarball, whose bundle/ is the whole CLI
 # (no dependencies), checked against the pinned SHA-512 and unpacked without
 # npm, so no package script runs and the optional node-pty stays out.
@@ -221,9 +253,14 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && git --version && python3 --version
 # OpenCode: the release archive, checked against the pinned checksum.
-RUN test -n "$OPENCODE_SHA256" || { echo "Set OPENCODE_SHA256 (the pinned OpenCode archive's checksum)." >&2; exit 1; } \
- && curl -fsSL "$OPENCODE_URL" -o /tmp/opencode.tar.gz \
- && echo "$OPENCODE_SHA256  /tmp/opencode.tar.gz" | sha256sum -c - \
+RUN case "$TARGETARCH" in \
+      amd64) url="$OPENCODE_URL" sha256="$OPENCODE_SHA256" arg=OPENCODE_SHA256 ;; \
+      arm64) url="$OPENCODE_ARM64_URL" sha256="$OPENCODE_ARM64_SHA256" arg=OPENCODE_ARM64_SHA256 ;; \
+      *) echo "socio-coding builds for amd64 and arm64, not '$TARGETARCH'." >&2; exit 1 ;; \
+    esac \
+ && { test -n "$sha256" || { echo "Set $arg (the pinned OpenCode archive's checksum)." >&2; exit 1; }; } \
+ && curl -fsSL "$url" -o /tmp/opencode.tar.gz \
+ && echo "$sha256  /tmp/opencode.tar.gz" | sha256sum -c - \
  && tar -xzf /tmp/opencode.tar.gz -C /usr/local/bin opencode \
  && chown root:root /usr/local/bin/opencode && chmod 0755 /usr/local/bin/opencode \
  && rm /tmp/opencode.tar.gz \
@@ -231,21 +268,35 @@ RUN test -n "$OPENCODE_SHA256" || { echo "Set OPENCODE_SHA256 (the pinned OpenCo
 # Codex: the static binary and the ripgrep it ships, root-owned, read-only;
 # its Linux sandbox helper, code-mode host and voice runtime stay out (its
 # own sandbox is off: the container is the boundary).
-RUN test -n "$CODEX_SHA512" || { echo "Set CODEX_SHA512 (the pinned Codex tarball's checksum)." >&2; exit 1; } \
- && curl -fsSL "$CODEX_URL" -o /tmp/codex.tgz \
- && echo "$CODEX_SHA512  /tmp/codex.tgz" | sha512sum -c - \
+RUN case "$TARGETARCH" in \
+      amd64) url="$CODEX_URL" sum="$CODEX_SHA512" check=sha512sum arg=CODEX_SHA512 triple=x86_64-unknown-linux-musl ;; \
+      arm64) url="$CODEX_ARM64_URL" sum="$CODEX_ARM64_SHA256" check=sha256sum arg=CODEX_ARM64_SHA256 \
+             triple=aarch64-unknown-linux-musl ;; \
+      *) echo "socio-coding builds for amd64 and arm64, not '$TARGETARCH'." >&2; exit 1 ;; \
+    esac \
+ && { test -n "$sum" || { echo "Set $arg (the pinned Codex tarball's checksum)." >&2; exit 1; }; } \
+ && curl -fsSL "$url" -o /tmp/codex.tgz \
+ && echo "$sum  /tmp/codex.tgz" | "$check" -c - \
  && mkdir -p /opt/codex \
  && tar -xzf /tmp/codex.tgz -C /opt/codex --strip-components=4 \
-      package/vendor/x86_64-unknown-linux-musl/bin/codex package/vendor/x86_64-unknown-linux-musl/codex-path/rg \
+      "package/vendor/$triple/bin/codex" "package/vendor/$triple/codex-path/rg" \
  && chown -R root:root /opt/codex && chmod 0755 /opt/codex /opt/codex/codex /opt/codex/rg \
  && ln -s /opt/codex/codex /usr/local/bin/codex && ln -s /opt/codex/rg /usr/local/bin/rg \
  && rm /tmp/codex.tgz \
  && HOME=/tmp/codex-version codex --version && rm -rf /tmp/codex-version
 # Claude Code: its native binary, root-owned, read-only.
-RUN test -n "$CLAUDE_CODE_SHA512" || { echo "Set CLAUDE_CODE_SHA512 (the pinned Claude Code tarball's checksum)." >&2; exit 1; } \
- && curl -fsSL "$CLAUDE_CODE_URL" -o /tmp/claude-code.tgz \
- && echo "$CLAUDE_CODE_SHA512  /tmp/claude-code.tgz" | sha512sum -c - \
- && tar -xzf /tmp/claude-code.tgz -C /usr/local/bin --strip-components=1 package/claude \
+# The npm tarball holds package/claude, the GitHub release archive claude.
+RUN case "$TARGETARCH" in \
+      amd64) url="$CLAUDE_CODE_URL" sum="$CLAUDE_CODE_SHA512" check=sha512sum arg=CLAUDE_CODE_SHA512 \
+             strip=1 member=package/claude ;; \
+      arm64) url="$CLAUDE_CODE_ARM64_URL" sum="$CLAUDE_CODE_ARM64_SHA256" check=sha256sum \
+             arg=CLAUDE_CODE_ARM64_SHA256 strip=0 member=claude ;; \
+      *) echo "socio-coding builds for amd64 and arm64, not '$TARGETARCH'." >&2; exit 1 ;; \
+    esac \
+ && { test -n "$sum" || { echo "Set $arg (the pinned Claude Code tarball's checksum)." >&2; exit 1; }; } \
+ && curl -fsSL "$url" -o /tmp/claude-code.tgz \
+ && echo "$sum  /tmp/claude-code.tgz" | "$check" -c - \
+ && tar -xzf /tmp/claude-code.tgz -C /usr/local/bin --strip-components="$strip" "$member" \
  && chown root:root /usr/local/bin/claude && chmod 0755 /usr/local/bin/claude \
  && rm /tmp/claude-code.tgz \
  && HOME=/tmp/claude-version claude --version && rm -rf /tmp/claude-version

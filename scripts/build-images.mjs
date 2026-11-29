@@ -27,14 +27,15 @@
 //   `coding-git`, tagged company-brain-coding-egress and company-brain-coding-git.
 // - socio-coding (opt-in, CB-239): deployment/coding/coding.Dockerfile
 //   on a curated context of HEAD (the list where it is built),
-//   with OPENCODE_VERSION and OPENCODE_SHA256 from HEAD's
+//   with OPENCODE_VERSION, OPENCODE_SHA256 and OPENCODE_ARM64_SHA256 from HEAD's
 //   deployment/coding/opencode.pin, tagged socio-coding:<OpenCode version>
 //   (as .docker/compose.computers.yml) and socio-coding:<short-sha> and :latest. It
 //   refuses before any request when the pin is missing, malformed or not
 //   coding.Dockerfile's version and asset (scripts/lib/opencode-pin.mjs).
 //   Codex and Claude Code (CB-326) come the same way: CODEX_VERSION,
 //   CODEX_URL, CODEX_SHA512, CLAUDE_CODE_VERSION, CLAUDE_CODE_URL and
-//   CLAUDE_CODE_SHA512 from HEAD's deployment/coding/codex.pin and
+//   CLAUDE_CODE_SHA512 (and the arm64 build's CODEX_ARM64_* and
+//   CLAUDE_CODE_ARM64_*) from HEAD's deployment/coding/codex.pin and
 //   claude-code.pin, and (CB-326) GEMINI_CLI_* from gemini-cli.pin,
 //   each checked against coding.Dockerfile's defaults (scripts/lib/
 //   npm-pin.mjs); Grok Build, built from source in the image, gets
@@ -238,11 +239,19 @@ export function rootTargetConfigs({ sha, release, opencode, npmPins, grok }) {
             buildargs: JSON.stringify({
                 OPENCODE_VERSION: opencode.version,
                 OPENCODE_SHA256: opencode.sha256,
+                // The arm64 build's downloads (TARGETARCH picks; coding.Dockerfile).
+                OPENCODE_ARM64_SHA256: opencode.arm64_sha256,
                 ...Object.fromEntries(
                     Object.entries(npmPins).flatMap(([arg, pin]) => [
                         [`${arg}_VERSION`, pin.version],
                         [`${arg}_URL`, pin.url],
                         [`${arg}_SHA512`, pin.sha512],
+                        ...(pin.arm64_url
+                            ? [
+                                  [`${arg}_ARM64_URL`, pin.arm64_url],
+                                  [`${arg}_ARM64_SHA256`, pin.arm64_sha256],
+                              ]
+                            : []),
                     ]),
                 ),
                 GROK_VERSION: grok.version,
@@ -443,11 +452,19 @@ targets['socio-coding'] = () => {
             buildargs: JSON.stringify({
                 OPENCODE_VERSION: opencode.version,
                 OPENCODE_SHA256: opencode.sha256,
+                // The arm64 build's downloads (TARGETARCH picks; coding.Dockerfile).
+                OPENCODE_ARM64_SHA256: opencode.arm64_sha256,
                 ...Object.fromEntries(
                     Object.entries(npmPins).flatMap(([arg, pin]) => [
                         [`${arg}_VERSION`, pin.version],
                         [`${arg}_URL`, pin.url],
                         [`${arg}_SHA512`, pin.sha512],
+                        ...(pin.arm64_url
+                            ? [
+                                  [`${arg}_ARM64_URL`, pin.arm64_url],
+                                  [`${arg}_ARM64_SHA256`, pin.arm64_sha256],
+                              ]
+                            : []),
                     ]),
                 ),
                 GROK_VERSION: grok.version,

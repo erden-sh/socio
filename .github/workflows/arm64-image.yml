@@ -1,6 +1,10 @@
 # arm64 image: builds the app image (company-brain) for linux/arm64 from an
-# existing release tag, by hand, for one-off arm64 hosts. It stays only until
-# release-images.yml builds arm64 itself; then delete it.
+# existing release tag, by hand, for one-off arm64 hosts.
+#
+# release-images.yml now builds every image for linux/amd64 and linux/arm64
+# under the same vX.Y.Z tag, so new releases need nothing from here. This file
+# is kept only to re-build an old tag, released before that, for arm64; delete
+# it once no host runs one.
 #
 # Run it from the Actions tab with a release tag (for example v0.60.0). It
 # checks out that tag and publishes
@@ -12,9 +16,8 @@
 #   image: ghcr.io/<owner>/company-brain:<tag>-arm64@sha256:<index-digest>
 #
 # Same Dockerfile, target and build args as release-images.yml's company-brain
-# build, on GitHub's native arm runner (no QEMU). No layer cache: the release
-# cache (company-brain:buildcache) holds amd64 layers, and writing arm64 ones
-# there would replace them.
+# build, on GitHub's native arm runner (no QEMU). No layer cache: an old tag's
+# layers would only churn the release builds' company-brain:buildcache-arm64.
 #
 # Security: only people who can run workflows can dispatch it. It logs in to
 # GHCR with the auto-provided GITHUB_TOKEN; no extra secret. The input reaches
@@ -75,9 +78,15 @@ jobs:
         run: |
           set -eu
           ref="$REGISTRY/$OWNER/company-brain:${TAG}-arm64"
+          # Parsed with jq, never grepped: imagetools prints the JSON pretty.
+          # The attestation manifest (platform unknown/unknown) is ignored.
           docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' | tee /tmp/inspect
-          grep -q "image.index" /tmp/inspect || { echo "FAIL: $ref is not a manifest list"; exit 1; }
-          grep -q '"architecture":"arm64"' /tmp/inspect || { echo "FAIL: $ref has no arm64 image"; exit 1; }
+          jq -e '.mediaType == "application/vnd.oci.image.index.v1+json"
+                 or .mediaType == "application/vnd.docker.distribution.manifest.list.v2+json"' /tmp/inspect > /dev/null \
+            || { echo "FAIL: $ref is not a manifest list"; exit 1; }
+          jq -e '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == "arm64")] | length == 1' \
+            /tmp/inspect > /dev/null \
+            || { echo "FAIL: $ref has no linux/arm64 image"; exit 1; }
           digest=$(docker buildx imagetools inspect "$ref" --format '{{.Manifest.Digest}}')
           echo "index digest: $ref@$digest"
           echo "\`$ref@$digest\`" >> "$GITHUB_STEP_SUMMARY"
