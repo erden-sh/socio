@@ -34,6 +34,14 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 - **Release images now run on ARM servers too.** Every image is built for both amd64 and arm64 (for example AWS Graviton) under the same tag.
 - **Socio on Android recommends app 0.2.10.** Android apps older than 0.2.10 are asked to update: they see the update banner, which can be dismissed; nobody is refused.
 
+### Fixed
+
+- Socios using Gemini can use tools: Socio now keeps the signature Gemini attaches to each tool call.
+
+### Upgrading
+
+- **Tool call signatures.** Runs migration 6 (expand only) adds the nullable `agent_runs.toolCallExtras` column, where a turn keeps the signatures for a later turn that sends the same tool calls back. The release before runs on it; no setting to apply.
+
 ## v0.60.0 (2026-11-29)
 
 Google and Apple sign-in now link themselves to your account when your email matches, with a code for company addresses. The sign-in page gets a brand panel, and forms on other sites can add rows to a dataset with an intake token.

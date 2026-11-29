@@ -35,6 +35,8 @@ import { withToolActors } from '@socio/foundation/context/room-context';
 import { TURN_FAILURE_MESSAGES, failureDetail, turnError } from '@socio/foundation/observability/failures';
 import { replayableEvents } from '@socio/foundation/replay/replayable-events';
 import { runRefRecorder } from '@socio/foundation/runs/run-refs';
+import { runToolCallExtras } from '@socio/foundation/runs/tool-call-extras';
+import type { ToolCallExtrasStore } from '@socio/foundation/turns/tool-call-extras';
 import { openReviewCalls, skippedReview } from '@socio/foundation/workspace/client-messages';
 import { approvalNoteMessagePrefix, approvalNoteSource } from '@socio/shared/approvals';
 import { HISTORY_AFTER_HEADER } from '@socio/shared/chat/chat-history';
@@ -1579,6 +1581,11 @@ export class LocalAgentRunner extends AgentRunner implements RunnerShape {
     /** Where a turn records what grounded it (CB-194), in `run_refs`. */
     refRecorder(runId: string, threadId: string): RunRefRecorder {
         return runRefRecorder(this.db, runId, threadId);
+    }
+
+    /** Where a turn keeps its tool calls' provider data, in `agent_runs.toolCallExtras`. */
+    toolCallExtras(runId: string, threadId: string): ToolCallExtrasStore {
+        return runToolCallExtras(this.db, runId, threadId);
     }
 
     /**

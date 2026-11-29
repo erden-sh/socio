@@ -368,8 +368,9 @@ it('gives a fresh database and a release-1 database the same schema, keeping its
             costUsd: null,
         })),
     );
-    // Agent runs gain a trace (runs migration 4, CB-128), none recorded.
-    expect(after.agent_runs).toEqual(before.agent_runs!.map((row) => ({ ...row, trace: null })));
+    // Agent runs gain a trace (runs migration 4, CB-128) and their tool
+    // calls' extras (runs 6), none recorded.
+    expect(after.agent_runs).toEqual(before.agent_runs!.map((row) => ({ ...row, trace: null, toolCallExtras: null })));
     // Task runs gain a due time (schedule-tasks 2, CB-185), none recorded.
     expect(after.runs).toEqual(before.runs!.map((row) => ({ ...row, dueAt: null })));
     // The history's order is its rowid's (issues 11, CB-110).
@@ -780,7 +781,9 @@ it('gives a fresh database and a release-1 database the same schema, keeping its
         store.close();
         expect(schemaOf(open(path))).toEqual(schema);
     }
-    expect(rowsOf(open(prod)).agent_runs).toEqual(before.agent_runs!.map((row) => ({ ...row, trace: null })));
+    expect(rowsOf(open(prod)).agent_runs).toEqual(
+        before.agent_runs!.map((row) => ({ ...row, trace: null, toolCallExtras: null })),
+    );
 });
 
 it('runs a baseline that finds objects missing, filling in what an older database lacks', () => {
@@ -2180,6 +2183,7 @@ it('adds grounding refs, issue run links and the data audit’s chat, keeping ev
         ),
     ).toEqual([
         'runs 5 run refs',
+        'runs 6 run tool call extras',
         'issues 14 issue runs',
         'issues 15 related issue links',
         'issues 16 issue components',
@@ -2194,7 +2198,8 @@ it('adds grounding refs, issue run links and the data audit’s chat, keeping ev
         'data 17 data api tokens',
         'data 18 intake tokens',
     ]);
-    expect(db.prepare('SELECT * FROM agent_runs').all()).toEqual(runs);
+    // Runs keep every column; runs 6 adds their tool calls' extras, none.
+    expect(db.prepare('SELECT * FROM agent_runs').all()).toEqual(runs.map((row) => ({ ...row, toolCallExtras: null })));
     // Older audit rows have no chat.
     expect(db.prepare("SELECT threadId FROM data_audit WHERE id = 'a1'").get()).toEqual({ threadId: null });
     // Both new tables start empty and refuse what they can't hold.

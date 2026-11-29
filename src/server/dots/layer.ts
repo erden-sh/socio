@@ -26,7 +26,7 @@ import { DotAgentFactoryCore } from './dot-agent.js';
 /** What the extensions are made of: each a slice of its feature's contract. */
 export interface DotExtensionSources {
     readonly hooks: DotTurnHooksShape;
-    readonly runner: Pick<RunnerShape, 'refRecorder'>;
+    readonly runner: Pick<RunnerShape, 'refRecorder' | 'toolCallExtras'>;
     readonly data: Pick<DataSpaceShape, 'computerEnv' | 'tokens'>;
     /** The data API's URL the computers reach (`DataConfig.data.apiUrl`). */
     readonly dataApiUrl: string | undefined;
@@ -41,6 +41,8 @@ export function dotExtensions(sources: DotExtensionSources): DotExtensions {
     return {
         // What grounded each turn (CB-194), in the Runs module's table.
         runRefs: (runId, threadId) => runner.refRecorder(runId, threadId),
+        // Tool calls' provider data (thought signatures), with the run.
+        toolCallExtras: (runId, threadId) => runner.toolCallExtras(runId, threadId),
         tools: (turn) => hooks.tools(turn),
         // Tools of flags that are off for the person (CB-169), for every
         // turn's tools: the core ones too.

@@ -5,6 +5,7 @@ import { safeFailure } from '@socio/foundation/observability/failures';
 import { withLengthFinish } from '@socio/foundation/turns/output-limit';
 import { withReasoningLifecycle } from '@socio/foundation/turns/reasoning-lifecycle';
 import { withNumberedToolCalls } from '@socio/foundation/turns/tool-call-args';
+import { withToolCallExtras } from '@socio/foundation/turns/tool-call-extras';
 import type { InferenceCapabilities } from '@socio/shared/inference';
 import { OPENAI_COMPATIBLE } from '@socio/shared/inference';
 import { withReasoningOutput } from '@socio/shared/reasoning-output';
@@ -58,12 +59,18 @@ export function openAICompatibleModel(endpoint: {
                 withReasoningLifecycle(
                     withLengthFinish(
                         withNumberedToolCalls(
-                            openaiCompatibleText(model, {
-                                apiKey: apiKey || 'unused',
-                                baseURL: baseUrl,
-                                api: 'chat-completions',
-                                maxRetries: options?.maxRetries ?? 1,
-                            }),
+                            // Each tool call's provider data (Gemini's thought
+                            // signature), sent back with the call to this endpoint.
+                            withToolCallExtras(
+                                openaiCompatibleText(model, {
+                                    apiKey: apiKey || 'unused',
+                                    baseURL: baseUrl,
+                                    api: 'chat-completions',
+                                    maxRetries: options?.maxRetries ?? 1,
+                                }),
+                                baseUrl,
+                                options?.toolCallExtras,
+                            ),
                         ),
                     ),
                 ),
