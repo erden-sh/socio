@@ -52,6 +52,8 @@ import type { BatchOutcome, BatchRun, QueryRunner } from './query-runner.js';
 import {
     DELETED_PREFIX,
     HISTORY_PREFIX,
+    INTAKE_CARDS_TABLE,
+    INTAKE_PREFIX,
     STAMP_BUMP,
     STAMP_PREFIX,
     TRIGGER_PREFIX,
@@ -149,6 +151,29 @@ export interface WriteOptions {
     sizes?: DatasetSizes;
     /** The engine's own maintenance (a history prune): no measuring, no quota. */
     maintenance?: boolean;
+}
+
+/** A board card `insertNew` keeps for a row it added (`_intake_cards`). */
+export interface IntakeIntentInput {
+    /** Unique; the card's id in the workspace outbox too. */
+    key: string;
+    tokenId: string;
+    rowRef: string;
+    /** The rendered card, as the outbox takes it. */
+    card: Record<string, unknown>;
+}
+/** A kept card not yet relayed to the workspace outbox. */
+export interface IntakeIntent extends IntakeIntentInput {
+    createdAt: number;
+}
+/** `_intake_cards`, made the first time a write keeps a card. */
+function intentStatement(db: DatabaseSync) {
+    db.exec(
+        `CREATE TABLE IF NOT EXISTS ${INTAKE_CARDS_TABLE}(key TEXT PRIMARY KEY, tokenId TEXT NOT NULL, rowRef TEXT NOT NULL, card TEXT NOT NULL, createdAt INTEGER NOT NULL, relayedAt INTEGER)`,
+    );
+    return db.prepare(
+        `INSERT INTO ${INTAKE_CARDS_TABLE}(key, tokenId, rowRef, card, createdAt) VALUES (?, ?, ?, ?, ?)`,
+    );
 }
 
 /** What one history prune removed (`DatasetEngine.pruneHistory`). */
@@ -270,7 +295,7 @@ function columnSql(column: z.output<typeof columnInput>, inline: boolean) {
 function reservedTable(name: string) {
     if (hiddenTable(name)) {
         throw new DataError(
-            `"${name}" is reserved: table names can't start with ${HISTORY_PREFIX}, ${DELETED_PREFIX} or ${STAMP_PREFIX}, or be ${WRITES_TABLE} or ${WRITER_TABLE}.`,
+            `"${name}" is reserved: table names can't start with ${HISTORY_PREFIX}, ${DELETED_PREFIX}, ${STAMP_PREFIX} or ${INTAKE_PREFIX}, or be ${WRITES_TABLE} or ${WRITER_TABLE}.`,
         );
     }
 }
@@ -278,7 +303,7 @@ function reservedTable(name: string) {
 function reservedIndex(name: string) {
     if (hiddenTable(name) || name.toLowerCase().startsWith(TRIGGER_PREFIX)) {
         throw new DataError(
-            `"${name}" is reserved: index names can't start with ${HISTORY_PREFIX}, ${DELETED_PREFIX}, ${STAMP_PREFIX} or ${TRIGGER_PREFIX}, or be ${WRITES_TABLE} or ${WRITER_TABLE}.`,
+            `"${name}" is reserved: index names can't start with ${HISTORY_PREFIX}, ${DELETED_PREFIX}, ${STAMP_PREFIX}, ${INTAKE_PREFIX} or ${TRIGGER_PREFIX}, or be ${WRITES_TABLE} or ${WRITER_TABLE}.`,
         );
     }
 }
@@ -681,7 +706,7 @@ export class DatasetEngine {
             (
                 db
                     .prepare(
-                        `SELECT coalesce(sum(length(sql)), 0) AS bytes FROM sqlite_master WHERE (type='trigger' AND name GLOB '${TRIGGER_PREFIX}*') OR (type='table' AND (lower(name) GLOB '${HISTORY_PREFIX}*' OR lower(name) GLOB '${DELETED_PREFIX}*' OR lower(name) GLOB '${STAMP_PREFIX}*' OR lower(name) IN ('${WRITES_TABLE}', '${WRITER_TABLE}')))`,
+                        `SELECT coalesce(sum(length(sql)), 0) AS bytes FROM sqlite_master WHERE (type='trigger' AND name GLOB '${TRIGGER_PREFIX}*') OR (type='table' AND (lower(name) GLOB '${HISTORY_PREFIX}*' OR lower(name) GLOB '${DELETED_PREFIX}*' OR lower(name) GLOB '${STAMP_PREFIX}*' OR lower(name) GLOB '${INTAKE_PREFIX}*' OR lower(name) IN ('${WRITES_TABLE}', '${WRITER_TABLE}')))`,
                     )
                     .get() as { bytes: number }
             ).bytes,
@@ -1446,6 +1471,153 @@ export class DatasetEngine {
                 return { table, rows: rows.length, changes };
             },
             { writer: 'system', ...options },
+        );
+    }
+    /**
+     * Inserts rows that aren't there yet (an intake token's): with `key`,
+     * `INSERT … ON CONFLICT (key) DO NOTHING`, so a row whose key is there
+     * already is left exactly as it is; without one, a plain insert. In one
+     * transaction. Which rows were new (by index, with their rowid) and
+     * which were there.
+     */
+    insertNew(
+        path: string,
+        table: string,
+        rawRows: unknown,
+        maxBytes: number,
+        key: readonly string[] | undefined,
+        options: WriteOptions & {
+            /**
+             * A pending board card for each row it added, kept in
+             * `_intake_cards` in the same transaction (an intake token's).
+             */
+            intent?: (row: Record<string, unknown>, rowid: number) => IntakeIntentInput;
+        } = {},
+    ): {
+        table: string;
+        rows: number;
+        changes: number;
+        inserted: Array<{ index: number; rowid: number }>;
+        existing: number[];
+    } {
+        const rows = rowsInput.parse(rawRows);
+        const { intent, ...writeOptions } = options;
+        let keep: ReturnType<DatabaseSync['prepare']> | undefined;
+        return this.write(
+            path,
+            maxBytes,
+            (db, as) => {
+                const columns = new Set(this.requireTable(db, table).map((column) => column.name));
+                for (const name of key ?? []) {
+                    if (!columns.has(name)) {
+                        throw new DataError(`Key column "${name}" is not in "${table}".`);
+                    }
+                }
+                const inserted: Array<{ index: number; rowid: number }> = [];
+                const existing: number[] = [];
+                const statements = new Map<string, ReturnType<DatabaseSync['prepare']>>();
+                rows.forEach((row, index) => {
+                    const names = Object.keys(row);
+                    if (!names.length) {
+                        throw new DataError('Rows need at least one column.');
+                    }
+                    for (const name of names) {
+                        if (!columns.has(name)) {
+                            throw new DataError(`Column "${name}" is not in "${table}".`);
+                        }
+                    }
+                    for (const name of key ?? []) {
+                        if (row[name] === undefined || row[name] === null) {
+                            throw new DataError(`Row ${index} has no value for its key column "${name}".`);
+                        }
+                    }
+                    const signature = names.join('\u0000');
+                    let statement = statements.get(signature);
+                    if (!statement) {
+                        let sql = `INSERT INTO ${identifier(table)} (${names.map((name) => identifier(name)).join(', ')}) VALUES (${names.map(() => '?').join(', ')})`;
+                        if (key?.length) {
+                            sql += ` ON CONFLICT (${key.map((name) => identifier(name)).join(', ')}) DO NOTHING`;
+                        }
+                        statement = as('dml', () => db.prepare(sql));
+                        statements.set(signature, statement);
+                    }
+                    const result = statement.run(...names.map((name) => bindable(row[name], name)));
+                    if (Number(result.changes) > 0) {
+                        const rowid = Number(result.lastInsertRowid);
+                        inserted.push({ index, rowid });
+                        if (intent) {
+                            const card = intent(row, rowid);
+                            (keep ??= intentStatement(db)).run(
+                                card.key,
+                                card.tokenId,
+                                card.rowRef,
+                                JSON.stringify(card.card),
+                                Date.now(),
+                            );
+                        }
+                    } else {
+                        existing.push(index);
+                    }
+                });
+                return { table, rows: rows.length, changes: inserted.length, inserted, existing };
+            },
+            { writer: 'system', ...writeOptions },
+        );
+    }
+    /**
+     * The board cards `insertNew` kept that aren't relayed yet, oldest first
+     * (none in a file that never had one).
+     */
+    pendingIntents(path: string, limit = 500): IntakeIntent[] {
+        if (!existsSync(path)) {
+            return [];
+        }
+        return this.read(path, (db) => {
+            if (!this.hiddenNames(db).includes(INTAKE_CARDS_TABLE)) {
+                return [];
+            }
+            return (
+                db
+                    .prepare(
+                        `SELECT key, tokenId, rowRef, card, createdAt FROM ${INTAKE_CARDS_TABLE} WHERE relayedAt IS NULL ORDER BY createdAt, key LIMIT ?`,
+                    )
+                    .all(limit) as Array<{
+                    key: string;
+                    tokenId: string;
+                    rowRef: string;
+                    card: string;
+                    createdAt: number;
+                }>
+            ).map((row) => ({ ...row, card: JSON.parse(row.card) as Record<string, unknown> }));
+        });
+    }
+    /**
+     * Marks kept cards relayed (they are in the workspace outbox now), and
+     * forgets those relayed more than `keepMs` ago. Maintenance: never
+     * measured or held to the quota.
+     */
+    markIntentsRelayed(path: string, keys: readonly string[], now = Date.now(), keepMs = 86_400_000) {
+        if (!keys.length || !existsSync(path)) {
+            return;
+        }
+        this.write(
+            path,
+            2 ** 40,
+            (db) => {
+                if (!this.hiddenNames(db).includes(INTAKE_CARDS_TABLE)) {
+                    return;
+                }
+                const mark = db.prepare(
+                    `UPDATE ${INTAKE_CARDS_TABLE} SET relayedAt=? WHERE key=? AND relayedAt IS NULL`,
+                );
+                for (const key of keys) {
+                    mark.run(now, key);
+                }
+                db.prepare(`DELETE FROM ${INTAKE_CARDS_TABLE} WHERE relayedAt IS NOT NULL AND relayedAt < ?`).run(
+                    now - keepMs,
+                );
+            },
+            unmeasured(),
         );
     }
     /**

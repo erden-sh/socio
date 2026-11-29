@@ -3,6 +3,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { DATA_TOKEN_PREFIX } from '@socio/foundation/actors/redact';
 import type { DataTokenScope } from '@socio/foundation/http/app-env';
 import { DATA_API_TOKEN_INFIX } from '@socio/shared/dataspace/api-tokens';
+import { INTAKE_TOKEN_INFIX } from '@socio/shared/dataspace/intake-tokens';
 
 import type { RuntimeOwnershipShape } from '../runtime/contract.js';
 
@@ -168,6 +169,11 @@ export class DataTokens implements DataTokensShape {
     useApiTokens(api: { resolve(token: string): DataTokenScope | undefined }) {
         this.api = api;
     }
+    /** Where intake tokens resolve (`cbdt_in_…`; the data space wires its own). */
+    useIntakeTokens(intake: { resolve(token: string): DataTokenScope | undefined }) {
+        this.intake = intake;
+    }
+    private intake?: { resolve(token: string): DataTokenScope | undefined };
     /** The token's scope, if it is live: a runtime token, else an admin's data API token. */
     resolve(token: string | undefined): DataTokenScope | undefined {
         if (!token?.startsWith(DATA_TOKEN_PREFIX)) {
@@ -177,8 +183,14 @@ export class DataTokens implements DataTokensShape {
         if (scope && PERSON_PURPOSES.has(scope.purpose) && this.deactivated?.(scope.userId)) {
             return undefined;
         }
-        if (scope || !this.api || !token.startsWith(`${DATA_TOKEN_PREFIX}${DATA_API_TOKEN_INFIX}`)) {
+        if (scope) {
             return scope;
+        }
+        if (this.intake && token.startsWith(`${DATA_TOKEN_PREFIX}${INTAKE_TOKEN_INFIX}`)) {
+            return this.intake.resolve(token);
+        }
+        if (!this.api || !token.startsWith(`${DATA_TOKEN_PREFIX}${DATA_API_TOKEN_INFIX}`)) {
+            return undefined;
         }
         return this.api.resolve(token);
     }

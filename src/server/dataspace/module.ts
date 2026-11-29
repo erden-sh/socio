@@ -144,6 +144,13 @@ export const makeDataModule = (jobRoutes: (services: ModuleServicesAccess) => Ho
             }
             data.reconcileDots();
             adoptPluginDatasets(data, log);
+            // Intake tokens' board cards still due (a retry, or one a restart
+            // left), and any a crash left kept in a dataset file.
+            data.relayIntakeCards();
+            const filed = await data.intakeTokens.drainCards().catch(() => 0);
+            if (filed) {
+                log(`Data space: filed ${filed} intake board card(s) that were waiting.`);
+            }
             if (data.objects.driver === 's3') {
                 void moveLocalFiles(data, log, data.migrationDue());
             }

@@ -6002,6 +6002,33 @@ export interface EnglishResources {
             make: 'Could not make the token.';
             revoke: 'Could not revoke the token.';
         };
+        intake: {
+            heading: 'Intake tokens';
+            intro: 'For an outside form, such as a website’s: it may only add rows to one table of one company dataset, ignoring a row whose key is already there. It lives until you revoke it, unless you give it an expiry.';
+            empty: 'No intake tokens yet.';
+            noTargets: 'Make a company dataset with a table first.';
+            token: {
+                target: 'adds rows to {{dataset}} › {{table}}; {{count, number}} so far';
+                targetCard: 'adds rows to {{dataset}} › {{table}}, a board card for each; {{count, number}} so far';
+                goneDataset: 'a dataset that is gone';
+                noExpiry: 'until revoked';
+            };
+            new: {
+                open: 'New intake token';
+                title: 'New intake token';
+                description_one: 'It may only add rows, at most {{count, number}} per request, to the table you pick. It can’t read, change or remove anything.';
+                description_other: 'It may only add rows, at most {{count, number}} per request, to the table you pick. It can’t read, change or remove anything.';
+                namePlaceholder: 'Token name, e.g. the form that uses it';
+                expiry: 'Token expiry';
+                noExpiry: 'No expiry';
+                dataset: 'Dataset';
+                table: 'Table';
+                card: 'File a card on the Improvements board for each new row';
+                template: 'Card title, with {column} for a column’s value';
+                templateLabel: 'Card title template';
+                templatePlaceholder: 'Sponsor inquiry: {org_name} ({person_name})';
+            };
+        };
     };
     'settings.deleted-spaces': {
         title: 'Deleted Spaces';

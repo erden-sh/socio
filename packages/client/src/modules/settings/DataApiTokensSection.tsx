@@ -13,6 +13,8 @@ import {
 import { nativeSelect } from '../../components/form-fields';
 import { api } from '../../lib/api';
 
+import { IntakeTokensSection } from './IntakeTokensSection';
+
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
@@ -290,6 +292,7 @@ export function DataApiTokensSection() {
             {making && list && (
                 <NewTokenDialog list={list} onClose={() => setMaking(false)} onCreated={() => void load()} />
             )}
+            <IntakeTokensSection />
         </div>
     );
 }

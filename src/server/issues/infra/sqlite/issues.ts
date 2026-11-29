@@ -122,6 +122,11 @@ export class SqliteIssues extends SqliteRepository implements IssueRepository {
         return this.withLabels(await this.statements.byId.get({ id }));
     }
 
+    async idByFilingKey(key: string) {
+        const row = await this.db.select({ id: issues.id }).from(issues).where(eq(issues.filingKey, key)).get();
+        return row?.id;
+    }
+
     async withDeleted(number: number) {
         return this.db.select().from(issues).where(eq(issues.number, number)).get();
     }
@@ -139,10 +144,10 @@ export class SqliteIssues extends SqliteRepository implements IssueRepository {
         return Math.max(counter?.last ?? 0, highest?.number ?? 0) + 1;
     }
 
-    insert(issue: Issue) {
+    insert(issue: Issue, filingKey?: string) {
         return this.write('insert issue', async () => {
             const { labels, ...row } = issue;
-            await this.db.insert(issues).values(row);
+            await this.db.insert(issues).values({ ...row, filingKey: filingKey ?? null });
             // An imported number above the counter moves it on too.
             await this.db
                 .update(issueCounter)

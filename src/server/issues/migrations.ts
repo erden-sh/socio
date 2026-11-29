@@ -226,5 +226,17 @@ export const issuesSchema: SchemaSet = {
       ALTER TABLE issue_triage ADD COLUMN components TEXT;
       ALTER TABLE issue_triage ADD COLUMN reasonAudience TEXT CHECK(reasonAudience IS NULL OR reasonAudience = 'admins');`,
         },
+        {
+            // A filing key: what another part of the app files an issue
+            // under (an intake token's card, by its outbox id), unique, so a
+            // second filing with it finds the first instead of filing again.
+            version: 17,
+            name: 'issue filing keys',
+            phase: 'expand',
+            compatible:
+                'Its unique index is partial, on filingKey, a column it adds: every existing row and every row an older build writes has none, so none can conflict.',
+            up: `ALTER TABLE issues ADD COLUMN filingKey TEXT CHECK(filingKey IS NULL OR length(filingKey) > 0);
+      CREATE UNIQUE INDEX issues_filing_key ON issues(filingKey) WHERE filingKey IS NOT NULL;`,
+        },
     ],
 };

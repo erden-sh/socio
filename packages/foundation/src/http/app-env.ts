@@ -55,6 +55,12 @@ export interface DataTokenScope {
         createdBy: string;
         scopes: readonly DataApiScope[];
         statementsPerMinute: number;
+        /**
+         * An intake token's (no scopes, so no data route takes it): the one
+         * company dataset and table it may insert rows into, and its name.
+         * Its budget, `statementsPerMinute`, counts rows.
+         */
+        intake?: { datasetId: string; table: string; name: string };
     };
     expiresAt: number;
 }

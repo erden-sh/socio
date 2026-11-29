@@ -196,5 +196,25 @@ export const dataSchema: SchemaSet = {
       CREATE INDEX data_api_tokens_created ON data_api_tokens(createdAt);
       ALTER TABLE data_audit ADD COLUMN byUserId TEXT;`,
         },
+        {
+            // Intake tokens: an admin's insert-only credential for one table
+            // of one company dataset (a website form's), kept by SHA-256 hash
+            // only, with its maker, its rows-a-minute budget, an optional
+            // expiry (none: until revoked) and its card settings (JSON: a
+            // title template and labels). `data_intake_cards`: the board card
+            // each new row files (an outbox), relayed from the dataset file's
+            // own `_intake_cards`, which the insert wrote in the row's
+            // transaction; its id is that key, so a relay twice adds it once.
+            // Filed, then retried a few times on failure; the board takes its
+            // id as the filing key, so a card is never filed twice. What is
+            // filed is rendered from the row as inserted. Expand only: new
+            // tables no older build reads.
+            version: 18,
+            name: 'intake tokens',
+            up: `CREATE TABLE data_intake_tokens(id TEXT PRIMARY KEY, name TEXT NOT NULL, hint TEXT NOT NULL, hash TEXT NOT NULL UNIQUE, datasetId TEXT NOT NULL, tableName TEXT NOT NULL, rowsPerMinute INTEGER NOT NULL CHECK(rowsPerMinute > 0), card TEXT, createdBy TEXT NOT NULL, createdAt INTEGER NOT NULL, expiresAt INTEGER, lastUsedAt INTEGER, uses INTEGER NOT NULL DEFAULT 0, rowsAdded INTEGER NOT NULL DEFAULT 0, revokedAt INTEGER, revokedBy TEXT);
+      CREATE INDEX data_intake_tokens_created ON data_intake_tokens(createdAt);
+      CREATE TABLE data_intake_cards(id TEXT PRIMARY KEY, datasetId TEXT NOT NULL, tokenId TEXT NOT NULL, createdBy TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, labels TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, nextAt INTEGER NOT NULL, claimedAt INTEGER, filedIssueId TEXT, doneAt INTEGER, failedAt INTEGER, lastError TEXT, createdAt INTEGER NOT NULL);
+      CREATE INDEX data_intake_cards_due ON data_intake_cards(nextAt) WHERE doneAt IS NULL AND failedAt IS NULL;`,
+        },
     ],
 };

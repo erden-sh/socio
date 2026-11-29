@@ -8,7 +8,7 @@ import type { Hono, MiddlewareHandler } from 'hono';
 import { DATA_TOKEN_PREFIX } from '@socio/foundation/actors/redact';
 import type { AppEnv } from '@socio/foundation/http/app-env';
 
-import { DATA_APPEND_PATH } from '../../dataspace/routes.js';
+import { DATA_APPEND_PATH, INTAKE_ROWS_PATH } from '../../dataspace/routes.js';
 import type { AppEdge } from '../../main.js';
 import { LegacyWorkspace } from '../base.js';
 import { LegacyData } from '../dataspace.js';
@@ -51,6 +51,33 @@ export function mountDataTokens(app: Hono<AppEnv>, edge: AppEdge | undefined) {
                 return c.json({ error: 'A plugin’s data token reaches the data API only.' }, 403);
             }
         }
+        // An intake token: its one table's rows, by POST, and nothing else
+        // (the data routes check its dataset and table again).
+        const intake = scope.apiToken?.intake;
+        if (intake) {
+            const match = INTAKE_ROWS_PATH.exec(c.req.path);
+            const decoded = (part: string | undefined) => {
+                try {
+                    return part === undefined ? undefined : decodeURIComponent(part);
+                } catch {
+                    return undefined;
+                }
+            };
+            if (
+                c.req.method !== 'POST' ||
+                !match ||
+                decoded(match[1]) !== intake.datasetId ||
+                decoded(match[2]) !== intake.table
+            ) {
+                data.intakeTokens.used(scope.apiToken!.id, { status: 403, inserted: 0, ignored: 0 });
+                return c.json(
+                    {
+                        error: `This intake token only adds rows: POST /api/data/datasets/${intake.datasetId}/tables/${intake.table}/rows.`,
+                    },
+                    403,
+                );
+            }
+        }
         // An admin's data API token: the data API only, too.
         if (scope.purpose === 'api' && c.req.path !== '/api/data' && !c.req.path.startsWith('/api/data/')) {
             return c.json({ error: 'A data API token reaches the data API only.' }, 403);
@@ -79,7 +106,8 @@ export function mountDataTokens(app: Hono<AppEnv>, edge: AppEdge | undefined) {
         c.set('dataToken', sharedComputer ? { ...scope, reach: 'socio' } : scope);
         await next();
         // Its use, for its row and the workspace audit's summary.
-        if (scope.purpose === 'api' && scope.apiToken) {
+        // (An intake token's use is counted by its route, with the rows it added.)
+        if (scope.purpose === 'api' && scope.apiToken && !scope.apiToken.intake) {
             data.apiTokens.used(scope.apiToken.id, {
                 write: !['GET', 'HEAD'].includes(c.req.method),
                 status: c.res.status,

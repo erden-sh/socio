@@ -17,6 +17,7 @@ import { specValidateBody } from '@socio/shared/dataset-query/spec';
 import { VIEW_NO_ACCESS, VIEW_NO_ACCESS_CODE, viewQueryBody } from '@socio/shared/dataset-view';
 import { answerSchema } from '@socio/shared/dataset-views/schema';
 import { DATA_API_TOKENS_PATH, dataApiTokenCreateBody, type DataApiScope } from '@socio/shared/dataspace/api-tokens';
+import { INTAKE_TOKENS_PATH, intakeRowsBody, intakeTokenCreateBody } from '@socio/shared/dataspace/intake-tokens';
 import { type DataApiOperation } from '@socio/shared/dataspace/operations';
 import { isAdmin } from '@socio/shared/roles';
 
@@ -66,6 +67,8 @@ export type DataJobRoutes = () => Hono<AppEnv>;
 export const DATA_UPLOAD_PATH = /^\/api\/data\/files$/;
 /** Appends to an analytical table stream their body to disk under their own limit (CB-369). */
 export const DATA_APPEND_PATH = /^\/api\/data\/datasets\/[^/]+\/tables\/[^/]+\/append$/;
+/** The one route an intake token reaches: its table's rows, by POST. */
+export const INTAKE_ROWS_PATH = /^\/api\/data\/datasets\/([^/]+)\/tables\/([^/]+)\/rows$/;
 /** The idempotency key of an append: a retried one adds nothing. */
 export const APPEND_ID_HEADER = 'x-cb-append-id';
 
@@ -345,6 +348,10 @@ export function dataRoutes(
         (work: (c: Context<AppEnv>) => unknown, access?: DataAccess): Handler<AppEnv> =>
         async (c) => {
             const token = c.get('dataToken');
+            // An intake token adds rows to its one table, by its own route, and does nothing else.
+            if (token?.apiToken?.intake) {
+                return c.json({ error: 'An intake token only adds rows to its one table.' }, 403);
+            }
             const op = access?.op && (typeof access.op === 'function' ? await access.op(c) : access.op);
             // An admin's data API token: only what its scopes name, on routes
             // that say which (fails closed on any other).
@@ -923,6 +930,30 @@ export function dataRoutes(
             dataset: datasetParam,
         }),
     );
+    // An intake token's insert (its one table, insert or ignore): before the
+    // data API's own insert, which no intake token reaches (it has no scopes).
+    app.post('/data/datasets/:id/tables/:table/rows', async (c, next) => {
+        const token = c.get('dataToken');
+        if (!token?.apiToken?.intake) {
+            return next();
+        }
+        let inserted = 0;
+        let ignored = 0;
+        const response = await run(c, async () => {
+            const input = await body(c, intakeRowsBody);
+            const result = space.intakeInsert(actorOf(c) as AgentActor, {
+                datasetId: param(c, 'id'),
+                table: param(c, 'table'),
+                rows: input.rows,
+                ...(input.key ? { key: input.key } : {}),
+            });
+            inserted = result.inserted.length;
+            ignored = result.existing.length;
+            return result;
+        });
+        space.intakeTokens.used(token.apiToken.id, { status: response.status, inserted, ignored });
+        return response;
+    });
     app.post(
         '/data/datasets/:id/tables/:table/rows',
         tokenOnly,
@@ -1186,6 +1217,25 @@ export function dataRoutes(
         `${tokensPath}/:tokenId`,
         userOnly,
         handle((c) => space.apiTokens.revoke(c.get('user').id, param(c, 'tokenId'))),
+    );
+    // Admins' intake tokens: the same, in Settings, with a session only.
+    const intakePath = INTAKE_TOKENS_PATH.replace(/^\/api/, '');
+    app.get(
+        intakePath,
+        userOnly,
+        handle((c) => space.intakeTokens.list(c.get('user').id)),
+    );
+    app.post(
+        intakePath,
+        userOnly,
+        handle(async (c) =>
+            c.json(space.intakeTokens.create(c.get('user').id, await body(c, intakeTokenCreateBody)), 201),
+        ),
+    );
+    app.delete(
+        `${intakePath}/:tokenId`,
+        userOnly,
+        handle((c) => space.intakeTokens.revoke(c.get('user').id, param(c, 'tokenId'))),
     );
     // A job that runs until done keeps its items and checkpoint here (CB-122).
     app.route('/data/job', jobRoutes());

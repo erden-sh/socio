@@ -128,6 +128,45 @@ export const dataApiTokens = sqliteTable('data_api_tokens', {
     revokedBy: str(),
 });
 
+/** An admin's intake token: insert-only, one table of one company dataset. */
+export const dataIntakeTokens = sqliteTable('data_intake_tokens', {
+    id: id().primaryKey(),
+    name: str().notNull(),
+    hint: str().notNull(),
+    hash: str().notNull(),
+    datasetId: str().notNull(),
+    tableName: str().notNull(),
+    rowsPerMinute: int().notNull(),
+    card: json<{ titleTemplate: string; labels?: string[] }>(),
+    createdBy: str().notNull(),
+    createdAt: ms().notNull(),
+    expiresAt: ms(),
+    lastUsedAt: ms(),
+    uses: int().notNull(),
+    rowsAdded: int().notNull(),
+    revokedAt: ms(),
+    revokedBy: str(),
+});
+
+/** A board card a new intake row files: an outbox row, retried a few times. */
+export const dataIntakeCards = sqliteTable('data_intake_cards', {
+    id: id().primaryKey(),
+    datasetId: str().notNull(),
+    tokenId: str().notNull(),
+    createdBy: str().notNull(),
+    title: str().notNull(),
+    body: str().notNull(),
+    labels: json<string[]>().notNull(),
+    attempts: int().notNull(),
+    nextAt: ms().notNull(),
+    claimedAt: ms(),
+    filedIssueId: str(),
+    doneAt: ms(),
+    failedAt: ms(),
+    lastError: str(),
+    createdAt: ms().notNull(),
+});
+
 /** An admin's data operation budget for one plugin's token (CB-473). */
 export const dataPluginBudgets = sqliteTable('data_plugin_budgets', {
     pluginId: str().primaryKey(),
@@ -168,4 +207,6 @@ export const dataTables = [
     dataPluginBudgets,
     dataFieldSettings,
     dataApiTokens,
+    dataIntakeTokens,
+    dataIntakeCards,
 ] as const;
