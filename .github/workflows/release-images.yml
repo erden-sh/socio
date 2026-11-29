@@ -33,11 +33,18 @@
 # read <name>:<release tag>, and the update feed lists only v-tags. A cache
 # that can't be written never fails the build (ignore-error=true).
 #
+# Once verified, every tag is also mirrored to Socio's public registry with
+# the same index digest (publish-public, scripts/publish-public-images.sh),
+# so hosts can pull without a GitHub login:
+#   image: dcr.socio.sh/<owner>/company-brain:vX.Y.Z@sha256:<index-digest>
+#
 # Security: only maintainers push release tags, and this workflow runs only
 # on tag pushes, never on pull requests. Each job logs in to GHCR with the
-# auto-provided GITHUB_TOKEN; no extra secret. Permissions are per job:
-# build and merge jobs packages:write, verify packages:read, release
-# contents:write. The artifacts carry only digests, within this run.
+# auto-provided GITHUB_TOKEN; only publish-public has another secret, the
+# public registry's login (SOCIO_REGISTRY_USERNAME/_PASSWORD). Permissions
+# are per job: build and merge jobs packages:write, verify packages:read,
+# publish-public contents:read and packages:read, release contents:write.
+# The artifacts carry only digests, within this run.
 name: Release images
 
 on:
@@ -425,3 +432,69 @@ jobs:
           body: ${{ steps.notes.outputs.body }}
           draft: false
           prerelease: false
+
+  # Mirror each verified release tag to Socio's public registry,
+  # dcr.socio.sh, so servers (AWS hosts, for example) pull without a GitHub
+  # login. GHCR stays the primary, and private. scripts/publish-public-images.sh
+  # does the copy and its checks (one implementation; operators run it by hand
+  # for an existing tag): regctl copies the index byte for byte in 50 MB blob
+  # chunks (the registry is a Worker, whose request bodies stop near 100 MB,
+  # so never docker push or buildx), the public digest must equal GHCR's, and
+  # the index must fetch by digest with no login. Without the registry login
+  # in the repository's secrets (a fork), the job skips with a notice.
+  publish-public:
+    needs: verify
+    runs-on: blacksmith-4vcpu-ubuntu-2604
+    timeout-minutes: 30
+    permissions:
+      contents: read # check out scripts/publish-public-images.sh
+      packages: read # read the release tags from ghcr.io/<owner>/<name>
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - company-brain
+          - company-brain-apps
+          - company-brain-coding-git
+          - socio-coding
+          - company-brain-supervisor
+    steps:
+      - name: Check for the public registry login
+        id: login
+        env:
+          SOCIO_REGISTRY_USERNAME: ${{ secrets.SOCIO_REGISTRY_USERNAME }}
+          SOCIO_REGISTRY_PASSWORD: ${{ secrets.SOCIO_REGISTRY_PASSWORD }}
+        run: |
+          if [ -n "$SOCIO_REGISTRY_USERNAME" ] && [ -n "$SOCIO_REGISTRY_PASSWORD" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice title=Public registry skipped::SOCIO_REGISTRY_USERNAME and SOCIO_REGISTRY_PASSWORD are not set; ${{ matrix.image }} is not mirrored to dcr.socio.sh"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1
+        if: steps.login.outputs.ready == 'true'
+        with:
+          persist-credentials: false
+      - name: Install regctl (pinned by version and sha256)
+        if: steps.login.outputs.ready == 'true'
+        env:
+          REGCTL_VERSION: v0.11.7
+          REGCTL_SHA256: 3737fbbdd791e04e7a831640b681f3397a376498e80e2ad9b1b2d27296f239bc
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL --proto '=https' -o "$RUNNER_TEMP/bin/regctl" \
+            "https://github.com/regclient/regclient/releases/download/$REGCTL_VERSION/regctl-linux-amd64"
+          echo "$REGCTL_SHA256  $RUNNER_TEMP/bin/regctl" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/bin/regctl"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Publish ${{ matrix.image }}:<tag> to dcr.socio.sh
+        if: steps.login.outputs.ready == 'true'
+        env:
+          SOURCE: ${{ env.REGISTRY }}/${{ env.OWNER }}
+          TARGET: dcr.socio.sh/${{ env.OWNER }}
+          GHCR_USERNAME: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SOCIO_REGISTRY_USERNAME: ${{ secrets.SOCIO_REGISTRY_USERNAME }}
+          SOCIO_REGISTRY_PASSWORD: ${{ secrets.SOCIO_REGISTRY_PASSWORD }}
+        run: scripts/publish-public-images.sh "$GITHUB_REF_NAME" "${{ matrix.image }}"

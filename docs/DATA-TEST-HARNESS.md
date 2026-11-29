@@ -55,7 +55,7 @@ With `fakeSocio`, pass `data: harness.handle`: approvals stay fake, and data cal
 
 Socio's packages aren't published, so a plugin in another repository can't import the harness. It runs the harness as a process instead and talks to it over HTTP.
 
-The harness's entry, `dist/server/data-harness/main.js`, is compiled by the server build (`tsconfig.server.json`). That puts it in every release image of the app (`ghcr.io/erden-sh/company-brain:vX.Y.Z`), next to the server it tests against, byte for byte. Run the image of the version your workspace runs, with the command overridden:
+The harness's entry, `dist/server/data-harness/main.js`, is compiled by the server build (`tsconfig.server.json`). That puts it in every release image of the app (`ghcr.io/erden-sh/company-brain:vX.Y.Z`, also on the public registry with no login as `dcr.socio.sh/erden-sh/company-brain:vX.Y.Z`, same digest), next to the server it tests against, byte for byte. Run the image of the version your workspace runs, with the command overridden:
 
 ```sh
 docker run --rm -p 127.0.0.1:4390:4390 \
