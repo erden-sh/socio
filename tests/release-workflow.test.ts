@@ -56,6 +56,8 @@ describe('release-images.yml', () => {
         expect(permissions(releaseJobs.merge)).toEqual(['packages: write']);
         expect(permissions(releaseJobs.verify)).toEqual(['packages: read']);
         expect(permissions(releaseJobs.release)).toEqual(['contents: write']);
+        // Reads GHCR and checks out its script; it pushes with its own login, never the token.
+        expect(permissions(releaseJobs['publish-public'])).toEqual(['contents: read', 'packages: read']);
     });
 
     it('builds every image for amd64 and arm64, each natively on its own runner, without QEMU', () => {
@@ -206,10 +208,18 @@ describe('release-images.yml', () => {
     });
 
     it('runs every job on Blacksmith runners except the arm64 builds, and publishes under the repository owner', () => {
-        expect(Object.keys(releaseJobs)).toEqual(['root', 'socio-coding', 'supervisor', 'merge', 'verify', 'release']);
+        expect(Object.keys(releaseJobs)).toEqual([
+            'root',
+            'socio-coding',
+            'supervisor',
+            'merge',
+            'verify',
+            'release',
+            'publish-public',
+        ]);
         expect([...release.matchAll(/runs-on:\s*(.+)/g)].map((match) => match[1].trim())).toEqual([
             ...Array(3).fill('${{ matrix.runner }}'),
-            ...Array(3).fill(AMD64_RUNNER),
+            ...Array(4).fill(AMD64_RUNNER),
         ]);
         expect(release).toMatch(/^ {2}OWNER: \$\{\{ github\.repository_owner \}\}$/m);
         expect(release).not.toMatch(/pull_request/);
@@ -219,6 +229,69 @@ describe('release-images.yml', () => {
         for (const [, action] of release.matchAll(/uses:\s*(\S+)/g)) {
             expect(action).toMatch(/^[\w.-]+\/[\w./-]+@[0-9a-f]{40}$/);
         }
+    });
+});
+
+describe('publishing to the public registry', () => {
+    const job = releaseJobs['publish-public'];
+    const script = read('scripts/publish-public-images.sh');
+    const scriptCode = uncommented(script);
+
+    it('runs once per image after the multi-arch check, through the one script', () => {
+        expect(job).toMatch(/^ {4}needs: verify$/m);
+        const block = /image:\n((?: {10}- .+\n)+)/.exec(job)?.[1] ?? '';
+        expect([...block.matchAll(/- (\S+)/g)].map((match) => match[1])).toEqual([
+            'company-brain',
+            'company-brain-apps',
+            'company-brain-coding-git',
+            'socio-coding',
+            'company-brain-supervisor',
+        ]);
+        expect(job).toContain('run: scripts/publish-public-images.sh "$GITHUB_REF_NAME" "${{ matrix.image }}"');
+        expect(job).toContain('TARGET: dcr.socio.sh/${{ env.OWNER }}');
+    });
+
+    it('skips with a notice when the registry login is not set', () => {
+        expect(job).toContain('::notice title=Public registry skipped::');
+        // Every step after the check runs only with the login.
+        const steps = job.split(/^ {6}- /m).slice(2);
+        expect(steps.length).toBeGreaterThanOrEqual(3);
+        for (const step of steps) {
+            expect(step).toContain("if: steps.login.outputs.ready == 'true'");
+        }
+        // The secrets reach only the steps that need them.
+        expect(job).not.toMatch(/^ {4}env:/m);
+    });
+
+    it('installs regctl pinned by version and sha256', () => {
+        expect(job).toMatch(/REGCTL_VERSION: v\d+\.\d+\.\d+\n/);
+        expect(job).toMatch(/REGCTL_SHA256: [0-9a-f]{64}\n/);
+        expect(job).toContain('sha256sum -c -');
+        expect(job).toContain('releases/download/$REGCTL_VERSION/regctl-linux-amd64');
+    });
+
+    it('copies with regctl in chunks, never docker push or buildx', () => {
+        expect(scriptCode).toContain('chunk=52428800');
+        expect(scriptCode).toContain('regctl registry set "$target_host" --blob-chunk "$chunk" --blob-max "$chunk"');
+        expect(scriptCode).toContain('regctl image copy "$src" "$dst"');
+        expect(scriptCode).toContain('--pass-stdin');
+        for (const text of [job, scriptCode]) {
+            expect(text).not.toMatch(/docker (image )?push|buildx|imagetools|crane|docker\/login-action/);
+        }
+        expect(script).toContain('dcr.socio.sh/erden-sh');
+    });
+
+    it('fails unless the public digest equals the GHCR index digest and pulls anonymously by digest', () => {
+        expect(scriptCode).toContain('want=$(regctl image digest "$src")');
+        expect(scriptCode).toContain('got=$(regctl image digest "$dst")');
+        expect(scriptCode).toMatch(/\[ "\$got" = "\$want" \] \|\| \{ echo "FAIL: [^\n]*exit 1; \}/);
+        // Plain curl by digest, no credentials, and the body must hash to the digest.
+        expect(scriptCode).toMatch(/curl -fsSL [^\n]*"\$base\/\$want"/);
+        expect(scriptCode).not.toMatch(/curl[^\n]*(-u |--user|Authorization|-n\b|--netrc)/);
+        expect(scriptCode).toContain('[ "$body" = "$want" ]');
+        expect(scriptCode).toContain('>> "$GITHUB_STEP_SUMMARY"');
+        expect(script.startsWith('#!/usr/bin/env bash\n')).toBe(true);
+        expect(scriptCode).toContain('set -euo pipefail');
     });
 });
 

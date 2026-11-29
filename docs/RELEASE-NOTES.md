@@ -32,6 +32,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 ### Changed
 
 - **Release images now run on ARM servers too.** Every image is built for both amd64 and arm64 (for example AWS Graviton) under the same tag.
+- **Release images are also published to a public registry,** dcr.socio.sh, with the same digests, so servers can pull them without a GitHub login.
 - **Socio on Android recommends app 0.2.10.** Android apps older than 0.2.10 are asked to update: they see the update banner, which can be dismissed; nobody is refused.
 
 ### Fixed
