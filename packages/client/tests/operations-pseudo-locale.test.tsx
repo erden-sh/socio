@@ -75,7 +75,9 @@ const SECTION_ON_DEMAND: Record<string, string[]> = {
     cost: ['operations.cost-admin'],
     settings: ['operations.labeling'],
 };
-const SERVED = ON_DEMAND;
+// Also served: what the shell loads on demand on these pages (the header's
+// connection badge, the sidebar's role), so they never show keys whenever they come.
+const SERVED = [...ON_DEMAND, 'shell.status', 'roles'];
 const manifest = {
     release: '1.0.0',
     locales: {

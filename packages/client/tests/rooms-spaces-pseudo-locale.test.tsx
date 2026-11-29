@@ -61,7 +61,19 @@ const roomsOrSpaces = (ns: string) => /^(rooms|spaces)(\.|$)/.test(ns);
 // doesn't stays missing, and its keys show. The live chat's (chat,
 // chat.composer…) load on demand on a room's page too.
 const ON_DEMAND = ['rooms', 'rooms.dialogs', 'rooms.members', 'rooms.pins', 'spaces.dialogs', 'spaces.promote'];
-const SERVED = [...ON_DEMAND, 'chat', 'chat.composer', 'chat.model', 'chat.trace', 'chat.report'];
+// The live chat's words include its call's and dictation's (voice); the shell's
+// on-demand words (connection badge, the sidebar's role) are served too.
+const SERVED = [
+    ...ON_DEMAND,
+    'chat',
+    'chat.composer',
+    'chat.model',
+    'chat.trace',
+    'chat.report',
+    'voice',
+    'shell.status',
+    'roles',
+];
 const manifest = {
     release: '1.0.0',
     locales: {
