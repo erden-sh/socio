@@ -129,6 +129,8 @@ const TABLES: Record<string, string> = {
     auth_social_web_nonce:
         'the website’s single-use sign-in nonces: a day after they expired, or at once when the cloud made no page for one',
     auth_account: 'a Google or Apple link its person unlinked or replaced; the log says so',
+    auth_social_pending_link:
+        'an automatic link waiting on its notice email: moved to auth_account once sent, else gone (failed, timed out or expired)',
     // CB-376: a group an admin deleted; its members' roles drop it at once.
     auth_organization_role: 'a deleted group (settings); the change is logged',
     agent_settings: 'settings',

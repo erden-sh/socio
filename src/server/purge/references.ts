@@ -98,6 +98,8 @@ export const REFERENCES: Reference[] = [
     owns('auth_user', 'appUserId', 'users'),
     owns('auth_session', 'userId', 'auth'),
     owns('auth_account', 'userId', 'auth'),
+    // An automatic Google or Apple link waiting on its notice email.
+    owns('auth_social_pending_link', 'userId', 'auth'),
     owns('auth_passkey', 'userId', 'auth'),
     owns('auth_activity', 'accountId', 'auth'),
     // CB-352: their devices (the app's installs).

@@ -14,7 +14,14 @@ import {
 } from '@socio/shared/web-social';
 
 import type { SocialVerifier } from './contract.js';
-import { atomically, socialNonceHash, socialRefusal, type SocialRefusal, type SocialSignIn } from './social-sign-in.js';
+import {
+    atomically,
+    socialNonceHash,
+    socialRefusal,
+    statedEmail,
+    type SocialRefusal,
+    type SocialSignIn,
+} from './social-sign-in.js';
 
 /**
  * Google and Apple on the website, through Socio's sign-in page
@@ -381,15 +388,30 @@ export class WebSocialSignIn {
             }
             return { ok: true, purpose: 'link', next, accountId: session!.accountId, ...linkedParts(linked) };
         }
-        // Used up whatever follows: a refusal below leaves it used.
-        if (!claim()) {
-            return fail('nonce_invalid');
+        // Used up whatever follows: a refusal below leaves it used. The app's
+        // sign-in shares this, and so its rule for linking by email.
+        const found = await this.deps.social.signInChecked(
+            row.provider,
+            { sub: verdict.sub, ...statedEmail(verdict) },
+            claim,
+        );
+        if (!found.ok) {
+            const code = found.body.code;
+            return {
+                ok: false,
+                purpose: 'signin',
+                code: code === 'nonce_invalid' || code === 'method_off' ? code : 'not_linked',
+                next,
+            };
         }
-        const accountId = this.deps.social.linkedAccount(row.provider, verdict.sub);
-        if (!accountId) {
-            return { ok: false, purpose: 'signin', code: 'not_linked', next };
-        }
-        return { ok: true, purpose: 'signin', accountId, provider: row.provider, sub: verdict.sub, next };
+        return {
+            ok: true,
+            purpose: 'signin',
+            accountId: found.accountId,
+            provider: row.provider,
+            sub: verdict.sub,
+            next,
+        };
     }
 }
 

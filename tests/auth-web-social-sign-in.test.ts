@@ -3,8 +3,9 @@
 // with a nonce bound to this browser by a cookie, the cloud (a fake issuer
 // in memory, through the real cloud connection) makes the page and later
 // redeems the browser's result for a signed statement. A sign-in finds its
-// account only by an existing link and makes a web session; a link is made
-// only for the session that started it.
+// account by an existing link, or links one by a verified email the provider
+// is the authority for (the automatic link, at the end), and makes a web
+// session; any other link is made only for the session that started it.
 import { randomBytes, randomInt } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -18,6 +19,7 @@ import { SecretBox } from '@socio/foundation/keys/secret-box';
 import { workspaceManifestSchema } from '@socio/shared/device-sign-in';
 
 import type { BetterAuthProvider } from '../src/server/auth/better-auth.js';
+import type { Mailer } from '../src/server/auth/mailer.js';
 import { WEB_SOCIAL_PENDING_MAX, safeNext } from '../src/server/auth/web-social-sign-in.js';
 import { cloudService, socialVerification } from '../src/server/cloud/layer.js';
 import { cloudFromEnv } from '../src/server/cloud/settings.js';
@@ -132,14 +134,16 @@ async function cloudSocial(issuer: FakeIssuer, dir: string, enroll: boolean) {
     return socialVerification({ config, cloud, transport: issuer.fetch });
 }
 
-async function brain(options: { config?: Record<string, unknown>; enroll?: boolean; scopes?: string } = {}) {
+async function brain(
+    options: { config?: Record<string, unknown>; enroll?: boolean; scopes?: string; mailer?: Mailer } = {},
+) {
     const dir = mkdtempSync(join(tmpdir(), 'cb-web-social-'));
     const path = join(dir, 'brain.sqlite');
     migrateDatabase(path, schemas, { backupDirectory: join(dir, 'backups') });
     const auth = authFromEnv(
         { AUTH_PROVIDER: 'betterauth', APP_ORIGIN: ORIGIN, SESSION_SECRET: SECRET, AUTH_TRUST_PROXY: 'true' },
         '127.0.0.1',
-        { database: path, hasher: fastHasher },
+        { database: path, hasher: fastHasher, ...(options.mailer ? { mailer: options.mailer } : {}) },
     );
     const provider = auth.provider as BetterAuthProvider;
     const { app, dispose } = await makeTestRuntime({
@@ -242,11 +246,11 @@ async function brain(options: { config?: Record<string, unknown>; enroll?: boole
         jar: Jar,
         provider: 'google' | 'apple',
         sub: string,
-        options: { purpose?: 'signin' | 'link'; next?: string } = {},
+        options: { purpose?: 'signin' | 'link'; next?: string; claims?: Record<string, unknown> } = {},
     ) => {
         const { response, body } = await start(jar, provider, options.purpose, options.next);
         expect(response.status).toBe(200);
-        const r = issuer.completeWeb(body.url!, sub);
+        const r = issuer.completeWeb(body.url!, sub, options.claims);
         return { r, response: await back(jar, `r=${r}`) };
     };
     const signedIn = async (jar: Jar) =>
@@ -896,5 +900,309 @@ describe('what the sign-in page offers', () => {
         const b = await brain({ config: { google: { serverClientId: 'x.apps.example.test' }, apple: {} } });
         expect((await b.methods()).social).toEqual([]);
         expect((await b.manifest()).methods.social).toEqual(['google', 'apple']);
+    });
+});
+
+// The automatic link, as the app's sign-in makes it (the same rule,
+// social-auto-link.ts), here through the real cloud adapter's statement.
+describe('the automatic link by verified email', () => {
+    type Claims = { email?: string; emailVerified?: boolean; hostedDomain?: string };
+    async function auto(options: { mailer?: 'none' | 'fails' | 'held' } = {}) {
+        const mails: { to: string; subject: string; text: string }[] = [];
+        // 'held': each email waits for `release` (true: sent, false: it fails).
+        let asked!: () => void;
+        const mailAsked = new Promise<void>((resolve) => (asked = resolve));
+        let release!: (sent: boolean) => void;
+        const released = new Promise<boolean>((resolve) => (release = resolve));
+        const b = await brain(
+            options.mailer === 'none'
+                ? {}
+                : {
+                      mailer: {
+                          send: async (message) => {
+                              asked();
+                              if (options.mailer === 'fails' || (options.mailer === 'held' && !(await released))) {
+                                  throw new Error('smtp down');
+                              }
+                              mails.push(message);
+                          },
+                      },
+                  },
+        );
+        const signInAs = async (provider: 'google' | 'apple', sub: string, claims: Claims) => {
+            const jar = new Jar();
+            const { response } = await b.flow(jar, provider, sub, { claims });
+            return { jar, response, error: location(response).searchParams.get('error') };
+        };
+        const links = () =>
+            b.db
+                .prepare(
+                    "SELECT userId, providerId, accountId FROM auth_account WHERE providerId IN ('google-native', 'apple-native') ORDER BY providerId, accountId",
+                )
+                .all();
+        const pending = () => b.db.prepare('SELECT count(*) AS n FROM auth_social_pending_link').get();
+        const sessions = (accountId: string) =>
+            b.db.prepare('SELECT count(*) AS n FROM auth_session WHERE userId = ?').get(accountId);
+        return { ...b, mails, signInAs, links, pending, sessions, mailAsked, release };
+    }
+
+    const accepted = [
+        ['Google, gmail.com', 'google', 'ada@gmail.com', { email: 'ada@gmail.com', emailVerified: true }],
+        [
+            'Google, googlemail.com',
+            'google',
+            'ada@googlemail.com',
+            { email: 'ada@googlemail.com', emailVerified: true },
+        ],
+        [
+            'Google Workspace, hostedDomain is the domain',
+            'google',
+            'ada@example.com',
+            { email: 'ada@example.com', emailVerified: true, hostedDomain: 'example.com' },
+        ],
+        [
+            'any case, in the email and the hostedDomain',
+            'google',
+            'ada@example.com',
+            { email: 'Ada@Example.COM', emailVerified: true, hostedDomain: 'EXAMPLE.com' },
+        ],
+        ['Apple, icloud.com', 'apple', 'ada@icloud.com', { email: 'ada@icloud.com', emailVerified: true }],
+        ['Apple, me.com', 'apple', 'ada@me.com', { email: 'ada@me.com', emailVerified: true }],
+        ['Apple, mac.com', 'apple', 'ada@mac.com', { email: 'ada@mac.com', emailVerified: true }],
+    ] as const;
+
+    it.each(accepted)('links and signs in: %s', async (_, provider, address, claims) => {
+        const b = await auto();
+        const ada = await b.account(address, 'Ada');
+        const { jar, response, error } = await b.signInAs(provider, `${provider}-sub-ada`, claims);
+        expect(response.status).toBe(302);
+        expect(error).toBeNull();
+        expect(await b.signedIn(jar)).not.toBeNull();
+        expect(b.links()).toEqual([
+            { userId: ada.id, providerId: `${provider}-native`, accountId: `${provider}-sub-ada` },
+        ]);
+        const name = provider === 'google' ? 'Google' : 'Apple';
+        expect(b.mails).toHaveLength(1);
+        expect(b.mails[0]).toMatchObject({ to: address, subject: `${name} sign-in was added to your Socio account` });
+        expect(b.mails[0]!.text).toContain('Settings → Account');
+        expect(b.mails[0]!.text).toContain('contact an admin');
+        expect(logs).toContain(
+            `Auth: account=${ada.id} linked ${provider} sign-in automatically (its verified email).`,
+        );
+        expect(logs.join('\n')).not.toMatch(/ada@|sub-ada/i);
+        // The next sign-in finds the link: no second notice.
+        expect((await b.signInAs(provider, `${provider}-sub-ada`, claims)).error).toBeNull();
+        expect(b.mails).toHaveLength(1);
+    });
+
+    const refused = [
+        [
+            'the statement’s email is not verified',
+            'google',
+            'ada@gmail.com',
+            { email: 'ada@gmail.com', emailVerified: false },
+        ],
+        ['the statement has no email', 'google', 'ada@gmail.com', {}],
+        [
+            'an Apple private relay address',
+            'apple',
+            'ada@privaterelay.appleid.com',
+            { email: 'ada@privaterelay.appleid.com', emailVerified: true },
+        ],
+        [
+            'Google for a domain it isn’t the authority for',
+            'google',
+            'ada@example.com',
+            { email: 'ada@example.com', emailVerified: true },
+        ],
+        ['Apple for a Gmail address', 'apple', 'ada@gmail.com', { email: 'ada@gmail.com', emailVerified: true }],
+        [
+            'a hostedDomain that is another domain',
+            'google',
+            'ada@example.com',
+            { email: 'ada@example.com', emailVerified: true, hostedDomain: 'other.example.com' },
+        ],
+        ['no dot folding', 'google', 'ada.lovelace@gmail.com', { email: 'adalovelace@gmail.com', emailVerified: true }],
+    ] as const;
+
+    it.each(refused)('refuses with today’s answer: %s', async (_, provider, address, claims) => {
+        const b = await auto();
+        await b.account(address, 'Ada');
+        const { jar, error } = await b.signInAs(provider, `${provider}-sub-ada`, claims);
+        expect(error).toBe('social_not_linked');
+        expect(jar.cookies.has(SESSION)).toBe(false);
+        expect(b.links()).toEqual([]);
+        expect(b.mails).toEqual([]);
+    });
+
+    const vouched = { email: 'ada@gmail.com', emailVerified: true };
+
+    it('refuses an account whose own email is not verified, and links it once it is', async () => {
+        const b = await auto();
+        const ada = await b.account('ada@gmail.com', 'Ada');
+        b.db.prepare('UPDATE auth_user SET emailVerified = 0 WHERE id = ?').run(ada.id);
+        expect((await b.signInAs('google', 'google-sub-ada', vouched)).error).toBe('social_not_linked');
+        expect(b.links()).toEqual([]);
+        b.db.prepare('UPDATE auth_user SET emailVerified = 1 WHERE id = ?').run(ada.id);
+        expect((await b.signInAs('google', 'google-sub-ada', vouched)).error).toBeNull();
+        expect(b.links()).toHaveLength(1);
+    });
+
+    it('refuses when two accounts have the email, in any case', async () => {
+        const b = await auto();
+        const ada = await b.account('ada@gmail.com', 'Ada');
+        b.db
+            .prepare(
+                `INSERT INTO auth_user(id, name, email, emailVerified, createdAt, updatedAt, appUserId, role)
+             SELECT 'second', 'Ada too', 'ADA@gmail.com', 1, createdAt, updatedAt, 'ada-too', 'member' FROM auth_user WHERE id = ?`,
+            )
+            .run(ada.id);
+        expect((await b.signInAs('google', 'google-sub-ada', vouched)).error).toBe('social_not_linked');
+        expect(b.links()).toEqual([]);
+        expect(b.mails).toEqual([]);
+    });
+
+    it('refuses a deactivated account, and a service account', async () => {
+        const b = await auto();
+        const ada = await b.account('ada@gmail.com', 'Ada');
+        const alice = await b.account('alice@gmail.com', 'Alice');
+        b.db.prepare('UPDATE auth_user SET banned = 1 WHERE id = ?').run(ada.id);
+        const { appUserId } = b.db.prepare('SELECT appUserId FROM auth_user WHERE id = ?').get(alice.id) as {
+            appUserId: string;
+        };
+        b.db.prepare('INSERT INTO service_accounts(userId, createdAt) VALUES (?, ?)').run(appUserId, Date.now());
+        expect((await b.signInAs('google', 'google-sub-ada', vouched)).error).toBe('social_not_linked');
+        expect(
+            (await b.signInAs('google', 'google-sub-alice', { email: 'alice@gmail.com', emailVerified: true })).error,
+        ).toBe('social_not_linked');
+        expect(b.links()).toEqual([]);
+        expect(b.mails).toEqual([]);
+    });
+
+    it('refuses an account that linked another subject of that provider, and keeps that link', async () => {
+        const b = await auto();
+        const ada = await b.account('ada@gmail.com', 'Ada');
+        b.linkRow(ada.id, 'google', 'google-sub-old');
+        expect((await b.signInAs('google', 'google-sub-new', vouched)).error).toBe('social_not_linked');
+        expect(b.links()).toEqual([{ userId: ada.id, providerId: 'google-native', accountId: 'google-sub-old' }]);
+        expect(b.mails).toEqual([]);
+    });
+
+    it('makes no link on a server that can’t email the notice', async () => {
+        const b = await auto({ mailer: 'none' });
+        await b.account('ada@gmail.com', 'Ada');
+        expect((await b.signInAs('google', 'google-sub-ada', vouched)).error).toBe('social_not_linked');
+        expect(b.links()).toEqual([]);
+        expect(logs).toContain('Social sign-in: no automatic link (this server sends no email).');
+    });
+
+    it('makes no link when the notice can’t be sent', async () => {
+        const b = await auto({ mailer: 'fails' });
+        await b.account('ada@gmail.com', 'Ada');
+        const { jar, error } = await b.signInAs('google', 'google-sub-ada', vouched);
+        expect(error).toBe('social_not_linked');
+        expect(jar.cookies.has(SESSION)).toBe(false);
+        expect(b.links()).toEqual([]);
+    });
+
+    it('keeps to the access policy’s switch for the provider', async () => {
+        const b = await auto();
+        await b.account('ada@gmail.com', 'Ada');
+        const jar = new Jar();
+        const { body } = await b.start(jar, 'google');
+        const r = b.issuer.completeWeb(body.url!, 'google-sub-ada', vouched);
+        b.savePolicy({ google: false });
+        const response = await b.back(jar, `r=${r}`);
+        expect(location(response).searchParams.get('error')).toBe('social_method_off');
+        expect(b.links()).toEqual([]);
+        expect(b.mails).toEqual([]);
+    });
+
+    it('never makes an account', async () => {
+        const b = await auto();
+        const accounts = b.db.prepare('SELECT count(*) AS n FROM auth_user').get();
+        expect(
+            (await b.signInAs('google', 'google-sub-alice', { email: 'alice@gmail.com', emailVerified: true })).error,
+        ).toBe('social_not_linked');
+        expect(b.db.prepare('SELECT count(*) AS n FROM auth_user').get()).toEqual(accounts);
+    });
+
+    // While its notice is out, a link is pending: no sign-in can use it.
+    it.each([
+        ['the email is sent: the first signs in, and the link is made', true],
+        ['the email fails: nobody signs in, and no link is made', false],
+    ] as const)('a second sign-in while the notice is out is not_linked; %s', async (_, sent) => {
+        const b = await auto({ mailer: 'held' });
+        const ada = await b.account('ada@gmail.com', 'Ada');
+        const first = b.signInAs('google', 'google-sub-ada', vouched);
+        await b.mailAsked;
+        expect(b.pending()).toEqual({ n: 1 });
+        expect(b.links()).toEqual([]);
+        const second = await b.signInAs('google', 'google-sub-ada', vouched);
+        expect(second.error).toBe('social_not_linked');
+        expect(second.jar.cookies.has(SESSION)).toBe(false);
+        expect(b.sessions(ada.id)).toEqual({ n: 0 });
+        b.release(sent);
+        const done = await first;
+        expect(b.pending()).toEqual({ n: 0 });
+        if (sent) {
+            expect(done.error).toBeNull();
+            expect(await b.signedIn(done.jar)).not.toBeNull();
+            expect(b.links()).toEqual([{ userId: ada.id, providerId: 'google-native', accountId: 'google-sub-ada' }]);
+            expect(b.sessions(ada.id)).toEqual({ n: 1 });
+        } else {
+            expect(done.error).toBe('social_not_linked');
+            expect(done.jar.cookies.has(SESSION)).toBe(false);
+            expect(b.links()).toEqual([]);
+            expect(b.sessions(ada.id)).toEqual({ n: 0 });
+        }
+    });
+
+    it('makes no link when the notice takes too long, nor when it is sent after', async () => {
+        const b = await auto({ mailer: 'held' });
+        b.provider.socialSignIn().noticeMs = 100;
+        const ada = await b.account('ada@gmail.com', 'Ada');
+        const first = b.signInAs('google', 'google-sub-ada', vouched);
+        await b.mailAsked;
+        expect((await b.signInAs('google', 'google-sub-ada', vouched)).error).toBe('social_not_linked');
+        expect((await first).error).toBe('social_not_linked');
+        b.release(true);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(b.links()).toEqual([]);
+        expect(b.pending()).toEqual({ n: 0 });
+        expect(b.sessions(ada.id)).toEqual({ n: 0 });
+    });
+
+    it('makes no link when the method is turned off while the notice is out', async () => {
+        const b = await auto({ mailer: 'held' });
+        const ada = await b.account('ada@gmail.com', 'Ada');
+        const first = b.signInAs('google', 'google-sub-ada', vouched);
+        await b.mailAsked;
+        b.savePolicy({ google: false });
+        b.release(true);
+        expect((await first).error).toBe('social_method_off');
+        expect(b.links()).toEqual([]);
+        expect(b.pending()).toEqual({ n: 0 });
+        expect(b.sessions(ada.id)).toEqual({ n: 0 });
+    });
+
+    it('never signs in with a pending link a crash left behind, which expires and is cleared', async () => {
+        const b = await auto();
+        const ada = await b.account('ada@gmail.com', 'Ada');
+        b.db
+            .prepare(
+                `INSERT INTO auth_social_pending_link(id, providerId, accountId, userId, linkEmail, createdAt, expiresAt)
+             VALUES ('left', 'google-native', 'google-sub-ada', ?, 'ada@gmail.com', ?, ?)`,
+            )
+            .run(ada.id, Date.now(), Date.now() + 10 * 60_000);
+        expect((await b.signInAs('google', 'google-sub-ada', vouched)).error).toBe('social_not_linked');
+        expect((await b.signInAs('google', 'google-sub-ada', {})).error).toBe('social_not_linked');
+        expect(b.sessions(ada.id)).toEqual({ n: 0 });
+        expect(b.mails).toEqual([]);
+        b.db.prepare("UPDATE auth_social_pending_link SET expiresAt = ? WHERE id = 'left'").run(Date.now() - 1);
+        expect((await b.signInAs('google', 'google-sub-ada', vouched)).error).toBeNull();
+        expect(b.db.prepare('SELECT id FROM auth_social_pending_link').all()).toEqual([]);
+        expect(b.links()).toEqual([{ userId: ada.id, providerId: 'google-native', accountId: 'google-sub-ada' }]);
+        expect(b.mails).toHaveLength(1);
     });
 });

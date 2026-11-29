@@ -29,6 +29,14 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### Changed
+
+- **Google and Apple sign-in link themselves to your account when your email matches.** If you sign in with Google or Apple for the first time and that account has the same verified email as your Socio account, it is linked and you are signed in, so you no longer have to link it under Settings first. This happens only where Google or Apple is the authority for the address (Gmail, a Google Workspace domain, iCloud), only when your own Socio email is verified, and only on servers that can send email: you get an email saying it was added and how to remove it, and the link works only once that email went out. It never makes an account, and the access policy's switches still apply.
+
+### Upgrading
+
+- **Automatic Google and Apple links.** Auth migration 19 (expand only) adds the `auth_social_pending_link` table, where a link waits while its notice email is sent. The release before runs on it; no setting to apply.
+
 ## v0.59.1 (2026-11-28)
 
 The sign-in page is cleaner: every button the same size, Google and Apple with their logos, and Socio's mint. Signing in with Google or Apple on the website no longer stops on a blank page.

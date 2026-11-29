@@ -67,9 +67,10 @@ const KNOWN = new Map<string, number>([
     ['src/server/auth/device-sign-in.ts', 24],
     // CB-570: the app's Google and Apple sign-in, on Better Auth's own
     // connection like the above: a nonce made and used up, a link made or
-    // replaced and an unlink, and the sessions an unlinked one made, each in one
+    // replaced and an unlink, the sessions an unlinked one made, and an
+    // automatic link's pending row made, cleared or moved, each in one
     // SAVEPOINT (social-sign-in.ts `atomically`).
-    ['src/server/auth/social-sign-in.ts', 7],
+    ['src/server/auth/social-sign-in.ts', 10],
     // Google and Apple on the website, the same way: a flow's nonce made (with
     // the day-old ones cleaned up, in one SAVEPOINT), dropped when the cloud
     // made no page, its one redeem taken, and used up (or spent on a refusal).

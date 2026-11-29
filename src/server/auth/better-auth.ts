@@ -1796,6 +1796,9 @@ export class BetterAuthProvider implements AuthProvider {
             saved: () => readStoredPolicy(this.database()).saved,
             verifier: () => this.socialVerifier,
             log: (line) => console.log(line),
+            // An automatic link by email needs its notice to the person (social-auto-link.ts).
+            mailer: () => this.mailer,
+            origin: this.settings.origin,
         });
         return this.social;
     }

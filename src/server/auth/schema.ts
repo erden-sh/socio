@@ -320,5 +320,19 @@ CREATE UNIQUE INDEX auth_account_native_uq ON auth_account(providerId, accountId
             up: `CREATE TABLE auth_social_web_nonce(nonceHash TEXT PRIMARY KEY, bindHash TEXT NOT NULL UNIQUE, provider TEXT NOT NULL CHECK(provider IN ('google','apple')), purpose TEXT NOT NULL CHECK(purpose IN ('web-signin','web-link')), sessionId TEXT, next TEXT NOT NULL, createdAt INTEGER NOT NULL, expiresAt INTEGER NOT NULL, redeemStartedAt INTEGER, usedAt INTEGER);
 CREATE INDEX auth_social_web_nonce_expiresAt_idx ON auth_social_web_nonce(expiresAt);`,
         },
+        {
+            // A Google or Apple link made by a verified email waits here, apart
+            // from auth_account, while its notice email goes out: no sign-in
+            // reads this table, so a pending link signs nobody in. It moves to
+            // auth_account only once the email was sent; one left behind (a
+            // crash while sending) expires and is cleared by the next attempt.
+            // One per subject and one per account and provider. Only adds: the
+            // previous release ignores the table.
+            version: 19,
+            name: 'pending automatic google and apple links',
+            phase: 'expand',
+            up: `CREATE TABLE auth_social_pending_link(id TEXT PRIMARY KEY, providerId TEXT NOT NULL CHECK(providerId IN ('google-native','apple-native')), accountId TEXT NOT NULL, userId TEXT NOT NULL REFERENCES auth_user(id) ON DELETE CASCADE, linkEmail TEXT, createdAt INTEGER NOT NULL, expiresAt INTEGER NOT NULL, UNIQUE(providerId, accountId), UNIQUE(userId, providerId));
+CREATE INDEX auth_social_pending_link_expiresAt_idx ON auth_social_pending_link(expiresAt);`,
+        },
     ],
 };

@@ -106,6 +106,24 @@ describe('a verification', () => {
         expect(logs.join('\n')).not.toMatch(/ada@example|eyJ|sub-ada/);
     });
 
+    it('passes Google’s hostedDomain through, and drops one that isn’t a domain-length string', async () => {
+        const { verify, issuer } = await connected();
+        issuer.socialVerify = answering(issuer, {
+            email: 'ada@example.com',
+            emailVerified: true,
+            hostedDomain: 'example.com',
+        });
+        expect(await verify()).toMatchObject({ ok: true, email: 'ada@example.com', hostedDomain: 'example.com' });
+        for (const hostedDomain of ['a'.repeat(254), '', 42, ['example.com']]) {
+            issuer.socialVerify = answering(issuer, { email: 'ada@example.com', emailVerified: true, hostedDomain });
+            const verdict = await verify();
+            expect(verdict).toMatchObject({ ok: true, email: 'ada@example.com' });
+            expect(verdict).not.toHaveProperty('hostedDomain');
+        }
+        issuer.socialVerify = answering(issuer, { hostedDomain: 'a'.repeat(253) });
+        expect(await verify()).toMatchObject({ ok: true, hostedDomain: 'a'.repeat(253) });
+    });
+
     it('takes Apple’s the same way', async () => {
         const { verify } = await connected();
         expect(await verify({ provider: 'apple' })).toMatchObject({ ok: true, provider: 'apple', sub: 'sub-ada' });
