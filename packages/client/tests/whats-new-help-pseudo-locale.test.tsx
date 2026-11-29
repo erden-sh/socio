@@ -4,7 +4,8 @@ import { join } from 'node:path';
 
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { MemoryRouter, RouterProvider } from 'react-router';
+import { renderToString } from 'react-dom/server';
+import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import type { Dictionary } from '@socio/i18n/keys';
@@ -12,6 +13,7 @@ import { pseudoDictionary } from '@socio/i18n/pseudo';
 import { createReactI18n, I18nextProvider } from '@socio/i18n/react';
 import ROUTES from '@socio/i18n/route-namespaces.json';
 import type { AgentGrantAdminView } from '@socio/shared/agent-grants';
+import type { DocsScreen, DocsTree } from '@socio/shared/docs';
 import type { DotAdminDetail, DotAdminRow } from '@socio/shared/dot-admin-types';
 import type { LearningContainerDetail, LearningContainerSummary, LearningSocioSettings } from '@socio/shared/learning';
 import type { EpisodesState, MemoriesState } from '@socio/shared/memory';
@@ -19,6 +21,7 @@ import type { State, WorkspaceState } from '@socio/shared/types';
 import type { PersonReleases as Seen } from '@socio/shared/updates/release-seen';
 import type { PageI18n } from '@socio/shared/web/web';
 
+import { DocsNotFound, DocsView } from '../src/modules/docs/Docs.route';
 import { openGuides } from '../src/modules/onboarding/events';
 import { PersonReleases } from '../src/modules/whats-new/PersonReleases';
 import { forgetWhatsNew } from '../src/modules/whats-new/use-whats-new';
@@ -530,6 +533,33 @@ async function until(check: () => boolean, what: string) {
     throw new Error(`Timed out waiting for ${what}: ${document.body.textContent}`);
 }
 
+/** A help article whose words are data (an article stays in English). */
+const DOCS_TREE: DocsTree = {
+    name: 'Alpha',
+    children: [{ type: 'folder', name: 'Gamma', children: [{ type: 'page', name: 'Delta', url: '/docs/delta' }] }],
+};
+const DOCS_PAGE: DocsScreen = {
+    page: {
+        url: '/docs/delta',
+        title: 'Delta',
+        description: 'Theta',
+        body: {
+            type: 'root',
+            children: [
+                {
+                    type: 'element',
+                    tagName: 'h2',
+                    properties: { id: 'iota' },
+                    children: [{ type: 'text', value: 'Iota' }],
+                },
+                { type: 'element', tagName: 'p', properties: {}, children: [{ type: 'text', value: 'Kappa' }] },
+            ],
+        },
+        toc: [{ title: 'Iota', url: '#iota', depth: 2 }],
+    },
+    tree: DOCS_TREE,
+};
+
 async function open(path: string, routeAsks: string[][] = []) {
     const router = createTestRouter(path, {
         services: () => ({
@@ -705,4 +735,25 @@ it('renders What’s new and a person’s releases in en-XA', async () => {
     await renderWith(['whats-new'], <PersonReleases userId="u-ada" name="Ada" />);
     await until(() => !!document.querySelector('[data-slot="person-releases"] li'), 'the releases');
     expect(untranslated(readable(hostElement))).toEqual([]);
+});
+
+it.each([
+    ['an article', <DocsView key="view" {...DOCS_PAGE} nonce="" />],
+    ['the not-found page', <DocsNotFound key="gone" tree={DOCS_TREE} nonce="" />],
+])('renders the help center’s frame around %s in en-XA, Fumadocs’ own words included', (_, view) => {
+    // As the server renders it: the help center is outside the shell, its
+    // words the route's (docs).
+    const html = renderToString(
+        <I18nextProvider i18n={pseudoInstance(['docs'])}>
+            <RouterProvider
+                router={createMemoryRouter([{ path: '*', element: view }], { initialEntries: ['/docs'] })}
+            />
+        </I18nextProvider>,
+    );
+    const page = document.createElement('div');
+    page.innerHTML = html;
+    expect(page.querySelector('.socio-docs')).not.toBeNull();
+    // Fumadocs' inline styles and scripts aren't read.
+    expect(untranslated(readable(page, ['style', 'script']))).toEqual([]);
+    expect(page.querySelector('title')?.textContent).toMatch(/^\[/);
 });

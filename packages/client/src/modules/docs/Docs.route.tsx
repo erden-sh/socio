@@ -67,11 +67,57 @@ export async function loader({ context, params }: LoaderFunctionArgs) {
 /** Always refetch on navigation: a previously privileged browser has no role cache. */
 export const shouldRevalidate = () => true;
 /**
+ * Fumadocs' own words (the table of contents, search, sidebar and copy
+ * buttons), keyed by its English with its context, in the page's words.
+ */
+function useFumadocsWords(): Partial<Record<string, string>> {
+    const { t } = useTranslation(['docs']);
+    // The same object until the words change: Fumadocs' providers take it as a context value.
+    return useMemo(
+        () => ({
+            'Skip to Content(skip link)': t('docs:ui.skip'),
+            'On this page(table of contents)': t('docs:ui.toc'),
+            'Table of Contents(inline table of contents)': t('docs:ui.toc-inline'),
+            'No Headings(table of contents)': t('docs:ui.no-headings'),
+            'Previous Page(pagination)': t('docs:ui.previous-page'),
+            'Next Page(pagination)': t('docs:ui.next-page'),
+            'Last updated on(page footer)': t('docs:ui.last-updated'),
+            'Search(search trigger)': t('docs:ui.search'),
+            'Open Search(search trigger)(aria-label)': t('docs:ui.open-search'),
+            'Search(search dialog)': t('docs:ui.search-placeholder'),
+            'Close Search(search dialog)(aria-label)': t('docs:ui.close-search'),
+            'No results found(search dialog)': t('docs:ui.no-results'),
+            'Search failed(search dialog)': t('docs:ui.search-failed'),
+            'Search failed, showing results for {query}(search dialog)': t('docs:ui.search-corrected'),
+            'Open Sidebar(sidebar)(aria-label)': t('docs:ui.open-sidebar'),
+            'Close Sidebar(sidebar)(aria-label)': t('docs:ui.close-sidebar'),
+            'Close Sidebar(aria-label)': t('docs:ui.close-sidebar-plain'),
+            'Collapse Sidebar(sidebar)(aria-label)': t('docs:ui.collapse-sidebar'),
+            'Show Sidebar(sidebar)': t('docs:ui.show-sidebar'),
+            'Hide Sidebar(sidebar)': t('docs:ui.hide-sidebar'),
+            'Toggle Menu(home layout header)(aria-label)': t('docs:ui.toggle-menu'),
+            'Copy Anchor Link(heading anchor)(aria-label)': t('docs:ui.copy-anchor'),
+            'Copied Anchor Link(heading anchor)(aria-label)': t('docs:ui.copied-anchor'),
+            'Copy Text(code block)(aria-label)': t('docs:ui.copy-text'),
+            'Copied Text(code block)(aria-label)': t('docs:ui.copied-text'),
+            'Copy Link(accordion)(aria-label)': t('docs:ui.copy-link'),
+            'Copied Link(accordion)(aria-label)': t('docs:ui.copied-link'),
+            'Image Viewer(image zoom)(aria-label)': t('docs:ui.image-viewer'),
+            'Close(image zoom)(aria-label)': t('docs:ui.close-image'),
+            'Previous Image(image zoom)(aria-label)': t('docs:ui.previous-image'),
+            'Next Image(image zoom)(aria-label)': t('docs:ui.next-image'),
+        }),
+        [t],
+    );
+}
+
+/**
  * The help center's frame: Fumadocs with the viewer's navigation and
  * search, around an article or the not-found notice.
  */
 function DocsChrome({ tree, nonce, children }: { tree: DocsTree; nonce: string; children: ReactNode }) {
     const { t } = useTranslation(['docs']);
+    const translations = useFumadocsWords();
     const navigation = useMemo(() => structuredClone(tree) as PageTree, [tree]);
     // A BFCache restore or returning to a background tab must check revoked roles again.
     useEffect(() => {
@@ -95,7 +141,11 @@ function DocsChrome({ tree, nonce, children }: { tree: DocsTree; nonce: string; 
     }, [nonce]);
     return (
         <div className="socio-docs">
-            <RootProvider theme={{ enabled: false }} search={{ options: { api: '/docs/search' } }}>
+            <RootProvider
+                theme={{ enabled: false }}
+                search={{ options: { api: '/docs/search' } }}
+                i18n={{ translations }}
+            >
                 <DocsLayout
                     tree={navigation}
                     nav={{ title: t('docs:title'), url: '/docs' }}
