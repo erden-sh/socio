@@ -44,6 +44,13 @@ export const OLAP_PREFIX = '_olap_';
  * starting with `_stamp` is the engine's.
  */
 export const STAMP_PREFIX = '_stamp';
+/**
+ * An intake token's pending board cards (`_intake_cards`): written in the
+ * same transaction as the rows they are for, then relayed to the workspace
+ * outbox. The engine's own, hidden like row history.
+ */
+export const INTAKE_PREFIX = '_intake_';
+export const INTAKE_CARDS_TABLE = '_intake_cards';
 export const STAMP_SEQ_TABLE = '_stamp_seq';
 export const STAMP_GENERATIONS_TABLE = '_stamp_generations';
 export const STAMPS_PREFIX = '_stamps_';
@@ -58,6 +65,7 @@ export function hiddenTable(name: string) {
         lower.startsWith(DELETED_PREFIX) ||
         lower.startsWith(OLAP_PREFIX) ||
         lower.startsWith(STAMP_PREFIX) ||
+        lower.startsWith(INTAKE_PREFIX) ||
         lower === WRITES_TABLE ||
         lower === WRITER_TABLE
     );

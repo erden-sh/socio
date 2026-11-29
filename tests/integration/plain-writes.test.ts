@@ -95,7 +95,7 @@ const KNOWN = new Map<string, number>([
     // history prune and the analytical catalog's writes (CB-369; retention
     // and forgetting retired parts, CB-387; an admin's retention override,
     // CB-387) run inside write()'s BEGIN IMMEDIATE.
-    ['src/server/dataspace/engine.ts', 14],
+    ['src/server/dataspace/engine.ts', 17],
     // CB-451 step 3b: row stamps' install, generations, floor and tombstone
     // prune, on the engine's per-dataset connections inside write().
     ['src/server/dataspace/stamps.ts', 6],

@@ -139,6 +139,8 @@ export interface WorkspaceAuditEntry {
         | 'plugin'
         /** An admin's data API token: made, used (a summary), revoked; by id and name, never its value or hash. */
         | 'data_api_token'
+        /** An admin's intake token (insert-only, one company table): made, used (a summary), revoked; never its value. */
+        | 'intake_token'
         /** The workspace owner recorded or handed over (CB-390), by the new owner's user id. */
         | 'workspace_owner'
         /** AI reply reports' sharing turned on or off (CB-382): the consent id and text version, never a report. */

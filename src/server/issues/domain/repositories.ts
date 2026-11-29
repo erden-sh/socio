@@ -57,7 +57,9 @@ export interface IssueRepository {
     /** After the last number handed out, or the highest in use (CB-39). */
     nextNumber(): Promise<number>;
     /** Saves a new issue with its labels; moves the counter past its number. */
-    insert(issue: Issue): Promise<void>;
+    insert(issue: Issue, filingKey?: string): Promise<void>;
+    /** The issue filed under `key`, deleted or not. */
+    idByFilingKey(key: string): Promise<string | undefined>;
     update(id: string, fields: IssueFields): Promise<void>;
     setLabels(id: string, labels: readonly IssueLabel[]): Promise<void>;
     touch(id: string, now: number): Promise<void>;

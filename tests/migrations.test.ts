@@ -176,8 +176,9 @@ it('gives a fresh database and a release-1 database the same schema, keeping its
     // history and v12 counts analytical bytes (CB-369); v13 binds plugin
     // needs to workspace datasets (CB-451); v14 keeps plugins' data budgets (CB-473);
     // v15 places datasets in Spaces (CB-451); v16 keeps field settings (CB-451);
-    // v17 keeps admins' data API tokens.
+    // v17 keeps admins' data API tokens; v18 their intake tokens.
     expect(adopted.steps.filter((step) => step.module === 'data').map((step) => step.action)).toEqual([
+        'apply',
         'apply',
         'apply',
         'apply',
@@ -307,9 +308,10 @@ it('gives a fresh database and a release-1 database the same schema, keeping its
     }
     // CB-64: soft delete stamps (core 3, workspace 5, issues 5), none
     // deleted; children that can go with a parent also get `deletedWith`.
+    // Issues also gain a filing key (issues 17), none.
     const stamped: Record<string, string[]> = {
         spaces: ['deletedAt', 'deletedBy'],
-        issues: ['deletedAt', 'deletedBy'],
+        issues: ['deletedAt', 'deletedBy', 'filingKey'],
         issue_comments: ['deletedAt', 'deletedBy', 'deletedWith'],
         issue_attachments: ['deletedAt', 'deletedBy', 'deletedWith'],
     };
@@ -529,6 +531,9 @@ it('gives a fresh database and a release-1 database the same schema, keeping its
         ['data_field_settings', 0],
         ['data_files', 0],
         ['data_grants', 0],
+        // Admins' intake tokens and their rows' board cards (data 18).
+        ['data_intake_cards', 0],
+        ['data_intake_tokens', 0],
         // CB-451: plugin needs bound to workspace datasets (data 13).
         ['data_plugin_bindings', 0],
         ['data_plugin_budgets', 0],
@@ -965,7 +970,7 @@ it('records connected agents’ actions with both identities, refusing either mi
     cleanup.push(() => db.close());
     migrate(db, [{ ...issuesSchema, migrations: issuesSchema.migrations!.slice(0, 8) }]);
     expect(db.prepare("SELECT name FROM sqlite_master WHERE name='issue_agent_actions'").get()).toBeUndefined();
-    expect(migrate(db, [issuesSchema]).map((step) => step.version)).toEqual([9, 10, 11, 12, 13, 14, 15, 16]);
+    expect(migrate(db, [issuesSchema]).map((step) => step.version)).toEqual([9, 10, 11, 12, 13, 14, 15, 16, 17]);
     const insert = db.prepare(
         'INSERT INTO issue_agent_actions (id, issueId, action, targetId, grantId, clientId, clientName, label, userId, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     );
@@ -1938,7 +1943,7 @@ it('orders the issue history by an explicit seq, which rows from an older build 
     for (const id of ['b', 'a', 'c']) {
         insert.run(id);
     }
-    expect(migrate(db, [issuesSchema]).map((step) => step.version)).toEqual([11, 12, 13, 14, 15, 16]);
+    expect(migrate(db, [issuesSchema]).map((step) => step.version)).toEqual([11, 12, 13, 14, 15, 16, 17]);
     const seqs = () =>
         db
             .prepare('SELECT id, seq FROM issue_events ORDER BY seq')
@@ -2109,7 +2114,7 @@ it('preserves existing socio action provenance when admitting new history update
         "INSERT INTO issue_dot_actions(id,issueId,action,targetId,dotId,dotOwnerId,userId,trigger,causeId,threadId,createdAt) VALUES('existing','issue','comment','comment','dot',NULL,'alice','scheduled','task','private-thread',10)",
     ).run();
     const before = db.prepare('SELECT * FROM issue_dot_actions').all();
-    expect(migrate(db, [issuesSchema]).map((step) => step.version)).toEqual([12, 13, 14, 15, 16]);
+    expect(migrate(db, [issuesSchema]).map((step) => step.version)).toEqual([12, 13, 14, 15, 16, 17]);
     expect(db.prepare('SELECT * FROM issue_dot_actions').all()).toEqual(before);
     expect(db.prepare("SELECT COUNT(*) n FROM issue_dot_actions WHERE action='update'").get()?.n).toBe(0);
     expect(() =>
@@ -2147,13 +2152,13 @@ it('adds empty future-only issue subscription tables without touching prior hist
         "INSERT INTO issue_events(id,issueId,actorId,kind,fromValue,toValue,createdAt) VALUES('old','issue','actor','status','open','done',123)",
     ).run();
     const history = db.prepare('SELECT * FROM issue_events').all();
-    expect(migrate(db, [issuesSchema]).map((m) => m.version)).toEqual([13, 14, 15, 16]);
+    expect(migrate(db, [issuesSchema]).map((m) => m.version)).toEqual([13, 14, 15, 16, 17]);
     expect(db.prepare('SELECT * FROM issue_events').all()).toEqual(history);
     for (const table of ['issue_watches', 'issue_watch_members', 'issue_watch_outbox']) {
         expect(db.prepare('SELECT COUNT(*) n FROM ' + table).get()?.n).toBe(0);
     }
-    // Its newest: issues 14 (CB-194), 15 (CB-274) and 16 (CB-442) came after.
-    expect(() => planMigrations(db, [previous])).toThrow(/issues migration 16/);
+    // Its newest: issues 14 (CB-194), 15 (CB-274), 16 (CB-442) and 17 (filing keys) came after.
+    expect(() => planMigrations(db, [previous])).toThrow(/issues migration 17/);
 });
 
 it('adds grounding refs, issue run links and the data audit’s chat, keeping every row (runs 5, issues 14, data 10)', () => {
@@ -2178,6 +2183,7 @@ it('adds grounding refs, issue run links and the data audit’s chat, keeping ev
         'issues 14 issue runs',
         'issues 15 related issue links',
         'issues 16 issue components',
+        'issues 17 issue filing keys',
         'data 10 audit chat',
         'data 11 dataset history retention',
         'data 12 dataset analytical bytes',
@@ -2186,6 +2192,7 @@ it('adds grounding refs, issue run links and the data audit’s chat, keeping ev
         'data 15 datasets in Spaces',
         'data 16 field settings',
         'data 17 data api tokens',
+        'data 18 intake tokens',
     ]);
     expect(db.prepare('SELECT * FROM agent_runs').all()).toEqual(runs);
     // Older audit rows have no chat.

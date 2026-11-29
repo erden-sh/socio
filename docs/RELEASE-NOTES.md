@@ -29,6 +29,10 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### New
+
+- **Intake tokens for outside forms.** An admin can make an intake token in Settings → Data API for a form on another site, such as a sponsor inquiry form. It may only add rows to one table of one company dataset, and it skips a row that is already there instead of changing it. It doesn't expire unless you give it an expiry, and it stops if its maker is no longer an admin. If you turn it on, each new row also files a card on the Improvements board.
+
 ### Changed
 
 - **Google and Apple sign-in link themselves to your account when your email matches.** If you sign in with Google or Apple for the first time and that account has the same verified email as your Socio account, it is linked and you are signed in, so you no longer have to link it under Settings first. This happens only where Google or Apple is the authority for the address (Gmail, a Google Workspace domain, iCloud), only when your own Socio email is verified, and only on servers that can send email: you get an email saying it was added and how to remove it, and the link works only once that email went out. It never makes an account, and the access policy's switches still apply.
@@ -38,6 +42,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 - **Automatic Google and Apple links.** Auth migration 19 (expand only) adds the `auth_social_pending_link` table, where a link waits while its notice email is sent. The release before runs on it; no setting to apply.
 - **Email codes for Google and Apple links.** Auth migration 20 (expand only) adds nullable columns to `auth_social_pending_link` for the code's challenge. The release before runs on it; no setting to apply.
+- **Intake tokens.** Data migration 18 (expand only) adds the `data_intake_tokens` and `data_intake_cards` tables, and issues migration 17 (expand only) adds the `issues.filingKey` column with its unique index. The release before runs on both; no setting to apply.
 
 ## v0.59.1 (2026-11-28)
 

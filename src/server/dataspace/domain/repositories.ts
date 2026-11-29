@@ -269,6 +269,78 @@ export interface DataApiTokenRepository {
     recordUse(id: string, at: number, requests: number): void;
 }
 
+/** An admin's intake token, as `data_intake_tokens` keeps it: never its value. */
+export interface IntakeTokenRow {
+    id: string;
+    name: string;
+    hint: string;
+    hash: string;
+    datasetId: string;
+    tableName: string;
+    rowsPerMinute: number;
+    card: { titleTemplate: string; labels?: string[] } | null;
+    createdBy: string;
+    createdAt: number;
+    expiresAt: number | null;
+    lastUsedAt: number | null;
+    uses: number;
+    rowsAdded: number;
+    revokedAt: number | null;
+    revokedBy: string | null;
+}
+
+/** A board card a new intake row files (`data_intake_cards`). */
+export interface IntakeCardRow {
+    /** The key the dataset file kept it under (`_intake_cards`). */
+    id: string;
+    datasetId: string;
+    tokenId: string;
+    createdBy: string;
+    title: string;
+    body: string;
+    labels: string[];
+    attempts: number;
+    nextAt: number;
+    claimedAt: number | null;
+    /** The board card it filed, once filed. */
+    filedIssueId: string | null;
+    doneAt: number | null;
+    failedAt: number | null;
+    lastError: string | null;
+    createdAt: number;
+}
+
+/** Intake tokens and their cards' outbox. Synchronous, as data API tokens'. */
+export interface IntakeTokenRepository {
+    insertNow(row: IntakeTokenRow): void;
+    byHash(hash: string): IntakeTokenRow | undefined;
+    byId(id: string): IntakeTokenRow | undefined;
+    /** Every token, newest first. */
+    all(): IntakeTokenRow[];
+    revokeNow(id: string, at: number, by: string): boolean;
+    revokeMadeByNow(createdBy: string, at: number, by: string): IntakeTokenRow[];
+    /** Adds requests and new rows to its counts and its last use, soon. */
+    recordUse(id: string, at: number, requests: number, rows: number): void;
+    /** New cards to file, in one write. */
+    /** Adds the cards not in the outbox yet (by id); how many it added. */
+    queueCardsNow(rows: IntakeCardRow[]): number;
+    /**
+     * When the next pending card may be claimed: its `nextAt`, or when
+     * another runtime's claim on it lapses (`leaseMs`). None when none waits.
+     */
+    nextCardAt(leaseMs: number): number | undefined;
+    /**
+     * Claims the cards due at `at` (not filed, not given up, not claimed by
+     * another runtime in the last `leaseMs`), up to `limit`: the rows it claimed.
+     */
+    claimDueCardsNow(at: number, leaseMs: number, limit: number): IntakeCardRow[];
+    cardFiledNow(id: string, at: number, issueId: string): void;
+    /** A failed try: when to try again, or `failed` (given up). */
+    cardFailedNow(id: string, attempts: number, error: string, next: { at: number } | 'failed', now: number): void;
+    /** A token's cards (tests and the list): every row. */
+    cardsOf(tokenId: string): IntakeCardRow[];
+}
+
 export interface DataSpaceRepositories {
     datasets: DatasetRepository;
     grants: GrantRepository;
@@ -278,4 +350,5 @@ export interface DataSpaceRepositories {
     budgets: PluginBudgetRepository;
     fields: FieldSettingRepository;
     apiTokens: DataApiTokenRepository;
+    intakeTokens: IntakeTokenRepository;
 }

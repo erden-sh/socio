@@ -71,6 +71,7 @@ import {
     type AnalyticalTableStats,
 } from '@socio/shared/dataspace/analytics';
 import { dataApiTokenActor, type DataApiScope } from '@socio/shared/dataspace/api-tokens';
+import { INTAKE_ROWS_PER_REQUEST } from '@socio/shared/dataspace/intake-tokens';
 import { LIMIT_SPECS } from '@socio/shared/limits';
 import type {
     PluginBindingChoice,
@@ -136,6 +137,7 @@ import { DatasetEngine, MAX_COLUMNS, batchRuns, type DatasetSizes } from './engi
 import { sqliteDataSpaceRepositories } from './infra/sqlite/index.js';
 import { ownedDataItems } from './infra/sqlite/ownership.js';
 import { SqliteDatasetSizeDays } from './infra/sqlite/size-days.js';
+import { IntakeTokens, type IntakeCardFiler, type IntakeTokenAuditLine } from './intake-tokens.js';
 import { QueryRunner } from './query-runner.js';
 import { DataTokens } from './tokens.js';
 import { prepareDataTransfer } from './transfer.js';
@@ -314,7 +316,7 @@ export interface DataSpaceOptions {
         /** Whether a person is deactivated (their data API tokens stop). Unset: nobody is. */
         deactivated?(userId: string): boolean;
         /** The workspace audit (`workspace_audit`): data API tokens' lines. Unset: not recorded. */
-        audit?(line: DataApiTokenAuditLine): void;
+        audit?(line: DataApiTokenAuditLine | IntakeTokenAuditLine): void;
     };
     tokenTtlMs?: number;
     /**
@@ -410,6 +412,8 @@ export class DataSpace implements DataSpaceShape {
     readonly tokens: DataTokens;
     /** Admins' data API tokens: made in Settings, resolved on the data tokens' path. */
     readonly apiTokens: DataApiTokens;
+    /** Admins' intake tokens: insert-only, one company table each (`cbdt_in_…`). */
+    readonly intakeTokens: IntakeTokens;
     readonly engine: DatasetEngine;
     /** The analytics process for analytical tables (CB-369). */
     readonly analytics: DatasetAnalytics;
@@ -454,23 +458,45 @@ export class DataSpace implements DataSpaceShape {
         this.repos = sqliteDataSpaceRepositories(sqliteData(db));
         this.sizeDays = new SqliteDatasetSizeDays(db);
         this.tokens = new DataTokens(options.tokenTtlMs, options.runtime && { ownership: options.runtime });
+        const activeAdmin = (userId: string) => {
+            // The sign-in provider's people (effective role, deactivated
+            // left out) when wired; else the workspace's record.
+            const active = this.activeUsers?.();
+            if (active) {
+                const user = active.find((entry) => entry.id === userId);
+                return !!user && isAdmin(user);
+            }
+            return this.isAdminId(userId) && !options.workspace.deactivated?.(userId);
+        };
         this.apiTokens = new DataApiTokens(this.repos.apiTokens, {
-            activeAdmin: (userId) => {
-                // The sign-in provider's people (effective role, deactivated
-                // left out) when wired; else the workspace's record.
-                const active = this.activeUsers?.();
-                if (active) {
-                    const user = active.find((entry) => entry.id === userId);
-                    return !!user && isAdmin(user);
-                }
-                return this.isAdminId(userId) && !options.workspace.deactivated?.(userId);
-            },
+            activeAdmin,
             deactivatedSince: (userId, at) => this.deactivatedSince(userId, at),
             userName: (userId) => options.workspace.users().find((user) => user.id === userId)?.name ?? null,
             audit: (line) => options.workspace.audit?.(line),
             budgetMax: PLUGIN_BUDGET_MAX,
         });
         this.tokens.useApiTokens(this.apiTokens);
+        this.intakeTokens = new IntakeTokens(this.repos.intakeTokens, {
+            activeAdmin,
+            deactivatedSince: (userId, at) => this.deactivatedSince(userId, at),
+            userName: (userId) => options.workspace.users().find((user) => user.id === userId)?.name ?? null,
+            audit: (line) => options.workspace.audit?.(line),
+            targets: () =>
+                this.companyRows().map((row) => ({
+                    id: row.id,
+                    name: row.name,
+                    tables: existsSync(this.datasetPath(row))
+                        ? this.engine.tables(this.datasetPath(row)).map((table) => table.name)
+                        : [],
+                })),
+            columns: (datasetId, table) => {
+                const row = this.companyRows().find((entry) => entry.id === datasetId);
+                const found = row && this.engine.tables(this.datasetPath(row)).find((entry) => entry.name === table);
+                return found ? found.columns.map((column) => column.name) : [];
+            },
+            log: (line) => console.log(line),
+        });
+        this.tokens.useIntakeTokens(this.intakeTokens);
         // A deactivated person's socios' tokens open nothing (CB-528).
         this.tokens.useDeactivated((userId) => !!options.workspace.deactivated?.(userId));
         this.engine = new DatasetEngine(this.runner);
@@ -508,13 +534,153 @@ export class DataSpace implements DataSpaceShape {
             return false;
         }
     }
-    /** Revokes every live data API token a person made (deactivated, or no longer an admin). */
+    /** Revokes every live data API and intake token a person made (deactivated, or no longer an admin). */
     revokeApiTokensMadeBy(userId: string, by: string, why = 'its maker was deactivated'): string[] {
-        return this.apiTokens.revokeMadeBy(userId, by, why);
+        return [...this.apiTokens.revokeMadeBy(userId, by, why), ...this.intakeTokens.revokeMadeBy(userId, by, why)];
     }
-    /** Revokes every live data API token whose maker is no longer an active admin; their names. */
+    /** Revokes every live data API and intake token whose maker is no longer an active admin; their names. */
     revokeApiTokensOfFormerAdmins(): string[] {
-        return this.apiTokens.revokeWhereMakerInactive();
+        return [...this.apiTokens.revokeWhereMakerInactive(), ...this.intakeTokens.revokeWhereMakerInactive()];
+    }
+    /** Where an intake token's board cards are filed (the composition wires the board). */
+    useIntakeCards(filer: IntakeCardFiler) {
+        this.intakeTokens.useFiler(filer);
+        // At boot: what a crash left kept in a dataset, or due in the outbox.
+        this.relayIntakeCards();
+        void this.intakeTokens.drainCards().catch(() => undefined);
+    }
+    /**
+     * Moves the board cards intake inserts kept in their dataset files
+     * (`_intake_cards`, written with the rows) into the workspace outbox,
+     * then marks them relayed there: right after an insert, at boot and on
+     * the tick, so a crash anywhere between leaves them to the next. Every
+     * company dataset an intake token was made for (revoked or not: its rows
+     * came in while it was live); `datasetId`, just that one. How many it moved.
+     */
+    relayIntakeCards(datasetId?: string): number {
+        const ids = datasetId
+            ? [datasetId]
+            : [...new Set(this.repos.intakeTokens.all().map((token) => token.datasetId))];
+        let moved = 0;
+        for (const id of ids) {
+            const row = this.companyRows().find((entry) => entry.id === id);
+            if (!row) {
+                continue;
+            }
+            const path = this.datasetPath(row);
+            try {
+                for (;;) {
+                    const intents = this.engine.pendingIntents(path);
+                    if (!intents.length) {
+                        break;
+                    }
+                    const keys = this.intakeTokens.acceptIntents(row.id, intents);
+                    this.engine.markIntentsRelayed(path, keys);
+                    moved += intents.length;
+                    if (intents.length < 500) {
+                        break;
+                    }
+                }
+            } catch (error) {
+                console.log(
+                    `Data space: intake board cards kept in a dataset could not be relayed yet; they are tried again later (${error instanceof Error ? error.message.slice(0, 200) : 'failed'}).`,
+                );
+            }
+        }
+        return moved;
+    }
+    /**
+     * An intake token's insert: its one table of its one company dataset,
+     * nothing else (the dataset by id, the table by its exact name). Each
+     * row is added, or, with `key` (the table's primary key or a unique
+     * index), ignored when a row with that key is there: never updated.
+     * Rows count against the token's rows-a-minute budget. A board card for
+     * each new row, once the rows committed, when the token files them.
+     */
+    intakeInsert(
+        actor: AgentActor,
+        input: { datasetId: string; table: string; rows: Array<Record<string, unknown>>; key?: string[] },
+    ) {
+        const intake = apiToken(actor) ? actor.apiToken.intake : undefined;
+        if (!intake || !apiToken(actor)) {
+            throw new DataError('Only an intake token adds rows this way.', 403);
+        }
+        if (input.datasetId !== intake.datasetId || input.table !== intake.table) {
+            this.audit(actor, 'insert', 'denied', {
+                target: `${input.datasetId}.${input.table}`,
+                detail: 'insert outside an intake token’s one table',
+            });
+            throw new DataError('This intake token adds rows to one table only, and this isn’t it.', 403);
+        }
+        if (input.rows.length > INTAKE_ROWS_PER_REQUEST) {
+            throw new DataError(`Send at most ${INTAKE_ROWS_PER_REQUEST} rows per request.`, 413);
+        }
+        // Its budget counts rows.
+        this.limitRate(actor, input.rows.length);
+        const row = this.companyRows().find((entry) => entry.id === intake.datasetId);
+        if (!row) {
+            this.audit(actor, 'insert', 'denied', {
+                target: intake.datasetId,
+                detail: 'its dataset is no longer a company dataset an intake token reaches',
+            });
+            throw new DataError(
+                'This intake token’s dataset is gone, or a plugin is bound to it now: it adds rows nowhere.',
+                404,
+            );
+        }
+        this.refuseNonWriter(actor, row, 'insert');
+        const path = this.datasetPath(row);
+        const options = {
+            writer: writerOf(actor),
+            sizes: { sizeBytes: row.sizeBytes, historyBytes: row.historyBytes },
+        };
+        // Each new row's board card is kept with it, in its transaction.
+        const intent = this.intakeTokens.cardIntent(
+            { id: actor.apiToken.id, createdBy: actor.apiToken.createdBy },
+            { dataset: row.name, table: input.table, key: input.key },
+        );
+        let result: ReturnType<DatasetEngine['insertNew']>;
+        try {
+            result = this.engine.insertNew(path, input.table, input.rows, this.room(row), input.key, {
+                ...options,
+                ...(intent ? { intent } : {}),
+            });
+        } catch (error) {
+            this.audit(actor, 'insert', 'error', {
+                area: row.ownerUserId,
+                datasetId: row.id,
+                target: `${row.name}.${input.table}`,
+                detail: error instanceof Error ? error.message.slice(0, 200) : 'failed',
+            });
+            if (error instanceof DataError) {
+                throw error;
+            }
+            if (error instanceof Error && /ON CONFLICT clause does not match/i.test(error.message)) {
+                throw new DataError('The key must be the table’s primary key or one of its unique indexes.');
+            }
+            throw new DataError(
+                error instanceof Error && 'issues' in error ? 'Invalid rows.' : 'The rows could not be added.',
+            );
+        }
+        this.touch(row, options.sizes);
+        this.audit(actor, 'insert', 'ok', {
+            area: row.ownerUserId,
+            datasetId: row.id,
+            target: `${row.name}.${input.table}`,
+            detail: `${result.rows} row(s): ${result.inserted.length} new, ${result.existing.length} already there`,
+        });
+        // The rows committed with their cards: to the outbox now (or, after
+        // a crash, at boot or on the tick).
+        if (intent && result.inserted.length) {
+            this.relayIntakeCards(row.id);
+        }
+        return {
+            status: 'done' as const,
+            dataset: row.name,
+            table: input.table,
+            inserted: result.inserted.map(({ index }) => index),
+            existing: result.existing,
+        };
     }
     /** A data API token's usage read: its company's usage, counted against its budget. */
     tokenUsage(actor: AgentActor): DataUsageView {
@@ -527,6 +693,8 @@ export class DataSpace implements DataSpaceShape {
         this.closed = true;
         try {
             this.apiTokens.flush();
+            this.intakeTokens.flush();
+            this.intakeTokens.close();
         } catch {
             // The connection may be gone already: the counts stay in the rows.
         }

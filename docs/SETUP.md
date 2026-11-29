@@ -967,6 +967,27 @@ curl -s -H "Authorization: Bearer $SOCIO_DATA_TOKEN" -H "Content-Type: applicati
   -d '{"name":"Roadmap"}' https://socio.example.com/api/data/datasets
 ```
 
+#### Intake tokens
+
+An outside form, such as a website's (a Cloudflare Worker), adds each submission as a row with an **intake token**, made by an admin in **Settings → Data API** under **Intake tokens** (`GET`, `POST` and `DELETE /api/data/intake-tokens/:id` with a session). It is shown once, as `cbdt_in_` and 43 characters, and the app keeps its SHA-256 only. It is narrower than a data API token and lives longer:
+
+- **One table, insert only.** It names one company dataset (owner `ws:workspace`, no plugin bound) and one of its tables, and its only route is `POST /api/data/datasets/:id/tables/:table/rows` for that dataset's id and that table, with `{ "rows": [...], "key": ["id"] }`. Every other request is refused (`403`), and so are reads, updates, deletes and schema changes, other tables and other datasets. If the dataset is deleted or a plugin is bound to it, it adds rows nowhere (`404`).
+- **Insert or ignore.** With `key` (the table's primary key or a unique index), a row whose key is already there is left exactly as it is (`INSERT … ON CONFLICT DO NOTHING`), so a retry never duplicates or overwrites a row someone has triaged since. Without `key`, a duplicate is an error. The answer says which rows were new and which were already there: `{ "status": "done", "dataset", "table", "inserted": [0, 2], "existing": [1] }`, by index.
+- **Limits.** At most 25 rows a request (`413` beyond) and its own budget of 60 rows a minute (`429` beyond).
+- **Lifetime.** No expiry unless the admin gives one, and revocable at any time. As with data API tokens, it stops at its next request once its maker is no longer an active admin, and a deactivation or demotion revokes it for good.
+- **Records.** Rows are recorded as the token (`token:<id>` in row history and the data audit, with its maker as `byUserId`). The workspace audit has its making, a summary of its use (requests, rows added and rows already there) and its revoke.
+- **A board card for each new row (optional).** With **File a card on the Improvements board for each new row** on, each row the token actually adds files a card on the board: never one for a row that was already there, and only after the row is committed. The card's title comes from the token's template, where `{column}` stands for that column's value (for example `Sponsor inquiry: {org_name} ({person_name})`) and a column the row lacks shows as a dash. Its body lists the row's columns, then the row, table and dataset it came from, and the token's name.
+    - Cards are filed as the token's maker, as `chore` items in triage.
+    - Row values are untrusted text: control characters are removed, values are capped and Markdown and HTML are escaped.
+    - Each card is kept in the dataset file in the same transaction as its row (an engine table, `_intake_cards`, hidden like row history and left out of exports), then moved to the workspace outbox (`data_intake_cards`) right after the insert, at startup and on the data space's hourly run. A crash at any point loses neither the row nor its card.
+    - A card is filed under its outbox id as a filing key, so a retry after a crash never files it twice. A card that fails to file is tried again after 30 seconds, 2 minutes, 10 minutes and an hour, then given up and logged. The row stays either way.
+
+```sh
+curl -s -H "Authorization: Bearer $SOCIO_INTAKE_TOKEN" -H "Content-Type: application/json" \
+  -d '{"rows":[{"id":"inquiry-123","org_name":"Example Org"}],"key":["id"]}' \
+  https://socio.example.com/api/data/datasets/$DATASET_ID/tables/inquiries/rows
+```
+
 ### Object storage
 
 With `S3_ENDPOINT` set (CB-54), files go to an S3-compatible object store instead of the local disk; datasets stay in `USER_DATA_DIR`. The contract is plain S3 with SigV4: AWS S3, MinIO, Cloudflare R2, Backblaze B2 or SeaweedFS all work. The stack bundles SeaweedFS (`http://company-brain-s3:8333`), but that is a deployment choice, not a requirement. The app encrypts each file before it leaves (as on disk), and stores it under `tenants/<TENANT_ID>/users/<user>/files/<file id>`: the bucket sees sizes and opaque ids, never names, types or contents. Settings: `STORAGE_DRIVER` (`local` or `s3`; `s3` when `S3_ENDPOINT` is set), `S3_BUCKET` (`company-brain`, created at start when missing, in `S3_REGION`), `S3_REGION` (`us-east-1`), `S3_FORCE_PATH_STYLE` (`true`: `<endpoint>/<bucket>/<key>`; `false`: virtual-hosted, `<bucket>.<endpoint host>/<key>`, as AWS prefers), `S3_CREDENTIALS` or `S3_CREDENTIALS_FILE` (JSON: `{"accessKeyId": "…", "secretAccessKey": "…"}`; SeaweedFS's own identity file is accepted too, from which the app takes the first key pair of the identity named `S3_IDENTITY`, `company-brain`) and `TENANT_ID` (`main`). `s3` without an endpoint or credentials stops startup.

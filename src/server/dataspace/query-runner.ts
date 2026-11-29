@@ -7,6 +7,7 @@ import {
     DELETED_PREFIX,
     DENIED_FUNCTIONS,
     HISTORY_PREFIX,
+    INTAKE_PREFIX,
     OLAP_PREFIX,
     STAMP_BUMP,
     STAMP_PREFIX,
@@ -107,7 +108,7 @@ import { DatabaseSync, constants as C } from 'node:sqlite';
 const DENIED = new Set(${JSON.stringify(DENIED_FUNCTIONS)});
 const SYSTEM = new Set(${JSON.stringify([...READABLE_SYSTEM, ...READABLE_FUNCTIONS])});
 const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
-const hidden = (name) => { const lower = name.toLowerCase(); return lower.startsWith(${JSON.stringify(HISTORY_PREFIX)}) || lower.startsWith(${JSON.stringify(DELETED_PREFIX)}) || lower.startsWith(${JSON.stringify(OLAP_PREFIX)}) || lower.startsWith(${JSON.stringify(STAMP_PREFIX)}) || lower === ${JSON.stringify(WRITES_TABLE)} || lower === ${JSON.stringify(WRITER_TABLE)}; };
+const hidden = (name) => { const lower = name.toLowerCase(); return lower.startsWith(${JSON.stringify(HISTORY_PREFIX)}) || lower.startsWith(${JSON.stringify(DELETED_PREFIX)}) || lower.startsWith(${JSON.stringify(OLAP_PREFIX)}) || lower.startsWith(${JSON.stringify(STAMP_PREFIX)}) || lower.startsWith(${JSON.stringify(INTAKE_PREFIX)}) || lower === ${JSON.stringify(WRITES_TABLE)} || lower === ${JSON.stringify(WRITER_TABLE)}; };
 const TRIGGER = ${JSON.stringify(TRIGGER_PREFIX)};
 const readAuthorizer = (tables) => (code, a, b, database) => {
   if (code === C.SQLITE_SELECT || code === C.SQLITE_RECURSIVE) return C.SQLITE_OK;

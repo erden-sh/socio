@@ -266,12 +266,51 @@ export class IssueStore implements IssueTitles, BoardIssues {
     }
 
     /** Files an issue under the next number; numbers are never reused. */
-    async create(
+    create(
         input: IssueInput,
         actorId: string,
         now = Date.now(),
         source: IssueSource = 'web',
         number?: number,
+    ): Promise<Issue> {
+        return this.file(input, actorId, now, source, number);
+    }
+
+    /**
+     * Files an issue under a filing key, once: a second call with the same
+     * key (a retry after a crash, another runtime) files nothing and answers
+     * the first one's id, even when it was deleted since.
+     */
+    async createOnce(
+        input: IssueInput,
+        actorId: string,
+        filingKey: string,
+        now = Date.now(),
+    ): Promise<{ issueId: string; created: boolean }> {
+        const filed = await this.repos.issues.idByFilingKey(filingKey);
+        if (filed) {
+            return { issueId: filed, created: false };
+        }
+        try {
+            const issue = await this.file(input, actorId, now, 'web', undefined, filingKey);
+            return { issueId: issue.id, created: true };
+        } catch (error) {
+            // Filed meanwhile by another: its unique key refused this one.
+            const raced = await this.repos.issues.idByFilingKey(filingKey);
+            if (raced) {
+                return { issueId: raced, created: false };
+            }
+            throw error;
+        }
+    }
+
+    private async file(
+        input: IssueInput,
+        actorId: string,
+        now: number,
+        source: IssueSource,
+        number?: number,
+        filingKey?: string,
     ): Promise<Issue> {
         const data = issueInput.parse(input);
         this.checkAssignee(data.assigneeId);
@@ -280,24 +319,27 @@ export class IssueStore implements IssueTitles, BoardIssues {
                 const next = number ?? (await this.repos.issues.nextNumber());
                 const status = data.status ?? 'triage';
                 const id = randomUUID();
-                await this.repos.issues.insert({
-                    id,
-                    number: next,
-                    title: data.title,
-                    body: data.body ?? '',
-                    status,
-                    priority: data.priority ?? 'medium',
-                    kind: data.kind ?? 'bug',
-                    area: data.area ?? null,
-                    labels: data.labels ?? [],
-                    reporterId: actorId,
-                    assigneeId: data.assigneeId ?? null,
-                    resolution: data.resolution || null,
-                    source,
-                    createdAt: now,
-                    updatedAt: now,
-                    closedAt: CLOSED_ISSUE_STATUSES.includes(status) ? now : null,
-                });
+                await this.repos.issues.insert(
+                    {
+                        id,
+                        number: next,
+                        title: data.title,
+                        body: data.body ?? '',
+                        status,
+                        priority: data.priority ?? 'medium',
+                        kind: data.kind ?? 'bug',
+                        area: data.area ?? null,
+                        labels: data.labels ?? [],
+                        reporterId: actorId,
+                        assigneeId: data.assigneeId ?? null,
+                        resolution: data.resolution || null,
+                        source,
+                        createdAt: now,
+                        updatedAt: now,
+                        closedAt: CLOSED_ISSUE_STATUSES.includes(status) ? now : null,
+                    },
+                    filingKey,
+                );
                 await this.event(id, actorId, source === 'import' ? 'imported' : 'created', null, status, now);
                 const created = await this.require(next);
                 if (source !== 'import') {

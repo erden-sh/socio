@@ -424,6 +424,12 @@ export const REFERENCES: Reference[] = [
     // Admins' data API tokens: who made and who revoked each (`system` too).
     history('data_api_tokens', 'createdBy', 'users'),
     history('data_api_tokens', 'revokedBy', 'users'),
+    // Admins' intake tokens and the board cards their rows filed: who made, revoked and is credited.
+    history('data_intake_tokens', 'datasetId', 'datasets'),
+    history('data_intake_tokens', 'createdBy', 'users'),
+    history('data_intake_tokens', 'revokedBy', 'users'),
+    history('data_intake_cards', 'createdBy', 'users'),
+    history('data_intake_cards', 'datasetId', 'datasets'),
     // A column's field setting (CB-451) goes with its dataset; who last saved it is history.
     owns('data_field_settings', 'datasetId', 'datasets'),
     history('data_field_settings', 'updatedBy', 'users'),
