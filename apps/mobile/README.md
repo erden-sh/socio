@@ -490,6 +490,7 @@ host: on Android `adb shell run-as <id> find .` (a debuggable build) and the ext
 | `getting-in-sheet.yaml`          | 1 codes | The `w` link, then SignIn's Continue: the workspace's web sign-in in the sheet (Chrome's tab on Android), Ada's password and the Continue page, back through the verified callback to Home.                                                                                                                                                                                                                                         |
 | `getting-in-email.yaml`          | 1 codes | "Email me a code" on A: the code the SMTP sink got, typed in, lands on A.                                                                                                                                                                                                                                                                                                                                                           |
 | `sign-in-code-boxes.yaml`        | 1 codes | The code's 8 boxes, 4 – 4 (CB-575): typed symbols fill them; a wrong code signs in by itself on its last box, then empties them and says 4 tries left; the real code pasted as `abcd efgh` lands on A. `--env SHOT=<name>` names the shots; run it light, dark and at font scale 2.0.                                                                                                                                               |
+| `social-email-code.yaml`         | 2       | Google's emailed code (`--social --social-code`, `--env ACCOUNT=ben`): `not_linked` on B, which can't email one; on A the code screen, a wrong code's tries left, Send a new code after 30 s, then it signs in.                                                                                                                                                                                                                     |
 | `getting-in-telegram.yaml`       | 2 codes | "Send a code to my Telegram" on B: the code the fake Telegram got, typed in, lands on B.                                                                                                                                                                                                                                                                                                                                            |
 | `add-device.yaml`                | 1 codes | Add a device: the web's QR link, Continue, the 6 digits typed on the web (never in its polls), then A's marker chat.                                                                                                                                                                                                                                                                                                                |
 | `device-erased.yaml`             | 1 codes | After `add-device.yaml`: Sign out and erase on the web; the app's next request wipes the copy in silence, Add workspace shows.                                                                                                                                                                                                                                                                                                      |
@@ -580,6 +581,20 @@ tap at its point does, so the flow takes Google on both platforms.
 ```sh
 node apps/mobile/e2e/servers.mjs --social --device emulator-5554
 node apps/mobile/e2e/run.mjs --credentials <file> --env PROVIDER=google apps/mobile/e2e/flows/social-sign-in.yaml
+```
+
+**The emailed code** (docs/specs/SOCIAL-SIGN-IN-EMAIL-CODE.md): `--social --social-code` gives workspace A
+an SMTP sink of its own, so its manifest says `socialEmailCode` and the app's redeem asks for a code;
+the other workspaces send no email, so they say nothing of it and the app sends no flag. The test
+account `ben` (ben@example.test, Ben's address, linked to nothing) then gets a 6-digit code on A, and
+`not_linked` elsewhere; the right code links it, so a second run takes another account linked to
+nothing, such as `ada` (Ada's address). `GET /web/outbox` gives A's mail, each with its `socialCode`.
+`flows/social-email-code.yaml` runs it (`--env PROVIDER=google --env ACCOUNT=ben`). With `--codes` too,
+every workspace sends email, so every one offers it.
+
+```sh
+node apps/mobile/e2e/servers.mjs --social --social-code --count 2 --device emulator-5554
+curl -s http://127.0.0.1:4549/web/outbox | jq -r '.mail[-1].socialCode'
 ```
 
 **AI reply reports** (CB-382): `servers.mjs --reports` starts the same fake cloud (with `--social` too,

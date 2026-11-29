@@ -6,15 +6,20 @@ import type { SocialProvider, WorkspaceManifest } from '@socio/shared/device-sig
 
 import { googleSignIn } from '../../modules/socio-google-signin';
 import type { StagedLogo } from '../data/logo';
+import type { SignInOutcome } from '../data/sign-in-flow';
 import {
     appleToken,
     googleToken,
     linkWithSocial,
     type ObtainToken,
     type ProviderToken,
+    resendSocialEmailCode,
+    type SocialCodePending,
+    type SocialCodeResend,
     type SocialLinkOutcome,
     type SocialSignInOutcome,
     signInWithSocial,
+    verifySocialEmailCode,
 } from '../data/social-sign-in';
 import type { AuthedFetch } from '../net/authed-fetch';
 import { deviceLabel } from '../net/sheet-sign-in';
@@ -118,7 +123,59 @@ export interface SocialSignInInput {
     readonly testAccount: string | null;
 }
 
-/** Signs in with Google or Apple and commits; a committed outcome has moved the logo and refreshed the gate. */
+/**
+ * The emailed code's challenge while the code screen asks for it (CB-570), with the logo the
+ * commit moves in: in memory only, so a kill loses it and the screen starts over. Never in a
+ * navigation param, a log or the store.
+ */
+let heldCode: { pending: SocialCodePending; logo: StagedLogo } | null = null;
+
+/** The challenge the code screen asks for, or null when there is none (or it was let go). */
+export const heldSocialCode = (): SocialCodePending | null => heldCode?.pending ?? null;
+
+/** Lets the challenge go: the code screen left, signed in, or the challenge died. */
+export function dropSocialCode(): void {
+    heldCode = null;
+}
+
+const flowDeps = () => ({
+    store: store(),
+    hash: sha256Hex,
+    fetch: appFetch,
+    userAgent: APP_USER_AGENT,
+    randomBytes,
+});
+
+/** Checks the held challenge's code; a committed outcome has moved the logo and refreshed the gate. */
+export async function verifyHeldSocialCode(code: string, signal: AbortSignal): Promise<SignInOutcome | null> {
+    const held = heldCode;
+    if (held === null) {
+        return null;
+    }
+    const outcome = await verifySocialEmailCode(held.pending, code, flowDeps(), signal);
+    if (outcome.kind === 'committed') {
+        dropSocialCode();
+    }
+    return finish(outcome, held.logo);
+}
+
+/** Emails a new code for the held challenge, keeping what the server answered. */
+export async function resendHeldSocialCode(signal: AbortSignal): Promise<SocialCodeResend | null> {
+    const held = heldCode;
+    if (held === null) {
+        return null;
+    }
+    const resent = await resendSocialEmailCode(held.pending, { fetch: appFetch, userAgent: APP_USER_AGENT }, signal);
+    if (resent.kind === 'resent' && heldCode === held) {
+        heldCode = { ...held, pending: resent.pending };
+    }
+    return resent;
+}
+
+/**
+ * Signs in with Google or Apple and commits; a committed outcome has moved the logo and refreshed the
+ * gate. An `email-code` outcome holds its challenge here for the code screen (`heldSocialCode`).
+ */
 export async function socialSignIn(input: SocialSignInInput): Promise<SocialSignInOutcome> {
     const outcome = await signInWithSocial(
         {
@@ -134,6 +191,9 @@ export async function socialSignIn(input: SocialSignInInput): Promise<SocialSign
         },
         { store: store(), hash: sha256Hex, sha256Hex, fetch: appFetch, userAgent: APP_USER_AGENT, randomBytes },
     );
+    if (outcome.kind === 'email-code') {
+        heldCode = { pending: outcome.pending, logo: input.logo };
+    }
     return outcome.kind === 'signed' ? { kind: 'signed', outcome: await finish(outcome.outcome, input.logo) } : outcome;
 }
 

@@ -635,6 +635,25 @@ Signing in is `src/net/sign-in.ts` and `sign-in-copy.ts`, then
   unsigned token only `e2e/fake-cloud.mjs` verifies (servers.mjs `--social`, README). The nonce, the ID
   token and the server client id are in no log, problem, outcome, stored byte or navigation param
   (`tests/social-sign-in.test.ts`).
+  **The emailed code** (docs/specs/SOCIAL-SIGN-IN-EMAIL-CODE.md): an unlinked account whose address the
+  provider isn't the authority for gets a 6-digit code by email. The redeem carries `emailCode: true`
+  only when the manifest the sign-in checked against has `methods.socialEmailCode`
+  (`socialEmailCodeOffered`; missing is false, and an older server's strict body refuses the field:
+  `signInAndCommit`'s stage gets that manifest). Its 202 `email_code_sent` (no cookie) is the outcome
+  `email-code` with a `SocialCodePending` (challenge, the redeem's install id, the masked address), held
+  in `src/platform/social-sign-in.ts`'s memory only and let go when the screen leaves; SignIn opens
+  `SocialCode` (`screens/social-code.tsx`, params only the origin and host): "We sent a code to the email
+  on your account, a•••@example.com" (as given), `CodeBoxes` as one group of 6 digits on the number pad,
+  sent on the 6th digit or a paste (`socialCodeToSubmit`), no submit button. `verifySocialEmailCode`
+  (`POST …/social/code/verify {challenge, code, installId}`) goes through `signInAndCommit` with the
+  redeem's install id (`installId`), so the person check and the commit are the redeem's. Refusals
+  (`socialCodeRefusal`): `code_invalid` empties the boxes and says the tries left (5); `code_expired`,
+  `not_linked`, `method_off` and `deactivated` are a dead challenge (Start over, back to SignIn), worded
+  with the social copy; a 429 waits its `Retry-After` (a minute without one). "Send a new code"
+  (`resendSocialEmailCode`, `…/code/resend {challenge, installId}`, no session) waits 30 s after each
+  email (`socialResendSeconds`), 3 emails a challenge (`socialCanResend`); "Sign in another way" goes
+  back. The challenge and the code are in no log or stored byte (`tests/social-email-code.test.ts`).
+  servers.mjs `--social-code` makes workspace A able to send one (README).
 - **Invites, when the app is installed first:** with the admin's "Invites open the Socio app" on, an
   invite or password link is `…/<variant path>/i/<host>#t=<token>` (`readInviteLink` in
   `src/net/invite.ts`, this build's link host and variant only). It is held in memory

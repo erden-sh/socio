@@ -383,3 +383,52 @@ export function signInMethodRows(
         return link === null && !canLink ? [] : [{ provider, link, canLink }];
     });
 }
+
+// The emailed code (docs/specs/SOCIAL-SIGN-IN-EMAIL-CODE.md): when a Google or Apple account isn't
+// linked yet and the provider isn't the authority for the account's address, the server emails the
+// account a 6-digit code. The rules the app keeps, under Node.
+
+/**
+ * Whether the redeem may carry `emailCode: true`: the manifest's `methods.socialEmailCode`. Missing
+ * (an older server, no manifest) is no: that server's strict body would refuse the field.
+ */
+export function socialEmailCodeOffered(manifest: WorkspaceManifest | null): boolean {
+    return manifest?.methods.socialEmailCode === true;
+}
+
+/** The code's boxes: one group of 6 digits. */
+export const SOCIAL_CODE_GROUPS = [6] as const;
+export const SOCIAL_CODE_LENGTH = 6;
+/** Wrong codes a challenge takes (the server's CODE_TRIES): the fifth wrong one kills it. */
+export const SOCIAL_CODE_TRIES = 5;
+/** Emails a challenge takes, the first included (the server's CODE_SENDS). */
+export const SOCIAL_CODE_SENDS = 3;
+/** How long after each email "Send a new code" waits (the server's CODE_RESEND_MS). */
+export const SOCIAL_CODE_RESEND_MS = 30_000;
+
+/** The 6 digits when the field holds exactly them (spaces and dashes aside), else null. */
+export function socialCodeOf(text: string): string | null {
+    const bare = text.replace(/[\s-]/g, '');
+    return /^\d{6}$/.test(bare) ? bare : null;
+}
+
+/** A whole code to send now: the field holds 6 digits it didn't before (a 6th digit, a paste). */
+export function socialCodeToSubmit(previous: string, next: string): string | null {
+    const code = socialCodeOf(next);
+    return code !== null && code !== socialCodeOf(previous) ? code : null;
+}
+
+/**
+ * Whole seconds before "Send a new code" may be pressed, 0 once it may. A clock that went back
+ * waits the full 30 seconds.
+ */
+export function socialResendSeconds(sentAt: number, now: number): number {
+    const since = now - sentAt;
+    if (since < 0) {
+        return Math.ceil(SOCIAL_CODE_RESEND_MS / 1000);
+    }
+    return Math.max(0, Math.ceil((SOCIAL_CODE_RESEND_MS - since) / 1000));
+}
+
+/** Whether a challenge that has had `sends` emails may ask for another. */
+export const socialCanResend = (sends: number) => sends < SOCIAL_CODE_SENDS;

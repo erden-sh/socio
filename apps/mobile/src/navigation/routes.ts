@@ -261,6 +261,9 @@ export const ROUTES = {
     // A sign-in code by email or Telegram: from SignIn's "Email me a code" or "Send a code to
     // my Telegram", or from the code's link after a kill (links.ts `openRoute`), never by a path.
     SignInCode: { gates: ['add-workspace'], preset: page({ title: '' }) },
+    // A Google or Apple sign-in's emailed code: only from SignIn, never by a path. Its challenge
+    // stays in memory (platform/social-sign-in.ts), never in a param or the navigation state.
+    SocialCode: { gates: ['add-workspace'], preset: page({ title: '' }) },
     // Add a device, on the new device: only from the QR code's link (links.ts `openRoute`),
     // never by a path, so nothing of the link goes into the navigation state.
     AddDevice: { gates: ['add-workspace'], preset: page({ title: '' }) },

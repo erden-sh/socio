@@ -8,7 +8,7 @@
 //   node apps/mobile/e2e/servers.mjs [--count 1-3 | --ports 4351,4352,4353]
 //       [--model-port 4550] [--control 4549] [--device <serial>] [--no-adb] [--once]
 //       [--capture <dir>] [--no-rooms] [--dev-links] [--codes] [--feature-flags <list>]
-//       [--social] [--reports] [--cloud-port <port>]
+//       [--social [--social-code]] [--reports] [--cloud-port <port>]
 //
 // Every child gets an environment built from scratch (PATH, plus the
 // recipe's settings), so no key or token from the shell reaches a server.
@@ -31,6 +31,11 @@
 // and a fake Telegram of its own (web-side.mjs), and the control port plays Ada
 // on the web: the codes sent, Add a device's QR code and 6 digits, and Sign out
 // and erase (README, Getting in).
+// With --social-code (CB-570, docs/specs/SOCIAL-SIGN-IN-EMAIL-CODE.md) workspace A also sends email,
+// to an SMTP sink of its own, so its manifest says `socialEmailCode` and an unlinked test account
+// whose address is an account's (`ben`: ben@example.test) gets the emailed code; the others send no
+// email, so the same account there is `not_linked` (no flag sent). `GET /web/outbox` gives A's mail,
+// each with its 6-digit `socialCode`.
 // With --reports (CB-382) every workspace enrolls with the fake cloud, which grants
 // `reports:write` and is the reports collector too, and Ada turns "Share AI reply
 // reports with Ingenio" on; the control port's `/web/reports` turns it off and on,
@@ -70,6 +75,8 @@ export const DEFAULT_CONTROL_PORT = 4549;
 export const DEFAULT_CLOUD_PORT = 4548;
 /** Cy (deactivated) is linked to Google and Apple as this test account, for the `deactivated` refusal. */
 export const CY_SOCIAL_ACCOUNT = 'cy-test';
+/** --social-code: the test account whose address (ben@example.test) is Ben's, linked to nothing. */
+export const BEN_SOCIAL_ACCOUNT = 'ben';
 
 /** Fixed: these servers are local and hold made-up accounts only. */
 export const SESSION_SECRET = 'socio-e2e-local-session-secret-not-for-real-use';
@@ -116,6 +123,7 @@ const USAGE = `Usage: node apps/mobile/e2e/servers.mjs [options]
   --feature-flags <l>  FEATURE_FLAGS for every workspace (datasets-in-spaces=on, CB-469)
   --codes              sign-in codes: an SMTP sink and a fake Telegram per workspace, email on A, Telegram elsewhere
   --social             Google and Apple sign-in (CB-570): every workspace enrolls with a fake cloud that verifies test accounts
+  --social-code        with --social: workspace A emails a code to link an unlinked test account (${'`'}ben${'`'}), the others can't
   --reports            AI reply reports (CB-382): the fake cloud grants reports:write and collects them; Ada shares them
   --cloud-port <port>  the fake cloud's port (default ${DEFAULT_CLOUD_PORT})`;
 
@@ -151,6 +159,7 @@ export function parseServerArgs(argv, env = {}) {
             'feature-flags': { type: 'string' },
             codes: { type: 'boolean', default: false },
             social: { type: 'boolean', default: false },
+            'social-code': { type: 'boolean', default: false },
             reports: { type: 'boolean', default: false },
             'cloud-port': { type: 'string' },
             help: { type: 'boolean', short: 'h', default: false },
@@ -183,6 +192,9 @@ export function parseServerArgs(argv, env = {}) {
     const control = values.control === undefined ? DEFAULT_CONTROL_PORT : port(values.control, '--control');
     const cloudPort =
         values['cloud-port'] === undefined ? DEFAULT_CLOUD_PORT : port(values['cloud-port'], '--cloud-port');
+    if (values['social-code'] && !values.social) {
+        throw new Error('--social-code is for --social.');
+    }
     const cloud = values.social || values.reports;
     if (values['cloud-port'] !== undefined && !cloud) {
         throw new Error('--cloud-port is for --social or --reports.');
@@ -204,6 +216,7 @@ export function parseServerArgs(argv, env = {}) {
         featureFlags: values['feature-flags'],
         codes: values.codes,
         social: values.social ? { cloudPort } : null,
+        socialCode: values['social-code'],
         reports: values.reports ? { cloudPort } : null,
     };
 }
@@ -212,10 +225,11 @@ export function parseServerArgs(argv, env = {}) {
  * One server's environment, from scratch: PATH and the recipe's settings,
  * nothing from the shell or a .env. The provider is the fake model. Rooms
  * start on unless `rooms` is false (`--no-rooms`).
- * With `channels` (--codes), SMTP to the sink and Telegram to the fake Bot API.
+ * With `channels` (--codes), SMTP to the sink and Telegram to the fake Bot API; with `mail`
+ * (--social-code's workspace A), SMTP to the sink alone.
  * With `cloud` (--social, --reports), the fake cloud's issuer and one enrollment token for this server,
  * and with its `reports` the collector's origin (the fake's own).
- * @param {{ port: number, home: string, modelPort: number, path?: string, rooms?: boolean, devLinks?: boolean, featureFlags?: string, channels?: { smtpPort: number, telegramRoot: string }, cloud?: { issuer: string, token: string, reports?: boolean } }} options
+ * @param {{ port: number, home: string, modelPort: number, path?: string, rooms?: boolean, devLinks?: boolean, featureFlags?: string, channels?: { smtpPort: number, telegramRoot: string }, mail?: { smtpPort: number }, cloud?: { issuer: string, token: string, reports?: boolean } }} options
  * @returns {Record<string, string>}
  */
 export function serverEnv({
@@ -226,6 +240,7 @@ export function serverEnv({
     rooms = true,
     devLinks = false,
     channels,
+    mail,
     featureFlags,
     cloud,
 }) {
@@ -247,6 +262,7 @@ export function serverEnv({
         OPENAI_MODEL: 'fake-model',
         OPENAI_API_KEY: 'unused',
         TELEGRAM_BOT_TOKEN: '',
+        ...(mail ? { SMTP_URL: `smtp://127.0.0.1:${mail.smtpPort}`, SMTP_FROM: 'socio@example.test' } : {}),
         ...(channels
             ? {
                   SMTP_URL: `smtp://127.0.0.1:${channels.smtpPort}`,
@@ -283,7 +299,7 @@ export function serverEnv({
  * letter, so a flow can tell the workspaces apart and see the archived chat
  * left out of the list. With `rooms` false (`--no-rooms`) Rooms stay off and
  * there is no room (`room: null`), so a flow can empty the chat list.
- * @param {{ ports: number[], modelPort: number, dir: string, path?: string, rooms?: boolean, devLinks?: boolean, featureFlags?: string, channels?: Array<{ smtpPort: number, telegramRoot: string }>, clouds?: Array<{ issuer: string, token: string, reports?: boolean }> }} options
+ * @param {{ ports: number[], modelPort: number, dir: string, path?: string, rooms?: boolean, devLinks?: boolean, featureFlags?: string, channels?: Array<{ smtpPort: number, telegramRoot: string }>, mails?: Array<{ smtpPort: number } | undefined>, clouds?: Array<{ issuer: string, token: string, reports?: boolean }> }} options
  */
 export function seedPlan({
     ports,
@@ -294,6 +310,7 @@ export function seedPlan({
     devLinks = false,
     featureFlags,
     channels,
+    mails,
     clouds,
 }) {
     if (ports.length < 1 || ports.length > LETTERS.length) {
@@ -317,6 +334,7 @@ export function seedPlan({
                 devLinks,
                 featureFlags,
                 channels: channels?.[index],
+                mail: mails?.[index],
                 cloud: clouds?.[index],
             }),
             workspaceName: `Workspace ${letter}`,
@@ -1333,6 +1351,12 @@ async function main() {
             `SMTP sinks and fake Telegrams on ${channelSet.map(({ sink, telegram }) => `${sink.port} ${telegram.apiRoot}`).join(', ')}`,
         );
     }
+    // --social-code without --codes: workspace A's own SMTP sink, so it alone can email a code.
+    /** @type {Awaited<ReturnType<typeof smtpSink>> | null} */
+    const codeSink = options.socialCode && !options.codes ? await smtpSink() : null;
+    if (codeSink) {
+        say(`SMTP sink for A's Google and Apple codes on ${codeSink.port}`);
+    }
     // --social and --reports: the fake cloud services, and one enrollment token per workspace.
     const cloudPort = (options.social ?? options.reports)?.cloudPort;
     const cloud = cloudPort === undefined ? null : await fakeCloud(cloudPort, { reports: options.reports !== null });
@@ -1362,6 +1386,7 @@ async function main() {
         channels: options.codes
             ? channelSet.map(({ sink, telegram }) => ({ smtpPort: sink.port, telegramRoot: telegram.apiRoot }))
             : undefined,
+        mails: codeSink ? [{ smtpPort: codeSink.port }] : undefined,
     });
     /** @type {Map<string, number[]>} */
     const issueNumbers = new Map();
@@ -1408,6 +1433,10 @@ async function main() {
             linkSocial(server.env.DATABASE_PATH, ACCOUNTS[2].email, CY_SOCIAL_ACCOUNT);
             await socialOffered(server);
             say(`${server.letter}: Google and Apple offered; Cy linked as ${CY_SOCIAL_ACCOUNT}`);
+            if (options.socialCode) {
+                const offers = await socialCodeOffered(server);
+                say(`${server.letter}: ${offers ? 'emails' : "can't email"} a code for ${BEN_SOCIAL_ACCOUNT}`);
+            }
         }
         issueNumbers.set(server.letter, seeded.numbers);
         rooms.set(server.letter, seeded.room);
@@ -1434,6 +1463,16 @@ async function main() {
             ? {
                   social: {
                       cy: CY_SOCIAL_ACCOUNT,
+                      ...(options.socialCode
+                          ? {
+                                emailCode: {
+                                    account: BEN_SOCIAL_ACCOUNT,
+                                    servers: servers
+                                        .filter((_, index) => options.codes || index === 0)
+                                        .map((entry) => entry.letter),
+                                },
+                            }
+                          : {}),
                       refusals: ['refuse-invalid', 'refuse-nonce', 'refuse-many', 'refuse-unavailable'],
                   },
               }
@@ -1487,7 +1526,7 @@ async function main() {
         return;
     }
     let restarting = Promise.resolve();
-    const web = webControl(servers, channelSet, password, cloud);
+    const web = webControl(servers, channelSet, password, cloud, codeSink);
     const control = createHttpServer((request, response) => {
         const url = new URL(request.url ?? '/', 'http://127.0.0.1');
         if (url.pathname.startsWith('/web/')) {
@@ -1587,10 +1626,17 @@ async function socialOffered(/** @type {{ port: number, letter: string }} */ ser
     throw new Error(`${server.letter} never offered Google and Apple: did it enroll with the fake cloud?`);
 }
 
+/** Whether the workspace's manifest says it can email a Google or Apple code (`socialEmailCode`). */
+async function socialCodeOffered(/** @type {{ port: number }} */ server) {
+    const answer = await fetch(`http://127.0.0.1:${server.port}/.well-known/socio/workspace`);
+    return answer.ok && (await answer.json())?.methods?.socialEmailCode === true;
+}
+
 /**
  * The control port's `/web/` routes, Ada on the web of workspace
  * `?letter=` (A by default), each answering JSON:
- * `GET /web/outbox` the codes sent by email and Telegram (--codes);
+ * `GET /web/outbox` the codes sent by email and Telegram (--codes), or A's Google and Apple codes
+ * (--social-code), each mail with its `socialCode`;
  * `POST /web/pair` a new Add a device QR code (`{ link }`), polled every 2 s as the page does;
  * `POST /web/confirm?digits=` the 6 digits typed on the page;
  * `POST /web/other` another device claims that QR code first (its digits and redeem's answer);
@@ -1604,8 +1650,9 @@ async function socialOffered(/** @type {{ port: number, letter: string }} */ ser
  * @param {Array<{ sink: { mail: any[] }, telegram: { calls: any[] } }>} channelSet
  * @param {string} password
  * @param {Awaited<ReturnType<typeof fakeCloud>> | null} [cloud]
+ * @param {{ mail: any[] } | null} [codeSink] --social-code's sink for workspace A, without --codes
  */
-function webControl(servers, channelSet, password, cloud = null) {
+function webControl(servers, channelSet, password, cloud = null, codeSink = null) {
     /** @type {Map<string, { call: Awaited<ReturnType<typeof webSession>>, pairing: ReturnType<typeof webPairing> }>} */
     const sessions = new Map();
     const of = async (/** @type {string} */ letter) => {
@@ -1626,8 +1673,11 @@ function webControl(servers, channelSet, password, cloud = null) {
         const route = `${method} ${url.pathname}`;
         if (route === 'GET /web/outbox') {
             const index = servers.findIndex((entry) => entry.letter === letter);
+            if (!channelSet[index] && codeSink && index === 0) {
+                return outbox(codeSink, null);
+            }
             if (!channelSet[index]) {
-                throw new Error('No sign-in code channels: start servers.mjs with --codes.');
+                throw new Error('No sign-in code channels: start servers.mjs with --codes (or --social-code, for A).');
             }
             return outbox(channelSet[index].sink, channelSet[index].telegram);
         }
