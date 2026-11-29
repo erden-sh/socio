@@ -318,11 +318,16 @@ jobs:
           - socio-coding
           - company-brain-supervisor
     steps:
+      # By exact name: a pattern like digests-company-brain-* would also
+      # match company-brain-apps' and the other company-brain-* artifacts.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          name: digests-${{ matrix.image }}-amd64
           path: /tmp/digests
-          pattern: digests-${{ matrix.image }}-*
-          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: digests-${{ matrix.image }}-arm64
+          path: /tmp/digests
       - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
         with:
           registry: ${{ env.REGISTRY }}

@@ -149,7 +149,29 @@ describe('release-images.yml', () => {
             'socio-coding',
             'company-brain-supervisor',
         ]);
-        expect(merge).toContain('pattern: digests-${{ matrix.image }}-*');
+        // Each image's two digests by exact name, never a pattern: the
+        // company-brain-* images share a prefix.
+        expect(merge).not.toMatch(/pattern:/);
+        const downloads = [...merge.matchAll(/download-artifact@\S+\n {8}with:\n {10}name: (.+)\n/g)].map(
+            (match) => match[1],
+        );
+        expect(downloads).toEqual(['digests-${{ matrix.image }}-amd64', 'digests-${{ matrix.image }}-arm64']);
+        // Those names are exactly what the build jobs upload, and are unique per build.
+        const images = [
+            'company-brain',
+            'company-brain-apps',
+            'company-brain-coding-git',
+            'socio-coding',
+            'company-brain-supervisor',
+        ];
+        const uploaded = images.flatMap((image) => ['amd64', 'arm64'].map((arch) => `digests-${image}-${arch}`));
+        for (const image of images) {
+            const wanted = downloads.map((name) => name.replace('${{ matrix.image }}', image));
+            expect(uploaded.filter((name) => wanted.includes(name))).toEqual([
+                `digests-${image}-amd64`,
+                `digests-${image}-arm64`,
+            ]);
+        }
         expect(merge).toContain('[ "${#digests[@]}" -eq 2 ]');
         expect(merge).toContain('docker buildx imagetools create \\');
         expect([...merge.matchAll(/--tag (.+?) \\$/gm)].map((match) => match[1])).toEqual([
