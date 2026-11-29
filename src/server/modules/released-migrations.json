@@ -1,5 +1,5 @@
 {
-    "release": "v0.60.0",
+    "release": "v0.60.1",
     "checksums": {
         "actors 1": "9fc7cb2d0be2e471",
         "agent-grants 1": "a35fe99c70199332",
@@ -173,6 +173,7 @@
         "runs 3": "fc2862e106915f41",
         "runs 4": "a2de6547aa98263b",
         "runs 5": "f784377534660a7f",
+        "runs 6": "e53da4e54cc46411",
         "runtime 1": "83e5fe096336c4ce",
         "runtime 2": "83ff52f4b090b1ac",
         "runtime 3": "0cffcb55c75b67ca",

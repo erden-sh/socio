@@ -29,11 +29,21 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+## v0.60.1 (2026-11-29)
+
+Socios using Gemini can use tools, and every release image now runs on ARM servers as well as x86 and is published to a public registry. Android apps older than 0.2.10 are asked to update.
+
+- Gemini tool calls work
+- Release images for ARM servers
+- A public image registry, dcr.socio.sh
+- Android recommends app 0.2.10
+
 ### Changed
 
 - **Release images now run on ARM servers too.** Every image is built for both amd64 and arm64 (for example AWS Graviton) under the same tag.
 - **Release images are also published to a public registry,** dcr.socio.sh, with the same digests, so servers can pull them without a GitHub login.
 - **Socio on Android recommends app 0.2.10.** Android apps older than 0.2.10 are asked to update: they see the update banner, which can be dismissed; nobody is refused.
+- **More of the web is ready for other languages.** The Computers, Ask, Telegram and Voice pages, charts and long lists, and the role names now take their words from the translation files. Everything is still English.
 
 ### Fixed
 
