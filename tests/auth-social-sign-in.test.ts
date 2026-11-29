@@ -1018,7 +1018,9 @@ describe('the automatic link by verified email', () => {
         expect(logs).toContain(
             `Auth: account=${ada.id} linked ${provider} sign-in automatically (its verified email).`,
         );
-        expect(logs.join('\n')).not.toMatch(/ada@|sub-ada|eyJ/i);
+        expect(logs.join('\n')).not.toMatch(/ada@|sub-ada/i);
+        // Case-sensitive: a random account id may contain "eyj".
+        expect(logs.join('\n')).not.toMatch(/eyJ/);
         // The next sign-in finds the link: no second notice.
         expect((await b.signInAs(provider, `${provider}-sub-ada`)).response.status).toBe(200);
         expect(b.mails).toHaveLength(1);
