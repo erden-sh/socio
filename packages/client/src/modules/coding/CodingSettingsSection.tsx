@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
+import { useTranslation } from '@socio/i18n/react';
 import {
     CODING_LIMITS,
     CODING_LIMIT_KEYS,
@@ -13,6 +14,7 @@ import {
     type CodingSettingsState,
     type CodingUsageRow,
 } from '@socio/shared/coding/coding-gateway';
+import { formatNumber } from '@socio/shared/locale';
 
 import { api } from '../../lib/api';
 import { SettingsCard, nativeSelect } from '../settings/AccountSettings';
@@ -29,6 +31,9 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 
+/** The name field's example: a model id, the same in every language. */
+const NAME_EXAMPLE = 'orion';
+
 /**
  * Settings → Coding (CB-239): the models coding sessions
  * may use, which repositories may send code to an outside provider, the
@@ -42,6 +47,10 @@ import { Textarea } from '@/components/ui/textarea';
  * action, with its own button.
  */
 export function CodingSettingsSection() {
+    const { t } = useTranslation(['coding.settings']);
+    // The latest t, for callbacks and effects that shouldn't run again when the language changes.
+    const latestT = useRef(t);
+    latestT.current = t;
     const [state, setState] = useState<CodingSettingsState>();
     const [error, setError] = useState('');
     const load = useCallback(
@@ -51,7 +60,9 @@ export function CodingSettingsSection() {
                     setState(next);
                     setError('');
                 })
-                .catch((e) => setError(e instanceof Error ? e.message : 'Could not load.')),
+                .catch((e) =>
+                    setError(e instanceof Error ? e.message : latestT.current('coding.settings:load-failed')),
+                ),
         [],
     );
     useEffect(() => void load(), [load]);
@@ -66,7 +77,7 @@ export function CodingSettingsSection() {
             await save(path, method, body);
             return true;
         } catch (e) {
-            toast.error(e instanceof Error ? e.message : 'Could not save.');
+            toast.error(e instanceof Error ? e.message : t('coding.settings:save-failed'));
             return false;
         }
     };
@@ -82,7 +93,7 @@ export function CodingSettingsSection() {
     if (!state) {
         return (
             <SettingsCard>
-                <p className="text-muted-foreground">Loading…</p>
+                <p className="text-muted-foreground">{t('coding.settings:loading')}</p>
             </SettingsCard>
         );
     }
@@ -109,19 +120,18 @@ type Change = (path: string, method: string, body?: unknown) => Promise<boolean>
 type Save = (path: string, method: string, body?: unknown) => Promise<void>;
 
 function ModelsCard({ state, change, save }: { state: CodingSettingsState; change: Change; save: Save }) {
+    const { t } = useTranslation(['coding.settings']);
     const [editing, setEditing] = useState<string | 'new' | undefined>();
     return (
         <SettingsCard>
             <section className="grid gap-4" data-slot="coding-models">
                 <div className="grid gap-1">
-                    <h3 className="font-medium">Models</h3>
-                    <p className="text-muted-foreground">
-                        The only models a coding session can use, each on one of the shared backends. A session uses
-                        just the model its approval card names. Models on an outside provider are offered only for the
-                        repositories you allow below; the others keep code on your own servers.
-                    </p>
+                    <h3 className="font-medium">{t('coding.settings:models.title')}</h3>
+                    <p className="text-muted-foreground">{t('coding.settings:models.description')}</p>
                 </div>
-                {state.models.length === 0 && <p className="text-muted-foreground">No models are listed yet.</p>}
+                {state.models.length === 0 && (
+                    <p className="text-muted-foreground">{t('coding.settings:models.empty')}</p>
+                )}
                 <ul className="grid gap-3">
                     {state.models.map((model) =>
                         editing === model.id ? (
@@ -141,25 +151,34 @@ function ModelsCard({ state, change, save }: { state: CodingSettingsState; chang
                                             {model.label} <span className="text-muted-foreground">({model.id})</span>
                                         </span>
                                         <span className="text-xs text-muted-foreground break-words">
-                                            {model.upstreamModel} on {model.backendLabel ?? 'a removed backend'}
-                                            {model.backendHost ? ` (${model.backendHost})` : ''} · up to{' '}
-                                            {model.maxOutputTokens.toLocaleString('en-US')} output tokens
+                                            {t('coding.settings:models.line', {
+                                                upstream: model.upstreamModel,
+                                                backend:
+                                                    model.backendLabel ?? t('coding.settings:models.removed-backend'),
+                                                host: model.backendHost ?? '',
+                                                tokens: model.maxOutputTokens,
+                                                context: model.backendHost ? 'host' : undefined,
+                                            })}
                                         </span>
                                     </div>
                                     <div className="flex flex-wrap gap-1">
                                         {model.outsideProvider ? (
-                                            <Badge variant="outline">Outside provider</Badge>
+                                            <Badge variant="outline">{t('coding.settings:models.outside')}</Badge>
                                         ) : (
-                                            <Badge variant="outline">Your servers</Badge>
+                                            <Badge variant="outline">{t('coding.settings:models.own')}</Badge>
                                         )}
-                                        {!model.enabled && <Badge variant="outline">Off</Badge>}
-                                        {!model.backendReady && <Badge variant="outline">Backend not ready</Badge>}
+                                        {!model.enabled && (
+                                            <Badge variant="outline">{t('coding.settings:models.off')}</Badge>
+                                        )}
+                                        {!model.backendReady && (
+                                            <Badge variant="outline">{t('coding.settings:models.not-ready')}</Badge>
+                                        )}
                                     </div>
                                 </div>
                                 {model.outsideProvider && <RepositoriesField model={model} save={save} />}
                                 <div className="flex flex-wrap gap-2">
                                     <Button size="sm" variant="outline" onClick={() => setEditing(model.id)}>
-                                        Edit
+                                        {t('coding.settings:models.edit')}
                                     </Button>
                                     <Button
                                         size="sm"
@@ -168,10 +187,10 @@ function ModelsCard({ state, change, save }: { state: CodingSettingsState; chang
                                             void change(
                                                 `/coding/models/${encodeURIComponent(model.id)}`,
                                                 'DELETE',
-                                            ).then((ok) => ok && toast.success('Model removed'))
+                                            ).then((ok) => ok && toast.success(t('coding.settings:models.removed')))
                                         }
                                     >
-                                        Remove
+                                        {t('coding.settings:models.remove')}
                                     </Button>
                                 </div>
                             </li>
@@ -183,12 +202,10 @@ function ModelsCard({ state, change, save }: { state: CodingSettingsState; chang
                 ) : (
                     <div>
                         <Button size="sm" disabled={!state.backends.length} onClick={() => setEditing('new')}>
-                            Add a model
+                            {t('coding.settings:models.add')}
                         </Button>
                         {!state.backends.length && (
-                            <p className="mt-2 text-muted-foreground">
-                                Add a shared backend under Settings → Platform first.
-                            </p>
+                            <p className="mt-2 text-muted-foreground">{t('coding.settings:models.no-backends')}</p>
                         )}
                     </div>
                 )}
@@ -199,6 +216,7 @@ function ModelsCard({ state, change, save }: { state: CodingSettingsState; chang
 
 /** The repositories an outside-provider model may be used for. */
 function RepositoriesField({ model, save }: { model: CodingModelView; save: Save }) {
+    const { t } = useTranslation(['coding.settings']);
     const id = useId();
     const parse = (text: string) =>
         text
@@ -214,10 +232,10 @@ function RepositoriesField({ model, save }: { model: CodingModelView; save: Save
         if (list.every((item) => normalRepository(item))) {
             auto.edit({ text: list.join('\n') });
         }
-        void auto.commit('Repositories saved', ({ text }) => {
+        void auto.commit(t('coding.settings:repositories.saved'), ({ text }) => {
             const bad = parse(text).find((item) => !normalRepository(item));
             if (bad) {
-                return `“${bad}” is not owner/name.`;
+                return t('coding.settings:repositories.invalid', { name: bad });
             }
         });
     };
@@ -225,7 +243,10 @@ function RepositoriesField({ model, save }: { model: CodingModelView; save: Save
         <div className="grid gap-1.5">
             <div className="flex items-baseline justify-between gap-3">
                 <label htmlFor={id} className="text-xs font-medium">
-                    Allowed for these repositories (code from them goes to {model.backendHost ?? 'this provider'})
+                    {t('coding.settings:repositories.label', {
+                        host: model.backendHost ?? '',
+                        context: model.backendHost ? undefined : 'unknown',
+                    })}
                 </label>
                 <SaveStatusNote status={auto.status} />
             </div>
@@ -233,7 +254,7 @@ function RepositoriesField({ model, save }: { model: CodingModelView; save: Save
                 id={id}
                 rows={2}
                 value={auto.value.text}
-                placeholder="owner/name, one a line"
+                placeholder={t('coding.settings:repositories.placeholder')}
                 onChange={(event) => auto.edit({ text: event.target.value })}
                 onBlur={commit}
             />
@@ -271,6 +292,7 @@ function ModelForm({
     onDone: () => void;
     save: Save;
 }) {
+    const { t } = useTranslation(['coding.settings']);
     const id = useId();
     const firstBackend = state.backends[0];
     const auto = useAutosave<Values>(
@@ -307,16 +329,16 @@ function ModelForm({
         const output = Number(values.maxOutput);
         const window = values.context.trim() ? Number(values.context) : null;
         if (!CODING_MODEL_ID.test(values.name)) {
-            return 'The name is lowercase letters, digits, periods, dashes and underscores.';
+            return t('coding.settings:form.invalid-name');
         }
         if (!values.label.trim() || !values.upstream.trim()) {
-            return 'Give the model a label and an upstream model.';
+            return t('coding.settings:form.missing');
         }
         if (!Number.isInteger(output) || output < 1) {
-            return 'Max output tokens is a whole number.';
+            return t('coding.settings:form.invalid-output');
         }
         if (window !== null && (!Number.isInteger(window) || window < 1024)) {
-            return 'The context window is at least 1 024 tokens.';
+            return t('coding.settings:form.invalid-context', { min: 1024 });
         }
     };
     const { value } = auto;
@@ -332,10 +354,11 @@ function ModelForm({
             maxOutput: value.maxOutput.trim(),
             context: value.context.trim(),
         });
-        void auto.commit('Model saved', check);
+        void auto.commit(t('coding.settings:form.saved'), check);
     };
     /** A select or a checkbox: saved at once (a model being edited). */
-    const choose = (patch: Partial<Values>) => (model ? void auto.change(patch, 'Model saved') : auto.edit(patch));
+    const choose = (patch: Partial<Values>) =>
+        model ? void auto.change(patch, t('coding.settings:form.saved')) : auto.edit(patch);
     const [adding, setAdding] = useState(false);
     const add = async () => {
         const problem = check(value);
@@ -346,10 +369,10 @@ function ModelForm({
         setAdding(true);
         try {
             await put(value);
-            toast.success('Model added');
+            toast.success(t('coding.settings:form.added'));
             onDone();
         } catch (failure) {
-            auto.setError(failure instanceof Error ? failure.message : 'Could not add. Retry.');
+            auto.setError(failure instanceof Error ? failure.message : t('coding.settings:form.add-failed'));
             setAdding(false);
         }
     };
@@ -362,29 +385,29 @@ function ModelForm({
             )}
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <label className="grid gap-1" htmlFor={`${id}-name`}>
-                    <span className="text-xs text-muted-foreground">Name (what the agent asks for)</span>
+                    <span className="text-xs text-muted-foreground">{t('coding.settings:form.name')}</span>
                     <Input
                         id={`${id}-name`}
                         value={value.name}
                         disabled={!!model}
                         maxLength={64}
-                        placeholder="orion"
+                        placeholder={NAME_EXAMPLE}
                         onChange={(event) => auto.edit({ name: event.target.value })}
                     />
                 </label>
                 <label className="grid gap-1" htmlFor={`${id}-label`}>
-                    <span className="text-xs text-muted-foreground">Label (on the approval card)</span>
+                    <span className="text-xs text-muted-foreground">{t('coding.settings:form.label')}</span>
                     <Input
                         id={`${id}-label`}
                         value={value.label}
                         maxLength={80}
-                        placeholder="Homelab (qwen38)"
+                        placeholder={t('coding.settings:form.label-placeholder')}
                         onChange={(event) => auto.edit({ label: event.target.value })}
                         onBlur={commit}
                     />
                 </label>
                 <label className="grid gap-1" htmlFor={`${id}-backend`}>
-                    <span className="text-xs text-muted-foreground">Backend</span>
+                    <span className="text-xs text-muted-foreground">{t('coding.settings:form.backend')}</span>
                     <select
                         id={`${id}-backend`}
                         className={nativeSelect}
@@ -399,15 +422,23 @@ function ModelForm({
                     >
                         {state.backends.map((entry) => (
                             <option key={entry.id} value={entry.id}>
-                                {entry.label}
-                                {entry.host ? ` (${entry.host})` : ''}
-                                {entry.ready ? '' : ' — not ready'}
+                                {t('coding.settings:form.backend-option', {
+                                    label: entry.label,
+                                    host: entry.host ?? '',
+                                    context: entry.host
+                                        ? entry.ready
+                                            ? 'host'
+                                            : 'host-not-ready'
+                                        : entry.ready
+                                          ? undefined
+                                          : 'not-ready',
+                                })}
                             </option>
                         ))}
                     </select>
                 </label>
                 <label className="grid gap-1" htmlFor={`${id}-upstream`}>
-                    <span className="text-xs text-muted-foreground">Upstream model</span>
+                    <span className="text-xs text-muted-foreground">{t('coding.settings:form.upstream')}</span>
                     <Input
                         id={`${id}-upstream`}
                         value={value.upstream}
@@ -417,7 +448,7 @@ function ModelForm({
                     />
                 </label>
                 <label className="grid gap-1" htmlFor={`${id}-output`}>
-                    <span className="text-xs text-muted-foreground">Max output tokens</span>
+                    <span className="text-xs text-muted-foreground">{t('coding.settings:form.max-output')}</span>
                     <Input
                         id={`${id}-output`}
                         type="number"
@@ -429,7 +460,7 @@ function ModelForm({
                     />
                 </label>
                 <label className="grid gap-1" htmlFor={`${id}-context`}>
-                    <span className="text-xs text-muted-foreground">Context window (optional)</span>
+                    <span className="text-xs text-muted-foreground">{t('coding.settings:form.context')}</span>
                     <Input
                         id={`${id}-context`}
                         type="number"
@@ -441,7 +472,7 @@ function ModelForm({
                     />
                 </label>
                 <label className="grid gap-1" htmlFor={`${id}-outside`}>
-                    <span className="text-xs text-muted-foreground">Where code goes</span>
+                    <span className="text-xs text-muted-foreground">{t('coding.settings:form.where')}</span>
                     <select
                         id={`${id}-outside`}
                         className={nativeSelect}
@@ -449,10 +480,12 @@ function ModelForm({
                         onChange={(event) => choose({ outside: event.target.value as Outside })}
                     >
                         <option value="auto">
-                            By the backend’s address ({backend?.outsideByDefault ? 'outside provider' : 'your servers'})
+                            {t('coding.settings:form.where-auto', {
+                                context: backend?.outsideByDefault ? 'outside' : undefined,
+                            })}
                         </option>
-                        <option value="no">Your servers</option>
-                        <option value="yes">An outside provider</option>
+                        <option value="no">{t('coding.settings:form.where-no')}</option>
+                        <option value="yes">{t('coding.settings:form.where-yes')}</option>
                     </select>
                 </label>
             </div>
@@ -463,7 +496,7 @@ function ModelForm({
                         checked={value.images}
                         onCheckedChange={(next) => choose({ images: next === true })}
                     />
-                    Takes images
+                    {t('coding.settings:form.images')}
                 </label>
                 <label className="flex items-center gap-2" htmlFor={`${id}-enabled`}>
                     <Checkbox
@@ -471,22 +504,22 @@ function ModelForm({
                         checked={value.enabled}
                         onCheckedChange={(next) => choose({ enabled: next === true })}
                     />
-                    On
+                    {t('coding.settings:form.on')}
                 </label>
             </div>
             <SaveError error={auto.error} />
             <div className="flex flex-wrap gap-2">
                 {model ? (
                     <Button size="sm" variant="outline" onClick={onDone}>
-                        Done
+                        {t('coding.settings:form.done')}
                     </Button>
                 ) : (
                     <>
                         <Button size="sm" disabled={adding} onClick={() => void add()}>
-                            Add model
+                            {t('coding.settings:form.add')}
                         </Button>
                         <Button size="sm" variant="outline" onClick={onDone}>
-                            Cancel
+                            {t('coding.settings:form.cancel')}
                         </Button>
                     </>
                 )}
@@ -497,6 +530,7 @@ function ModelForm({
 
 /** The limits over the server's defaults, saved as they change (CB-308). */
 function LimitsCard({ state, save }: { state: CodingSettingsState; save: Save }) {
+    const { t } = useTranslation(['coding.settings']);
     const id = useId();
     const auto = useAutosave(
         Object.fromEntries(CODING_LIMIT_KEYS.map((key) => [key, String(state.limits[key])])) as Record<
@@ -515,13 +549,17 @@ function LimitsCard({ state, save }: { state: CodingSettingsState; save: Save })
             }),
         ) as Record<CodingLimitKey, number | null>;
     const commit = () =>
-        void auto.commit('Coding limits saved', (values) => {
+        void auto.commit(t('coding.settings:limits.saved'), (values) => {
             for (const [key, value] of Object.entries(changes(values)) as [CodingLimitKey, number | null][]) {
                 if (value === null || validCodingLimit(key, value)) {
                     continue;
                 }
                 const spec = CODING_LIMITS[key];
-                return `${spec.label}: use a whole number from ${spec.min.toLocaleString('en-US')} to ${spec.max.toLocaleString('en-US')}.`;
+                return t('coding.settings:limits.invalid', {
+                    label: t(`coding.settings:limits.${key}.label`),
+                    min: spec.min,
+                    max: spec.max,
+                });
             }
         });
     const usingDefaults = CODING_LIMIT_KEYS.every((key) => state.limits[key] === state.limitDefaults[key]);
@@ -537,9 +575,8 @@ function LimitsCard({ state, save }: { state: CodingSettingsState; save: Save })
                     commit();
                 }}
             >
-                <AutosaveHeader title="Limits" status={auto.status}>
-                    Token budgets per session, and per person and per socio over a rolling 24 hours, plus how much may
-                    run at once. There is no server-wide token budget: these bound the total.
+                <AutosaveHeader title={t('coding.settings:limits.title')} status={auto.status}>
+                    {t('coding.settings:limits.description')}
                 </AutosaveHeader>
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     {CODING_LIMIT_KEYS.map((key) => {
@@ -547,7 +584,7 @@ function LimitsCard({ state, save }: { state: CodingSettingsState; save: Save })
                         return (
                             <div key={key} className="grid content-start gap-1.5">
                                 <label htmlFor={`${id}-${key}`} className="font-medium">
-                                    {spec.label}
+                                    {t(`coding.settings:limits.${key}.label`)}
                                 </label>
                                 <Input
                                     id={`${id}-${key}`}
@@ -561,9 +598,11 @@ function LimitsCard({ state, save }: { state: CodingSettingsState; save: Save })
                                     onBlur={commit}
                                 />
                                 <p className="text-xs text-muted-foreground">
-                                    {spec.help} Server default {state.limitDefaults[key].toLocaleString('en-US')} (
-                                    {spec.env}
-                                    ).
+                                    {t(`coding.settings:limits.${key}.help`)}{' '}
+                                    {t('coding.settings:limits.default', {
+                                        value: state.limitDefaults[key],
+                                        env: spec.env,
+                                    })}
                                 </p>
                             </div>
                         );
@@ -581,11 +620,11 @@ function LimitsCard({ state, save }: { state: CodingSettingsState; save: Save })
                                 Object.fromEntries(
                                     CODING_LIMIT_KEYS.map((key) => [key, String(state.limitDefaults[key])]),
                                 ),
-                                'Coding limits back to the server’s defaults',
+                                t('coding.settings:limits.reset-done'),
                             )
                         }
                     >
-                        Use the server’s defaults
+                        {t('coding.settings:limits.reset')}
                     </Button>
                 </div>
             </form>
@@ -594,28 +633,29 @@ function LimitsCard({ state, save }: { state: CodingSettingsState; save: Save })
 }
 
 function UsageTable({ title, rows }: { title: string; rows: CodingUsageRow[] }) {
+    const { t } = useTranslation(['coding.settings']);
     return (
         <div className="grid gap-1 overflow-x-auto">
             <h4 className="text-xs font-medium">{title}</h4>
             {rows.length === 0 ? (
-                <p className="text-xs text-muted-foreground">None.</p>
+                <p className="text-xs text-muted-foreground">{t('coding.settings:usage.none')}</p>
             ) : (
                 <table className="w-full text-xs">
                     <thead className="text-muted-foreground">
                         <tr>
-                            <th className="text-left font-normal">Name</th>
-                            <th className="text-right font-normal">Requests</th>
-                            <th className="text-right font-normal">Prompt</th>
-                            <th className="text-right font-normal">Completion</th>
+                            <th className="text-left font-normal">{t('coding.settings:usage.name')}</th>
+                            <th className="text-right font-normal">{t('coding.settings:usage.requests')}</th>
+                            <th className="text-right font-normal">{t('coding.settings:usage.prompt')}</th>
+                            <th className="text-right font-normal">{t('coding.settings:usage.completion')}</th>
                         </tr>
                     </thead>
                     <tbody>
                         {rows.map((row) => (
                             <tr key={row.id}>
                                 <td className="break-words">{row.label}</td>
-                                <td className="text-right">{row.requests.toLocaleString('en-US')}</td>
-                                <td className="text-right">{row.promptTokens.toLocaleString('en-US')}</td>
-                                <td className="text-right">{row.completionTokens.toLocaleString('en-US')}</td>
+                                <td className="text-right">{formatNumber(row.requests)}</td>
+                                <td className="text-right">{formatNumber(row.promptTokens)}</td>
+                                <td className="text-right">{formatNumber(row.completionTokens)}</td>
                             </tr>
                         ))}
                     </tbody>
@@ -626,19 +666,18 @@ function UsageTable({ title, rows }: { title: string; rows: CodingUsageRow[] }) 
 }
 
 function UsageCard({ state }: { state: CodingSettingsState }) {
+    const { t } = useTranslation(['coding.settings']);
     return (
         <SettingsCard>
             <section className="grid gap-3" data-slot="coding-usage">
                 <div className="grid gap-1">
-                    <h3 className="font-medium">Usage, last 24 hours</h3>
-                    <p className="text-muted-foreground">
-                        Tokens through the model gateway. Prompts and answers are never stored, only these counts.
-                    </p>
+                    <h3 className="font-medium">{t('coding.settings:usage.title')}</h3>
+                    <p className="text-muted-foreground">{t('coding.settings:usage.description')}</p>
                 </div>
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-                    <UsageTable title="By person" rows={state.usage.persons} />
-                    <UsageTable title="By socio" rows={state.usage.socios} />
-                    <UsageTable title="By model" rows={state.usage.models} />
+                    <UsageTable title={t('coding.settings:usage.by-person')} rows={state.usage.persons} />
+                    <UsageTable title={t('coding.settings:usage.by-socio')} rows={state.usage.socios} />
+                    <UsageTable title={t('coding.settings:usage.by-model')} rows={state.usage.models} />
                 </div>
             </section>
         </SettingsCard>

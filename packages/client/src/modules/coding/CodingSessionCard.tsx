@@ -1,15 +1,11 @@
 import { GitBranch } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ComponentType } from 'react';
 
-import {
-    CODING_END_WORDS,
-    CODING_PRIVATE_LINE,
-    type CodingSessionCard,
-    type CodingSessionView,
-} from '@socio/shared/coding/coding-sessions';
-import { minutesText } from '@socio/shared/socio-access';
+import { Trans, useTranslation } from '@socio/i18n/react';
+import type { CodingSessionCard, CodingSessionView } from '@socio/shared/coding/coding-sessions';
 import { inertText } from '@socio/shared/text/inert-text';
 
+import { useOnDemand } from '../../i18n/on-demand';
 import { api, ApiError } from '../../lib/api';
 
 import { CodingExchangesSection } from './CodingExchangesSection';
@@ -29,15 +25,72 @@ import { Badge } from '@/components/ui/badge';
 const inert = (value: string, max = 2_000) => inertText(value, { max });
 const GITHUB_URL = /^https:\/\/github\.com\//;
 
-const tokens = (value: number) =>
-    value >= 1_000_000
-        ? `${(value / 1_000_000).toFixed(value % 1_000_000 ? 1 : 0)} M`
-        : value >= 1_000
-          ? `${Math.round(value / 1_000)} k`
-          : String(value);
+/** The coding agent older cards ran, before they named one (CB-326): a product's name. */
+const DEFAULT_AGENT = 'OpenCode';
+
+/** A session's state in words (coding), shared with the Computer panel's list. */
+export function useSessionState() {
+    const { t } = useTranslation(['coding']);
+    return (view: Pick<CodingSessionView, 'state' | 'endReason'>, working: boolean) => {
+        if (view.state === 'ended') {
+            return view.endReason
+                ? t(`coding:end.${view.endReason}` as 'coding:end.stopped', { defaultValue: t('coding:state.ended') })
+                : t('coding:state.ended');
+        }
+        if (view.state === 'starting') {
+            return t('coding:state.starting');
+        }
+        return working ? t('coding:state.working') : t('coding:state.ready');
+    };
+}
+
+/**
+ * Whether coding.card's words are in: loaded (on demand), and holding
+ * words in one of the page's languages, its own or a fallback. A download
+ * that failed counts as loaded for i18next, but shows only keys, so it
+ * isn't.
+ */
+function useCardWords(wanted: boolean): boolean {
+    // Only a coding card asks for coding.card; any other asks for what every page has.
+    const ready = useOnDemand(wanted ? ['coding.card'] : ['common']);
+    const { i18n } = useTranslation();
+    return (
+        wanted &&
+        ready &&
+        (i18n.languages ?? []).some((lng) => Object.keys(i18n.getResourceBundle(lng, 'coding.card') ?? {}).length > 0)
+    );
+}
+
+/**
+ * Whether an approval card's coding body (CodingStartBody,
+ * CodingRuntimeBody) shows: at once for any other card; for a coding one,
+ * once its words are in (useCardWords). Until then the body is empty, so
+ * the card's Allow waits too: nobody approves a command or a session they
+ * can't see.
+ */
+export function useCodingBodyShown(card: { kind: string } | null | undefined): boolean {
+    const coding = card?.kind === 'coding_session' || card?.kind === 'coding_runtime';
+    const words = useCardWords(coding);
+    return !coding || words;
+}
+
+/** `Component`, once coding.card's words are in (useCardWords); nothing until then. */
+export function withCardWords<P extends object>(Component: ComponentType<P>) {
+    function WithCardWords(props: P) {
+        return useCardWords(true) ? <Component {...props} /> : null;
+    }
+    WithCardWords.displayName = `WithCardWords(${Component.displayName ?? Component.name})`;
+    return WithCardWords;
+}
 
 /** The approval card's body for `coding_session_read` and `_push`. */
-export function CodingStartBody({ card }: { card: CodingSessionCard }) {
+export const CodingStartBody = withCardWords(function CodingStartBody({ card }: { card: CodingSessionCard }) {
+    const { t } = useTranslation(['coding.card']);
+    const duration =
+        card.minutes % 60 === 0
+            ? t('coding.card:hours', { count: card.minutes / 60 })
+            : t('coding.card:minutes', { count: card.minutes });
+    const agent = card.harness?.label ?? DEFAULT_AGENT;
     return (
         <div
             className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2 text-sm"
@@ -45,43 +98,50 @@ export function CodingStartBody({ card }: { card: CodingSessionCard }) {
             data-push={card.push ? 'true' : 'false'}
         >
             <p className="m-0">
-                <strong>{card.socioName}</strong> wants to work on{' '}
-                <strong className="[overflow-wrap:anywhere]">{card.repository}</strong> for you for{' '}
-                <strong>{minutesText(card.minutes)}</strong>.
+                <Trans
+                    t={t}
+                    i18nKey="coding.card:wants"
+                    values={{ socio: card.socioName, repository: card.repository, duration }}
+                    components={{ strong: <strong />, repo: <strong className="[overflow-wrap:anywhere]" /> }}
+                />
             </p>
             <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-xs">
                 {/* The coding agent and its route (CB-326); older cards ran OpenCode. */}
-                <dt className="text-muted-foreground">Coding agent</dt>
+                <dt className="text-muted-foreground">{t('coding.card:agent')}</dt>
                 <dd className="m-0" data-slot="coding-session-harness">
-                    {card.harness?.label ?? 'OpenCode'}
-                    {card.harness?.route === 'subscription'
-                        ? ', outside Socio’s gateway'
-                        : ', on Socio’s model gateway'}
+                    {t('coding.card:agent-route', {
+                        agent,
+                        context: card.harness?.route === 'subscription' ? 'subscription' : undefined,
+                    })}
                 </dd>
-                <dt className="text-muted-foreground">Base</dt>
+                <dt className="text-muted-foreground">{t('coding.card:base')}</dt>
                 <dd className="m-0 font-mono [overflow-wrap:anywhere]">{card.base}</dd>
                 {card.push && (
                     <>
-                        <dt className="text-muted-foreground">Its branch</dt>
+                        <dt className="text-muted-foreground">{t('coding.card:branch')}</dt>
                         <dd className="m-0 font-mono [overflow-wrap:anywhere]">{card.branchPattern}</dd>
                     </>
                 )}
-                <dt className="text-muted-foreground">Model</dt>
+                <dt className="text-muted-foreground">{t('coding.card:model')}</dt>
                 <dd className="m-0">
-                    {card.model.label}
-                    {card.plan
-                        ? ', on your own plan'
-                        : card.model.outsideProvider
-                          ? `, at ${card.model.host ?? 'an outside provider'}`
-                          : ', on the operator’s own servers'}
+                    {t('coding.card:model-route', {
+                        model: card.model.label,
+                        host: card.model.host ?? '',
+                        context: card.plan
+                            ? 'plan'
+                            : card.model.outsideProvider
+                              ? card.model.host
+                                  ? 'outside'
+                                  : 'outside-unknown'
+                              : undefined,
+                    })}
                 </dd>
-                <dt className="text-muted-foreground">Budget</dt>
-                <dd className="m-0">{tokens(card.budgetTokens)} tokens</dd>
+                <dt className="text-muted-foreground">{t('coding.card:budget')}</dt>
+                <dd className="m-0">{t('coding.card:budget-tokens', { n: card.budgetTokens })}</dd>
             </dl>
             {card.plan ? (
                 <p className="m-0 font-medium text-amber-700 dark:text-amber-400" data-slot="coding-session-plan">
-                    This session runs on your own {card.plan.label} plan: the repository’s code it works on goes to
-                    OpenAI through your plan, and it uses your plan’s limits.
+                    {t('coding.card:plan', { plan: card.plan.label })}
                 </p>
             ) : (
                 card.model.outsideProvider && (
@@ -89,12 +149,15 @@ export function CodingStartBody({ card }: { card: CodingSessionCard }) {
                         className="m-0 font-medium text-amber-700 dark:text-amber-400"
                         data-slot="coding-session-outside"
                     >
-                        The repository’s code it works on is sent to {card.model.host ?? 'an outside provider'}.
+                        {t('coding.card:outside', {
+                            host: card.model.host ?? '',
+                            context: card.model.host ? undefined : 'unknown',
+                        })}
                     </p>
                 )
             )}
             <div className="grid gap-0.5">
-                <span className="text-xs font-medium">It can</span>
+                <span className="text-xs font-medium">{t('coding.card:can')}</span>
                 <ul className="m-0 list-disc pl-5">
                     {card.allows.map((line) => (
                         <li key={line}>{line}</li>
@@ -104,28 +167,23 @@ export function CodingStartBody({ card }: { card: CodingSessionCard }) {
             <p className="m-0 text-muted-foreground">{card.never}</p>
             {card.visibleTo && (
                 <p className="m-0 font-medium" data-slot="coding-session-visible">
-                    {card.socioName}’s answers here are visible to everyone in {inert(card.visibleTo, 200)}.
+                    {t('coding.card:visible', { socio: card.socioName, room: inert(card.visibleTo, 200) })}
                 </p>
             )}
             <figure className="m-0 grid gap-0.5">
-                <figcaption className="text-xs text-muted-foreground">{card.socioName} says:</figcaption>
+                <figcaption className="text-xs text-muted-foreground">
+                    {t('coding.card:says', { socio: card.socioName })}
+                </figcaption>
                 <blockquote className="m-0 border-l-2 pl-2 whitespace-pre-wrap [overflow-wrap:anywhere]">
                     {inert(card.task, 600)}
                 </blockquote>
             </figure>
         </div>
     );
-}
+});
 
-function stateLabel(view: CodingSessionView) {
-    if (view.state === 'ended') {
-        return view.endReason ? (CODING_END_WORDS[view.endReason] ?? 'Ended') : 'Ended';
-    }
-    if (view.state === 'starting') {
-        return 'Setting up';
-    }
-    return view.run?.state === 'running' ? 'Working' : 'Ready';
-}
+/** The session card's words: its own and the shared states' (no route inlines them; on demand). */
+const SESSION_NAMESPACES = ['coding', 'coding.session'] as const;
 
 /** How often a live session's card asks again while something runs. */
 const POLL_MS = 3_000;
@@ -136,8 +194,13 @@ const POLL_MS = 3_000;
  * setting up or its agent works, so OpenCode's progress shows as it goes.
  */
 export function CodingSessionPanel({ id }: { id: string }) {
+    const { t } = useTranslation(['coding.session']);
+    // Its words load while the session does: nothing shows until both are in.
+    const ready = useOnDemand(SESSION_NAMESPACES);
+    const stateLabel = useSessionState();
     const [view, setView] = useState<CodingSessionView | null>(null);
-    const [error, setError] = useState<string | null>(null);
+    // Which failure, put in words at render: it may come before the words do.
+    const [error, setError] = useState<'private' | 'load-failed' | null>(null);
     const live = !view || view.state === 'starting' || (view.state === 'ready' && view.run?.state === 'running');
     useEffect(() => {
         const controller = new AbortController();
@@ -160,9 +223,7 @@ export function CodingSessionPanel({ id }: { id: string }) {
                     setError(
                         // Someone else's session (a room's other members) reads as
                         // the neutral line, nothing of it.
-                        failure instanceof ApiError && failure.status === 404
-                            ? CODING_PRIVATE_LINE
-                            : 'The session couldn’t be loaded.',
+                        failure instanceof ApiError && failure.status === 404 ? 'private' : 'load-failed',
                     );
                 },
             );
@@ -175,17 +236,20 @@ export function CodingSessionPanel({ id }: { id: string }) {
             clearInterval(timer);
         };
     }, [id, live]);
+    if (!ready) {
+        return null;
+    }
     if (error && !view) {
         return (
             <p className="m-0 text-sm text-muted-foreground" role="status">
-                {error}
+                {t(`coding.session:${error}`)}
             </p>
         );
     }
     if (!view) {
         return (
             <p className="m-0 text-sm text-muted-foreground" role="status">
-                Loading the coding session…
+                {t('coding.session:loading')}
             </p>
         );
     }
@@ -193,37 +257,39 @@ export function CodingSessionPanel({ id }: { id: string }) {
     return (
         <section
             className="grid min-w-0 max-w-full grid-cols-[minmax(0,1fr)] gap-2 rounded-[0.75rem] border p-3 text-sm"
-            aria-label={`Coding session on ${view.repository}`}
+            aria-label={t('coding.session:label', { repository: view.repository })}
             data-slot="coding-session"
             data-state={view.state}
         >
             <header className="flex min-w-0 flex-wrap items-center gap-2">
                 <GitBranch className="size-4 shrink-0" aria-hidden />
                 <strong className="min-w-0 [overflow-wrap:anywhere]">{view.repository}</strong>
-                <Badge variant={view.state === 'ended' ? 'outline' : 'secondary'}>{stateLabel(view)}</Badge>
+                <Badge variant={view.state === 'ended' ? 'outline' : 'secondary'}>
+                    {stateLabel(view, view.run?.state === 'running')}
+                </Badge>
             </header>
             <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-xs">
-                <dt className="text-muted-foreground">Branch</dt>
+                <dt className="text-muted-foreground">{t('coding.session:branch')}</dt>
                 <dd className="m-0 font-mono [overflow-wrap:anywhere]">
-                    {view.branch}
-                    <span className="text-muted-foreground"> from {view.base}</span>
+                    {view.branch}{' '}
+                    <span className="text-muted-foreground">{t('coding.session:from', { base: view.base })}</span>
                 </dd>
-                <dt className="text-muted-foreground">Model</dt>
+                <dt className="text-muted-foreground">{t('coding.session:model')}</dt>
                 <dd className="m-0">{inert(view.modelLabel, 80)}</dd>
                 {view.harnessLabel && (
                     <>
-                        <dt className="text-muted-foreground">Coding agent</dt>
+                        <dt className="text-muted-foreground">{t('coding.session:agent')}</dt>
                         <dd className="m-0">{inert(view.harnessLabel, 80)}</dd>
                     </>
                 )}
-                <dt className="text-muted-foreground">Tokens</dt>
+                <dt className="text-muted-foreground">{t('coding.session:tokens')}</dt>
                 <dd className="m-0">
-                    {tokens(view.tokens.used)} of {tokens(view.tokens.budget)}
+                    {t('coding.session:tokens-used', { used: view.tokens.used, budget: view.tokens.budget })}
                 </dd>
                 {/* Only a GitHub pull request is a link. */}
                 {view.pullRequest && GITHUB_URL.test(view.pullRequest.url) && (
                     <>
-                        <dt className="text-muted-foreground">Pull request</dt>
+                        <dt className="text-muted-foreground">{t('coding.session:pull-request')}</dt>
                         <dd className="m-0">
                             <a
                                 href={view.pullRequest.url}
@@ -231,14 +297,14 @@ export function CodingSessionPanel({ id }: { id: string }) {
                                 rel="noreferrer noopener"
                                 className="underline underline-offset-3"
                             >
-                                Draft #{view.pullRequest.number}
+                                {t('coding.session:draft', { number: view.pullRequest.number })}
                             </a>
                         </dd>
                     </>
                 )}
                 {view.denials.length > 0 && (
                     <>
-                        <dt className="text-muted-foreground">Refused</dt>
+                        <dt className="text-muted-foreground">{t('coding.session:refused')}</dt>
                         <dd className="m-0 [overflow-wrap:anywhere]">
                             {view.denials
                                 .slice(0, 3)
@@ -252,10 +318,10 @@ export function CodingSessionPanel({ id }: { id: string }) {
                 <div className="grid min-w-0 gap-1">
                     <span className="text-xs font-medium">
                         {run.state === 'running'
-                            ? 'The agent is working'
+                            ? t('coding.session:run.working')
                             : run.state === 'done'
-                              ? 'Last prompt'
-                              : 'Last prompt ended early'}
+                              ? t('coding.session:run.done')
+                              : t('coding.session:run.early')}
                     </span>
                     {run.state === 'running' && run.progress.length > 0 && (
                         <ol
@@ -276,15 +342,14 @@ export function CodingSessionPanel({ id }: { id: string }) {
                     )}
                     {run.state !== 'running' && run.changedFiles.length > 0 && (
                         <p className="m-0 text-xs text-muted-foreground">
-                            {run.changedFiles.length} file
-                            {run.changedFiles.length === 1 ? '' : 's'} changed
+                            {t('coding.session:run.changed', { count: run.changedFiles.length })}
                         </p>
                     )}
                 </div>
             )}
             {view.resultsWithheld && (
                 <p className="m-0 text-xs text-muted-foreground" data-slot="coding-session-withheld">
-                    What the agent did is hidden: you can no longer use this repository.
+                    {t('coding.session:withheld')}
                 </p>
             )}
             {/* CB-326 step 4: the live transcript + host controls. The agent's
@@ -298,7 +363,7 @@ export function CodingSessionPanel({ id }: { id: string }) {
             <CodingExchangesSection id={view.id} />
             {error && (
                 <p className="m-0 text-xs text-muted-foreground" role="status">
-                    {error}
+                    {t(`coding.session:${error}`)}
                 </p>
             )}
         </section>

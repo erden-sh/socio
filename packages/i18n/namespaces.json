@@ -75,6 +75,34 @@
         "label": "Chat · Steps of a reply",
         "where": "The expandable list of steps under a socio's reply (tools it used, thinking time) and each step's details, such as what the tool was given and what it returned."
     },
+    "coding": {
+        "label": "Coding · Session states",
+        "where": "The states and end reasons of a coding session, where a socio works on a code repository: on its card in a chat and in the Coding tab of a socio's Computer panel."
+    },
+    "coding.card": {
+        "label": "Coding · Approval cards",
+        "where": "The body of an approval card in a chat or on the Approvals page, when a socio asks to start a coding session on a repository or to run a command in one."
+    },
+    "coding.computer": {
+        "label": "Coding · Computer panel",
+        "where": "The Coding tab of a socio's Computer panel: the coding sessions on its computer, with their status, branch, age and disk use, and Stop."
+    },
+    "coding.repositories": {
+        "label": "Coding · Repositories",
+        "where": "The Repositories card on Settings › Coding: the GitHub repositories sessions may use, each one's branches, push and extraction settings, and the Git proxy's limits."
+    },
+    "coding.sandbox": {
+        "label": "Coding · Sandboxes",
+        "where": "The Sandboxes card at the bottom of Settings › Coding: the package registries a sandbox may download from and how long unused workspaces are kept."
+    },
+    "coding.session": {
+        "label": "Coding · Session card",
+        "where": "A coding session's card in a chat: its branch, model and tokens, the agent's progress and result, the live transcript with its controls, and the log of model requests."
+    },
+    "coding.settings": {
+        "label": "Coding · Settings",
+        "where": "Settings › Coding, for admins: the models coding sessions may use, their limits, personal plans, the coding agents, and the last day's usage."
+    },
     "common": {
         "label": "Everywhere · Product name",
         "where": "Words any screen may use, such as the product name Socio, which appears for example as the author of automatic comments on an issue."
@@ -238,6 +266,34 @@
     "operations.value": {
         "label": "Operations · Value",
         "where": "Admin-only Operations dashboard, Value page: how sessions end (completed, answered, abandoned), by intent, plus approvals, reactions to answers, and lists of socios and sessions."
+    },
+    "operator": {
+        "label": "Platform · Backends and subscriptions",
+        "where": "Settings › Platform, for operators only: the page's introduction, the shared inference backends with their status, tests and actions, and which personal AI subscriptions people may connect."
+    },
+    "operator.backend": {
+        "label": "Platform · Backend editor",
+        "where": "The page opened from Settings › Platform to add or edit an inference backend: its name, address, model, API key, image and token limits, and title options."
+    },
+    "operator.cloud": {
+        "label": "Platform · Cloud connection and reply reports",
+        "where": "Two cards on Settings › Platform: how this server is connected to Ingenio's cloud services, and the switch that shares AI reply reports with Ingenio, with its confirmation."
+    },
+    "operator.data": {
+        "label": "Platform · Page search and continuous copy",
+        "where": "Two cards at the bottom of Settings › Platform: page search's counts and timings by day with the index's size, and the database's continuous copy."
+    },
+    "operator.domains": {
+        "label": "Platform · Domains",
+        "where": "The Domains card on Settings › Platform: the base domain and the host names the server sets up through its proxy and DNS, their certificates, and recent operations."
+    },
+    "operator.updates": {
+        "label": "Platform · Updates",
+        "where": "The Updates card on Settings › Platform: the running version, newer releases with their upgrading steps and notes, an update in progress, the update confirmation and the release feed's settings."
+    },
+    "operator.work": {
+        "label": "Platform · Running work",
+        "where": "A card at the bottom of Settings › Platform, shown only on a development server, and its confirmation dialog, that stop every turn, task and job running now."
     },
     "pages": {
         "label": "Pages · Page view",

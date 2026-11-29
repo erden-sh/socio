@@ -1,0 +1,21 @@
+{
+    "state": {
+        "starting": "Setting up",
+        "working": "Working",
+        "ready": "Ready",
+        "ended": "Ended"
+    },
+    "end": {
+        "stopped": "Stopped",
+        "idle": "Ended after 30 minutes without a prompt",
+        "expired": "Reached its time limit",
+        "budget": "Used its token budget",
+        "revoked": "Access was ended",
+        "setup_failed": "Couldn’t set up the workspace",
+        "branch_exists": "Its branch already exists on GitHub",
+        "sandbox_lost": "Its sandbox lost its network",
+        "start_failed": "Couldn’t start",
+        "orphaned": "Ended while Socio was away",
+        "admin_stopped": "Stopped by an admin"
+    }
+}

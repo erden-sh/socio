@@ -1,0 +1,23 @@
+{
+    "title": "Heading of the development-only card on the Platform page that can stop all work running now.",
+    "description": "The card's description. A turn is one socio answering one message; a deploy is installing a new version of the server.",
+    "draining": "Added to the description after a stop that holds new work.",
+    "stop-all": "Button that opens the confirmation to stop all running work.",
+    "running.turns": "One line of what is running now: socio turns (answers being written).",
+    "running.scheduled": "One line of what is running now: scheduled tasks.",
+    "running.computer": "One line of what is running now: actions on socios' computers.",
+    "running.jobs": "One line of what is running now: runs of background jobs.",
+    "stopped.turns": "Part of the result toast's list: how many turns were stopped.",
+    "stopped.scheduled": "Part of the result toast's list: how many scheduled tasks were stopped.",
+    "stopped.computer": "Part of the result toast's list: how many computer actions were stopped.",
+    "stopped.jobs": "Part of the result toast's list: how many job runs were stopped.",
+    "stopped.line": "Toast after a stop. {{items}} is the list of what was stopped (\"2 turns, 1 job run\"), already in words.",
+    "stopped.nothing": "Toast after a stop when nothing was running.",
+    "dialog.title": "Title of the confirmation dialog before stopping all running work.",
+    "dialog.description": "The dialog's text. The quoted sentence is what each person sees in their stopped chat; translate it the same way the chat's own message is translated.",
+    "dialog.hold": "Switch in the dialog: keep new work from starting until the server restarts.",
+    "dialog.cancel": "Button that closes the dialog without stopping anything.",
+    "dialog.stop": "Button that stops all running work.",
+    "dialog.stopping": "The stop button's text while it works.",
+    "dialog.failed": "Error toast when the stop failed, without a reason from the server."
+}

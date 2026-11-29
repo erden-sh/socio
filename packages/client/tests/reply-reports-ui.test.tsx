@@ -4,9 +4,9 @@ import { StrictMode, act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import CLOUD from '@socio/i18n/locales/en-US/operator.cloud.json';
 import type { ReactionsView } from '@socio/shared/chat/reactions';
 import {
-    REPLY_REPORTS_SETTING,
     REPORT_CONFIRMATION,
     REPORT_NOTE_MAX,
     REPORT_REASONS,
@@ -535,6 +535,8 @@ async function card(user: User = ada) {
     mount(<ReplyReportsCard />, null, user);
     await act(() => tick(30));
 }
+// The card's words, as the Platform page shows them (operator.cloud).
+const REPLY_REPORTS_SETTING = CLOUD.reports;
 const setting = () => document.querySelector<HTMLElement>('[data-slot="reply-reports"]');
 const toggle = () => setting()!.querySelector<HTMLButtonElement>('[role="switch"]')!;
 

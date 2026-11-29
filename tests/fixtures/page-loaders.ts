@@ -57,7 +57,9 @@ async function routeI18n(
         | 'apps:open'
         | 'data'
         | 'data:dataset'
-        | 'media',
+        | 'media'
+        | 'operator'
+        | 'operator-backend',
 ): Promise<PageI18n> {
     return (
         (await services.i18n?.(ROUTES[id])) ?? {
@@ -261,7 +263,21 @@ export async function pageLoaders(seed: SeededWorkspace): Promise<PageLoader[]> 
             operators: true,
             kept: true,
             address: () => '/settings/operator',
-            load: (services) => services.inference(),
+            load: async (services) => ({
+                i18n: await routeI18n(services, 'operator'),
+                initial: await services.inference(),
+            }),
+        },
+        {
+            page: '/settings/operator/backends/:backendId',
+            route: 'operator-backend',
+            operators: true,
+            kept: true,
+            address: () => '/settings/operator/backends/new',
+            load: async (services) => ({
+                i18n: await routeI18n(services, 'operator-backend'),
+                initial: await services.inference(),
+            }),
         },
         {
             page: '/plugins (the catalog’s words; the page reads its plugins)',

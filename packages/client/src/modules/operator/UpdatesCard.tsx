@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { toast } from 'sonner';
 
+import { Trans, useTranslation } from '@socio/i18n/react';
+import { dateTimeFormat } from '@socio/shared/locale';
 import {
     FINISHED_PHASES,
     releasesThrough,
@@ -12,6 +14,7 @@ import {
     type UpdatesView,
 } from '@socio/shared/updates/updates';
 
+import { useOnDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
 import { LocalTime } from '../../lib/local-time';
 import { IssueMarkdown } from '../issues/IssueMarkdown';
@@ -32,34 +35,29 @@ import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
 
-const dateTime = (value: number) => new Date(value).toLocaleString();
+const when = dateTimeFormat({ dateStyle: 'medium', timeStyle: 'short' });
+const dateTime = (value: number) => when.format(value);
 const failed = (e: unknown, fallback: string) => toast.error(e instanceof Error ? e.message : fallback);
 // 16 px below md, so iOS doesn't zoom in on focus (CB-96).
 const field =
     'h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-2 text-base shadow-xs md:text-sm dark:bg-input/30';
 
-const PHASE: Record<UpdatePhase, string> = {
-    backing_up: 'Backing up',
-    checking: 'Checking',
-    applying: 'Applying',
-    verifying: 'Checking health',
-    rolling_back: 'Rolling back',
-    succeeded: 'Updated',
-    rolled_back: 'Rolled back',
-    failed: 'Not applied',
-    rollback_failed: 'Rollback failed',
-};
+/** A failure the server gave no reason for: its words are looked up at render, once they're in. */
+const NO_REASON = Symbol('no reason');
 
 const bad = (phase: UpdatePhase) => phase === 'failed' || phase === 'rolled_back' || phase === 'rollback_failed';
 
 /** The steps a release lists, as a short label. */
-function stepsLabel(release: FeedRelease) {
-    if (release.upgrading === null) {
-        return 'Notes unavailable';
-    }
-    return release.upgrading.length
-        ? `${release.upgrading.length} upgrading step${release.upgrading.length === 1 ? '' : 's'}`
-        : 'No upgrading steps';
+function useStepsLabel() {
+    const { t } = useTranslation(['operator.updates']);
+    return (release: FeedRelease) => {
+        if (release.upgrading === null) {
+            return t('operator.updates:steps.unavailable');
+        }
+        return release.upgrading.length
+            ? t('operator.updates:steps.count', { count: release.upgrading.length })
+            : t('operator.updates:steps.none');
+    };
 }
 
 /**
@@ -71,8 +69,13 @@ function stepsLabel(release: FeedRelease) {
  * Polls while an update goes on; the app restarts in the middle of one.
  */
 export function UpdatesCard() {
+    const { t } = useTranslation(['operator.updates']);
+    // The latest t, for callbacks and effects that shouldn't run again when the language changes.
+    const latestT = useRef(t);
+    latestT.current = t;
+    const ready = useOnDemand(['operator.updates']);
     const [view, setView] = useState<UpdatesView>();
-    const [loadError, setLoadError] = useState('');
+    const [loadError, setLoadError] = useState<string | typeof NO_REASON>('');
     const [busy, setBusy] = useState('');
     const [applying, setApplying] = useState<FeedRelease>();
     const load = useCallback(
@@ -82,7 +85,7 @@ export function UpdatesCard() {
                     setView(next);
                     setLoadError('');
                 })
-                .catch((e: unknown) => setLoadError(e instanceof Error ? e.message : 'Could not load updates.')),
+                .catch((e: unknown) => setLoadError(e instanceof Error ? e.message : NO_REASON)),
         [],
     );
     useEffect(() => void load(), [load]);
@@ -104,29 +107,30 @@ export function UpdatesCard() {
         try {
             await action();
         } catch (e) {
-            failed(e, 'Could not do that.');
+            failed(e, latestT.current('operator.updates:act-failed'));
         } finally {
             setBusy('');
             await load();
         }
     };
     const updaterBusy = active || !!busy;
+    if (!ready) {
+        return null;
+    }
     return (
         <Card className="mt-6" data-slot="updates">
             <CardHeader>
-                <CardTitle>Updates</CardTitle>
-                <CardDescription>
-                    Releases newer than this server, from the release feed you set below. Read each one&apos;s Upgrading
-                    steps before updating. With the updater installed, an update backs up first, changes only the image
-                    tags through Portainer, checks the new version&apos;s health and rolls back if it fails.
-                </CardDescription>
+                <CardTitle>{t('operator.updates:title')}</CardTitle>
+                <CardDescription>{t('operator.updates:description')}</CardDescription>
                 <CardAction>
                     <Button
                         variant="outline"
                         disabled={!view?.settings.feed || !!busy || !!view?.check.running}
                         onClick={() => act('check', () => api<UpdatesView>('/updates/check', 'POST'))}
                     >
-                        {busy === 'check' || view?.check.running ? 'Checking…' : 'Check now'}
+                        {busy === 'check' || view?.check.running
+                            ? t('operator.updates:checking')
+                            : t('operator.updates:check-now')}
                     </Button>
                 </CardAction>
             </CardHeader>
@@ -134,15 +138,24 @@ export function UpdatesCard() {
                 {!view && !loadError && <Skeleton className="h-24" />}
                 {loadError && (
                     <p className="text-destructive" role="status">
-                        {active ? 'The app is restarting for the update; this page reconnects on its own.' : loadError}
+                        {active
+                            ? t('operator.updates:restarting')
+                            : loadError === NO_REASON
+                              ? t('operator.updates:load-failed')
+                              : loadError}
                     </p>
                 )}
                 {view && (
                     <>
                         <div className="grid gap-1" data-slot="updates-current">
                             <p className="m-0">
-                                This server runs <strong>Socio v{view.current.version}</strong>
-                                {view.current.commit ? ` (${view.current.commit})` : ''}.
+                                <Trans
+                                    t={t}
+                                    i18nKey="operator.updates:runs"
+                                    context={view.current.commit ? 'commit' : undefined}
+                                    values={{ version: view.current.version, commit: view.current.commit ?? '' }}
+                                    components={{ strong: <strong /> }}
+                                />
                             </p>
                             <CheckLine view={view} />
                             <UpdaterLine view={view} />
@@ -157,8 +170,11 @@ export function UpdatesCard() {
                                 role="status"
                             >
                                 {view.preparing.phase === 'backing_up'
-                                    ? `Backing up before updating to ${view.preparing.target}…`
-                                    : `The update to ${view.preparing.target} did not start: ${view.preparing.error}`}
+                                    ? t('operator.updates:preparing.backing-up', { target: view.preparing.target })
+                                    : t('operator.updates:preparing.failed', {
+                                          target: view.preparing.target,
+                                          error: view.preparing.error ?? '',
+                                      })}
                             </p>
                         )}
                         {job && <JobPanel view={view} />}
@@ -201,6 +217,9 @@ export function UpdatesCard() {
  * only: nothing updates because of it.
  */
 function StaleWarning({ stale, version }: { stale: UpdateStaleness; version: string }) {
+    const { t } = useTranslation(['operator.updates']);
+    const security = stale.reason === 'security';
+    const values = { version, newest: stale.newest, window: stale.staleDays };
     return (
         <div
             role="status"
@@ -209,28 +228,28 @@ function StaleWarning({ stale, version }: { stale: UpdateStaleness; version: str
             className="grid gap-1 rounded-lg border border-amber-300/60 bg-amber-50 px-3 py-2 text-amber-950 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100"
         >
             <p className="m-0 font-medium">
-                {stale.reason === 'security'
-                    ? `${stale.security.join(', ')} ${stale.security.length === 1 ? 'fixes a security issue' : 'fix security issues'}: update soon.`
-                    : `This server is ${stale.behindDays} days behind ${stale.newest}.`}
+                {security
+                    ? t('operator.updates:stale.security', { tags: stale.security, count: stale.security.length })
+                    : t('operator.updates:stale.behind', { count: stale.behindDays ?? 0, newest: stale.newest })}
             </p>
             <p className="m-0">
-                v{version}
                 {stale.behindDays !== undefined && stale.behindDays > 0
-                    ? ` came out ${stale.behindDays} day${stale.behindDays === 1 ? '' : 's'} before ${stale.newest}`
-                    : ` is older than ${stale.newest}`}
-                {stale.reason === 'age'
-                    ? `, past the ${stale.staleDays}-day window set below.`
-                    : '. Security releases warn right away.'}{' '}
-                Read the notes below, then update.
+                    ? security
+                        ? t('operator.updates:stale.came-out-security', { ...values, count: stale.behindDays })
+                        : t('operator.updates:stale.came-out-age', { ...values, count: stale.behindDays })
+                    : security
+                      ? t('operator.updates:stale.older-security', values)
+                      : t('operator.updates:stale.older-age', values)}
             </p>
         </div>
     );
 }
 
 function CheckLine({ view }: { view: UpdatesView }) {
+    const { t } = useTranslation(['operator.updates']);
     const { check, settings } = view;
     if (!settings.feed) {
-        return <p className="m-0 text-muted-foreground">No release feed is set: set one below to see new releases.</p>;
+        return <p className="m-0 text-muted-foreground">{t('operator.updates:check.no-feed')}</p>;
     }
     return (
         <p
@@ -238,64 +257,77 @@ function CheckLine({ view }: { view: UpdatesView }) {
             data-slot="updates-check"
         >
             {check.at === undefined
-                ? 'Not checked yet.'
+                ? t('operator.updates:check.not-yet')
                 : check.ok
                   ? view.available.length
-                      ? `${view.available.length} newer release${view.available.length === 1 ? '' : 's'}.`
-                      : 'Up to date.'
-                  : `The last check failed: ${check.error}`}
+                      ? t('operator.updates:check.newer', { count: view.available.length })
+                      : t('operator.updates:check.up-to-date')
+                  : t('operator.updates:check.failed', { error: check.error ?? '' })}
             {check.at !== undefined && (
                 <>
                     {' '}
-                    Checked <LocalTime value={check.at} format={dateTime} />.
+                    <Trans
+                        t={t}
+                        i18nKey="operator.updates:check.checked"
+                        components={{ when: <LocalTime value={check.at} format={dateTime} /> }}
+                    />
                 </>
-            )}
+            )}{' '}
             {settings.checkHours
-                ? ` Checks every ${settings.checkHours} hour${settings.checkHours === 1 ? '' : 's'}.`
-                : ' Checks only when you ask.'}
+                ? t('operator.updates:check.every', { count: settings.checkHours })
+                : t('operator.updates:check.on-ask')}
         </p>
     );
 }
 
 function UpdaterLine({ view }: { view: UpdatesView }) {
+    const { t } = useTranslation(['operator.updates']);
     const { updater } = view;
     if (!updater.configured) {
         return (
             <p className="m-0 text-muted-foreground" data-slot="updates-updater">
-                No updater is installed, so updates are notify-only: apply them through your deployment (Help → Upgrades
-                and recovery).
-                {updater.error ? ` ${updater.error}.` : ''}
+                {updater.error
+                    ? t('operator.updates:updater.none-error', { error: updater.error ?? '' })
+                    : t('operator.updates:updater.none')}
             </p>
         );
     }
     if (!updater.reachable) {
         return (
             <p className="m-0 text-destructive" data-slot="updates-updater">
-                The updater is unreachable: {updater.error}
+                {t('operator.updates:updater.unreachable', { error: updater.error ?? '' })}
             </p>
         );
     }
     return (
         <p className="m-0 text-muted-foreground" data-slot="updates-updater">
-            The updater changes {updater.status?.tagKeys.join(', ')} on stack {updater.status?.stack}
-            {view.backups.offsite ? ', after a backup that includes the off-site copy.' : ', after a local backup.'}
+            {t('operator.updates:updater.changes', {
+                keys: updater.status?.tagKeys ?? [],
+                stack: updater.status?.stack ?? '',
+                context: view.backups.offsite ? 'offsite' : undefined,
+            })}
         </p>
     );
 }
 
 function JobPanel({ view }: { view: UpdatesView }) {
+    const { t } = useTranslation(['operator.updates']);
     const job = view.updater.status!.job!;
     const done = FINISHED_PHASES.includes(job.phase);
     return (
         <div className="grid gap-2 rounded-lg border p-3" data-slot="updates-job" data-phase={job.phase} role="status">
             <div className="flex flex-wrap items-center gap-2">
                 <span className="font-medium">
-                    {done ? 'Last update' : 'Updating'}: v{job.from} → {job.target}
+                    {done
+                        ? t('operator.updates:job.last', { from: job.from, target: job.target })
+                        : t('operator.updates:job.updating', { from: job.from, target: job.target })}
                 </span>
-                <Badge variant={bad(job.phase) ? 'destructive' : 'secondary'}>{PHASE[job.phase]}</Badge>
+                <Badge variant={bad(job.phase) ? 'destructive' : 'secondary'}>
+                    {t(`operator.updates:phase.${job.phase}`)}
+                </Badge>
                 <span className="text-muted-foreground">
                     <LocalTime value={job.startedAt} format={dateTime} />
-                    {job.requestedBy === 'auto' ? ' · automatic' : ''}
+                    {job.requestedBy === 'auto' ? ` · ${t('operator.updates:job.automatic')}` : ''}
                 </span>
             </div>
             {job.error && <p className="m-0 text-destructive">{job.error}</p>}
@@ -332,6 +364,8 @@ function ReleaseRow({
     autoTarget: boolean;
     onApply: () => void;
 }) {
+    const { t } = useTranslation(['operator.updates']);
+    const stepsLabel = useStepsLabel();
     const [open, setOpen] = useState(false);
     const steps = release.upgrading;
     return (
@@ -340,24 +374,24 @@ function ReleaseRow({
                 <span className="font-medium">{release.tag}</span>
                 {release.date && <span className="text-muted-foreground">{release.date}</span>}
                 <Badge variant={steps === null || steps.length ? 'outline' : 'secondary'}>{stepsLabel(release)}</Badge>
-                {release.security && <Badge variant="destructive">Security</Badge>}
-                {autoTarget && <Badge>Automatic update target</Badge>}
+                {release.security && <Badge variant="destructive">{t('operator.updates:release.security')}</Badge>}
+                {autoTarget && <Badge>{t('operator.updates:release.auto-target')}</Badge>}
                 {canApply && (
                     <Button
                         className="ml-auto"
                         size="sm"
                         disabled={disabled}
-                        aria-label={`Update to ${release.tag}`}
+                        aria-label={t('operator.updates:release.update-to', { tag: release.tag })}
                         onClick={onApply}
                     >
-                        Update to {release.tag}
+                        {t('operator.updates:release.update-to', { tag: release.tag })}
                     </Button>
                 )}
             </div>
             {release.title && release.title !== release.tag && <p className="m-0 break-words">{release.title}</p>}
             {steps && steps.length > 0 && (
                 <div data-slot="update-steps">
-                    <p className="m-0 font-medium">Upgrading</p>
+                    <p className="m-0 font-medium">{t('operator.updates:release.upgrading')}</p>
                     <StepList steps={steps} />
                 </div>
             )}
@@ -370,7 +404,7 @@ function ReleaseRow({
                         aria-expanded={open}
                         onClick={() => setOpen(!open)}
                     >
-                        {open ? 'Hide the notes' : 'Read the notes'}
+                        {open ? t('operator.updates:release.hide-notes') : t('operator.updates:release.read-notes')}
                     </Button>
                     {open && (
                         <div className="mt-2 max-h-96 overflow-y-auto rounded-md bg-muted/40 p-3">
@@ -379,9 +413,7 @@ function ReleaseRow({
                     )}
                 </div>
             ) : (
-                <p className="m-0 text-muted-foreground">
-                    This feed has no notes for it: read the release before updating.
-                </p>
+                <p className="m-0 text-muted-foreground">{t('operator.updates:release.no-notes')}</p>
             )}
             {release.url && (
                 <a
@@ -390,7 +422,7 @@ function ReleaseRow({
                     rel="noreferrer noopener"
                     className="w-fit text-primary underline-offset-4 hover:underline"
                 >
-                    The release on GitHub
+                    {t('operator.updates:release.on-github')}
                 </a>
             )}
         </div>
@@ -408,6 +440,7 @@ function ApplyDialog({
     onClose: () => void;
     onStarted: () => void;
 }) {
+    const { t } = useTranslation(['operator.updates']);
     const through = releasesThrough(view.available, view.current.version, release.version);
     const needs = through.some((item) => item.upgrading === null || item.upgrading.length > 0);
     const [confirmed, setConfirmed] = useState(false);
@@ -419,10 +452,10 @@ function ApplyDialog({
                 tag: release.tag,
                 ...(needs ? { confirmUpgrading: confirmed } : {}),
             });
-            toast.success(`Backing up, then updating to ${release.tag}.`);
+            toast.success(t('operator.updates:apply.started', { tag: release.tag }));
             onStarted();
         } catch (e) {
-            failed(e, 'Could not start the update.');
+            failed(e, t('operator.updates:apply.failed'));
         } finally {
             setBusy(false);
         }
@@ -431,25 +464,31 @@ function ApplyDialog({
         <Dialog open onOpenChange={(open) => !open && onClose()}>
             <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
                 <DialogHeader>
-                    <DialogTitle>Update to {release.tag}?</DialogTitle>
+                    <DialogTitle>{t('operator.updates:apply.title', { tag: release.tag })}</DialogTitle>
                     <DialogDescription>
-                        From v{view.current.version}. The app takes a backup first
-                        {view.backups.offsite ? ', with its off-site copy' : ''}; if that fails, nothing changes. Then
-                        the updater sets {view.updater.status?.tagKeys.join(', ')} to {release.tag}, keeping every other
-                        stack setting, and the app restarts. If the new version isn&apos;t healthy in time, the previous
-                        one is put back.
+                        {t('operator.updates:apply.description', {
+                            version: view.current.version,
+                            keys: view.updater.status?.tagKeys ?? [],
+                            tag: release.tag,
+                            context: view.backups.offsite ? 'offsite' : undefined,
+                        })}
                     </DialogDescription>
                 </DialogHeader>
                 <div className="grid gap-3 text-sm" data-slot="apply-steps">
                     {through.map((item) => (
                         <div key={item.tag} className="grid gap-1">
                             <p className="m-0 font-medium">
-                                {item.tag}: {stepsLabel(item).toLowerCase()}
+                                {item.upgrading === null
+                                    ? t('operator.updates:apply.through.unavailable', { tag: item.tag })
+                                    : item.upgrading.length
+                                      ? t('operator.updates:apply.through.count', {
+                                            tag: item.tag,
+                                            count: item.upgrading.length,
+                                        })
+                                      : t('operator.updates:apply.through.none', { tag: item.tag })}
                             </p>
                             {item.upgrading === null ? (
-                                <p className="m-0 text-muted-foreground">
-                                    Its notes aren&apos;t in the feed: read the release first.
-                                </p>
+                                <p className="m-0 text-muted-foreground">{t('operator.updates:apply.notes-missing')}</p>
                             ) : (
                                 item.upgrading.length > 0 && <StepList steps={item.upgrading} />
                             )}
@@ -461,19 +500,20 @@ function ApplyDialog({
                         <Checkbox
                             checked={confirmed}
                             onCheckedChange={(value) => setConfirmed(value === true)}
-                            aria-label="I have read these steps"
+                            aria-label={t('operator.updates:apply.confirm-label')}
                             className="mt-0.5"
                         />
-                        I have read these steps and done the ones that come before an update (secrets, images,
-                        settings).
+                        {t('operator.updates:apply.confirm')}
                     </label>
                 )}
                 <DialogFooter>
                     <Button type="button" variant="outline" onClick={onClose}>
-                        Cancel
+                        {t('operator.updates:apply.cancel')}
                     </Button>
                     <Button disabled={busy || (needs && !confirmed)} onClick={start}>
-                        {busy ? 'Starting…' : `Update to ${release.tag}`}
+                        {busy
+                            ? t('operator.updates:apply.starting')
+                            : t('operator.updates:apply.start', { tag: release.tag })}
                     </Button>
                 </DialogFooter>
             </DialogContent>
@@ -482,6 +522,7 @@ function ApplyDialog({
 }
 
 function FeedSettings({ view, onSaved }: { view: UpdatesView; onSaved: (view: UpdatesView) => void }) {
+    const { t } = useTranslation(['operator.updates']);
     const { settings } = view;
     const [kind, setKind] = useState<UpdateFeedKind | ''>(settings.feed?.kind ?? '');
     const [repository, setRepository] = useState(settings.feed?.repository ?? '');
@@ -505,9 +546,9 @@ function FeedSettings({ view, onSaved }: { view: UpdatesView; onSaved: (view: Up
             setToken('');
             setRemoveToken(false);
             onSaved(next);
-            toast.success('Update settings saved.');
+            toast.success(t('operator.updates:feed.saved'));
         } catch (e) {
-            failed(e, 'Could not save the update settings.');
+            failed(e, t('operator.updates:feed.save-failed'));
         } finally {
             setSaving(false);
         }
@@ -525,36 +566,31 @@ function FeedSettings({ view, onSaved }: { view: UpdatesView; onSaved: (view: Up
             setStaleDays(String(next.settings.staleDays));
             onSaved(next);
         } catch (e) {
-            failed(e, 'Could not reset the update settings.');
+            failed(e, t('operator.updates:feed.reset-failed'));
         } finally {
             setSaving(false);
         }
     };
-    const tokenLine = {
-        settings: 'A read token is saved (sealed; it is never shown).',
-        environment: 'The read token comes from UPDATES_FEED_TOKEN_FILE.',
-        none: 'No read token: only a public feed can be read.',
-        unreadable: 'The saved token can’t be opened (its data key is gone): enter it again.',
-    }[view.token];
+    const tokenLine = t(`operator.updates:feed.token-line.${view.token}`);
     return (
         <form className="grid gap-3 rounded-lg border p-3" onSubmit={save} data-slot="updates-settings">
-            <p className="m-0 font-medium">Release feed</p>
+            <p className="m-0 font-medium">{t('operator.updates:feed.title')}</p>
             <div className="grid gap-3 sm:grid-cols-[minmax(0,12rem)_minmax(0,1fr)]">
                 <label className="grid gap-1">
-                    Source
+                    {t('operator.updates:feed.source')}
                     <select
                         data-slot="native-select"
                         className={field}
                         value={kind}
                         onChange={(e) => setKind(e.target.value as UpdateFeedKind | '')}
                     >
-                        <option value="">None</option>
-                        <option value="github">GitHub releases</option>
-                        <option value="ghcr">GHCR image tags</option>
+                        <option value="">{t('operator.updates:feed.none')}</option>
+                        <option value="github">{t('operator.updates:feed.github')}</option>
+                        <option value="ghcr">{t('operator.updates:feed.ghcr')}</option>
                     </select>
                 </label>
                 <label className="grid gap-1">
-                    {kind === 'ghcr' ? 'Image (owner/image)' : 'Repository (owner/repo)'}
+                    {kind === 'ghcr' ? t('operator.updates:feed.image') : t('operator.updates:feed.repository')}
                     <Input
                         value={repository}
                         disabled={!kind}
@@ -563,12 +599,12 @@ function FeedSettings({ view, onSaved }: { view: UpdatesView; onSaved: (view: Up
                         autoComplete="off"
                         spellCheck={false}
                         onChange={(e) => setRepository(e.target.value)}
-                        placeholder={kind === 'ghcr' ? 'owner/socio' : 'owner/socio'}
+                        placeholder={t('operator.updates:feed.repository-placeholder')}
                     />
                 </label>
             </div>
             <label className="grid gap-1">
-                Read token
+                {t('operator.updates:feed.token')}
                 <Input
                     type="password"
                     autoComplete="off"
@@ -578,23 +614,23 @@ function FeedSettings({ view, onSaved }: { view: UpdatesView; onSaved: (view: Up
                     onChange={(e) => setToken(e.target.value)}
                     placeholder={
                         view.token === 'settings'
-                            ? 'Saved; leave blank to keep it'
-                            : 'For a private repository: read-only access'
+                            ? t('operator.updates:feed.token-saved-placeholder')
+                            : t('operator.updates:feed.token-placeholder')
                     }
                 />
                 <span className="text-muted-foreground">
-                    {tokenLine} It goes only to {kind === 'ghcr' ? 'ghcr.io' : 'api.github.com'}; checks send no
-                    workspace or personal details.
+                    {tokenLine}{' '}
+                    {t('operator.updates:feed.token-goes', { host: kind === 'ghcr' ? 'ghcr.io' : 'api.github.com' })}
                 </span>
             </label>
             {view.token === 'settings' && (
                 <label className="flex items-center gap-2">
                     <Switch checked={removeToken} onCheckedChange={setRemoveToken} />
-                    Remove the saved token
+                    {t('operator.updates:feed.remove-token')}
                 </label>
             )}
             <label className="grid gap-1 sm:max-w-xs">
-                Check every (hours)
+                {t('operator.updates:feed.hours')}
                 <Input
                     type="number"
                     inputMode="numeric"
@@ -604,10 +640,10 @@ function FeedSettings({ view, onSaved }: { view: UpdatesView; onSaved: (view: Up
                     value={hours}
                     onChange={(e) => setHours(e.target.value)}
                 />
-                <span className="text-muted-foreground">0 checks only when you ask.</span>
+                <span className="text-muted-foreground">{t('operator.updates:feed.hours-hint')}</span>
             </label>
             <label className="grid gap-1 sm:max-w-xs">
-                Warn when behind by (days)
+                {t('operator.updates:feed.stale-days')}
                 <Input
                     type="number"
                     inputMode="numeric"
@@ -617,10 +653,7 @@ function FeedSettings({ view, onSaved }: { view: UpdatesView; onSaved: (view: Up
                     value={staleDays}
                     onChange={(e) => setStaleDays(e.target.value)}
                 />
-                <span className="text-muted-foreground">
-                    When the newest release came out more than this many days after the one running, this card and a
-                    notice say so. A release marked security warns right away. 0 turns the warning off.
-                </span>
+                <span className="text-muted-foreground">{t('operator.updates:feed.stale-hint')}</span>
             </label>
             <label className="flex items-start gap-2">
                 <Switch
@@ -630,22 +663,21 @@ function FeedSettings({ view, onSaved }: { view: UpdatesView; onSaved: (view: Up
                     className="mt-0.5"
                 />
                 <span className="grid gap-0.5">
-                    Update automatically
+                    {t('operator.updates:feed.auto')}
                     <span className="text-muted-foreground">
-                        Off by default. Only releases whose notes list no Upgrading steps, each after its backup; a
-                        release whose update failed is never retried on its own.
-                        {!view.updater.configured && ' Needs the updater.'}
+                        {t('operator.updates:feed.auto-hint')}
+                        {!view.updater.configured && ` ${t('operator.updates:feed.needs-updater')}`}
                     </span>
                 </span>
             </label>
             <div className="flex flex-wrap justify-end gap-2">
                 {settings.source === 'settings' && (
                     <Button type="button" variant="ghost" disabled={saving} onClick={reset}>
-                        Use the environment&apos;s
+                        {t('operator.updates:feed.use-environment')}
                     </Button>
                 )}
                 <Button type="submit" disabled={saving}>
-                    {saving ? 'Saving…' : 'Save'}
+                    {saving ? t('operator.updates:feed.saving') : t('operator.updates:feed.save')}
                 </Button>
             </div>
         </form>

@@ -1,0 +1,23 @@
+{
+    "load-failed": "Error in a socio's Computer panel, Coding tab, when the coding sessions couldn't load.",
+    "stop-failed": "Error when a coding session couldn't be stopped, without a reason from the server.",
+    "loading": "Shown while the Coding tab loads.",
+    "empty": "Shown when the socio's computer has no coding session.",
+    "list": "Accessible name of the list of coding sessions.",
+    "branch": "A session's branch and its base. {{branch}} and {{base}} are branch names.",
+    "mine": "A session the reader started.",
+    "for": "A session someone else started. {{name}} is that person's name.",
+    "started": "When the session started. {{ago}} is how long ago, already in words (\"3 min ago\").",
+    "just-now": "How long ago: under a minute.",
+    "ago": "How long ago, under a day. {{time}} is a duration in hours and minutes (\"2 hr, 5 min\").",
+    "days-ago": "How long ago, a day or more (\"3 days ago\"); Intl writes the words.",
+    "disk-unmeasured": "The workspace's disk use isn't measured yet.",
+    "disk": "The workspace's disk use. {{size}} is a size (\"1.2 GB\").",
+    "kept": "After an ended session: its workspace (the repository's copy) is kept.",
+    "stop": "Button that stops a coding session.",
+    "stopping": "The Stop button's text while it works.",
+    "stop-label": "Accessible name of the Stop button. {{repository}} is the repository, as owner/name.",
+    "others": "Beside Stop on someone else's session: the stop is recorded with the reader's name.",
+    "footer": "Small print under the list. Retention is how long an unused workspace is kept (a setting).",
+    "measured": "When disk use was measured. {{ago}} is how long ago, already in words."
+}

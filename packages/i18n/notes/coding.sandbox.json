@@ -1,0 +1,15 @@
+{
+    "title": "Heading of the card about coding sessions' sandboxes (where the coding agent runs).",
+    "description": "The card's description. A workspace is a person's copy of a repository, kept between sessions.",
+    "save-failed": "Error when a field couldn't save, without a reason from the server.",
+    "registries": "Label of the field listing the package registries (like npm) a sandbox may download from.",
+    "registries-help": "Hint under that field. <code> wraps examples to keep as they are; <value> wraps {{value}}, the server's default list (data). Keep the tags. The _in-use form adds that the default is in use.",
+    "registries-saved": "Status after the registries saved.",
+    "registries-reset": "Status after the registries went back to the server's default.",
+    "use-default": "Button that drops the saved value and uses the server's default again.",
+    "retention": "Label of the field for how many days an unused workspace is kept.",
+    "retention-help": "Hint under that field. A socio is an AI agent. {{days}} is the server's default. The _in-use form adds that the default is in use.",
+    "retention-saved": "Status after the retention saved.",
+    "retention-reset": "Status after the retention went back to the server's default.",
+    "invalid-days": "Error: the days are out of range. {{min}} and {{max}} are numbers."
+}

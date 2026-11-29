@@ -66,7 +66,7 @@ it('shows the start card’s facts, the outside provider and the room, with the 
     expect(text).toContain('Grok 5, at api.x.ai');
     expect(text).toContain('The repository’s code it works on is sent to api.x.ai');
     expect(text).toContain('visible to everyone in Sales room');
-    expect(text).toContain('2 M tokens');
+    expect(text).toContain('2M tokens');
     // Inert: no element, link or image from the task; hidden characters shown.
     expect(host.querySelector('img')).toBeNull();
     expect(host.querySelector('a')).toBeNull();
@@ -160,7 +160,7 @@ it('shows the session card: repository, branch, model, state, tokens, progress a
     expect(text).toContain('Working');
     expect(text).toContain('socio/rulo/1a2b3c4d from main');
     expect(text).toContain('Homelab (qwen38)');
-    expect(text).toContain('1.3 M of 2 M');
+    expect(text).toContain('1.3M of 2M');
     expect(text).toContain('bash: pnpm test (running)');
     expect(text).toContain('api.openai.com:443 (2)');
     const link = section.querySelector('a')!;

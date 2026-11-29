@@ -1,0 +1,21 @@
+{
+    "load-failed": "Error when the Page search or Continuous copy card could not load, without a reason from the server.",
+    "search.title": "Heading of the card on the Platform page with page search's timings by day.",
+    "search.description": "The card's description. ⌘K is the keyboard shortcut of the search palette; a Space is a shared area of Socio (product noun); socios are AI agents.",
+    "search.index-now": "The search index's size now. {{sizes}} is the line below.",
+    "search.sizes": "The search index's parts: how many pages, then the size of each part ({{words}}, {{trigram}}, {{text}}, as \"1.5 MB\"). Words, trigram and text name the index's three tables.",
+    "search.pages": "How many pages, inside the revisions line.",
+    "search.revisions": "Earlier versions of pages kept on edits: how many, of {{pages}} (\"12 pages\"), and their {{size}}; search never reads them.",
+    "search.empty": "Shown when nobody has searched yet.",
+    "search.day": "Column header: the day (UTC).",
+    "search.searches": "Column header: how many searches.",
+    "search.nothing-found": "Column header: searches that found nothing.",
+    "search.corrected": "Column header: searches whose spelling was corrected.",
+    "search.p50": "Column header: the median time. Keep p50 unless your language writes percentiles otherwise.",
+    "search.p95": "Column header: the 95th percentile time.",
+    "search.p99": "Column header: the 99th percentile time.",
+    "search.index": "Column header: the index's size that day.",
+    "copy.title": "Heading of the card about the database's continuous copy (Litestream, a product name).",
+    "copy.description": "The card's description. docs/SETUP.md and its section name point to the setup guide.",
+    "copy.last-write": "When the database was last written. {{when}} is a date and time."
+}

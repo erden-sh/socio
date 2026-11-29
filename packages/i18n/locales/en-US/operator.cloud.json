@@ -1,0 +1,50 @@
+{
+    "title": "Cloud connection",
+    "description": "This server’s identity at Ingenio’s cloud services: its daily sync, and AI reply reports while admins share them.",
+    "load-failed": "Could not load the cloud connection.",
+    "state": {
+        "off": "Off",
+        "not-connected": "Not connected",
+        "connected": "Connected",
+        "paused": "Paused",
+        "revoked": "Revoked",
+        "lost": "Identity lost"
+    },
+    "explain": {
+        "off": "SOCIO_CLOUD=off is set, so this server never calls the cloud services.",
+        "not-connected": "This server has no cloud identity yet. Hosted deployments connect when provisioning sets an enrollment token (docs/SETUP.md, “Cloud connection”).",
+        "connected": "This server holds a key the cloud services know, and gets short-lived tokens with it.",
+        "paused": "The cloud services are holding tokens back until Ingenio confirms a change of this server’s address. Nothing is needed from you; it resumes by itself.",
+        "revoked": "The cloud services refused this server’s key, so nothing more is sent. Ask Ingenio about it; connecting again needs a new enrollment.",
+        "lost": "An identity is stored but this server’s data key can’t open it, most likely because the data key changed. Restore the previous data key, or enroll again with SOCIO_CLOUD_REPLACE_LOST=true and a new token."
+    },
+    "issuer": "Issuer",
+    "deployment": "Deployment",
+    "mode": "Deployment mode",
+    "hosted": "Hosted",
+    "self-hosted": "Self-hosted",
+    "allowed": "Allowed",
+    "allowed-none": "Nothing",
+    "enrolled": "Enrolled",
+    "last-sync": "Last sync",
+    "not-yet": "Not yet",
+    "reports-not-sent": "Reply reports not sent",
+    "reports-not-sent-count": "{{n, number}} (refused, or unsent for 7 days)",
+    "reports": {
+        "label": "Share AI reply reports with Ingenio",
+        "body": "When someone gives a socio’s reply a thumbs-down and confirms it, the reply, the message it answered, the reason and their note go to Ingenio, who make Socio, to keep it safe. Those texts go as written, with any names, emails or other details in them; only keys and passwords are taken out. Ingenio keeps each report for a year. People’s accounts (names, emails, user ids), the rest of the conversation and files stay here. Turning it off drops reports not sent yet.",
+        "paused": "The cloud connection can’t send reports now, so they wait or aren’t made until it can.",
+        "save-failed": "Could not save.",
+        "turned-on": "Turned on",
+        "by": "By {{name}}, <when/>",
+        "by-you": "By you, <when/>",
+        "queued": "Waiting to send",
+        "failed": "Couldn’t be sent",
+        "confirm": {
+            "title": "Share AI reply reports with Ingenio?",
+            "each": "Each person confirms every report before it goes.",
+            "cancel": "Cancel",
+            "turn-on": "Turn on sharing"
+        }
+    }
+}

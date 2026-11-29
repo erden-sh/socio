@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
 
+import { Trans, useTranslation } from '@socio/i18n/react';
 import {
     CODING_RETENTION_DAYS,
     type CodingSandboxSettingsInput,
     type CodingSandboxSettingsView,
 } from '@socio/shared/coding/coding-sessions';
 
+import { useOnDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
 import { SettingsCard } from '../settings/AccountSettings';
 import { AutosaveHeader, SaveError, useAutosave } from '../settings/autosave';
@@ -25,9 +27,9 @@ import { Textarea } from '@/components/ui/textarea';
 
 const lines = (registries: string) => registries.split(' ').join('\n');
 
-const failure = (error: unknown) => (error instanceof Error ? error.message : 'Could not save. Retry.');
-
 export function CodingSandboxSection() {
+    // Its words load on demand (below the fold), while its own request runs.
+    const ready = useOnDemand(['coding.sandbox']);
     const [view, setView] = useState<CodingSandboxSettingsView>();
     useEffect(() => {
         const controller = new AbortController();
@@ -41,7 +43,7 @@ export function CodingSandboxSection() {
             .catch(() => undefined);
         return () => controller.abort();
     }, []);
-    if (!view) {
+    if (!view || !ready) {
         return null;
     }
     return (
@@ -69,6 +71,7 @@ function SandboxForm({
     view: CodingSandboxSettingsView;
     onChange: (view: CodingSandboxSettingsView) => void;
 }) {
+    const { t } = useTranslation(['coding.sandbox']);
     const auto = useAutosave(
         {
             registries: lines(view.registries),
@@ -84,7 +87,7 @@ function SandboxForm({
             try {
                 onChange(await api<CodingSandboxSettingsView>('/gateway/sandbox', 'PUT', input));
             } catch (problem) {
-                throw new Error(failure(problem));
+                throw new Error(problem instanceof Error ? problem.message : t('coding.sandbox:save-failed'));
             }
         },
     );
@@ -101,12 +104,14 @@ function SandboxForm({
         });
         void auto.commit(
             (next, previous) =>
-                next.days !== previous.days ? 'Workspace retention saved' : 'Package registries saved',
+                next.days !== previous.days
+                    ? t('coding.sandbox:retention-saved')
+                    : t('coding.sandbox:registries-saved'),
             (value) => {
                 const days = Number(value.days || NaN);
                 const { min, max } = CODING_RETENTION_DAYS;
                 if (!Number.isInteger(days) || days < min || days > max) {
-                    return `Keep workspaces ${min} to ${max} days.`;
+                    return t('coding.sandbox:invalid-days', { min, max });
                 }
             },
         );
@@ -121,13 +126,12 @@ function SandboxForm({
                 commit();
             }}
         >
-            <AutosaveHeader title="Sandboxes" status={auto.status}>
-                What a coding session’s sandbox can reach besides Socio, and how long a person’s workspace is kept
-                between sessions. Changes apply to sandboxes started after them.
+            <AutosaveHeader title={t('coding.sandbox:title')} status={auto.status}>
+                {t('coding.sandbox:description')}
             </AutosaveHeader>
             <div className="grid gap-1.5">
                 <label htmlFor="coding-registries" className="font-medium">
-                    Package registries
+                    {t('coding.sandbox:registries')}
                 </label>
                 <Textarea
                     id="coding-registries"
@@ -141,10 +145,16 @@ function SandboxForm({
                     onBlur={commit}
                 />
                 <span id="coding-registries-help" className="text-xs text-muted-foreground">
-                    One <code>name=host</code> per line: the sandbox reads <code>host</code> as{' '}
-                    <code>name.registry.socio.internal</code>, download only, without credentials. Server default:{' '}
-                    <span className="font-mono [overflow-wrap:anywhere]">{view.registriesDefault}</span>
-                    {view.registriesSaved ? '' : ' (in use)'}.
+                    <Trans
+                        t={t}
+                        i18nKey="coding.sandbox:registries-help"
+                        context={view.registriesSaved ? undefined : 'in-use'}
+                        values={{ value: view.registriesDefault }}
+                        components={{
+                            code: <code />,
+                            value: <span className="font-mono [overflow-wrap:anywhere]" />,
+                        }}
+                    />
                 </span>
                 {view.registriesSaved && (
                     <div>
@@ -153,16 +163,18 @@ function SandboxForm({
                             variant="outline"
                             size="sm"
                             disabled={busy}
-                            onClick={() => void auto.change({ registriesSet: false }, 'Registries back to default')}
+                            onClick={() =>
+                                void auto.change({ registriesSet: false }, t('coding.sandbox:registries-reset'))
+                            }
                         >
-                            Use the server default
+                            {t('coding.sandbox:use-default')}
                         </Button>
                     </div>
                 )}
             </div>
             <div className="grid gap-1.5">
                 <label htmlFor="coding-retention" className="font-medium">
-                    Keep unused workspaces for (days)
+                    {t('coding.sandbox:retention')}
                 </label>
                 <Input
                     id="coding-retention"
@@ -177,10 +189,10 @@ function SandboxForm({
                     onBlur={commit}
                 />
                 <span id="coding-retention-help" className="text-xs text-muted-foreground">
-                    A person’s workspace for a socio and repository is removed after this long unused, and at once when
-                    they are deactivated, the socio is archived or the repository leaves the list. Server default{' '}
-                    {view.retentionDaysDefault}
-                    {view.retentionDaysSaved ? '' : ' (in use)'}.
+                    {t('coding.sandbox:retention-help', {
+                        days: view.retentionDaysDefault,
+                        context: view.retentionDaysSaved ? undefined : 'in-use',
+                    })}
                 </span>
                 {view.retentionDaysSaved && (
                     <div>
@@ -189,9 +201,9 @@ function SandboxForm({
                             variant="outline"
                             size="sm"
                             disabled={busy}
-                            onClick={() => void auto.change({ daysSet: false }, 'Retention back to default')}
+                            onClick={() => void auto.change({ daysSet: false }, t('coding.sandbox:retention-reset'))}
                         >
-                            Use the server default
+                            {t('coding.sandbox:use-default')}
                         </Button>
                     </div>
                 )}

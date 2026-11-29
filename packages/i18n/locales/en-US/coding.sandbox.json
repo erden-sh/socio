@@ -1,0 +1,17 @@
+{
+    "title": "Sandboxes",
+    "description": "What a coding session’s sandbox can reach besides Socio, and how long a person’s workspace is kept between sessions. Changes apply to sandboxes started after them.",
+    "save-failed": "Could not save. Retry.",
+    "registries": "Package registries",
+    "registries-help": "One <code>name=host</code> per line: the sandbox reads <code>host</code> as <code>name.registry.socio.internal</code>, download only, without credentials. Server default: <value>{{value}}</value>.",
+    "registries-help_in-use": "One <code>name=host</code> per line: the sandbox reads <code>host</code> as <code>name.registry.socio.internal</code>, download only, without credentials. Server default: <value>{{value}}</value> (in use).",
+    "registries-saved": "Package registries saved",
+    "registries-reset": "Registries back to default",
+    "use-default": "Use the server default",
+    "retention": "Keep unused workspaces for (days)",
+    "retention-help": "A person’s workspace for a socio and repository is removed after this long unused, and at once when they are deactivated, the socio is archived or the repository leaves the list. Server default {{days, number}}.",
+    "retention-help_in-use": "A person’s workspace for a socio and repository is removed after this long unused, and at once when they are deactivated, the socio is archived or the repository leaves the list. Server default {{days, number}} (in use).",
+    "retention-saved": "Workspace retention saved",
+    "retention-reset": "Retention back to default",
+    "invalid-days": "Keep workspaces {{min, number}} to {{max, number}} days."
+}

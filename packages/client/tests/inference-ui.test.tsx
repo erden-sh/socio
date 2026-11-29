@@ -581,7 +581,7 @@ it('shows page search timings by day next to the operator status', async () => {
         'Index now: 2,000 pages · words 3.9 MB · trigram 15.6 MB · text 7.9 MB',
     );
     expect(document.querySelector('[data-slot="page-revisions-kept"]')?.textContent).toBe(
-        'Earlier versions kept: 1,204 revisions of 310 pages · 8.2 MB, not searched',
+        'Earlier versions kept: 1,204 revisions of 310 pages · 8.6 MB, not searched',
     );
     expect([...document.querySelectorAll('[data-slot="page-search-day"] td')].map((cell) => cell.textContent)).toEqual([
         '2026-10-11',

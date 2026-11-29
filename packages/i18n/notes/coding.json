@@ -1,0 +1,17 @@
+{
+    "state.starting": "Status badge of a coding session: its sandbox is being set up. A coding session is a socio (an AI agent) working on a code repository.",
+    "state.working": "Status badge of a coding session: its coding agent is working on a prompt.",
+    "state.ready": "Status badge of a coding session: set up and waiting for the next prompt.",
+    "state.ended": "Status badge of a coding session that ended, when no reason is known.",
+    "end.stopped": "Status of a coding session that ended: someone stopped it.",
+    "end.idle": "Status of a coding session that ended after 30 minutes without a prompt.",
+    "end.expired": "Status of a coding session that ended: it reached its time limit.",
+    "end.budget": "Status of a coding session that ended: it used all the tokens it was given.",
+    "end.revoked": "Status of a coding session that ended: the person's access to it was ended.",
+    "end.setup_failed": "Status of a coding session that ended: its workspace (the repository's copy) couldn't be set up.",
+    "end.branch_exists": "Status of a coding session that ended: the branch it would push to already exists on GitHub.",
+    "end.sandbox_lost": "Status of a coding session that ended: its sandbox lost its network connection.",
+    "end.start_failed": "Status of a coding session that ended: it couldn't start.",
+    "end.orphaned": "Status of a coding session that ended while the Socio server was down or restarting.",
+    "end.admin_stopped": "Status of a coding session that ended: an admin stopped it."
+}

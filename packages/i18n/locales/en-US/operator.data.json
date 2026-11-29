@@ -1,0 +1,28 @@
+{
+    "load-failed": "Could not load.",
+    "search": {
+        "title": "Page search",
+        "description": "How fast searches answer, by day (UTC), from ⌘K, the Space libraries and the socios. Counts and timings only; no search words are kept.",
+        "index-now": "Index now: {{sizes}}",
+        "sizes_one": "{{count, number}} page · words {{words}} · trigram {{trigram}} · text {{text}}",
+        "sizes_other": "{{count, number}} pages · words {{words}} · trigram {{trigram}} · text {{text}}",
+        "pages_one": "{{count, number}} page",
+        "pages_other": "{{count, number}} pages",
+        "revisions_one": "Earlier versions kept: {{count, number}} revision of {{pages}} · {{size, bytes}}, not searched",
+        "revisions_other": "Earlier versions kept: {{count, number}} revisions of {{pages}} · {{size, bytes}}, not searched",
+        "empty": "No searches yet.",
+        "day": "Day",
+        "searches": "Searches",
+        "nothing-found": "Nothing found",
+        "corrected": "Corrected",
+        "p50": "p50",
+        "p95": "p95",
+        "p99": "p99",
+        "index": "Index"
+    },
+    "copy": {
+        "title": "Continuous copy",
+        "description": "Litestream copies each write to the database onto the backup volume within seconds and keeps 14 days, to restore to any point in them (docs/SETUP.md, “Continuous copy”). The daily backups are apart from it.",
+        "last-write": "Last write to the database: {{when}}."
+    }
+}
