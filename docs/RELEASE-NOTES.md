@@ -29,6 +29,15 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+## v0.60.0 (2026-11-29)
+
+Google and Apple sign-in now link themselves to your account when your email matches, with a code for company addresses. The sign-in page gets a brand panel, and forms on other sites can add rows to a dataset with an intake token.
+
+- Google and Apple link themselves by email
+- A code for company and school addresses
+- A brand panel on the sign-in page
+- Intake tokens for outside forms
+
 ### New
 
 - **Intake tokens for outside forms.** An admin can make an intake token in Settings → Data API for a form on another site, such as a sponsor inquiry form. It may only add rows to one table of one company dataset, and it skips a row that is already there instead of changing it. It doesn't expire unless you give it an expiry, and it stops if its maker is no longer an admin. If you turn it on, each new row also files a card on the Improvements board.
@@ -37,6 +46,9 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 - **Google and Apple sign-in link themselves to your account when your email matches.** If you sign in with Google or Apple for the first time and that account has the same verified email as your Socio account, it is linked and you are signed in, so you no longer have to link it under Settings first. This happens only where Google or Apple is the authority for the address (Gmail, a Google Workspace domain, iCloud), only when your own Socio email is verified, and only on servers that can send email: you get an email saying it was added and how to remove it, and the link works only once that email went out. It never makes an account, and the access policy's switches still apply.
 - **Google and Apple sign-in for other email domains, with a code.** When your Socio email is at a domain Google or Apple doesn't run (a company or school address, for example), signing in with Google or Apple for the first time now emails a 6-digit code to that address. Type it on the sign-in page, and the sign-in is added to your account and you are signed in. The code works for 10 minutes; if it wasn't you, ignore the email. The Socio app can do the same once its next version supports it; until then it keeps asking you to link the account in Settings.
+- **A brand panel on the sign-in page.** On wide screens, the sign-in page and the code screen now show a panel beside the form with the workspace's logo and name and one item each time: a quote or a short fact about AI at work, with its source. Phones and narrow windows keep the page as it was.
+- **More of the web is ready for other languages.** The Data, Media, Coding and Operator pages now take their words from the translation files. Everything is still English.
+- The Socio app shows the email code screen for Google and Apple sign-in, with boxes that send the code on the last digit, **Send a new code** and **Sign in another way**. It comes with app 0.2.11.
 
 ### Upgrading
 
