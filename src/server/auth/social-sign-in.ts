@@ -1,8 +1,9 @@
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 
 import type { AuthContext } from 'better-auth';
 
+import { RateLimits } from '@socio/foundation/http/rate-limits';
 import { sessionAllowed, type SavedAccessPolicy, type SignInMethodId } from '@socio/shared/access-policy';
 import {
     socialLinkBodySchema,
@@ -18,7 +19,14 @@ import {
 
 import type { SocialVerifier } from './contract.js';
 import type { Mailer } from './mailer.js';
-import { autoLinkAccount, autoLinkNotice, vouchedEmail, type StatedEmail } from './social-auto-link.js';
+import {
+    autoLinkAccount,
+    autoLinkCodeEmail,
+    autoLinkNotice,
+    redactedEmail,
+    statedAddress,
+    type StatedEmail,
+} from './social-auto-link.js';
 
 /**
  * The Socio app's native Google and Apple sign-in (CB-570). The app asks
@@ -42,6 +50,83 @@ import { autoLinkAccount, autoLinkNotice, vouchedEmail, type StatedEmail } from 
 export const AUTO_LINK_NOTICE_MS = 15_000;
 /** How long a pending automatic link lives: one a crash left behind expires then. */
 export const PENDING_LINK_MS = 10 * 60_000;
+/** An email code's wrong tries before its challenge is dead. */
+export const CODE_TRIES = 5;
+/** Emails per challenge (the first and two more), and the wait between two. */
+export const CODE_SENDS = 3;
+export const CODE_RESEND_MS = 30_000;
+/** Code emails per account per hour, and code checks per account per 10 minutes, across challenges. */
+export const CODE_SENDS_PER_ACCOUNT = 6;
+export const CODE_CHECKS_PER_ACCOUNT = 15;
+/**
+ * Code emails per client address per 10 minutes: every one, the first of a
+ * sign-in and each new one, from the app and the website alike, so one
+ * address can't mail many accounts by starting fresh sign-ins.
+ */
+export const CODE_EMAILS_PER_ADDRESS = 5;
+const CODE_ADDRESS_WINDOW_MS = 10 * 60_000;
+/** A code email refused for the address's budget: try again once its window is over. */
+const tooManyCodes = (): SocialRefusal => ({
+    ...socialRefusal('too_many'),
+    retryAfterS: CODE_ADDRESS_WINDOW_MS / 1000,
+});
+
+/** Which client a code challenge belongs to: the website (its code cookie binds it) or the app (its install id does). */
+export type CodeVia = 'web' | 'app';
+/** What a sign-in that needs an email code asks for: the client's binding, and what it resumes with. */
+export interface CodeRequest {
+    via: CodeVia;
+    /** The secret only that client holds: the website's code cookie, the app's install id. */
+    bind: string;
+    /** The client's address (`ip:…`), for the code emails' shared budget. */
+    address: string;
+    /** The app's device, as its redeem described it. */
+    device?: { platform: DevicePlatform; label: string; variant: AppVariant | null };
+    /** The website's next path. */
+    next?: string;
+}
+/** A challenge sent: the client's opaque id for it, and what the screen may show. */
+export interface CodeSent {
+    challenge: string;
+    provider: SocialProvider;
+    /** The account's address, redacted (`a•••@example.com`). */
+    email: string;
+    expiresAt: string;
+}
+/** A code that checked out: the link is made; the caller signs the client in. */
+export interface CodeVerified {
+    ok: true;
+    accountId: string;
+    provider: SocialProvider;
+    sub: string;
+    device: CodeRequest['device'] | null;
+    next: string | null;
+}
+
+interface CodeRow {
+    id: string;
+    providerId: string;
+    accountId: string;
+    userId: string;
+    linkEmail: string | null;
+    expiresAt: number;
+    codeHash: string;
+    bindHash: string;
+    tries: number;
+    sends: number;
+    sentAt: number | null;
+    device: string | null;
+    next: string | null;
+}
+
+const sha256 = (value: string) => createHash('sha256').update(value).digest('base64url');
+const sameHash = (a: string, b: string) => {
+    const x = Buffer.from(a);
+    const y = Buffer.from(b);
+    return x.length === y.length && timingSafeEqual(x, y);
+};
+const codeHash = (challenge: string, code: string) => sha256(`${challenge}:${code}`);
+const newCode = () => String(randomInt(0, 1_000_000)).padStart(6, '0');
 
 /** How long a nonce waits for its token; and how long used and expired ones are kept. */
 export const SOCIAL_NONCE_MS = 5 * 60_000;
@@ -68,6 +153,7 @@ export const socialNonceHash = (nonce: string) => createHash('sha256').update(no
 /** The HTTP status of each refusal this file answers. */
 const STATUS = {
     code_invalid: 400,
+    code_expired: 400,
     not_authorized: 401,
     invalid_token: 401,
     nonce_invalid: 401,
@@ -83,6 +169,7 @@ export type SocialRefusalCode = keyof typeof STATUS;
 
 const WORDS: Record<SocialRefusalCode, string> = {
     code_invalid: 'This request is not valid.',
+    code_expired: 'This code has expired or was tried too often. Sign in again to get a new one.',
     not_authorized: 'Sign in to link an account.',
     invalid_token: 'This sign-in could not be verified. Try again.',
     nonce_invalid: 'This sign-in has expired or was used already. Try again.',
@@ -100,12 +187,15 @@ export interface SocialRefusal {
     ok: false;
     status: (typeof STATUS)[SocialRefusalCode];
     body: { error: string; code: SocialRefusalCode };
+    /** For a `too_many`: when to try again, as `Retry-After` says it. */
+    retryAfterS?: number;
 }
-export const socialRefusal = (code: SocialRefusalCode): SocialRefusal => ({
+export const socialRefusal = (code: SocialRefusalCode, error = WORDS[code]): SocialRefusal => ({
     ok: false,
     status: STATUS[code],
-    body: { error: WORDS[code], code },
+    body: { error, code },
 });
+const WRONG_CODE = 'That code isn’t right. Check the email and try again.';
 
 const toMs = (value: unknown) => {
     if (typeof value === 'number') {
@@ -151,6 +241,10 @@ const NONCE_MATCH = `nonceHash = ? AND provider = ? AND purpose = ? AND usedAt I
 export class SocialSignIn {
     /** How long an automatic link's notice may take to send (tests shorten it). */
     noticeMs = AUTO_LINK_NOTICE_MS;
+    /** Code emails and code checks per account, across challenges and clients. */
+    private codeSends = new RateLimits(CODE_SENDS_PER_ACCOUNT, 60 * 60_000);
+    private codeChecks = new RateLimits(CODE_CHECKS_PER_ACCOUNT, 10 * 60_000);
+    private codeEmailsByAddress = new RateLimits(CODE_EMAILS_PER_ADDRESS, CODE_ADDRESS_WINDOW_MS);
 
     constructor(
         private readonly deps: {
@@ -310,7 +404,11 @@ export class SocialSignIn {
      * sign-in nonce, the nonce used up, the link. What signs the device in
      * is the caller's (`deviceSignIn`'s), with `stillLinked` as its last check.
      */
-    async redeem(body: unknown): Promise<
+    async redeem(
+        body: unknown,
+        /** The client's address (`ip:…`): an email code counts against its budget. */
+        address = 'ip:unknown',
+    ): Promise<
         | {
               ok: true;
               accountId: string;
@@ -321,13 +419,14 @@ export class SocialSignIn {
               label: string;
               variant: AppVariant | null;
           }
+        | { ok: true; codeSent: CodeSent }
         | SocialRefusal
     > {
         const parsed = socialRedeemBodySchema.safeParse(body);
         if (!parsed.success) {
             return socialRefusal(nonceOf(body) ? 'code_invalid' : 'nonce_invalid');
         }
-        const { provider, idToken, nonce, installId, platform, label, variant } = parsed.data;
+        const { provider, idToken, nonce, installId, platform, label, variant, emailCode } = parsed.data;
         if (!sessionAllowed(provider, this.deps.saved())) {
             return socialRefusal('method_off');
         }
@@ -336,8 +435,21 @@ export class SocialSignIn {
             return checked;
         }
         // Used up whatever follows: a refusal below leaves it used.
-        const found = await this.signInChecked(provider, checked, () => this.claim(nonce, provider, 'signin', null));
-        if (!found.ok) {
+        // Only an app that says it takes an email code gets one; older ones get not_linked, as before.
+        const found = await this.signInChecked(
+            provider,
+            checked,
+            () => this.claim(nonce, provider, 'signin', null),
+            emailCode
+                ? {
+                      via: 'app',
+                      bind: installId,
+                      address,
+                      device: { platform, label: label ?? 'Socio app', variant: variant ?? null },
+                  }
+                : undefined,
+        );
+        if (!found.ok || 'codeSent' in found) {
             return found;
         }
         return {
@@ -370,12 +482,20 @@ export class SocialSignIn {
         provider: SocialProvider,
         checked: { sub: string } & StatedEmail,
         claim: () => boolean,
-    ): Promise<{ ok: true; accountId: string; autoLinked: boolean } | SocialRefusal> {
+        /** The client can take an email code (rule 3's other way): how to bind it. Without it, none is offered. */
+        code?: CodeRequest,
+    ): Promise<
+        { ok: true; accountId: string; autoLinked: boolean } | { ok: true; codeSent: CodeSent } | SocialRefusal
+    > {
         const providerId = NATIVE_PROVIDER_IDS[provider];
         const mailer = this.deps.mailer?.();
         type Found =
             | { ok: true; accountId: string; autoLinked: false }
             | { ok: true; accountId: string; autoLinked: true; pendingId: string; to: string }
+            | {
+                  ok: true;
+                  codeFor: { pendingId: string; to: string; challenge: string; code: string; expiresAt: number };
+              }
             | SocialRefusal;
         const found = atomically(this.db, (): Found => {
             if (!claim()) {
@@ -386,8 +506,12 @@ export class SocialSignIn {
             if (linked) {
                 return { ok: true, accountId: linked, autoLinked: false };
             }
-            const email = vouchedEmail(provider, checked);
-            if (!email) {
+            const address = statedAddress(provider, checked);
+            if (!address) {
+                return socialRefusal('not_linked');
+            }
+            const { email } = address;
+            if (!address.authoritative && !code) {
                 return socialRefusal('not_linked');
             }
             if (!mailer || !this.deps.origin) {
@@ -400,10 +524,63 @@ export class SocialSignIn {
             const now = Date.now();
             // A pending link a crash left behind never becomes a link: it expires here.
             this.db.prepare('DELETE FROM auth_social_pending_link WHERE expiresAt <= ?').run(now);
+            if (!address.authoritative) {
+                // Code emails per account, counted before anything changes.
+                const candidates = this.db
+                    .prepare('SELECT id FROM auth_user WHERE lower(email) = ? LIMIT 2')
+                    .all(email) as { id: string }[];
+                if (candidates.length === 1) {
+                    // The address's budget first, shared with every other code email.
+                    if (!this.codeEmailsByAddress.take(code!.address, now)) {
+                        this.deps.log('Social sign-in: no email code (too many from this address).');
+                        return tooManyCodes();
+                    }
+                    if (!this.codeSends.take(candidates[0]!.id, now)) {
+                        this.deps.log('Social sign-in: no email code (too many for this account).');
+                        return socialRefusal('too_many');
+                    }
+                }
+                // A new sign-in replaces this subject's live challenge; a dead one
+                // (tried too often) stands until it expires.
+                this.db
+                    .prepare(
+                        'DELETE FROM auth_social_pending_link WHERE providerId = ? AND accountId = ? AND codeHash IS NOT NULL AND tries < ?',
+                    )
+                    .run(providerId, checked.sub, CODE_TRIES);
+            }
             const account = autoLinkAccount(this.db, providerId, email, checked.sub);
             if (!account.ok) {
                 this.deps.log(`Social sign-in: no automatic link (${account.why}).`);
                 return socialRefusal('not_linked');
+            }
+            if (!address.authoritative) {
+                const pendingId = randomUUID();
+                const challenge = randomBytes(32).toString('base64url');
+                const secret = newCode();
+                const expiresAt = now + PENDING_LINK_MS;
+                this.db
+                    .prepare(
+                        `INSERT INTO auth_social_pending_link(id, providerId, accountId, userId, linkEmail, createdAt, expiresAt,
+                            challengeHash, codeHash, bindHash, via, tries, sends, sentAt, device, next)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?, ?, ?)`,
+                    )
+                    .run(
+                        pendingId,
+                        providerId,
+                        checked.sub,
+                        account.accountId,
+                        checked.email ?? null,
+                        now,
+                        expiresAt,
+                        sha256(challenge),
+                        codeHash(challenge, secret),
+                        sha256(code!.bind),
+                        code!.via,
+                        now,
+                        code!.device ? JSON.stringify(code!.device) : null,
+                        code!.next ?? null,
+                    );
+                return { ok: true, codeFor: { pendingId, to: email, challenge, code: secret, expiresAt } };
             }
             const pendingId = randomUUID();
             this.db
@@ -421,7 +598,31 @@ export class SocialSignIn {
                 );
             return { ok: true, accountId: account.accountId, autoLinked: true, pendingId, to: email };
         });
-        if (!found.ok || !found.autoLinked) {
+        if (!found.ok) {
+            return found;
+        }
+        if ('codeFor' in found) {
+            // The code's email is the notice too: without it, nothing waits.
+            const { pendingId, to, challenge, code: secret, expiresAt } = found.codeFor;
+            if (!(await this.sendCode(provider, to, secret))) {
+                atomically(this.db, () =>
+                    this.db.prepare('DELETE FROM auth_social_pending_link WHERE id = ?').run(pendingId),
+                );
+                this.deps.log(`Social sign-in: no automatic ${provider} link (its code could not be sent).`);
+                return socialRefusal('not_linked');
+            }
+            this.deps.log(`Social sign-in: an email code was sent for a pending ${provider} link.`);
+            return {
+                ok: true,
+                codeSent: {
+                    challenge,
+                    provider,
+                    email: redactedEmail(to),
+                    expiresAt: new Date(expiresAt).toISOString(),
+                },
+            };
+        }
+        if (!found.autoLinked) {
             return found;
         }
         const { accountId, pendingId, to } = found;
@@ -467,6 +668,172 @@ export class SocialSignIn {
         }
         this.deps.log(`Auth: account=${accountId} linked ${provider} sign-in automatically (its verified email).`);
         return { ok: true, accountId, autoLinked: true };
+    }
+
+    /** Emails a code, within the notice's time; whether it went. */
+    private async sendCode(provider: SocialProvider, to: string, code: string) {
+        const mailer = this.deps.mailer?.();
+        if (!mailer || !this.deps.origin) {
+            return false;
+        }
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const sent = await Promise.race([
+            mailer.send({ to, ...autoLinkCodeEmail(provider, this.deps.origin, code, PENDING_LINK_MS / 60_000) }).then(
+                () => true,
+                () => false,
+            ),
+            new Promise<false>((resolve) => {
+                timer = setTimeout(() => resolve(false), this.noticeMs);
+            }),
+        ]);
+        clearTimeout(timer);
+        return sent;
+    }
+
+    /**
+     * The live challenge this client holds: its id and its binding (the
+     * website's cookie, the app's install id) must both match, else there is
+     * none, whoever asks. Dead ones (expired, tried too often) are none too.
+     */
+    private codeRow(via: CodeVia, challenge: string, bind: string, now: number): CodeRow | undefined {
+        if (typeof challenge !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(challenge) || typeof bind !== 'string') {
+            return undefined;
+        }
+        const row = this.db
+            .prepare(
+                'SELECT * FROM auth_social_pending_link WHERE challengeHash = ? AND via = ? AND codeHash IS NOT NULL',
+            )
+            .get(sha256(challenge), via) as CodeRow | undefined;
+        if (!row || !sameHash(sha256(bind), row.bindHash)) {
+            return undefined;
+        }
+        return Number(row.expiresAt) > now && Number(row.tries) < CODE_TRIES ? row : undefined;
+    }
+
+    /** What the code screen shows for a live challenge: the provider and the redacted address. */
+    describeCode(via: CodeVia, challenge: string, bind: string): Omit<CodeSent, 'challenge'> | SocialRefusal {
+        const row = this.codeRow(via, challenge, bind, Date.now());
+        const provider = row && nativeProviderOf(row.providerId);
+        const email = row && this.accountEmail(row.userId);
+        if (!row || !provider || !email) {
+            return socialRefusal('code_expired');
+        }
+        return { provider, email: redactedEmail(email), expiresAt: new Date(Number(row.expiresAt)).toISOString() };
+    }
+
+    private accountEmail(accountId: string) {
+        const row = this.db.prepare('SELECT email FROM auth_user WHERE id = ?').get(accountId) as
+            | { email: string }
+            | undefined;
+        return row?.email.toLowerCase();
+    }
+
+    /**
+     * Checks a code, in one unit of work: the challenge live and this
+     * client's, a wrong code counted (the fifth kills it), and a right one
+     * makes the link with #97's second step's rechecks (the policy, the
+     * account still eligible, the subject still free). Of two checks at
+     * once, one finds the challenge: the first deletes it.
+     */
+    verifyCode(input: { via: CodeVia; challenge: string; code: string; bind: string }): CodeVerified | SocialRefusal {
+        return atomically(this.db, (): CodeVerified | SocialRefusal => {
+            const now = Date.now();
+            const row = this.codeRow(input.via, input.challenge, input.bind, now);
+            if (!row) {
+                return socialRefusal('code_expired');
+            }
+            if (!this.codeChecks.take(row.userId, now)) {
+                return socialRefusal('too_many');
+            }
+            const right =
+                typeof input.code === 'string' &&
+                /^\d{6}$/.test(input.code) &&
+                sameHash(codeHash(input.challenge, input.code), row.codeHash);
+            if (!right) {
+                const tries = Number(row.tries) + 1;
+                this.db.prepare('UPDATE auth_social_pending_link SET tries = ? WHERE id = ?').run(tries, row.id);
+                this.deps.log(`Social sign-in: a wrong email code (${tries} of ${CODE_TRIES}).`);
+                return tries >= CODE_TRIES ? socialRefusal('code_expired') : socialRefusal('code_invalid', WRONG_CODE);
+            }
+            if (!this.db.prepare('DELETE FROM auth_social_pending_link WHERE id = ?').run(row.id).changes) {
+                return socialRefusal('code_expired');
+            }
+            const provider = nativeProviderOf(row.providerId)!;
+            if (!sessionAllowed(provider, this.deps.saved())) {
+                return socialRefusal('method_off');
+            }
+            const email = row.linkEmail?.toLowerCase();
+            const still = email ? autoLinkAccount(this.db, row.providerId, email, row.accountId) : undefined;
+            if (!still?.ok || still.accountId !== row.userId) {
+                this.deps.log(
+                    `Social sign-in: no automatic link (${still ? (still.ok ? 'account changed' : still.why) : 'no email'}).`,
+                );
+                return socialRefusal('not_linked');
+            }
+            this.insertLink(row.userId, row.providerId, row.accountId, row.linkEmail ?? undefined);
+            this.deps.log(
+                `Auth: account=${row.userId} linked ${provider} sign-in automatically (its email, by a code).`,
+            );
+            return {
+                ok: true,
+                accountId: row.userId,
+                provider,
+                sub: row.accountId,
+                device: row.device ? (JSON.parse(row.device) as CodeRequest['device']) : null,
+                next: row.next,
+            };
+        });
+    }
+
+    /**
+     * A new code for a live challenge, by email again: at most `CODE_SENDS`
+     * per challenge, `CODE_RESEND_MS` apart, and the account's hourly
+     * limit. The old code stops working; the tries so far still count.
+     */
+    async resendCode(input: {
+        via: CodeVia;
+        challenge: string;
+        bind: string;
+        /** The client's address (`ip:…`): the new code counts against its budget. */
+        address: string;
+    }): Promise<Omit<CodeSent, 'challenge'> | SocialRefusal> {
+        const now = Date.now();
+        const prepared = atomically(this.db, () => {
+            const row = this.codeRow(input.via, input.challenge, input.bind, now);
+            const provider = row && nativeProviderOf(row.providerId);
+            const to = row && this.accountEmail(row.userId);
+            if (!row || !provider || !to) {
+                return socialRefusal('code_expired');
+            }
+            if (Number(row.sends) >= CODE_SENDS || now - Number(row.sentAt ?? 0) < CODE_RESEND_MS) {
+                return socialRefusal('too_many');
+            }
+            if (!this.codeEmailsByAddress.take(input.address, now)) {
+                return tooManyCodes();
+            }
+            if (!this.codeSends.take(row.userId, now)) {
+                return socialRefusal('too_many');
+            }
+            const secret = newCode();
+            const expiresAt = now + PENDING_LINK_MS;
+            this.db
+                .prepare(
+                    'UPDATE auth_social_pending_link SET codeHash = ?, sends = sends + 1, sentAt = ?, expiresAt = ? WHERE id = ?',
+                )
+                .run(codeHash(input.challenge, secret), now, expiresAt, row.id);
+            return { ok: true as const, provider, to, secret, expiresAt };
+        });
+        if (!prepared.ok) {
+            return prepared;
+        }
+        if (!(await this.sendCode(prepared.provider, prepared.to, prepared.secret))) {
+            return socialRefusal('provider_unavailable');
+        }
+        return {
+            provider: prepared.provider,
+            email: redactedEmail(prepared.to),
+            expiresAt: new Date(prepared.expiresAt).toISOString(),
+        };
     }
 
     /** A new link row; its id. */

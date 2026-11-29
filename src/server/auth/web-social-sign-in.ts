@@ -156,6 +156,8 @@ export type WebSocialFinish =
           sessionsEnded: number;
           accountId: string;
       }
+    /** No link, but a code went to the account's address: the browser gets `binding` as its code cookie. */
+    | { ok: true; purpose: 'code'; challenge: string; binding: string; next: string }
     | { ok: false; purpose: 'signin'; code: WebSocialSignInError; next: string }
     | { ok: false; purpose: 'link'; code: Exclude<WebSocialLinkResult, 'linked'>; next: string };
 
@@ -277,7 +279,13 @@ export class WebSocialSignIn {
      * provider and where to go; nothing the request says does.
      */
     async finish(
-        input: { binding?: string; result?: string; error?: string },
+        input: {
+            binding?: string;
+            result?: string;
+            error?: string;
+            /** The client's address (`ip:…`): an email code counts against its budget. */
+            address?: string;
+        },
         session: { sessionId: string; accountId: string } | null,
     ): Promise<WebSocialFinish> {
         const now = this.now();
@@ -390,19 +398,25 @@ export class WebSocialSignIn {
         }
         // Used up whatever follows: a refusal below leaves it used. The app's
         // sign-in shares this, and so its rule for linking by email.
+        // The website can always take an email code: bound to this browser by a new cookie.
+        const codeBinding = randomBytes(32).toString('base64url');
         const found = await this.deps.social.signInChecked(
             row.provider,
             { sub: verdict.sub, ...statedEmail(verdict) },
             claim,
+            { via: 'web', bind: codeBinding, next, address: input.address ?? 'ip:unknown' },
         );
         if (!found.ok) {
             const code = found.body.code;
             return {
                 ok: false,
                 purpose: 'signin',
-                code: code === 'nonce_invalid' || code === 'method_off' ? code : 'not_linked',
+                code: code === 'nonce_invalid' || code === 'method_off' || code === 'too_many' ? code : 'not_linked',
                 next,
             };
+        }
+        if ('codeSent' in found) {
+            return { ok: true, purpose: 'code', challenge: found.codeSent.challenge, binding: codeBinding, next };
         }
         return {
             ok: true,
@@ -429,6 +443,7 @@ const finishBody = z.object({
     binding: z.string().max(8192).optional(),
     result: z.string().max(8192).optional(),
     error: z.string().max(8192).optional(),
+    address: z.string().max(256).optional(),
 });
 type Cookies = typeof import('better-auth/cookies');
 
@@ -444,13 +459,27 @@ export type WebSocialFinished =
           accountId: string;
           provider: SocialProvider;
       }
+    | Extract<WebSocialFinish, { purpose: 'code' }>
     | Extract<WebSocialFinish, { ok: false }>;
+
+/** The plugin endpoint that checks an email code: only the code route calls it (`auth.api`). */
+export const WEB_SOCIAL_CODE_VERIFY_PATH = '/web/social/code/verify';
+const codeBody = z.object({
+    challenge: z.string().max(64),
+    code: z.string().max(16),
+    binding: z.string().max(128),
+});
+/** What the code check answers the route: signed in, and where to go; or why not. */
+export type WebSocialCodeChecked =
+    | { ok: true; next: string }
+    | { ok: false; status: SocialRefusal['status']; body: SocialRefusal['body'] };
 
 /**
  * The finish, as a Better Auth endpoint: a sign-in's web session is made
  * here, with Better Auth's own session maker and cookie, and the session
  * hook takes its method (`google` or `apple`) from this path alone. Called
  * with the browser's cookies; the binding and result are the callback's.
+ * The email code's check is one too, and makes its session the same way.
  */
 export function webSocialPlugin(
     { createAuthEndpoint, getSessionFromCtx }: AuthApi,
@@ -462,6 +491,48 @@ export function webSocialPlugin(
         isBanned: (accountId: string) => boolean;
     },
 ) {
+    type Ctx = Parameters<typeof setSessionCookie>[0];
+    /**
+     * A web session for a sign-in that checked out, unless an unlink, a ban
+     * or a policy change landed meanwhile (checked before, and again before
+     * the cookie); the code it failed with otherwise.
+     */
+    const webSession = async (
+        ctx: Ctx,
+        done: { accountId: string; provider: SocialProvider; sub: string },
+    ): Promise<WebSocialSignInError | null> => {
+        const standing = (): WebSocialSignInError | null =>
+            deps.isBanned(done.accountId)
+                ? 'deactivated'
+                : !sessionAllowed(done.provider, deps.saved())
+                  ? 'method_off'
+                  : deps.social().linkedAccount(done.provider, done.sub) !== done.accountId
+                    ? 'not_linked'
+                    : null;
+        const before = standing();
+        if (before) {
+            return before;
+        }
+        const internal = ctx.context.internalAdapter;
+        let made: Awaited<ReturnType<typeof internal.createSession>> | null = null;
+        try {
+            made = await internal.createSession(done.accountId, false, { signInMethod: done.provider }, true);
+        } catch {
+            made = null;
+        }
+        const user = made && (await internal.findUserById(done.accountId));
+        if (!made || !user) {
+            return standing() ?? 'failed';
+        }
+        // Checked again before the cookie: what landed while the session was made wins.
+        const after = standing();
+        if (after) {
+            await internal.deleteSession(made.token);
+            return after;
+        }
+        await setSessionCookie(ctx, { session: made, user });
+        return null;
+    };
     return {
         id: 'socio-web-social',
         endpoints: {
@@ -477,13 +548,16 @@ export function webSocialPlugin(
                         found && !(found.user as { banned?: unknown }).banned
                             ? { sessionId: (found.session as { id: string }).id, accountId: found.user.id }
                             : null;
-                    const done = await deps
-                        .web()
-                        .finish(
-                            { binding: text(body.binding), result: text(body.result), error: text(body.error) },
-                            session,
-                        );
-                    if (!done.ok) {
+                    const done = await deps.web().finish(
+                        {
+                            binding: text(body.binding),
+                            result: text(body.result),
+                            error: text(body.error),
+                            address: text(body.address),
+                        },
+                        session,
+                    );
+                    if (!done.ok || done.purpose === 'code') {
                         return ctx.json<WebSocialFinished>(done);
                     }
                     if (done.purpose === 'link') {
@@ -497,45 +571,49 @@ export function webSocialPlugin(
                             provider: done.link.provider,
                         });
                     }
-                    const refused = (code: WebSocialSignInError) =>
-                        ctx.json<WebSocialFinished>({ ok: false, purpose: 'signin', code, next: done.next });
-                    /** Why the sign-in no longer stands: an unlink, a ban or a policy change meanwhile. */
-                    const standing = (): WebSocialSignInError | null =>
-                        deps.isBanned(done.accountId)
-                            ? 'deactivated'
-                            : !sessionAllowed(done.provider, deps.saved())
-                              ? 'method_off'
-                              : deps.social().linkedAccount(done.provider, done.sub) !== done.accountId
-                                ? 'not_linked'
-                                : null;
-                    const before = standing();
-                    if (before) {
-                        return refused(before);
+                    const refused = await webSession(ctx, done);
+                    if (refused) {
+                        return ctx.json<WebSocialFinished>({
+                            ok: false,
+                            purpose: 'signin',
+                            code: refused,
+                            next: done.next,
+                        });
                     }
-                    const internal = ctx.context.internalAdapter;
-                    let made: Awaited<ReturnType<typeof internal.createSession>> | null = null;
-                    try {
-                        made = await internal.createSession(
-                            done.accountId,
-                            false,
-                            { signInMethod: done.provider },
-                            true,
-                        );
-                    } catch {
-                        made = null;
-                    }
-                    const user = made && (await internal.findUserById(done.accountId));
-                    if (!made || !user) {
-                        return refused(standing() ?? 'failed');
-                    }
-                    // Checked again before the cookie: what landed while the session was made wins.
-                    const after = standing();
-                    if (after) {
-                        await internal.deleteSession(made.token);
-                        return refused(after);
-                    }
-                    await setSessionCookie(ctx, { session: made, user });
                     return ctx.json<WebSocialFinished>({ ok: true, purpose: 'signin', next: done.next });
+                },
+            ),
+            webSocialCodeVerify: createAuthEndpoint(
+                WEB_SOCIAL_CODE_VERIFY_PATH,
+                { method: 'POST', body: codeBody },
+                async (ctx) => {
+                    const verified = deps.social().verifyCode({
+                        via: 'web',
+                        challenge: ctx.body.challenge,
+                        code: ctx.body.code,
+                        bind: ctx.body.binding,
+                    });
+                    if (!verified.ok) {
+                        return ctx.json<WebSocialCodeChecked>({
+                            ok: false,
+                            status: verified.status,
+                            body: verified.body,
+                        });
+                    }
+                    const refused = await webSession(ctx, verified);
+                    if (refused) {
+                        const refusal = socialRefusal(
+                            refused === 'deactivated' || refused === 'method_off' || refused === 'not_linked'
+                                ? refused
+                                : 'provider_unavailable',
+                        );
+                        return ctx.json<WebSocialCodeChecked>({
+                            ok: false,
+                            status: refusal.status,
+                            body: refusal.body,
+                        });
+                    }
+                    return ctx.json<WebSocialCodeChecked>({ ok: true, next: verified.next ?? '/' });
                 },
             ),
         },

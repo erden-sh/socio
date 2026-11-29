@@ -16,7 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { migrateDatabase } from '@socio/data/migrate';
 import { SecretBox } from '@socio/foundation/keys/secret-box';
-import { workspaceManifestSchema } from '@socio/shared/device-sign-in';
+import { INSTALL_HEADER, workspaceManifestSchema } from '@socio/shared/device-sign-in';
 
 import type { BetterAuthProvider } from '../src/server/auth/better-auth.js';
 import type { Mailer } from '../src/server/auth/mailer.js';
@@ -26,7 +26,7 @@ import { cloudFromEnv } from '../src/server/cloud/settings.js';
 import { authFromEnv } from '../src/server/composition/auth.js';
 import { schemas } from '../src/server/modules/index.js';
 
-import { AUTH_PAGE, fakeIssuer, ISSUER, type FakeIssuer } from './fixtures/fake-cloud-issuer.js';
+import { AUTH_PAGE, fakeIssuer, ISSUER, statementClaims, type FakeIssuer } from './fixtures/fake-cloud-issuer.js';
 import { Store } from './helpers/stores.js';
 import { testDatabaseFile } from './helpers/test-database.js';
 import { makeTestRuntime } from './helpers/test-runtime.js';
@@ -234,24 +234,24 @@ async function brain(
      * answers a page of this origin, whose meta refresh the browser follows,
      * from this origin, with every cookie. The page's last answer.
      */
-    const back = async (jar: Jar, query: string) => {
+    const back = async (jar: Jar, query: string, ip?: string) => {
         const page = await landing(jar, query);
         expect(page.status).toBe(200);
         const to = refreshTarget(await page.text());
         expect(to.pathname).toBe(COMPLETE);
-        return call(jar, `${to.pathname}${to.search}`, { headers: { 'sec-fetch-mode': 'navigate' } });
+        return call(jar, `${to.pathname}${to.search}`, { headers: { 'sec-fetch-mode': 'navigate' }, ip });
     };
     /** Start, sign in at the provider as `sub`, and come back. */
     const flow = async (
         jar: Jar,
         provider: 'google' | 'apple',
         sub: string,
-        options: { purpose?: 'signin' | 'link'; next?: string; claims?: Record<string, unknown> } = {},
+        options: { purpose?: 'signin' | 'link'; next?: string; claims?: Record<string, unknown>; ip?: string } = {},
     ) => {
         const { response, body } = await start(jar, provider, options.purpose, options.next);
         expect(response.status).toBe(200);
         const r = issuer.completeWeb(body.url!, sub, options.claims);
-        return { r, response: await back(jar, `r=${r}`) };
+        return { r, response: await back(jar, `r=${r}`, options.ip) };
     };
     const signedIn = async (jar: Jar) =>
         ((await (await call(jar, '/api/auth/session')).json()) as { user: { id: string } | null }).user;
@@ -1009,19 +1009,6 @@ describe('the automatic link by verified email', () => {
             'ada@privaterelay.appleid.com',
             { email: 'ada@privaterelay.appleid.com', emailVerified: true },
         ],
-        [
-            'Google for a domain it isn’t the authority for',
-            'google',
-            'ada@example.com',
-            { email: 'ada@example.com', emailVerified: true },
-        ],
-        ['Apple for a Gmail address', 'apple', 'ada@gmail.com', { email: 'ada@gmail.com', emailVerified: true }],
-        [
-            'a hostedDomain that is another domain',
-            'google',
-            'ada@example.com',
-            { email: 'ada@example.com', emailVerified: true, hostedDomain: 'other.example.com' },
-        ],
         ['no dot folding', 'google', 'ada.lovelace@gmail.com', { email: 'adalovelace@gmail.com', emailVerified: true }],
     ] as const;
 
@@ -1204,5 +1191,373 @@ describe('the automatic link by verified email', () => {
         expect(b.db.prepare('SELECT id FROM auth_social_pending_link').all()).toEqual([]);
         expect(b.links()).toEqual([{ userId: ada.id, providerId: 'google-native', accountId: 'google-sub-ada' }]);
         expect(b.mails).toHaveLength(1);
+    });
+
+    // A domain the provider isn't the authority for: the website asks for a
+    // code emailed to the account's address, bound to this browser.
+    describe('by an email code, where the provider isn’t the address’s authority', () => {
+        const CODE_COOKIE = '__Host-socio-social-code';
+        const stated = { email: 'ada@example.com', emailVerified: true };
+        const codeOf = (mail: { text: string } | undefined) =>
+            (/(\d{3}) (\d{3})/.exec(mail?.text ?? '') ?? []).slice(1).join('');
+        /** Ada at example.com, signing in with Google: back with a challenge, and the code emailed. */
+        async function pending(b: Awaited<ReturnType<typeof auto>>, sub = 'google-sub-ada', claims: Claims = stated) {
+            const jar = new Jar();
+            const { response } = await b.flow(jar, 'google', sub, { claims });
+            const challenge = location(response).searchParams.get('social_code');
+            return { jar, response, challenge: challenge!, code: codeOf(b.mails.at(-1)) };
+        }
+        const verify = (b: Awaited<ReturnType<typeof auto>>, jar: Jar, challenge: string, code: string) =>
+            b.call(jar, '/api/auth/web/social/code', { body: { challenge, code } });
+        const resend = (b: Awaited<ReturnType<typeof auto>>, jar: Jar, challenge: string) =>
+            b.call(jar, '/api/auth/web/social/code/resend', { body: { challenge } });
+        const backdate = (b: Awaited<ReturnType<typeof auto>>, column: 'sentAt' | 'expiresAt', ms: number) =>
+            b.db.prepare(`UPDATE auth_social_pending_link SET ${column} = ${column} - ?`).run(ms);
+
+        it.each([
+            [
+                'Google for a domain it isn’t the authority for',
+                'google',
+                { email: 'ada@example.com', emailVerified: true },
+            ],
+            [
+                'a hostedDomain that is another domain',
+                'google',
+                { email: 'ada@example.com', emailVerified: true, hostedDomain: 'other.example.com' },
+            ],
+            ['Apple for an example.com address', 'apple', { email: 'ada@example.com', emailVerified: true }],
+        ] as const)('signs in once the code is typed: %s', async (_, provider, claims) => {
+            const b = await auto();
+            const ada = await b.account('ada@example.com', 'Ada');
+            const jar = new Jar();
+            const { response } = await b.flow(jar, provider, `${provider}-sub-ada`, { claims });
+            const to = location(response);
+            const challenge = to.searchParams.get('social_code')!;
+            expect(challenge).toMatch(/^[A-Za-z0-9_-]{43}$/);
+            expect(to.searchParams.get('error')).toBeNull();
+            expect(jar.cookies.has(SESSION)).toBe(false);
+            expect(jar.cookies.has(CODE_COOKIE)).toBe(true);
+            expect(jar.sameSite.get(CODE_COOKIE)).toBe('strict');
+            const header = response.headers.getSetCookie().find((cookie) => cookie.startsWith(`${CODE_COOKIE}=`))!;
+            expect(header).toMatch(/HttpOnly/);
+            expect(header).toMatch(/Max-Age=600/);
+            // Pending, which no sign-in can use; one email, with the code, which is the notice too.
+            expect(b.links()).toEqual([]);
+            expect(b.pending()).toEqual({ n: 1 });
+            const name = provider === 'google' ? 'Google' : 'Apple';
+            expect(b.mails).toHaveLength(1);
+            expect(b.mails[0]).toMatchObject({
+                to: 'ada@example.com',
+                subject: `Your code to add ${name} sign-in to Socio`,
+            });
+            expect(b.mails[0]!.text).toContain(`Enter this code to add ${name} sign-in to your Socio account`);
+            expect(b.mails[0]!.text).toContain("If this wasn't you, ignore this email.");
+            const code = codeOf(b.mails[0]);
+            // Only hashes are kept.
+            const row = JSON.stringify(b.db.prepare('SELECT * FROM auth_social_pending_link').all());
+            expect(row).not.toContain(code);
+            expect(row).not.toContain(challenge);
+            const info = await b.call(jar, `/api/auth/web/social/code?challenge=${challenge}`);
+            expect(await info.json()).toEqual({ provider, email: 'a•••@example.com', expiresAt: expect.any(String) });
+            const done = await verify(b, jar, challenge, code);
+            expect(done.status).toBe(200);
+            expect(await done.json()).toEqual({ next: '/' });
+            expect(jar.cookies.has(SESSION)).toBe(true);
+            expect(jar.cookies.has(CODE_COOKIE)).toBe(false);
+            expect(await b.signedIn(jar)).not.toBeNull();
+            expect(b.links()).toEqual([
+                { userId: ada.id, providerId: `${provider}-native`, accountId: `${provider}-sub-ada` },
+            ]);
+            expect(b.pending()).toEqual({ n: 0 });
+            expect(b.mails).toHaveLength(1);
+            expect(logs.join('\n')).not.toMatch(/ada@|sub-ada/i);
+            expect(logs.join('\n')).not.toContain(code);
+            // The link stands: the next sign-in needs no code.
+            expect((await b.signInAs(provider, `${provider}-sub-ada`, claims)).error).toBeNull();
+            expect(b.mails).toHaveLength(1);
+        });
+
+        it('kills the challenge on the fifth wrong code', async () => {
+            const b = await auto();
+            await b.account('ada@example.com', 'Ada');
+            const { jar, challenge, code } = await pending(b);
+            const wrong = code === '000000' ? '111111' : '000000';
+            for (let i = 0; i < 4; i++) {
+                const answer = await verify(b, jar, challenge, wrong);
+                expect(answer.status).toBe(400);
+                expect(await answer.json()).toMatchObject({ code: 'code_invalid' });
+            }
+            expect(await (await verify(b, jar, challenge, wrong)).json()).toMatchObject({ code: 'code_expired' });
+            const late = await verify(b, jar, challenge, code);
+            expect(await late.json()).toMatchObject({ code: 'code_expired' });
+            expect(jar.cookies.has(SESSION)).toBe(false);
+            expect(b.links()).toEqual([]);
+            expect(logs.join('\n')).not.toContain(code);
+        });
+
+        it('refuses an expired code', async () => {
+            const b = await auto();
+            await b.account('ada@example.com', 'Ada');
+            const { jar, challenge, code } = await pending(b);
+            backdate(b, 'expiresAt', 10 * 60_000 + 1);
+            expect(await (await verify(b, jar, challenge, code)).json()).toMatchObject({ code: 'code_expired' });
+            expect(b.links()).toEqual([]);
+        });
+
+        it('sends a new code no sooner than 30 seconds apart, three in all, and only the newest works', async () => {
+            const b = await auto();
+            const ada = await b.account('ada@example.com', 'Ada');
+            const { jar, challenge, code: first } = await pending(b);
+            const soon = await resend(b, jar, challenge);
+            expect(soon.status).toBe(429);
+            expect(b.mails).toHaveLength(1);
+            backdate(b, 'sentAt', 31_000);
+            const again = await resend(b, jar, challenge);
+            expect(again.status).toBe(200);
+            expect(await again.json()).toEqual({
+                provider: 'google',
+                email: 'a•••@example.com',
+                expiresAt: expect.any(String),
+            });
+            expect(b.mails).toHaveLength(2);
+            const second = codeOf(b.mails[1]);
+            backdate(b, 'sentAt', 31_000);
+            expect((await resend(b, jar, challenge)).status).toBe(200);
+            const third = codeOf(b.mails[2]);
+            backdate(b, 'sentAt', 31_000);
+            expect((await resend(b, jar, challenge)).status).toBe(429);
+            expect(b.mails).toHaveLength(3);
+            for (const old of new Set([first, second].filter((code) => code !== third))) {
+                expect(await (await verify(b, jar, challenge, old)).json()).toMatchObject({ code: 'code_invalid' });
+            }
+            expect((await verify(b, jar, challenge, third)).status).toBe(200);
+            expect(b.links()).toEqual([{ userId: ada.id, providerId: 'google-native', accountId: 'google-sub-ada' }]);
+        });
+
+        it('works in no other browser: the challenge alone, or with another flow’s cookie, is refused', async () => {
+            const b = await auto();
+            const ada = await b.account('ada@example.com', 'Ada');
+            await b.account('alice@example.com', 'Alice');
+            const { jar, challenge, code } = await pending(b);
+            // Another browser with no cookie, and one with its own flow's cookie.
+            const bare = new Jar();
+            const other = (await pending(b, 'google-sub-alice', { email: 'alice@example.com', emailVerified: true }))
+                .jar;
+            for (const stranger of [bare, other]) {
+                expect(
+                    await (await b.call(stranger, `/api/auth/web/social/code?challenge=${challenge}`)).json(),
+                ).toMatchObject({
+                    code: 'code_expired',
+                });
+                expect(await (await verify(b, stranger, challenge, code)).json()).toMatchObject({
+                    code: 'code_expired',
+                });
+                expect((await resend(b, stranger, challenge)).status).toBe(400);
+                expect(stranger.cookies.has(SESSION)).toBe(false);
+            }
+            // None of that counted against the real browser.
+            expect((await verify(b, jar, challenge, code)).status).toBe(200);
+            expect(await b.signedIn(jar)).not.toBeNull();
+            expect(b.sessions(ada.id)).toEqual({ n: 1 });
+        });
+
+        it('lets one of two checks at once sign in', async () => {
+            const b = await auto();
+            await b.account('ada@example.com', 'Ada');
+            const { jar, challenge, code } = await pending(b);
+            const twin = new Jar();
+            twin.cookies = new Map(jar.cookies);
+            twin.sameSite = new Map(jar.sameSite);
+            const answers = await Promise.all([verify(b, jar, challenge, code), verify(b, twin, challenge, code)]);
+            expect(answers.map((answer) => answer.status).sort()).toEqual([200, 400]);
+            expect(b.links()).toHaveLength(1);
+        });
+
+        it('makes no link when the method is turned off before the code is typed', async () => {
+            const b = await auto();
+            const ada = await b.account('ada@example.com', 'Ada');
+            const { jar, challenge, code } = await pending(b);
+            b.savePolicy({ google: false });
+            const answer = await verify(b, jar, challenge, code);
+            expect(answer.status).toBe(403);
+            expect(await answer.json()).toMatchObject({ code: 'method_off' });
+            expect(b.links()).toEqual([]);
+            expect(b.sessions(ada.id)).toEqual({ n: 0 });
+        });
+
+        it.each([
+            ['deactivated', 'UPDATE auth_user SET banned = 1 WHERE id = ?'],
+            ['given another email', "UPDATE auth_user SET email = 'ada.new@example.com' WHERE id = ?"],
+            ['made unverified', 'UPDATE auth_user SET emailVerified = 0 WHERE id = ?'],
+        ])('makes no link when the account is %s before the code is typed', async (_, change) => {
+            const b = await auto();
+            const ada = await b.account('ada@example.com', 'Ada');
+            const { jar, challenge, code } = await pending(b);
+            b.db.prepare(change).run(ada.id);
+            const answer = await verify(b, jar, challenge, code);
+            expect(answer.status).toBe(404);
+            expect(await answer.json()).toMatchObject({ code: 'not_linked' });
+            expect(b.links()).toEqual([]);
+            expect(b.sessions(ada.id)).toEqual({ n: 0 });
+        });
+
+        it('makes nothing wait when the code can’t be emailed, nor without a mailer', async () => {
+            for (const mailer of ['fails', 'none'] as const) {
+                const b = await auto({ mailer });
+                await b.account('ada@example.com', 'Ada');
+                const { response } = await pending(b);
+                expect(location(response).searchParams.get('error')).toBe('social_not_linked');
+                expect(location(response).searchParams.get('social_code')).toBeNull();
+                expect(b.pending()).toEqual({ n: 0 });
+            }
+        });
+
+        /** A browser that drops a cookie once its Max-Age is over, on a clock the test moves. */
+        class ExpiringJar extends Jar {
+            clock = 0;
+            private expires = new Map<string, number>();
+            override store(response: Response) {
+                super.store(response);
+                for (const header of response.headers.getSetCookie()) {
+                    const name = header.slice(0, header.indexOf('=')).trim();
+                    const maxAge = /;\s*max-age=(\d+)/i.exec(header)?.[1];
+                    if (maxAge !== undefined) {
+                        this.expires.set(name, this.clock + Number(maxAge) * 1000);
+                    }
+                }
+                return response;
+            }
+            /** Moves the clock: cookies past their Max-Age go, as a browser drops them. */
+            pass(ms: number) {
+                this.clock += ms;
+                for (const [name, at] of this.expires) {
+                    if (at <= this.clock) {
+                        this.cookies.delete(name);
+                        this.sameSite.delete(name);
+                        this.expires.delete(name);
+                    }
+                }
+            }
+        }
+        /** Time passing on the server, for the challenge: its times move back. */
+        const later = (b: Awaited<ReturnType<typeof auto>>, jar: ExpiringJar, ms: number) => {
+            b.db
+                .prepare(
+                    'UPDATE auth_social_pending_link SET createdAt = createdAt - ?, sentAt = sentAt - ?, expiresAt = expiresAt - ?',
+                )
+                .run(ms, ms, ms);
+            jar.pass(ms);
+        };
+
+        it('renews the code cookie with a new code, so the new code works for its full 10 minutes', async () => {
+            const b = await auto();
+            const ada = await b.account('ada@example.com', 'Ada');
+            const jar = new ExpiringJar();
+            const { response } = await b.flow(jar, 'google', 'google-sub-ada', { claims: stated });
+            const challenge = location(response).searchParams.get('social_code')!;
+            later(b, jar, 9 * 60_000);
+            expect(jar.cookies.has(CODE_COOKIE)).toBe(true);
+            const resent = await resend(b, jar, challenge);
+            expect(resent.status).toBe(200);
+            const header = resent.headers.getSetCookie().find((cookie) => cookie.startsWith(`${CODE_COOKIE}=`))!;
+            const maxAge = Number(/Max-Age=(\d+)/.exec(header)![1]);
+            const { expiresAt } = (await resent.json()) as { expiresAt: string };
+            // The cookie's life is the challenge's new one.
+            expect(Math.abs(maxAge - (Date.parse(expiresAt) - Date.now()) / 1000)).toBeLessThanOrEqual(2);
+            expect(maxAge).toBeGreaterThan(9 * 60);
+            expect(header).toMatch(/HttpOnly/);
+            expect(header).toMatch(/SameSite=Strict/);
+            later(b, jar, 2 * 60_000);
+            // Minute 11: the first cookie would have gone at minute 10.
+            expect(jar.cookies.has(CODE_COOKIE)).toBe(true);
+            const done = await verify(b, jar, challenge, codeOf(b.mails.at(-1)));
+            expect(done.status).toBe(200);
+            expect(b.links()).toEqual([{ userId: ada.id, providerId: 'google-native', accountId: 'google-sub-ada' }]);
+        });
+
+        it('without a new code, the cookie goes at minute 10, and the code with it', async () => {
+            const b = await auto();
+            await b.account('ada@example.com', 'Ada');
+            const jar = new ExpiringJar();
+            const { response } = await b.flow(jar, 'google', 'google-sub-ada', { claims: stated });
+            const challenge = location(response).searchParams.get('social_code')!;
+            later(b, jar, 10 * 60_000);
+            expect(jar.cookies.has(CODE_COOKIE)).toBe(false);
+            expect(await (await verify(b, jar, challenge, codeOf(b.mails.at(-1)))).json()).toMatchObject({
+                code: 'code_expired',
+            });
+        });
+
+        it('shares one budget of 5 code emails per address between the app and the website, first codes and new ones', async () => {
+            const b = await auto();
+            const IP = '10.9.9.9';
+            let appEmail = '';
+            b.issuer.socialVerify = (body, deploymentId) =>
+                Response.json({
+                    statement: b.issuer.signStatement(
+                        statementClaims(body, deploymentId, { email: appEmail, emailVerified: true }),
+                    ),
+                });
+            /** The Socio app's sign-in, from the one address, as an app that takes a code. */
+            const appSignIn = async (name: string) => {
+                appEmail = `${name}@example.com`;
+                const started = await b.call(new Jar(), '/api/auth/device/social/start', {
+                    body: { provider: 'google', purpose: 'signin' },
+                    ip: IP,
+                });
+                const { nonce } = (await started.json()) as { nonce: string };
+                const installId = randomBytes(32).toString('base64url');
+                return b.call(new Jar(), '/api/auth/device/social/redeem', {
+                    body: {
+                        provider: 'google',
+                        idToken: `eyJhbGciOiJFZERTQSJ9.eyJ0IjoxfQ.${name}`,
+                        nonce,
+                        installId,
+                        platform: 'ios',
+                        emailCode: true,
+                    },
+                    headers: { [INSTALL_HEADER]: installId },
+                    ip: IP,
+                });
+            };
+            const webSignIn = async (name: string, ip = IP) => {
+                const jar = new Jar();
+                const { response } = await b.flow(jar, 'google', `google-sub-${name}`, {
+                    claims: { email: `${name}@example.com`, emailVerified: true },
+                    ip,
+                });
+                return { jar, to: location(response) };
+            };
+            for (const name of ['ada', 'alice', 'bob', 'carol', 'dave', 'erin']) {
+                await b.account(`${name}@example.com`, name);
+            }
+            // App, app, app: three first codes.
+            for (const name of ['ada', 'alice', 'bob']) {
+                expect((await appSignIn(name)).status).toBe(202);
+            }
+            // Website: the fourth.
+            const web = await webSignIn('carol');
+            const challenge = web.to.searchParams.get('social_code')!;
+            expect(challenge).toBeTruthy();
+            // A new code on the website: the fifth.
+            backdate(b, 'sentAt', 31_000);
+            expect(
+                (await b.call(web.jar, '/api/auth/web/social/code/resend', { body: { challenge }, ip: IP })).status,
+            ).toBe(200);
+            expect(b.mails).toHaveLength(5);
+            // Spent, for every kind of code email from this address.
+            const app = await appSignIn('dave');
+            expect(app.status).toBe(429);
+            expect(app.headers.get('retry-after')).toBe('600');
+            expect(await app.json()).toMatchObject({ code: 'too_many' });
+            expect((await webSignIn('erin')).to.searchParams.get('error')).toBe('social_too_many');
+            backdate(b, 'sentAt', 31_000);
+            const again = await b.call(web.jar, '/api/auth/web/social/code/resend', { body: { challenge }, ip: IP });
+            expect(again.status).toBe(429);
+            expect(again.headers.get('retry-after')).toBe('600');
+            expect(b.mails).toHaveLength(5);
+            // Another address has its own budget.
+            expect((await webSignIn('dave', '10.9.9.10')).to.searchParams.get('social_code')).toBeTruthy();
+        });
     });
 });
