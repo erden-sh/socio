@@ -1,6 +1,7 @@
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Navigate, useLocation, useNavigate, useNavigationType, useParams } from 'react-router';
 
+import { useTranslation } from '@socio/i18n/react';
 import {
     PLUGIN_SANDBOX,
     bridgeOpenMode,
@@ -66,31 +67,33 @@ export function PluginFrame() {
 
 /** Not installed, disabled, or not for this person. */
 export function PluginMissing() {
+    const { t } = useTranslation(['plugins.frame']);
     return (
         <WorkspacePage
             slot="plugin-missing"
-            title="Plugin not available"
-            description="It is not installed on this instance, it is disabled, or it is not open to you. An admin can change that from Plugins."
+            title={t('plugins.frame:missing.title')}
+            description={t('plugins.frame:missing.description')}
         />
     );
 }
 
 /** A plugin that runs inside Socio: its page from this build. */
 function BundledPlugin({ id }: { id: string }) {
+    const { t } = useTranslation(['plugins.frame']);
     const Page = bundledPluginPages[id];
     if (!Page) {
         return (
             <WorkspacePage
                 slot="plugin-no-page"
-                title="No page for this plugin"
-                description="This version of Socio has no page for it. Its tools may still work for socios and connected agents."
+                title={t('plugins.frame:no-page.title')}
+                description={t('plugins.frame:no-page.description')}
             />
         );
     }
     return (
         <Suspense
             fallback={
-                <div className="m-4 min-h-80 flex-1" aria-busy="true" aria-label="Opening the plugin">
+                <div className="m-4 min-h-80 flex-1" aria-busy="true" aria-label={t('plugins.frame:opening')}>
                     <div className="h-full animate-pulse rounded-xl bg-muted" />
                 </div>
             }
@@ -109,6 +112,10 @@ const isMirror = (state: unknown) =>
     !!state && typeof state === 'object' && (state as { pluginMirror?: unknown }).pluginMirror === true;
 
 function ServicePlugin({ plugin }: { plugin: PluginLauncherEntry }) {
+    const { t } = useTranslation(['plugins.frame']);
+    // The latest t, for the launch, which shouldn't run again when the language changes.
+    const latestT = useRef(t);
+    latestT.current = t;
     const { resolved } = useThemeChoice();
     const pluginIdStable = plugin.id;
     const origin = plugin.origin;
@@ -169,7 +176,7 @@ function ServicePlugin({ plugin }: { plugin: PluginLauncherEntry }) {
             })
             .catch((reason) => {
                 if (!cancelled) {
-                    setError(reason instanceof Error ? reason.message : 'Could not open the plugin.');
+                    setError(reason instanceof Error ? reason.message : latestT.current('plugins.frame:open.failed'));
                 }
             });
         return () => {
@@ -311,7 +318,9 @@ function ServicePlugin({ plugin }: { plugin: PluginLauncherEntry }) {
             next: at ? pluginRouteString(at) : launchNext.current,
         })
             .then((body) => window.open(body.url, '_blank', 'noopener,noreferrer'))
-            .catch((reason) => setError(reason instanceof Error ? reason.message : 'Could not open the plugin.'));
+            .catch((reason) =>
+                setError(reason instanceof Error ? reason.message : latestT.current('plugins.frame:open.failed')),
+            );
     }, [pluginIdStable]);
     // The header carries the name and Open in a new tab (PluginTitleCrumb),
     // so the frame takes the whole page below it.
@@ -327,14 +336,14 @@ function ServicePlugin({ plugin }: { plugin: PluginLauncherEntry }) {
             )}
             {fallback && (
                 <p className="px-4 py-2 text-sm" data-slot="plugin-fallback">
-                    This plugin did not open inside the workspace.{' '}
+                    {t('plugins.frame:fallback')}{' '}
                     <Button type="button" variant="outline" size="sm" onClick={openTab}>
-                        Open in a new tab
+                        {t('plugins.frame:open-tab')}
                     </Button>
                 </p>
             )}
             {!src && !error && (
-                <div className="m-4 min-h-80 flex-1" aria-busy="true" aria-label="Opening the plugin">
+                <div className="m-4 min-h-80 flex-1" aria-busy="true" aria-label={t('plugins.frame:opening')}>
                     <div className="h-full animate-pulse rounded-xl bg-muted" />
                 </div>
             )}

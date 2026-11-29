@@ -22,12 +22,16 @@ import type { GitHubAppView } from '@socio/shared/github-types';
 import type { UserInferenceState } from '@socio/shared/inference';
 import { STATUS_LABEL } from '@socio/shared/issues/issue-board';
 import type { LeaveWorkspaceCheck } from '@socio/shared/leave-workspace';
+import { languageName } from '@socio/shared/locale';
 import type { McpConnectionsState } from '@socio/shared/mcp-connections';
 import type { PersonDetail } from '@socio/shared/people';
 import type { RoomsReadiness } from '@socio/shared/rooms/rooms';
 import type { ServiceAccountView } from '@socio/shared/service-accounts';
 import type { SocioGrantsState } from '@socio/shared/socio-access';
 import type { DeletedSpace, State, WorkspaceState } from '@socio/shared/types';
+import { DICTATION_LANGUAGE_CODES } from '@socio/shared/voice/dictation-languages';
+import { DEFAULT_TRANSCRIBE_MODEL } from '@socio/shared/voice/transcription';
+import { DEFAULT_SPEECH_MODEL, DEFAULT_SPEECH_VOICE } from '@socio/shared/voice/voice-call';
 import type { PageI18n } from '@socio/shared/web/web';
 import type { WorkspaceSecretsState } from '@socio/shared/workspace-secrets';
 
@@ -52,14 +56,6 @@ import { ShellContext, type Shell } from '../src/shell/shell-context';
 
 // Other modules' cards on these pages aren't translated yet: they stand in
 // as empty placeholders, so only Settings' own words are checked.
-vi.mock('../src/modules/voice/DictationSettings', () => ({
-    DictationPreference: () => <div data-slot="other-module" />,
-    DictationAllowedSetting: () => <div data-slot="other-module" />,
-    TranscriptionSetting: () => <div data-slot="other-module" />,
-}));
-vi.mock('../src/modules/voice/VoiceCallSettings', () => ({
-    VoiceCallsSetting: () => <div data-slot="other-module" />,
-}));
 // Shared components and the shell, not translated yet either.
 vi.mock('../src/components/private-space', async (importOriginal) => ({
     ...(await importOriginal<typeof import('../src/components/private-space')>()),
@@ -105,7 +101,10 @@ const NAMESPACES = [
     'settings.workspace-setup',
 ];
 // Inlined by one route (Account's), on demand on another (a person's Sign-in tab).
-const SERVED = [...NAMESPACES, 'settings.devices'];
+// And other modules' words these pages load on demand: the voice cards'
+// (Account's Dictation, General's Dictation, Transcription and Calls) and the
+// sidebar's role.
+const SERVED = [...NAMESPACES, 'settings.devices', 'voice.dictation', 'voice.settings', 'roles'];
 const manifest = {
     release: '1.0.0',
     locales: {
@@ -533,7 +532,19 @@ const FIXTURE_TEXT = [
  * row menus (components/data-grid, not translated yet), and the issue keys
  * a placeholder gives as a sample.
  */
-const SHARED_TEXT = [AGENT_SCOPE_LABELS['issues:read']!, ...Object.values(STATUS_LABEL), 'Actions', 'CB-12, CB-34'];
+const SHARED_TEXT = [
+    AGENT_SCOPE_LABELS['issues:read']!,
+    ...Object.values(STATUS_LABEL),
+    'Actions',
+    'CB-12, CB-34',
+    // Intl's names of the dictation languages (Account's Dictation language),
+    // and the voice cards' model and voice names given as placeholders.
+    // Longest first, so Malay doesn't cut Malayalam short.
+    ...DICTATION_LANGUAGE_CODES.map((code) => languageName(code, 'en-US')).sort((a, b) => b.length - a.length),
+    DEFAULT_TRANSCRIBE_MODEL,
+    DEFAULT_SPEECH_MODEL,
+    DEFAULT_SPEECH_VOICE,
+];
 
 let host: HTMLDivElement;
 let root: Root | undefined;
@@ -654,7 +665,6 @@ it('declares every settings page’s namespaces, and loads only the listed ones 
 // Pages that render another module's cards, not yet translated.
 const OTHER_MODULES: Partial<Record<(typeof SETTINGS_SECTIONS)[number], string>> = {
     coding: 'modules/coding',
-    telegram: 'modules/telegram',
 };
 
 it.each(SETTINGS_SECTIONS.filter((section) => !OTHER_MODULES[section]))(

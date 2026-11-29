@@ -66,7 +66,15 @@ const ON_DEMAND = ['apps.dialogs', 'apps.dot', 'apps.promote', 'plugins.dialogs'
 // loaded on demand on the catalog, and what other modules load on demand on
 // these pages (the header's connection badge, the Report issue dialog), so
 // they never show keys whenever they come.
-const SERVED = [...ON_DEMAND, 'plugins.bindings', 'shell.status', 'issues.report', 'issues.form', 'issues.terms'];
+const SERVED = [
+    ...ON_DEMAND,
+    'confirm',
+    'plugins.bindings',
+    'shell.status',
+    'issues.report',
+    'issues.form',
+    'issues.terms',
+];
 const manifest = {
     release: '1.0.0',
     locales: {
@@ -985,9 +993,6 @@ it('opens an app’s logs, Delete and Unregister in en-XA, their words loaded on
     await click(buttons(second!).find((item) => item.querySelector('.lucide-trash2, .lucide-trash-2'))!);
     await until(() => !!document.querySelector('[data-slot="unregister-app-dialog"]'), 'Unregister');
     const dialog = $('[data-slot="unregister-app-dialog"]');
-    // Its Cancel is the shared confirmation's (components/confirm-delete).
-    const cancel = [...dialog.querySelectorAll('button')].find((item) => item.textContent === 'Cancel');
-    cancel?.remove();
     expect(untranslated(readable(dialog))).toEqual([]);
 });
 

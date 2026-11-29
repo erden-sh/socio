@@ -1,0 +1,4 @@
+{
+    "admin": "A person's role in the workspace: an admin, who can change the workspace's settings and people. Shown under their name in the sidebar's account menu, on badges and in role menus in Settings, and on the development sign-in screen. Keep it short, one word if possible.",
+    "member": "A person's role in the workspace: a member, without admin rights. Shown under their name in the sidebar's account menu, on badges and in role menus in Settings, and on the development sign-in screen. Keep it short, one word if possible."
+}

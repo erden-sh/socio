@@ -321,7 +321,7 @@ export function ReliabilitySection() {
                         <SeriesChart
                             kind={window?.bucket === 'hour' ? 'line' : 'bar'}
                             label={chartLabel}
-                            xName={window!.bucket}
+                            xBucket={window!.bucket}
                             yName={t('operations.reliability:chart.y')}
                             points={chartPoints}
                         />
@@ -788,7 +788,7 @@ function BoardCard({
                             <SeriesChart
                                 kind={window.bucket === 'hour' ? 'line' : 'bar'}
                                 label={label}
-                                xName={window.bucket}
+                                xBucket={window.bucket}
                                 yName={t(`operations.reliability-board:axis.${metric}`)}
                                 points={issues.points.map((point) => ({
                                     label: bucketLabel(point.at, window.bucket, window.timeZone),

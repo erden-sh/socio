@@ -87,7 +87,7 @@ export function ActivitySection() {
                         <SeriesChart
                             kind={data.window.bucket === 'hour' ? 'line' : 'bar'}
                             label={metricLabel}
-                            xName={data.window.bucket}
+                            xBucket={data.window.bucket}
                             yName={t(`operations.activity:axis.${metric}`)}
                             points={data.points.map((point) => ({
                                 label: bucketLabel(point.at, data.window.bucket, data.window.timeZone),

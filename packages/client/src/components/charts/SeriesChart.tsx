@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 
+import { useTranslation } from '@socio/i18n/react';
 import { numberFormat } from '@socio/shared/locale';
+import type { OpsBucket } from '@socio/shared/operations/operations';
+
+import { useInlinedOrOnDemand } from '../../i18n/on-demand';
 
 import { barPath, niceTicks } from './scale';
 import './series-chart.css';
@@ -23,13 +27,17 @@ const shorten = (text: string, max = 14) => (text.length > max ? `${text.slice(0
  * A single-series bar or line chart in the theme's chart color: plain
  * SVG, no chart library; light and dark come from the tokens. It fills
  * its box's width; pointer and arrow keys move a readout along the
- * points. Dataset views and the Operations dashboard draw with it.
+ * points. Dataset views and the Operations dashboard draw with it. Its
+ * own words (the description, the readout's "No value") are `charts`'s:
+ * inlined by the Operations pages, loaded on demand elsewhere; until they
+ * are in, its accessible name is the label alone.
  */
 export function SeriesChart({
     points,
     kind,
     label,
     xName,
+    xBucket,
     yName,
     boundedTooltip = false,
     exactNumbers = false,
@@ -39,13 +47,17 @@ export function SeriesChart({
     /** What the chart is, for its accessible name. */
     label: string;
     /** What the axes are, for its description ("total by month"). */
-    xName: string;
+    xName?: string;
+    /** The x axis as a time bucket, named in the reader's language (instead of `xName`). */
+    xBucket?: OpsBucket;
     yName: string;
     /** Long labels in a narrow chat stay inside the chart's width. */
     boundedTooltip?: boolean;
     /** Inline data keeps exact readouts and nonzero small axis labels. */
     exactNumbers?: boolean;
 }) {
+    const { t } = useTranslation(['charts']);
+    const worded = useInlinedOrOnDemand(['charts']);
     const formatTick = exactNumbers
         ? (value: number) => {
               const rounded = Number(value.toPrecision(4));
@@ -116,14 +128,22 @@ export function SeriesChart({
             ? Math.max(tooltipWidth / 2, Math.min(width - tooltipWidth / 2, cx(active!)))
             : cx(active!)
         : 0;
+    const x = xBucket ? t('charts:bucket', { context: xBucket }) : (xName ?? '');
     const summary = values.length
-        ? `${kind === 'bar' ? 'Bar' : 'Line'} chart of ${yName} by ${xName}, ${points.length} points, from ${formatRange(Math.min(...values))} to ${formatRange(Math.max(...values))}.`
-        : `${kind === 'bar' ? 'Bar' : 'Line'} chart of ${yName} by ${xName}, no values.`;
+        ? t('charts:summary', {
+              context: kind,
+              count: points.length,
+              y: yName,
+              x,
+              min: formatRange(Math.min(...values)),
+              max: formatRange(Math.max(...values)),
+          })
+        : t('charts:empty', { context: kind, y: yName, x });
     return (
         <div className="series-chart" ref={box}>
             <svg
                 role="img"
-                aria-label={`${label}: ${summary}`}
+                aria-label={worded ? t('charts:described', { label, summary }) : label}
                 tabIndex={0}
                 width="100%"
                 height={height}
@@ -226,7 +246,7 @@ export function SeriesChart({
                         top: `${shown.value === null ? margin.top : sy(shown.value)}px`,
                     }}
                 >
-                    <strong>{shown.value === null ? 'No value' : formatReadout(shown.value)}</strong>
+                    <strong>{shown.value === null ? t('charts:no-value') : formatReadout(shown.value)}</strong>
                     <span>{shown.label}</span>
                 </div>
             )}

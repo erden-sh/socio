@@ -1,0 +1,18 @@
+{
+    "title": "Telegram",
+    "loading": "Loading…",
+    "linked": "Linked.",
+    "linked_named": "Linked as @{{username}}.",
+    "message": "Message the bot directly, or mention it in your team’s group.",
+    "message_named": "Message @{{bot}} directly, or mention it in your team’s group.",
+    "unlink": "Unlink Telegram",
+    "status": "Telegram isn’t online on this server.",
+    "status_not-configured": "Telegram is not configured on this server.",
+    "status_connecting": "Telegram is connecting on this server.",
+    "status_failed": "Telegram is not connected on this server.",
+    "open-hint": "Open this link in Telegram and press Start. It works once and expires in {{minutes, number}} minutes.",
+    "open": "Open @{{bot}} in Telegram",
+    "intro": "Talk to your socios from Telegram: link your account once.",
+    "link": "Link Telegram",
+    "failed": "Could not update the link."
+}

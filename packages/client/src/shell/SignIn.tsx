@@ -5,7 +5,6 @@ import { useLocation, useNavigate } from 'react-router';
 import { useTranslation } from '@socio/i18n/react';
 import type { SignInMethods } from '@socio/shared/auth';
 import { DEFAULT_BRANDING, type Branding } from '@socio/shared/branding';
-import { roleLabel } from '@socio/shared/roles';
 import type { User } from '@socio/shared/types';
 import {
     SOCIAL_PROVIDER_NAMES,
@@ -17,6 +16,7 @@ import {
 } from '@socio/shared/web-social';
 import type { SignInView } from '@socio/shared/web/web';
 
+import { useRoleLabel } from '../i18n/roles';
 import { api, ApiError } from '../lib/api';
 import { useBrandingDocument } from '../lib/branding-meta';
 import { Mascot } from '../locals/Mascot';
@@ -159,6 +159,7 @@ export function SignIn({
 /** Development sign-in: pick one of the server's mock users. */
 function MockSignIn({ onSignedIn }: { onSignedIn: () => void }) {
     const { t } = useTranslation(['shell.sign-in']);
+    const roleLabel = useRoleLabel();
     const [users, setUsers] = useState<User[]>();
     const [error, setError] = useState('');
     const [unloaded, setUnloaded] = useState<{ error: unknown }>();

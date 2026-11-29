@@ -6,7 +6,6 @@ import { useTranslation } from '@socio/i18n/react';
 import type { SignInMethods } from '@socio/shared/auth';
 import type { SocialLink, SocialProvider } from '@socio/shared/device-sign-in';
 import type { LeaveWorkspaceCheck } from '@socio/shared/leave-workspace';
-import { roleLabel } from '@socio/shared/roles';
 import {
     SOCIAL_PROVIDER_NAMES,
     WEB_SOCIAL_LINK_PARAM,
@@ -14,6 +13,7 @@ import {
     type WebSocialLinkResult,
 } from '@socio/shared/web-social';
 
+import { useRoleLabel } from '../../i18n/roles';
 import {
     addPasskey,
     changePassword,
@@ -58,6 +58,7 @@ export function AccountSections({
     onSignedOut: () => void;
 }) {
     const { t } = useTranslation(['settings.account']);
+    const roleLabel = useRoleLabel();
     const user = useContext(CurrentUser);
     if (!methods) {
         return (

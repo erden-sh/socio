@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
+import { useTranslation } from '@socio/i18n/react';
 import type { TelegramStatus } from '@socio/shared/types';
 
 import { api } from '../../lib/api';
@@ -12,18 +13,23 @@ interface LinkState {
     bot: string | null;
     linked: { username: string | null; linkedAt: number } | null;
 }
-export const telegramStatusText: Record<TelegramStatus, string> = {
-    not_configured: 'not configured',
+/** How Telegram's state on this server reads, when it isn't online (`telegram:status`). */
+const STATUS_CONTEXT = {
+    not_configured: 'not-configured',
     connecting: 'connecting',
-    online: 'online',
-    failed: 'not connected',
-};
+    online: undefined,
+    failed: 'failed',
+} as const satisfies Record<TelegramStatus, string | undefined>;
 
 /**
  * Settings → Account → Telegram: links the signed-in user's Telegram
  * account with a one-time t.me link.
  */
 export function TelegramLink() {
+    const { t } = useTranslation(['telegram']);
+    // The latest t, for the link's requests, which a language change doesn't repeat.
+    const latestT = useRef(t);
+    latestT.current = t;
     const [state, setState] = useState<LinkState>();
     const [link, setLink] = useState<{ url: string; expiresAt: number }>();
     const [error, setError] = useState('');
@@ -50,50 +56,52 @@ export function TelegramLink() {
             }
             await load();
         } catch (e) {
-            setError(e instanceof Error ? e.message : 'Could not update the link.');
+            setError(e instanceof Error ? e.message : latestT.current('telegram:failed'));
         } finally {
             setBusy(false);
         }
     };
     return (
         <section className="grid gap-2" data-slot="telegram-link">
-            <h3 className="font-medium">Telegram</h3>
+            <h3 className="font-medium">{t('telegram:title')}</h3>
             {!state ? (
-                <p className="text-muted-foreground">Loading…</p>
+                <p className="text-muted-foreground">{t('telegram:loading')}</p>
             ) : state.linked ? (
                 <>
                     <p className="text-muted-foreground">
-                        Linked
-                        {state.linked.username ? ` as @${state.linked.username}` : ''}. Message{' '}
-                        {state.bot ? `@${state.bot}` : 'the bot'} directly, or mention it in your team’s group.
+                        {t('telegram:linked', {
+                            context: state.linked.username ? 'named' : undefined,
+                            username: state.linked.username ?? '',
+                        })}{' '}
+                        {t('telegram:message', { context: state.bot ? 'named' : undefined, bot: state.bot ?? '' })}
                     </p>
                     <div>
                         <Button variant="outline" disabled={busy} onClick={() => void act('DELETE')}>
-                            Unlink Telegram
+                            {t('telegram:unlink')}
                         </Button>
                     </div>
                 </>
             ) : state.status !== 'online' ? (
-                <p className="text-muted-foreground">Telegram is {telegramStatusText[state.status]} on this server.</p>
+                <p className="text-muted-foreground">
+                    {t('telegram:status', { context: STATUS_CONTEXT[state.status] })}
+                </p>
             ) : link && link.expiresAt > Date.now() ? (
                 <>
-                    <p className="text-muted-foreground">
-                        Open this link in Telegram and press Start. It works once and expires in 10 minutes.
-                    </p>
+                    <p className="text-muted-foreground">{t('telegram:open-hint', { minutes: 10 })}</p>
                     <div>
                         <Button asChild>
                             <a href={link.url} target="_blank" rel="noreferrer">
-                                Open @{state.bot} in Telegram
+                                {t('telegram:open', { bot: state.bot ?? '' })}
                             </a>
                         </Button>
                     </div>
                 </>
             ) : (
                 <>
-                    <p className="text-muted-foreground">Talk to your socios from Telegram: link your account once.</p>
+                    <p className="text-muted-foreground">{t('telegram:intro')}</p>
                     <div>
                         <Button disabled={busy} onClick={() => void act('POST')}>
-                            Link Telegram
+                            {t('telegram:link')}
                         </Button>
                     </div>
                 </>

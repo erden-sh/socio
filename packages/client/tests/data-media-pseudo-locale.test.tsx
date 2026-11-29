@@ -67,9 +67,9 @@ const inlined = new Set(
 // doesn't stays missing, and its keys show.
 const ON_DEMAND = ['dataspace.dialogs', 'dataspace.fields', 'dataspace.retention', 'media.dialogs', 'media.preview'];
 // Also served: what other modules load on demand on these pages (the
-// header's connection badge, the Report issue dialog), so they never show
-// keys whenever they come.
-const SERVED = [...ON_DEMAND, 'shell.status', 'issues.report', 'issues.form', 'issues.terms'];
+// header's connection badge, the Report issue dialog, the shared delete
+// confirmation's Cancel), so they never show keys whenever they come.
+const SERVED = [...ON_DEMAND, 'confirm', 'shell.status', 'issues.report', 'issues.form', 'issues.terms'];
 const manifest = {
     release: '1.0.0',
     locales: {
@@ -840,18 +840,14 @@ const change = async (element: Element, value: string) => {
 const HEADER_SKIP = ['[data-slot="header-actions"]'];
 
 /**
- * Every dialog open now reads in en-XA. The shared confirmation's Cancel
- * (components/confirm-delete) is its own, still English.
+ * Every dialog open now reads in en-XA, the shared confirmation's Cancel
+ * (components/confirm-delete, `confirm`) too.
  */
 function dialogsRead() {
     const dialogs = [...document.querySelectorAll('[role="dialog"], [role="alertdialog"]')];
     expect(dialogs.length).toBeGreaterThan(0);
     for (const dialog of dialogs) {
-        const copy = dialog.cloneNode(true) as Element;
-        if (/confirm-delete/.test(dialog.getAttribute('data-slot') ?? '')) {
-            [...copy.querySelectorAll('button')].find((button) => button.textContent === 'Cancel')?.remove();
-        }
-        expect(untranslated(readable(copy))).toEqual([]);
+        expect(untranslated(readable(dialog))).toEqual([]);
     }
 }
 

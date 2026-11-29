@@ -149,7 +149,7 @@ export function ValueSection() {
                         <SeriesChart
                             kind={data.window.bucket === 'hour' ? 'line' : 'bar'}
                             label={t('operations.value:chart.series', { context: metric })}
-                            xName={data.window.bucket}
+                            xBucket={data.window.bucket}
                             yName={t('operations.value:chart.axis')}
                             points={data.points.map((point) => ({
                                 label: bucketLabel(point.at, data.window.bucket, data.window.timeZone),

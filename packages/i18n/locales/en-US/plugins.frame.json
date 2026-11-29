@@ -12,5 +12,15 @@
         "description": "{{plugin}} asks to open this link. Open it only if you expect to go to {{host}}.",
         "cancel": "Cancel",
         "open": "Open"
-    }
+    },
+    "missing": {
+        "title": "Plugin not available",
+        "description": "It is not installed on this instance, it is disabled, or it is not open to you. An admin can change that from Plugins."
+    },
+    "no-page": {
+        "title": "No page for this plugin",
+        "description": "This version of Socio has no page for it. Its tools may still work for socios and connected agents."
+    },
+    "opening": "Opening the plugin",
+    "fallback": "This plugin did not open inside the workspace."
 }

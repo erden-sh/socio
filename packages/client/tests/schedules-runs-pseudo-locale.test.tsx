@@ -63,7 +63,9 @@ const inlined = new Set(
 // from route-namespaces.json, so a namespace a route should inline but
 // doesn't stays missing, and its keys show.
 const ON_DEMAND = ['runs.trace', 'schedules.dialogs', 'schedules.job', 'schedules.plans'];
-const SERVED = [...ON_DEMAND, 'chat.trace'];
+// Also served: the shell's on-demand words (the header's connection badge,
+// the sidebar's role), so they never show keys whenever they come.
+const SERVED = [...ON_DEMAND, 'chat.trace', 'shell.status', 'roles'];
 const manifest = {
     release: '1.0.0',
     locales: {

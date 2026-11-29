@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { useTranslation } from '@socio/i18n/react';
 import type { CursorPage } from '@socio/shared/operations/operations';
 
 import { api } from '../../lib/api';
@@ -44,6 +45,10 @@ const fresh = <T>(): ListState<T> => ({
  * drops answers still on their way; null loads nothing.
  */
 export function useCursorList<T>(path: string | null, { limit = 50 }: { limit?: number } = {}): CursorList<T> {
+    const { t } = useTranslation(['lists']);
+    // The latest t, for the loader, which shouldn't load again when the language changes.
+    const latestT = useRef(t);
+    latestT.current = t;
     const [state, setState] = useState<ListState<T>>(fresh);
     const [round, setRound] = useState(0);
     // The request on its way, so a new path or an unmount stops it, and a
@@ -83,7 +88,8 @@ export function useCursorList<T>(path: string | null, { limit = 50 }: { limit?: 
                     setState((current) => ({
                         ...current,
                         loading: false,
-                        error: error instanceof Error && error.message ? error.message : 'Could not load the list.',
+                        error:
+                            error instanceof Error && error.message ? error.message : latestT.current('lists:failed'),
                     }));
                 })
                 .finally(() => {

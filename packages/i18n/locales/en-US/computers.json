@@ -1,0 +1,122 @@
+{
+    "label": "{{name}}’s computer",
+    "loading": "Loading computer…",
+    "status-unavailable": "Computer status unavailable.",
+    "state": "Unknown",
+    "state_not-configured": "Not configured",
+    "state_stopped": "Stopped",
+    "state_running": "Running",
+    "state_unavailable": "Unavailable",
+    "refresh": "Refresh",
+    "working": "Working…",
+    "control": {
+        "you": "You have control",
+        "socio": "Socio control",
+        "named": "{{name}} has control",
+        "return": "Return control",
+        "take": "Take over",
+        "transferring": "Transferring control…"
+    },
+    "unconfigured": {
+        "title": "Connect a computer service",
+        "text": "This socio does not have a computer service configured. Configure the server’s computer service URL and token, then restart. Each socio gets its own browser; commands and files are private to each person unless shared explicitly."
+    },
+    "tools": "Computer tools",
+    "tabs": {
+        "browser": "Browser",
+        "files": "Files",
+        "terminal": "Terminal",
+        "activity": "Activity",
+        "coding": "Coding"
+    },
+    "browser": {
+        "permission": "Enable Browser permission to use the screen.",
+        "url": "Browser URL",
+        "go": "Go",
+        "screen": "Browser screen",
+        "click-screen": "Click a point on the computer screen",
+        "take-to-click": "Computer screen; take control to interact",
+        "alt": "Live browser screen for {{name}}",
+        "refreshed": "Refreshed {{when, datetime(timeStyle: medium)}}. Screen updates while this panel is open.",
+        "waiting": "Waiting for the browser screen…",
+        "start-to-see": "Start the computer with Browser permission to see its screen."
+    },
+    "precise": {
+        "title": "Keyboard & precise controls",
+        "text": "Click the screen or enter coordinates below. Text goes directly to this browser, outside chat. Return control when finished.",
+        "x": "X",
+        "y": "Y",
+        "click": "Click",
+        "text-label": "Text to type into computer",
+        "text-placeholder": "Type into focused field",
+        "type": "Type",
+        "key": "Key to press",
+        "press": "Press key",
+        "scroll-up": "Scroll up",
+        "scroll-down": "Scroll down"
+    },
+    "files": {
+        "title": "Workspace files",
+        "text": "Paths are relative to your private home on this socio’s computer. Use {{shared}} explicitly for company files.",
+        "path": "Path",
+        "list": "List files",
+        "read": "Read file",
+        "contents": "File contents",
+        "contents-label": "File contents to save",
+        "save": "Save file (replace contents)",
+        "permission": "Enable Workspace files permission to use these controls."
+    },
+    "terminal": {
+        "title": "Terminal",
+        "text": "Runs inside this socio’s computer. Commands stop after {{seconds, number}} seconds.",
+        "command": "Terminal command",
+        "run": "Run command",
+        "permission": "Enable Terminal commands permission to run commands."
+    },
+    "output": {
+        "title": "Output",
+        "clear": "Clear output"
+    },
+    "coding": "Coding sessions",
+    "activity": {
+        "title": "Recent activity",
+        "line": "{{actor}} · {{outcome}} · {{when, datetime(timeStyle: medium)}}",
+        "actor": "Someone",
+        "actor_owner": "Person",
+        "actor_agent": "Socio",
+        "actor_platform": "System",
+        "outcome": "Unknown",
+        "outcome_pending": "Pending",
+        "outcome_succeeded": "Succeeded",
+        "outcome_failed": "Failed",
+        "empty": "No computer actions yet."
+    },
+    "settings": {
+        "title": "Computer settings",
+        "permissions": "Computer permissions",
+        "choose": "Choose what {{name}} and the computer controls can access.",
+        "admins-only": "Only an admin can change computer permissions.",
+        "permission": {
+            "enabled": "Enable this computer",
+            "browser": "Browser",
+            "files": "Workspace files",
+            "shell": "Terminal commands"
+        },
+        "start": "Start computer",
+        "stop": "Stop computer",
+        "stop-note": "Stopping retains this socio’s workspace files. Browser sessions may require signing in again."
+    },
+    "errors": {
+        "screen": "Could not refresh the screen.",
+        "load": "Could not load the computer.",
+        "action": "Computer action failed."
+    },
+    "screen": {
+        "label": "{{name}}’s computer: current browser view",
+        "heading": "{{name}}’s computer · Current browser view",
+        "expand": "Expand {{name}}’s computer",
+        "alt": "Current browser view from {{name}}’s computer",
+        "connecting": "Connecting to computer…",
+        "failed": "Computer preview unavailable."
+    }
+}

@@ -1,5 +1,9 @@
 import type { ReactNode } from 'react';
 
+import { useTranslation } from '@socio/i18n/react';
+
+import { useInlinedOrOnDemand } from '../../i18n/on-demand';
+
 import type { CursorList } from './use-cursor-list';
 import { useLoadMoreSentinel } from './use-load-more-sentinel';
 
@@ -12,7 +16,9 @@ import { cn } from '@/lib/utils';
  * end scrolls near (CB-164), with a visible Load more button that does the
  * same for the keyboard and screen readers. No page numbers: the list
  * only grows. Skeleton rows while a page loads; a failed page says why
- * and offers to try again.
+ * and offers to try again. Its own words are `lists`'s, inlined by the
+ * pages that show one (Operations) and loaded on demand elsewhere; its
+ * buttons and status line show once they are in.
  */
 export function InfiniteList<T>({
     list,
@@ -31,6 +37,8 @@ export function InfiniteList<T>({
     empty: ReactNode;
     className?: string;
 }) {
+    const { t } = useTranslation(['lists']);
+    const worded = useInlinedOrOnDemand(['lists']);
     const { items, loading, error, hasMore, loadMore } = list;
     const sentinel = useLoadMoreSentinel(hasMore && !loading && !error, loadMore);
     return (
@@ -60,27 +68,33 @@ export function InfiniteList<T>({
                     className="flex flex-wrap items-center gap-2 rounded-lg bg-destructive/10 p-3 text-sm text-destructive"
                 >
                     <span>{error}</span>
-                    <Button variant="outline" size="sm" onClick={loadMore}>
-                        Try again
-                    </Button>
+                    {worded && (
+                        <Button variant="outline" size="sm" onClick={loadMore}>
+                            {t('lists:try-again')}
+                        </Button>
+                    )}
                 </div>
             )}
             {hasMore && !loading && !error && (
                 <>
                     <div ref={sentinel} data-slot="infinite-list-end" className="h-px" />
-                    <div>
-                        <Button variant="outline" size="sm" onClick={loadMore}>
-                            Load more
-                        </Button>
-                    </div>
+                    {worded && (
+                        <div>
+                            <Button variant="outline" size="sm" onClick={loadMore}>
+                                {t('lists:load-more')}
+                            </Button>
+                        </div>
+                    )}
                 </>
             )}
             <p role="status" className="sr-only">
-                {loading
-                    ? 'Loading…'
-                    : items.length
-                      ? `Showing ${items.length}${hasMore ? '; more to load' : ', all of them'}.`
-                      : ''}
+                {!worded
+                    ? ''
+                    : loading
+                      ? t('lists:loading')
+                      : items.length
+                        ? t('lists:shown', { context: hasMore ? undefined : 'all', count: items.length })
+                        : ''}
             </p>
         </div>
     );

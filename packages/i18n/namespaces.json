@@ -31,6 +31,14 @@
         "label": "Apps · Promotion wizard",
         "where": "The three-step dialog that promotes an app a socio packaged into the workspace: a review of its files and what it reaches, a choice for each dataset it uses (move, share or keep), and a final summary."
     },
+    "ask": {
+        "label": "Ask a socio · Panel",
+        "where": "The Ask a socio button in the header on every screen and the side panel it opens: what the screen is about, which socio to ask, and the box for the first question."
+    },
+    "charts": {
+        "label": "Charts · Descriptions",
+        "where": "The words a bar or line chart adds itself, on the Operations dashboard, a page's dataset view and a chat's charts: the description screen readers hear, the time unit of its axis, and the readout of a point with no value."
+    },
     "chat": {
         "label": "Chat · Conversation",
         "where": "An open conversation with a socio: the chat header (status, model, voice call, save as page), the messages with their copy, quote and feedback buttons, attachments and their viewer, and messages waiting in the queue."
@@ -107,6 +115,14 @@
         "label": "Everywhere · Product name",
         "where": "Words any screen may use, such as the product name Socio, which appears for example as the author of automatic comments on an issue."
     },
+    "computers": {
+        "label": "Socios · Computer panel",
+        "where": "A socio's Computer panel beside a chat: its browser with the live screen and the controls to take over, files, terminal, recent activity and settings. Also the small view of its browser under a turn's steps in a chat."
+    },
+    "confirm": {
+        "label": "Shared · Delete confirmation",
+        "where": "The confirmation dialog shown before deleting something anywhere in the app (a job, a file, a device, a token…): its Cancel button, and its Delete button where the screen gives it no name of its own."
+    },
     "dataspace": {
         "label": "Data · Shared words",
         "where": "Words both Data pages show: the page title and crumb, the badge saying where a dataset comes from, the space-used bar, Read and write choices, and the audit trail's table (on the Data page's Audit tab and a dataset's page)."
@@ -154,6 +170,10 @@
     "issues.terms": {
         "label": "Issues · Statuses, priorities and labels",
         "where": "The fixed words of the issue tracker, used on badges, board columns, filters and menus everywhere issues appear: each status, priority, kind, product area and label, and the names of plugin and app components."
+    },
+    "lists": {
+        "label": "Lists · Loading more",
+        "where": "The words at the end of long lists that load as you scroll, as on the Operations dashboard: the Load more and Try again buttons, and what screen readers hear while and after a part loads."
     },
     "media": {
         "label": "Media · Media page",
@@ -333,7 +353,7 @@
     },
     "plugins.frame": {
         "label": "Plugins · Around a plugin's page",
-        "where": "What Socio shows around an installed plugin's own page: the Open in a new tab button beside its name in the header, the page that opens a plugin in a new tab, and the confirmation before a plugin opens a link."
+        "where": "What Socio shows around an installed plugin's own page: the Open in a new tab button beside its name in the header, the page while it opens or when it can't open, the page that opens a plugin in a new tab, and the confirmation before a plugin opens a link."
     },
     "plugins.manage": {
         "label": "Plugins · Plugin admin page",
@@ -342,6 +362,10 @@
     "plugins.settings": {
         "label": "Plugins · Plugin settings form",
         "where": "The Settings section of a plugin's admin page: the settings its maker declares, which save as you change them, with Undo and Redo, each field's default and required hints, and whether the running plugin has them yet."
+    },
+    "roles": {
+        "label": "People · Roles",
+        "where": "A person's role in the workspace, Admin or Member: under their name in the sidebar's account menu, on badges and role menus in Settings › Account and People, and on the development sign-in screen."
     },
     "rooms": {
         "label": "Rooms · Room conversation",
@@ -594,5 +618,21 @@
     "spaces.settings": {
         "label": "Spaces · Settings tab",
         "where": "A Space's Settings tab: renaming the Space, who sees it, its people and their roles, and deleting the Space. Space editors make these changes; other members see them read-only."
+    },
+    "telegram": {
+        "label": "Settings · Telegram",
+        "where": "Settings › Telegram: the card that links the reader's Telegram account to the workspace's Telegram bot, with its status and the one-time link."
+    },
+    "voice": {
+        "label": "Chat · Voice and dictation",
+        "where": "A chat's voice call view, with its captions and buttons, and the dictation strip above the message box (listening, transcribing, choosing how to dictate), with their error messages."
+    },
+    "voice.dictation": {
+        "label": "Settings · Dictation",
+        "where": "The Dictation card in Settings › Account: how the reader dictates in a chat's message box, and the language dictation listens for. The two ways to dictate also show in the chat when it asks the first time."
+    },
+    "voice.settings": {
+        "label": "Settings · Dictation, transcription and calls",
+        "where": "For admins, far down Settings › General: which ways to dictate are allowed, the speech-to-text server and its key, live text, and how voice calls run, with their speech server."
     }
 }

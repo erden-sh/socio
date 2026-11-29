@@ -487,6 +487,70 @@ export interface EnglishResources {
         next: 'Next';
         promote: 'Promote';
     };
+    ask: {
+        title: 'Ask a socio';
+        'button-title': 'Ask a socio ({{shortcut}})';
+        close: 'Close Ask a socio';
+        'load-failed': 'Could not load this conversation.';
+        'ask-failed': 'Could not ask the socio.';
+        loading: 'Loading';
+        unavailable: 'This screen isn’t available.';
+        unavailable_page: 'This page isn’t available.';
+        unavailable_issue: 'This issue isn’t available.';
+        unavailable_dataset: 'This dataset isn’t available.';
+        unavailable_schedule: 'This schedule isn’t available.';
+        about: 'About this screen: <item>{{title}}</item>';
+        about_page: 'About this page: <item>{{title}}</item>';
+        about_issue: 'About this issue: <item>{{title}}</item>';
+        about_dataset: 'About this dataset: <item>{{title}}</item>';
+        about_schedule: 'About this schedule: <item>{{title}}</item>';
+        'nothing-shared': 'Nothing on this screen is shared. Ask anything.';
+        socio: 'Socio';
+        'socio-label': 'Socio to ask';
+        choose: 'Choose a socio';
+        yours: '{{name}} (yours)';
+        retry: 'Retry';
+        'no-socio': 'There is no socio to ask yet. Ask an admin to add one.';
+        'no-socio_space': 'No socio can use this Space yet. Ask an admin to give one access.';
+        connect: 'Connect your assistant to ask a socio.';
+        'set-up': 'Set up assistant';
+        'open-in-view': 'This conversation is open in the main view.';
+        private: 'Your conversation is private to you.';
+        'private-about': 'Your conversation about this screen is private to you. {{name}} sees the screen as you can see it now.';
+        'private-about_page': 'Your conversation about this page is private to you. {{name}} sees the page as you can see it now.';
+        'private-about_issue': 'Your conversation about this issue is private to you. {{name}} sees the issue as you can see it now.';
+        'private-about_dataset': 'Your conversation about this dataset is private to you. {{name}} sees the dataset as you can see it now.';
+        'private-about_schedule': 'Your conversation about this schedule is private to you. {{name}} sees the schedule as you can see it now.';
+        'ask-named': 'Ask {{name}}';
+        placeholder: 'Ask anything…';
+        'placeholder-about': 'Ask about this screen…';
+        'placeholder-about_page': 'Ask about this page…';
+        'placeholder-about_issue': 'Ask about this issue…';
+        'placeholder-about_dataset': 'Ask about this dataset…';
+        'placeholder-about_schedule': 'Ask about this schedule…';
+        paused: 'Socios are paused';
+        keys: 'Enter to send, Shift+Enter for a new line';
+        send: 'Send to socio';
+        'send-named': 'Send to {{name}}';
+    };
+    charts: {
+        described: '{{label}}: {{summary}}';
+        summary_one: 'Chart of {{y}} by {{x}}, {{count, number}} point, from {{min}} to {{max}}.';
+        summary_other: 'Chart of {{y}} by {{x}}, {{count, number}} points, from {{min}} to {{max}}.';
+        summary_bar_one: 'Bar chart of {{y}} by {{x}}, {{count, number}} point, from {{min}} to {{max}}.';
+        summary_bar_other: 'Bar chart of {{y}} by {{x}}, {{count, number}} points, from {{min}} to {{max}}.';
+        summary_line_one: 'Line chart of {{y}} by {{x}}, {{count, number}} point, from {{min}} to {{max}}.';
+        summary_line_other: 'Line chart of {{y}} by {{x}}, {{count, number}} points, from {{min}} to {{max}}.';
+        empty: 'Chart of {{y}} by {{x}}, no values.';
+        empty_bar: 'Bar chart of {{y}} by {{x}}, no values.';
+        empty_line: 'Line chart of {{y}} by {{x}}, no values.';
+        bucket: 'time';
+        bucket_hour: 'hour';
+        bucket_day: 'day';
+        bucket_week: 'week';
+        bucket_month: 'month';
+        'no-value': 'No value';
+    };
     chat: {
         copy: {
             action: 'Copy';
@@ -1402,6 +1466,132 @@ export interface EnglishResources {
     common: {
         product: 'Socio';
     };
+    computers: {
+        label: '{{name}}’s computer';
+        loading: 'Loading computer…';
+        'status-unavailable': 'Computer status unavailable.';
+        state: 'Unknown';
+        'state_not-configured': 'Not configured';
+        state_stopped: 'Stopped';
+        state_running: 'Running';
+        state_unavailable: 'Unavailable';
+        refresh: 'Refresh';
+        working: 'Working…';
+        control: {
+            you: 'You have control';
+            socio: 'Socio control';
+            named: '{{name}} has control';
+            return: 'Return control';
+            take: 'Take over';
+            transferring: 'Transferring control…';
+        };
+        unconfigured: {
+            title: 'Connect a computer service';
+            text: 'This socio does not have a computer service configured. Configure the server’s computer service URL and token, then restart. Each socio gets its own browser; commands and files are private to each person unless shared explicitly.';
+        };
+        tools: 'Computer tools';
+        tabs: {
+            browser: 'Browser';
+            files: 'Files';
+            terminal: 'Terminal';
+            activity: 'Activity';
+            coding: 'Coding';
+        };
+        browser: {
+            permission: 'Enable Browser permission to use the screen.';
+            url: 'Browser URL';
+            go: 'Go';
+            screen: 'Browser screen';
+            'click-screen': 'Click a point on the computer screen';
+            'take-to-click': 'Computer screen; take control to interact';
+            alt: 'Live browser screen for {{name}}';
+            refreshed: 'Refreshed {{when, datetime(timeStyle: medium)}}. Screen updates while this panel is open.';
+            waiting: 'Waiting for the browser screen…';
+            'start-to-see': 'Start the computer with Browser permission to see its screen.';
+        };
+        precise: {
+            title: 'Keyboard & precise controls';
+            text: 'Click the screen or enter coordinates below. Text goes directly to this browser, outside chat. Return control when finished.';
+            x: 'X';
+            y: 'Y';
+            click: 'Click';
+            'text-label': 'Text to type into computer';
+            'text-placeholder': 'Type into focused field';
+            type: 'Type';
+            key: 'Key to press';
+            press: 'Press key';
+            'scroll-up': 'Scroll up';
+            'scroll-down': 'Scroll down';
+        };
+        files: {
+            title: 'Workspace files';
+            text: 'Paths are relative to your private home on this socio’s computer. Use {{shared}} explicitly for company files.';
+            path: 'Path';
+            list: 'List files';
+            read: 'Read file';
+            contents: 'File contents';
+            'contents-label': 'File contents to save';
+            save: 'Save file (replace contents)';
+            permission: 'Enable Workspace files permission to use these controls.';
+        };
+        terminal: {
+            title: 'Terminal';
+            text: 'Runs inside this socio’s computer. Commands stop after {{seconds, number}} seconds.';
+            command: 'Terminal command';
+            run: 'Run command';
+            permission: 'Enable Terminal commands permission to run commands.';
+        };
+        output: {
+            title: 'Output';
+            clear: 'Clear output';
+        };
+        coding: 'Coding sessions';
+        activity: {
+            title: 'Recent activity';
+            line: '{{actor}} · {{outcome}} · {{when, datetime(timeStyle: medium)}}';
+            actor: 'Someone';
+            actor_owner: 'Person';
+            actor_agent: 'Socio';
+            actor_platform: 'System';
+            outcome: 'Unknown';
+            outcome_pending: 'Pending';
+            outcome_succeeded: 'Succeeded';
+            outcome_failed: 'Failed';
+            empty: 'No computer actions yet.';
+        };
+        settings: {
+            title: 'Computer settings';
+            permissions: 'Computer permissions';
+            choose: 'Choose what {{name}} and the computer controls can access.';
+            'admins-only': 'Only an admin can change computer permissions.';
+            permission: {
+                enabled: 'Enable this computer';
+                browser: 'Browser';
+                files: 'Workspace files';
+                shell: 'Terminal commands';
+            };
+            start: 'Start computer';
+            stop: 'Stop computer';
+            'stop-note': 'Stopping retains this socio’s workspace files. Browser sessions may require signing in again.';
+        };
+        errors: {
+            screen: 'Could not refresh the screen.';
+            load: 'Could not load the computer.';
+            action: 'Computer action failed.';
+        };
+        screen: {
+            label: '{{name}}’s computer: current browser view';
+            heading: '{{name}}’s computer · Current browser view';
+            expand: 'Expand {{name}}’s computer';
+            alt: 'Current browser view from {{name}}’s computer';
+            connecting: 'Connecting to computer…';
+            failed: 'Computer preview unavailable.';
+        };
+    };
+    confirm: {
+        cancel: 'Cancel';
+        delete: 'Delete';
+    };
     dataspace: {
         title: 'Data';
         'crumb-dataset': 'Dataset';
@@ -2246,6 +2436,16 @@ export interface EnglishResources {
             };
             note: '({{note}})';
         };
+    };
+    lists: {
+        'try-again': 'Try again';
+        'load-more': 'Load more';
+        loading: 'Loading…';
+        shown_all_one: 'Showing {{count, number}}, the only one.';
+        shown_all_other: 'Showing {{count, number}}, all of them.';
+        shown_one: 'Showing {{count, number}}; more to load.';
+        shown_other: 'Showing {{count, number}}; more to load.';
+        failed: 'Could not load the list.';
     };
     media: {
         title: 'Media';
@@ -5235,6 +5435,16 @@ export interface EnglishResources {
             cancel: 'Cancel';
             open: 'Open';
         };
+        missing: {
+            title: 'Plugin not available';
+            description: 'It is not installed on this instance, it is disabled, or it is not open to you. An admin can change that from Plugins.';
+        };
+        'no-page': {
+            title: 'No page for this plugin';
+            description: 'This version of Socio has no page for it. Its tools may still work for socios and connected agents.';
+        };
+        opening: 'Opening the plugin';
+        fallback: 'This plugin did not open inside the workspace.';
     };
     'plugins.manage': {
         back: 'Installed plugins';
@@ -5353,6 +5563,10 @@ export interface EnglishResources {
             default: 'Default: <code>{{value}}</code>.';
             required: 'Required.';
         };
+    };
+    roles: {
+        admin: 'Admin';
+        member: 'Member';
     };
     rooms: {
         'a-socio': 'A socio';
@@ -9598,6 +9812,230 @@ export interface EnglishResources {
         roles: {
             editor: 'Editor';
             member: 'Member';
+        };
+    };
+    telegram: {
+        title: 'Telegram';
+        loading: 'Loading…';
+        linked: 'Linked.';
+        linked_named: 'Linked as @{{username}}.';
+        message: 'Message the bot directly, or mention it in your team’s group.';
+        message_named: 'Message @{{bot}} directly, or mention it in your team’s group.';
+        unlink: 'Unlink Telegram';
+        status: 'Telegram isn’t online on this server.';
+        'status_not-configured': 'Telegram is not configured on this server.';
+        status_connecting: 'Telegram is connecting on this server.';
+        status_failed: 'Telegram is not connected on this server.';
+        'open-hint': 'Open this link in Telegram and press Start. It works once and expires in {{minutes, number}} minutes.';
+        open: 'Open @{{bot}} in Telegram';
+        intro: 'Talk to your socios from Telegram: link your account once.';
+        link: 'Link Telegram';
+        failed: 'Could not update the link.';
+    };
+    voice: {
+        call: {
+            label: 'Voice call with {{name}}';
+            title: 'Voice call';
+            'self-hosted': '· on your team’s voice server';
+            expand: 'Expand call view';
+            minimize: 'Minimize call view';
+            duration: 'Call duration';
+            status: 'Listening';
+            status_connecting: 'Connecting…';
+            status_ending: 'Saving call…';
+            status_muted: 'Microphone muted';
+            status_speaking: '{{name}} is speaking';
+            status_thinking: 'Working on it…';
+            interrupt: 'Interrupt';
+            you: 'You';
+            prompt: 'Speak naturally. Your socio is here with you.';
+            speaker: 'Speaker';
+            'speaker-on': 'Enable call audio';
+            'speaker-off': 'Mute call audio';
+            end: 'End';
+            'end-label': 'End voice call';
+            mute: 'Mute';
+            'mute-label': 'Mute microphone';
+            unmute: 'Unmute';
+            'unmute-label': 'Unmute microphone';
+            shared: 'Text and voice share this conversation';
+        };
+        dictation: {
+            start: 'Dictate';
+            'start-title': 'Dictate a message';
+            stop: 'Stop dictation';
+            listening: 'Listening…';
+            listening_server: 'Recording…';
+            cancel: 'Cancel';
+            'cancel-label': 'Cancel dictation';
+            done: 'Done';
+            'done-label': 'Done dictating';
+            finishing: 'Finishing…';
+            transcribing: 'Transcribing…';
+            dismiss: 'Dismiss';
+            'chooser-label': 'How to dictate';
+            chooser: 'How should speech become text?';
+            close: 'Close';
+            'change-later': 'You can change this in Settings → Account → Profile.';
+        };
+        errors: {
+            permission: 'Microphone access was denied. Allow it for this site in your browser’s settings, then try again.';
+            'no-mic': 'No microphone was found.';
+            'mic-failed': 'The microphone could not start.';
+            'nothing-heard': 'Nothing was heard. Try again, a little closer to the mic.';
+            'too-long': 'The recording is too long to transcribe. Try a shorter one.';
+            'device-unavailable': 'Dictation on this device isn’t available here.';
+            'device-service': 'Speech recognition on this device stopped working. Try again in a moment.';
+            'device-stuck': 'Speech recognition on this device didn’t respond. On iPhone, check that Dictation is on (Settings → General → Keyboard), or try in Safari instead of the installed app.';
+            server: 'Transcription failed. Try again in a moment.';
+            receipt: 'Call ended, but its receipt could not be saved.';
+            'control-lost': 'Call control connection was lost.';
+            'playback-blocked': 'Audio playback was blocked. Check your browser audio permissions.';
+            dropped: 'The voice connection dropped.';
+            provider: 'The voice provider reported a session error. End the call and retry.';
+            connect: 'Could not connect the call.';
+            'self-hosted-unsupported': 'This browser can’t make self-hosted calls. Try a current Safari, Chrome or Firefox.';
+            'no-audio': 'This browser can’t play call audio.';
+        };
+    };
+    'voice.dictation': {
+        title: 'Dictation';
+        description: 'How the mic in the chat composer turns your speech into text. The text goes into your message for you to edit and send. This follows you on every device; a way that doesn’t work on one isn’t offered there.';
+        saved: 'Dictation saved';
+        ask: {
+            label: 'Ask me';
+            note: 'The first time you tap the mic where both ways work.';
+        };
+        methods: {
+            device: {
+                label: 'On this device';
+                note: 'Your browser turns speech into text; nothing goes to our server. On iPhone, Safari may send the audio to Apple.';
+            };
+            server: {
+                label: 'On our server';
+                note: 'Your browser records, and our server has the workspace’s voice provider transcribe it.';
+            };
+        };
+        why: {
+            admin: 'Your admin turned this off.';
+            'no-server': 'The server has no transcription server set up.';
+            browser: 'This browser can’t do this.';
+        };
+        unavailable: 'Dictation isn’t available in this browser on this server.';
+        language: {
+            title: 'Dictation language';
+            help: 'Auto detects the language as you speak. Pick one if dictation keeps guessing wrong. Used when our server transcribes, not “$t(voice.dictation:methods.device.label)”.';
+            auto: 'Auto';
+            saved: 'Dictation language: {{language}}';
+            saved_auto: 'Dictation language: Auto';
+        };
+    };
+    'voice.settings': {
+        'admins-only': 'Only an admin can change this.';
+        'base-url': 'Base URL';
+        model: 'Model';
+        'use-default': 'Use the server’s default';
+        'bad-url': 'Use an http or https URL, without a password or query.';
+        source: 'The server’s default ({{variable}}).';
+        source_settings: 'Set here, over the server’s default.';
+        'default-option': 'The server’s default ({{variable}})';
+        dictation: {
+            title: 'Dictation';
+            description: 'The ways the chat composer’s mic may turn speech into text. On this device, the browser does it, and on iPhone Safari may send the audio to Apple. On our server, the transcription server below does.';
+            both: 'Both: each person picks';
+            device: 'On this device only';
+            server: 'On our server only';
+            saved: 'Dictation saved';
+        };
+        transcription: {
+            title: 'Transcription';
+            description: 'Where “On our server” dictation sends a recording to become text: any OpenAI-compatible speech-to-text server, at its <code>{{path}}</code>. A server in your own network keeps the audio there. The language is detected.';
+            saved: 'Transcription URL saved';
+            saved_model: 'Transcription model saved';
+            saved_url: 'Transcription URL saved';
+            'saved_url-key-cleared': 'Transcription URL saved. The saved key was cleared; add the key for the new server.';
+            'bad-model': 'Name the model, such as {{example}}.';
+            key: 'Sends no key.';
+            key_settings: 'Sends the key set here.';
+            key_transcribe: 'Sends the key in VOICE_TRANSCRIBE_API_KEY.';
+            key_voice: 'Sends OpenAI’s key, VOICE_API_KEY.';
+            key_none: 'Sends no key.';
+            key_withheld: 'No key is sent to this server.';
+            'key_withheld-host': 'No key is sent to this server (the key is set for {{host}}).';
+            key_insecure: 'Sends nothing: this server has a key, and a key goes only over https (or to this machine). Change the URL to https.';
+            'key_insecure-env': 'Sends nothing: VOICE_TRANSCRIBE_API_KEY goes only over https (or to this machine). Set an https VOICE_TRANSCRIBE_URL, or unset VOICE_TRANSCRIBE_API_KEY.';
+            'key_insecure-mixed': 'Sends nothing: VOICE_TRANSCRIBE_API_KEY applies to this URL and goes only over https (or to this machine). Change the URL to https, or unset VOICE_TRANSCRIBE_API_KEY.';
+            key_unreadable: 'Sends nothing: the key set here can’t be opened (its data key is gone). Replace or clear it.';
+            unavailable: 'Not available: no usable URL.';
+            unavailable_openai: 'Not available: OpenAI’s URL needs VOICE_API_KEY, VOICE_TRANSCRIBE_API_KEY or a key set here.';
+            defaulted: 'Using the server’s default';
+            'defaulted_key-cleared': 'Using the server’s default. The saved key was cleared.';
+            secret: {
+                title: 'Key';
+                state: 'No key is set here.';
+                state_set: 'A key is set here.';
+                how: 'It is sent only to the URL above, as a bearer token, and only over https or to this machine; it is never shown again. A new URL clears it.';
+                'url-clears': 'Saving this URL clears the key.';
+                placeholder: 'The server’s key';
+                'url-first': 'Fix the URL first: the key is for the saved one.';
+                'bad-key': 'Paste the key: one line, without spaces.';
+                hint: 'Saves on Enter or when you leave the field. Esc cancels.';
+                saved: 'Key saved';
+                replace: 'Replace key';
+                set: 'Set a key';
+                clear: 'Clear key';
+                cleared: 'Key cleared';
+            };
+        };
+        live: {
+            title: 'Live text';
+            description: 'The words show as a preview while people speak: the audio streams through this server to the transcription server’s <code>{{path}}</code> socket, with the same key. On Done the whole recording is transcribed, as without live text, and its text replaces the preview. Where there is no socket, or it drops, there is no preview.';
+            'not-here': 'Not with this URL: the stream goes only over https (or to this machine).';
+            'not-here_openai': 'Not with OpenAI’s URL: it records, then sends.';
+            default: 'The server’s default';
+            default_auto: 'The server’s default: automatic';
+            default_on: 'The server’s default: on';
+            default_off: 'The server’s default: off';
+            options: {
+                auto: 'Automatic: where the server has it';
+                on: 'On: try it every time';
+                off: 'Off: record, then send';
+            };
+            saved: 'Live text saved';
+        };
+        calls: {
+            title: 'Calls';
+            description: 'Voice calls with a socio. <strong>Cloud</strong> sends the call’s audio to OpenAI, whose realtime model speaks for the socio and asks it for research. <strong>Self-hosted</strong> keeps the audio on your servers: speech becomes text on the transcription server above, each thing said is a normal turn of the socio (its model, tools, permissions, approvals and limits, as a typed message), and the reply is spoken by the speech server below. When the self-hosted server is down, people see why and, where cloud is set up, can make that call with cloud voice instead.';
+            backend: 'Backend';
+            backends: {
+                cloud: 'Cloud: OpenAI Realtime';
+                'self-hosted': 'Self-hosted: our voice server';
+            };
+            default: 'The server’s default';
+            default_cloud: 'The server’s default: cloud';
+            'default_self-hosted': 'The server’s default: self-hosted';
+            saved: 'Calls saved';
+            status: 'Not available.';
+            status_cloud: 'Calls use OpenAI’s Realtime API.';
+            'status_cloud-missing': 'Calls need VOICE_API_KEY and VOICE_MODEL on the server.';
+            'status_self-hosted': 'Calls use the transcription server’s realtime socket, and each thing said is a turn of the socio. Replies are spoken by the speech server below.';
+            'status_self-hosted-device': 'Calls use the transcription server’s realtime socket, and each thing said is a turn of the socio. Replies are spoken by each person’s device: no speech server is set.';
+            'status_self-hosted-missing': 'Not available: the transcription server (above) needs a realtime socket over https, or on this machine, and can’t be OpenAI’s.';
+            speech: 'Speech server';
+            'speech-description': 'For self-hosted calls: any server with OpenAI’s <code>{{path}}</code> that answers <code>{{format}}</code> (16-bit, 24 kHz). Leave the URL empty and each person’s device speaks the replies.';
+            voice: 'Voice';
+            'speech-saved': 'Speech server saved';
+            'bad-model': 'Name the speech model, such as {{first}} or {{second}}.';
+            'bad-voice': 'Name the voice, such as {{first}}, {{second}} or {{third}}.';
+            key: 'No key is sent to it.';
+            key_speech: 'It is sent VOICE_SPEECH_API_KEY.';
+            key_transcription: 'It is sent the transcription server’s key (the same server).';
+            key_none: 'No key is sent to it.';
+            key_withheld: 'No key is sent to this server (VOICE_SPEECH_API_KEY is for another host).';
+            'key_withheld-host': 'No key is sent to this server (VOICE_SPEECH_API_KEY is for {{host}}).';
+            key_insecure: 'Nothing is sent: its key goes only over https (or to this machine). Change the URL to https.';
+            'no-speech': 'No speech server: devices speak.';
+            defaulted: 'Speech server back to the server’s default';
         };
     };
 }

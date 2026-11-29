@@ -123,7 +123,7 @@ describe('socio/no-literal-text', () => {
 
     it('covers all of Settings (Settings › Language first), and its list only grows', () => {
         const { overrides } = JSON.parse(readFileSync(join(root, '.oxlintrc.json'), 'utf8')) as {
-            overrides: { files: string[]; rules: Record<string, unknown> }[];
+            overrides: { files: string[]; excludeFiles?: string[]; rules: Record<string, unknown> }[];
         };
         const folders = overrides
             .filter((entry) => 'socio/no-literal-text' in entry.rules)
@@ -142,6 +142,19 @@ describe('socio/no-literal-text', () => {
         expect(folders).toContain('packages/client/src/modules/operator/**');
         expect(folders).toContain('packages/client/src/modules/dataspace/**');
         expect(folders).toContain('packages/client/src/modules/media/**');
+        expect(folders).toContain('packages/client/src/modules/computers/**');
+        expect(folders).toContain('packages/client/src/modules/ask/**');
+        expect(folders).toContain('packages/client/src/modules/telegram/**');
+        expect(folders).toContain('packages/client/src/modules/voice/**');
+        expect(folders).toContain('packages/client/src/components/confirm-delete.tsx');
+        expect(folders).toContain('packages/client/src/components/charts/SeriesChart.tsx');
+        expect(folders).toContain('packages/client/src/components/infinite-list/InfiniteList.tsx');
+        // Every file of a listed folder is in: the embedded plugin's frame was the last left out.
+        expect(
+            overrides
+                .filter((entry) => 'socio/no-literal-text' in entry.rules)
+                .flatMap((entry) => entry.excludeFiles ?? []),
+        ).toEqual([]);
         expect(folders.some((glob) => `${LANGUAGE}/`.startsWith(glob.replace(/\*\*$/, '')))).toBe(true);
     });
 });

@@ -1,10 +1,21 @@
 import { Send } from 'lucide-react';
 
 import { MODULE_IDS } from '@socio/shared/modules';
+import type { TelegramStatus } from '@socio/shared/types';
 
 import type { ClientModule } from '../types';
 
-import { telegramStatusText } from './TelegramLink';
+/**
+ * The sidebar badge's words for Telegram's state. English, like every
+ * module's title and badge (module.ts): a module's words have no
+ * translation yet.
+ */
+const telegramStatusText: Record<TelegramStatus, string> = {
+    not_configured: 'not configured',
+    connecting: 'connecting',
+    online: 'online',
+    failed: 'not connected',
+};
 
 /** Telegram: link your account; shown once the bot is configured. */
 export const telegramModule: ClientModule = {
