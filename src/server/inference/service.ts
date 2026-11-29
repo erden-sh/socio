@@ -16,7 +16,7 @@ import type {
     UserInferenceKind,
     UserInferenceState,
 } from '@socio/shared/inference';
-import { modelChoiceKey } from '@socio/shared/inference';
+import { DEFAULT_WIRE_API, modelChoiceKey, type WireApi } from '@socio/shared/inference';
 import { compareText } from '@socio/shared/locale';
 
 import type {
@@ -95,6 +95,12 @@ export class InferenceService implements InferenceShape {
     private seedFrom?: ModelSettings;
     /** The environment's seed while it is being stored (`seed`). */
     private seeding?: Promise<unknown>;
+    /**
+     * `OPENAI_WIRE_API`: the wire API of backends without an explicit
+     * choice. Unlike the seeded settings it keeps applying, so `chat`
+     * switches every such backend back to Chat Completions.
+     */
+    private defaultWireApi: WireApi = DEFAULT_WIRE_API;
     constructor(db: DatabaseSync, options: InferenceServiceOptions) {
         const data = sqliteData(db);
         const repos = sqliteInferenceRepositories(data);
@@ -135,6 +141,7 @@ export class InferenceService implements InferenceShape {
      * Reads wait for it, so nothing sees the registry before the seed.
      */
     seed(settings: ModelSettings): Promise<'seeded' | 'kept' | 'none'> {
+        this.defaultWireApi = settings.wireApi ?? DEFAULT_WIRE_API;
         const seeding = this.seedOnce(settings);
         const settled = (this.seeding = seeding.catch(() => undefined));
         void settled.then(() => {
@@ -151,6 +158,11 @@ export class InferenceService implements InferenceShape {
      */
     seedOnFirstUse(settings: ModelSettings) {
         this.seedFrom = settings;
+        this.defaultWireApi = settings.wireApi ?? DEFAULT_WIRE_API;
+    }
+    /** A backend's wire API: its own choice, else the deployment's default. */
+    wireApiOf(backend: Pick<BackendRecord, 'config'>): WireApi {
+        return backend.config.wireApi ?? this.defaultWireApi;
     }
     /** Waits for the environment's seed, while one is due or being stored. */
     private async seeded() {
@@ -248,6 +260,7 @@ export class InferenceService implements InferenceShape {
             apiKey: backend.apiKey,
             capabilities: backend.capabilities,
             titleModelOptions: backend.config.titleModelOptions,
+            wireApi: this.wireApiOf(backend),
         });
     }
     /** The default shared backend, when it is enabled and complete. */
@@ -621,6 +634,7 @@ export class InferenceService implements InferenceShape {
             label: backend.label,
             enabled: backend.enabled,
             config: backend.config,
+            wireApi: this.wireApiOf(backend),
             hasApiKey: backend.hasApiKey,
             capabilities: backend.capabilities,
             status: this.backendStatus(backend),
@@ -751,7 +765,7 @@ export class InferenceService implements InferenceShape {
             await this.store.setByoModel(id, model);
         }
     }
-    /** The operator's Test: a local call to the backend's `/models`, recorded. */
+    /** The operator's Test: a local call to the backend's `/models` (and `/responses` on Responses), recorded. */
     async testBackend(id: string) {
         await this.seeded();
         const backend = await this.store.backend(id);
@@ -768,6 +782,7 @@ export class InferenceService implements InferenceShape {
                       baseUrl: backend.config.baseUrl,
                       model: backend.config.model,
                       apiKey: backend.apiKey,
+                      wireApi: this.wireApiOf(backend),
                   },
                   this.fetchImpl,
               );

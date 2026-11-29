@@ -32,6 +32,7 @@ Edit `.env` on the server and restart after changes:
 | Variable                                              | Purpose                                                                                            |
 | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
 | `OPENAI_BASE_URL`, `OPENAI_MODEL`, `OPENAI_API_KEY`   | Seed the first [inference backend](#inference-backends), once; no default                          |
+| `OPENAI_WIRE_API`                                     | Unset: the Responses API. `chat` opts into Chat Completions; see [Wire API](#wire-api)             |
 | `MODEL_MAX_COMPLETION_TOKENS`                         | Per-response cap; on reasoning models it includes reasoning tokens                                 |
 | `MODEL_ACCEPTS_IMAGES`                                | `true` if the model takes image input; otherwise images become a text note                         |
 | `MODEL_MAX_IMAGES`                                    | With images on, the most recent images kept per request (default 4)                                |
@@ -51,7 +52,18 @@ Which of these an admin can change in Settings instead, and which need a restart
 
 ### Inference backends
 
-The model settings above (`OPENAI_*`, `MODEL_*`, `TITLE_MODEL_OPTIONS`) only **seed** the first inference backend, once: on the first start with `OPENAI_BASE_URL` and `OPENAI_MODEL` set and no backend in the database, the server creates a self-hosted (OpenAI-compatible) backend from them and makes it the default. From then on the database is the source of truth: editing these variables changes nothing (the server logs a notice naming the ones that differ). Operators manage backends on **Settings → Platform** (`/settings/operator`): add, edit, enable or disable, test (a call to the backend's `/models`, only when an operator clicks), delete, and pick the default. Selection is manual; there is no failover.
+The model settings above (`OPENAI_*`, `MODEL_*`, `TITLE_MODEL_OPTIONS`) only **seed** the first inference backend, once: on the first start with `OPENAI_BASE_URL` and `OPENAI_MODEL` set and no backend in the database, the server creates a self-hosted (OpenAI-compatible) backend from them and makes it the default. From then on the database is the source of truth: editing these variables changes nothing (the server logs a notice naming the ones that differ). Operators manage backends on **Settings → Platform** (`/settings/operator`): add, edit, enable or disable, test (a call to the backend's `/models`, and on the Responses API a tiny request to its `/responses`, only when an operator clicks), delete, and pick the default. Selection is manual; there is no failover.
+
+#### Wire API
+
+OpenAI-compatible backends talk to the **Responses API** (`POST {base URL}/responses`), with nothing to set: OpenAI's newer models need it for tools with reasoning, and vLLM supports it. Requests are stateless (`store: false`); the reasoning a model returns goes back with the next request as its reasoning items (encrypted on OpenAI, readable on vLLM, which streams it as `reasoning_text`), so it carries across tool rounds and later turns.
+
+For a provider that doesn't support Responses yet, opt into **Chat completions** (`POST {base URL}/chat/completions`), the API Socio used before:
+
+- for one backend: **API → Chat completions** in its settings on Settings → Platform;
+- for every backend without its own choice, and for research: `OPENAI_WIRE_API=chat`. Unlike the seed variables, it keeps applying after the first start. Unset, empty or `responses` all mean the Responses API; any other value stops the server at startup.
+
+A backend's **Test** says "This provider doesn't support the Responses API; set API to Chat completions." when its `/responses` isn't there. Titles, chat names, triage, classification, Learning, research and approvals run on the backend's API too. `TITLE_MODEL_OPTIONS` goes into those requests on either API; Chat Completions names with another name on Responses are renamed (`max_completion_tokens` and `max_tokens` to `max_output_tokens`, `reasoning_effort` to `reasoning.effort`), and `{"chat_template_kwargs":{"enable_thinking":false}}` turns Qwen's thinking off on vLLM's Responses endpoint as it does on Chat Completions. Coding sessions' model gateway is not affected: it forwards each agent's own API unchanged ([CODING.md](CODING.md)).
 
 The same page lists the bring-your-own subscription kinds the server has and lets operators allow them. People then connect their own subscription in **Account → Inference**; their chats and scheduled tasks run on it, while titles and Learning stay on the default backend (and wait while there is none). With neither, the chat says how to get a model instead of failing.
 
@@ -59,7 +71,7 @@ The server has one such kind, **ChatGPT** (`byo-chatgpt`): a person signs in wit
 
 #### xAI Grok as a shared backend
 
-xAI's API speaks OpenAI Chat Completions, so Grok is added like any other backend; no extra adapter or setting is needed (CB-252). On **Settings → Platform → Add backend**:
+xAI's API speaks the OpenAI Responses and Chat Completions APIs, so Grok is added like any other backend; no extra adapter or setting is needed (CB-252). On **Settings → Platform → Add backend**:
 
 | Field    | Value                                                                                                                                                                                                                                      |
 | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -138,6 +150,7 @@ Every variable the server reads is one of four kinds:
 | Variable                                                                                                                            | Where                                                                          |
 | ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
 | `OPENAI_BASE_URL`, `OPENAI_MODEL`, `MODEL_MAX_COMPLETION_TOKENS`, `MODEL_ACCEPTS_IMAGES`, `MODEL_MAX_IMAGES`, `TITLE_MODEL_OPTIONS` | Settings → Platform: seed the first inference backend, once; then the database |
+| `OPENAI_WIRE_API`                                                                                                                   | Settings → Platform → a backend's API overrides it for that backend            |
 | `MODEL_CONTEXT_WINDOW`                                                                                                              | Settings → Platform: seeds the first backend's context window, once            |
 | `DOT_REQUESTS_PER_DOT_DAILY`, `DOT_REQUESTS_PER_USER_DAILY`                                                                         | Settings → General → Socio filing limits                                       |
 | `NOTIFY_PER_DOT_DAILY`, `NOTIFY_PER_USER_DAILY`                                                                                     | Settings → General → Notification limits                                       |

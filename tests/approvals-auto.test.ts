@@ -583,6 +583,8 @@ it('decides on the default backend with one tool-less completion at temperature 
     expect(await decider.decide(input)).toEqual({ ok: false });
     expect(model.bodies).toEqual([]);
     await inference.createBackend({
+        // The fake answers Chat Completions.
+        wireApi: 'chat',
         label: 'Local',
         baseUrl: model.url,
         model: 'judge-1',
@@ -614,6 +616,8 @@ it('decides on the user’s own connection first', async () => {
         log: () => {},
     });
     await inference.createBackend({
+        // The fake answers Chat Completions.
+        wireApi: 'chat',
         label: 'Shared',
         baseUrl: shared.url,
         model: 'm',
@@ -657,6 +661,8 @@ async function platformFixture(...replies: string[]) {
     });
     cleanup.push(dispose);
     await platform.inference.createBackend({
+        // The fake answers Chat Completions.
+        wireApi: 'chat',
         label: 'Local judge',
         baseUrl: model.url,
         model: 'judge-1',

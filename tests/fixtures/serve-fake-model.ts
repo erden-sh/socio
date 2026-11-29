@@ -4,7 +4,8 @@
 //   node --import tsx tests/fixtures/serve-fake-model.ts [port]
 //
 // Then start the app with OPENAI_BASE_URL=http://127.0.0.1:<port>/v1,
-// OPENAI_MODEL=fake-model and OPENAI_API_KEY=unused (a fresh database, so
+// OPENAI_MODEL=fake-model, OPENAI_API_KEY=unused and OPENAI_WIRE_API=chat
+// (it speaks Chat Completions only; a fresh database, so
 // the backend is seeded from them). A turn whose first user message
 // mentions "smoke data" creates a table in the Dot's scratch dataset,
 // inserts three rows, asks to create a dataset (an approval card) and then
@@ -654,5 +655,5 @@ const server = createServer((request, response) => {
     });
 });
 server.listen(port, '127.0.0.1', () =>
-    console.log(`fake model: OPENAI_BASE_URL=http://127.0.0.1:${port}/v1 OPENAI_MODEL=fake-model`),
+    console.log(`fake model: OPENAI_BASE_URL=http://127.0.0.1:${port}/v1 OPENAI_MODEL=fake-model OPENAI_WIRE_API=chat`),
 );

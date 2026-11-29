@@ -234,6 +234,8 @@ it('sends a Dot turn’s expected wait after RUN_STARTED, and records the round'
         log: () => {},
     });
     const backend = await inference.createBackend({
+        // The fake answers Chat Completions.
+        wireApi: 'chat',
         label: 'Homelab',
         baseUrl: 'http://orion.invalid/v1',
         model: 'qwen',

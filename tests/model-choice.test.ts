@@ -35,12 +35,14 @@ const MODEL_CONFIG: PlatformConfig = {
     runtimeUrl: '',
     sessionSecret: SECRET,
 };
+// The fakes answer Chat Completions.
 const orion = {
+    wireApi: 'chat' as const,
     label: 'Homelab',
     baseUrl: 'http://orion.invalid/v1',
     model: 'qwen',
 };
-const lab = { label: 'Lab', baseUrl: 'http://lab.invalid/v1', model: 'big' };
+const lab = { wireApi: 'chat' as const, label: 'Lab', baseUrl: 'http://lab.invalid/v1', model: 'big' };
 
 const cleanup: Array<() => unknown> = [];
 afterEach(async () => {
@@ -74,6 +76,7 @@ function multiKind(): ByoKind {
                       model: settings.model ?? 'small',
                       apiKey: token,
                       capabilities: { acceptsImages: false },
+                      wireApi: 'chat',
                   })
                 : undefined;
         },

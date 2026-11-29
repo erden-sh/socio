@@ -54,6 +54,8 @@ describe('Parallel research', () => {
                 apiKey: 'model-key',
                 model: 'test-model',
                 baseUrl: 'https://model.example',
+                // The fake answers Chat Completions.
+                wireApi: 'chat',
             },
             signal,
             () => {},

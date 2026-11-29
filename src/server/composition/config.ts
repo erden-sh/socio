@@ -15,6 +15,7 @@ import type { AppLogRetention } from '@socio/shared/apps/app-log-retention';
 import type { ClassifySettings } from '@socio/shared/classify';
 import type { ContextSettings } from '@socio/shared/context-settings';
 import type { AppPolicy } from '@socio/shared/device-sign-in';
+import { WIRE_APIS, type WireApi } from '@socio/shared/inference';
 import { LIMIT_SPECS, validLimit, type LimitKey } from '@socio/shared/limits';
 import { DEFAULT_NOTIFICATION_LIMITS, type NotificationDailyLimits } from '@socio/shared/notifications';
 import type { OperationsSettings } from '@socio/shared/operations/operations';
@@ -43,7 +44,23 @@ import type { TranscriptionEnv, VoiceCallsEnv } from '../voice/contract.js';
 import type { WebSettings } from '../web/contract.js';
 
 /**
- * Chat Completions settings for any OpenAI-compatible server. There is no
+ * `OPENAI_WIRE_API`: unset, empty or `responses` is the Responses API (the
+ * default); `chat` opts into Chat Completions, for providers that don't
+ * support Responses yet. Anything else stops the start with the valid values.
+ */
+export function wireApiFromEnv(value: string | undefined): WireApi | undefined {
+    const wire = value?.trim().toLowerCase();
+    if (!wire || wire === 'responses') {
+        return undefined;
+    }
+    if (wire === 'chat') {
+        return 'chat';
+    }
+    throw new Error(`OPENAI_WIRE_API must be ${WIRE_APIS.join(' or ')} (or unset, which means responses).`);
+}
+
+/**
+ * Model settings for any OpenAI-compatible server. There is no
  * default endpoint: an unset OPENAI_BASE_URL is reported as missing setup
  * rather than silently sending prompts to a hosted provider. They only seed
  * the first inference backend, once (`InferenceService.seed`); after that
@@ -55,10 +72,12 @@ export function modelSettingsFromEnv(env: Record<string, string | undefined>): {
     baseUrl: string;
     maxCompletionTokens?: number;
     titleModelOptions?: Record<string, unknown>;
+    wireApi?: WireApi;
     acceptsImages: boolean;
     maxImages?: number;
     contextWindow?: number;
 } {
+    const wireApi = wireApiFromEnv(env.OPENAI_WIRE_API);
     const cap = env.MODEL_MAX_COMPLETION_TOKENS?.trim();
     const maxCompletionTokens = cap ? Number(cap) : undefined;
     if (maxCompletionTokens !== undefined && (!Number.isInteger(maxCompletionTokens) || maxCompletionTokens < 1)) {
@@ -92,6 +111,7 @@ export function modelSettingsFromEnv(env: Record<string, string | undefined>): {
         baseUrl: env.OPENAI_BASE_URL?.trim() ?? '',
         maxCompletionTokens,
         titleModelOptions,
+        ...(wireApi ? { wireApi } : {}),
         acceptsImages: env.MODEL_ACCEPTS_IMAGES?.trim().toLowerCase() === 'true',
         ...(maxImages ? { maxImages } : {}),
         ...(contextWindow ? { contextWindow } : {}),
@@ -104,8 +124,13 @@ export interface PlatformConfig extends SearchWebConfig {
     baseUrl: string;
     /** Includes reasoning tokens on reasoning models. Defaults to 2200. */
     maxCompletionTokens?: number;
-    /** Extra Chat Completions fields for title requests, e.g. to skip thinking. */
+    /** Extra request fields for title requests, e.g. to skip thinking. */
     titleModelOptions?: Record<string, unknown>;
+    /**
+     * `OPENAI_WIRE_API=chat`: Chat Completions for backends without an
+     * explicit choice, and for research. Unset: the Responses API.
+     */
+    wireApi?: WireApi;
     /** Whether the model takes image input; otherwise images become text notes. */
     acceptsImages?: boolean;
     /** Most recent images a request keeps; older ones become notes. Default 4. */

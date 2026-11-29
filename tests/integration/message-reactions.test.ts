@@ -358,7 +358,8 @@ it('gives the Learning analysis the reactions to a reply as evidence', async () 
                 { id: 'a2', role: 'assistant', content: 'Anything else?' },
             ],
         },
-        () => endpointOf({ baseUrl: 'http://model.test/v1', apiKey: 'k', model: 'qwen' }),
+        // The fake answers Chat Completions.
+        () => endpointOf({ baseUrl: 'http://model.test/v1', apiKey: 'k', model: 'qwen', wireApi: 'chat' }),
         vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
             requests.push(JSON.parse(String(init?.body)));
             return Response.json({ choices: [{ message: { tool_calls: [] } }] });

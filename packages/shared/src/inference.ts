@@ -4,8 +4,19 @@
  * write-only, and a connection only says whether it is connected.
  */
 
-/** The self-hosted kind: any server that speaks OpenAI Chat Completions. */
+/** The self-hosted kind: any server that speaks the OpenAI API (Responses or Chat Completions). */
 export const OPENAI_COMPATIBLE = 'openai-compatible';
+
+/**
+ * The wire API an `openai-compatible` backend speaks: `responses`
+ * (`POST {baseUrl}/responses`, the default) or `chat`
+ * (`POST {baseUrl}/chat/completions`, for providers that don't support
+ * Responses yet).
+ */
+export type WireApi = 'responses' | 'chat';
+export const WIRE_APIS: readonly WireApi[] = ['responses', 'chat'];
+/** What a backend with no explicit choice speaks. */
+export const DEFAULT_WIRE_API: WireApi = 'responses';
 
 export interface InferenceCapabilities {
     /** Whether the model takes image input; otherwise images become text notes. */
@@ -28,8 +39,13 @@ export interface InferenceCapabilities {
 export interface OpenAICompatibleConfig {
     baseUrl: string;
     model: string;
-    /** Extra Chat Completions fields for title requests, e.g. to skip thinking. */
+    /** Extra request fields for title requests, e.g. to skip thinking. */
     titleModelOptions?: Record<string, unknown>;
+    /**
+     * The operator's explicit wire API. Absent: `OPENAI_WIRE_API` when set,
+     * else Responses.
+     */
+    wireApi?: WireApi;
 }
 
 /** The last operator-run "Test" of a backend. */
@@ -52,6 +68,8 @@ export interface InferenceBackendView {
     label: string;
     enabled: boolean;
     config: OpenAICompatibleConfig;
+    /** The wire API turns use: `config.wireApi`, else the deployment's default. */
+    wireApi: WireApi;
     /** A key is stored (it is never sent back). */
     hasApiKey: boolean;
     capabilities: InferenceCapabilities;
@@ -98,6 +116,8 @@ export interface BackendInput {
     maxCompletionTokens?: number | null;
     contextWindow?: number | null;
     titleModelOptions?: Record<string, unknown> | null;
+    /** Omitted or null: no explicit choice (the deployment's default, Responses unless `OPENAI_WIRE_API=chat`). */
+    wireApi?: WireApi | null;
 }
 
 export type ConnectionState = 'connected' | 'pending' | 'expired' | 'error' | 'disconnected';

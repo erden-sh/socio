@@ -59,6 +59,8 @@ export function fakeByoKind(options: { baseUrl: string; model?: string }): ByoKi
                 model,
                 apiKey: token,
                 capabilities: { acceptsImages: false },
+                // The local fake model speaks Chat Completions.
+                wireApi: 'chat',
             });
         },
     };

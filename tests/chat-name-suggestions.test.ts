@@ -28,6 +28,8 @@ afterEach(() =>
 );
 
 const endpoint: EndpointSource = {
+    // The replies below are Chat Completions answers.
+    wireApi: 'chat' as const,
     baseUrl: 'http://model.test/v1/',
     apiKey: 'unused',
     model: 'qwen-test',

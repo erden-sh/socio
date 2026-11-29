@@ -4,6 +4,16 @@ import { OpenAICompatibleResponsesAdapter } from '@tanstack/ai-openai/compatible
 import { ChatGptError } from '@socio/foundation/inference/chatgpt-errors';
 import type { ReasoningOutput } from '@socio/shared/reasoning-output';
 
+import {
+    RefusedFields,
+    STATELESS,
+    functionTools,
+    readLimited,
+    statelessInput,
+    summaryParagraphs,
+    withoutSummary,
+} from '../responses-wire.js';
+
 import type { ChatGptCredentials } from './credentials.js';
 import { responsesHttpError, responsesStreamError } from './errors.js';
 import type { ChatGptHttpOptions } from './http.js';
@@ -46,49 +56,19 @@ export function chatGptCapabilities(model = CHATGPT_DEFAULT_MODEL) {
 type ResponsesClient = ConstructorParameters<typeof OpenAICompatibleResponsesAdapter>[0];
 type Json = Record<string, unknown>;
 
-const ERROR_BODY_LIMIT = 64 * 1024;
-
 /**
  * Models whose backend refused `reasoning.summary` (an HTTP 400 naming it):
  * their requests go without it from then on, for this process. Every model
  * the CLI lists supports it, so this is a safety net, not a code path.
  */
-const summariesRefused = new Set<string>();
-const withoutSummary = (params: Json): Json => {
-    const reasoning = { ...(params.reasoning as Json | undefined) };
-    delete reasoning.summary;
-    return { ...params, reasoning };
-};
-
-async function readLimited(response: Response) {
-    if (!response.body) {
-        return '';
-    }
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let text = '';
-    try {
-        while (text.length < ERROR_BODY_LIMIT) {
-            const { done, value } = await reader.read();
-            if (done) {
-                break;
-            }
-            text += decoder.decode(value, { stream: true });
-        }
-    } catch {
-        // A truncated error body still has its status.
-    } finally {
-        reader.cancel().catch(() => {});
-    }
-    return text.slice(0, ERROR_BODY_LIMIT);
-}
+const refused = new RefusedFields();
 
 /**
  * The Responses event stream as parsed events. A `response.failed` or
  * `error` event becomes a typed {@link ChatGptError} so the provider's own
  * message (which may quote the conversation) never reaches the chat events.
  */
-async function* events(body: ReadableStream<Uint8Array>): AsyncGenerator<Json> {
+async function* sseEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<Json> {
     const reader = body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
@@ -123,23 +103,6 @@ async function* events(body: ReadableStream<Uint8Array>): AsyncGenerator<Json> {
                 if (type === 'response.failed' || type === 'error') {
                     throw responsesStreamError(event);
                 }
-                // A summary comes in parts, each opening with a **heading**; the
-                // adapter joins their deltas as they are, so the next part starts
-                // on a new paragraph (else "…fetches**Checking…" isn't Markdown).
-                const part = event as Json;
-                if (
-                    type === 'response.reasoning_summary_part.added' &&
-                    typeof part.summary_index === 'number' &&
-                    part.summary_index > 0
-                ) {
-                    yield {
-                        type: 'response.reasoning_summary_text.delta',
-                        item_id: part.item_id,
-                        output_index: part.output_index,
-                        summary_index: part.summary_index,
-                        delta: '\n\n',
-                    };
-                }
                 yield event as Json;
             }
             if (done) {
@@ -150,6 +113,9 @@ async function* events(body: ReadableStream<Uint8Array>): AsyncGenerator<Json> {
         reader.cancel().catch(() => {});
     }
 }
+
+/** The event stream, each summary part on its own paragraph (`summaryParagraphs`). */
+const events = (body: ReadableStream<Uint8Array>) => summaryParagraphs(sseEvents(body));
 
 /**
  * The request body the CLI sends on a ChatGPT plan (`build_responses_request`
@@ -162,23 +128,9 @@ async function* events(body: ReadableStream<Uint8Array>): AsyncGenerator<Json> {
  */
 function codexRequest(request: Json, options: Pick<ChatGptAdapterOptions, 'reasoningEffort' | 'verbosity'>): Json {
     const catalog = chatGptModel(String(request.model));
-    const tools = Array.isArray(request.tools)
-        ? request.tools.filter(
-              (tool) => tool !== null && typeof tool === 'object' && (tool as Json).type === 'function',
-          )
-        : [];
-    const input = Array.isArray(request.input)
-        ? request.input.map((item: unknown) => {
-              const entry = item as Json;
-              // The CLI sends assistant text as output_text parts.
-              return entry?.type === 'message' && entry.role === 'assistant' && typeof entry.content === 'string'
-                  ? {
-                        ...entry,
-                        content: [{ type: 'output_text', text: entry.content }],
-                    }
-                  : entry;
-          })
-        : [];
+    const tools = functionTools(request.tools);
+    // The CLI sends assistant text as output_text parts.
+    const input = statelessInput(request.input);
     const instructions = typeof request.instructions === 'string' ? request.instructions : '';
     return {
         model: request.model,
@@ -191,11 +143,11 @@ function codexRequest(request: Json, options: Pick<ChatGptAdapterOptions, 'reaso
             effort: options.reasoningEffort ?? catalog?.reasoningEffort ?? 'medium',
             // Readable reasoning summaries for the chat (the CLI sends this when
             // `model_reasoning_summary` is set; every listed model supports it).
-            ...(summariesRefused.has(String(request.model)) ? {} : { summary: 'auto' }),
+            ...(refused.has(String(request.model), 'summary') ? {} : { summary: 'auto' }),
         },
-        store: false,
+        store: STATELESS.store,
         stream: true,
-        include: ['reasoning.encrypted_content'],
+        include: [...STATELESS.include],
         text: { verbosity: options.verbosity ?? catalog?.verbosity ?? 'low' },
     };
 }
@@ -241,7 +193,7 @@ function responsesClient(options: ChatGptAdapterOptions) {
                 throw responsesHttpError(400, text);
             }
             // Refused: once more without it, and never again for this model.
-            summariesRefused.add(String(params.model));
+            refused.add(String(params.model), 'summary');
             console.log(
                 `ChatGPT: the backend refused reasoning summaries for ${String(params.model).slice(0, 40)}; sending none from now on.`,
             );

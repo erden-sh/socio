@@ -649,6 +649,8 @@ it('runs a Dot turn with the shared model writing the notes, as the settings say
         log: () => {},
     });
     await inference.createBackend({
+        // The fake answers Chat Completions.
+        wireApi: 'chat',
         label: 'Homelab',
         baseUrl: 'http://orion.invalid/v1',
         model: 'qwen',

@@ -3,6 +3,7 @@ import '@socio/foundation/no-vendor-telemetry';
 import type { Message } from '@ag-ui/client';
 
 import { endpointOf, type EndpointSource } from '@socio/foundation/inference/endpoints';
+import { oneShotReply, postOneShot, wireApiOf } from '@socio/foundation/inference/one-shot';
 import { messageText } from '@socio/foundation/turns/media-parts';
 
 import { cleanTitle } from './thread-titles.js';
@@ -41,14 +42,9 @@ export async function suggestChatName(
     if (!transcript.trim()) {
         return undefined;
     }
-    const response = await fetchImpl(`${ep.baseUrl.replace(/\/$/, '')}/chat/completions`, {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${ep.apiKey ?? ''}`,
-        },
-        signal: signal ?? AbortSignal.timeout(30_000),
-        body: JSON.stringify({
+    const response = await postOneShot(
+        ep,
+        {
             ...ep.titleModelOptions,
             model: ep.model,
             max_completion_tokens: 1024,
@@ -60,13 +56,13 @@ export async function suggestChatName(
                 },
                 { role: 'user', content: transcript },
             ],
-        }),
-    });
+        },
+        { fetchImpl, signal: signal ?? AbortSignal.timeout(30_000) },
+    );
     if (!response.ok) {
         throw Object.assign(new Error('Name suggestion request failed'), { status: response.status });
     }
-    const body = (await response.json()) as { choices?: { message?: { content?: unknown } }[] };
-    const content = body.choices?.[0]?.message?.content;
+    const content = oneShotReply(await response.json(), wireApiOf(ep)).text;
     const name = typeof content === 'string' ? cleanTitle(content) : undefined;
     return name?.slice(0, MAX_NAME).trim() || undefined;
 }
