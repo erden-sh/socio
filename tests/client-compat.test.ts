@@ -109,9 +109,9 @@ describe('the versions', () => {
         expect(appVerdict('0.4.0', ios)).toBe('current');
     });
 
-    it('today needs 0.2.7 on both platforms, and recommends 0.2.9 on iOS', () => {
+    it('today needs 0.2.7 on both platforms, and recommends 0.2.9 on iOS and 0.2.10 on Android', () => {
         expect(CLIENT_COMPAT.platforms.ios).toEqual({ minimum: '0.2.7', recommended: '0.2.9' });
-        expect(CLIENT_COMPAT.platforms.android).toEqual({ minimum: '0.2.7', recommended: '0.2.7' });
+        expect(CLIENT_COMPAT.platforms.android).toEqual({ minimum: '0.2.7', recommended: '0.2.10' });
     });
 
     it('reads a body or a stored copy, a recommendation below the minimum as the minimum', () => {

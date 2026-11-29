@@ -29,6 +29,10 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### Changed
+
+- **Socio on Android recommends app 0.2.10.** Android apps older than 0.2.10 are asked to update: they see the update banner, which can be dismissed; nobody is refused.
+
 ## v0.60.0 (2026-11-29)
 
 Google and Apple sign-in now link themselves to your account when your email matches, with a code for company addresses. The sign-in page gets a brand panel, and forms on other sites can add rows to a dataset with an intake token.
