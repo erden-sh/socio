@@ -58,6 +58,18 @@ export const CODE_RESEND_MS = 30_000;
 /** Code emails per account per hour, and code checks per account per 10 minutes, across challenges. */
 export const CODE_SENDS_PER_ACCOUNT = 6;
 export const CODE_CHECKS_PER_ACCOUNT = 15;
+/**
+ * Code emails per client address per 10 minutes: every one, the first of a
+ * sign-in and each new one, from the app and the website alike, so one
+ * address can't mail many accounts by starting fresh sign-ins.
+ */
+export const CODE_EMAILS_PER_ADDRESS = 5;
+const CODE_ADDRESS_WINDOW_MS = 10 * 60_000;
+/** A code email refused for the address's budget: try again once its window is over. */
+const tooManyCodes = (): SocialRefusal => ({
+    ...socialRefusal('too_many'),
+    retryAfterS: CODE_ADDRESS_WINDOW_MS / 1000,
+});
 
 /** Which client a code challenge belongs to: the website (its code cookie binds it) or the app (its install id does). */
 export type CodeVia = 'web' | 'app';
@@ -66,6 +78,8 @@ export interface CodeRequest {
     via: CodeVia;
     /** The secret only that client holds: the website's code cookie, the app's install id. */
     bind: string;
+    /** The client's address (`ip:…`), for the code emails' shared budget. */
+    address: string;
     /** The app's device, as its redeem described it. */
     device?: { platform: DevicePlatform; label: string; variant: AppVariant | null };
     /** The website's next path. */
@@ -173,6 +187,8 @@ export interface SocialRefusal {
     ok: false;
     status: (typeof STATUS)[SocialRefusalCode];
     body: { error: string; code: SocialRefusalCode };
+    /** For a `too_many`: when to try again, as `Retry-After` says it. */
+    retryAfterS?: number;
 }
 export const socialRefusal = (code: SocialRefusalCode, error = WORDS[code]): SocialRefusal => ({
     ok: false,
@@ -228,6 +244,7 @@ export class SocialSignIn {
     /** Code emails and code checks per account, across challenges and clients. */
     private codeSends = new RateLimits(CODE_SENDS_PER_ACCOUNT, 60 * 60_000);
     private codeChecks = new RateLimits(CODE_CHECKS_PER_ACCOUNT, 10 * 60_000);
+    private codeEmailsByAddress = new RateLimits(CODE_EMAILS_PER_ADDRESS, CODE_ADDRESS_WINDOW_MS);
 
     constructor(
         private readonly deps: {
@@ -387,7 +404,11 @@ export class SocialSignIn {
      * sign-in nonce, the nonce used up, the link. What signs the device in
      * is the caller's (`deviceSignIn`'s), with `stillLinked` as its last check.
      */
-    async redeem(body: unknown): Promise<
+    async redeem(
+        body: unknown,
+        /** The client's address (`ip:…`): an email code counts against its budget. */
+        address = 'ip:unknown',
+    ): Promise<
         | {
               ok: true;
               accountId: string;
@@ -423,6 +444,7 @@ export class SocialSignIn {
                 ? {
                       via: 'app',
                       bind: installId,
+                      address,
                       device: { platform, label: label ?? 'Socio app', variant: variant ?? null },
                   }
                 : undefined,
@@ -507,9 +529,16 @@ export class SocialSignIn {
                 const candidates = this.db
                     .prepare('SELECT id FROM auth_user WHERE lower(email) = ? LIMIT 2')
                     .all(email) as { id: string }[];
-                if (candidates.length === 1 && !this.codeSends.take(candidates[0]!.id, now)) {
-                    this.deps.log('Social sign-in: no email code (too many for this account).');
-                    return socialRefusal('too_many');
+                if (candidates.length === 1) {
+                    // The address's budget first, shared with every other code email.
+                    if (!this.codeEmailsByAddress.take(code!.address, now)) {
+                        this.deps.log('Social sign-in: no email code (too many from this address).');
+                        return tooManyCodes();
+                    }
+                    if (!this.codeSends.take(candidates[0]!.id, now)) {
+                        this.deps.log('Social sign-in: no email code (too many for this account).');
+                        return socialRefusal('too_many');
+                    }
                 }
                 // A new sign-in replaces this subject's live challenge; a dead one
                 // (tried too often) stands until it expires.
@@ -765,6 +794,8 @@ export class SocialSignIn {
         via: CodeVia;
         challenge: string;
         bind: string;
+        /** The client's address (`ip:…`): the new code counts against its budget. */
+        address: string;
     }): Promise<Omit<CodeSent, 'challenge'> | SocialRefusal> {
         const now = Date.now();
         const prepared = atomically(this.db, () => {
@@ -774,11 +805,13 @@ export class SocialSignIn {
             if (!row || !provider || !to) {
                 return socialRefusal('code_expired');
             }
-            if (
-                Number(row.sends) >= CODE_SENDS ||
-                now - Number(row.sentAt ?? 0) < CODE_RESEND_MS ||
-                !this.codeSends.take(row.userId, now)
-            ) {
+            if (Number(row.sends) >= CODE_SENDS || now - Number(row.sentAt ?? 0) < CODE_RESEND_MS) {
+                return socialRefusal('too_many');
+            }
+            if (!this.codeEmailsByAddress.take(input.address, now)) {
+                return tooManyCodes();
+            }
+            if (!this.codeSends.take(row.userId, now)) {
                 return socialRefusal('too_many');
             }
             const secret = newCode();

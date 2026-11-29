@@ -514,9 +514,11 @@ export class BetterAuthProvider implements AuthProvider {
     private webSocial?: WebSocialSignIn;
     private webSocialStarts = new RateLimits(WEB_SOCIAL_STARTS_PER_MINUTE, 60_000);
     private webSocialCompletes = new RateLimits(WEB_SOCIAL_COMPLETES_PER_MINUTE, 60_000);
-    /** Website email codes per client address: 10 checks a minute, 5 new codes per 10 minutes. */
+    /**
+     * Website email code checks per client address, 10 a minute. Code emails
+     * share one budget per address with the app's (SocialSignIn's).
+     */
     private webSocialCodeChecks = new RateLimits(10, 60_000);
-    private webSocialCodeSends = new RateLimits(5, 10 * 60_000);
 
     constructor(
         private settings: BetterAuthSettings,
@@ -1048,6 +1050,7 @@ export class BetterAuthProvider implements AuthProvider {
                     db: () => this.database(),
                     saved: () => readStoredPolicy(this.database()).saved,
                     isBanned: (accountId) => this.isBanned(accountId),
+                    clientAddress: (headers) => `ip:${headers?.get(CLIENT_IP_HEADER) ?? 'unknown'}`,
                     attach: (installId, accountId, facts) => this.devices().attach(installId, accountId, facts),
                     signedIn: (event) => this.deviceSignedIn(event),
                     takeCodeRequest: (headers) =>
@@ -2349,7 +2352,12 @@ export class BetterAuthProvider implements AuthProvider {
                 answer = await (
                     await this.auth()
                 ).api.webSocialFinish({
-                    body: { binding, result: query(c, 'r'), error: query(c, 'error') },
+                    body: {
+                        binding,
+                        result: query(c, 'r'),
+                        error: query(c, 'error'),
+                        address: `ip:${this.clientIp(c) ?? 'unknown'}`,
+                    },
                     headers: this.cookies.incoming(c.req.raw.headers),
                     returnHeaders: true,
                 });
@@ -2451,9 +2459,6 @@ export class BetterAuthProvider implements AuthProvider {
         });
         app.post(WEB_SOCIAL_CODE_RESEND_PATH, async (c) => {
             c.header('cache-control', 'no-store');
-            if (!this.webSocialCodeSends.take(ip(c))) {
-                return refused(c, socialRefusal('too_many'), 600);
-            }
             const body = webSocialCodeResendBodySchema.safeParse(await c.req.json().catch(() => null));
             const binding = this.cookieValue(c, this.webSocialCodeCookie);
             if (!body.success || !binding) {
@@ -2463,8 +2468,15 @@ export class BetterAuthProvider implements AuthProvider {
                 via: 'web',
                 challenge: body.data.challenge,
                 bind: binding,
+                address: ip(c),
             });
-            return 'ok' in resent ? refused(c, resent) : c.json(resent);
+            if ('ok' in resent) {
+                return refused(c, resent, resent.retryAfterS);
+            }
+            // The challenge lives longer now: so does the cookie that binds it.
+            const maxAgeS = Math.max(0, Math.floor((Date.parse(resent.expiresAt) - Date.now()) / 1000));
+            c.header('set-cookie', this.webSocialCodeCookieHeader(binding, maxAgeS));
+            return c.json(resent);
         });
     }
 

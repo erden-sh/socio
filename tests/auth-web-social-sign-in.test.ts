@@ -16,7 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { migrateDatabase } from '@socio/data/migrate';
 import { SecretBox } from '@socio/foundation/keys/secret-box';
-import { workspaceManifestSchema } from '@socio/shared/device-sign-in';
+import { INSTALL_HEADER, workspaceManifestSchema } from '@socio/shared/device-sign-in';
 
 import type { BetterAuthProvider } from '../src/server/auth/better-auth.js';
 import type { Mailer } from '../src/server/auth/mailer.js';
@@ -26,7 +26,7 @@ import { cloudFromEnv } from '../src/server/cloud/settings.js';
 import { authFromEnv } from '../src/server/composition/auth.js';
 import { schemas } from '../src/server/modules/index.js';
 
-import { AUTH_PAGE, fakeIssuer, ISSUER, type FakeIssuer } from './fixtures/fake-cloud-issuer.js';
+import { AUTH_PAGE, fakeIssuer, ISSUER, statementClaims, type FakeIssuer } from './fixtures/fake-cloud-issuer.js';
 import { Store } from './helpers/stores.js';
 import { testDatabaseFile } from './helpers/test-database.js';
 import { makeTestRuntime } from './helpers/test-runtime.js';
@@ -234,24 +234,24 @@ async function brain(
      * answers a page of this origin, whose meta refresh the browser follows,
      * from this origin, with every cookie. The page's last answer.
      */
-    const back = async (jar: Jar, query: string) => {
+    const back = async (jar: Jar, query: string, ip?: string) => {
         const page = await landing(jar, query);
         expect(page.status).toBe(200);
         const to = refreshTarget(await page.text());
         expect(to.pathname).toBe(COMPLETE);
-        return call(jar, `${to.pathname}${to.search}`, { headers: { 'sec-fetch-mode': 'navigate' } });
+        return call(jar, `${to.pathname}${to.search}`, { headers: { 'sec-fetch-mode': 'navigate' }, ip });
     };
     /** Start, sign in at the provider as `sub`, and come back. */
     const flow = async (
         jar: Jar,
         provider: 'google' | 'apple',
         sub: string,
-        options: { purpose?: 'signin' | 'link'; next?: string; claims?: Record<string, unknown> } = {},
+        options: { purpose?: 'signin' | 'link'; next?: string; claims?: Record<string, unknown>; ip?: string } = {},
     ) => {
         const { response, body } = await start(jar, provider, options.purpose, options.next);
         expect(response.status).toBe(200);
         const r = issuer.completeWeb(body.url!, sub, options.claims);
-        return { r, response: await back(jar, `r=${r}`) };
+        return { r, response: await back(jar, `r=${r}`, options.ip) };
     };
     const signedIn = async (jar: Jar) =>
         ((await (await call(jar, '/api/auth/session')).json()) as { user: { id: string } | null }).user;
@@ -1410,6 +1410,154 @@ describe('the automatic link by verified email', () => {
                 expect(location(response).searchParams.get('social_code')).toBeNull();
                 expect(b.pending()).toEqual({ n: 0 });
             }
+        });
+
+        /** A browser that drops a cookie once its Max-Age is over, on a clock the test moves. */
+        class ExpiringJar extends Jar {
+            clock = 0;
+            private expires = new Map<string, number>();
+            override store(response: Response) {
+                super.store(response);
+                for (const header of response.headers.getSetCookie()) {
+                    const name = header.slice(0, header.indexOf('=')).trim();
+                    const maxAge = /;\s*max-age=(\d+)/i.exec(header)?.[1];
+                    if (maxAge !== undefined) {
+                        this.expires.set(name, this.clock + Number(maxAge) * 1000);
+                    }
+                }
+                return response;
+            }
+            /** Moves the clock: cookies past their Max-Age go, as a browser drops them. */
+            pass(ms: number) {
+                this.clock += ms;
+                for (const [name, at] of this.expires) {
+                    if (at <= this.clock) {
+                        this.cookies.delete(name);
+                        this.sameSite.delete(name);
+                        this.expires.delete(name);
+                    }
+                }
+            }
+        }
+        /** Time passing on the server, for the challenge: its times move back. */
+        const later = (b: Awaited<ReturnType<typeof auto>>, jar: ExpiringJar, ms: number) => {
+            b.db
+                .prepare(
+                    'UPDATE auth_social_pending_link SET createdAt = createdAt - ?, sentAt = sentAt - ?, expiresAt = expiresAt - ?',
+                )
+                .run(ms, ms, ms);
+            jar.pass(ms);
+        };
+
+        it('renews the code cookie with a new code, so the new code works for its full 10 minutes', async () => {
+            const b = await auto();
+            const ada = await b.account('ada@example.com', 'Ada');
+            const jar = new ExpiringJar();
+            const { response } = await b.flow(jar, 'google', 'google-sub-ada', { claims: stated });
+            const challenge = location(response).searchParams.get('social_code')!;
+            later(b, jar, 9 * 60_000);
+            expect(jar.cookies.has(CODE_COOKIE)).toBe(true);
+            const resent = await resend(b, jar, challenge);
+            expect(resent.status).toBe(200);
+            const header = resent.headers.getSetCookie().find((cookie) => cookie.startsWith(`${CODE_COOKIE}=`))!;
+            const maxAge = Number(/Max-Age=(\d+)/.exec(header)![1]);
+            const { expiresAt } = (await resent.json()) as { expiresAt: string };
+            // The cookie's life is the challenge's new one.
+            expect(Math.abs(maxAge - (Date.parse(expiresAt) - Date.now()) / 1000)).toBeLessThanOrEqual(2);
+            expect(maxAge).toBeGreaterThan(9 * 60);
+            expect(header).toMatch(/HttpOnly/);
+            expect(header).toMatch(/SameSite=Strict/);
+            later(b, jar, 2 * 60_000);
+            // Minute 11: the first cookie would have gone at minute 10.
+            expect(jar.cookies.has(CODE_COOKIE)).toBe(true);
+            const done = await verify(b, jar, challenge, codeOf(b.mails.at(-1)));
+            expect(done.status).toBe(200);
+            expect(b.links()).toEqual([{ userId: ada.id, providerId: 'google-native', accountId: 'google-sub-ada' }]);
+        });
+
+        it('without a new code, the cookie goes at minute 10, and the code with it', async () => {
+            const b = await auto();
+            await b.account('ada@example.com', 'Ada');
+            const jar = new ExpiringJar();
+            const { response } = await b.flow(jar, 'google', 'google-sub-ada', { claims: stated });
+            const challenge = location(response).searchParams.get('social_code')!;
+            later(b, jar, 10 * 60_000);
+            expect(jar.cookies.has(CODE_COOKIE)).toBe(false);
+            expect(await (await verify(b, jar, challenge, codeOf(b.mails.at(-1)))).json()).toMatchObject({
+                code: 'code_expired',
+            });
+        });
+
+        it('shares one budget of 5 code emails per address between the app and the website, first codes and new ones', async () => {
+            const b = await auto();
+            const IP = '10.9.9.9';
+            let appEmail = '';
+            b.issuer.socialVerify = (body, deploymentId) =>
+                Response.json({
+                    statement: b.issuer.signStatement(
+                        statementClaims(body, deploymentId, { email: appEmail, emailVerified: true }),
+                    ),
+                });
+            /** The Socio app's sign-in, from the one address, as an app that takes a code. */
+            const appSignIn = async (name: string) => {
+                appEmail = `${name}@example.com`;
+                const started = await b.call(new Jar(), '/api/auth/device/social/start', {
+                    body: { provider: 'google', purpose: 'signin' },
+                    ip: IP,
+                });
+                const { nonce } = (await started.json()) as { nonce: string };
+                const installId = randomBytes(32).toString('base64url');
+                return b.call(new Jar(), '/api/auth/device/social/redeem', {
+                    body: {
+                        provider: 'google',
+                        idToken: `eyJhbGciOiJFZERTQSJ9.eyJ0IjoxfQ.${name}`,
+                        nonce,
+                        installId,
+                        platform: 'ios',
+                        emailCode: true,
+                    },
+                    headers: { [INSTALL_HEADER]: installId },
+                    ip: IP,
+                });
+            };
+            const webSignIn = async (name: string, ip = IP) => {
+                const jar = new Jar();
+                const { response } = await b.flow(jar, 'google', `google-sub-${name}`, {
+                    claims: { email: `${name}@example.com`, emailVerified: true },
+                    ip,
+                });
+                return { jar, to: location(response) };
+            };
+            for (const name of ['ada', 'alice', 'bob', 'carol', 'dave', 'erin']) {
+                await b.account(`${name}@example.com`, name);
+            }
+            // App, app, app: three first codes.
+            for (const name of ['ada', 'alice', 'bob']) {
+                expect((await appSignIn(name)).status).toBe(202);
+            }
+            // Website: the fourth.
+            const web = await webSignIn('carol');
+            const challenge = web.to.searchParams.get('social_code')!;
+            expect(challenge).toBeTruthy();
+            // A new code on the website: the fifth.
+            backdate(b, 'sentAt', 31_000);
+            expect(
+                (await b.call(web.jar, '/api/auth/web/social/code/resend', { body: { challenge }, ip: IP })).status,
+            ).toBe(200);
+            expect(b.mails).toHaveLength(5);
+            // Spent, for every kind of code email from this address.
+            const app = await appSignIn('dave');
+            expect(app.status).toBe(429);
+            expect(app.headers.get('retry-after')).toBe('600');
+            expect(await app.json()).toMatchObject({ code: 'too_many' });
+            expect((await webSignIn('erin')).to.searchParams.get('error')).toBe('social_too_many');
+            backdate(b, 'sentAt', 31_000);
+            const again = await b.call(web.jar, '/api/auth/web/social/code/resend', { body: { challenge }, ip: IP });
+            expect(again.status).toBe(429);
+            expect(again.headers.get('retry-after')).toBe('600');
+            expect(b.mails).toHaveLength(5);
+            // Another address has its own budget.
+            expect((await webSignIn('dave', '10.9.9.10')).to.searchParams.get('social_code')).toBeTruthy();
         });
     });
 });

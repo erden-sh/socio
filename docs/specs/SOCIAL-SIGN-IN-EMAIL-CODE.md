@@ -54,10 +54,10 @@ The return from Socio's sign-in page redirects to `next` with `?social_code=<cha
 
 - `GET /api/auth/web/social/code?challenge=` answers `{ provider, email, expiresAt }` for the code screen.
 - `POST /api/auth/web/social/code` takes `{ challenge, code }` and answers `{ next }` with the session cookie, clearing the code cookie. Refusals are as for the app.
-- `POST /api/auth/web/social/code/resend` takes `{ challenge }`; limits are as for the app.
+- `POST /api/auth/web/social/code/resend` takes `{ challenge }`; limits are as for the app. A new code also renews the code cookie, so its Max-Age matches the challenge's new expiry.
 
 ## Limits
 
-- **Per client address:** the app's verify allows 10 a minute and resend 5 per 10 minutes. The website's code check allows 10 a minute and new codes 5 per 10 minutes.
+- **Per client address:** 5 code emails per 10 minutes, counted before each email goes out. The budget covers every code email, the first one of a sign-in and each new one, and the app and the website share it. Once it's spent, the app's redeem and resend answer `too_many` 429 with `Retry-After: 600`, and the website's sign-in comes back with `?error=social_too_many`. Code checks allow 10 a minute, on the app and on the website.
 - **Per account:** 6 code emails an hour and 15 checks per 10 minutes, across challenges.
 - **Logs:** they never carry an address, a code, a challenge or a subject.

@@ -279,7 +279,13 @@ export class WebSocialSignIn {
      * provider and where to go; nothing the request says does.
      */
     async finish(
-        input: { binding?: string; result?: string; error?: string },
+        input: {
+            binding?: string;
+            result?: string;
+            error?: string;
+            /** The client's address (`ip:…`): an email code counts against its budget. */
+            address?: string;
+        },
         session: { sessionId: string; accountId: string } | null,
     ): Promise<WebSocialFinish> {
         const now = this.now();
@@ -398,7 +404,7 @@ export class WebSocialSignIn {
             row.provider,
             { sub: verdict.sub, ...statedEmail(verdict) },
             claim,
-            { via: 'web', bind: codeBinding, next },
+            { via: 'web', bind: codeBinding, next, address: input.address ?? 'ip:unknown' },
         );
         if (!found.ok) {
             const code = found.body.code;
@@ -437,6 +443,7 @@ const finishBody = z.object({
     binding: z.string().max(8192).optional(),
     result: z.string().max(8192).optional(),
     error: z.string().max(8192).optional(),
+    address: z.string().max(256).optional(),
 });
 type Cookies = typeof import('better-auth/cookies');
 
@@ -541,12 +548,15 @@ export function webSocialPlugin(
                         found && !(found.user as { banned?: unknown }).banned
                             ? { sessionId: (found.session as { id: string }).id, accountId: found.user.id }
                             : null;
-                    const done = await deps
-                        .web()
-                        .finish(
-                            { binding: text(body.binding), result: text(body.result), error: text(body.error) },
-                            session,
-                        );
+                    const done = await deps.web().finish(
+                        {
+                            binding: text(body.binding),
+                            result: text(body.result),
+                            error: text(body.error),
+                            address: text(body.address),
+                        },
+                        session,
+                    );
                     if (!done.ok || done.purpose === 'code') {
                         return ctx.json<WebSocialFinished>(done);
                     }

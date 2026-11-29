@@ -219,6 +219,8 @@ export interface DeviceSignInDeps {
     db: () => DatabaseSync;
     saved: () => SavedAccessPolicy;
     isBanned: (accountId: string) => boolean;
+    /** The client's address (`ip:…`) from the request's headers, as the provider set it. */
+    clientAddress: (headers: Headers | undefined) => string;
     attach: (installId: string, accountId: string, facts: DeviceFacts) => string;
     /** Signs the claims' confirmation digits (Better Auth's secret). */
     secret: string;
@@ -377,8 +379,12 @@ export function deviceSignIn(
         503: 'SERVICE_UNAVAILABLE',
     } as const;
     /** A social sign-in's refusal (CB-570) as Better Auth answers it: `{ error, code }` after the routes' reshaping. */
-    const socialError = ({ status, body }: SocialRefusal) =>
-        new APIError(SOCIAL_STATUS[status], { message: body.error, code: body.code });
+    const socialError = ({ status, body, retryAfterS }: SocialRefusal) =>
+        new APIError(
+            SOCIAL_STATUS[status],
+            { message: body.error, code: body.code },
+            retryAfterS ? { 'retry-after': String(retryAfterS) } : undefined,
+        );
 
     return {
         id: 'socio-device',
@@ -927,7 +933,7 @@ export function deviceSignIn(
                 return ctx.json(started.answer);
             }),
             deviceSocialRedeem: createAuthEndpoint('/device/social/redeem', { method: 'POST' }, async (ctx) => {
-                const redeemed = await deps.social.redeem(ctx.body);
+                const redeemed = await deps.social.redeem(ctx.body, deps.clientAddress(ctx.headers));
                 if (!redeemed.ok) {
                     throw socialError(redeemed);
                 }
@@ -1042,6 +1048,7 @@ export function deviceSignIn(
                         via: 'app',
                         challenge: parsed.data.challenge,
                         bind: parsed.data.installId,
+                        address: deps.clientAddress(ctx.headers),
                     });
                     if ('ok' in resent) {
                         throw socialError(resent);
@@ -1109,9 +1116,9 @@ export function deviceSignIn(
             // CB-570: as the sheet's start and redeem.
             { pathMatcher: (path: string) => path === '/device/social/start', window: 60, max: 20 },
             { pathMatcher: (path: string) => path === '/device/social/redeem', window: 60, max: 10 },
-            // Email codes: checks and new codes per address (the account's own limits are SocialSignIn's).
+            // Email codes: checks per address. Code emails, first or new, share one
+            // budget per address with the website's (SocialSignIn's), as do the account's limits.
             { pathMatcher: (path: string) => path === '/device/social/code/verify', window: 60, max: 10 },
-            { pathMatcher: (path: string) => path === '/device/social/code/resend', window: 600, max: 5 },
         ],
     } satisfies BetterAuthPlugin;
 }
