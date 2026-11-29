@@ -99,16 +99,6 @@ export const DICTATION_AUDIO_TYPES: Record<string, string> = {
 /** `audio/webm;codecs=opus` → `audio/webm`. */
 export const baseAudioType = (type: string) => type.split(';')[0].trim().toLowerCase();
 
-/** The short line shown wherever someone picks a way to dictate. */
-export const DICTATION_NOTES: Record<DictationMethod, string> = {
-    device: 'Your browser turns speech into text; nothing goes to our server. On iPhone, Safari may send the audio to Apple.',
-    server: 'Your browser records, and our server has the workspace’s voice provider transcribe it.',
-};
-export const DICTATION_LABELS: Record<DictationMethod, string> = {
-    device: 'On this device',
-    server: 'On our server',
-};
-
 /**
  * The ways that work here: the browser has what it needs, the server is
  * set up for it, and the admin allows it.

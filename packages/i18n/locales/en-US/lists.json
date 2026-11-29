@@ -1,0 +1,10 @@
+{
+    "try-again": "Try again",
+    "load-more": "Load more",
+    "loading": "Loading…",
+    "shown_all_one": "Showing {{count, number}}, the only one.",
+    "shown_all_other": "Showing {{count, number}}, all of them.",
+    "shown_one": "Showing {{count, number}}; more to load.",
+    "shown_other": "Showing {{count, number}}; more to load.",
+    "failed": "Could not load the list."
+}

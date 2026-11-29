@@ -3,7 +3,6 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { toast } from 'sonner';
 
 import { Trans, useTranslation } from '@socio/i18n/react';
-import { roleLabel } from '@socio/shared/roles';
 import {
     SERVICE_KEY_DAYS,
     SERVICE_ROLES,
@@ -17,6 +16,7 @@ import {
 
 import { ConfirmDelete } from '../../components/confirm-delete';
 import { nativeSelect } from '../../components/form-fields';
+import { useRoleLabel } from '../../i18n/roles';
 import { api } from '../../lib/api';
 
 import { Badge } from '@/components/ui/badge';
@@ -318,6 +318,7 @@ export function ServiceAccountsSection({
     onCount?: (count: number) => void;
 } = {}) {
     const { t } = useTranslation(['settings.service-accounts']);
+    const roleLabel = useRoleLabel();
     const [accounts, setAccounts] = useState<ServiceAccountView[]>();
     const [keyFor, setKeyFor] = useState<ServiceAccountView>();
     const [disabling, setDisabling] = useState<ServiceAccountView>();

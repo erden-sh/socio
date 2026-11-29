@@ -204,7 +204,7 @@ it('shows the computer under the steps of the turn that used its browser', async
     // The browser turn has the screen; the file-only turn does not.
     expect(traces[0].textContent).toContain('Current browser view');
     expect(traces[1].textContent).not.toContain('Current browser view');
-    expect(host.querySelectorAll('[aria-label="Expand Dot computer"]')).toHaveLength(1);
+    expect(host.querySelectorAll('[aria-label="Expand Dot’s computer"]')).toHaveLength(1);
 });
 
 it('draws nothing for tools no module renders, and needs no module by name', async () => {

@@ -1140,17 +1140,12 @@ const FIXTURE_TEXT: (string | RegExp)[] = [
     /\b(?:ok|denied)\b/g,
 ];
 /**
- * Shared components' words, not translated yet: the SeriesChart's own
- * description ("Bar chart of … by day, 7 points, from 0 to 18.", with the
- * raw bucket id the dashboard passes it as its x axis) in
- * components/charts, the cursor lists' status line ("Showing 2, all of
- * them.") in components/infinite-list, the sidebar's toggle and the
- * breadcrumb's landmark (components/ui), the mascot's label and the Ctrl
- * key (components/).
+ * Shared components' words, not translated yet: the sidebar's toggle and
+ * the breadcrumb's landmark (components/ui), the mascot's label and the
+ * Ctrl key (components/). A chart's description and a long list's words
+ * are translated (charts, lists), inlined by the Operations pages.
  */
 const SHARED_TEXT: (string | RegExp)[] = [
-    /(?:Bar|Line) chart of\s+by\s+(?:hour|day|week|month)?\s*,\s+(?:\d+ points, from \S+ to \S+|no values)\./g,
-    /Showing \d+(?:; more to load|, all of them)\./g,
     // A chart's x label cut short by the chart (`shorten`), its closing
     // bracket with it.
     /\[[^[\]]*…/g,

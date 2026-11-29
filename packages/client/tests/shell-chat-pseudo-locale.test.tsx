@@ -93,9 +93,12 @@ const ON_DEMAND = [
     'shell.palette',
     'shell.status',
 ];
-// The live chat's (client-only, ClientChat): some chat pages inline them,
-// the others load them on demand, as does the Ask panel.
-const LIVE_CHAT = ['chat', 'chat.composer', 'chat.model', 'chat.trace'];
+// The live chat's (client-only, ClientChat), its call's and dictation's
+// (voice) with them: some chat pages inline them, the others load them on
+// demand, as does the Ask panel.
+const LIVE_CHAT = ['chat', 'chat.composer', 'chat.model', 'chat.trace', 'voice'];
+// Shared words the shell loads on demand: the role under the sidebar's name.
+const SHARED = ['roles'];
 // Another module's words a chat loads on demand: the approval cards' (the
 // Approvals pages inline them).
 const CHAT_ELSEWHERE = ['approvals.card'];
@@ -222,7 +225,7 @@ beforeEach(() => {
     vi.stubGlobal('fetch', async (input: string) => {
         const file = /^\/i18n\/en-XA\/(.+)\.test\.json$/.exec(String(input));
         if (file) {
-            return ON_DEMAND.includes(file[1]!) || LIVE_CHAT.includes(file[1]!)
+            return ON_DEMAND.includes(file[1]!) || LIVE_CHAT.includes(file[1]!) || SHARED.includes(file[1]!)
                 ? Response.json(pseudo(file[1]!))
                 : new Response('', { status: 404 });
         }
@@ -410,8 +413,8 @@ it('loads a chat’s namespaces together with its data when navigating to it, ne
     await settle(20);
     expect($('[data-slot="app-body"] textarea')).not.toBeNull();
     // Only the chat's loader runs (the root's and the shell's hold), and what
-    // the page loads on demand (the live chat's, the reactions', the approval
-    // cards', a room's) starts with it: no namespace is asked for after its data.
+    // the page loads on demand (the live chat's, its call's and dictation's,
+    // the reactions', the approval cards', a room's) starts with it: no namespace is asked for after its data.
     expect(events.filter((event) => event.startsWith('data'))).toEqual(['data3 asked', 'data3 answered']);
     const answered = events.indexOf('data3 answered');
     const namespaces = events.filter((event) => event.startsWith('namespace'));
@@ -421,6 +424,7 @@ it('loads a chat’s namespaces together with its data when navigating to it, ne
         'namespace chat.model',
         'namespace chat.report',
         'namespace rooms',
+        'namespace voice',
     ]);
     for (const event of namespaces) {
         expect(events.indexOf(event), event).toBeLessThan(answered);

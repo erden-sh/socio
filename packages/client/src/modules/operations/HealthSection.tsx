@@ -381,7 +381,7 @@ function Latency({ facts }: { facts: HealthFacts | null }) {
                         <SeriesChart
                             kind={series.data.window.bucket === 'hour' ? 'line' : 'bar'}
                             label={t('operations.health-numbers:latency.chart-title', { metric: label })}
-                            xName={series.data.window.bucket}
+                            xBucket={series.data.window.bucket}
                             yName={t('operations.health-numbers:latency.y')}
                             points={points.map((point) => ({
                                 label: bucketLabel(point.at, series.data!.window.bucket, series.data!.window.timeZone),

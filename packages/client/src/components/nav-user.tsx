@@ -2,10 +2,10 @@ import { ChevronsUpDown, KeyRound, LogOut, QrCode, ScrollText, Smartphone, X } f
 import { useContext, useEffect, useState, type ReactNode } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
-import { roleLabel } from '@socio/shared/roles';
 import type { User } from '@socio/shared/types';
 
-import { onDemand } from '../i18n/on-demand';
+import { onDemand, useOnDemand } from '../i18n/on-demand';
+import { useRoleLabel } from '../i18n/roles';
 import { AddDeviceDialog } from '../shell/AddDeviceDialog';
 import { useAppReach } from '../shell/app-reach';
 import { listPasskeys, passkeyCheck } from '../shell/auth-client';
@@ -42,9 +42,12 @@ const initials = (name: string) =>
 /**
  * Who is signed in: initials, name, and their role with the server's
  * version (CB-308: the version moved here from under the logo, for
- * everyone).
+ * everyone). The role's word loads on demand (`roles`, kept out of the
+ * root's dictionaries), so it shows once it is in.
  */
 function Identity({ user, version }: { user: User; version?: string }) {
+    const worded = useOnDemand(['roles']);
+    const roleLabel = useRoleLabel();
     return (
         <>
             <Avatar className="size-8 rounded-lg">
@@ -55,10 +58,10 @@ function Identity({ user, version }: { user: User; version?: string }) {
             <span className="grid flex-1 text-left text-sm leading-tight">
                 <span className="truncate font-medium">{user.name}</span>
                 <span className="truncate text-xs text-sidebar-muted-foreground">
-                    {roleLabel(user.role)}
+                    {worded && roleLabel(user.role)}
                     {version && (
                         <>
-                            {' · '}
+                            {worded && ' · '}
                             {/* A release's number as it is written everywhere (v0.58.0), in every language. */}
                             <span data-slot="server-version" className="tabular-nums">{`v${version}`}</span>
                         </>

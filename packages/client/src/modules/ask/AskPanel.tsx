@@ -19,9 +19,11 @@ import {
 } from 'react';
 import { Link } from 'react-router';
 
-import { askContextNoun, type AskContextKind, type AskLookup, type AskOpened } from '@socio/shared/ask';
+import { Trans, useTranslation } from '@socio/i18n/react';
+import type { AskContextKind, AskLookup, AskOpened } from '@socio/shared/ask';
 import type { Conversation } from '@socio/shared/types';
 
+import { onDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
 import { HeaderMenuItem } from '../../shell/header-menu';
 import { useRouteParams, useShell } from '../../shell/shell-context';
@@ -47,27 +49,35 @@ const KIND_ICON: Record<AskContextKind, LucideIcon> = {
     general: Sparkles,
 };
 
+/** The kind of item a sentence is about, as its context: none for a screen with no item. */
+const kindContext = (kind: AskContextKind) => (kind === 'general' ? undefined : kind);
+
 /**
  * "Ask a socio" in the phone header's ⋯ menu: opens the panel of the
  * header's button (AskButton), which stays mounted while hidden there.
+ * Its words load on demand (`ask`), like the button's.
  */
-export function AskMenuItem(_props: SlotProps['header.menu']) {
+export const AskMenuItem = onDemand(['ask'], function AskMenuItem(_props: SlotProps['header.menu']) {
+    const { t } = useTranslation(['ask']);
     return (
         <HeaderMenuItem open={openAsk} aria-keyshortcuts="Meta+J Control+J">
             <MessageCircleQuestion />
-            Ask a socio
+            {t('ask:title')}
         </HeaderMenuItem>
     );
-}
+});
 
 /**
  * The "Ask a socio" header button and its panel (CB-26), on every screen:
  * a side panel beside the view on wide screens, which stays open while the
  * person works in the view, and a bottom sheet over it on phones. ⌘J or
  * Ctrl+J toggles it from anywhere, and the palette opens it. Focus goes to
- * its message box on opening and back where it was on closing.
+ * its message box on opening and back where it was on closing. Its words
+ * load on demand (`ask`, in no route's dictionaries since every page has
+ * the button): it shows once they are in.
  */
-export function AskButton(_props: SlotProps['header.actions']) {
+export const AskButton = onDemand(['ask'], function AskButton(_props: SlotProps['header.actions']) {
+    const { t } = useTranslation(['ask']);
     const [open, setOpen] = useState(false);
     const mobile = useIsMobile();
     const hints = useUiHints();
@@ -103,9 +113,9 @@ export function AskButton(_props: SlotProps['header.actions']) {
                 <Button
                     variant="ghost"
                     size="icon"
-                    aria-label="Ask a socio"
+                    aria-label={t('ask:title')}
                     aria-keyshortcuts="Meta+J Control+J"
-                    title={`Ask a socio (${shortcut})`}
+                    title={t('ask:button-title', { shortcut })}
                 >
                     <MessageCircleQuestion className="size-4.5" />
                 </Button>
@@ -143,7 +153,7 @@ export function AskButton(_props: SlotProps['header.actions']) {
             </SheetContent>
         </Sheet>
     );
-}
+});
 
 /**
  * The panel's body: the screen's item, the socio (the person's last
@@ -158,6 +168,10 @@ export function AskPanel({
     /** A link in the panel was followed (closes the sheet on phones). */
     onLeave: () => void;
 }) {
+    const { t } = useTranslation(['ask']);
+    // The latest t, for the lookup, which shouldn't run again when the language changes.
+    const latestT = useRef(t);
+    latestT.current = t;
     const shell = useShell();
     const { workspace, state } = shell;
     const params = useRouteParams();
@@ -205,7 +219,7 @@ export function AskPanel({
                 if (active) {
                     setLookup({
                         path,
-                        error: error instanceof Error ? error.message : 'Could not load this conversation.',
+                        error: error instanceof Error ? error.message : latestT.current('ask:load-failed'),
                     });
                 }
             });
@@ -232,7 +246,7 @@ export function AskPanel({
     const [error, setError] = useState('');
     const paused = state.settings.paused;
     const context = current.data?.context;
-    const noun = askContextNoun[ref.kind];
+    const kind = kindContext(ref.kind);
     const Icon = KIND_ICON[ref.kind];
     // The box takes the focus once it can be used, if the panel holds it
     // (it opened while the socio was still loading).
@@ -269,7 +283,7 @@ export function AskPanel({
             setDraft('');
             void shell.refresh();
         } catch (e) {
-            setError(e instanceof Error ? e.message : 'Could not ask the socio.');
+            setError(e instanceof Error ? e.message : t('ask:ask-failed'));
         } finally {
             setBusy(false);
         }
@@ -290,12 +304,12 @@ export function AskPanel({
         <div className="flex h-full min-h-0 flex-col" data-slot="ask-panel">
             <div className="flex items-center gap-2 border-b px-4 py-3">
                 <MessageCircleQuestion aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-                <SheetTitle className="text-sm">Ask a socio</SheetTitle>
+                <SheetTitle className="text-sm">{t('ask:title')}</SheetTitle>
                 <kbd className="ml-1 rounded border bg-muted px-1.5 font-sans text-[10px] text-muted-foreground max-md:hidden">
                     {shortcut}
                 </kbd>
                 <SheetClose asChild>
-                    <Button variant="ghost" size="icon" className="ml-auto size-8" aria-label="Close Ask a socio">
+                    <Button variant="ghost" size="icon" className="ml-auto size-8" aria-label={t('ask:close')}>
                         <X />
                     </Button>
                 </SheetClose>
@@ -308,41 +322,47 @@ export function AskPanel({
                     >
                         <Icon aria-hidden className="size-3.5 shrink-0" />
                         {current.error ? (
-                            <span>This {noun} isn’t available.</span>
+                            <span>{t('ask:unavailable', { context: kind })}</span>
                         ) : !context ? (
-                            <Skeleton className="h-4 w-40" aria-label="Loading" />
+                            <Skeleton className="h-4 w-40" aria-label={t('ask:loading')} />
                         ) : context.title && context.path ? (
                             <span className="min-w-0 truncate">
-                                About this {noun}:{' '}
-                                <Link
-                                    to={context.path}
-                                    onClick={onLeave}
-                                    className="font-medium text-foreground underline-offset-2 hover:underline"
-                                >
-                                    {context.title}
-                                </Link>
+                                <Trans
+                                    t={t}
+                                    i18nKey="ask:about"
+                                    context={kind}
+                                    values={{ title: context.title }}
+                                    components={{
+                                        item: (
+                                            <Link
+                                                to={context.path}
+                                                onClick={onLeave}
+                                                className="font-medium text-foreground underline-offset-2 hover:underline"
+                                            />
+                                        ),
+                                    }}
+                                />
                             </span>
                         ) : (
-                            <span>Nothing on this screen is shared. Ask anything.</span>
+                            <span>{t('ask:nothing-shared')}</span>
                         )}
                     </div>
                 </SheetDescription>
                 {dots.length > 0 && (
                     <label className="flex items-center gap-2 text-xs text-muted-foreground">
-                        Socio
+                        {t('ask:socio')}
                         <select
                             data-slot="native-select"
-                            aria-label="Socio to ask"
+                            aria-label={t('ask:socio-label')}
                             className="h-8 max-w-56 min-w-0 flex-1 rounded-md border bg-background px-2 text-base text-foreground outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50 md:text-xs max-md:h-10"
                             value={dot?.id ?? ''}
                             disabled={busy || (!dot && !current.error && !current.data)}
                             onChange={(event) => choose(event.target.value)}
                         >
-                            {!dot && <option value="">Choose a socio</option>}
+                            {!dot && <option value="">{t('ask:choose')}</option>}
                             {dots.map((item) => (
                                 <option key={item.id} value={item.id}>
-                                    {item.name}
-                                    {item.ownerId ? ' (yours)' : ''}
+                                    {item.ownerId ? t('ask:yours', { name: item.name }) : item.name}
                                 </option>
                             ))}
                         </select>
@@ -350,24 +370,22 @@ export function AskPanel({
                 )}
             </div>
             {current.error ? (
-                <Notice text={current.error} action="Retry" onAction={() => setAttempt((value) => value + 1)} />
-            ) : !dots.length ? (
                 <Notice
-                    text={
-                        ref.spaceId
-                            ? 'No socio can use this Space yet. Ask an admin to give one access.'
-                            : 'There is no socio to ask yet. Ask an admin to add one.'
-                    }
+                    text={current.error}
+                    action={t('ask:retry')}
+                    onAction={() => setAttempt((value) => value + 1)}
                 />
+            ) : !dots.length ? (
+                <Notice text={t('ask:no-socio', { context: ref.spaceId ? 'space' : undefined })} />
             ) : workspace.setup.missing.length ? (
                 <Notice
-                    text="Connect your assistant to ask a socio."
-                    action={shell.admin ? 'Set up assistant' : undefined}
+                    text={t('ask:connect')}
+                    action={shell.admin ? t('ask:set-up') : undefined}
                     onAction={() => shell.openDialog({ type: 'settings' })}
                 />
             ) : thread && params.threadId === thread.id ? (
                 // One chat per conversation on screen: it is the view's.
-                <Notice text="This conversation is open in the main view." />
+                <Notice text={t('ask:open-in-view')} />
             ) : thread && dot ? (
                 // Plain elements in the transcript keep their legacy resets.
                 <div className="legacy-view flex min-h-0 flex-1 flex-col">
@@ -389,9 +407,9 @@ export function AskPanel({
             ) : (
                 <form className="mt-auto grid grid-cols-1 gap-2 p-4" onSubmit={(event) => void send(event)}>
                     <p className="text-xs text-muted-foreground">
-                        {context?.title
-                            ? `Your conversation about this ${noun} is private to you. ${dot?.name ?? 'The socio'} sees the ${noun} as you can see it now.`
-                            : 'Your conversation is private to you.'}
+                        {context?.title && dot
+                            ? t('ask:private-about', { context: kind, name: dot.name })
+                            : t('ask:private')}
                     </p>
                     {error && (
                         <p role="alert" className="text-xs text-destructive">
@@ -399,14 +417,16 @@ export function AskPanel({
                         </p>
                     )}
                     <label className="sr-only" htmlFor="ask-prompt">
-                        Ask {dot?.name ?? 'a socio'}
+                        {dot ? t('ask:ask-named', { name: dot.name }) : t('ask:title')}
                     </label>
                     <Textarea
                         ref={box}
                         id="ask-prompt"
                         rows={3}
                         className="max-h-48 resize-none"
-                        placeholder={context?.title ? `Ask about this ${noun}…` : 'Ask anything…'}
+                        placeholder={
+                            context?.title ? t('ask:placeholder-about', { context: kind }) : t('ask:placeholder')
+                        }
                         value={draft}
                         onChange={(event) => setDraft(event.target.value)}
                         onKeyDown={onKeyDown}
@@ -414,12 +434,12 @@ export function AskPanel({
                     />
                     <div className="flex items-center gap-2">
                         <span className="flex-1 text-[11px] text-muted-foreground">
-                            {paused ? 'Socios are paused' : 'Enter to send, Shift+Enter for a new line'}
+                            {paused ? t('ask:paused') : t('ask:keys')}
                         </span>
                         <Button
                             type="submit"
                             size="icon"
-                            aria-label={`Send to ${dot?.name ?? 'socio'}`}
+                            aria-label={dot ? t('ask:send-named', { name: dot.name }) : t('ask:send')}
                             disabled={busy || paused || !dot || !draft.trim()}
                             className="size-9 rounded-full"
                         >

@@ -1,0 +1,19 @@
+{
+    "title": "Heading of the Dictation card in Settings › Account: how the microphone in a chat's message box turns the reader's speech into text.",
+    "description": "Text under the Dictation heading in Settings › Account. The composer is the box at the bottom of a chat where messages are typed.",
+    "saved": "Toast after the reader changed how they dictate.",
+    "ask.label": "Choice in the Dictation card: ask which way to dictate the first time, instead of choosing now.",
+    "ask.note": "Under \"Ask me\": when the question comes.",
+    "methods.device.label": "One way to dictate: the reader's own device (the browser's speech recognition) turns speech into text. Shown as a choice in Settings › Account and in the box that asks above a chat's message box.",
+    "methods.device.note": "Under \"On this device\": what happens to the audio. Safari, iPhone and Apple are names.",
+    "methods.server.label": "The other way to dictate: the browser records, and the workspace's server turns the recording into text. Shown as a choice in Settings › Account and in the box that asks above a chat's message box.",
+    "methods.server.note": "Under \"On our server\": what happens to the audio. The voice provider is the speech-to-text service the workspace uses.",
+    "why.admin": "After a way to dictate's note, when an admin allowed only the other way.",
+    "why.no-server": "After \"On our server\"'s note, when the workspace has no speech-to-text server set up.",
+    "why.browser": "After a way to dictate's note, when the reader's browser can't do it.",
+    "unavailable": "In the Dictation card when no way to dictate works here.",
+    "language.title": "Label of the menu that picks the language dictation listens for (a hint to the speech-to-text server).",
+    "language.help": "Help under the Dictation language menu. \"Auto\" is the menu's first choice. The quoted name is the \"On this device\" way to dictate, put in from its own string.",
+    "language.auto": "The menu's first choice: the server detects the language itself.",
+    "language.saved": "Toast after the reader picked a dictation language. {{language}} is the language's name, already in the reader's language. _auto: they picked Auto."
+}

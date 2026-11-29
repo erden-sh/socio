@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import type { ComputerAction, ComputerStatus } from '@socio/shared/computers/computer-types';
+import { useTranslation } from '@socio/i18n/react';
+import type { ComputerAction, ComputerPermissions, ComputerStatus } from '@socio/shared/computers/computer-types';
 import type { Dot } from '@socio/shared/types';
 
+import { useOnDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
 import { plainHover } from '../../lib/plain-button';
 import { useIsAdmin } from '../../shell/current-user';
@@ -54,8 +56,38 @@ const tabButton = cn(
     focusRing,
 );
 
+/** The panel's tabs, in order; Coding only with its flag. */
+const TABS = ['browser', 'files', 'terminal', 'activity', 'coding'] as const;
+type Tab = (typeof TABS)[number];
+/** The computer's state, as `computers:state`'s context. */
+const STATE_CONTEXT = {
+    not_configured: 'not-configured',
+    stopped: 'stopped',
+    running: 'running',
+    unavailable: 'unavailable',
+} as const satisfies Record<ComputerStatus['state'], string>;
+/** The permissions an admin sets, in order. */
+const PERMISSIONS = ['enabled', 'browser', 'files', 'shell'] as const satisfies readonly (keyof ComputerPermissions)[];
+/** The keys the precise controls press: key names the browser takes, shown as they are. */
+const KEYS = ['Enter', 'Tab', 'Escape', 'Backspace', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
+/** Examples in the fields, not words. */
+const URL_EXAMPLE = 'https://example.com';
+const PATH_EXAMPLE = 'notes.txt';
+const COMMAND_EXAMPLE = 'pwd';
+/** How long a terminal command may run. */
+const COMMAND_TIMEOUT_MS = 30_000;
+
+/**
+ * A socio's computer: its browser, files, terminal, activity and settings.
+ * Its words load on demand (`computers`); it shows once they are in.
+ */
 export function ComputerPanel({ dot }: { dot: Dot }) {
-    const [tab, setTab] = useState<'Browser' | 'Files' | 'Terminal' | 'Activity' | 'Coding'>('Browser');
+    const worded = useOnDemand(['computers']);
+    const { t } = useTranslation(['computers']);
+    // The latest t, for the polling and actions, which a language change doesn't restart.
+    const latestT = useRef(t);
+    latestT.current = t;
+    const [tab, setTab] = useState<Tab>('browser');
     // The socio's coding sandboxes (CB-239), with the flag on.
     const coding = useFlag('coding-sessions');
     const [status, setStatus] = useState<ComputerStatus>();
@@ -109,7 +141,9 @@ export function ComputerPanel({ dot }: { dot: Dot }) {
                 } catch (cause) {
                     if (current()) {
                         setScreen(undefined);
-                        setScreenError(cause instanceof Error ? cause.message : 'Could not refresh the screen.');
+                        setScreenError(
+                            cause instanceof Error ? cause.message : latestT.current('computers:errors.screen'),
+                        );
                     }
                 }
             } else {
@@ -118,7 +152,7 @@ export function ComputerPanel({ dot }: { dot: Dot }) {
             }
         } catch (cause) {
             if (current()) {
-                setError(cause instanceof Error ? cause.message : 'Could not load the computer.');
+                setError(cause instanceof Error ? cause.message : latestT.current('computers:errors.load'));
                 setScreen(undefined);
             }
         }
@@ -177,7 +211,7 @@ export function ComputerPanel({ dot }: { dot: Dot }) {
             if (!lifecycle.current.active) {
                 return;
             }
-            const message = cause instanceof Error ? cause.message : 'Computer action failed.';
+            const message = cause instanceof Error ? cause.message : latestT.current('computers:errors.action');
             // Status polling clears the panel error, so keep output action failures
             // next to the output they replace.
             if (showOutput) {
@@ -198,8 +232,11 @@ export function ComputerPanel({ dot }: { dot: Dot }) {
     const running = status?.state === 'running' && status.permissions.enabled;
     const human = status?.control?.holder === 'human' && !status.control.transitioning;
     const browser = !!running && !!status?.permissions.browser;
+    if (!worded) {
+        return null;
+    }
     return (
-        <section className={panel} aria-label={`${dot.name}'s computer`} aria-busy={busy}>
+        <section className={panel} aria-label={t('computers:label', { name: dot.name })} aria-busy={busy}>
             {error && (
                 <p className={errorLine} role="alert">
                     {error}
@@ -207,29 +244,29 @@ export function ComputerPanel({ dot }: { dot: Dot }) {
             )}
             {!status ? (
                 <p className={para} role="status">
-                    {error ? 'Computer status unavailable.' : 'Loading computer…'}
+                    {error ? t('computers:status-unavailable') : t('computers:loading')}
                 </p>
             ) : (
                 <>
                     <div className="mb-3 flex items-center justify-between gap-2 text-[12px] text-[#666] capitalize dark:text-[#b2b2b2]">
-                        <strong>{status.state.replaceAll('_', ' ')}</strong>
+                        <strong>{t('computers:state', { context: STATE_CONTEXT[status.state] })}</strong>
                         {status.state !== 'running' && (
                             <button className={button} disabled={busy} onClick={() => void refresh()}>
-                                Refresh
+                                {t('computers:refresh')}
                             </button>
                         )}
                         <span className="text-[11px]">
-                            {busy ? 'Working…' : human ? 'You have control' : 'Socio control'}
+                            {busy
+                                ? t('computers:working')
+                                : human
+                                  ? t('computers:control.you')
+                                  : t('computers:control.socio')}
                         </span>
                     </div>
                     {!status.configured && (
                         <div className="rounded-[8px] bg-[#f0f2f6] p-3.5 dark:bg-[#262628]">
-                            <h3 className="mt-0 mb-2.5 text-[13px]">Connect a computer service</h3>
-                            <p className={para}>
-                                This socio does not have a computer service configured. Configure the server’s computer
-                                service URL and token, then restart. Each socio gets its own browser; commands and files
-                                are private to each person unless shared explicitly.
-                            </p>
+                            <h3 className="mt-0 mb-2.5 text-[13px]">{t('computers:unconfigured.title')}</h3>
+                            <p className={para}>{t('computers:unconfigured.text')}</p>
                         </div>
                     )}
                     {status.error && (
@@ -240,17 +277,9 @@ export function ComputerPanel({ dot }: { dot: Dot }) {
                     <div
                         className="flex gap-3 border-b border-b-[#ddd] dark:border-b-[#3b3b3b]"
                         role="tablist"
-                        aria-label="Computer tools"
+                        aria-label={t('computers:tools')}
                     >
-                        {(
-                            [
-                                'Browser',
-                                'Files',
-                                'Terminal',
-                                'Activity',
-                                ...(coding ? (['Coding'] as const) : []),
-                            ] as const
-                        ).map((name) => (
+                        {TABS.filter((name) => coding || name !== 'coding').map((name) => (
                             <button
                                 className={tabButton}
                                 role="tab"
@@ -258,15 +287,15 @@ export function ComputerPanel({ dot }: { dot: Dot }) {
                                 key={name}
                                 onClick={() => setTab(name)}
                             >
-                                {name}
+                                {t(`computers:tabs.${name}`)}
                             </button>
                         ))}
                     </div>
                     {status.configured && (
                         <>
-                            <section className="mt-[5px]" hidden={tab !== 'Browser'}>
+                            <section className="mt-[5px]" hidden={tab !== 'browser'}>
                                 {!status.permissions.browser && (
-                                    <p className={para}>Enable Browser permission to use the screen.</p>
+                                    <p className={para}>{t('computers:browser.permission')}</p>
                                 )}
                                 <form
                                     className={cn(row, 'rounded-[9px] bg-[#eeeeef] p-1.5 dark:bg-[#292929]')}
@@ -281,15 +310,15 @@ export function ComputerPanel({ dot }: { dot: Dot }) {
                                             'border-0 bg-[#fafafa] px-[9px] py-1.5 dark:bg-[#212121]',
                                         )}
                                         type="url"
-                                        aria-label="Browser URL"
-                                        placeholder="https://example.com"
+                                        aria-label={t('computers:browser.url')}
+                                        placeholder={URL_EXAMPLE}
                                         value={url}
                                         onChange={(event) => setUrl(event.target.value)}
                                         required
                                         disabled={!browser || busy || human}
                                     />
                                     <button className={rowButton} disabled={!browser || busy || human || !url.trim()}>
-                                        Go
+                                        {t('computers:browser.go')}
                                     </button>
                                 </form>
                                 {screenError && (
@@ -303,7 +332,7 @@ export function ComputerPanel({ dot }: { dot: Dot }) {
                                             className="truncate rounded-t-[10px] border border-b-0 border-[#e0e0e0] bg-[#eee] px-2.5 py-[7px] text-[11px] text-[#646464] dark:border-[#383838] dark:bg-[#292929] dark:text-[#b3b3b3]"
                                             title={screen.url}
                                         >
-                                            {screen.url || 'Browser screen'}
+                                            {screen.url || t('computers:browser.screen')}
                                         </div>
                                         <button
                                             className={cn(
@@ -312,8 +341,8 @@ export function ComputerPanel({ dot }: { dot: Dot }) {
                                             )}
                                             aria-label={
                                                 human
-                                                    ? 'Click a point on the computer screen'
-                                                    : 'Computer screen; take control to interact'
+                                                    ? t('computers:browser.click-screen')
+                                                    : t('computers:browser.take-to-click')
                                             }
                                             disabled={!browser || !human || busy}
                                             onClick={(event) => {
@@ -345,12 +374,11 @@ export function ComputerPanel({ dot }: { dot: Dot }) {
                                             <img
                                                 className="block h-auto w-full"
                                                 src={`data:image/png;base64,${screen.base64}`}
-                                                alt={`Live browser screen for ${dot.name}`}
+                                                alt={t('computers:browser.alt', { name: dot.name })}
                                             />
                                         </button>
                                         <small className={hint}>
-                                            Refreshed {new Date(screen.capturedAt).toLocaleTimeString()}. Screen updates
-                                            while this panel is open.
+                                            {t('computers:browser.refreshed', { when: new Date(screen.capturedAt) })}
                                         </small>
                                     </>
                                 ) : (
@@ -361,12 +389,16 @@ export function ComputerPanel({ dot }: { dot: Dot }) {
                                         )}
                                     >
                                         {running && status.permissions.browser
-                                            ? 'Waiting for the browser screen…'
-                                            : 'Start the computer with Browser permission to see its screen.'}
+                                            ? t('computers:browser.waiting')
+                                            : t('computers:browser.start-to-see')}
                                     </p>
                                 )}
                                 <div className="mx-auto my-5 flex w-fit items-center justify-center gap-2.5 rounded-[25px] bg-[#eee] py-[5px] pr-[5px] pl-3.5 text-[12px] dark:bg-[#292929]">
-                                    <span>{human ? 'You have control' : `${dot.name} has control`}</span>
+                                    <span>
+                                        {human
+                                            ? t('computers:control.you')
+                                            : t('computers:control.named', { name: dot.name })}
+                                    </span>
                                     <button
                                         className={cn(
                                             button,
@@ -375,21 +407,18 @@ export function ComputerPanel({ dot }: { dot: Dot }) {
                                         disabled={(!human && !browser) || busy || status.control?.transitioning}
                                         onClick={() => void run(human ? '/release' : '/take')}
                                     >
-                                        {human ? 'Return control' : 'Take over'}
+                                        {human ? t('computers:control.return') : t('computers:control.take')}
                                     </button>
                                 </div>
                                 {status.control?.transitioning && (
                                     <p className={para} role="status">
-                                        Transferring control…
+                                        {t('computers:control.transferring')}
                                     </p>
                                 )}
                                 {human && (
                                     <details className="border-t border-t-[#e5e5e5] pt-2 dark:border-t-[#343434]">
-                                        <summary className={summary}>Keyboard & precise controls</summary>
-                                        <p className={para}>
-                                            Click the screen or enter coordinates below. Text goes directly to this
-                                            browser, outside chat. Return control when finished.
-                                        </p>
+                                        <summary className={summary}>{t('computers:precise.title')}</summary>
+                                        <p className={para}>{t('computers:precise.text')}</p>
                                         <form
                                             className={row}
                                             onSubmit={(event) => {
@@ -398,7 +427,7 @@ export function ComputerPanel({ dot }: { dot: Dot }) {
                                             }}
                                         >
                                             <label className={rowLabel}>
-                                                X
+                                                {t('computers:precise.x')}
                                                 <input
                                                     className={field}
                                                     type="number"
@@ -414,7 +443,7 @@ export function ComputerPanel({ dot }: { dot: Dot }) {
                                                 />
                                             </label>
                                             <label className={rowLabel}>
-                                                Y
+                                                {t('computers:precise.y')}
                                                 <input
                                                     className={field}
                                                     type="number"
@@ -430,7 +459,7 @@ export function ComputerPanel({ dot }: { dot: Dot }) {
                                                 />
                                             </label>
                                             <button className={rowButton} disabled={busy || !browser || !screen}>
-                                                Click
+                                                {t('computers:precise.click')}
                                             </button>
                                         </form>
                                         <form
@@ -445,15 +474,15 @@ export function ComputerPanel({ dot }: { dot: Dot }) {
                                             <input
                                                 className={rowField}
                                                 type="password"
-                                                aria-label="Text to type into computer"
-                                                placeholder="Type into focused field"
+                                                aria-label={t('computers:precise.text-label')}
+                                                placeholder={t('computers:precise.text-placeholder')}
                                                 autoComplete="off"
                                                 value={text}
                                                 maxLength={20000}
                                                 onChange={(event) => setText(event.target.value)}
                                             />
                                             <button className={rowButton} disabled={busy || !browser || !text}>
-                                                Type
+                                                {t('computers:precise.type')}
                                             </button>
                                         </form>
                                         <form
@@ -465,25 +494,16 @@ export function ComputerPanel({ dot }: { dot: Dot }) {
                                         >
                                             <select
                                                 className={rowField}
-                                                aria-label="Key to press"
+                                                aria-label={t('computers:precise.key')}
                                                 value={key}
                                                 onChange={(event) => setKey(event.target.value)}
                                             >
-                                                {[
-                                                    'Enter',
-                                                    'Tab',
-                                                    'Escape',
-                                                    'Backspace',
-                                                    'ArrowUp',
-                                                    'ArrowDown',
-                                                    'ArrowLeft',
-                                                    'ArrowRight',
-                                                ].map((name) => (
+                                                {KEYS.map((name) => (
                                                     <option key={name}>{name}</option>
                                                 ))}
                                             </select>
                                             <button className={rowButton} disabled={busy || !browser}>
-                                                Press key
+                                                {t('computers:precise.press')}
                                             </button>
                                         </form>
                                         <div className={actions}>
@@ -492,32 +512,29 @@ export function ComputerPanel({ dot }: { dot: Dot }) {
                                                 disabled={busy || !browser}
                                                 onClick={() => void action('human_scroll', { deltaY: -500 })}
                                             >
-                                                Scroll up
+                                                {t('computers:precise.scroll-up')}
                                             </button>
                                             <button
                                                 className={button}
                                                 disabled={busy || !browser}
                                                 onClick={() => void action('human_scroll', { deltaY: 500 })}
                                             >
-                                                Scroll down
+                                                {t('computers:precise.scroll-down')}
                                             </button>
                                         </div>
                                     </details>
                                 )}
                             </section>
-                            <details className={section} open hidden={tab !== 'Files'}>
-                                <summary className={summary}>Workspace files</summary>
-                                <p className={para}>
-                                    Paths are relative to your private home on this socio’s computer. Use shared/
-                                    explicitly for company files.
-                                </p>
+                            <details className={section} open hidden={tab !== 'files'}>
+                                <summary className={summary}>{t('computers:files.title')}</summary>
+                                <p className={para}>{t('computers:files.text', { shared: 'shared/' })}</p>
                                 <label className={label}>
-                                    Path
+                                    {t('computers:files.path')}
                                     <input
                                         className={field}
                                         value={path}
                                         onChange={(event) => setPath(event.target.value)}
-                                        placeholder="notes.txt"
+                                        placeholder={PATH_EXAMPLE}
                                         disabled={!running || !status.permissions.files || busy}
                                     />
                                 </label>
@@ -527,7 +544,7 @@ export function ComputerPanel({ dot }: { dot: Dot }) {
                                         disabled={!running || !status.permissions.files || busy}
                                         onClick={() => void action('files_list', { path }, true)}
                                     >
-                                        List files
+                                        {t('computers:files.list')}
                                     </button>
                                     <button
                                         className={button}
@@ -546,14 +563,14 @@ export function ComputerPanel({ dot }: { dot: Dot }) {
                                             })
                                         }
                                     >
-                                        Read file
+                                        {t('computers:files.read')}
                                     </button>
                                 </div>
                                 <label className={label}>
-                                    File contents
+                                    {t('computers:files.contents')}
                                     <textarea
                                         className={textarea}
-                                        aria-label="File contents to save"
+                                        aria-label={t('computers:files.contents-label')}
                                         value={contents}
                                         onChange={(event) => setContents(event.target.value)}
                                         disabled={!running || !status.permissions.files || busy}
@@ -566,47 +583,45 @@ export function ComputerPanel({ dot }: { dot: Dot }) {
                                     disabled={!running || !status.permissions.files || busy || !path.trim()}
                                     onClick={() => void action('files_write', { path, contents }, true)}
                                 >
-                                    Save file (replace contents)
+                                    {t('computers:files.save')}
                                 </button>
-                                {!status.permissions.files && (
-                                    <p className={para}>Enable Workspace files permission to use these controls.</p>
-                                )}
+                                {!status.permissions.files && <p className={para}>{t('computers:files.permission')}</p>}
                             </details>
-                            <details className={section} open hidden={tab !== 'Terminal'}>
-                                <summary className={summary}>Terminal</summary>
+                            <details className={section} open hidden={tab !== 'terminal'}>
+                                <summary className={summary}>{t('computers:terminal.title')}</summary>
                                 <p className={para}>
-                                    Runs inside this socio’s computer. Commands stop after 30 seconds.
+                                    {t('computers:terminal.text', { seconds: COMMAND_TIMEOUT_MS / 1000 })}
                                 </p>
                                 <form
                                     onSubmit={(event) => {
                                         event.preventDefault();
-                                        void action('exec', { command, timeoutMs: 30000 }, true);
+                                        void action('exec', { command, timeoutMs: COMMAND_TIMEOUT_MS }, true);
                                     }}
                                 >
                                     <textarea
                                         className={textarea}
-                                        aria-label="Terminal command"
+                                        aria-label={t('computers:terminal.command')}
                                         value={command}
                                         onChange={(event) => setCommand(event.target.value)}
                                         maxLength={8000}
                                         rows={3}
                                         disabled={!running || !status.permissions.shell || busy}
-                                        placeholder="pwd"
+                                        placeholder={COMMAND_EXAMPLE}
                                     />
                                     <button
                                         className={button}
                                         disabled={!running || !status.permissions.shell || busy || !command.trim()}
                                     >
-                                        Run command
+                                        {t('computers:terminal.run')}
                                     </button>
                                 </form>
                                 {!status.permissions.shell && (
-                                    <p className={para}>Enable Terminal commands permission to run commands.</p>
+                                    <p className={para}>{t('computers:terminal.permission')}</p>
                                 )}
                             </details>
-                            {(output || outputError) && (tab === 'Files' || tab === 'Terminal') && (
+                            {(output || outputError) && (tab === 'files' || tab === 'terminal') && (
                                 <section className={section}>
-                                    <h3 className="mt-0 mb-2.5 text-[13px]">Output</h3>
+                                    <h3 className="mt-0 mb-2.5 text-[13px]">{t('computers:output.title')}</h3>
                                     {outputError && (
                                         <p className={errorLine} role="alert">
                                             {outputError}
@@ -627,19 +642,19 @@ export function ComputerPanel({ dot }: { dot: Dot }) {
                                             setOutputError('');
                                         }}
                                     >
-                                        Clear output
+                                        {t('computers:output.clear')}
                                     </button>
                                 </section>
                             )}
                         </>
                     )}
                     {coding && (
-                        <section className={section} hidden={tab !== 'Coding'} aria-label="Coding sessions">
-                            <CodingSandboxList dotId={dot.id} active={tab === 'Coding'} />
+                        <section className={section} hidden={tab !== 'coding'} aria-label={t('computers:coding')}>
+                            <CodingSandboxList dotId={dot.id} active={tab === 'coding'} />
                         </section>
                     )}
-                    <details className={section} open hidden={tab !== 'Activity'}>
-                        <summary className={summary}>Recent activity</summary>
+                    <details className={section} open hidden={tab !== 'activity'}>
+                        <summary className={summary}>{t('computers:activity.title')}</summary>
                         {status.audit.length ? (
                             <ol className="my-2 list-none p-0">
                                 {status.audit
@@ -649,26 +664,31 @@ export function ComputerPanel({ dot }: { dot: Dot }) {
                                         <li key={entry.id} className="border-b border-b-border py-2">
                                             <strong>{entry.action.replaceAll('_', ' ')}</strong>
                                             <span className={cn('block', hint)}>
-                                                {entry.actor} · {entry.outcome} ·{' '}
-                                                {new Date(entry.createdAt).toLocaleTimeString()}
+                                                {t('computers:activity.line', {
+                                                    actor: t('computers:activity.actor', { context: entry.actor }),
+                                                    outcome: t('computers:activity.outcome', {
+                                                        context: entry.outcome,
+                                                    }),
+                                                    when: new Date(entry.createdAt),
+                                                })}
                                             </span>
                                         </li>
                                     ))}
                             </ol>
                         ) : (
-                            <p className={para}>No computer actions yet.</p>
+                            <p className={para}>{t('computers:activity.empty')}</p>
                         )}
                     </details>
                     <details className="mt-5 border-t border-t-[#e5e5e5] pt-2.5 text-[#666] dark:border-t-[#343434] dark:text-[#b2b2b2]">
-                        <summary className={summary}>Computer settings</summary>{' '}
+                        <summary className={summary}>{t('computers:settings.title')}</summary>{' '}
                         <details className="py-2" open={!status.permissions.enabled}>
-                            <summary className={summary}>Computer permissions</summary>
+                            <summary className={summary}>{t('computers:settings.permissions')}</summary>
                             <p className={para}>
                                 {admin
-                                    ? `Choose what ${dot.name} and the computer controls can access.`
-                                    : 'Only an admin can change computer permissions.'}
+                                    ? t('computers:settings.choose', { name: dot.name })
+                                    : t('computers:settings.admins-only')}
                             </p>
-                            {(['enabled', 'browser', 'files', 'shell'] as const).map((permission) => (
+                            {PERMISSIONS.map((permission) => (
                                 <label key={permission} className="my-2 flex items-center gap-2">
                                     <input
                                         className={cn(focusRing, 'size-4 flex-none p-0')}
@@ -679,14 +699,7 @@ export function ComputerPanel({ dot }: { dot: Dot }) {
                                             void run('/permissions', { [permission]: event.target.checked }, 'PATCH')
                                         }
                                     />
-                                    {
-                                        {
-                                            enabled: 'Enable this computer',
-                                            browser: 'Browser',
-                                            files: 'Workspace files',
-                                            shell: 'Terminal commands',
-                                        }[permission]
-                                    }
+                                    {t(`computers:settings.permission.${permission}`)}
                                 </label>
                             ))}
                         </details>
@@ -701,20 +714,17 @@ export function ComputerPanel({ dot }: { dot: Dot }) {
                                 }
                                 onClick={() => void run('/start')}
                             >
-                                Start computer
+                                {t('computers:settings.start')}
                             </button>
                             <button
                                 className={button}
                                 disabled={busy || status.state !== 'running'}
                                 onClick={() => void run('/stop')}
                             >
-                                Stop computer
+                                {t('computers:settings.stop')}
                             </button>
                         </div>
-                        <p className={cn(para, hint)}>
-                            Stopping retains this socio’s workspace files. Browser sessions may require signing in
-                            again.
-                        </p>
+                        <p className={cn(para, hint)}>{t('computers:settings.stop-note')}</p>
                     </details>
                 </>
             )}
