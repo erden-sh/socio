@@ -79,9 +79,21 @@ const ON_DEMAND = [
     'whats-new',
 ];
 // Also served: what other modules load on demand on these pages (the
-// header's status and Help menu, the Report issue item), so they never show
-// keys whenever they come.
-const SERVED = [...ON_DEMAND, 'shell.status', 'shell.help', 'issues.slots', 'issues.report', 'issues.form'];
+// header's status and Help menu, the Report issue item, the shared delete
+// confirmation, the sidebar's role), so they never show keys whenever they
+// come.
+const SERVED = [
+    ...ON_DEMAND,
+    'shell.status',
+    'shell.help',
+    'issues.slots',
+    'issues.report',
+    'issues.form',
+    'confirm',
+    'roles',
+    'lists',
+    'charts',
+];
 const manifest = {
     release: '1.0.0',
     locales: {
@@ -656,10 +668,7 @@ it('renders Memories in en-XA, with its episodes, and its dialogs loaded on dema
     )!;
     await click(all);
     await until(() => !!document.querySelector('[data-slot="delete-all-episodes"]'), 'the confirmation');
-    // Its Cancel is the shared confirmation's.
-    for (const dialog of document.querySelectorAll('[role="alertdialog"]')) {
-        expect(untranslated(readable(dialog)).filter((word) => word !== 'Cancel')).toEqual([]);
-    }
+    dialogsRead();
 });
 
 it('renders the admins’ Socios pages in en-XA', async () => {
@@ -687,9 +696,7 @@ it('renders Connected agents in en-XA, with its disconnect confirmation', async 
     expect(untranslated(readable($('[data-slot="admin-agents"]')))).toEqual([]);
     await click($('[data-grant="g1"] button'));
     await until(() => !!document.querySelector('[data-slot="confirm-disconnect-agent"]'), 'the confirmation');
-    for (const dialog of document.querySelectorAll('[role="alertdialog"]')) {
-        expect(untranslated(readable(dialog)).filter((word) => word !== 'Cancel')).toEqual([]);
-    }
+    dialogsRead();
 });
 
 it('opens the guides’ list in en-XA, its words loaded on demand', async () => {
