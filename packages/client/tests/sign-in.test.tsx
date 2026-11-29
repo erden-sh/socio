@@ -4,9 +4,11 @@ import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import enSignIn from '@socio/i18n/locales/en-US/shell.sign-in.json';
 import type { AuthSession } from '@socio/shared/auth';
 
 import { PASSKEY_CHECK_KEY } from '../src/shell/auth-client';
+import { pickSignInPanelItem, SIGN_IN_PANEL_ITEMS } from '../src/shell/sign-in-panel-items';
 import { SignIn } from '../src/shell/SignIn';
 
 declare global {
@@ -149,6 +151,47 @@ it('sends the browser to the provider, and explains a refused sign-in', async ()
         body: { provider: 'logto', callbackURL: '/', errorCallbackURL: '/' },
     });
     expect(assign).toHaveBeenCalledWith('https://auth.example.com/oidc/auth?state=s');
+});
+
+it('shows the brand panel on wide screens only, with the workspace’s name and one item', async () => {
+    session = { ...betterAuth, branding: { name: 'Acme', logo: 'data:image/png;base64,AA==' } };
+    act(() => show());
+    await until(() => !!host.querySelector('[data-slot="sign-in-panel"] blockquote'));
+    const panel = host.querySelector<HTMLElement>('[data-slot="sign-in-panel"]')!;
+    // Hidden below lg (1024 px), a column from there: narrow screens keep the page as it was.
+    expect(panel.classList).toContain('hidden');
+    expect(panel.classList).toContain('lg:flex');
+    expect(panel.getAttribute('aria-label')).toBe('About Socio');
+    // The workspace's branding, not Socio's.
+    expect(panel.textContent).toContain('Acme');
+    expect(panel.querySelector('img')?.getAttribute('src')).toBe('data:image/png;base64,AA==');
+    // One item, in the dictionary's words.
+    expect(panel.querySelectorAll('blockquote')).toHaveLength(1);
+    const words = Object.values(enSignIn.panel.items);
+    expect(words).toContain(panel.querySelector('blockquote')!.textContent);
+    // Quotes and facts alike sign it: "— Name, year" or "— Source, year".
+    expect(panel.querySelector('figcaption')?.textContent).toMatch(/^— .+, \d{4}$/);
+    // The form is still there beside it.
+    expect(button('Sign in with a passkey')).toBeTruthy();
+});
+
+it('has words for every panel item, and picks each', () => {
+    for (const item of SIGN_IN_PANEL_ITEMS) {
+        expect(enSignIn.panel.items[item.text]).toBeTruthy();
+        expect(item.source).toBeTruthy();
+    }
+    expect(Object.keys(enSignIn.panel.items).sort()).toEqual(SIGN_IN_PANEL_ITEMS.map((item) => item.text).sort());
+    expect(pickSignInPanelItem(SIGN_IN_PANEL_ITEMS, 0)).toBe(SIGN_IN_PANEL_ITEMS[0]);
+    expect(pickSignInPanelItem(SIGN_IN_PANEL_ITEMS, 0.999)).toBe(SIGN_IN_PANEL_ITEMS.at(-1));
+    expect(pickSignInPanelItem([], 0.5)).toBeUndefined();
+    // Every item is signed ("Name, year" or "Source, year") and keeps where it was checked.
+    for (const item of SIGN_IN_PANEL_ITEMS) {
+        expect(item.attribution).toMatch(/^.+, \d{4}$/);
+        expect(item.source).toMatch(/^https:\/\//);
+    }
+    expect(SIGN_IN_PANEL_ITEMS.filter((item) => item.kind === 'quote')).toHaveLength(8);
+    expect(SIGN_IN_PANEL_ITEMS.filter((item) => item.kind === 'fact')).toHaveLength(6);
+    expect(enSignIn.panel.attribution).toBe('— {{name}}');
 });
 
 it('offers Google and Apple from the website list, and starts there', async () => {

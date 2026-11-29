@@ -67,5 +67,22 @@
     "social-code.errors.not-linked": "After the account changed while the code was on its way (another email, deactivated, linked another way), so nothing is added.",
     "social-code.errors.deactivated": "After the account was deactivated by an admin.",
     "social-code.errors.unavailable": "When the server couldn't send the email with a new code.",
-    "social-code.errors.failed": "When checking the code failed for another reason."
+    "social-code.errors.failed": "When checking the code failed for another reason.",
+    "panel.label": "Accessible name of the brand panel beside the sign-in form on wide screens, which shows a quote or a fact.",
+    "panel.fact": "Small line above a fun fact in the sign-in page's brand panel. Friendly, short.",
+    "panel.attribution": "Under a quote or fact in the sign-in page's brand panel; {{name}} is who said it or where a number comes from, with the year (\"Alan Kay, 1971\", \"Gallup, 2026\"), shown as written, not translated.",
+    "panel.items.alan-kay": "A well-known saying (Alan Kay, 1971), shown in the sign-in page's brand panel. Use the standard published translation in your language if one exists; otherwise translate it faithfully.",
+    "panel.items.ada-lovelace": "A well-known saying (Ada Lovelace, 1843), shown in the sign-in page's brand panel. Use the standard published translation in your language if one exists; otherwise translate it faithfully.",
+    "panel.items.grace-hopper": "A well-known saying (Grace Hopper, 1987), shown in the sign-in page's brand panel. Use the standard published translation in your language if one exists; otherwise translate it faithfully.",
+    "panel.items.marie-curie": "A well-known saying (Marie Curie, 1894), shown in the sign-in page's brand panel. Use the standard published translation in your language if one exists; otherwise translate it faithfully.",
+    "panel.items.arthur-c-clarke": "A well-known saying (Arthur C. Clarke, 1973), shown in the sign-in page's brand panel. Use the standard published translation in your language if one exists; otherwise translate it faithfully.",
+    "panel.items.isaac-newton": "A well-known saying (Isaac Newton, 1676), shown in the sign-in page's brand panel. Use the standard published translation in your language if one exists; otherwise translate it faithfully.",
+    "panel.items.william-gibson": "A well-known saying (William Gibson, 1999), shown in the sign-in page's brand panel. Use the standard published translation in your language if one exists; otherwise translate it faithfully.",
+    "panel.items.andrew-ng": "A well-known saying (Andrew Ng, 2017), shown in the sign-in page's brand panel. Use the standard published translation in your language if one exists; otherwise translate it faithfully.",
+    "panel.items.gallup-ai-at-work": "A fact about AI adoption shown in the sign-in page's brand panel, from Gallup, 2026. Keep every number, percentage, date and source name exactly as they are.",
+    "panel.items.work-trend-use": "A fact about AI adoption shown in the sign-in page's brand panel, from Microsoft and LinkedIn Work Trend Index, 2024. Keep every number, percentage, date and source name exactly as they are.",
+    "panel.items.work-trend-own-tools": "A fact about AI adoption shown in the sign-in page's brand panel, from Microsoft and LinkedIn Work Trend Index, 2024. Keep every number, percentage, date and source name exactly as they are.",
+    "panel.items.pew-share-of-work": "A fact about AI adoption shown in the sign-in page's brand panel, from Pew Research Center, 2024. Keep every number, percentage, date and source name exactly as they are.",
+    "panel.items.fed-work-use": "A fact about AI adoption shown in the sign-in page's brand panel, from Federal Reserve, 2026. Keep every number, percentage, date and source name exactly as they are.",
+    "panel.items.census-firm-size": "A fact about AI adoption shown in the sign-in page's brand panel, from US Census Bureau, 2026. Keep every number, percentage, date and source name exactly as they are."
 }

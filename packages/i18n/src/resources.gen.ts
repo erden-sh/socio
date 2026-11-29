@@ -8396,6 +8396,27 @@ export interface EnglishResources {
                 failed: 'Sign-in failed. Try again, or sign in another way.';
             };
         };
+        panel: {
+            label: 'About Socio';
+            fact: 'Did you know?';
+            attribution: '— {{name}}';
+            items: {
+                'alan-kay': 'The best way to predict the future is to invent it.';
+                'ada-lovelace': 'We may say most aptly, that the Analytical Engine weaves algebraical patterns just as the Jacquard-loom weaves flowers and leaves.';
+                'grace-hopper': "Humans are allergic to change. They love to say, 'We've always done it this way.' I try to fight that.";
+                'marie-curie': 'One never notices what has been done; one can only see what remains to be done.';
+                'arthur-c-clarke': 'Any sufficiently advanced technology is indistinguishable from magic.';
+                'isaac-newton': 'If I have seen further it is by standing on the shoulders of Giants.';
+                'william-gibson': "The future is already here — it's just not very evenly distributed.";
+                'andrew-ng': 'AI is the new electricity.';
+                'gallup-ai-at-work': '53% of US employees use AI at work at least a few times a year, and 16% use it daily.';
+                'work-trend-use': '75% of knowledge workers surveyed across 31 markets say they use AI at work.';
+                'work-trend-own-tools': '78% of people who use AI at work bring their own AI tools to the job.';
+                'pew-share-of-work': 'About one in six US workers (16%) said at least some of their work was done with AI.';
+                'fed-work-use': 'Work-related use of generative AI among US workers rose from 33% in August 2024 to 41% in November 2025.';
+                'census-firm-size': '37% of US firms with at least 250 employees use AI, versus under 20% of firms with four or fewer employees.';
+            };
+        };
     };
     'shell.status': {
         title: 'Connection to Socio';
