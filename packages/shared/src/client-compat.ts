@@ -61,13 +61,13 @@ export const CLIENT_UPDATE_WORDS = 'This version of Socio is out of date. Update
  * can't send attachments or read them.
  *
  * Recommended 0.2.9 on iOS: the first app with folders, the in-app QR scanner
- * and Google and Apple sign-in, on TestFlight. Android stays at 0.2.7 until
- * 0.2.9 is installable there, so nobody is asked for an update they can't get.
+ * and Google and Apple sign-in, on TestFlight. Recommended 0.2.10 on Android,
+ * the first Android app with them that testers can install.
  */
 export const CLIENT_COMPAT: ClientCompat = {
     platforms: {
         ios: { minimum: '0.2.7', recommended: '0.2.9' },
-        android: { minimum: '0.2.7', recommended: '0.2.7' },
+        android: { minimum: '0.2.7', recommended: '0.2.10' },
     },
 };
 
