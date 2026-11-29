@@ -1,11 +1,11 @@
 import { GitBranch } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ComponentType } from 'react';
 
 import { Trans, useTranslation } from '@socio/i18n/react';
 import type { CodingSessionCard, CodingSessionView } from '@socio/shared/coding/coding-sessions';
 import { inertText } from '@socio/shared/text/inert-text';
 
-import { onDemand, useOnDemand } from '../../i18n/on-demand';
+import { useOnDemand } from '../../i18n/on-demand';
 import { api, ApiError } from '../../lib/api';
 
 import { CodingExchangesSection } from './CodingExchangesSection';
@@ -45,120 +45,142 @@ export function useSessionState() {
 }
 
 /**
+ * Whether coding.card's words are in: loaded (on demand), and holding
+ * words in one of the page's languages, its own or a fallback. A download
+ * that failed counts as loaded for i18next, but shows only keys, so it
+ * isn't.
+ */
+function useCardWords(wanted: boolean): boolean {
+    // Only a coding card asks for coding.card; any other asks for what every page has.
+    const ready = useOnDemand(wanted ? ['coding.card'] : ['common']);
+    const { i18n } = useTranslation();
+    return (
+        wanted &&
+        ready &&
+        (i18n.languages ?? []).some((lng) => Object.keys(i18n.getResourceBundle(lng, 'coding.card') ?? {}).length > 0)
+    );
+}
+
+/**
  * Whether an approval card's coding body (CodingStartBody,
  * CodingRuntimeBody) shows: at once for any other card; for a coding one,
- * once its words (coding.card, on demand) are in. Until then the body is
- * empty, so the card's Allow, and the composer's approval bar, wait too:
- * nobody approves a command or a session they can't see.
+ * once its words are in (useCardWords). Until then the body is empty, so
+ * the card's Allow waits too: nobody approves a command or a session they
+ * can't see.
  */
 export function useCodingBodyShown(card: { kind: string } | null | undefined): boolean {
     const coding = card?.kind === 'coding_session' || card?.kind === 'coding_runtime';
-    // Only a coding card asks for coding.card; any other asks for what every page has.
-    const ready = useOnDemand(coding ? ['coding.card'] : ['common']);
-    return !coding || ready;
+    const words = useCardWords(coding);
+    return !coding || words;
+}
+
+/** `Component`, once coding.card's words are in (useCardWords); nothing until then. */
+export function withCardWords<P extends object>(Component: ComponentType<P>) {
+    function WithCardWords(props: P) {
+        return useCardWords(true) ? <Component {...props} /> : null;
+    }
+    WithCardWords.displayName = `WithCardWords(${Component.displayName ?? Component.name})`;
+    return WithCardWords;
 }
 
 /** The approval card's body for `coding_session_read` and `_push`. */
-export const CodingStartBody = onDemand(
-    ['coding.card'],
-    function CodingStartBody({ card }: { card: CodingSessionCard }) {
-        const { t } = useTranslation(['coding.card']);
-        const duration =
-            card.minutes % 60 === 0
-                ? t('coding.card:hours', { count: card.minutes / 60 })
-                : t('coding.card:minutes', { count: card.minutes });
-        const agent = card.harness?.label ?? DEFAULT_AGENT;
-        return (
-            <div
-                className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2 text-sm"
-                data-slot="coding-session-card"
-                data-push={card.push ? 'true' : 'false'}
-            >
-                <p className="m-0">
-                    <Trans
-                        t={t}
-                        i18nKey="coding.card:wants"
-                        values={{ socio: card.socioName, repository: card.repository, duration }}
-                        components={{ strong: <strong />, repo: <strong className="[overflow-wrap:anywhere]" /> }}
-                    />
+export const CodingStartBody = withCardWords(function CodingStartBody({ card }: { card: CodingSessionCard }) {
+    const { t } = useTranslation(['coding.card']);
+    const duration =
+        card.minutes % 60 === 0
+            ? t('coding.card:hours', { count: card.minutes / 60 })
+            : t('coding.card:minutes', { count: card.minutes });
+    const agent = card.harness?.label ?? DEFAULT_AGENT;
+    return (
+        <div
+            className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2 text-sm"
+            data-slot="coding-session-card"
+            data-push={card.push ? 'true' : 'false'}
+        >
+            <p className="m-0">
+                <Trans
+                    t={t}
+                    i18nKey="coding.card:wants"
+                    values={{ socio: card.socioName, repository: card.repository, duration }}
+                    components={{ strong: <strong />, repo: <strong className="[overflow-wrap:anywhere]" /> }}
+                />
+            </p>
+            <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-xs">
+                {/* The coding agent and its route (CB-326); older cards ran OpenCode. */}
+                <dt className="text-muted-foreground">{t('coding.card:agent')}</dt>
+                <dd className="m-0" data-slot="coding-session-harness">
+                    {t('coding.card:agent-route', {
+                        agent,
+                        context: card.harness?.route === 'subscription' ? 'subscription' : undefined,
+                    })}
+                </dd>
+                <dt className="text-muted-foreground">{t('coding.card:base')}</dt>
+                <dd className="m-0 font-mono [overflow-wrap:anywhere]">{card.base}</dd>
+                {card.push && (
+                    <>
+                        <dt className="text-muted-foreground">{t('coding.card:branch')}</dt>
+                        <dd className="m-0 font-mono [overflow-wrap:anywhere]">{card.branchPattern}</dd>
+                    </>
+                )}
+                <dt className="text-muted-foreground">{t('coding.card:model')}</dt>
+                <dd className="m-0">
+                    {t('coding.card:model-route', {
+                        model: card.model.label,
+                        host: card.model.host ?? '',
+                        context: card.plan
+                            ? 'plan'
+                            : card.model.outsideProvider
+                              ? card.model.host
+                                  ? 'outside'
+                                  : 'outside-unknown'
+                              : undefined,
+                    })}
+                </dd>
+                <dt className="text-muted-foreground">{t('coding.card:budget')}</dt>
+                <dd className="m-0">{t('coding.card:budget-tokens', { n: card.budgetTokens })}</dd>
+            </dl>
+            {card.plan ? (
+                <p className="m-0 font-medium text-amber-700 dark:text-amber-400" data-slot="coding-session-plan">
+                    {t('coding.card:plan', { plan: card.plan.label })}
                 </p>
-                <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-xs">
-                    {/* The coding agent and its route (CB-326); older cards ran OpenCode. */}
-                    <dt className="text-muted-foreground">{t('coding.card:agent')}</dt>
-                    <dd className="m-0" data-slot="coding-session-harness">
-                        {t('coding.card:agent-route', {
-                            agent,
-                            context: card.harness?.route === 'subscription' ? 'subscription' : undefined,
-                        })}
-                    </dd>
-                    <dt className="text-muted-foreground">{t('coding.card:base')}</dt>
-                    <dd className="m-0 font-mono [overflow-wrap:anywhere]">{card.base}</dd>
-                    {card.push && (
-                        <>
-                            <dt className="text-muted-foreground">{t('coding.card:branch')}</dt>
-                            <dd className="m-0 font-mono [overflow-wrap:anywhere]">{card.branchPattern}</dd>
-                        </>
-                    )}
-                    <dt className="text-muted-foreground">{t('coding.card:model')}</dt>
-                    <dd className="m-0">
-                        {t('coding.card:model-route', {
-                            model: card.model.label,
+            ) : (
+                card.model.outsideProvider && (
+                    <p
+                        className="m-0 font-medium text-amber-700 dark:text-amber-400"
+                        data-slot="coding-session-outside"
+                    >
+                        {t('coding.card:outside', {
                             host: card.model.host ?? '',
-                            context: card.plan
-                                ? 'plan'
-                                : card.model.outsideProvider
-                                  ? card.model.host
-                                      ? 'outside'
-                                      : 'outside-unknown'
-                                  : undefined,
+                            context: card.model.host ? undefined : 'unknown',
                         })}
-                    </dd>
-                    <dt className="text-muted-foreground">{t('coding.card:budget')}</dt>
-                    <dd className="m-0">{t('coding.card:budget-tokens', { n: card.budgetTokens })}</dd>
-                </dl>
-                {card.plan ? (
-                    <p className="m-0 font-medium text-amber-700 dark:text-amber-400" data-slot="coding-session-plan">
-                        {t('coding.card:plan', { plan: card.plan.label })}
                     </p>
-                ) : (
-                    card.model.outsideProvider && (
-                        <p
-                            className="m-0 font-medium text-amber-700 dark:text-amber-400"
-                            data-slot="coding-session-outside"
-                        >
-                            {t('coding.card:outside', {
-                                host: card.model.host ?? '',
-                                context: card.model.host ? undefined : 'unknown',
-                            })}
-                        </p>
-                    )
-                )}
-                <div className="grid gap-0.5">
-                    <span className="text-xs font-medium">{t('coding.card:can')}</span>
-                    <ul className="m-0 list-disc pl-5">
-                        {card.allows.map((line) => (
-                            <li key={line}>{line}</li>
-                        ))}
-                    </ul>
-                </div>
-                <p className="m-0 text-muted-foreground">{card.never}</p>
-                {card.visibleTo && (
-                    <p className="m-0 font-medium" data-slot="coding-session-visible">
-                        {t('coding.card:visible', { socio: card.socioName, room: inert(card.visibleTo, 200) })}
-                    </p>
-                )}
-                <figure className="m-0 grid gap-0.5">
-                    <figcaption className="text-xs text-muted-foreground">
-                        {t('coding.card:says', { socio: card.socioName })}
-                    </figcaption>
-                    <blockquote className="m-0 border-l-2 pl-2 whitespace-pre-wrap [overflow-wrap:anywhere]">
-                        {inert(card.task, 600)}
-                    </blockquote>
-                </figure>
+                )
+            )}
+            <div className="grid gap-0.5">
+                <span className="text-xs font-medium">{t('coding.card:can')}</span>
+                <ul className="m-0 list-disc pl-5">
+                    {card.allows.map((line) => (
+                        <li key={line}>{line}</li>
+                    ))}
+                </ul>
             </div>
-        );
-    },
-);
+            <p className="m-0 text-muted-foreground">{card.never}</p>
+            {card.visibleTo && (
+                <p className="m-0 font-medium" data-slot="coding-session-visible">
+                    {t('coding.card:visible', { socio: card.socioName, room: inert(card.visibleTo, 200) })}
+                </p>
+            )}
+            <figure className="m-0 grid gap-0.5">
+                <figcaption className="text-xs text-muted-foreground">
+                    {t('coding.card:says', { socio: card.socioName })}
+                </figcaption>
+                <blockquote className="m-0 border-l-2 pl-2 whitespace-pre-wrap [overflow-wrap:anywhere]">
+                    {inert(card.task, 600)}
+                </blockquote>
+            </figure>
+        </div>
+    );
+});
 
 /** The session card's words: its own and the shared states' (no route inlines them; on demand). */
 const SESSION_NAMESPACES = ['coding', 'coding.session'] as const;

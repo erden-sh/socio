@@ -1247,44 +1247,77 @@ it('renders a socio’s Coding tab in en-XA, its words loaded on demand', async 
     expect(untranslated(readable(hostElement))).toEqual([]);
 });
 
-it('holds Allow on a coding approval until its body shows', async () => {
-    // The request is pending; the card's own words come at once, the coding body's later.
-    let release!: () => void;
-    const words = new Promise<void>((resolve) => (release = resolve));
-    const view = {
-        id: 'ap1',
-        dotId: 'd1',
-        dotName: 'Bob',
-        capability: 'coding_runtime',
-        capabilityLabel: 'Omicron',
-        summary: 'Omicron',
-        details: [],
-        status: 'pending',
-        createdAt: 1,
-        expiresAt: now + DAY,
-        card: RUNTIME,
-    };
+const APPROVAL = {
+    id: 'ap1',
+    dotId: 'd1',
+    dotName: 'Bob',
+    capability: 'coding_runtime',
+    capabilityLabel: 'Omicron',
+    summary: 'Omicron',
+    details: [],
+    status: 'pending',
+    createdAt: 1,
+    expiresAt: now + DAY,
+    card: RUNTIME,
+};
+
+/** Serves the approval, and coding.card's file through `file` (held back, or refused). */
+function serveApproval(file: () => Promise<Response | undefined>) {
     const fetch = globalThis.fetch;
     vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
         const path = String(input);
         if (path.startsWith('/api/approvals/')) {
-            return Response.json(view);
+            return Response.json(APPROVAL);
         }
         if (path.includes('/coding.card.')) {
-            await words;
+            const answer = await file();
+            if (answer) {
+                return answer;
+            }
         }
         return fetch(input, init);
     });
+}
+
+const allowOf = () => hostElement.querySelector<HTMLButtonElement>('[data-slot="approval-card"] footer button')!;
+
+it('holds Allow on a coding approval until its body shows, and leaves the bar’s Deny alone', async () => {
+    // The request is pending; the card's own words come at once, the coding body's later.
+    let release!: () => void;
+    const words = new Promise<void>((resolve) => (release = resolve));
+    serveApproval(async () => {
+        await words;
+        return undefined;
+    });
     const { ApprovalCard } = await import('../src/modules/approvals/ApprovalCard');
-    await renderOnDemand(<ApprovalCard id="ap1" initial={view as never} />);
+    const { ApprovalRegistry } = await import('../src/modules/approvals/ApprovalBar');
+    const registry = new ApprovalRegistry();
+    await renderOnDemand(<ApprovalCard id="ap1" initial={APPROVAL as never} registry={registry} />);
     await until(() => !!hostElement.querySelector('[data-slot="approval-card"] footer button'), 'the card');
-    const allow = () => hostElement.querySelector<HTMLButtonElement>('[data-slot="approval-card"] footer button')!;
-    // No command shown yet, so nothing to allow.
+    // No command shown yet, so nothing to allow; the bar may still deny (it never allows a coding request).
     expect(hostElement.textContent).not.toContain('pnpm test');
-    expect(allow().disabled).toBe(true);
+    expect(allowOf().disabled).toBe(true);
+    expect(registry.pending()[0]?.busy).toBe(false);
     release();
     await until(() => hostElement.textContent!.includes('pnpm test'), 'the command');
-    expect(allow().disabled).toBe(false);
+    expect(allowOf().disabled).toBe(false);
+});
+
+it('keeps a coding approval’s body and Allow back when its words fail to download', async () => {
+    let refused = 0;
+    serveApproval(async () => {
+        refused += 1;
+        return new Response('', { status: 404 });
+    });
+    const { ApprovalCard } = await import('../src/modules/approvals/ApprovalCard');
+    await renderOnDemand(<ApprovalCard id="ap1" initial={APPROVAL as never} />);
+    await until(() => !!hostElement.querySelector('[data-slot="approval-card"] footer button'), 'the card');
+    await settle(8);
+    expect(refused).toBeGreaterThan(0);
+    // Neither keys nor the command: nothing to approve.
+    expect(hostElement.textContent).not.toContain('runtime');
+    expect(hostElement.textContent).not.toContain('pnpm test');
+    expect(allowOf().disabled).toBe(true);
 });
 
 /** A server render with the root's namespaces only (its instance has no backend). */

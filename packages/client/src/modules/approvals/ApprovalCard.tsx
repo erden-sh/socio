@@ -228,11 +228,13 @@ function WordedApprovalCard({
     const statusLabel = useStatusLabel();
     const { view, error, busy, decide, undo, reload } = useApproval(id, initial);
     const waitHint = useId();
-    // A coding card's body loads its words on demand: no Allow before it shows.
+    // A coding card's body loads its words on demand: no Allow before it
+    // shows. The composer's bar never allows a coding request (decidedOnCard),
+    // so its Deny keeps the request's own busy.
     const bodyShown = useCodingBodyShown(view?.card);
     const held = busy || !bodyShown;
     // In a chat, the composer's approval bar decides through this card (CB-66).
-    useReportApproval(registry, id, view, held, decide);
+    useReportApproval(registry, id, view, busy, decide);
     const open = view?.status === 'pending';
     // Only a decision seen in progress here is followed: one carried on
     // before the chat opened is in its history already.
