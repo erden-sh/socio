@@ -94,3 +94,29 @@ describe('release-images.yml', () => {
         }
     });
 });
+
+describe('arm64-image.yml', () => {
+    const arm64 = uncommented(read('.github/workflows/arm64-image.yml'));
+    const builds = arm64.split('docker buildx build').slice(1);
+
+    it('runs only by hand, natively on arm, with only what it needs', () => {
+        expect(arm64).toMatch(/^on:\n {2}workflow_dispatch:\n/m);
+        expect(arm64).not.toMatch(/pull_request|push:/);
+        expect(arm64).toMatch(/^permissions: \{\}$/m);
+        expect(permissions(jobsOf(arm64)['company-brain'])).toEqual(['contents: read', 'packages: write']);
+        expect([...arm64.matchAll(/runs-on:\s*(.+)/g)].map((match) => match[1].trim())).toEqual(['ubuntu-24.04-arm']);
+        expect(arm64).not.toMatch(/setup-qemu/);
+    });
+
+    it('builds the release app target for arm64 under <tag>-arm64, never the release tag or its cache', () => {
+        expect(builds).toHaveLength(1);
+        const [build] = builds;
+        expect(build).toContain('--platform linux/arm64 \\');
+        expect(build).toContain('--target app \\');
+        expect([...build.matchAll(/--tag (\S+)/g)].map((match) => match[1])).toEqual([
+            '$REGISTRY/$OWNER/company-brain:${TAG}-arm64',
+        ]);
+        expect(arm64).not.toContain('buildcache');
+        expect(arm64).toContain('grep -q "image.index" /tmp/inspect');
+    });
+});
