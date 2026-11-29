@@ -67,5 +67,11 @@
     "social-code.errors.not-linked": "After the account changed while the code was on its way (another email, deactivated, linked another way), so nothing is added.",
     "social-code.errors.deactivated": "After the account was deactivated by an admin.",
     "social-code.errors.unavailable": "When the server couldn't send the email with a new code.",
-    "social-code.errors.failed": "When checking the code failed for another reason."
+    "social-code.errors.failed": "When checking the code failed for another reason.",
+    "panel.label": "Accessible name of the brand panel beside the sign-in form on wide screens, which shows a quote or a fact.",
+    "panel.fact": "Small line above a fun fact in the sign-in page's brand panel. Friendly, short.",
+    "panel.attribution": "Under a quote or testimonial in the sign-in page's brand panel; {{name}} is who said it, a person's name not to translate.",
+    "panel.items.write-things-down": "A fact shown in the sign-in page's brand panel, one item at random per visit. Encouraging, plain.",
+    "panel.items.invent-the-future": "A well-known quote by the computer scientist Alan Kay, shown in the sign-in page's brand panel. Use the established translation in your language if there is one.",
+    "panel.items.shared-pages": "A fact about the product shown in the sign-in page's brand panel. \"socio\" is the product's word for its AI teammates and \"Socio\" the product name; keep both as they are. Pages are the team's shared documents."
 }

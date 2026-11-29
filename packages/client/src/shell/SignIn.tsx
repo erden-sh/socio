@@ -38,6 +38,7 @@ import {
     startWebSocial,
     verifySocialCode,
 } from './auth-client';
+import { pickSignInPanelItem, type SignInPanelItem } from './sign-in-panel-items';
 
 import { SocialLogo } from '@/components/social-logos';
 import {
@@ -281,138 +282,190 @@ function AccountSignIn({
         }
     };
     return (
-        <main className={unlock}>
-            {brand.logo === DEFAULT_BRANDING.logo ? (
-                <Mascot />
-            ) : (
-                <img src={brand.logo} alt="" className="size-32 object-contain" />
-            )}
-            <h1>{t('shell.sign-in:welcome')}</h1>
-            <p>{t('shell.sign-in:sign-in-to', { name: brand.name })}</p>
-            <div className="my-4.5 flex flex-col gap-2.5">
-                {methods.passkey && mode === 'sign-in' && (
-                    <button className={choice} disabled={busy} onClick={() => void run(signInWithPasskey)}>
-                        <KeyRound aria-hidden="true" />
-                        {t('shell.sign-in:passkey')}
-                    </button>
-                )}
-                {mode === 'sign-in' &&
-                    social.map((provider) => (
-                        // A plain button (a data-slot would drop style.css's base rule).
-                        <button
-                            key={`social-${provider}`}
-                            data-social={provider}
-                            className={choice}
-                            disabled={busy}
-                            onClick={() =>
-                                void run(
-                                    () => startWebSocial(provider, 'signin'),
-                                    () => {},
-                                )
-                            }
+        // Wide screens: the brand panel on the left, the form on the right as
+        // it is on narrow ones (where the panel is hidden).
+        <div className="lg:grid lg:min-h-screen lg:grid-cols-2">
+            <SignInPanel brand={brand} />
+            <div className="lg:flex lg:flex-col lg:justify-center">
+                <main className={unlock}>
+                    {brand.logo === DEFAULT_BRANDING.logo ? (
+                        <Mascot />
+                    ) : (
+                        <img src={brand.logo} alt="" className="size-32 object-contain" />
+                    )}
+                    <h1>{t('shell.sign-in:welcome')}</h1>
+                    <p>{t('shell.sign-in:sign-in-to', { name: brand.name })}</p>
+                    <div className="my-4.5 flex flex-col gap-2.5">
+                        {methods.passkey && mode === 'sign-in' && (
+                            <button className={choice} disabled={busy} onClick={() => void run(signInWithPasskey)}>
+                                <KeyRound aria-hidden="true" />
+                                {t('shell.sign-in:passkey')}
+                            </button>
+                        )}
+                        {mode === 'sign-in' &&
+                            social.map((provider) => (
+                                // A plain button (a data-slot would drop style.css's base rule).
+                                <button
+                                    key={`social-${provider}`}
+                                    data-social={provider}
+                                    className={choice}
+                                    disabled={busy}
+                                    onClick={() =>
+                                        void run(
+                                            () => startWebSocial(provider, 'signin'),
+                                            () => {},
+                                        )
+                                    }
+                                >
+                                    <SocialLogo provider={provider} />
+                                    {t('shell.sign-in:social', { name: SOCIAL_PROVIDER_NAMES[provider] })}
+                                </button>
+                            ))}
+                        {methods.providers.map((provider) => (
+                            <button
+                                key={provider.id}
+                                className={choice}
+                                disabled={busy}
+                                onClick={() => void run(() => signInWithProvider(provider.id))}
+                            >
+                                {t('shell.sign-in:provider', { name: provider.name })}
+                            </button>
+                        ))}
+                        {methods.signInLink && !methods.password && mode === 'sign-in' && (
+                            <button className={choice} disabled={busy} onClick={() => setMode('link')}>
+                                {t('shell.sign-in:send-link')}
+                            </button>
+                        )}
+                    </div>
+                    {buttonsAbove && form && (
+                        <div
+                            data-or
+                            className="-mt-1 mb-3.5 flex items-center gap-3 text-[12px] text-[#999dab] dark:text-[#9da1af]"
                         >
-                            <SocialLogo provider={provider} />
-                            {t('shell.sign-in:social', { name: SOCIAL_PROVIDER_NAMES[provider] })}
-                        </button>
-                    ))}
-                {methods.providers.map((provider) => (
-                    <button
-                        key={provider.id}
-                        className={choice}
-                        disabled={busy}
-                        onClick={() => void run(() => signInWithProvider(provider.id))}
-                    >
-                        {t('shell.sign-in:provider', { name: provider.name })}
-                    </button>
-                ))}
-                {methods.signInLink && !methods.password && mode === 'sign-in' && (
-                    <button className={choice} disabled={busy} onClick={() => setMode('link')}>
-                        {t('shell.sign-in:send-link')}
-                    </button>
-                )}
+                            <Separator className="flex-1" />
+                            {t('shell.sign-in:or')}
+                            <Separator className="flex-1" />
+                        </div>
+                    )}
+                    {form && (
+                        <form onSubmit={submit} aria-label={t('shell.sign-in:form')}>
+                            {mode === 'sign-up' && (
+                                <input
+                                    aria-label={t('shell.sign-in:name')}
+                                    placeholder={t('shell.sign-in:name-placeholder')}
+                                    autoComplete="name"
+                                    value={name}
+                                    maxLength={80}
+                                    required
+                                    onChange={(e) => setName(e.target.value)}
+                                />
+                            )}
+                            <input
+                                type="email"
+                                aria-label={t('shell.sign-in:email')}
+                                placeholder={t('shell.sign-in:email')}
+                                autoComplete="username"
+                                value={email}
+                                required
+                                onChange={(e) => setEmail(e.target.value)}
+                            />
+                            {mode !== 'forgot' && mode !== 'link' && (
+                                <input
+                                    type="password"
+                                    aria-label={t('shell.sign-in:password')}
+                                    placeholder={t('shell.sign-in:password')}
+                                    autoComplete={mode === 'sign-up' ? 'new-password' : 'current-password'}
+                                    value={password}
+                                    minLength={mode === 'sign-up' ? 10 : undefined}
+                                    required
+                                    onChange={(e) => setPassword(e.target.value)}
+                                />
+                            )}
+                            <button className={cn(choice, primary)} disabled={busy}>
+                                {mode === 'forgot'
+                                    ? t('shell.sign-in:send-reset')
+                                    : mode === 'link'
+                                      ? t('shell.sign-in:send-link')
+                                      : mode === 'sign-up'
+                                        ? t('shell.sign-in:create-account')
+                                        : t('shell.sign-in:sign-in')}
+                            </button>
+                            {mode === 'sign-in' && methods.emailReset && (
+                                <button type="button" className={choice} onClick={() => setMode('forgot')}>
+                                    {t('shell.sign-in:forgot')}
+                                </button>
+                            )}
+                            {mode === 'sign-in' && methods.signInLink && (
+                                <button type="button" className={choice} onClick={() => setMode('link')}>
+                                    {t('shell.sign-in:send-link')}
+                                </button>
+                            )}
+                            {mode === 'sign-in' && offerSignUp && (
+                                <button type="button" className={choice} onClick={() => setMode('sign-up')}>
+                                    {t('shell.sign-in:sign-up')}
+                                </button>
+                            )}
+                            {mode !== 'sign-in' && (
+                                <button type="button" className={choice} onClick={() => setMode('sign-in')}>
+                                    {t('shell.sign-in:back')}
+                                </button>
+                            )}
+                        </form>
+                    )}
+                    {notice && <p role="status">{notice}</p>}
+                    {error && (
+                        <p className={unlockError} role="alert">
+                            {error}
+                        </p>
+                    )}
+                </main>
             </div>
-            {buttonsAbove && form && (
-                <div
-                    data-or
-                    className="-mt-1 mb-3.5 flex items-center gap-3 text-[12px] text-[#999dab] dark:text-[#9da1af]"
-                >
-                    <Separator className="flex-1" />
-                    {t('shell.sign-in:or')}
-                    <Separator className="flex-1" />
-                </div>
+        </div>
+    );
+}
+
+/**
+ * The brand panel beside the sign-in form on wide screens (lg, 1024 px and
+ * up): the workspace's logo and name, and one item (a fact, a quote or a
+ * testimonial) picked at random. Picked after hydration, so the server's
+ * page and the browser's agree; the panel is decoration, hidden from
+ * narrow screens.
+ */
+function SignInPanel({ brand }: { brand: Branding }) {
+    const { t } = useTranslation(['shell.sign-in']);
+    const [item, setItem] = useState<SignInPanelItem>();
+    useEffect(() => setItem(pickSignInPanelItem()), []);
+    return (
+        <aside
+            aria-label={t('shell.sign-in:panel.label')}
+            data-slot="sign-in-panel"
+            className="hidden flex-col justify-between gap-10 bg-[linear-gradient(160deg,#438c81,#1f4a44)] p-12 text-white lg:flex dark:bg-[linear-gradient(160deg,#2f615a,#133d37)]"
+        >
+            <div className="flex items-center gap-3 text-xl font-semibold">
+                <img src={brand.logo} alt="" className="size-11 rounded-[10px] object-contain" />
+                {brand.name}
+            </div>
+            {item ? (
+                <figure className="m-0 max-w-[30rem]">
+                    {item.kind === 'fact' && (
+                        <p className="mb-3 text-[13px] font-medium tracking-wide uppercase opacity-80">
+                            {t('shell.sign-in:panel.fact')}
+                        </p>
+                    )}
+                    <blockquote className="m-0 text-[26px] leading-snug font-medium text-balance">
+                        {t(`shell.sign-in:panel.items.${item.text}`)}
+                    </blockquote>
+                    {item.attribution && (
+                        <figcaption className="mt-4 text-[15px] opacity-85">
+                            {t('shell.sign-in:panel.attribution', { name: item.attribution })}
+                        </figcaption>
+                    )}
+                </figure>
+            ) : (
+                <div />
             )}
-            {form && (
-                <form onSubmit={submit} aria-label={t('shell.sign-in:form')}>
-                    {mode === 'sign-up' && (
-                        <input
-                            aria-label={t('shell.sign-in:name')}
-                            placeholder={t('shell.sign-in:name-placeholder')}
-                            autoComplete="name"
-                            value={name}
-                            maxLength={80}
-                            required
-                            onChange={(e) => setName(e.target.value)}
-                        />
-                    )}
-                    <input
-                        type="email"
-                        aria-label={t('shell.sign-in:email')}
-                        placeholder={t('shell.sign-in:email')}
-                        autoComplete="username"
-                        value={email}
-                        required
-                        onChange={(e) => setEmail(e.target.value)}
-                    />
-                    {mode !== 'forgot' && mode !== 'link' && (
-                        <input
-                            type="password"
-                            aria-label={t('shell.sign-in:password')}
-                            placeholder={t('shell.sign-in:password')}
-                            autoComplete={mode === 'sign-up' ? 'new-password' : 'current-password'}
-                            value={password}
-                            minLength={mode === 'sign-up' ? 10 : undefined}
-                            required
-                            onChange={(e) => setPassword(e.target.value)}
-                        />
-                    )}
-                    <button className={cn(choice, primary)} disabled={busy}>
-                        {mode === 'forgot'
-                            ? t('shell.sign-in:send-reset')
-                            : mode === 'link'
-                              ? t('shell.sign-in:send-link')
-                              : mode === 'sign-up'
-                                ? t('shell.sign-in:create-account')
-                                : t('shell.sign-in:sign-in')}
-                    </button>
-                    {mode === 'sign-in' && methods.emailReset && (
-                        <button type="button" className={choice} onClick={() => setMode('forgot')}>
-                            {t('shell.sign-in:forgot')}
-                        </button>
-                    )}
-                    {mode === 'sign-in' && methods.signInLink && (
-                        <button type="button" className={choice} onClick={() => setMode('link')}>
-                            {t('shell.sign-in:send-link')}
-                        </button>
-                    )}
-                    {mode === 'sign-in' && offerSignUp && (
-                        <button type="button" className={choice} onClick={() => setMode('sign-up')}>
-                            {t('shell.sign-in:sign-up')}
-                        </button>
-                    )}
-                    {mode !== 'sign-in' && (
-                        <button type="button" className={choice} onClick={() => setMode('sign-in')}>
-                            {t('shell.sign-in:back')}
-                        </button>
-                    )}
-                </form>
-            )}
-            {notice && <p role="status">{notice}</p>}
-            {error && (
-                <p className={unlockError} role="alert">
-                    {error}
-                </p>
-            )}
-        </main>
+            <div />
+        </aside>
     );
 }
 

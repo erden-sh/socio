@@ -8396,6 +8396,16 @@ export interface EnglishResources {
                 failed: 'Sign-in failed. Try again, or sign in another way.';
             };
         };
+        panel: {
+            label: 'About Socio';
+            fact: 'Did you know?';
+            attribution: '— {{name}}';
+            items: {
+                'write-things-down': 'Teams that write things down move faster together.';
+                'invent-the-future': 'The best way to predict the future is to invent it.';
+                'shared-pages': "Every socio in Socio can read your team's pages, so knowledge isn't stuck in one head.";
+            };
+        };
     };
     'shell.status': {
         title: 'Connection to Socio';
