@@ -3,6 +3,7 @@ import { useEffect, useEffectEvent, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 
 import { Trans, useTranslation } from '@socio/i18n/react';
+import { SOURCE_LOCALE } from '@socio/i18n/registry';
 import { foldText, PAGE_SEARCH_MIN_CHARS } from '@socio/shared/pages/page-search';
 import { searchCommands } from '@socio/shared/search/rank';
 
@@ -132,8 +133,12 @@ export const CommandPalette = onDemand(
             });
             return () => controller.abort();
         }, [open]);
-        const commands = useMemo<PaletteCommand[]>(
-            () => [
+        const commands = useMemo<PaletteCommand[]>(() => {
+            // A row's search words in the person's language and en-US's, so English finds it everywhere (searchWords).
+            const words = (key: 'shell.palette:keywords.new-chat' | 'shell.palette:keywords.theme') => [
+                ...new Set([t(key), t(key, { lng: SOURCE_LOCALE })]),
+            ];
+            return [
                 ...(context.configured
                     ? [
                           {
@@ -141,7 +146,7 @@ export const CommandPalette = onDemand(
                               label: t('shell.palette:new-chat'),
                               group: 'Actions',
                               hint: context.homeDot.name,
-                              keywords: ['conversation', 'message'],
+                              keywords: words('shell.palette:keywords.new-chat'),
                               icon: Plus,
                               run: ({ shell: { newConversation, homeDot } }: PaletteActions) =>
                                   void newConversation(homeDot),
@@ -154,13 +159,12 @@ export const CommandPalette = onDemand(
                     id: `theme:${value}`,
                     label: t('shell.palette:theme', { theme: label }),
                     group: 'Theme',
-                    keywords: ['appearance', 'dark', 'light', 'mode'],
+                    keywords: words('shell.palette:keywords.theme'),
                     icon: themeIcons[value],
                     run: () => setChoice(value),
                 })),
-            ],
-            [modules, context, loaded, setChoice, t, themeChoices],
-        );
+            ];
+        }, [modules, context, loaded, setChoice, t, themeChoices]);
         // Server search: a moment after the last keystroke, for 2+ characters.
         const searchers = visibleModules(modules, context).filter((module) => module.search);
         const [exact, setExact] = useState(false);

@@ -4,6 +4,7 @@ import { useTranslation } from '@socio/i18n/react';
 import { MODULE_IDS } from '@socio/shared/modules';
 
 import { useOnDemand } from '../../i18n/on-demand';
+import { searchWords } from '../derive';
 import { openGuides } from '../onboarding/events';
 import type { ClientModule, SlotProps } from '../types';
 
@@ -45,7 +46,7 @@ export const helpModule: ClientModule = {
             label: context.t('modules.details:commands.guides'),
             group: 'Help',
             icon: Compass,
-            keywords: ['onboarding', 'tutorial', 'tour', 'restart'],
+            keywords: searchWords(context, 'modules.details:keywords.guides'),
             run: () => openGuides(),
         },
         {
@@ -53,7 +54,7 @@ export const helpModule: ClientModule = {
             label: context.t('modules.details:commands.getting-started'),
             group: 'Help',
             icon: Compass,
-            keywords: ['onboarding', 'tour'],
+            keywords: searchWords(context, 'modules.details:keywords.getting-started'),
             run: () => openGuides('getting-started'),
         },
     ],

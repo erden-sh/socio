@@ -119,7 +119,8 @@ const manifest = {
                             !inlined.has(ns) ||
                             LIVE_CHAT.includes(ns) ||
                             CHAT_ELSEWHERE.includes(ns) ||
-                            MODULES_ELSEWHERE.includes(ns),
+                            MODULES_ELSEWHERE.includes(ns) ||
+                            SHARED.includes(ns),
                     )
                     .map((ns) => [ns, { hash: 'test', sourceHash: 'test' }]),
             ),
@@ -153,23 +154,27 @@ const workspace = {
     preferences: {},
 } as unknown as WorkspaceState;
 
-/** The data words: names in the fixtures. */
-const FIXTURE_TEXT = ['Alpha', 'Gamma', 'Delta', 'Epsilon', 'Zeta', 'Theta', 'Iota', 'Kappa', 'Eta', 'Bob', 'Ada'];
+/** The data words: names in the fixtures, and the workspace's name (its branding, Socio by default). */
+const FIXTURE_TEXT = [
+    'Socio',
+    'Alpha',
+    'Gamma',
+    'Delta',
+    'Epsilon',
+    'Zeta',
+    'Theta',
+    'Iota',
+    'Kappa',
+    'Eta',
+    'Bob',
+    'Ada',
+];
 /**
  * Shared components' words, not translated yet: the sidebar's toggle, the
  * breadcrumb's landmark, a dialog's close button and the palette's list
  * (components/, cmdk), the mascot's label (locals/), and the Ctrl key.
  */
-const SHARED_TEXT = [
-    'Toggle Sidebar',
-    'Collapse sidebar',
-    'breadcrumb',
-    'Close',
-    'Suggestions',
-    'Socio is idle',
-    'is idle',
-    'Ctrl',
-];
+const SHARED_TEXT = ['Toggle Sidebar', 'breadcrumb', 'Close', 'Suggestions', 'Socio is idle', 'is idle', 'Ctrl'];
 
 /** Bob's Soul: two versions, Ada may edit it. */
 const version = (n: number, source: SoulVersion['source'], createdBy: string): SoulVersion => ({
@@ -375,8 +380,33 @@ it.each(['/', '/dots/d1', '/chats/c1'])(
         }
         // Telegram's status badge is the modules' words too.
         expect($('[data-nav-module="telegram"] [data-sidebar="menu-badge"]').textContent).toMatch(/^\[/);
+        // And all the sidebar's own words (shell.sidebar): its sections, New
+        // chat, Search, the brand's link and the rail along its edge.
+        expect(document.querySelectorAll('[data-sidebar="sidebar"] [data-section]').length).toBeGreaterThan(2);
+        expect(untranslated(readable($('[data-slot="sidebar"]')))).toEqual([]);
+        expect($('[data-slot="sidebar-rail"]').getAttribute('title')).toMatch(/^\[/);
+        // The header's sidebar button: its name and its tooltip.
+        const toggle = $('[data-slot="app-header"] [data-slot="sidebar-trigger"]');
+        expect(toggle.getAttribute('aria-label')).toMatch(/^\[/);
+        expect(toggle.getAttribute('title')).toMatch(/^\[.*\] \(⌘B \/ Ctrl\+B\)\]$/);
     },
 );
+
+it('says the server still needs setting up in en-XA, under the workspace’s name', async () => {
+    const before = { configured: state.configured, missing: workspace.setup.missing };
+    Object.assign(state, { configured: false });
+    workspace.setup.missing = ['model'];
+    try {
+        await open('/');
+        const brand = $('[data-sidebar="sidebar"] a[href="/"]');
+        expect(brand.textContent).toMatch(/\[/);
+        expect(untranslated(readable(brand))).toEqual([]);
+        expect(brand.getAttribute('aria-label')).toMatch(/^\[/);
+    } finally {
+        Object.assign(state, { configured: before.configured });
+        workspace.setup.missing = before.missing;
+    }
+});
 
 it('renders a socio’s home page in en-XA with only its namespaces', async () => {
     await open('/dots/d1');

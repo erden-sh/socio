@@ -3158,6 +3158,18 @@ export interface EnglishResources {
             'getting-started': 'Guide: Getting started';
         };
         'searching-pages': 'Searching pages…';
+        keywords: {
+            ask: 'assistant help question panel socio';
+            'file-issue': 'report bug new issue feedback';
+            'add-memory': 'new memory preference';
+            'new-chat': 'new chat message';
+            'socio-home': 'home chats goals schedules';
+            chat: 'chat conversation';
+            space: 'space';
+            page: 'page';
+            guides: 'onboarding tutorial tour restart';
+            'getting-started': 'onboarding tour';
+        };
     };
     onboarding: {
         offer: {
@@ -10030,6 +10042,33 @@ export interface EnglishResources {
             'recent-chats': 'Recent chats';
             spaces: 'Spaces';
             pages: 'Pages';
+        };
+        keywords: {
+            'new-chat': 'conversation message';
+            theme: 'appearance dark light mode';
+        };
+    };
+    'shell.sidebar': {
+        sections: {
+            workspace: 'Workspace';
+            apps: 'Apps';
+            integrations: 'Integrations';
+            settings: 'Settings';
+            platform: 'Platform';
+            help: 'Help';
+        };
+        navigation: 'Workspace';
+        home: '{{name}} home';
+        'setup-required': 'Setup required';
+        'new-chat': 'New chat';
+        search: 'Search';
+        'search-shortcut': 'Search ({{shortcut}})';
+        toggle: {
+            open: 'Open navigation';
+            collapse: 'Collapse sidebar';
+            expand: 'Expand sidebar';
+            shortcut: '{{label}} ({{keys}})';
+            rail: 'Toggle sidebar';
         };
     };
     'shell.sign-in': {

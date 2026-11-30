@@ -8,6 +8,7 @@ import type { PageSearchResult } from '@socio/shared/pages/page-search';
 
 import { api } from '../../lib/api';
 import { useFlag } from '../../shell/flags';
+import { searchWords } from '../derive';
 import { spacePath } from '../pages/page-navigation';
 import type { ClientModule, PaletteCommand } from '../types';
 
@@ -65,24 +66,28 @@ export const spacesModule: ClientModule = {
         cards: [pageReviewTool.name],
         Register: PageReviewRenderer,
     },
-    commands: ({ workspace }) =>
-        workspace.spaces.map((item): PaletteCommand => ({
+    commands: (context) =>
+        context.workspace.spaces.map((item): PaletteCommand => ({
             id: `space:${item.id}`,
             label: item.name,
             group: 'Spaces',
-            keywords: ['space', item.description],
+            keywords: [...searchWords(context, 'modules.details:keywords.space'), item.description],
             icon: Folder,
             run: ({ navigate }) => navigate(spacePath(item.id)),
         })),
     // Every Space's page titles, fetched when the palette opens.
-    loadCommands: async ({ workspace }, signal) =>
-        pageCommands(workspace.spaces, await api<PageTitle[]>('/pages/titles', 'GET', undefined, signal)),
+    loadCommands: async (context, signal) =>
+        pageCommands(
+            context.workspace.spaces,
+            await api<PageTitle[]>('/pages/titles', 'GET', undefined, signal),
+            searchWords(context, 'modules.details:keywords.page'),
+        ),
     // Pages by their text, from the server, as the user types.
     search: {
         waiting: (context) => context.t('modules.details:searching-pages'),
-        run: async ({ workspace }, query, { exact }, signal) =>
+        run: async (context, query, { exact }, signal) =>
             pageHitCommands(
-                workspace.spaces,
+                context.workspace.spaces,
                 await api<PageSearchResult>(
                     `/spaces/search?${new URLSearchParams({
                         q: query,
@@ -92,6 +97,7 @@ export const spacesModule: ClientModule = {
                     undefined,
                     signal,
                 ),
+                searchWords(context, 'modules.details:keywords.page'),
             ),
     },
 };

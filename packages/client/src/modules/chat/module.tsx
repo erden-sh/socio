@@ -4,6 +4,7 @@ import { MODULE_IDS } from '@socio/shared/modules';
 import { roomsOn, shownChats } from '@socio/shared/rooms/room-view';
 
 import { Mascot } from '../../locals/Mascot';
+import { searchWords } from '../derive';
 import { RoomsGroup } from '../rooms/RoomsNav';
 import type { ClientModule, PaletteCommand } from '../types';
 
@@ -31,7 +32,7 @@ export const chatModule: ClientModule = {
                 id: `dot:${dot.id}`,
                 label: context.t('modules.details:commands.new-chat', { socio: dot.name }),
                 group: 'Socios',
-                keywords: [dot.name, 'new', 'chat', 'message'],
+                keywords: [dot.name, ...searchWords(context, 'modules.details:keywords.new-chat')],
                 icon: ({ className }) => (
                     <Mascot
                         identity={dot.id}
@@ -52,7 +53,7 @@ export const chatModule: ClientModule = {
                 id: `dot-home:${dot.id}`,
                 label: dot.name,
                 group: 'Socios',
-                keywords: ['home', 'chats', 'goals', 'schedules'],
+                keywords: searchWords(context, 'modules.details:keywords.socio-home'),
                 icon: ({ className }) => (
                     <Mascot
                         identity={dot.id}
@@ -71,7 +72,7 @@ export const chatModule: ClientModule = {
             label: thread.title,
             group: thread.kind === 'room' && roomsOn(context.state) ? 'Rooms' : 'Recent chats',
             hint: context.workspace.dots.find((dot) => dot.id === thread.dotId)?.name,
-            keywords: ['chat', 'conversation'],
+            keywords: searchWords(context, 'modules.details:keywords.chat'),
             icon: ({ className }) => <ChatIcon thread={thread} className={className} />,
             searchOnly: index >= RECENT_CHATS,
             run: ({ navigate }) => navigate(`/chats/${encodeURIComponent(thread.id)}`),

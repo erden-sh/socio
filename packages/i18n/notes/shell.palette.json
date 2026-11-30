@@ -18,5 +18,7 @@
     "groups.rooms": "Group heading in the search palette over Rooms (a product noun: chats several people share).",
     "groups.recent-chats": "Group heading in the search palette over the person's latest conversations.",
     "groups.spaces": "Group heading: Spaces (a product noun: a team's shared area).",
-    "groups.pages": "Group heading in the search palette over matching pages (documents in Spaces)."
+    "groups.pages": "Group heading in the search palette over matching pages (documents in Spaces).",
+    "keywords.new-chat": "Never shown: words, separated by spaces, that find the New chat row (a new conversation with a socio) in search (Ctrl K) when someone types them. Give the words people would type in your language; the English ones always work too, so leave them out. A word may be part of a longer one.",
+    "keywords.theme": "Never shown: words, separated by spaces, that find the theme rows (light, dark or the system's appearance) in search (Ctrl K) when someone types them. Give the words people would type in your language; the English ones always work too, so leave them out. A word may be part of a longer one."
 }

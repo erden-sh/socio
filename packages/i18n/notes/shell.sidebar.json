@@ -1,0 +1,19 @@
+{
+    "sections.workspace": "Heading of the sidebar's section of everyday features (Issues, Data, Approvals…); it folds the section open or closed. Keep it short: the sidebar is narrow.",
+    "sections.apps": "Heading of the sidebar's section of mini apps and plugins; it folds the section open or closed. Keep it short.",
+    "sections.integrations": "Heading of the sidebar's section of connections to outside services, such as Telegram; it folds the section open or closed. Keep it short.",
+    "sections.settings": "Heading of the sidebar's section that holds Settings; it folds the section open or closed. Keep it short.",
+    "sections.platform": "Heading of the sidebar's section for admins and the server's operators (Operations, Platform); it folds the section open or closed. Keep it short.",
+    "sections.help": "Heading of the sidebar's section that holds Help; it folds the section open or closed. Keep it short.",
+    "navigation": "Name screen readers give the sidebar's navigation area (its list of features and conversations). Not shown on screen.",
+    "home": "Name screen readers give the workspace's logo and name at the top of the sidebar, a link to the home page. {{name}} is the workspace's name, such as Socio or a company's own.",
+    "setup-required": "Small line under the workspace's name at the top of the sidebar while the server still needs setting up (for example, no AI model yet).",
+    "new-chat": "Button at the top of the sidebar that starts a new conversation with a socio (one of Socio's AI agents). Also its tooltip when the sidebar is folded to icons.",
+    "search": "Button at the top of the sidebar that opens search (the command palette), and its name for screen readers.",
+    "search-shortcut": "Tooltip of the sidebar's Search button when the sidebar is folded to icons. {{shortcut}} is the keyboard shortcut, such as Ctrl K or ⌘K: keep it as is.",
+    "toggle.open": "Name of the header's button that opens the navigation sidebar on a phone.",
+    "toggle.collapse": "Name of the header's button that folds the sidebar down to icons, on a computer.",
+    "toggle.expand": "Name of the header's button that unfolds the sidebar from icons back to full width, on a computer.",
+    "toggle.shortcut": "Tooltip of the header's sidebar button: {{label}} is what it does (Open navigation, Collapse sidebar or Expand sidebar) and {{keys}} its keyboard shortcut (⌘B / Ctrl+B): keep both as given.",
+    "toggle.rail": "Name and tooltip of the thin strip along the sidebar's edge that folds or unfolds the sidebar when clicked."
+}

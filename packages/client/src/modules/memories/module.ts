@@ -2,6 +2,7 @@ import { BookOpen, Plus } from 'lucide-react';
 
 import { MODULE_IDS } from '@socio/shared/modules';
 
+import { searchWords } from '../derive';
 import type { ClientModule } from '../types';
 
 /** Memories: preferences the user shares with their Dots. */
@@ -20,7 +21,7 @@ export const memoriesModule: ClientModule = {
             id: 'memories:add',
             label: context.t('modules.details:commands.add-memory'),
             group: 'Actions',
-            keywords: ['new', 'memory', 'preference'],
+            keywords: searchWords(context, 'modules.details:keywords.add-memory'),
             icon: Plus,
             run: ({ shell }) => shell.openDialog({ type: 'memory' }),
         },
