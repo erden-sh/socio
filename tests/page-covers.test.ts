@@ -155,7 +155,7 @@ it('refuses covers nobody may set here', async () => {
     // Space that isn't there.
     const outside = await f.cover('nina', f.page.id, { fileId: image });
     expect(outside.status).toBe(404);
-    expect(await outside.json()).toEqual({ error: 'Space not found.' });
+    expect(await outside.json()).toEqual({ error: 'Space not found.', code: 'pages.space_not_found' });
     // An image of another Space can't be borrowed.
     const elsewhere = await f.platform.media.saveEmbedMedia('ada', {
         name: 'card.png',
@@ -313,7 +313,7 @@ it('offers the Space’s images to its readers only, newest first', async () => 
     // Someone who can't read the Space: as for one that isn't there.
     const outside = await images('nina');
     expect(outside.status).toBe(404);
-    expect(await outside.json()).toEqual({ error: 'Space not found.' });
+    expect(await outside.json()).toEqual({ error: 'Space not found.', code: 'pages.space_not_found' });
     // The same file set twice is listed once, as its newest embed.
     const again = await f.json<Page>(f.cover('mo', f.page.id, { fileId }));
     expect(again.cover!.id).not.toBe(cover!.id);

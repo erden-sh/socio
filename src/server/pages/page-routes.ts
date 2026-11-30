@@ -13,7 +13,7 @@ import { isAdmin } from '@socio/shared/roles';
 
 import type { DataSpaceShape } from '../dataspace/contract.js';
 import { MediaError, type MediaEmbedsShape } from '../media/contract.js';
-import { SpaceAccessError } from '../spaces/contract.js';
+import { SPACE_NOT_FOUND, SpaceAccessError } from '../spaces/contract.js';
 
 import type { PageConversationsShape, PageCountersShape, PageMovesShape } from './contract.js';
 import { movePage } from './page-moves.js';
@@ -24,13 +24,25 @@ import { pagesViews, spaceItemsView, spaceItemsVersion } from './views.js';
 const MB = 1048576;
 
 /**
- * A caught refusal's answer: its English, and its code and params when it
- * has them (a move's `page_changed`, the `pages.` and `media.` codes).
- * SpaceAccessError has no code yet: it answers its English alone.
+ * Pages' codes for the Space checks' refusals, by their English: Spaces'
+ * own error has no code yet. Any other answers `pages.space_refused`, which
+ * still shows the server's words in en-US.
+ */
+const SPACE_REFUSALS: Readonly<Record<string, string>> = {
+    [SPACE_NOT_FOUND]: 'pages.space_not_found',
+    'Only this Space’s editors can do that.': 'pages.space_editors_only',
+};
+
+/**
+ * A caught refusal's answer: its English, its code (a move's `page_changed`,
+ * the `pages.` and `media.` codes, or Pages' for a Space check) and its
+ * params when it has them.
  */
 function refusal(error: PageError | SpaceAccessError | MediaError) {
-    const code = 'code' in error && typeof error.code === 'string' ? error.code : undefined;
-    return code ? errorBody(error.message, code, errorParamsOf(error)) : { error: error.message };
+    if (error instanceof SpaceAccessError) {
+        return errorBody(error.message, SPACE_REFUSALS[error.message] ?? 'pages.space_refused');
+    }
+    return error.code ? errorBody(error.message, error.code, errorParamsOf(error)) : { error: error.message };
 }
 
 /** `PUT …/cover` (CB-308): one of the person's files, or an image of the Space. */
