@@ -1,3 +1,4 @@
+import type { ChildProcess } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -284,14 +285,31 @@ describe('the runner’s read batch (CB-474)', () => {
             Array.from({ length: 10 }, (_, x) => ({ x })),
             1 << 24,
         );
-        return { engine, path };
+        return { engine, path, runner };
     }
     const heavy = (n: number) =>
         `WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < ${n}) SELECT (SELECT count(*) FROM t), count(*) FROM c`;
     const caps = { maxRows: 100, maxBytes: 65_536, maxTotalBytes: 1 << 20, timeoutMs: 20_000, totalTimeoutMs: 60_000 };
 
     it('reads every statement from one snapshot while a write waits to commit', async () => {
-        const { engine, path } = file();
+        const { engine, path, runner } = file();
+        // Write only once the batch holds its snapshot: its first statement's
+        // result says so. A lock seen from outside doesn't: preparing the
+        // batch's first statement reads the schema under a shared lock it
+        // drops again before the statement runs, so a write let in then
+        // commits before the snapshot starts (all four read 11).
+        await engine.readBatch(path, [{ sql: 'SELECT 1' }], caps);
+        const [child] = (runner as unknown as { idle: ChildProcess[] }).idle;
+        expect(child, 'the runner keeps its process for the next batch').toBeDefined();
+        const holding = new Promise<void>((resolve) => {
+            const first = (reply: { step?: number }) => {
+                if (reply.step === 0) {
+                    child!.off('message', first);
+                    resolve();
+                }
+            };
+            child!.on('message', first);
+        });
         const pending = engine.readBatch(
             path,
             [
@@ -303,21 +321,7 @@ describe('the runner’s read batch (CB-474)', () => {
             caps,
         );
         // A write from outside, part way through the batch: it waits for the batch.
-        // Write only once the batch holds its snapshot (an exclusive lock can't be
-        // had), not after a fixed delay a slow runner may not honor.
-        const probe = new DatabaseSync(path);
-        probe.exec('PRAGMA busy_timeout=0');
-        for (const deadline = Date.now() + 10_000; ;) {
-            try {
-                probe.exec('BEGIN EXCLUSIVE');
-                probe.exec('ROLLBACK');
-            } catch {
-                break;
-            }
-            expect(Date.now(), 'the batch never took its snapshot').toBeLessThan(deadline);
-            await new Promise((resolve) => setTimeout(resolve, 5));
-        }
-        probe.close();
+        await Promise.race([holding, pending]);
         const writer = new DatabaseSync(path);
         writer.exec('PRAGMA busy_timeout=30000');
         writer.prepare('INSERT INTO t (x) VALUES (99)').run();
