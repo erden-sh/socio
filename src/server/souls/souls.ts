@@ -1,11 +1,16 @@
 import type { DatabaseSync } from 'node:sqlite';
 
 import { sqliteData, transaction } from '@socio/data/open';
+import { withErrorParams } from '@socio/foundation/http/error-body';
 import { reservedUserId } from '@socio/shared/data-types';
 import {
+    SOUL_FIELD_MAX,
+    SOUL_FIELDS,
+    SOUL_INSTRUCTIONS_MIN,
     sameSoul,
     soulFields,
     soulProblem,
+    type SoulField,
     type SoulFields,
     type SoulSource,
     type SoulVersion,
@@ -30,6 +35,25 @@ export const socioActor = (actor: string) => actor.startsWith('dot:') || reserve
 export const selfSoulActor = (dotId: string) => `dot:${dotId}`;
 /** Whether `actor` is the socio itself, editing its own Soul (CB-330). */
 const selfActor = (actor: string, dotId: string) => actor === selfSoulActor(dotId);
+
+/** Each part's "too long" code (`soulProblem`'s second refusal). */
+const TOO_LONG: Record<SoulField, string> = {
+    instructions: 'souls.instructions_too_long',
+    voice: 'souls.voice_too_long',
+    values: 'souls.values_too_long',
+    style: 'souls.style_too_long',
+};
+
+/** `soulProblem`'s refusal, with the code and limit of the part it names. */
+const problemError = (problem: string, fields: SoulFields) => {
+    if (fields.instructions.length < SOUL_INSTRUCTIONS_MIN) {
+        return new SoulError({ message: problem, status: 400, code: 'souls.instructions_missing' });
+    }
+    const field = SOUL_FIELDS.find((name) => fields[name].length > SOUL_FIELD_MAX[name]) ?? 'instructions';
+    return withErrorParams(new SoulError({ message: problem, status: 400, code: TOO_LONG[field] }), {
+        max: SOUL_FIELD_MAX[field],
+    });
+};
 
 function versionOf(row: Record<string, unknown>): SoulVersion {
     return {
@@ -99,7 +123,11 @@ export class SoulStore implements SoulsShape {
         { restoredFrom = null as number | null, now = Date.now(), allowSelf = false } = {},
     ): SoulVersion {
         if (socioActor(actor) && !(allowSelf && selfActor(actor, dotId))) {
-            throw new SoulError({ message: 'A socio can’t change its Soul.', status: 403 });
+            throw new SoulError({
+                message: 'A socio can’t change its Soul.',
+                status: 403,
+                code: 'souls.socio_refused',
+            });
         }
         const fields = soulFields(input);
         const version = (this.current(dotId)?.version ?? 0) + 1;
@@ -139,7 +167,7 @@ export class SoulStore implements SoulsShape {
             const fields = soulFields(input);
             const problem = soulProblem(fields);
             if (problem) {
-                throw new SoulError({ message: problem, status: 400 });
+                throw problemError(problem, fields);
             }
             if (current && sameSoul(current, fields)) {
                 return current;
@@ -163,7 +191,11 @@ export class SoulStore implements SoulsShape {
             const current = this.inUse(dotId, baseVersion, actor, allowSelf);
             const earlier = this.version(dotId, version);
             if (!earlier) {
-                throw new SoulError({ message: 'That version doesn’t exist.', status: 404 });
+                throw new SoulError({
+                    message: 'That version doesn’t exist.',
+                    status: 404,
+                    code: 'souls.version_not_found',
+                });
             }
             if (current && sameSoul(current, earlier)) {
                 return current;
@@ -188,7 +220,11 @@ export class SoulStore implements SoulsShape {
      */
     async saveSelf(dotId: string, input: Partial<SoulFields>, actor: string, baseVersion?: number, now = Date.now()) {
         if (!selfActor(actor, dotId)) {
-            throw new SoulError({ message: 'A socio can edit only its own Soul.', status: 403 });
+            throw new SoulError({
+                message: 'A socio can edit only its own Soul.',
+                status: 403,
+                code: 'souls.edit_own_only',
+            });
         }
         return this.save(dotId, input, actor, baseVersion, now, { allowSelf: true });
     }
@@ -200,7 +236,11 @@ export class SoulStore implements SoulsShape {
      */
     async restoreSelf(dotId: string, version: number, actor: string, baseVersion?: number, now = Date.now()) {
         if (!selfActor(actor, dotId)) {
-            throw new SoulError({ message: 'A socio can restore only its own Soul.', status: 403 });
+            throw new SoulError({
+                message: 'A socio can restore only its own Soul.',
+                status: 403,
+                code: 'souls.restore_own_only',
+            });
         }
         return this.restore(dotId, version, actor, baseVersion, now, { allowSelf: true });
     }
@@ -210,16 +250,21 @@ export class SoulStore implements SoulsShape {
         // self-edit path (`saveSelf`/`restoreSelf`) allows it, but only for the
         // socio itself (`dot:<dotId>`); any other socio actor is still refused.
         if (socioActor(actor) && !(allowSelf && selfActor(actor, dotId))) {
-            throw new SoulError({ message: 'A socio can’t change its Soul.', status: 403 });
+            throw new SoulError({
+                message: 'A socio can’t change its Soul.',
+                status: 403,
+                code: 'souls.socio_refused',
+            });
         }
         if (!this.db.prepare('SELECT 1 FROM dots WHERE id=? AND deletedAt IS NULL').get(dotId)) {
-            throw new SoulError({ message: 'Socio not found.', status: 404 });
+            throw new SoulError({ message: 'Socio not found.', status: 404, code: 'souls.socio_not_found' });
         }
         const current = this.current(dotId);
         if (baseVersion !== undefined && (current?.version ?? 0) !== baseVersion) {
             throw new SoulError({
                 message: 'Someone changed this Soul since you opened it. Reload to see their version.',
                 status: 409,
+                code: 'souls.changed',
             });
         }
         return current;

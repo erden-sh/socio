@@ -7,6 +7,7 @@ import { dateTimeFormat } from '@socio/shared/locale';
 import { MODULE_IDS } from '@socio/shared/modules';
 
 import { ConfirmDelete } from '../../components/confirm-delete';
+import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 import { WorkspacePage } from '../../views/WorkspacePage';
 import { AgentOrigin, AgentScopes } from '../settings/ConnectedAgentsSection';
@@ -17,7 +18,11 @@ import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 
-const failed = (e: unknown, fallback: string) => toast.error(e instanceof Error ? e.message : fallback);
+/** `toast.error` of a failed request, in the reader's language (`useErrorText`). */
+function useFailed() {
+    const errorText = useErrorText();
+    return useCallback((error: unknown, fallback: string) => toast.error(errorText(error, fallback)), [errorText]);
+}
 // The list loads in the browser, so these read the reader's locale and time zone.
 const dateTime = dateTimeFormat({ dateStyle: 'medium', timeStyle: 'short' });
 
@@ -25,6 +30,7 @@ const dateTime = dateTimeFormat({ dateStyle: 'medium', timeStyle: 'short' });
 function DomainAllowlist({ settings, onSaved }: { settings: AgentSettingsView; onSaved: () => void }) {
     const { t } = useTranslation(['agents']);
     const [text, setText] = useState((settings.allowedDomains ?? []).join(', '));
+    const failed = useFailed();
     const save = async (allowedDomains: string[] | null) => {
         try {
             await api('/admin/agent-grants/settings', 'PUT', { allowedDomains });
@@ -97,12 +103,13 @@ export function AgentsAdminPage() {
         settings: AgentSettingsView;
     }>();
     const [revoking, setRevoking] = useState<AgentGrantAdminView>();
+    const failed = useFailed();
     const load = useCallback(
         () =>
             api<{ grants: AgentGrantAdminView[]; settings: AgentSettingsView }>('/admin/agent-grants')
                 .then(setData)
                 .catch((e) => failed(e, latestT.current('agents:load-failed'))),
-        [],
+        [failed],
     );
     useEffect(() => void load(), [load]);
     return (

@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 
 import { sqliteData } from '@socio/data/open';
+import type { ErrorParams } from '@socio/shared/api-error';
 import {
     CalendarInputError,
     EVENT_LIMITS,
@@ -79,7 +80,7 @@ const FEED_TOUCH_MS = 10 * 60_000;
 /** What a feed shows: from this far back to `MAX_RANGE_DAYS` ahead. */
 const FEED_PAST_DAYS = 90;
 
-const bad = (message: string) => new PluginToolError(message, 400);
+const bad = (message: string, code?: string, params?: ErrorParams) => new PluginToolError(message, 400, code, params);
 
 function text(value: unknown, field: keyof typeof EVENT_LIMITS, label: string): string | undefined {
     if (value === undefined || value === null) {
@@ -111,7 +112,7 @@ function sourceUrlOf(value: unknown) {
         return url;
     }
     if (!isHttpsUrl(url)) {
-        throw bad('sourceUrl must be an https URL.');
+        throw bad('sourceUrl must be an https URL.', 'plugins.calendar_source_url_invalid');
     }
     return url;
 }
@@ -218,7 +219,7 @@ export class CalendarEvents {
     private bound(value: string | number, zone: string, end: boolean) {
         if (typeof value === 'number') {
             if (!Number.isFinite(value)) {
-                throw bad('A range bound is not a time.');
+                throw bad('A range bound is not a time.', 'plugins.calendar_bound_not_time');
             }
             return value;
         }
@@ -228,7 +229,11 @@ export class CalendarEvents {
         }
         const day = /^\d{4}-\d{2}-\d{2}$/.test(value.trim()) ? parseEventDay(value) : undefined;
         if (!day) {
-            throw bad(`from and to are dates (YYYY-MM-DD), times (YYYY-MM-DDTHH:mm in ${zone}) or ISO times.`);
+            throw bad(
+                `from and to are dates (YYYY-MM-DD), times (YYYY-MM-DDTHH:mm in ${zone}) or ISO times.`,
+                'plugins.calendar_bound_invalid',
+                { zone },
+            );
         }
         return dayStart(end ? addDaysToKey(day, 1) : day, zone);
     }
@@ -245,10 +250,12 @@ export class CalendarEvents {
                 ? dayStart(addDaysToKey(dayKeyIn(from, zone), 7), zone)
                 : this.bound(query.to, zone, true);
         if (to <= from) {
-            throw bad('to must be after from.');
+            throw bad('to must be after from.', 'plugins.calendar_range_reversed');
         }
         if (to - from > MAX_RANGE_DAYS * 86_400_000) {
-            throw bad(`A range can cover at most ${MAX_RANGE_DAYS} days.`);
+            throw bad(`A range can cover at most ${MAX_RANGE_DAYS} days.`, 'plugins.calendar_range_too_long', {
+                max: MAX_RANGE_DAYS,
+            });
         }
         const limit = Math.min(Math.max(1, Math.floor(query.limit ?? 200)), MAX_LIST);
         const source = normalizeSourceSafe(query.source);
@@ -282,10 +289,10 @@ export class CalendarEvents {
             const source = normalizeSourceSafe(ref.source)!;
             row = await this.repo.bySource(source, normalizeSourceId(source, ref.sourceId));
         } else {
-            throw bad('Name the event by id, or by source and sourceId.');
+            throw bad('Name the event by id, or by source and sourceId.', 'plugins.calendar_event_unnamed');
         }
         if (!row || !this.canSee(row, person)) {
-            throw new PluginToolError('No such event.', 404);
+            throw new PluginToolError('No such event.', 404, 'plugins.calendar_event_not_found');
         }
         return row;
     }
@@ -302,15 +309,15 @@ export class CalendarEvents {
      */
     async create(person: User, input: CalendarEventInput, via = '', now = Date.now()) {
         if (!this.canWrite(person)) {
-            throw new PluginToolError('You can’t add events to this calendar.', 403);
+            throw new PluginToolError('You can’t add events to this calendar.', 403, 'plugins.calendar_add_forbidden');
         }
         const title = text(input.title, 'title', 'Title');
         if (!title) {
-            throw bad('An event needs a title.');
+            throw bad('An event needs a title.', 'plugins.calendar_title_missing');
         }
         const zone = this.zoneOf(input.timeZone);
         if (typeof input.start !== 'string' || !input.start.trim()) {
-            throw bad('An event needs a start.');
+            throw bad('An event needs a start.', 'plugins.calendar_start_missing');
         }
         const times = timesOf({
             start: input.start,
@@ -321,7 +328,7 @@ export class CalendarEvents {
         const source = normalizeSourceSafe(input.source) ?? '';
         const sourceId = normalizeSourceId(source, text(input.sourceId, 'sourceId', 'sourceId'));
         if (sourceId && !source) {
-            throw bad('Name the source of a sourceId, for example notion.');
+            throw bad('Name the source of a sourceId, for example notion.', 'plugins.calendar_source_missing');
         }
         const fields = {
             title,
@@ -355,6 +362,7 @@ export class CalendarEvents {
                 throw new PluginToolError(
                     'An event with that source and sourceId already exists, and you can’t change it.',
                     409,
+                    'plugins.calendar_event_exists',
                 );
             }
             const patch = changes(existing, fields);
@@ -372,11 +380,11 @@ export class CalendarEvents {
     async update(person: User, ref: EventRef, patch: Partial<CalendarEventInput>, now = Date.now()) {
         const row = await this.find(person, ref);
         if (!this.canEdit(row, person)) {
-            throw new PluginToolError('You can’t change this event.', 403);
+            throw new PluginToolError('You can’t change this event.', 403, 'plugins.calendar_change_forbidden');
         }
         const title = text(patch.title, 'title', 'Title');
         if (title === '') {
-            throw bad('An event needs a title.');
+            throw bad('An event needs a title.', 'plugins.calendar_title_missing');
         }
         const zone = patch.timeZone !== undefined ? this.zoneOf(patch.timeZone) : row.timeZone;
         const timing =
@@ -417,7 +425,11 @@ export class CalendarEvents {
         // Only the person who created an event makes it private: an admin
         // making someone's shared event private would hide it from them both.
         if (fields.visibility === 'private' && row.visibility !== 'private' && row.createdBy !== person.id) {
-            throw new PluginToolError('Only the person who created an event can make it private.', 403);
+            throw new PluginToolError(
+                'Only the person who created an event can make it private.',
+                403,
+                'plugins.calendar_private_forbidden',
+            );
         }
         const changed = changes(row, { ...fields, ...times });
         if (Object.keys(changed).length) {
@@ -433,7 +445,7 @@ export class CalendarEvents {
     async remove(person: User, ref: EventRef) {
         const row = await this.find(person, ref);
         if (!this.canEdit(row, person)) {
-            throw new PluginToolError('You can’t delete this event.', 403);
+            throw new PluginToolError('You can’t delete this event.', 403, 'plugins.calendar_delete_forbidden');
         }
         await this.repo.delete(row.id);
         return { deleted: row.id, title: row.title };
@@ -445,7 +457,13 @@ export class CalendarEvents {
         }
         const zone = ianaTimeZone(value);
         if (!zone) {
-            throw bad(`${value} is not a time zone. Use an IANA name such as America/New_York.`);
+            throw bad(
+                `${value} is not a time zone. Use an IANA name such as America/New_York.`,
+                'plugins.calendar_zone_invalid',
+                {
+                    zone: value,
+                },
+            );
         }
         return zone;
     }
@@ -462,7 +480,7 @@ export class CalendarEvents {
      */
     async createFeed(person: User, now = Date.now()) {
         if (!this.ctx.mayUse(person)) {
-            throw new PluginToolError('You can’t use this calendar.', 403);
+            throw new PluginToolError('You can’t use this calendar.', 403, 'plugins.calendar_use_forbidden');
         }
         const token = `${FEED_PREFIX}${randomBytes(24).toString('base64url')}`;
         await this.repo.replaceFeed(person.id, feedHash(token), now);

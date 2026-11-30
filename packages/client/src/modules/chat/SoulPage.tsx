@@ -19,6 +19,7 @@ import {
     type SoulView,
 } from '@socio/shared/soul';
 
+import { useErrorText } from '../../i18n/error-text';
 import { api, ApiError } from '../../lib/api';
 import { LocalTime } from '../../lib/local-time';
 import { SectionTitle } from '../../shell/Home';
@@ -35,7 +36,6 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Textarea } from '@/components/ui/textarea';
 
-const failure = (error: unknown, fallback: string) => (error instanceof Error ? error.message : fallback);
 const soulPath = (id: string) => `/dots/${encodeURIComponent(id)}/soul`;
 
 /** How a version came to be, in a line. */
@@ -218,6 +218,8 @@ function SoulEditor({
  */
 export function SoulPage() {
     const { t } = useTranslation(['chat.soul']);
+    // A failure, in the reader's language (`useErrorText`); the same function every render.
+    const failure = useErrorText();
     const { dotId = '' } = useParams();
     const shell = useShell();
     const [view, setView] = useState<SoulView | null>();
@@ -235,7 +237,7 @@ export function SoulPage() {
                         toast.error(failure(error, t('chat.soul:errors.load')));
                     }
                 }),
-        [dotId, t],
+        [dotId, t, failure],
     );
     // The shell's poll sees a new version made elsewhere: show it.
     const shellVersion = shell.workspace.dots.find((dot) => dot.id === dotId)?.soul?.version;

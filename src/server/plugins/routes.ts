@@ -3,6 +3,7 @@ import { Hono, type Context } from 'hono';
 import { redactAppLog } from '@socio/foundation/apps/log-redact';
 import { DataError } from '@socio/foundation/dataspace/data-error';
 import type { AppEnv } from '@socio/foundation/http/app-env';
+import { errorBody, errorParamsOf } from '@socio/foundation/http/error-body';
 import { requireAdmin } from '@socio/foundation/http/guards';
 import type { PluginBindingChoices } from '@socio/shared/plugins/bindings';
 import { pluginBackupStatuses, pluginStorageWarnings } from '@socio/shared/plugins/plugin-backup';
@@ -161,10 +162,11 @@ export function pluginRoutes(plugins: PluginService, actions: PluginRoutesAction
     };
     const actorRefused = (c: Context<AppEnv>, status: 401 | 403) =>
         status === 401
-            ? c.json({ error: 'The plugin service was refused.' }, 401)
+            ? c.json({ error: 'The plugin service was refused.', code: 'plugins.service_refused' }, 401)
             : c.json(
                   {
                       error: 'Send the plugin’s service token, its proof and the request’s x-cb-obo.',
+                      code: 'plugins.service_proof_missing',
                   },
                   403,
               );
@@ -189,17 +191,28 @@ export function pluginRoutes(plugins: PluginService, actions: PluginRoutesAction
         }
         return actions.consumeCall(c, found.call, c.req.param('approval'));
     });
-    app.all('/plugins/:id/actor/*', (c) => c.json({ error: 'Not found.' }, 404));
+    app.all('/plugins/:id/actor/*', (c) => c.json({ error: 'Not found.', code: 'plugins.not_found' }, 404));
     const fail = (error: unknown) => {
+        // `code` and `params` ride beside `error` (docs/I18N.md "Error codes").
         if (error instanceof PluginError) {
-            return { error: error.message, status: error.status, ...error.detail };
+            return {
+                ...errorBody(error.message, error.code ?? 'plugins.request_refused', errorParamsOf(error)),
+                status: error.status,
+                ...error.detail,
+            };
         }
-        // The data space's refusals of a binding (CB-451), with their own status.
+        // The data space's refusals of a binding (CB-451), with their own
+        // status, code and params; one without a code, as a binding refused.
         if (error instanceof DataError) {
-            return { error: error.message, status: error.status };
+            return {
+                ...errorBody(error.message, error.code ?? 'plugins.binding_refused', errorParamsOf(error)),
+                status: error.status,
+            };
         }
+        // The service spec's checks (`checkServiceSpec`): a sentence for the
+        // plugin's developer, so a generic code.
         if (error instanceof PluginSpecError) {
-            return { error: error.message, status: 400 as const };
+            return { error: error.message, code: 'plugins.service_spec_invalid', status: 400 as const };
         }
         // The apps runtime's errors (apps/runtime-client.ts) carry a status:
         // a refusal (4xx, such as the socket proxy's) says why as a 409, an
@@ -208,16 +221,28 @@ export function pluginRoutes(plugins: PluginService, actions: PluginRoutesAction
         // 502), stays in the server log.
         const status = error instanceof Error ? (error as { status?: unknown }).status : undefined;
         if (error instanceof Error && typeof status === 'number' && status >= 400 && status < 500) {
-            return { error: redactAppLog(error.message).slice(0, 300), status: 409 as const };
+            return {
+                error: redactAppLog(error.message).slice(0, 300),
+                code: 'plugins.runtime_refused',
+                status: 409 as const,
+            };
         }
         if (error instanceof Error && status === 503) {
-            return { error: redactAppLog(error.message).slice(0, 300), status: 503 as const };
+            return {
+                error: redactAppLog(error.message).slice(0, 300),
+                code: 'plugins.runtime_unavailable',
+                status: 503 as const,
+            };
         }
         console.error(
             'Plugin request failed:',
             error instanceof Error ? redactAppLog(error.message).slice(0, 300) : 'unknown',
         );
-        return { error: 'The plugin could not be updated. The server log has the details.', status: 502 as const };
+        return {
+            error: 'The plugin could not be updated. The server log has the details.',
+            code: 'plugins.update_failed',
+            status: 502 as const,
+        };
     };
     const run = async (work: () => Promise<unknown>): Promise<{ body: unknown; status: number }> => {
         try {
@@ -296,7 +321,7 @@ export function pluginRoutes(plugins: PluginService, actions: PluginRoutesAction
         };
         const bindings = body.bindings === undefined ? undefined : parseBindingChoices(body.bindings);
         if (bindings === null) {
-            return c.json({ error: BINDINGS_SHAPE }, 400);
+            return c.json({ error: BINDINGS_SHAPE, code: 'plugins.bindings_invalid' }, 400);
         }
         const result = await run(() =>
             plugins.install(c.req.param('id'), body.config ?? {}, {
@@ -320,7 +345,10 @@ export function pluginRoutes(plugins: PluginService, actions: PluginRoutesAction
         const body = (await c.req.json().catch(() => null)) as { choice?: unknown } | null;
         const choices = body && 'choice' in body ? parseBindingChoices({ need: body.choice }) : null;
         if (!choices) {
-            return c.json({ error: 'Send { "choice": "new" | { "datasetId": "…" } | null }.' }, 400);
+            return c.json(
+                { error: 'Send { "choice": "new" | { "datasetId": "…" } | null }.', code: 'plugins.choice_invalid' },
+                400,
+            );
         }
         const result = await run(async () =>
             plugins.bindNeed(c.req.param('id'), c.req.param('need'), choices.need!, c.get('user').id),
@@ -412,7 +440,7 @@ export function pluginRoutes(plugins: PluginService, actions: PluginRoutesAction
         const row = plugins.get(c.req.param('id'));
         const { backup } = row ? (backupOf(row, plugins) as { backup?: unknown }) : {};
         if (!row || !backup) {
-            return c.json({ error: 'That plugin keeps no data of its own.' }, 404);
+            return c.json({ error: 'That plugin keeps no data of its own.', code: 'plugins.no_own_data' }, 404);
         }
         return c.json({ backup, history: plugins.backups?.history(row.id) ?? [] });
     });
@@ -422,11 +450,14 @@ export function pluginRoutes(plugins: PluginService, actions: PluginRoutesAction
         const id = c.req.param('id');
         const host = plugins.backups;
         if (!host) {
-            return c.json({ error: 'Plugin backups aren’t set up on this server.' }, 409);
+            return c.json(
+                { error: 'Plugin backups aren’t set up on this server.', code: 'plugins.backups_not_set_up' },
+                409,
+            );
         }
         const started = host.backUpNow(id);
         if (!started.ok) {
-            return c.json({ error: started.error }, started.status);
+            return c.json({ error: started.error, code: started.code }, started.status);
         }
         if (!started.coalesced) {
             audit?.audit({
@@ -447,23 +478,36 @@ export function pluginRoutes(plugins: PluginService, actions: PluginRoutesAction
         const id = c.req.param('id');
         const caller = c.get('pluginService');
         if (caller?.pluginId !== id || !caller.identity) {
-            return c.json({ error: 'Send the plugin’s own identity token and its proof.' }, 401);
+            return c.json(
+                { error: 'Send the plugin’s own identity token and its proof.', code: 'plugins.identity_required' },
+                401,
+            );
         }
         const body = (await c.req.json().catch(() => null)) as { reason?: unknown } | null;
         const reason = requestReason(body?.reason);
         if (!reason) {
-            return c.json({ error: 'Send { "reason": "…" }, 1 to 200 characters.' }, 400);
+            return c.json(
+                {
+                    error: 'Send { "reason": "…" }, 1 to 200 characters.',
+                    code: 'plugins.reason_invalid',
+                    params: { max: 200 },
+                },
+                400,
+            );
         }
         const host = plugins.backups;
         if (!host) {
-            return c.json({ error: 'Plugin backups aren’t set up on this server.' }, 409);
+            return c.json(
+                { error: 'Plugin backups aren’t set up on this server.', code: 'plugins.backups_not_set_up' },
+                409,
+            );
         }
         const asked = host.request(id, reason);
         if (!asked.ok) {
             if (asked.status === 429) {
                 c.header('Retry-After', String(asked.retryAfterSeconds));
             }
-            return c.json({ error: asked.error }, asked.status);
+            return c.json({ error: asked.error, code: asked.code }, asked.status);
         }
         return c.json({ accepted: true, coalesced: asked.coalesced }, 202);
     });
@@ -490,18 +534,18 @@ export function pluginRoutes(plugins: PluginService, actions: PluginRoutesAction
         return c.json(result.body, result.status as 200);
     });
 
-    app.all('/plugins/:id/data', (c) => c.json({ error: 'Not found.' }, 404));
+    app.all('/plugins/:id/data', (c) => c.json({ error: 'Not found.', code: 'plugins.not_found' }, 404));
     app.all('/plugins/:id/data/*', async (c) => {
         const id = c.req.param('id');
         // The plugin's own service passed its proof (app.ts); a person must be
         // in the install's audience. Someone outside it learns nothing more
         // than a 404 would tell them.
         if (!c.get('pluginService') && !plugins.mayUse(plugins.get(id), c.get('user'))) {
-            return c.json({ error: 'You can’t use this plugin.' }, 403);
+            return c.json({ error: 'You can’t use this plugin.', code: 'plugins.use_forbidden' }, 403);
         }
         const data = plugins.dataApp(id);
         if (!data) {
-            return c.json({ error: 'That plugin has no data here.' }, 404);
+            return c.json({ error: 'That plugin has no data here.', code: 'plugins.no_data_routes' }, 404);
         }
         const url = new URL(c.req.url);
         const prefix = `/api/plugins/${id}/data`;

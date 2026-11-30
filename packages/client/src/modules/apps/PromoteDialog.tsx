@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 
 import { useTranslation } from '@socio/i18n/react';
 import type { PromotionChoice, PromotionPlan } from '@socio/shared/apps/app-types';
 
+import { useErrorText } from '../../i18n/error-text';
 import { onDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
 import { useShell } from '../../shell/shell-context';
@@ -33,12 +34,11 @@ const STEPS = ['review', 'data', 'promote'] as const;
  */
 function PromoteWizard({ appId, onClose, onDone }: { appId: string; onClose: () => void; onDone: () => void }) {
     const { t } = useTranslation(['apps.promote']);
-    // The latest t, for callbacks and effects that shouldn't run again when the language changes.
-    const latestT = useRef(t);
-    latestT.current = t;
+    const message = useErrorText();
     const shell = useShell();
     const [plan, setPlan] = useState<PromotionPlan>();
-    const [error, setError] = useState<string>();
+    // Put in words at render, in the reader's language.
+    const [error, setError] = useState<{ cause: unknown }>();
     const [step, setStep] = useState(0);
     const [choices, setChoices] = useState<Record<string, PromotionChoice>>({});
     const [env, setEnv] = useState<Record<string, string>>({});
@@ -47,11 +47,7 @@ function PromoteWizard({ appId, onClose, onDone }: { appId: string; onClose: () 
         let cancelled = false;
         api<PromotionPlan>(`/apps/${encodeURIComponent(appId)}/promotion`)
             .then((loaded) => !cancelled && setPlan(loaded))
-            .catch(
-                (e) =>
-                    !cancelled &&
-                    setError(e instanceof Error ? e.message : latestT.current('apps.promote:load-failed')),
-            );
+            .catch((cause: unknown) => !cancelled && setError({ cause }));
         return () => {
             cancelled = true;
         };
@@ -91,7 +87,7 @@ function PromoteWizard({ appId, onClose, onDone }: { appId: string; onClose: () 
             toast.success(result.outcome);
             onDone();
         } catch (e) {
-            toast.error(e instanceof Error ? e.message : t('apps.promote:failed'));
+            toast.error(message(e, t('apps.promote:failed')));
         } finally {
             setBusy(false);
         }
@@ -164,7 +160,7 @@ function PromoteWizard({ appId, onClose, onDone }: { appId: string; onClose: () 
                 </ol>
                 {error ? (
                     <p role="alert" className="text-sm text-destructive">
-                        {error}
+                        {message(error.cause, t('apps.promote:load-failed'))}
                     </p>
                 ) : !plan || !manifest ? (
                     <Skeleton className="h-40" />

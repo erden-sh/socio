@@ -1,6 +1,7 @@
 import { Hono, type MiddlewareHandler } from 'hono';
 
 import type { AppEnv } from '@socio/foundation/http/app-env';
+import { errorBody, errorParamsOf } from '@socio/foundation/http/error-body';
 import { requireAdmin } from '@socio/foundation/http/guards';
 import type { ActorDenyReason } from '@socio/shared/actor-scopes';
 import type { CodingRepositoriesView } from '@socio/shared/coding/coding-repos';
@@ -819,7 +820,7 @@ const guard =
     async (c, next) => {
         const user = c.get('user');
         if (!sources.flags.enabled('coding-sessions', user.id) && !sources.flags.enabled('repo-extraction', user.id)) {
-            return c.json({ error: 'This feature isn’t available to you.' }, 404);
+            return c.json({ error: 'This feature isn’t available to you.', code: 'gateway.feature_unavailable' }, 404);
         }
         return requireAdmin(c, next);
     };
@@ -845,7 +846,12 @@ export function gitSettingsRoutes(sources: GatewaySources): Hono<AppEnv> | undef
     };
     const failed = (error: unknown) => {
         if (error instanceof RepositorySettingError) {
-            return { status: error.status, error: error.message };
+            return {
+                status: error.status,
+                body: error.code
+                    ? errorBody(error.message, error.code, errorParamsOf(error))
+                    : { error: error.message },
+            };
         }
         throw error;
     };
@@ -853,7 +859,10 @@ export function gitSettingsRoutes(sources: GatewaySources): Hono<AppEnv> | undef
     app.put('/repositories/:owner/:name', async (c) => {
         const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
         if (!body || typeof body !== 'object' || Array.isArray(body)) {
-            return c.json({ error: 'Send the repository’s settings as JSON.' }, 400);
+            return c.json(
+                { error: 'Send the repository’s settings as JSON.', code: 'gateway.repository_settings_not_json' },
+                400,
+            );
         }
         const allowed = [
             'baseBranches',
@@ -865,15 +874,22 @@ export function gitSettingsRoutes(sources: GatewaySources): Hono<AppEnv> | undef
             'standingExtraction',
         ];
         if (Object.keys(body).some((key) => !allowed.includes(key))) {
-            return c.json({ error: 'Unknown setting.' }, 400);
+            return c.json({ error: 'Unknown setting.', code: 'gateway.repository_setting_unknown' }, 400);
         }
         for (const key of ['push', 'pushChecklistConfirmed', 'extraction', 'standingExtraction']) {
             if (body[key] !== undefined && typeof body[key] !== 'boolean') {
-                return c.json({ error: `${key} is true or false.` }, 400);
+                return c.json(
+                    {
+                        error: `${key} is true or false.`,
+                        code: 'gateway.setting_not_boolean',
+                        params: { setting: key },
+                    },
+                    400,
+                );
             }
         }
         if (body.branchPrefix !== undefined && typeof body.branchPrefix !== 'string') {
-            return c.json({ error: 'Check the branch prefix.' }, 400);
+            return c.json({ error: 'Check the branch prefix.', code: 'gateway.branch_prefix_invalid' }, 400);
         }
         try {
             await gitGatewayOf(sources).repos.save(
@@ -882,8 +898,8 @@ export function gitSettingsRoutes(sources: GatewaySources): Hono<AppEnv> | undef
                 c.get('user').id,
             );
         } catch (error) {
-            const { status, error: message } = failed(error)!;
-            return c.json({ error: message }, status);
+            const { status, body } = failed(error)!;
+            return c.json(body, status);
         }
         return c.json(view());
     });
@@ -894,8 +910,8 @@ export function gitSettingsRoutes(sources: GatewaySources): Hono<AppEnv> | undef
                 c.get('user').id,
             );
         } catch (error) {
-            const { status, error: message } = failed(error)!;
-            return c.json({ error: message }, status);
+            const { status, body } = failed(error)!;
+            return c.json(body, status);
         }
         return c.json(view());
     });
@@ -904,7 +920,7 @@ export function gitSettingsRoutes(sources: GatewaySources): Hono<AppEnv> | undef
     app.get('/repositories/:owner/:name/check', async (c) => {
         const repository = `${c.req.param('owner')}/${c.req.param('name')}`;
         if (!gitGatewayOf(sources).repos.get(repository)) {
-            return c.json({ error: 'That repository isn’t listed.' }, 404);
+            return c.json({ error: 'That repository isn’t listed.', code: 'gateway.repository_not_listed' }, 404);
         }
         const config = await sources.github.inForce().catch(() => undefined);
         if (!config?.app) {
@@ -929,13 +945,13 @@ export function gitSettingsRoutes(sources: GatewaySources): Hono<AppEnv> | undef
     app.put('/git-limits', async (c) => {
         const body = (await c.req.json().catch(() => null)) as Record<string, number | null> | null;
         if (!body || typeof body !== 'object' || Array.isArray(body)) {
-            return c.json({ error: 'Send the limits as JSON.' }, 400);
+            return c.json({ error: 'Send the limits as JSON.', code: 'gateway.limits_not_json' }, 400);
         }
         try {
             await gitGatewayOf(sources).repos.saveLimits(body, c.get('user').id);
         } catch (error) {
-            const { status, error: message } = failed(error)!;
-            return c.json({ error: message }, status);
+            const { status, body } = failed(error)!;
+            return c.json(body, status);
         }
         return c.json(view());
     });

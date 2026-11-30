@@ -4,6 +4,7 @@ import { useTranslation } from '@socio/i18n/react';
 import type { ComputerAction, ComputerPermissions, ComputerStatus } from '@socio/shared/computers/computer-types';
 import type { Dot } from '@socio/shared/types';
 
+import { useErrorText } from '../../i18n/error-text';
 import { useOnDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
 import { plainHover } from '../../lib/plain-button';
@@ -87,6 +88,8 @@ export function ComputerPanel({ dot }: { dot: Dot }) {
     // The latest t, for the polling and actions, which a language change doesn't restart.
     const latestT = useRef(t);
     latestT.current = t;
+    // A failure in the reader's words: stable, so `refresh` keeps its identity.
+    const errorText = useErrorText();
     const [tab, setTab] = useState<Tab>('browser');
     // The socio's coding sandboxes (CB-239), with the flag on.
     const coding = useFlag('coding-sessions');
@@ -141,9 +144,7 @@ export function ComputerPanel({ dot }: { dot: Dot }) {
                 } catch (cause) {
                     if (current()) {
                         setScreen(undefined);
-                        setScreenError(
-                            cause instanceof Error ? cause.message : latestT.current('computers:errors.screen'),
-                        );
+                        setScreenError(errorText(cause, latestT.current('computers:errors.screen')));
                     }
                 }
             } else {
@@ -152,11 +153,11 @@ export function ComputerPanel({ dot }: { dot: Dot }) {
             }
         } catch (cause) {
             if (current()) {
-                setError(cause instanceof Error ? cause.message : latestT.current('computers:errors.load'));
+                setError(errorText(cause, latestT.current('computers:errors.load')));
                 setScreen(undefined);
             }
         }
-    }, [base]);
+    }, [base, errorText]);
     useEffect(() => {
         // One object for the panel's life (never reassigned), so the cleanup
         // can hold it.
@@ -211,7 +212,7 @@ export function ComputerPanel({ dot }: { dot: Dot }) {
             if (!lifecycle.current.active) {
                 return;
             }
-            const message = cause instanceof Error ? cause.message : latestT.current('computers:errors.action');
+            const message = errorText(cause, latestT.current('computers:errors.action'));
             // Status polling clears the panel error, so keep output action failures
             // next to the output they replace.
             if (showOutput) {

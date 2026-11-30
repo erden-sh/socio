@@ -17,6 +17,7 @@ import {
     type PluginRoute,
 } from '@socio/shared/plugins/plugins';
 
+import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 import { bundledPluginPages } from '../../plugins/bundled';
 import { useShell } from '../../shell/shell-context';
@@ -116,6 +117,7 @@ function ServicePlugin({ plugin }: { plugin: PluginLauncherEntry }) {
     // The latest t, for the launch, which shouldn't run again when the language changes.
     const latestT = useRef(t);
     latestT.current = t;
+    const errorText = useErrorText();
     const { resolved } = useThemeChoice();
     const pluginIdStable = plugin.id;
     const origin = plugin.origin;
@@ -176,13 +178,13 @@ function ServicePlugin({ plugin }: { plugin: PluginLauncherEntry }) {
             })
             .catch((reason) => {
                 if (!cancelled) {
-                    setError(reason instanceof Error ? reason.message : latestT.current('plugins.frame:open.failed'));
+                    setError(errorText(reason, latestT.current('plugins.frame:open.failed')));
                 }
             });
         return () => {
             cancelled = true;
         };
-    }, [pluginIdStable]);
+    }, [pluginIdStable, errorText]);
 
     useEffect(() => {
         if (!src) {
@@ -318,10 +320,8 @@ function ServicePlugin({ plugin }: { plugin: PluginLauncherEntry }) {
             next: at ? pluginRouteString(at) : launchNext.current,
         })
             .then((body) => window.open(body.url, '_blank', 'noopener,noreferrer'))
-            .catch((reason) =>
-                setError(reason instanceof Error ? reason.message : latestT.current('plugins.frame:open.failed')),
-            );
-    }, [pluginIdStable]);
+            .catch((reason) => setError(errorText(reason, latestT.current('plugins.frame:open.failed'))));
+    }, [pluginIdStable, errorText]);
     // The header carries the name and Open in a new tab (PluginTitleCrumb),
     // so the frame takes the whole page below it.
     usePluginFrameAction(pluginIdStable, openTab);

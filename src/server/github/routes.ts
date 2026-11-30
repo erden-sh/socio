@@ -4,6 +4,7 @@ import { Hono } from 'hono';
 import { z, ZodError } from 'zod';
 
 import type { AppEnv } from '@socio/foundation/http/app-env';
+import { errorBody, errorParamsOf } from '@socio/foundation/http/error-body';
 import { GITHUB_REPOSITORY, type GitHubAppView, type GitHubConnectNext } from '@socio/shared/github-types';
 
 import * as connect from './connect.js';
@@ -62,7 +63,13 @@ export function githubRoutes({ github, config }: GitHubRouteDeps) {
     app.put('/github', async (c) => {
         const parsed = repositoryInput.safeParse(await c.req.json());
         if (!parsed.success) {
-            return c.json({ error: 'Send repository as owner/name; null goes back to the server’s.' }, 400);
+            return c.json(
+                {
+                    error: 'Send repository as owner/name; null goes back to the server’s.',
+                    code: 'github.repository_invalid',
+                },
+                400,
+            );
         }
         await github.save(parsed.data);
         console.log(`GitHub: settings changed by user=${c.get('user').id}`);
@@ -83,14 +90,17 @@ export function githubRoutes({ github, config }: GitHubRouteDeps) {
     app.post('/github/created', async (c) => {
         const parsed = createdInput.safeParse(await c.req.json());
         if (!parsed.success) {
-            return c.json({ error: 'Send the code and state from GitHub.' }, 400);
+            return c.json({ error: 'Send the code and state from GitHub.', code: 'github.created_invalid' }, 400);
         }
         return c.json<GitHubConnectNext>(await connect.created(connectDeps, c.get('user').id, parsed.data));
     });
     app.post('/github/installed', async (c) => {
         const parsed = installedInput.safeParse(await c.req.json());
         if (!parsed.success) {
-            return c.json({ error: 'Send the installation id and state from GitHub.' }, 400);
+            return c.json(
+                { error: 'Send the installation id and state from GitHub.', code: 'github.installed_invalid' },
+                400,
+            );
         }
         await connect.installed(connectDeps, c.get('user').id, parsed.data);
         return c.json<GitHubAppView>(await view());
@@ -105,16 +115,20 @@ export function githubRoutes({ github, config }: GitHubRouteDeps) {
     app.onError((error, c) => {
         // The connect flow: what GitHub or the state check said.
         if (error instanceof FlowStateError || error instanceof SealedAppError) {
-            return c.json({ error: error.message }, 409);
+            return c.json(errorBody(error.message, error.code, errorParamsOf(error)), 409);
         }
+        // Every GitHubError here carries its code; one without gets the generic one.
         if (error instanceof GitHubError) {
-            return c.json({ error: error.message }, 502);
+            return c.json(errorBody(error.message, error.code ?? 'github.request_failed', errorParamsOf(error)), 502);
         }
         if (error instanceof ZodError || error instanceof SyntaxError) {
-            return c.json({ error: 'Invalid JSON request.' }, 400);
+            return c.json({ error: 'Invalid JSON request.', code: 'github.request_invalid' }, 400);
         }
         console.error('GitHub request failed:', error.name);
-        return c.json({ error: 'GitHub settings could not complete this request.' }, 500);
+        return c.json(
+            { error: 'GitHub settings could not complete this request.', code: 'github.request_failed' },
+            500,
+        );
     });
     return app;
 }

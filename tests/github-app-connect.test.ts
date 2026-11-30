@@ -224,7 +224,7 @@ it('refuses connect steps that are not this admin’s, used, or out of order', a
     ] as const) {
         const answer = await s.alice(path, 'POST', body);
         expect(answer.status).toBe(409);
-        expect(await answer.json()).toEqual({ error: refused });
+        expect(await answer.json()).toEqual({ error: refused, code: 'github.step_expired' });
     }
     expect((await s.alice(`/api/github/manifest?state=x`)).status).toBe(409);
     // The real one works once.
@@ -369,7 +369,7 @@ it('ties each connect step to the admin who started it, for an hour, once', asyn
         state,
     });
     expect(carol.status).toBe(409);
-    expect(await carol.json()).toEqual({ error: refused });
+    expect(await carol.json()).toEqual({ error: refused, code: 'github.step_expired' });
     expect((await s.carol(`/api/github/manifest?state=${state}`)).status).toBe(409);
     expect(s.github.apps).toEqual([]);
     // Alice still can; then the state is used up, even with a new code.
@@ -405,7 +405,7 @@ it('ties each connect step to the admin who started it, for an hour, once', asyn
         state: late,
     });
     expect(expired.status).toBe(409);
-    expect(await expired.json()).toEqual({ error: refused });
+    expect(await expired.json()).toEqual({ error: refused, code: 'github.step_expired' });
     expect(s.github.apps).toHaveLength(1);
 });
 
@@ -425,6 +425,8 @@ it('records an installation only on the repository’s owner', async () => {
     expect(answer.status).toBe(502);
     expect(await answer.json()).toEqual({
         error: 'The App was installed on pat, not acme.',
+        code: 'github.installation_owner_mismatch',
+        params: { account: 'pat', owner: 'acme' },
     });
     expect(((await (await s.alice('/github')).json()) as GitHubAppView).installation).toBeNull();
 });
@@ -444,6 +446,7 @@ it('says when the saved App can’t be read, refuses to connect over it, and rec
     expect(connect.status).toBe(409);
     expect(await connect.json()).toEqual({
         error: 'The GitHub App saved here can’t be opened (its data key is gone). Select Disconnect first, then Connect GitHub.',
+        code: 'github.app_unreadable_here',
     });
     // The coding gateway can't use it either.
     await expect(s.platform.github.inForce()).rejects.toThrow('can’t be opened');

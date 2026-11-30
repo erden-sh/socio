@@ -38,11 +38,14 @@ export const SOUL_TOOL_NAMES: readonly string[] = ['edit_own_soul'];
  * Why a Soul change was refused; `status` is the HTTP answer. The routes
  * and the tool catch it with `instanceof` and answer with its message and
  * status. Its `name`, `message` and `String()` are those of the plain
- * `Error` it replaced.
+ * `Error` it replaced. `code` is the answer's error code (`souls.<reason>`,
+ * docs/I18N.md "Error codes"); the values its English names are kept out
+ * of sight (`withErrorParams`), and only the routes read them back.
  */
 export class SoulError extends Data.TaggedError('SoulError')<{
     readonly message: string;
     readonly status: 400 | 403 | 404 | 409;
+    readonly code: string;
 }> {}
 
 // ── Repository ───────────────────────────────────────────────────────────

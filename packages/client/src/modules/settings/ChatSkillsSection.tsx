@@ -16,6 +16,7 @@ import {
     type ChatSkillView,
 } from '@socio/shared/chat/chat-skills';
 
+import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 import { loadChatSkills } from '../chat/chat-skills';
 
@@ -26,7 +27,11 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 
-const failed = (e: unknown, fallback: string) => toast.error(e instanceof Error ? e.message : fallback);
+/** `toast.error` of a failed request, in the reader's language (`useErrorText`). */
+function useFailed() {
+    const errorText = useErrorText();
+    return useCallback((error: unknown, fallback: string) => toast.error(errorText(error, fallback)), [errorText]);
+}
 
 const empty = {
     name: '',
@@ -70,12 +75,13 @@ function useLockLine() {
 function History({ name, onRolledBack }: { name: string; onRolledBack: () => void }) {
     const { t } = useTranslation(['settings.chat-skills']);
     const [revisions, setRevisions] = useState<ChatSkillRevisionView[]>();
+    const failed = useFailed();
     const load = useCallback(
         () =>
             api<{ revisions: ChatSkillRevisionView[] }>(`/chat-skills/${encodeURIComponent(name)}/revisions`)
                 .then((answer) => setRevisions(answer.revisions))
                 .catch((e) => failed(e, t('settings.chat-skills:history.loadFailed'))),
-        [name, t],
+        [name, t, failed],
     );
     useEffect(() => void load(), [load]);
     const rollback = (revision: number) =>
@@ -148,12 +154,13 @@ export function ChatSkillsSection() {
     // The skill whose history is open.
     const [history, setHistory] = useState<string>();
     const [form, setForm] = useState(empty);
+    const failed = useFailed();
     const load = useCallback(
         () =>
             api<{ skills: ChatSkillView[] }>('/chat-skills')
                 .then((answer) => setSkills(answer.skills))
                 .catch((e) => failed(e, t('settings.chat-skills:loadFailed'))),
-        [t],
+        [t, failed],
     );
     useEffect(() => void load(), [load]);
     const refresh = async () => {

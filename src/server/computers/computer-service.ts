@@ -4,7 +4,9 @@ import { posix } from 'node:path';
 import { z } from 'zod';
 
 import { DATA_TOKEN_PREFIX, redactSocioTokens } from '@socio/foundation/actors/redact';
+import { withErrorParams } from '@socio/foundation/http/error-body';
 import type { ComputerExecEnv, ComputerHooks } from '@socio/foundation/turns/turn';
+import type { ErrorParams } from '@socio/shared/api-error';
 import type { ComputerDiskStatus } from '@socio/shared/computers/computer-resources';
 import {
     computerInputs,
@@ -134,10 +136,28 @@ type CredentialRefresh = { at: number; tries: number; pending?: Promise<boolean>
 const credentialRefreshes = new WeakMap<ComputerRecordsShape, Map<string, CredentialRefresh>>();
 /** Computers an owner is stopping right now: a stop always wins over a credential restart. */
 const computerStops = new WeakMap<ComputerRecordsShape, Set<string>>();
+/**
+ * A computer request refused or failed, as the routes answer it: `code` is
+ * the answer's error code (`computers.<reason>`), `params` the values its
+ * English names, kept off the error's enumerable fields
+ * (`withErrorParams`). Its `name` stays `Error`, and socios' tools read its
+ * message as before.
+ */
+export class ComputerError extends Error {
+    constructor(
+        message: string,
+        readonly code?: string,
+        params?: ErrorParams,
+        options?: ErrorOptions,
+    ) {
+        super(message, options);
+        withErrorParams(this, params);
+    }
+}
 /** A computer refused the per-socio credential (HTTP 401). */
-class ComputerUnauthorized extends Error {
+class ComputerUnauthorized extends ComputerError {
     constructor() {
-        super('Computer service returned HTTP 401.');
+        super('Computer service returned HTTP 401.', 'computers.service_http_error', { status: 401 });
     }
 }
 /** The platform's folder in a computer's workspace, and its name before the rename. */
@@ -453,7 +473,7 @@ export class ComputerService implements ComputersShape {
     }
     private requireDot(id: string) {
         if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(id) || !this.workspace.dot(id)) {
-            throw new Error('Socio not found.');
+            throw new ComputerError('Socio not found.', 'computers.socio_not_found');
         }
     }
     private async allowed(id: string, kind: 'browser' | 'files' | 'shell' | undefined, actor: 'agent' | 'owner') {
@@ -461,17 +481,17 @@ export class ComputerService implements ComputersShape {
         // Archived: its computer is looked at (status), never used, by any path
         // (routes, jobs, apps, the Dot's own tools).
         if (this.workspace.dot(id)?.archivedAt) {
-            throw new Error('This socio is archived.');
+            throw new ComputerError('This socio is archived.', 'computers.socio_archived');
         }
         if (!this.configured) {
-            throw new Error('Computer service is not configured.');
+            throw new ComputerError('Computer service is not configured.', 'computers.not_configured');
         }
         const policy = await this.workspace.computers.permissions(id);
         if (!policy.enabled || (kind && !policy[kind])) {
-            throw new Error('Computer permission is disabled.');
+            throw new ComputerError('Computer permission is disabled.', 'computers.permission_disabled');
         }
         if (actor === 'agent' && this.paused()) {
-            throw new Error('Agents are paused.');
+            throw new ComputerError('Agents are paused.', 'computers.agents_paused');
         }
     }
     private async json(
@@ -532,10 +552,19 @@ export class ComputerService implements ComputersShape {
                 throw new ComputerUnauthorized();
             }
             if (!response.ok) {
-                throw new Error(`Computer service returned HTTP ${response.status}.`);
+                throw new ComputerError(
+                    `Computer service returned HTTP ${response.status}.`,
+                    'computers.service_http_error',
+                    {
+                        status: response.status,
+                    },
+                );
             }
             if (!response.body) {
-                throw new Error('Computer service returned an empty response.');
+                throw new ComputerError(
+                    'Computer service returned an empty response.',
+                    'computers.service_empty_response',
+                );
             }
             const reader = response.body.getReader();
             let size = 0;
@@ -548,7 +577,10 @@ export class ComputerService implements ComputersShape {
                 size += value.length;
                 if (size > 4_000_000) {
                     await reader.cancel();
-                    throw new Error('Computer response exceeded its size limit.');
+                    throw new ComputerError(
+                        'Computer response exceeded its size limit.',
+                        'computers.response_too_large',
+                    );
                 }
                 chunks.push(value);
             }
@@ -571,14 +603,22 @@ export class ComputerService implements ComputersShape {
             return JSON.parse(redactSocioTokens(text.replace(DATA_TOKEN, '[redacted]')));
         } catch (error) {
             if (combined.aborted) {
-                throw new (signal?.aborted ? Error : ComputerTimeout)('Computer request was canceled or timed out.', {
-                    cause: error,
-                });
+                throw new (signal?.aborted ? ComputerError : ComputerTimeout)(
+                    'Computer request was canceled or timed out.',
+                    'computers.request_timed_out',
+                    undefined,
+                    { cause: error },
+                );
             }
             if (error instanceof Error && /^Computer (service returned|response exceeded)/.test(error.message)) {
                 throw error;
             }
-            throw new Error('Computer service is unavailable or returned an invalid response.', { cause: error });
+            throw new ComputerError(
+                'Computer service is unavailable or returned an invalid response.',
+                'computers.service_unavailable',
+                undefined,
+                { cause: error },
+            );
         } finally {
             clearTimeout(timeout);
         }
@@ -595,11 +635,11 @@ export class ComputerService implements ComputersShape {
         const state = stateSchema.parse(raw);
         const ns = this.config.computerNamespace ?? 'company-brain';
         if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(ns)) {
-            throw new Error('Invalid computer namespace.');
+            throw new ComputerError('Invalid computer namespace.', 'computers.namespace_invalid');
         }
         const expected = `${ns}-computer-${id}`;
         if (state.botId !== id || state.container !== expected) {
-            throw new Error('Computer identity mismatch.');
+            throw new ComputerError('Computer identity mismatch.', 'computers.identity_mismatch');
         }
         const url = new URL(state.url ?? (state.port ? `http://127.0.0.1:${state.port}` : `http://${expected}:4100`));
         const network = url.hostname === expected.toLowerCase() && url.port === '4100';
@@ -617,7 +657,7 @@ export class ComputerService implements ComputersShape {
             url.hash ||
             (!network && !local)
         ) {
-            throw new Error('Computer endpoint is not bound to this socio.');
+            throw new ComputerError('Computer endpoint is not bound to this socio.', 'computers.endpoint_unbound');
         }
         return url.origin;
     }
@@ -640,7 +680,7 @@ export class ComputerService implements ComputersShape {
     private async runningState(id: string, signal?: AbortSignal) {
         const state = await this.existing(id, signal);
         if (!state || state.status !== 'running') {
-            throw new Error('Start this socio’s computer first.');
+            throw new ComputerError('Start this socio’s computer first.', 'computers.not_running');
         }
         return { url: this.endpoint(id, state), health: state.health };
     }
@@ -675,7 +715,7 @@ export class ComputerService implements ComputersShape {
             return timeout;
         }
         this.stuck.set(id, Date.now() + STUCK_BROWSER_MS);
-        return new Error(BROWSER_STUCK, { cause: timeout });
+        return new ComputerError(BROWSER_STUCK, 'computers.browser_stuck', undefined, { cause: timeout });
     }
     async status(id: string): Promise<ComputerStatus> {
         this.requireDot(id);
@@ -790,10 +830,10 @@ export class ComputerService implements ComputersShape {
     ) {
         this.requireDot(id);
         if (!this.configured) {
-            throw new Error('Computer service is not configured.');
+            throw new ComputerError('Computer service is not configured.', 'computers.not_configured');
         }
         if (!(await this.workspace.computers.permissions(id)).enabled) {
-            throw new Error('Computer permission is disabled.');
+            throw new ComputerError('Computer permission is disabled.', 'computers.permission_disabled');
         }
         const url = await this.running(id);
         await this.requireIsolation(id, url);
@@ -806,8 +846,9 @@ export class ComputerService implements ComputersShape {
             typeof health !== 'object' ||
             (health as { isolationVersion?: unknown }).isolationVersion !== 1
         ) {
-            throw new Error(
+            throw new ComputerError(
                 'This computer needs the isolated runtime image. Restart it after upgrading the computer supervisor.',
+                'computers.isolation_required',
             );
         }
     }
@@ -874,7 +915,11 @@ export class ComputerService implements ComputersShape {
                         return;
                     }
                     if (Date.now() >= deadline) {
-                        throw new Error(`The computer did not start within ${Math.round(options.waitMs / 1000)} s.`);
+                        throw new ComputerError(
+                            `The computer did not start within ${Math.round(options.waitMs / 1000)} s.`,
+                            'computers.start_timed_out',
+                            { seconds: Math.round(options.waitMs / 1000) },
+                        );
                     }
                     await new Promise((resolve) => setTimeout(resolve, Math.min(2000, deadline - Date.now())));
                     options.signal?.throwIfAborted();
@@ -893,7 +938,7 @@ export class ComputerService implements ComputersShape {
             'owner',
             async () => {
                 if (!this.configured) {
-                    throw new Error('Computer service is not configured.');
+                    throw new ComputerError('Computer service is not configured.', 'computers.not_configured');
                 }
                 this.stopping.add(id);
                 try {
@@ -917,7 +962,7 @@ export class ComputerService implements ComputersShape {
             'owner',
             async () => {
                 if (!this.configured) {
-                    throw new Error('Computer service is not configured.');
+                    throw new ComputerError('Computer service is not configured.', 'computers.not_configured');
                 }
                 if (verb === 'take') {
                     await this.allowed(id, 'browser', 'owner');
@@ -952,7 +997,7 @@ export class ComputerService implements ComputersShape {
                     );
                 }
                 if (!control.request) {
-                    throw new Error('There is no active control request.');
+                    throw new ComputerError('There is no active control request.', 'computers.no_control_request');
                 }
                 await this.json(
                     `${url}/control/${verb}`,
@@ -976,7 +1021,7 @@ export class ComputerService implements ComputersShape {
         options: ComputerActionOptions = {},
     ): Promise<unknown> {
         if (!Object.hasOwn(computerInputs, action)) {
-            throw new Error('Unknown computer action.');
+            throw new ComputerError('Unknown computer action.', 'computers.action_unknown');
         }
         const parsed = computerInputs[action].parse(input);
         return this.audited(
@@ -985,16 +1030,19 @@ export class ComputerService implements ComputersShape {
             actor,
             async () => {
                 if (actor === 'agent' && action.startsWith('human_')) {
-                    throw new Error('Human controls are owner-only.');
+                    throw new ComputerError('Human controls are owner-only.', 'computers.human_controls_owner_only');
                 }
                 if (action.startsWith('files_') && computerSecretPath((parsed as { path: string }).path)) {
-                    throw new Error(COMPUTER_SECRET_PATH);
+                    throw new ComputerError(COMPUTER_SECRET_PATH, 'computers.secret_path');
                 }
                 const kind = action === 'exec' ? 'shell' : action.startsWith('files_') ? 'files' : 'browser';
                 await this.allowed(id, kind, actor);
                 const principal = options.principal ?? (userId ? { kind: 'person' as const, id: userId } : undefined);
                 if (kind !== 'browser' && !principal) {
-                    throw new Error('A signed-in execution principal is required.');
+                    throw new ComputerError(
+                        'A signed-in execution principal is required.',
+                        'computers.principal_required',
+                    );
                 }
                 const cancellation = new AbortController();
                 inFlight.add(cancellation);
@@ -1022,7 +1070,7 @@ export class ComputerService implements ComputersShape {
                         // Known stuck: fail at once rather than wait out the limit again.
                         const until = this.stuck.get(id) ?? 0;
                         if (state.health === 'unhealthy' || until > Date.now()) {
-                            throw new Error(BROWSER_STUCK);
+                            throw new ComputerError(BROWSER_STUCK, 'computers.browser_stuck');
                         }
                     }
                     const path =
@@ -1151,7 +1199,7 @@ export class ComputerService implements ComputersShape {
 }
 
 /** The computer did not answer within its limit (not a cancellation). */
-export class ComputerTimeout extends Error {}
+export class ComputerTimeout extends ComputerError {}
 
 /**
  * A 409 from the computer: a person has control (takeover), or the browser
@@ -1159,12 +1207,13 @@ export class ComputerTimeout extends Error {}
  * another conflict the computer names. The message keeps the
  * "Computer service returned" prefix that `json` passes on as is.
  */
-export class ComputerConflict extends Error {
+export class ComputerConflict extends ComputerError {
     constructor(
         readonly kind: 'control' | 'snapshot' | 'other',
         message: string,
+        code: string,
     ) {
-        super(message);
+        super(message, code);
     }
 }
 
@@ -1178,16 +1227,19 @@ async function conflict(response: Response) {
         return new ComputerConflict(
             'control',
             'Computer service returned HTTP 409: a person has control of this computer. Wait for them to hand it back; do not bypass takeover.',
+            'computers.conflict_control',
         );
     }
     if (body.stale || body.snapshotRequired) {
         return new ComputerConflict(
             'snapshot',
             'Computer service returned HTTP 409: the page changed or the computer restarted. Take a new computer_snapshot, then retry with its refs.',
+            'computers.conflict_snapshot',
         );
     }
     return new ComputerConflict(
         'other',
         'Computer service returned HTTP 409: the computer refused this action in its current state. Take a computer_snapshot and try again.',
+        'computers.conflict_state',
     );
 }

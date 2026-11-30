@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 
 import { requireFlag } from '@socio/foundation/flags/guard';
 import type { AppEnv } from '@socio/foundation/http/app-env';
+import { errorBody, errorParamsOf } from '@socio/foundation/http/error-body';
 import { requireAdmin } from '@socio/foundation/http/guards';
 import type { CodingHarnessView, CodingSandboxList, CodingSessionView } from '@socio/shared/coding/coding-sessions';
 import { isAdmin } from '@socio/shared/roles';
@@ -62,7 +63,10 @@ export function sessionRoutes(parts: SessionRoutesParts) {
             return c.json(await parts.sessions().settings.save(body, c.get('user').id));
         } catch (error) {
             if (error instanceof SandboxSettingsError) {
-                return c.json({ error: error.message }, 400);
+                return c.json(
+                    error.code ? errorBody(error.message, error.code, errorParamsOf(error)) : { error: error.message },
+                    400,
+                );
             }
             throw error;
         }
@@ -76,7 +80,7 @@ export function sessionRoutes(parts: SessionRoutesParts) {
         const user = c.get('user');
         const socio = c.req.query('socio') ?? '';
         if (!/^[A-Za-z0-9_-]{1,64}$/.test(socio)) {
-            return c.json({ error: 'Name a socio.' }, 400);
+            return c.json({ error: 'Name a socio.', code: 'coding.socio_missing' }, 400);
         }
         return c.json<CodingSandboxList>(parts.sessions().sandboxList({ id: user.id, admin: isAdmin(user) }, socio));
     });
@@ -84,7 +88,7 @@ export function sessionRoutes(parts: SessionRoutesParts) {
         const user = c.get('user');
         const stopped = await parts.sessions().stopFromPanel({ id: user.id, admin: isAdmin(user) }, c.req.param('id'));
         if (!stopped) {
-            return c.json({ error: 'No such session.' }, 404);
+            return c.json({ error: 'No such session.', code: 'coding.session_not_found' }, 404);
         }
         return c.json(stopped);
     });
@@ -104,7 +108,7 @@ export function sessionRoutes(parts: SessionRoutesParts) {
         const service = parts.sessions();
         const session = service.sessions.get(c.req.param('id'));
         if (!session || session.personId !== c.get('user').id) {
-            return c.json({ error: 'No such session.' }, 404);
+            return c.json({ error: 'No such session.', code: 'coding.session_not_found' }, 404);
         }
         return c.json(await service.cardView(session));
     });
@@ -118,7 +122,7 @@ export function sessionRoutes(parts: SessionRoutesParts) {
         const limit = Math.max(1, Number.parseInt(c.req.query('limit') ?? '100', 10) || 100);
         const page = await service.eventsPage({ id: user.id, admin: isAdmin(user) }, c.req.param('id'), after, limit);
         if (!page) {
-            return c.json({ error: 'No such session.' }, 404);
+            return c.json({ error: 'No such session.', code: 'coding.session_not_found' }, 404);
         }
         return c.json(page);
     });
@@ -137,7 +141,7 @@ export function sessionRoutes(parts: SessionRoutesParts) {
         } | null;
         const op = body?.op ?? '';
         if (op !== 'interrupt' && op !== 'steer' && op !== 'rollback' && op !== 'fork') {
-            return c.json({ error: 'Unknown control.' }, 400);
+            return c.json({ error: 'Unknown control.', code: 'coding.control_unknown' }, 400);
         }
         try {
             const outcome = await service.hostControl(
@@ -147,12 +151,12 @@ export function sessionRoutes(parts: SessionRoutesParts) {
                 body,
             );
             if (!outcome) {
-                return c.json({ error: 'No such session.' }, 404);
+                return c.json({ error: 'No such session.', code: 'coding.session_not_found' }, 404);
             }
             return c.json(outcome);
         } catch (error) {
             if (error instanceof CodingRefusal) {
-                return c.json({ error: error.message }, 409);
+                return c.json(error.code ? errorBody(error.message, error.code) : { error: error.message }, 409);
             }
             throw error;
         }
@@ -171,7 +175,7 @@ export function sessionRoutes(parts: SessionRoutesParts) {
         const limit = Math.max(1, Number.parseInt(c.req.query('limit') ?? '100', 10) || 100);
         const page = service.exchangesPage({ id: user.id, admin }, c.req.param('id'), after, limit);
         if (!page) {
-            return c.json({ error: 'No such session.' }, 404);
+            return c.json({ error: 'No such session.', code: 'coding.session_not_found' }, 404);
         }
         if (admin) {
             auditAdminExchangeRead(parts.actors, user.id, c.req.param('id'), 'view');
@@ -187,7 +191,7 @@ export function sessionRoutes(parts: SessionRoutesParts) {
         const admin = isAdmin(user);
         const lines = service.exchangesExport({ id: user.id, admin }, c.req.param('id'));
         if (lines === undefined) {
-            return c.json({ error: 'No such session.' }, 404);
+            return c.json({ error: 'No such session.', code: 'coding.session_not_found' }, 404);
         }
         if (admin) {
             auditAdminExchangeRead(parts.actors, user.id, c.req.param('id'), 'export');

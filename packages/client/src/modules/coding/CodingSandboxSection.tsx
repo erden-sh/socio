@@ -7,6 +7,7 @@ import {
     type CodingSandboxSettingsView,
 } from '@socio/shared/coding/coding-sessions';
 
+import { useErrorText } from '../../i18n/error-text';
 import { useOnDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
 import { SettingsCard } from '../settings/AccountSettings';
@@ -72,6 +73,7 @@ function SandboxForm({
     onChange: (view: CodingSandboxSettingsView) => void;
 }) {
     const { t } = useTranslation(['coding.sandbox']);
+    const message = useErrorText();
     const auto = useAutosave(
         {
             registries: lines(view.registries),
@@ -87,7 +89,7 @@ function SandboxForm({
             try {
                 onChange(await api<CodingSandboxSettingsView>('/gateway/sandbox', 'PUT', input));
             } catch (problem) {
-                throw new Error(problem instanceof Error ? problem.message : t('coding.sandbox:save-failed'));
+                throw new Error(message(problem, t('coding.sandbox:save-failed')));
             }
         },
     );

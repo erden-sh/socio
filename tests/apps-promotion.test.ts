@@ -430,7 +430,11 @@ describe('promotion', () => {
             datasets: [],
         });
         expect(none.status).toBe(400);
-        expect(((await none.json()) as { error: string }).error).toMatch(/Choose what happens/);
+        expect(await none.json()).toEqual({
+            error: 'Choose what happens to “Helper scratch”: move, share, keep.',
+            code: 'apps.dataset_choice_missing',
+            params: { dataset: 'Helper scratch', choices: 'move, share, keep' },
+        });
         // Only the owner.
         expect(
             (
@@ -558,7 +562,10 @@ describe('promotion', () => {
             datasets: [{ ref: 'scratch', choice: 'share', spaceId: space.id, dotReads: false }],
         });
         expect(refused.status).toBe(403);
-        expect(((await refused.json()) as { error: string }).error).toMatch(/editors/);
+        expect(await refused.json()).toEqual({
+            error: 'Only this Space’s editors can add to it.',
+            code: 'dataspace.space_place_refused',
+        });
         // Nothing moved: the scratch dataset keeps both tables and its rows.
         const scratch = f.platform.data.datasetsFor('alice').find((dataset) => dataset.kind === 'scratch')!;
         expect(f.platform.data.detailFor('alice', scratch.id).tables.map((t) => t.name)).toEqual(['notes', 'prices']);

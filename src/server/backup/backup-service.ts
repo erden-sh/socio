@@ -25,6 +25,7 @@ import type {
 import type { BackupSchedule, BackupStatus, ContinuousCopyStatus } from '@socio/shared/types';
 import type { RestoreDrillResult } from '@socio/shared/types';
 
+import type { PluginBackupRefusal } from '../plugins/contract.js';
 import type { ObjectStoresShape } from '../storage/contract.js';
 
 import {
@@ -908,18 +909,31 @@ export class BackupService implements BackupsShape {
         id: string,
         reason: 'manual' | 'request',
         note?: string,
-    ):
-        | { ok: true; coalesced: boolean; done: Promise<PluginAttempt> }
-        | { ok: false; status: 404 | 409; error: string } {
+    ): { ok: true; coalesced: boolean; done: Promise<PluginAttempt> } | PluginBackupRefusal {
         const target = this.pluginTargets().find((candidate) => candidate.id === id);
         if (!target) {
-            return { ok: false, status: 404, error: 'That plugin doesn’t declare backups, or isn’t installed.' };
+            return {
+                ok: false,
+                status: 404,
+                error: 'That plugin doesn’t declare backups, or isn’t installed.',
+                code: 'plugins.backup_not_declared',
+            };
         }
         if (!this.options.pluginSnapshots) {
-            return { ok: false, status: 409, error: 'Plugin backups aren’t set up on this server.' };
+            return {
+                ok: false,
+                status: 409,
+                error: 'Plugin backups aren’t set up on this server.',
+                code: 'plugins.backups_not_set_up',
+            };
         }
         if (!target.running) {
-            return { ok: false, status: 409, error: 'The plugin is disabled: enable it to back it up.' };
+            return {
+                ok: false,
+                status: 409,
+                error: 'The plugin is disabled: enable it to back it up.',
+                code: 'plugins.backup_plugin_disabled',
+            };
         }
         const joined = this.pluginsInFlight.get(id);
         if (joined) {
@@ -966,8 +980,14 @@ export class BackupService implements BackupsShape {
         note: string,
     ):
         | { ok: true; coalesced: boolean }
-        | { ok: false; status: 404 | 409; error: string }
-        | { ok: false; status: 429; error: string; retryAfterSeconds: number } {
+        | PluginBackupRefusal
+        | {
+              ok: false;
+              status: 429;
+              error: string;
+              code: 'plugins.backup_requests_limited';
+              retryAfterSeconds: number;
+          } {
         const target = this.pluginTargets().find((candidate) => candidate.id === id);
         if (target && this.pluginsInFlight.has(id)) {
             return { ok: true, coalesced: true };
@@ -980,6 +1000,7 @@ export class BackupService implements BackupsShape {
                 ok: false,
                 status: 429,
                 error: 'Too many backup requests: at most one an hour and four a day.',
+                code: 'plugins.backup_requests_limited',
                 retryAfterSeconds: allowed.retryAfterSeconds,
             };
         }

@@ -1,6 +1,8 @@
 import type { DatabaseSync } from 'node:sqlite';
 
 import { transaction } from '@socio/data/open';
+import { withErrorParams } from '@socio/foundation/http/error-body';
+import type { ErrorParams } from '@socio/shared/api-error';
 import type { CodingOptionsView } from '@socio/shared/coding/coding-gateway';
 
 import type { ActorAuditShape } from '../actors/contract.js';
@@ -19,7 +21,17 @@ import { OptionRows } from './infra/g5-rows.js';
  * transaction, with the admin and the old and new values.
  */
 
-export class GatewayOptionsError extends Error {}
+/** A refused change: `code` is the answer's error code, `params` kept off enumerable fields. */
+export class GatewayOptionsError extends Error {
+    constructor(
+        message: string,
+        readonly code?: string,
+        params?: ErrorParams,
+    ) {
+        super(message);
+        withErrorParams(this, params);
+    }
+}
 
 /** `CODING_PERSONAL_PLANS`: on, off (the default), or a mistake. */
 export function personalPlansDefault(env: Record<string, string | undefined>): boolean {
@@ -68,19 +80,21 @@ export class GatewayOptions implements GatewayOptionsShape {
     /** An admin's change; `null` goes back to the default. */
     async save(input: unknown, by: string): Promise<CodingOptionsView> {
         if (typeof input !== 'object' || input === null || Array.isArray(input)) {
-            throw new GatewayOptionsError('Send the settings as JSON.');
+            throw new GatewayOptionsError('Send the settings as JSON.', 'gateway.settings_not_json');
         }
         const body = input as Record<string, unknown>;
         const unknown = Object.keys(body).find((key) => key !== 'personalPlans');
         if (unknown) {
-            throw new GatewayOptionsError(`Unknown setting: ${unknown.slice(0, 60)}.`);
+            throw new GatewayOptionsError(`Unknown setting: ${unknown.slice(0, 60)}.`, 'gateway.setting_unknown', {
+                setting: unknown.slice(0, 60),
+            });
         }
         if (!('personalPlans' in body)) {
             return this.view();
         }
         const value = body.personalPlans;
         if (value !== null && typeof value !== 'boolean') {
-            throw new GatewayOptionsError('personalPlans is true, false or null.');
+            throw new GatewayOptionsError('personalPlans is true, false or null.', 'gateway.personal_plans_invalid');
         }
         const at = this.now();
         await transaction(this.db, 'save coding options', () => {

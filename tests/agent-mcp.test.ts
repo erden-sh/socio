@@ -151,6 +151,7 @@ it('answers 503 without a token resolver', async () => {
     expect(response.status).toBe(503);
     expect(await response.json()).toEqual({
         error: 'Connected agents are not set up.',
+        code: 'agents.not_set_up',
     });
 });
 

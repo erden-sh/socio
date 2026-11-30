@@ -16,6 +16,7 @@ import {
 } from '@socio/shared/coding/coding-gateway';
 import { formatNumber } from '@socio/shared/locale';
 
+import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 import { SettingsCard, nativeSelect } from '../settings/AccountSettings';
 import { AutosaveHeader, SaveError, SaveStatusNote, useAutosave } from '../settings/autosave';
@@ -51,6 +52,8 @@ export function CodingSettingsSection() {
     // The latest t, for callbacks and effects that shouldn't run again when the language changes.
     const latestT = useRef(t);
     latestT.current = t;
+    // A failure in the reader's words (`useErrorText`): stable across renders.
+    const message = useErrorText();
     const [state, setState] = useState<CodingSettingsState>();
     const [error, setError] = useState('');
     const load = useCallback(
@@ -60,17 +63,20 @@ export function CodingSettingsSection() {
                     setState(next);
                     setError('');
                 })
-                .catch((e) =>
-                    setError(e instanceof Error ? e.message : latestT.current('coding.settings:load-failed')),
-                ),
-        [],
+                .catch((e) => setError(message(e, latestT.current('coding.settings:load-failed')))),
+        [message],
     );
     useEffect(() => void load(), [load]);
-    /** Saves, and takes the server's answer; throws why it couldn't. */
+    /** Saves, and takes the server's answer; throws why it couldn't, in the reader's words. */
     const save = useCallback(
-        async (path: string, method: string, body?: unknown) =>
-            setState(await api<CodingSettingsState>(`/gateway${path}`, method, body)),
-        [],
+        async (path: string, method: string, body?: unknown) => {
+            try {
+                setState(await api<CodingSettingsState>(`/gateway${path}`, method, body));
+            } catch (failure) {
+                throw new Error(message(failure, latestT.current('coding.settings:save-failed')), { cause: failure });
+            }
+        },
+        [message],
     );
     const change = async (path: string, method: string, body?: unknown) => {
         try {

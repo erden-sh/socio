@@ -825,7 +825,7 @@ describe('a socio’s home page (CB-260)', () => {
         // answer says nothing about its apps.
         expect(await home(f, 'bob')).toEqual({
             status: 404,
-            body: { error: 'Socio not found.' },
+            body: { error: 'Socio not found.', code: 'apps.socio_not_found' },
         });
         expect((await home(f, 'alice')).body.apps.map((app) => app.id)).toEqual([tracker.id]);
     });

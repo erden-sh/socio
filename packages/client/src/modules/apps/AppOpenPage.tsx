@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
 
 import { Trans, useTranslation } from '@socio/i18n/react';
 import { MODULE_IDS } from '@socio/shared/modules';
 
+import { useErrorText } from '../../i18n/error-text';
 import { WorkspacePage } from '../../views/WorkspacePage';
 
 import { launchUrl } from './launch';
@@ -15,12 +16,11 @@ import { launchUrl } from './launch';
  */
 export function AppOpenPage() {
     const { t } = useTranslation(['apps.open']);
-    // The latest t, for callbacks and effects that shouldn't run again when the language changes.
-    const latestT = useRef(t);
-    latestT.current = t;
+    const message = useErrorText();
     const { appId = '' } = useParams();
     const [params] = useSearchParams();
-    const [error, setError] = useState<string>();
+    // Put in words at render, in the reader's language.
+    const [error, setError] = useState<{ cause: unknown }>();
     useEffect(() => {
         let cancelled = false;
         launchUrl(appId, params.get('next') ?? '/')
@@ -29,9 +29,9 @@ export function AppOpenPage() {
                     window.location.replace(url);
                 }
             })
-            .catch((e) => {
+            .catch((cause: unknown) => {
                 if (!cancelled) {
-                    setError(e instanceof Error ? e.message : latestT.current('apps.open:failed'));
+                    setError({ cause });
                 }
             });
         return () => {
@@ -46,7 +46,7 @@ export function AppOpenPage() {
             description={
                 error ? (
                     <>
-                        {error}{' '}
+                        {message(error.cause, t('apps.open:failed'))}{' '}
                         <Trans t={t} i18nKey="apps.open:error-detail" components={{ apps: <Link to="/apps" /> }} />
                     </>
                 ) : (

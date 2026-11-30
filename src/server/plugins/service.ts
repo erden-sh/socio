@@ -12,8 +12,10 @@ import { personSeedOf } from '@socio/data/person-seed';
 import { ACTOR_ENVELOPE_HEADER } from '@socio/foundation/apps/envelope';
 import { redactAppLog } from '@socio/foundation/apps/log-redact';
 import { appOrigin, type AppsSettings } from '@socio/foundation/apps/settings';
+import { withErrorParams } from '@socio/foundation/http/error-body';
 import { toolError } from '@socio/foundation/http/tool-error';
 import type { DotTurn } from '@socio/foundation/turns/turn';
+import type { ErrorParams } from '@socio/shared/api-error';
 import {
     RUNTIME_HEADER_SIG,
     RUNTIME_HEADER_TASK,
@@ -97,18 +99,29 @@ function requireAcknowledged(acknowledged: readonly string[] | undefined, what: 
         throw new PluginError(
             `${lead} the sensitive scope ${OPEN_ANY_HTTPS_SCOPE} (${what}): it may open any https link after the person confirms it. Review it and confirm again.`,
             409,
+            'plugins.scope_unacknowledged',
+            { scope: OPEN_ANY_HTTPS_SCOPE, plugin: what },
         );
     }
 }
 
+/**
+ * A plugin request's refusal: a sentence the admin can act on and its
+ * status. `code` is the answer's error code (`plugins.<reason>`, docs/I18N.md
+ * "Error codes"), and `params` the values its English names, kept off the
+ * error's enumerable fields so no log prints them (`withErrorParams`).
+ */
 export class PluginError extends Error {
     constructor(
         message: string,
         readonly status: 400 | 403 | 404 | 409 | 502 | 503 = 400,
+        readonly code?: string,
+        params?: ErrorParams,
         /** Answered beside the message: an update's review, when the update needs an acknowledgment (CB-531). */
         readonly detail?: { update: PluginUpdateReview },
     ) {
         super(message);
+        withErrorParams(this, params);
     }
 }
 
@@ -549,7 +562,7 @@ export class PluginService implements PluginsShape, PluginHostShape {
         const row = this.fresh(id);
         const manifest = row?.manifest ?? this.catalog.get(id);
         if (!manifest) {
-            throw new PluginError('That plugin is not in this instance’s catalog.', 404);
+            throw new PluginError('That plugin is not in this instance’s catalog.', 404, 'plugins.not_in_catalog');
         }
         if (pluginMode(manifest) !== 'service' || !manifest.datasets?.length || !this.datasets?.plan) {
             return { pluginId: id, installed: !!row, needs: [] };
@@ -561,10 +574,10 @@ export class PluginService implements PluginsShape, PluginHostShape {
     bindNeed(id: string, need: string, choice: PluginBindingChoice, by: string) {
         const row = this.fresh(id);
         if (!row) {
-            throw new PluginError('That plugin is not installed.', 404);
+            throw new PluginError('That plugin is not installed.', 404, 'plugins.not_installed');
         }
         if (row.mode !== 'service' || !row.manifest.datasets?.length || !this.datasets?.bind) {
-            throw new PluginError('This plugin declares no datasets.', 404);
+            throw new PluginError('This plugin declares no datasets.', 404, 'plugins.no_datasets_declared');
         }
         return this.datasets.bind(id, row.manifest.datasets, need, choice, by);
     }
@@ -699,17 +712,25 @@ export class PluginService implements PluginsShape, PluginHostShape {
     async updateFromCatalog(id: string, by = 'system', options: { acknowledged?: PluginUpdateAck } = {}) {
         const row = this.fresh(id);
         if (!row) {
-            throw new PluginError('That plugin is not installed.', 404);
+            throw new PluginError('That plugin is not installed.', 404, 'plugins.not_installed');
         }
         if (row.mode !== 'service') {
-            throw new PluginError('This plugin runs inside Socio and updates with it.', 400);
+            throw new PluginError(
+                'This plugin runs inside Socio and updates with it.',
+                400,
+                'plugins.bundled_no_update',
+            );
         }
         const next = this.catalog.get(id);
         if (!next) {
-            throw new PluginError('That plugin is no longer in this instance’s catalog.', 404);
+            throw new PluginError('That plugin is no longer in this instance’s catalog.', 404, 'plugins.left_catalog');
         }
         if (pluginMode(next) !== 'service') {
-            throw new PluginError('The catalog no longer lists this plugin as a service.', 409);
+            throw new PluginError(
+                'The catalog no longer lists this plugin as a service.',
+                409,
+                'plugins.no_longer_service',
+            );
         }
         const from = { version: row.version, manifest: row.manifest };
         if (!this.catalogUpdate(id)) {
@@ -725,6 +746,8 @@ export class PluginService implements PluginsShape, PluginHostShape {
             throw new PluginError(
                 `This update adds what ${row.manifest.name} ${row.version} doesn’t have (${next.name} ${next.version}). Review it and confirm again.`,
                 409,
+                'plugins.update_unacknowledged',
+                { name: row.manifest.name, version: row.version, nextName: next.name, nextVersion: next.version },
                 { update: review },
             );
         }
@@ -796,12 +819,14 @@ export class PluginService implements PluginsShape, PluginHostShape {
             throw new PluginError(
                 'This plugin changed while it was updating. Review the update again.',
                 409,
+                'plugins.changed_while_updating',
+                undefined,
                 now && again ? { update: this.reviewOf(now, again) } : undefined,
             );
         }
         if (!adopted) {
             this.refresh();
-            throw new PluginError('That plugin is not installed.', 404);
+            throw new PluginError('That plugin is not installed.', 404, 'plugins.not_installed');
         }
         this.refresh();
         this.datasetsAdopted(id, next, by);
@@ -932,12 +957,14 @@ export class PluginService implements PluginsShape, PluginHostShape {
             throw new PluginError(
                 'The workspace app runtime is not set up, so a plugin service cannot be created.',
                 503,
+                'plugins.runtime_not_set_up',
             );
         }
         if (!this.options.settings) {
             throw new PluginError(
                 'Mini apps are not set up (APPS_HOST and APP_ORIGIN), so a plugin has no origin.',
                 503,
+                'plugins.apps_not_set_up',
             );
         }
         return this.options.runtime;
@@ -945,7 +972,7 @@ export class PluginService implements PluginsShape, PluginHostShape {
 
     private specFor(manifest: PluginManifest, config: Record<string, string>, replicas: number) {
         if (!manifest.service) {
-            throw new PluginError('This plugin runs inside Socio.', 400);
+            throw new PluginError('This plugin runs inside Socio.', 400, 'plugins.bundled_no_service');
         }
         // `fromConfig` entries become the hosts of their settings now (CB-441):
         // a settings change changes the revision, so it provisions again.
@@ -1035,10 +1062,14 @@ export class PluginService implements PluginsShape, PluginHostShape {
         await this.relocate(id);
         const row = this.fresh(id);
         if (!row) {
-            throw new PluginError('That plugin is not installed.', 404);
+            throw new PluginError('That plugin is not installed.', 404, 'plugins.not_installed');
         }
         if (row.mode !== 'service' || !row.enabled) {
-            throw new PluginError('Only an enabled plugin service has an identity to rotate.', 400);
+            throw new PluginError(
+                'Only an enabled plugin service has an identity to rotate.',
+                400,
+                'plugins.identity_not_rotatable',
+            );
         }
         const runtime = this.requireRuntime();
         await this.provision(runtime, id, this.specFor(row.manifest, row.config, row.replicas));
@@ -1092,11 +1123,11 @@ export class PluginService implements PluginsShape, PluginHostShape {
     ) {
         const config = storedPluginConfig(given);
         if (this.fresh(id)) {
-            throw new PluginError('That plugin is already installed.', 409);
+            throw new PluginError('That plugin is already installed.', 409, 'plugins.already_installed');
         }
         const manifest = this.catalog.get(id);
         if (!manifest) {
-            throw new PluginError('That plugin is not in this instance’s catalog.', 404);
+            throw new PluginError('That plugin is not in this instance’s catalog.', 404, 'plugins.not_in_catalog');
         }
         if (manifest.bridge?.openAnyHttps === true) {
             requireAcknowledged(options.acknowledged, `${manifest.name} ${manifest.version}`, 'This plugin asks for');
@@ -1106,7 +1137,11 @@ export class PluginService implements PluginsShape, PluginHostShape {
         // Bundled: no service, no runtime, no apps host. It runs in this process.
         const bundled = pluginMode(manifest) === 'bundled';
         if (bundled && !bundledPlugins[id]) {
-            throw new PluginError('Only a plugin this build ships runs inside Socio.');
+            throw new PluginError(
+                'Only a plugin this build ships runs inside Socio.',
+                400,
+                'plugins.bundled_not_shipped',
+            );
         }
         const runtime = bundled ? undefined : this.requireRuntime();
         const spec = bundled ? undefined : this.specFor(manifest, config, manifest.service?.replicas ?? 1);
@@ -1154,7 +1189,7 @@ export class PluginService implements PluginsShape, PluginHostShape {
     async uninstall(id: string, by = 'system') {
         const row = this.fresh(id);
         if (!row) {
-            throw new PluginError('That plugin is not installed.', 404);
+            throw new PluginError('That plugin is not installed.', 404, 'plugins.not_installed');
         }
         // Settings waiting to apply have no service to go to; one applying
         // now finishes first, so it can't provision the service again after it.
@@ -1196,7 +1231,7 @@ export class PluginService implements PluginsShape, PluginHostShape {
         }
         const row = this.fresh(id);
         if (!row) {
-            throw new PluginError('That plugin is not installed.', 404);
+            throw new PluginError('That plugin is not installed.', 404, 'plugins.not_installed');
         }
         if (row.mode === 'bundled') {
             await this.repo.update(id, { enabled, updatedAt: Date.now() });
@@ -1242,7 +1277,7 @@ export class PluginService implements PluginsShape, PluginHostShape {
     async scale(id: string, replicas: number) {
         const row = this.fresh(id);
         if (!row) {
-            throw new PluginError('That plugin is not installed.', 404);
+            throw new PluginError('That plugin is not installed.', 404, 'plugins.not_installed');
         }
         if (row.mode === 'bundled' || !row.manifest.service) {
             throw new PluginError('This plugin runs inside Socio; it has no replicas to scale.', 400);
@@ -1270,7 +1305,7 @@ export class PluginService implements PluginsShape, PluginHostShape {
         const config = storedPluginConfig(given);
         const row = this.fresh(id);
         if (!row) {
-            throw new PluginError('That plugin is not installed.', 404);
+            throw new PluginError('That plugin is not installed.', 404, 'plugins.not_installed');
         }
         this.checkConfig(row.manifest, config, 'save', row.config);
         if (row.mode !== 'service') {
@@ -1286,7 +1321,7 @@ export class PluginService implements PluginsShape, PluginHostShape {
         const saved = await savePluginConfig(this.db, id, config, Date.now());
         this.refresh();
         if (!saved) {
-            throw new PluginError('That plugin is not installed.', 404);
+            throw new PluginError('That plugin is not installed.', 404, 'plugins.not_installed');
         }
         if (options.apply === 'later') {
             // The hosts these settings give, for the plugin's page, when a
@@ -1386,7 +1421,7 @@ export class PluginService implements PluginsShape, PluginHostShape {
             const relocated = await this.relocate(id);
             const row = this.fresh(id);
             if (!row) {
-                throw new PluginError('That plugin is not installed.', 404);
+                throw new PluginError('That plugin is not installed.', 404, 'plugins.not_installed');
             }
             if (row.mode !== 'service') {
                 return;
@@ -1618,10 +1653,10 @@ export class PluginService implements PluginsShape, PluginHostShape {
     async setAudience(id: string, audience: PluginAudience, by = 'system') {
         const row = this.fresh(id);
         if (!row) {
-            throw new PluginError('That plugin is not installed.', 404);
+            throw new PluginError('That plugin is not installed.', 404, 'plugins.not_installed');
         }
         if (audience !== 'admins' && audience !== 'members') {
-            throw new PluginError('Audience is admins or members.', 400);
+            throw new PluginError('Audience is admins or members.', 400, 'plugins.audience_invalid');
         }
         await this.repo.update(id, { audience, updatedAt: Date.now() });
         this.refresh();
@@ -1661,17 +1696,19 @@ export class PluginService implements PluginsShape, PluginHostShape {
         for (const [key, value] of Object.entries(config)) {
             const field = Object.hasOwn(fields, key) ? fields[key] : undefined;
             if (!field) {
-                throw new PluginError(`Unknown setting ${key}.`, 400);
+                throw new PluginError(`Unknown setting ${key}.`, 400, 'plugins.setting_unknown', { key });
             }
             if (typeof value !== 'string' || value.length > PLUGIN_CONFIG_VALUE_MAX) {
-                throw new PluginError(`${key} must be a short string.`, 400);
+                throw new PluginError(`${key} must be a short string.`, 400, 'plugins.setting_not_short_string', {
+                    key,
+                });
             }
             const problem =
                 mode === 'adopt' || (mode === 'save' && kept(key, value))
                     ? undefined
                     : configValueError({ ...field, required: false }, value);
             if (problem) {
-                throw new PluginError(`${key}: ${problem}`, 400);
+                throw new PluginError(`${key}: ${problem}`, 400, 'plugins.setting_invalid', { key, problem });
             }
         }
         if (mode !== 'save') {
@@ -1683,7 +1720,7 @@ export class PluginService implements PluginsShape, PluginHostShape {
             if (unset && wasSet) {
                 const problem = configValueError(field, '');
                 if (problem) {
-                    throw new PluginError(`${key}: ${problem}`, 400);
+                    throw new PluginError(`${key}: ${problem}`, 400, 'plugins.setting_invalid', { key, problem });
                 }
             }
         }
@@ -1837,13 +1874,17 @@ export class PluginService implements PluginsShape, PluginHostShape {
         const settings = this.options.settings;
         const row = this.get(id);
         if (row?.enabled && row.mode === 'bundled') {
-            throw new PluginError('This plugin opens inside Socio; it has no launch link.', 400);
+            throw new PluginError(
+                'This plugin opens inside Socio; it has no launch link.',
+                400,
+                'plugins.bundled_no_launch',
+            );
         }
         if (!settings || !row?.enabled) {
-            throw new PluginError('That plugin is not installed.', 404);
+            throw new PluginError('That plugin is not installed.', 404, 'plugins.not_installed');
         }
         if (!this.mayUse(row, this.activeUser(userId))) {
-            throw new PluginError('You can’t open this plugin.', 403);
+            throw new PluginError('You can’t open this plugin.', 403, 'plugins.open_forbidden');
         }
         const code = randomBytes(24).toString('base64url');
         const now = Date.now();

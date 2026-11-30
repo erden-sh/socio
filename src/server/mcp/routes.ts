@@ -5,6 +5,7 @@ import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import { z } from 'zod';
 
 import type { AppEnv } from '@socio/foundation/http/app-env';
+import { errorBody, errorParamsOf } from '@socio/foundation/http/error-body';
 
 import { McpConnections } from './connections.js';
 import { MCP_CALLBACK, McpConnectionError } from './contract.js';
@@ -32,7 +33,7 @@ export function mcpPublicRoutes(oauth: McpOAuth) {
                 ...mcpClientMetadata(oauth.origin),
             });
         } catch {
-            return c.json({ error: 'External OAuth is not configured.' }, 503);
+            return c.json({ error: 'External OAuth is not configured.', code: 'mcp.oauth_not_configured' }, 503);
         }
     });
     app.get(MCP_CALLBACK, (c) => {
@@ -53,25 +54,29 @@ export function mcpConnectionRoutes({ connections, oauth, socios }: McpRouteServ
     const app = new Hono<AppEnv>();
     app.use('/mcp-connections', async (c, next) => {
         if (c.get('dataToken') || c.get('serviceKey')) {
-            return c.json({ error: 'Use your signed-in personal account.' }, 403);
+            return c.json({ error: 'Use your signed-in personal account.', code: 'mcp.personal_account' }, 403);
         }
         await next();
     });
     app.use('/mcp-connections/*', async (c, next) => {
         if (c.get('dataToken') || c.get('serviceKey')) {
-            return c.json({ error: 'Use your signed-in personal account.' }, 403);
+            return c.json({ error: 'Use your signed-in personal account.', code: 'mcp.personal_account' }, 403);
         }
         await next();
     });
     app.onError((error, c) => {
         if (error instanceof McpConnectionError) {
-            return c.json({ error: error.message }, error.status as 400);
+            // A refusal without a code of its own gets the generic one.
+            return c.json(
+                errorBody(error.message, error.code ?? 'mcp.request_refused', errorParamsOf(error)),
+                error.status as 400,
+            );
         }
         if (error instanceof z.ZodError) {
-            return c.json({ error: 'Invalid connection settings.' }, 400);
+            return c.json({ error: 'Invalid connection settings.', code: 'mcp.settings_invalid' }, 400);
         }
         // Remote messages may contain secrets. Never return or log their errors.
-        return c.json({ error: 'The connection operation could not complete.' }, 502);
+        return c.json({ error: 'The connection operation could not complete.', code: 'mcp.operation_failed' }, 502);
     });
     app.get('/mcp-connections', (c) => {
         const user = c.get('user').id;

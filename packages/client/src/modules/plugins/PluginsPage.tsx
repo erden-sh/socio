@@ -23,12 +23,12 @@ import { WorkspacePage } from '../../views/WorkspacePage';
 
 import {
     BackupBadge,
-    failed,
     managePath,
     OpenAnyHttpsScope,
     OpenPlugin,
     PluginMark,
     StorageWarnings,
+    useFailed,
     usePluginWords,
     type CatalogRow,
     type InstalledRow,
@@ -79,6 +79,7 @@ const CATEGORIES: {
  */
 export function PluginsPage() {
     const { t } = useTranslation(['plugins', 'plugins.catalog']);
+    const failed = useFailed();
     // The latest t, for callbacks and effects that shouldn't run again when the language changes.
     const latestT = useRef(t);
     latestT.current = t;
@@ -95,7 +96,7 @@ export function PluginsPage() {
             api<PluginList>('/plugins')
                 .then(setData)
                 .catch((error) => failed(error, latestT.current('plugins:load-failed'))),
-        [],
+        [failed],
     );
     useEffect(() => void load(), [load]);
     const act = async (path: string, method: string, body?: unknown) => {

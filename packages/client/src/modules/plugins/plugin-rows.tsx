@@ -1,4 +1,5 @@
 import { CalendarDays, Puzzle, ShieldAlert } from 'lucide-react';
+import { useCallback } from 'react';
 import { Link } from 'react-router';
 import { toast } from 'sonner';
 
@@ -11,6 +12,8 @@ import type {
 import type { PluginConfigField } from '@socio/shared/plugins/plugin-config';
 import type { PluginUpdateReview } from '@socio/shared/plugins/plugin-update';
 import { OPEN_ANY_HTTPS_SCOPE } from '@socio/shared/plugins/plugins';
+
+import { useErrorText } from '../../i18n/error-text';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -171,8 +174,14 @@ const PERMISSIONS = {
     'person:read': 'person-read',
 } as const;
 
-export const failed = (error: unknown, fallback: string) =>
-    toast.error(error instanceof Error ? error.message : fallback);
+/**
+ * `toast.error` of a failed request, in the reader's language
+ * (`useErrorText`). The function stays the same across renders.
+ */
+export function useFailed() {
+    const errorText = useErrorText();
+    return useCallback((error: unknown, fallback: string) => toast.error(errorText(error, fallback)), [errorText]);
+}
 
 /** A plugin's own admin page (CB-393), outside the plugin's address (CB-446). */
 export const managePath = (id: string) => `/settings/plugins/${encodeURIComponent(id)}`;

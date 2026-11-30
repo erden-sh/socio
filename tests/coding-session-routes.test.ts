@@ -76,7 +76,7 @@ it('shows a session only to its own person; anyone else gets the same 404 as a m
     const missing = await world.get('/sessions/nothing-here');
     for (const response of [bob, olga, missing]) {
         expect(response.status).toBe(404);
-        expect(await response.json()).toEqual({ error: 'No such session.' });
+        expect(await response.json()).toEqual({ error: 'No such session.', code: 'coding.session_not_found' });
     }
     expect(await (await world.get('/sessions', 'bob')).json()).toEqual({
         sessions: [],

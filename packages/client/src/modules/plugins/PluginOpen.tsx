@@ -4,6 +4,7 @@ import { useTranslation } from '@socio/i18n/react';
 import { MODULE_IDS } from '@socio/shared/modules';
 import type { PluginLauncherEntry } from '@socio/shared/plugins/plugins';
 
+import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 import { WorkspacePage } from '../../views/WorkspacePage';
 
@@ -17,6 +18,7 @@ import { Button } from '@/components/ui/button';
  */
 export function PluginOpen({ plugin }: { plugin: PluginLauncherEntry }) {
     const { t } = useTranslation(['plugins.frame']);
+    const errorText = useErrorText();
     const [error, setError] = useState<string>();
     const [opened, setOpened] = useState(false);
     const launched = useRef<string | undefined>(undefined);
@@ -30,9 +32,9 @@ export function PluginOpen({ plugin }: { plugin: PluginLauncherEntry }) {
                         setError(t('plugins.frame:open.blocked'));
                     }
                 })
-                .catch((reason) => setError(reason instanceof Error ? reason.message : t('plugins.frame:open.failed')));
+                .catch((reason) => setError(errorText(reason, t('plugins.frame:open.failed'))));
         },
-        [t],
+        [t, errorText],
     );
     useEffect(() => {
         if (launched.current === plugin.id) {

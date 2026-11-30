@@ -13,7 +13,7 @@ import { dialogSelect, nativeSelect } from '../../components/form-fields';
 import { onDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
 
-import { failed } from './plugin-rows';
+import { useFailed } from './plugin-rows';
 
 import { Button } from '@/components/ui/button';
 import {
@@ -210,6 +210,7 @@ export const PluginInstallDialog = onDemand(['plugins.bindings'], PluginInstallF
  */
 export function PluginDatasetsSection({ pluginId }: { pluginId: string }) {
     const { t } = useTranslation(['plugins.bindings']);
+    const failed = useFailed();
     // The latest t, for callbacks and effects that shouldn't run again when the language changes.
     const latestT = useRef(t);
     latestT.current = t;
@@ -220,7 +221,7 @@ export function PluginDatasetsSection({ pluginId }: { pluginId: string }) {
             api<PluginBindingPlan>(`/plugins/${pluginId}/bindings`)
                 .then(setPlan)
                 .catch((error) => failed(error, latestT.current('plugins.bindings:load-failed'))),
-        [pluginId],
+        [pluginId, failed],
     );
     useEffect(() => void load(), [load]);
     // A plan of another shape (an older server) shows nothing.

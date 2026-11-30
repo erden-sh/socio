@@ -2,6 +2,7 @@ import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 
 import type { AppEnv } from '@socio/foundation/http/app-env';
+import { errorBody, errorParamsOf } from '@socio/foundation/http/error-body';
 import { isAdmin } from '@socio/shared/roles';
 import { canEditSoul, SOUL_FIELD_MAX, type SoulVersion, type SoulView } from '@socio/shared/soul';
 
@@ -52,7 +53,7 @@ export function soulRoutesOver(services: SoulServices) {
         }
         return dot;
     };
-    const missing = (c: Context<AppEnv>) => c.json({ error: 'Socio not found.' }, 404);
+    const missing = (c: Context<AppEnv>) => c.json({ error: 'Socio not found.', code: 'souls.socio_not_found' }, 404);
     /** The socio, when the signed-in person may change its Soul. */
     const editable = (c: Context<AppEnv>) => {
         const dot = readable(c);
@@ -62,25 +63,23 @@ export function soulRoutesOver(services: SoulServices) {
         if (!canEditSoul(c.get('user'), dot)) {
             return {
                 refused: c.json(
-                    {
-                        error: dot.ownerId
-                            ? 'Only its owner can change a personal socio’s Soul.'
-                            : 'Only an admin can change a company socio’s Soul.',
-                    },
+                    dot.ownerId
+                        ? { error: 'Only its owner can change a personal socio’s Soul.', code: 'souls.owner_only' }
+                        : { error: 'Only an admin can change a company socio’s Soul.', code: 'souls.admin_only' },
                     403,
                 ),
             };
         }
         if (dot.archivedAt) {
             return {
-                refused: c.json({ error: 'This socio is archived: unarchive it first.' }, 409),
+                refused: c.json({ error: 'This socio is archived: unarchive it first.', code: 'souls.archived' }, 409),
             };
         }
         return { dot };
     };
     const failed = (c: Context<AppEnv>, error: unknown) => {
         if (error instanceof SoulError) {
-            return c.json({ error: error.message }, error.status);
+            return c.json(errorBody(error.message, error.code, errorParamsOf(error)), error.status);
         }
         throw error;
     };
@@ -124,7 +123,7 @@ export function soulRoutesOver(services: SoulServices) {
         }
         const data = soulInput.safeParse(await c.req.json().catch(() => null));
         if (!data.success) {
-            return c.json({ error: 'Send the Soul’s parts and its version.' }, 400);
+            return c.json({ error: 'Send the Soul’s parts and its version.', code: 'souls.body_invalid' }, 400);
         }
         const { baseVersion, ...fields } = data.data;
         try {
@@ -142,7 +141,7 @@ export function soulRoutesOver(services: SoulServices) {
         }
         const data = restoreInput.safeParse(await c.req.json().catch(() => null));
         if (!data.success) {
-            return c.json({ error: 'Say which version to restore.' }, 400);
+            return c.json({ error: 'Say which version to restore.', code: 'souls.version_missing' }, 400);
         }
         try {
             const soul = await souls.restore(dot.id, data.data.version, c.get('user').id, data.data.baseVersion);

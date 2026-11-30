@@ -4,6 +4,7 @@ import { z } from 'zod';
 
 import { useTranslation } from '@socio/i18n/react';
 
+import { useErrorText } from '../../i18n/error-text';
 import { useOnDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
 
@@ -37,6 +38,8 @@ export function ComputerScreen({
     // The latest t, for the polling, which a language change doesn't restart.
     const latestT = useRef(t);
     latestT.current = t;
+    // A failure in the reader's words: stable, so the polling doesn't restart.
+    const message = useErrorText();
     const [screen, setScreen] = useState<z.infer<typeof screenSchema>>();
     const [screenError, setScreenError] = useState('');
     useEffect(() => {
@@ -61,9 +64,7 @@ export function ComputerScreen({
                 } catch (cause) {
                     if (!controller.signal.aborted) {
                         setScreen(undefined);
-                        setScreenError(
-                            cause instanceof Error ? cause.message : latestT.current('computers:screen.failed'),
-                        );
+                        setScreenError(message(cause, latestT.current('computers:screen.failed')));
                     }
                 }
             }
@@ -76,7 +77,7 @@ export function ComputerScreen({
             controller.abort();
             clearTimeout(timer);
         };
-    }, [dotId]);
+    }, [dotId, message]);
     if (!worded) {
         return null;
     }

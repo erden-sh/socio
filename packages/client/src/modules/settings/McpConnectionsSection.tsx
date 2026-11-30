@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { useTranslation } from '@socio/i18n/react';
 import type { McpConnectionsState, McpDiscoveryView } from '@socio/shared/mcp-connections';
 
+import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 
 import { nativeSelect } from '@/components/form-fields';
@@ -13,7 +14,6 @@ type Connection = McpConnectionsState['connections'][number];
 const field = 'flex min-w-0 flex-col gap-1 text-sm';
 // The shared native select, full width under its label (CB-258).
 const select = `${nativeSelect} w-full`;
-const message = (error: unknown, fallback: string) => (error instanceof Error ? error.message : fallback);
 function ConnectionCard({
     row,
     socios,
@@ -24,6 +24,8 @@ function ConnectionCard({
     reload: () => Promise<void>;
 }) {
     const { t } = useTranslation(['settings.mcp']);
+    // A failure, in the reader's language (`useErrorText`).
+    const message = useErrorText();
     const [busy, setBusy] = useState(false),
         [error, setError] = useState(''),
         [discovery, setDiscovery] = useState<McpDiscoveryView>(),
@@ -309,6 +311,7 @@ function ConnectionCard({
 export function McpConnectionsSection() {
     const { t } = useTranslation(['settings.mcp']);
     const failed = t('settings.mcp:failed');
+    const message = useErrorText();
     const [state, setState] = useState<McpConnectionsState>(),
         [error, setError] = useState(''),
         [busy, setBusy] = useState(false),
@@ -334,7 +337,7 @@ export function McpConnectionsSection() {
         return () => {
             live = false;
         };
-    }, [failed]);
+    }, [failed, message]);
     const create = async (event: FormEvent) => {
         event.preventDefault();
         setBusy(true);

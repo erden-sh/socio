@@ -170,7 +170,7 @@ it('shows the session card to its person only; another member gets the 404 the c
     expect(own.status).toBe(200);
     const bob = await world.card('bob');
     expect(bob.status).toBe(404);
-    expect(await bob.json()).toEqual({ error: 'No such session.' });
+    expect(await bob.json()).toEqual({ error: 'No such session.', code: 'coding.session_not_found' });
 });
 
 it('leaves the agent’s words out of its own person’s card once they may no longer use the repository', async () => {

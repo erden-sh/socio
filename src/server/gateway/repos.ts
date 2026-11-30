@@ -2,6 +2,8 @@ import { createHmac } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 
 import { transaction } from '@socio/data/open';
+import { withErrorParams } from '@socio/foundation/http/error-body';
+import type { ErrorParams } from '@socio/shared/api-error';
 import {
     CODING_BRANCH,
     CODING_BRANCH_PREFIX,
@@ -24,12 +26,20 @@ import { GitSettingRows, MintRows, RepositoryRows } from './infra/git-rows.js';
  * transaction, with the admin and the old and new values.
  */
 
+/**
+ * A refused repository or Git limit change: `code` is the answer's error
+ * code (`gateway.<reason>`), `params` the values its English names, kept off
+ * the error's enumerable fields (`withErrorParams`).
+ */
 export class RepositorySettingError extends Error {
     constructor(
         message: string,
         readonly status: 400 | 404 | 409 = 400,
+        readonly code?: string,
+        params?: ErrorParams,
     ) {
         super(message);
+        withErrorParams(this, params);
     }
 }
 
@@ -130,14 +140,21 @@ export class GitRepositories implements CodingRepositoriesShape {
         const keys = Object.keys(CODING_GIT_LIMIT_BOUNDS) as Array<keyof CodingGitLimits>;
         for (const [key, value] of Object.entries(input)) {
             if (!keys.includes(key as keyof CodingGitLimits)) {
-                throw new RepositorySettingError(`Unknown limit ${key}.`);
+                throw new RepositorySettingError(`Unknown limit ${key}.`, 400, 'gateway.git_limit_unknown', {
+                    limit: key,
+                });
             }
             if (value === null) {
                 continue;
             }
             const { min, max } = CODING_GIT_LIMIT_BOUNDS[key as keyof CodingGitLimits];
             if (!Number.isInteger(value) || value! < min || value! > max) {
-                throw new RepositorySettingError(`${key} must be a whole number from ${min} to ${max}.`);
+                throw new RepositorySettingError(
+                    `${key} must be a whole number from ${min} to ${max}.`,
+                    400,
+                    'gateway.git_limit_out_of_range',
+                    { limit: key, min, max },
+                );
             }
         }
         const now = this.now();
@@ -167,7 +184,11 @@ export class GitRepositories implements CodingRepositoriesShape {
      */
     async save(repository: string, input: CodingRepositoryInput, by: string): Promise<CodingRepositoryView> {
         if (!validCodingRepository(repository)) {
-            throw new RepositorySettingError('Give the repository as owner/name.');
+            throw new RepositorySettingError(
+                'Give the repository as owner/name.',
+                400,
+                'gateway.repository_name_invalid',
+            );
         }
         const now = this.now();
         // The row is read and merged inside the transaction, so two saves
@@ -186,13 +207,19 @@ export class GitRepositories implements CodingRepositoriesShape {
                 updatedAt: now,
                 updatedBy: by,
             };
-            const list = (value: unknown, max: number, check: (item: string) => boolean, what: string) => {
+            const list = (
+                value: unknown,
+                max: number,
+                check: (item: string) => boolean,
+                what: string,
+                code: string,
+            ) => {
                 if (
                     !Array.isArray(value) ||
                     value.length > max ||
                     !value.every((item) => typeof item === 'string' && check(item))
                 ) {
-                    throw new RepositorySettingError(`Check the ${what}.`);
+                    throw new RepositorySettingError(`Check the ${what}.`, 400, code);
                 }
                 return [...new Set(value as string[])];
             };
@@ -200,6 +227,8 @@ export class GitRepositories implements CodingRepositoriesShape {
                 if (!CODING_BRANCH_PREFIX.test(input.branchPrefix)) {
                     throw new RepositorySettingError(
                         'A branch prefix is one lowercase word (letters, digits, - and _).',
+                        400,
+                        'gateway.branch_prefix_format',
                     );
                 }
                 next.branchPrefix = input.branchPrefix;
@@ -210,6 +239,7 @@ export class GitRepositories implements CodingRepositoriesShape {
                     LIST_MAX.baseBranches,
                     (branch) => CODING_BRANCH.test(branch),
                     'base branches',
+                    'gateway.base_branches_invalid',
                 );
             }
             if (
@@ -217,18 +247,32 @@ export class GitRepositories implements CodingRepositoriesShape {
                     (branch) => branch === next.branchPrefix || branch.startsWith(`${next.branchPrefix}/`),
                 )
             ) {
-                throw new RepositorySettingError('A base branch can’t be under the session branch prefix.');
+                throw new RepositorySettingError(
+                    'A base branch can’t be under the session branch prefix.',
+                    400,
+                    'gateway.base_branch_under_prefix',
+                );
             }
             if (input.users !== undefined) {
                 next.users =
                     input.users === null
                         ? null
-                        : list(input.users, LIST_MAX.users, (id) => this.options.personExists(id), 'listed people');
+                        : list(
+                              input.users,
+                              LIST_MAX.users,
+                              (id) => this.options.personExists(id),
+                              'listed people',
+                              'gateway.users_invalid',
+                          );
             }
             if (input.push !== undefined) {
                 if (input.push && !next.push) {
                     if (input.pushChecklistConfirmed !== true) {
-                        throw new RepositorySettingError('Confirm the checklist before turning push on.', 409);
+                        throw new RepositorySettingError(
+                            'Confirm the checklist before turning push on.',
+                            409,
+                            'gateway.push_checklist_unconfirmed',
+                        );
                     }
                     next.pushChecklist = { at: now, by };
                 }
@@ -242,7 +286,11 @@ export class GitRepositories implements CodingRepositoriesShape {
             }
             if (!next.extraction) {
                 if (input.standingExtraction === true) {
-                    throw new RepositorySettingError('Standing extraction needs extraction allowed.');
+                    throw new RepositorySettingError(
+                        'Standing extraction needs extraction allowed.',
+                        400,
+                        'gateway.standing_extraction_needs_extraction',
+                    );
                 }
                 next.standingExtraction = false;
             }
@@ -269,7 +317,7 @@ export class GitRepositories implements CodingRepositoriesShape {
     async remove(repository: string, by: string) {
         const before = this.get(repository);
         if (!before) {
-            throw new RepositorySettingError('That repository isn’t listed.', 404);
+            throw new RepositorySettingError('That repository isn’t listed.', 404, 'gateway.repository_not_listed');
         }
         const now = this.now();
         await transaction(this.db, 'remove coding repository', () => {

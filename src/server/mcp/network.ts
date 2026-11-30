@@ -28,7 +28,7 @@ export function mcpUrl(value: string): URL {
     try {
         url = new URL(value);
     } catch {
-        throw mcpError('Enter a public HTTPS MCP server URL.');
+        throw mcpError('Enter a public HTTPS MCP server URL.', 400, 'mcp.url_invalid');
     }
     mcpAssert(
         value.length <= 2048 &&
@@ -39,13 +39,22 @@ export function mcpUrl(value: string): URL {
             !url.search &&
             (!url.port || url.port === '443'),
         'Use public HTTPS on port 443 without credentials, a query or a fragment.',
+        400,
+        'mcp.url_refused',
     );
     const host = url.hostname.toLowerCase();
     const literal = host.replace(/^\[|\]$/g, '');
-    mcpAssert(!isIP(literal) || isPublicAddress(literal), 'Private or special network destinations are blocked.');
+    mcpAssert(
+        !isIP(literal) || isPublicAddress(literal),
+        'Private or special network destinations are blocked.',
+        400,
+        'mcp.destination_private',
+    );
     mcpAssert(
         !host.endsWith('.') && host !== 'localhost' && !host.endsWith('.localhost') && !host.endsWith('.local'),
         'Private MCP destinations are not supported.',
+        400,
+        'mcp.destination_local',
     );
     return url;
 }
@@ -63,7 +72,7 @@ export async function resolvePublicMcpDestination(value: string | URL, options: 
     signal.throwIfAborted();
     let abort: () => void = () => {};
     const cancelled = new Promise<never>((_, reject) => {
-        abort = () => reject(mcpError('External DNS lookup timed out or was canceled.', 504));
+        abort = () => reject(mcpError('External DNS lookup timed out or was canceled.', 504, 'mcp.dns_timeout'));
         signal.addEventListener('abort', abort, { once: true });
     });
     try {
@@ -78,6 +87,8 @@ export async function resolvePublicMcpDestination(value: string | URL, options: 
                 addresses.length <= 32 &&
                 addresses.every((a) => isIP(a.address) === a.family && isPublicAddress(a.address)),
             'Private or special network destinations are blocked.',
+            400,
+            'mcp.destination_private',
         );
         signal.throwIfAborted();
         return { url, address: addresses[0]! };
@@ -91,13 +102,13 @@ export function oauthUrl(value: string): URL {
     try {
         url = new URL(value);
     } catch {
-        throw mcpError('The server supplied an invalid authorization URL.');
+        throw mcpError('The server supplied an invalid authorization URL.', 400, 'mcp.authorization_url_invalid');
     }
     const query = url.search;
     url.search = '';
     mcpUrl(url.href);
     url.search = query;
-    mcpAssert(value.length <= 8192, 'Authorization URL is too long.');
+    mcpAssert(value.length <= 8192, 'Authorization URL is too long.', 400, 'mcp.authorization_url_long');
     return url;
 }
 async function send(url: URL, address: McpAddress, init: RequestInit, signal: AbortSignal): Promise<Response> {
@@ -110,9 +121,16 @@ async function send(url: URL, address: McpAddress, init: RequestInit, signal: Ab
             body instanceof URLSearchParams ||
             body instanceof Uint8Array,
         'Unsupported MCP request body.',
+        400,
+        'mcp.request_body_unsupported',
     );
     const bytes = body instanceof URLSearchParams ? body.toString() : body;
-    mcpAssert(bytes == null || Buffer.byteLength(bytes) <= MCP_LIMITS.catalogBytes, 'MCP request is too large.');
+    mcpAssert(
+        bytes == null || Buffer.byteLength(bytes) <= MCP_LIMITS.catalogBytes,
+        'MCP request is too large.',
+        400,
+        'mcp.request_too_large',
+    );
     return new Promise((resolve, reject) => {
         const agent = new https.Agent({
             keepAlive: false,
@@ -161,12 +179,9 @@ async function send(url: URL, address: McpAddress, init: RequestInit, signal: Ab
         request.once('error', () => {
             agent.destroy();
             reject(
-                mcpError(
-                    signal.aborted
-                        ? 'External request was canceled or timed out.'
-                        : 'Could not reach the external server.',
-                    502,
-                ),
+                signal.aborted
+                    ? mcpError('External request was canceled or timed out.', 502, 'mcp.request_canceled')
+                    : mcpError('Could not reach the external server.', 502, 'mcp.server_unreachable'),
             );
         });
         request.end(bytes);
@@ -177,7 +192,12 @@ export function guardedMcpFetch(options: McpNetworkOptions = {}): typeof fetch {
     let requests = 0,
         totalBytes = 0;
     return async (input, init = {}) => {
-        mcpAssert(++requests <= (options.maxRequests ?? 18), 'External connection exceeded its request budget.');
+        mcpAssert(
+            ++requests <= (options.maxRequests ?? 18),
+            'External connection exceeded its request budget.',
+            400,
+            'mcp.request_budget',
+        );
         const original = input instanceof Request ? input.url : String(input);
         const url = oauthUrl(original);
         const signal = AbortSignal.any([
@@ -188,9 +208,19 @@ export function guardedMcpFetch(options: McpNetworkOptions = {}): typeof fetch {
         signal.throwIfAborted();
         const headers = new Headers(init.headers);
         for (const key of ['cookie', 'proxy-authorization', 'host', 'x-api-key']) {
-            mcpAssert(!headers.has(key), 'Ambient credentials are forbidden on external connections.');
+            mcpAssert(
+                !headers.has(key),
+                'Ambient credentials are forbidden on external connections.',
+                400,
+                'mcp.ambient_credentials',
+            );
         }
-        mcpAssert(!(input instanceof Request), 'Use an explicit MCP URL and request options.');
+        mcpAssert(
+            !(input instanceof Request),
+            'Use an explicit MCP URL and request options.',
+            400,
+            'mcp.request_implicit',
+        );
         const { address } = await resolvePublicMcpDestination(url, {
             ...options,
             signal,
@@ -204,11 +234,11 @@ export function guardedMcpFetch(options: McpNetworkOptions = {}): typeof fetch {
         );
         if (response.status >= 300 && response.status < 400) {
             await response.body?.cancel();
-            throw mcpError('External redirects are not followed.', 502);
+            throw mcpError('External redirects are not followed.', 502, 'mcp.redirect_refused');
         }
         if (response.headers.has('content-encoding') && response.headers.get('content-encoding') !== 'identity') {
             await response.body?.cancel();
-            throw mcpError('Compressed MCP responses are not supported.');
+            throw mcpError('Compressed MCP responses are not supported.', 400, 'mcp.compressed_refused');
         }
         const max = options.maxBytes ?? MCP_LIMITS.resultBytes;
         if (!response.body) {
@@ -227,6 +257,8 @@ export function guardedMcpFetch(options: McpNetworkOptions = {}): typeof fetch {
                     mcpAssert(
                         totalBytes <= (options.maxTotalBytes ?? 2 * MCP_LIMITS.resultBytes),
                         'External connection exceeded its response budget.',
+                        400,
+                        'mcp.response_budget',
                     );
                     if (sse) {
                         frameText += decoder.decode(chunk, { stream: true });
@@ -238,16 +270,20 @@ export function guardedMcpFetch(options: McpNetworkOptions = {}): typeof fetch {
                             mcpAssert(
                                 Buffer.byteLength(frameText.slice(0, boundary.index)) <= 64 * 1024 && ++frames <= 100,
                                 'External event stream exceeds its frame limit.',
+                                400,
+                                'mcp.stream_frame_limit',
                             );
                             frameText = frameText.slice(boundary.index! + boundary[0].length);
                         }
                         mcpAssert(
                             Buffer.byteLength(frameText) <= 64 * 1024,
                             'External event stream exceeds its frame limit.',
+                            400,
+                            'mcp.stream_frame_limit',
                         );
                     }
                     if (bytes > max) {
-                        throw mcpError('External response exceeds its size limit.', 502);
+                        throw mcpError('External response exceeds its size limit.', 502, 'mcp.response_too_large');
                     }
                     signal.throwIfAborted();
                     controller.enqueue(chunk);

@@ -75,17 +75,36 @@ const MOVED: Readonly<Record<string, readonly string[]>> = {
     settings: ['src/server/composition/http/settings.ts'],
     tasks: ['src/server/composition/http/turns.ts'],
     turns: ['src/server/composition/app/turns.ts', 'packages/shared/src/media/refs.ts'],
-    plugins: [
-        'src/server/composition/http/plugins.ts',
-        'src/server/plugins/service.ts',
-        'src/server/plugins/actor.ts',
-        'src/server/plugins/contract.ts',
-    ],
+    plugins: ['src/server/plugins', 'src/server/composition/http/plugins.ts'],
     'service-accounts': ['src/server/service-accounts', 'src/server/composition/http/service-accounts.ts'],
+    apps: ['src/server/apps'],
+    skills: ['src/server/skills'],
+    mcp: ['src/server/mcp'],
+    github: ['src/server/github'],
+    gateway: ['src/server/gateway'],
+    coding: ['src/server/coding'],
+    computers: ['src/server/computers'],
+    agents: ['src/server/agents'],
+    souls: ['src/server/souls'],
+    context: ['src/server/context'],
+    inference: ['src/server/inference'],
 };
+
+/**
+ * Literals in a moved folder that look like its codes but aren't: GitHub's
+ * stored settings rows (`github/settings.ts`).
+ */
+const NOT_CODES = new Set(['github.app', 'github.installation', 'github.repository', 'github.flow']);
 
 /** Whether `file` is `entry` or under it. */
 const within = (file: string, entry: string) => file === entry || file.startsWith(`${entry}/`);
+
+/**
+ * Inference's one answer left in English alone: a ChatGPT sign-in's failure,
+ * whose words come from the requests to the provider (`chatgpt-kind.ts`),
+ * which this batch doesn't touch.
+ */
+const LEFT_IN_INFERENCE = new Set(['src/server/inference/routes.ts']);
 
 const sourceFiles = (dir: string): string[] =>
     statSync(dir).isFile()
@@ -125,7 +144,11 @@ describe('the ratchet on the real tree', () => {
     });
 
     it.each(Object.entries(MOVED))('leaves no uncoded answer in %s', (_feature, folders) => {
-        expect([...found.keys()].filter((file) => folders.some((folder) => within(file, folder)))).toEqual([]);
+        expect(
+            [...found.keys()].filter(
+                (file) => folders.some((folder) => within(file, folder)) && !LEFT_IN_INFERENCE.has(file),
+            ),
+        ).toEqual([]);
     });
 });
 
@@ -249,7 +272,9 @@ describe('the errors namespace', () => {
                 .map((file) => readFileSync(file, 'utf8'))
                 .join('\n');
             const sent = new Set(
-                [...source.matchAll(new RegExp(`'(${feature}\\.[a-z_]+)'`, 'g'))].map((match) => match[1]),
+                [...source.matchAll(new RegExp(`'(${feature}\\.[a-z_]+)'`, 'g'))]
+                    .map((match) => match[1])
+                    .filter((code) => !NOT_CODES.has(code)),
             );
             const keyed = new Set(english.filter((key) => key.startsWith(`${feature}.`)));
             expect(sent.size).toBeGreaterThan(0);
