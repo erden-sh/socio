@@ -183,19 +183,19 @@ const ADMIN_ROUTES = [
 /**
  * The guarded routes another check answers first, for a member, with that
  * answer: a Socio they can't use is a 404 before the admin guard, a feature
- * that is off is the feature guard's 404, and the Git settings' own flag
- * check (`gateway/git.ts`, left as it was) answers before its admin guard.
+ * that is off is the feature guard's 404, and so is the Git settings' own
+ * flag check (`gateway/git.ts`, with the feature guard's code), which answers
+ * before its admin guard.
  */
-const GIT_FLAG_OFF = { status: 404, keys: ['error'], body: { error: 'This feature isn’t available to you.' } };
 const ANSWERED_FIRST: Record<string, Answer> = {
     'PATCH /api/dots/:id/web': exactly(404, { error: 'Socio not found.', code: 'web.socio_not_found' }),
     'ALL /api/actors/admin': exactly(404, FEATURE_OFF),
     'ALL /api/actors/admin/*': exactly(404, FEATURE_OFF),
     'ALL /api/gateway/sandbox': exactly(404, FEATURE_OFF),
     'ALL /api/gateway/harnesses': exactly(404, FEATURE_OFF),
-    'ALL /api/gateway/repositories': GIT_FLAG_OFF,
-    'ALL /api/gateway/repositories/*': GIT_FLAG_OFF,
-    'ALL /api/gateway/git-limits': GIT_FLAG_OFF,
+    'ALL /api/gateway/repositories': exactly(404, FEATURE_OFF),
+    'ALL /api/gateway/repositories/*': exactly(404, FEATURE_OFF),
+    'ALL /api/gateway/git-limits': exactly(404, FEATURE_OFF),
 };
 
 /** Each source file's uses of the shared guards' names (`requireAdmin`, `requireOperator`, `requireFlag`). */

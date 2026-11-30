@@ -191,7 +191,7 @@ export function pluginRoutes(plugins: PluginService, actions: PluginRoutesAction
         }
         return actions.consumeCall(c, found.call, c.req.param('approval'));
     });
-    app.all('/plugins/:id/actor/*', (c) => c.json({ error: 'Not found.', code: 'plugins.not_found' }, 404));
+    app.all('/plugins/:id/actor/*', (c) => c.json({ error: 'Not found.', code: 'api.not_found' }, 404));
     const fail = (error: unknown) => {
         // `code` and `params` ride beside `error` (docs/I18N.md "Error codes").
         if (error instanceof PluginError) {
@@ -534,7 +534,7 @@ export function pluginRoutes(plugins: PluginService, actions: PluginRoutesAction
         return c.json(result.body, result.status as 200);
     });
 
-    app.all('/plugins/:id/data', (c) => c.json({ error: 'Not found.', code: 'plugins.not_found' }, 404));
+    app.all('/plugins/:id/data', (c) => c.json({ error: 'Not found.', code: 'api.not_found' }, 404));
     app.all('/plugins/:id/data/*', async (c) => {
         const id = c.req.param('id');
         // The plugin's own service passed its proof (app.ts); a person must be

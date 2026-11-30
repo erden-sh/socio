@@ -820,7 +820,7 @@ const guard =
     async (c, next) => {
         const user = c.get('user');
         if (!sources.flags.enabled('coding-sessions', user.id) && !sources.flags.enabled('repo-extraction', user.id)) {
-            return c.json({ error: 'This feature isn’t available to you.', code: 'gateway.feature_unavailable' }, 404);
+            return c.json({ error: 'This feature isn’t available to you.', code: 'flags.unavailable' }, 404);
         }
         return requireAdmin(c, next);
     };

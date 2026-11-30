@@ -136,11 +136,11 @@ export function mcpRoutes(platform: AgentMcpSources, origins?: string[]) {
             c.header('Cache-Control', 'no-store');
             c.header('X-Content-Type-Options', 'nosniff');
             if (!allowedHost(c.req.url, origins)) {
-                return c.json({ error: 'Unrecognized host.', code: 'agents.host_unrecognized' }, 403);
+                return c.json({ error: 'Unrecognized host.', code: 'http.unknown_host' }, 403);
             }
             const requestOrigin = c.req.header('origin');
             if (requestOrigin && !(origins ?? [new URL(c.req.url).origin]).includes(requestOrigin)) {
-                return c.json({ error: 'Cross-origin requests are not allowed.', code: 'agents.cross_origin' }, 403);
+                return c.json({ error: 'Cross-origin requests are not allowed.', code: 'http.cross_origin' }, 403);
             }
             // The seam the authorization side fills (OAuth 2.1 + CIMD grants).
             const resolve = platform.agentTokens;
@@ -190,7 +190,7 @@ export function mcpRoutes(platform: AgentMcpSources, origins?: string[]) {
                 return c.json({ error: 'Use POST.', code: 'agents.method_not_allowed' }, 405);
             }
             if (!c.req.header('content-type')?.includes('application/json')) {
-                return c.json({ error: 'Use application/json.', code: 'agents.content_type' }, 415);
+                return c.json({ error: 'Use application/json.', code: 'http.json_required' }, 415);
             }
             const body: unknown = await c.req.json().catch(() => undefined);
             if (body === undefined) {

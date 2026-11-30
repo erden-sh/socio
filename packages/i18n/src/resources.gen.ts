@@ -3108,7 +3108,6 @@ export interface EnglishResources {
             obo_required: 'A change for a person needs their x-cb-obo.';
             no_admin: 'No admin is available for plugin services.';
             service_proof_missing: 'Send the plugin’s service token, its proof and the request’s x-cb-obo.';
-            not_found: 'Not found.';
             request_refused: 'The plugin request was refused.';
             binding_refused: 'The data space refused this dataset binding.';
             service_spec_invalid: 'The plugin’s service settings aren’t valid.';
@@ -3392,12 +3391,9 @@ export interface EnglishResources {
             grant_not_found: 'Connected agent not found.';
             domains_invalid: 'Enter domains such as claude.ai.';
             request_too_large: 'Request is too large: at most 8 MB, about 6 MB of attachments. Send large files in separate comments.';
-            host_unrecognized: 'Unrecognized host.';
-            cross_origin: 'Cross-origin requests are not allowed.';
             not_set_up: 'Connected agents are not set up.';
             rate_limited: 'Too many requests for this connection. Try again in a minute.';
             method_not_allowed: 'Use POST.';
-            content_type: 'Use application/json.';
         };
         souls: {
             socio_not_found: 'Socio not found.';
@@ -3452,7 +3448,6 @@ export interface EnglishResources {
             push_checklist_unconfirmed: 'Confirm the checklist before turning push on.';
             standing_extraction_needs_extraction: 'Standing extraction needs extraction allowed.';
             repository_not_listed: 'That repository isn’t listed.';
-            feature_unavailable: 'This feature isn’t available to you.';
             repository_settings_not_json: 'Send the repository’s settings as JSON.';
             repository_setting_unknown: 'Unknown setting.';
             setting_not_boolean: '{{setting}} is true or false.';
