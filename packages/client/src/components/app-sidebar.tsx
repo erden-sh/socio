@@ -221,7 +221,7 @@ export function AppSidebar(props: AppSidebarProps) {
     const item = (entry: ModuleEntry, size?: 'sm') => {
         const opens = entry.opens;
         return (
-            <SidebarMenuItem key={entry.id} data-module={entry.id}>
+            <SidebarMenuItem key={entry.id} data-nav-module={entry.id}>
                 {'path' in opens ? (
                     <NavButton
                         to={opens.path}

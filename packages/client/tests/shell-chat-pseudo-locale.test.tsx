@@ -365,16 +365,16 @@ it.each(['/', '/dots/d1', '/chats/c1'])(
     'renders the sidebar’s module items, their labels and badges, in en-XA from the root’s namespaces on %s',
     async (path) => {
         await open(path);
-        const items = [...document.querySelectorAll('[data-sidebar="sidebar"] [data-module]')];
-        expect(items.map((item) => item.getAttribute('data-module'))).toEqual(
+        const items = [...document.querySelectorAll('[data-sidebar="sidebar"] [data-nav-module]')];
+        expect(items.map((item) => item.getAttribute('data-nav-module'))).toEqual(
             expect.arrayContaining(['memories', 'issues', 'telegram', 'settings', 'help']),
         );
         for (const item of items) {
-            expect(item.textContent, item.getAttribute('data-module')!).toMatch(/^\[/);
-            expect(untranslated(readable(item)), item.getAttribute('data-module')!).toEqual([]);
+            expect(item.textContent, item.getAttribute('data-nav-module')!).toMatch(/^\[/);
+            expect(untranslated(readable(item)), item.getAttribute('data-nav-module')!).toEqual([]);
         }
         // Telegram's status badge is the modules' words too.
-        expect($('[data-module="telegram"] [data-sidebar="menu-badge"]').textContent).toMatch(/^\[/);
+        expect($('[data-nav-module="telegram"] [data-sidebar="menu-badge"]').textContent).toMatch(/^\[/);
     },
 );
 
@@ -524,7 +524,7 @@ it('switches the modules’ titles with the language, keeping the palette’s ty
         input.dispatchEvent(new Event('input', { bubbles: true }));
     });
     await settle();
-    const item = $('[data-sidebar="sidebar"] [data-module="memories"]');
+    const item = $('[data-sidebar="sidebar"] [data-nav-module="memories"]');
     expect(item.textContent).toMatch(/^\[/);
     const asked: string[] = [];
     const fetching = globalThis.fetch;
@@ -535,9 +535,9 @@ it('switches the modules’ titles with the language, keeping the palette’s ty
     await act(async () => void (await i18n.changeLanguage('en-US')));
     await settle();
     // The same sidebar item and palette, now in English, with what was typed.
-    expect($('[data-sidebar="sidebar"] [data-module="memories"]')).toBe(item);
+    expect($('[data-sidebar="sidebar"] [data-nav-module="memories"]')).toBe(item);
     expect(item.querySelector('[data-slot="sidebar-menu-button"] span')!.textContent).toBe('Memories');
-    expect($('[data-module="telegram"] [data-sidebar="menu-badge"]').textContent).toBe('online');
+    expect($('[data-nav-module="telegram"] [data-sidebar="menu-badge"]').textContent).toBe('online');
     expect($('[role="dialog"] input')).toBe(input);
     expect(input.value).toBe('mem');
     expect([...document.querySelectorAll('[role="dialog"] [cmdk-item]')].map((row) => row.textContent)).toContain(
