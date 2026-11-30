@@ -91,6 +91,7 @@ const pseudo = (ns: string) =>
 // namespace a route should inline but doesn't stays missing, and its keys
 // show.
 const NAMESPACES = [
+    'settings.backups',
     'settings.dialogs',
     'settings.person-dialogs',
     'settings.person-tabs',
@@ -130,7 +131,16 @@ const workspace = {
     dots: [{ id: 'd1', name: 'Bob' }],
     conversations: [],
     calls: [],
-    setup: { missing: [], telegram: 'configured' },
+    setup: {
+        missing: [],
+        telegram: 'configured',
+        // Service setup's backup lines, the continuous copy's (settings.backups, on demand) among them.
+        backup: {
+            intervalHours: 24,
+            lastSuccessAt: Date.UTC(2026, 10, 1),
+            continuous: { behind: false, lastCopiedAt: Date.UTC(2026, 10, 2), walBytes: 4096 },
+        },
+    },
     flags: { on: ['socio-actor-access', 'coding-sessions'], internal: true },
     preferences: {},
 } as unknown as WorkspaceState;
@@ -428,6 +438,22 @@ const ANSWERS: Record<string, unknown> = {
                 revokedAt: null,
                 revokedBy: null,
             },
+            // No verified domain: the unverified badge (settings.shared).
+            {
+                grantId: 'g2',
+                userId: 'u-ada',
+                clientId: 'https://client.example.com/n.json',
+                clientName: 'Alpha',
+                clientDomain: null,
+                localApp: false,
+                label: 'Beta',
+                scopes: ['issues:read'],
+                createdAt: NOW - DAY,
+                lastUsedAt: null,
+                expiresAt: null,
+                revokedAt: null,
+                revokedBy: null,
+            },
         ],
     } satisfies { grants: AgentGrantView[] },
     '/api/actors/grants': {
@@ -675,6 +701,15 @@ it.each(SETTINGS_SECTIONS.filter((section) => !OTHER_MODULES[section]))(
         expect(untranslated(readable(host)), section).toEqual([]);
     },
 );
+
+it('shows Service setup’s continuous copy line in en-XA, its words (settings.backups) loaded on demand', async () => {
+    await open('workspace');
+    const line = host.querySelector('[data-slot="setup-continuous-copy"]');
+    expect(line).not.toBeNull();
+    expect(line!.textContent).toMatch(/^\[/);
+    expect(line!.textContent).not.toMatch(/continuous\.|settings\.backups/);
+    expect(untranslated(readable(line as HTMLElement))).toEqual([]);
+});
 
 it.each(PERSON_TABS)('renders a person’s %s tab in en-XA with only its route’s namespaces', async (tab) => {
     await open('person', tab);

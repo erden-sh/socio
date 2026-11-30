@@ -50,6 +50,8 @@ export const PLATFORM_ON_DEMAND = [
     'operator.domains',
     'operator.data',
     'operator.work',
+    // The Continuous copy card's line (setup-lines.ts).
+    'settings.backups',
 ] as const;
 
 const failed = (e: unknown, fallback: string) => toast.error(e instanceof Error ? e.message : fallback);

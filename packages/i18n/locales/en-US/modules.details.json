@@ -1,0 +1,42 @@
+{
+    "description": {
+        "help": "Written help and optional product guides.",
+        "chat": "Start a conversation with one of your socios.",
+        "spaces": "Team pages your socios write and you edit together.",
+        "activity": "Scheduled tasks and what they did.",
+        "memories": "Preferences you choose to share with your socios.",
+        "data": "Datasets and files your socios keep for you, and who may use them.",
+        "media": "Your files and chat attachments, and which socios can read them.",
+        "approvals": "What your socios ask to do, and which actions need you.",
+        "apps": "Mini apps your socios run for you, on their own addresses.",
+        "schedules": "Recurring work your socios do for you, and the jobs they run.",
+        "plugins": "Features installed on this instance. Each one runs as its own service.",
+        "learning": "Review what your socios learn from finished conversations.",
+        "issues": "The team’s issue tracker: bugs, ideas and their status.",
+        "runs": "Recent agent turns across the team, with their errors.",
+        "dots": "Every socio, the company’s and each person’s own: settings, use and audit.",
+        "connected-agents": "External agents, such as Claude Code, that people connected to act for them.",
+        "telegram": "Link your account and talk to your socios from Telegram.",
+        "settings": "Workspace settings, the model and setup status.",
+        "operations": "How the workspace is used, what fails and what it costs, over time.",
+        "operator": "Inference backends, the subscriptions users may connect, and domains.",
+        "ask": "Ask a socio about what is on your screen."
+    },
+    "member-description": {
+        "learning": "Procedures your socios have learned, reviewed by an admin.",
+        "runs": "Your recent turns with socios: how each went, step by step."
+    },
+    "workspace-app": "A workspace app from {{socio}}.",
+    "workspace-app-shared": "A workspace app from {{socio}}, shared with {{space}}.",
+    "go-to": "Go to {{title}}",
+    "open": "Open {{title}}",
+    "commands": {
+        "ask": "Ask a socio about this screen",
+        "file-issue": "File an issue",
+        "add-memory": "Add memory",
+        "new-chat": "New chat with {{socio}}",
+        "guides": "Getting started & guides",
+        "getting-started": "Guide: Getting started"
+    },
+    "searching-pages": "Searching pages…"
+}

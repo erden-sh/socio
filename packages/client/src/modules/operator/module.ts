@@ -13,8 +13,8 @@ import type { ClientModule } from '../types';
  */
 export const operatorModule: ClientModule = {
     id: MODULE_IDS.operator,
-    title: 'Platform',
-    description: 'Inference backends, the subscriptions users may connect, and domains.',
+    title: 'modules:title.operator',
+    description: 'modules.details:description.operator',
     icon: ServerCog,
     tone: 'indigo',
     order: 95,

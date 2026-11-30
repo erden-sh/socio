@@ -11,6 +11,8 @@ import { PASSKEY_CHECK_KEY } from '../src/shell/auth-client';
 import { SignInSetup } from '../src/shell/current-user';
 import { ShellContext, type Shell } from '../src/shell/shell-context';
 
+import { moduleT } from './helpers/module-t';
+
 import { AppSidebar, SidebarToggle, type AppSidebarProps } from '@/components/app-sidebar';
 import { readSidebarOpen, SidebarProvider } from '@/components/ui/sidebar';
 import { RECENT_CHATS } from '@/modules/chat/nav';
@@ -271,6 +273,7 @@ function moduleContext(space: WorkspaceState, counts = { tasks: 4, memories: 1 }
         },
         configured,
         homeDot: space.dots[0]!,
+        t: moduleT,
     };
 }
 

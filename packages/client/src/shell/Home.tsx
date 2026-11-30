@@ -54,14 +54,18 @@ function AppRow({ entry }: { entry: ModuleEntry }) {
             </span>
             <span className="grid min-w-0 flex-1 grid-cols-1">
                 <span className="flex min-w-0 items-center gap-2">
-                    <span className="truncate font-medium">{entry.title}</span>
-                    {entry.badge !== undefined && entry.badge !== '0' && (
+                    <span data-slot="module-card-title" className="truncate font-medium">
+                        {entry.title}
+                    </span>
+                    {entry.badge !== undefined && entry.badge !== formatNumber(0) && (
                         <span className="ml-auto min-w-0 truncate font-mono text-xs text-muted-foreground tabular-nums">
                             {entry.badge}
                         </span>
                     )}
                 </span>
-                <span className="truncate text-[13px] text-muted-foreground">{firstClause(entry.description)}</span>
+                <span data-slot="module-card-description" className="truncate text-[13px] text-muted-foreground">
+                    {firstClause(entry.description)}
+                </span>
             </span>
         </>
     );

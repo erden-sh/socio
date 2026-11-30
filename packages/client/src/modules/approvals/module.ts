@@ -13,8 +13,8 @@ import { DotApprovals } from './DotApprovals';
  */
 export const approvalsModule: ClientModule = {
     id: MODULE_IDS.approvals,
-    title: 'Approvals',
-    description: 'What your socios ask to do, and which actions need you.',
+    title: 'modules:title.approvals',
+    description: 'modules.details:description.approvals',
     icon: ShieldCheck,
     tone: 'amber',
     order: 46,

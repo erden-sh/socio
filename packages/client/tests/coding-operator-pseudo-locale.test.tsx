@@ -87,9 +87,17 @@ const ON_DEMAND = [
     'operator.work',
 ];
 // Also served: what other modules load on demand on these pages (the
-// header's connection badge, the Report issue dialog, Settings' cards), so
-// they never show keys whenever they come.
-const SERVED = [...ON_DEMAND, 'shell.status', 'issues.report', 'issues.form', 'issues.terms', 'approvals.card'];
+// header's connection badge, the Report issue dialog, Settings' cards, the
+// Continuous copy card's line), so they never show keys whenever they come.
+const SERVED = [
+    ...ON_DEMAND,
+    'shell.status',
+    'issues.report',
+    'issues.form',
+    'issues.terms',
+    'approvals.card',
+    'settings.backups',
+];
 const manifest = {
     release: '1.0.0',
     locales: {
@@ -799,7 +807,14 @@ it('renders the Platform page in en-XA, its cards’ words loaded on demand', as
     await until(() => !!document.querySelector('[data-slot="page-search-day"]'), 'the search days');
     await until(() => !!document.querySelector('[data-slot="cloud-explain"]'), 'the cloud connection');
     await until(() => $('[data-slot="reply-reports-since"]').textContent!.includes('Eta'), 'who turned sharing on');
-    for (const ns of ['operator.updates', 'operator.cloud', 'operator.domains', 'operator.data', 'operator.work']) {
+    for (const ns of [
+        'operator.updates',
+        'operator.cloud',
+        'operator.domains',
+        'operator.data',
+        'operator.work',
+        'settings.backups',
+    ]) {
         expect(fetched).toContain(ns);
     }
     expect(untranslated(readable($('[data-slot="app-header"]'), HEADER_SKIP))).toEqual([]);

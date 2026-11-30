@@ -352,24 +352,24 @@ const DOT_DETAIL: DotAdminDetail = {
     next: { before: 1, skip: 1 },
     users: { 'u-ada': 'Ada', d1: 'Bob' },
 };
-const GRANTS: AgentGrantAdminView[] = [
-    {
-        grantId: 'g1',
-        userId: 'u-ada',
-        personName: 'Ada',
-        clientId: 'x',
-        clientName: 'Mu',
-        clientDomain: 'example.test',
-        localApp: false,
-        label: 'Nu',
-        scopes: [],
-        createdAt: now - DAY,
-        lastUsedAt: null,
-        expiresAt: null,
-        revokedAt: null,
-        revokedBy: null,
-    } as AgentGrantAdminView,
-];
+const GRANT: AgentGrantAdminView = {
+    grantId: 'g1',
+    userId: 'u-ada',
+    personName: 'Ada',
+    clientId: 'x',
+    clientName: 'Mu',
+    clientDomain: 'example.test',
+    localApp: false,
+    label: 'Nu',
+    scopes: [],
+    createdAt: now - DAY,
+    lastUsedAt: null,
+    expiresAt: null,
+    revokedAt: null,
+    revokedBy: null,
+} as AgentGrantAdminView;
+// The second has no verified domain: the unverified badge (settings.shared).
+const GRANTS: AgentGrantAdminView[] = [GRANT, { ...GRANT, grantId: 'g2', clientId: 'y', clientDomain: null }];
 
 // Names, ids and what the server or a model wrote: data, never translated.
 const FIXTURE_TEXT = [
@@ -620,7 +620,8 @@ it('inlines each page’s words, and loads the rest on demand', () => {
     expect(routes['memories']).toEqual(['memories', 'memories.episodes']);
     expect(routes['admin-dots']).toEqual(['dots']);
     expect(routes['admin-dot']).toEqual(['dots']);
-    expect(routes['admin-agents']).toEqual(['agents']);
+    // An agent's unverified badge is the shared socio access words'.
+    expect(routes['admin-agents']).toEqual(['agents', 'settings.shared']);
     expect(routes['docs']).toEqual(['docs']);
     expect(routes.root!.filter((ns) => OWN.test(ns))).toEqual([]);
 });

@@ -24,6 +24,7 @@ import { isPaletteShortcut } from '../src/shell/CommandPalette';
 
 import { createTestRouter } from './helpers/app-router';
 import { memoriesOf } from './helpers/memories';
+import { moduleT } from './helpers/module-t';
 
 vi.mock('@copilotkit/react-core/v2', () => ({
     CopilotKitProvider: ({ children }: { children: unknown }) => children,
@@ -87,6 +88,7 @@ const contextFor = (role: Role): ModuleContext => {
         state,
         configured: false,
         homeDot: space.dots[0]!,
+        t: moduleT,
     };
 };
 
@@ -166,10 +168,11 @@ function FakeRunAction({ run }: SlotProps['run.actions']) {
 function FakeWidget() {
     return <p>Fake widget says hi</p>;
 }
+// Its words would be keys in `modules`; a missing key reads as itself.
 const fake: ClientModule = {
     id: 'fake' as ModuleId,
-    title: 'Fake lab',
-    description: 'A module the registry has never seen.',
+    title: 'Fake lab' as ClientModule['title'],
+    description: 'A module the registry has never seen.' as ClientModule['description'],
     icon: FlaskConical,
     tone: 'rose',
     order: 65,
@@ -193,7 +196,7 @@ const fake: ClientModule = {
 const secret: ClientModule = {
     ...fake,
     id: 'secret' as ModuleId,
-    title: 'Secret lab',
+    title: 'Secret lab' as ClientModule['title'],
     order: 66,
     opens: { path: '/secret' },
     access: 'admin',

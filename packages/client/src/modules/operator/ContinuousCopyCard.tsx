@@ -26,7 +26,7 @@ export function ContinuousCopyCard() {
     // The latest t, for callbacks and effects that shouldn't run again when the language changes.
     const latestT = useRef(t);
     latestT.current = t;
-    const ready = useOnDemand(['operator.data']);
+    const ready = useOnDemand(['operator.data', 'settings.backups']);
     const continuousLine = useContinuousLine();
     const [copy, setCopy] = useState<ContinuousCopyStatus | null>();
     const [error, setError] = useState<string | typeof NO_REASON>('');

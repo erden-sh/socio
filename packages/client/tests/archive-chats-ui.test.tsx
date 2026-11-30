@@ -12,6 +12,7 @@ import { dotPath } from '../src/modules/chat/nav';
 import { findChat } from '../src/shell/shell-context';
 
 import { createTestRouter } from './helpers/app-router';
+import { moduleT } from './helpers/module-t';
 
 // Archive in the chat menu (no confirm, a toast with Undo), the
 // archived chat's notice when opened by its link, and Account →
@@ -261,6 +262,7 @@ it('leaves archived chats out of the sidebar, the palette and Home', async () =>
     expect(dotPath(dots[1]!)).toBe('/dots/d2');
     const commands = chatModule.commands!({
         workspace: shell,
+        t: moduleT,
     } as Parameters<NonNullable<typeof chatModule.commands>>[0]);
     const labels = commands.map((command) => command.label);
     expect(labels).toEqual(expect.arrayContaining(['Garden plan', 'Other chat']));

@@ -1,0 +1,41 @@
+{
+    "title": {
+        "help": "Help",
+        "chat": "Chat",
+        "spaces": "Spaces",
+        "activity": "Activity",
+        "memories": "Memories",
+        "data": "Data",
+        "media": "Media",
+        "approvals": "Approvals",
+        "apps": "Apps",
+        "schedules": "Schedules & jobs",
+        "plugins": "Plugins",
+        "learning": "Learning",
+        "issues": "Issues",
+        "runs": "Runs",
+        "dots": "Socios",
+        "connected-agents": "Connected agents",
+        "telegram": "Telegram",
+        "settings": "Settings",
+        "operations": "Operations",
+        "operator": "Platform",
+        "ask": "Ask a socio"
+    },
+    "nav": {
+        "activity": "Scheduled & activity",
+        "schedules": "Schedules",
+        "settings": "Settings & setup"
+    },
+    "member-title": {
+        "learning": "Skills"
+    },
+    "badge": {
+        "telegram": {
+            "not-configured": "not configured",
+            "connecting": "connecting",
+            "online": "online",
+            "failed": "not connected"
+        }
+    }
+}

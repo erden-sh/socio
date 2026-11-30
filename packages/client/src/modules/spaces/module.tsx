@@ -51,8 +51,8 @@ function SpacesGroup() {
 /** Spaces: the team's pages, written by the Dots and edited by people. */
 export const spacesModule: ClientModule = {
     id: MODULE_IDS.spaces,
-    title: 'Spaces',
-    description: 'Team pages your socios write and you edit together.',
+    title: 'modules:title.spaces',
+    description: 'modules.details:description.spaces',
     icon: Folder,
     tone: 'sky',
     order: 20,
@@ -79,7 +79,7 @@ export const spacesModule: ClientModule = {
         pageCommands(workspace.spaces, await api<PageTitle[]>('/pages/titles', 'GET', undefined, signal)),
     // Pages by their text, from the server, as the user types.
     search: {
-        waiting: 'Searching pages…',
+        waiting: (context) => context.t('modules.details:searching-pages'),
         run: async ({ workspace }, query, { exact }, signal) =>
             pageHitCommands(
                 workspace.spaces,

@@ -11,8 +11,8 @@ import { COMPUTER_BROWSER_TOOLS, ComputerScreenRenderer } from './ComputerScreen
 /** Dots: every Dot, the company's and each person's own, with its audit, for admins. */
 export const dotsModule: ClientModule = {
     id: MODULE_IDS.dots,
-    title: 'Socios',
-    description: 'Every socio, the company’s and each person’s own: settings, use and audit.',
+    title: 'modules:title.dots',
+    description: 'modules.details:description.dots',
     icon: Bot,
     tone: 'indigo',
     order: 72,
