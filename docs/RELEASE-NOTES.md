@@ -33,6 +33,10 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 - **The app no longer offers a redundant Continue button.** A workspace's manifest offers the web sign-in window only when the web has a way in the app lacks (passkeys or a sign-in provider), so where passwords are the only way in, the app shows just its own form.
 
+### Upgrading
+
+- A backend saved with a provider that has no Responses API (Gemini's OpenAI-compatible endpoint, for example) needs API → Chat completions in Settings → Platform after upgrading to v0.60.3.
+
 ## v0.60.3 (2026-11-30)
 
 Model backends use the Responses API by default, so OpenAI's newer models can call tools while reasoning. More pages, the sidebar, search and Issues' error messages are translatable.

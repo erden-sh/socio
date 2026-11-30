@@ -399,7 +399,7 @@ export function dotAdminRoutes(platform: DotAdminSources, web: Pick<WebReaderSha
                 skip: c.req.query('skip') || undefined,
             });
         const detail = await admin.detail(c.req.param('id'), cursor.success ? cursor.data : {});
-        return detail ? c.json(detail) : c.json({ error: 'Socio not found.' }, 404);
+        return detail ? c.json(detail) : c.json({ error: 'Socio not found.', code: 'dots.socio_not_found' }, 404);
     });
     return app;
 }

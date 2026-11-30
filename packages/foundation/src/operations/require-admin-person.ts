@@ -11,7 +11,10 @@ import type { AppEnv } from '../http/app-env.js';
  */
 export const requireAdminPerson: MiddlewareHandler<AppEnv> = async (c, next) => {
     if (!isAdmin(c.get('user')) || c.get('serviceKey') || c.get('dataToken')) {
-        return c.json({ error: 'Only an admin, signed in as themselves, can open this.' }, 403);
+        return c.json(
+            { error: 'Only an admin, signed in as themselves, can open this.', code: 'operations.admin_in_person' },
+            403,
+        );
     }
     await next();
 };

@@ -2968,6 +2968,7 @@ export interface EnglishResources {
             pool_not_variable: 'Only a variable pool takes meter readings.';
             invalid_reading: 'Send at (ms), quantity (0 or more), unit, and unitPrice in US dollars or null for the pool’s.';
             reading_not_found: 'There is no such meter reading.';
+            admin_in_person: 'Only an admin, signed in as themselves, can open this.';
         };
         pages: {
             space_not_found: 'Space not found.';
@@ -3521,6 +3522,7 @@ export interface EnglishResources {
             kind_unknown: 'Unknown inference kind: {{kind}}.';
             model_unknown: 'Unknown model for {{kind}}: {{model}}.';
             kind_not_allowed: 'This kind of connection is not allowed.';
+            chatgpt_sign_in_failed: 'Connecting your ChatGPT plan didn’t work. Try again.';
         };
         auth: {
             too_many_requests: 'Too many requests. Try again in a few minutes.';
@@ -3611,6 +3613,21 @@ export interface EnglishResources {
             policy_unchanged: 'Nothing to save: this is the policy in force.';
             policy_refused: 'This change to the access policy isn’t allowed.';
             mock_user_unknown: 'Unknown user.';
+        };
+        cloud: {
+            sharing_invalid: 'Send { sharing: true } or { sharing: false }.';
+        };
+        docs: {
+            query_too_long: 'Query too long.';
+        };
+        domains: {
+            hostname_missing: 'Give a hostname.';
+        };
+        dots: {
+            socio_not_found: 'Socio not found.';
+        };
+        i18n: {
+            file_not_found: 'Not found.';
         };
     };
     help: {

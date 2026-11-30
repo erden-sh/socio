@@ -6,6 +6,7 @@ import type { ReplyReportsAdminView } from '@socio/shared/chat/reply-reports';
 import { dateTimeFormat, formatNumber } from '@socio/shared/locale';
 import type { User } from '@socio/shared/types';
 
+import { useErrorText } from '../../i18n/error-text';
 import { useOnDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
 import { useLiveTopic } from '../../lib/change-channel';
@@ -86,6 +87,8 @@ export function ReplyReportsCard() {
     const [confirming, setConfirming] = useState(false);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
+    // A refusal in the reader's words (`useErrorText`), else the server's English.
+    const errorText = useErrorText();
     const switchId = useId();
     const load = useCallback(
         () =>
@@ -113,7 +116,7 @@ export function ReplyReportsCard() {
             // Everyone's thumbs-down follows the workspace payload.
             void refreshShell?.();
         } catch (e) {
-            setError(e instanceof Error ? e.message : latestT.current('operator.cloud:reports.save-failed'));
+            setError(errorText(e, latestT.current('operator.cloud:reports.save-failed')));
             void load();
         } finally {
             setBusy(false);

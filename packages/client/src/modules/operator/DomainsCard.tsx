@@ -11,6 +11,7 @@ import type {
 } from '@socio/shared/domains';
 import { dateTimeFormat } from '@socio/shared/locale';
 
+import { useErrorText } from '../../i18n/error-text';
 import { useOnDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
 import { useLiveTopic } from '../../lib/change-channel';
@@ -102,6 +103,8 @@ export function DomainsCard() {
     latestT.current = t;
     const ready = useOnDemand(['operator.domains']);
     const words = useDomainWords();
+    // A refusal in the reader's words (`useErrorText`), else the server's English.
+    const errorText = useErrorText();
     const [status, setStatus] = useState<DomainsStatus>();
     const [failedLoad, setFailedLoad] = useState<string | typeof NO_REASON>('');
     const [hostname, setHostname] = useState('');
@@ -136,7 +139,7 @@ export function DomainsCard() {
             );
             return true;
         } catch (e) {
-            toast.error(e instanceof Error ? e.message : latestT.current('operator.domains:start-failed'));
+            toast.error(errorText(e, latestT.current('operator.domains:start-failed')));
             return false;
         } finally {
             await load();

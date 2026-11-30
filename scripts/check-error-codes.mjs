@@ -1,8 +1,7 @@
 #!/usr/bin/env node
 // API errors carry a code (docs/I18N.md, "Error codes"): the web translates
 // `errors:<code>` and falls back to the English `error`. This guard finds each
-// error answer without one, so the number only falls while the features move
-// over, one pull request each.
+// error answer without one and fails on it.
 //
 // An error answer is a `.json(...)` call (`c.json`, `ctx.json`,
 // `Response.json`) whose first argument is an object literal with an `error`
@@ -12,22 +11,18 @@
 // count: the guard can't see what it holds. Read with TypeScript's own parser
 // (`typescript/sync`), as scripts/check-feature-boundaries.mjs reads imports.
 //
-// The answers without a code today are recorded by file, with their count, in
-// scripts/error-code-baseline.json. The guard fails a file above its count (a
-// new uncoded answer), a file below it (the baseline is stale: rewrite it with
-// `--write`, so the number can't creep back), and a file it doesn't list. The
-// baseline is also held against the one at the merge base with origin/main
-// (referenceBaseline), so a change can't raise a count by editing the file:
-// no file's count above main's, no file main didn't list, and no higher total.
-// In CI's copy, which has no .git, that comparison is skipped; the counts in
-// the file are still held both ways.
+// Every feature has moved over, so there is no baseline any more: any error
+// answer without a code fails, wherever it is under ROOTS. There is no
+// allowlist either; an answer that truly can't carry a code (another
+// protocol's error shape) should be written in that protocol's shape, which
+// this guard doesn't count (a nested `error` object), or passed through as
+// the response it is, as the OAuth endpoints are (better-auth.ts).
 //
 // What it doesn't see: an error body built elsewhere and passed in as a
 // variable (`c.json(body, 400)`), `new Response(JSON.stringify(...))`, and
 // a helper that answers for its callers. Review covers those; a helper that
 // takes the code as an argument is the way to write one.
-import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -36,7 +31,6 @@ import { API } from 'typescript/sync';
 
 /** Where the server's answers are written: the features and their base layer. */
 export const ROOTS = ['src/server', 'packages/foundation/src'];
-export const BASELINE = 'scripts/error-code-baseline.json';
 
 const MODULE = /\.(?:[cm]?ts|tsx)$/;
 const SKIPPED = /\.test\.[cm]?tsx?$|\.d\.[cm]?ts$/;
@@ -130,126 +124,23 @@ export function scan(root) {
     return found;
 }
 
-/** The counts a scan gives, by file. */
-export const countsOf = (found) => Object.fromEntries([...found].map(([file, lines]) => [file, lines.length]));
-
-/** A baseline as the file holds it, checked for shape: `{ files: { path: count } }`. */
-export function parseBaseline(text, where) {
-    const baseline = JSON.parse(text);
-    const files = baseline?.files;
-    const shaped =
-        files &&
-        typeof files === 'object' &&
-        !Array.isArray(files) &&
-        Object.values(files).every((count) => Number.isInteger(count) && count > 0);
-    if (!shaped) {
-        throw new Error(`${where}: not an error code baseline ({ files: { "<path>": <count above 0> } })`);
-    }
-    return { files: { ...files } };
+/** One line per uncoded answer: where it is and what to do. */
+export function problemsOf(found) {
+    return [...found].flatMap(([file, lines]) =>
+        lines.map(
+            (line) => `${file}:${line}: an error answer without a code: give it one (docs/I18N.md, "Error codes")`,
+        ),
+    );
 }
-
-export const totalOf = (baseline) => Object.values(baseline.files).reduce((sum, count) => sum + count, 0);
-
-/** The baseline file as it is written: sorted, with its total. */
-export function formatBaseline(counts) {
-    const files = Object.fromEntries(Object.entries(counts).sort(([a], [b]) => (a < b ? -1 : 1)));
-    const body = {
-        $comment:
-            'Error answers without a code, by file (scripts/check-error-codes.mjs). Written by `node scripts/check-error-codes.mjs --write`. Counts only fall.',
-        total: totalOf({ files }),
-        files,
-    };
-    return `${JSON.stringify(body, null, 4)}\n`;
-}
-
-/** The scan against the change's own baseline: both ways, so the file stays exact. */
-export function baselineProblems(found, baseline) {
-    const problems = [];
-    for (const [file, lines] of found) {
-        const allowed = baseline.files[file] ?? 0;
-        if (lines.length > allowed) {
-            problems.push(
-                `${file}: ${lines.length} error answers without a code (lines ${lines.join(', ')}), above the baseline's ${allowed}: give each new one a code (docs/I18N.md, "Error codes")`,
-            );
-        }
-    }
-    for (const [file, allowed] of Object.entries(baseline.files)) {
-        const now = found.get(file)?.length ?? 0;
-        if (now < allowed) {
-            problems.push(
-                `${file}: ${now} error answers without a code, below the baseline's ${allowed}: run node scripts/check-error-codes.mjs --write`,
-            );
-        }
-    }
-    return problems;
-}
-
-/** The change's baseline against main's: no file higher, none new, no higher total. */
-export function historyProblems(baseline, reference) {
-    const problems = [];
-    for (const [file, count] of Object.entries(baseline.files)) {
-        const before = reference.files[file];
-        if (before === undefined) {
-            problems.push(`${file}: in the baseline, but main's doesn't list it: give its error answers codes`);
-        } else if (count > before) {
-            problems.push(`${file}: ${count} in the baseline, above main's ${before}`);
-        }
-    }
-    if (totalOf(baseline) > totalOf(reference)) {
-        problems.push(`the baseline's total is ${totalOf(baseline)}, above main's ${totalOf(reference)}`);
-    }
-    return problems;
-}
-
-const git = (root, args) =>
-    execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-
-/**
- * main's baseline, at `git merge-base HEAD origin/main`: `{ baseline, from }`,
- * or `{ skip }` with the reason (no .git, as in CI's copy; no origin/main; a
- * merge base from before the baseline).
- */
-export function referenceBaseline(root) {
-    if (!existsSync(join(root, '.git'))) {
-        return { skip: 'no .git here (CI holds the counts in the file both ways)' };
-    }
-    let base;
-    try {
-        base = git(root, ['merge-base', 'HEAD', 'origin/main']).trim();
-    } catch {
-        return { skip: 'no origin/main here to find the merge base with (git fetch origin main)' };
-    }
-    try {
-        git(root, ['cat-file', '-e', `${base}:${BASELINE}`]);
-    } catch {
-        return { skip: `the merge base ${base.slice(0, 12)} has no ${BASELINE}` };
-    }
-    const text = git(root, ['cat-file', 'blob', `${base}:${BASELINE}`]);
-    return { baseline: parseBaseline(text, `${base}:${BASELINE}`), from: `merge base ${base.slice(0, 12)}` };
-}
-
-export const readBaseline = (root) => parseBaseline(readFileSync(join(root, BASELINE), 'utf8'), BASELINE);
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-    const root = resolve(import.meta.dirname, '..');
-    const found = scan(root);
-    if (process.argv.includes('--write')) {
-        writeFileSync(join(root, BASELINE), formatBaseline(countsOf(found)));
-    }
-    const baseline = readBaseline(root);
-    console.log(
-        `${[...found.values()].reduce((sum, lines) => sum + lines.length, 0)} error answers without a code in ${found.size} files; the baseline allows ${totalOf(baseline)}`,
-    );
-    const problems = baselineProblems(found, baseline);
-    const reference = referenceBaseline(root);
-    if (reference.baseline) {
-        problems.push(...historyProblems(baseline, reference.baseline));
-    } else {
-        console.log(`not held against main: ${reference.skip}`);
-    }
+    // The tree to check: this checkout, or the one named (the tests plant one).
+    const root = resolve(process.argv[2] ?? join(import.meta.dirname, '..'));
+    const problems = problemsOf(scan(root));
     if (problems.length) {
         console.error(problems.join('\n'));
+        console.error(`${problems.length} error answers without a code`);
         process.exit(1);
     }
-    console.log('error codes passed');
+    console.log('error codes passed: every error answer has a code');
 }

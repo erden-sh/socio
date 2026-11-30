@@ -3,7 +3,7 @@
 // the codes from before, the `errors` dictionary they and the new ones need,
 // and params kept out of anything that prints an error.
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { inspect } from 'node:util';
@@ -15,16 +15,7 @@ import { errorBody, errorParamsOf, withErrorParams } from '@socio/foundation/htt
 import { ERROR_CODE, errorKey, PLURAL_SUFFIX, readApiErrorBody } from '@socio/shared/api-error';
 import { EXISTING_ERROR_CODES } from '@socio/shared/api-error-codes';
 
-import {
-    baselineProblems,
-    countsOf,
-    formatBaseline,
-    historyProblems,
-    readBaseline,
-    referenceBaseline,
-    scan,
-    uncodedAnswers,
-} from '../scripts/check-error-codes.mjs';
+import { problemsOf, scan, uncodedAnswers } from '../scripts/check-error-codes.mjs';
 import { IssueError } from '../src/server/issues/contract.js';
 import { issueFailure } from '../src/server/issues/errors.js';
 
@@ -55,7 +46,7 @@ const MOVED: Readonly<Record<string, readonly string[]>> = {
     learning: ['src/server/learning'],
     media: ['src/server/media'],
     memory: ['src/server/memory'],
-    operations: ['src/server/operations'],
+    operations: ['src/server/operations', 'packages/foundation/src/operations'],
     pages: ['src/server/pages', 'packages/foundation/src/pages'],
     bundle: ['src/server/bundle'],
     flags: ['src/server/flags', 'packages/foundation/src/flags'],
@@ -88,25 +79,26 @@ const MOVED: Readonly<Record<string, readonly string[]>> = {
     souls: ['src/server/souls'],
     context: ['src/server/context'],
     inference: ['src/server/inference'],
+    // The last ones: the Cloud connection, Docs, Domains, the admin's socios
+    // (`dots`) and the dictionaries' files (`i18n`).
+    cloud: ['src/server/cloud'],
+    docs: ['src/server/docs'],
+    domains: ['src/server/domains'],
+    dots: ['src/server/dots'],
+    i18n: ['src/server/i18n'],
     // Sign-in and accounts: Socio's own answers (Better Auth's own codes pass through as they are).
     auth: ['src/server/auth', 'src/server/composition/http/auth.ts'],
 };
 
 /**
  * Literals in a moved folder that look like its codes but aren't: GitHub's
- * stored settings rows (`github/settings.ts`).
+ * stored settings rows (`github/settings.ts`), and the Cloud connection's
+ * (`cloud/contract.ts`).
  */
-const NOT_CODES = new Set(['github.app', 'github.installation', 'github.repository', 'github.flow']);
+const NOT_CODES = new Set(['github.app', 'github.installation', 'github.repository', 'github.flow', 'cloud.identity']);
 
 /** Whether `file` is `entry` or under it. */
 const within = (file: string, entry: string) => file === entry || file.startsWith(`${entry}/`);
-
-/**
- * Inference's one answer left in English alone: a ChatGPT sign-in's failure,
- * whose words come from the requests to the provider (`chatgpt-kind.ts`),
- * which this batch doesn't touch.
- */
-const LEFT_IN_INFERENCE = new Set(['src/server/inference/routes.ts']);
 
 const sourceFiles = (dir: string): string[] =>
     statSync(dir).isFile()
@@ -122,23 +114,12 @@ const sourceFiles = (dir: string): string[] =>
 describe('the ratchet on the real tree', () => {
     const found = scan(root);
 
-    it('matches its baseline both ways', () => {
-        expect(baselineProblems(found, readBaseline(root))).toEqual([]);
+    it('finds no error answer without a code anywhere', () => {
+        expect(problemsOf(found)).toEqual([]);
     });
 
-    it('keeps the baseline file as the guard writes it', () => {
-        expect(readFileSync(join(root, 'scripts/error-code-baseline.json'), 'utf8')).toBe(
-            formatBaseline(countsOf(found)),
-        );
-    });
-
-    it("raises nothing above main's baseline", (context) => {
-        const reference = referenceBaseline(root);
-        if (!reference.baseline) {
-            context.skip(reference.skip);
-            return;
-        }
-        expect(historyProblems(readBaseline(root), reference.baseline)).toEqual([]);
+    it('has no baseline left to hold counts', () => {
+        expect(() => statSync(join(root, 'scripts/error-code-baseline.json'))).toThrow();
     });
 
     it('leaves no uncoded answer in Issues', () => {
@@ -146,11 +127,7 @@ describe('the ratchet on the real tree', () => {
     });
 
     it.each(Object.entries(MOVED))('leaves no uncoded answer in %s', (_feature, folders) => {
-        expect(
-            [...found.keys()].filter(
-                (file) => folders.some((folder) => within(file, folder)) && !LEFT_IN_INFERENCE.has(file),
-            ),
-        ).toEqual([]);
+        expect([...found.keys()].filter((file) => folders.some((folder) => within(file, folder)))).toEqual([]);
     });
 });
 
@@ -191,25 +168,17 @@ describe('the ratchet on planted code', () => {
         expect(lines("c.json({ ...view, error: 'No.' }, 401);")).toEqual([1]);
     });
 
-    it('fails a file above, below or missing from the baseline', () => {
+    it('fails every uncoded answer, by file and line, with no count to hide under', () => {
         const found = new Map([
             ['a.ts', [1, 2]],
             ['b.ts', [3]],
         ]);
-        expect(baselineProblems(found, { files: { 'a.ts': 1, 'c.ts': 2 } })).toEqual([
-            expect.stringContaining("a.ts: 2 error answers without a code (lines 1, 2), above the baseline's 1"),
-            expect.stringContaining("b.ts: 1 error answers without a code (lines 3), above the baseline's 0"),
-            expect.stringContaining("c.ts: 0 error answers without a code, below the baseline's 2"),
+        expect(problemsOf(found)).toEqual([
+            expect.stringContaining('a.ts:1: an error answer without a code'),
+            expect.stringContaining('a.ts:2: an error answer without a code'),
+            expect.stringContaining('b.ts:3: an error answer without a code'),
         ]);
-    });
-
-    it("holds the change's baseline to main's: no file higher, none new, no higher total", () => {
-        expect(historyProblems({ files: { 'a.ts': 2 } }, { files: { 'a.ts': 3 } })).toEqual([]);
-        expect(historyProblems({ files: { 'a.ts': 4, 'n.ts': 1 } }, { files: { 'a.ts': 3, 'b.ts': 9 } })).toEqual([
-            expect.stringContaining('a.ts: 4 in the baseline, above main'),
-            expect.stringContaining("n.ts: in the baseline, but main's doesn't list it"),
-        ]);
-        expect(historyProblems({ files: { 'a.ts': 1, 'b.ts': 3 } }, { files: { 'a.ts': 3, 'b.ts': 3 } })).toEqual([]);
+        expect(problemsOf(new Map())).toEqual([]);
     });
 });
 
@@ -343,16 +312,39 @@ describe('params', () => {
     });
 });
 
-// The guard's command line, as CI and people run it.
-it('runs from the command line', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'error-codes-'));
-    try {
-        const out = execFileSync(process.execPath, [join(root, 'scripts/check-error-codes.mjs')], {
-            cwd: dir,
-            encoding: 'utf8',
-        });
-        expect(out).toContain('error codes passed');
-    } finally {
-        rmSync(dir, { recursive: true, force: true });
-    }
+// The guard's command line, as CI and people run it: it passes this tree, and
+// fails a tree with one uncoded answer planted in it.
+describe('the command line', () => {
+    const script = join(root, 'scripts/check-error-codes.mjs');
+
+    it('passes this tree', () => {
+        const dir = mkdtempSync(join(tmpdir(), 'error-codes-'));
+        try {
+            const out = execFileSync(process.execPath, [script], { cwd: dir, encoding: 'utf8' });
+            expect(out).toContain('error codes passed');
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    it('fails a tree with an uncoded answer, and passes it once the answer has a code', () => {
+        const dir = mkdtempSync(join(tmpdir(), 'error-codes-'));
+        try {
+            const routes = join(dir, 'src/server/planted/routes.ts');
+            mkdirSync(join(dir, 'src/server/planted'), { recursive: true });
+            writeFileSync(routes, "export const no = (c: any) => c.json({ error: 'No.' }, 400);\n");
+            let failure: { status?: number; stderr?: string } | undefined;
+            try {
+                execFileSync(process.execPath, [script, dir], { encoding: 'utf8', stdio: 'pipe' });
+            } catch (error) {
+                failure = error as { status?: number; stderr?: string };
+            }
+            expect(failure?.status).toBe(1);
+            expect(failure?.stderr).toContain('src/server/planted/routes.ts:1: an error answer without a code');
+            writeFileSync(routes, "export const no = (c: any) => c.json({ error: 'No.', code: 'planted.no' }, 400);\n");
+            expect(execFileSync(process.execPath, [script, dir], { encoding: 'utf8' })).toContain('error codes passed');
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
 });

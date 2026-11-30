@@ -1355,5 +1355,12 @@
     "auth.policy_changed_meanwhile": "Another admin changed the sign-in settings meanwhile. Shown in Settings › Access.",
     "auth.policy_unchanged": "The sign-in settings saved are the ones already in force. Shown in Settings › Access.",
     "auth.policy_refused": "Generic: a change to the sign-in settings was refused. In English the server's own reason shows. Shown in Settings › Access.",
-    "auth.mock_user_unknown": "Development sign-in only: the chosen test user doesn't exist. Seen by developers."
+    "auth.mock_user_unknown": "Development sign-in only: the chosen test user doesn't exist. Seen by developers.",
+    "cloud.sharing_invalid": "Operator › Cloud › AI reply reports: the request to turn sharing on or off was malformed (it must say true or false). Not caused by anything the person typed; shown inline on the card. Keep `{ sharing: true }` and `{ sharing: false }` as they are: they are the request body’s literal JSON.",
+    "docs.query_too_long": "Docs: the search box sent a query over 128 characters, so the search was refused. Shown where the docs search shows its results, if at all.",
+    "domains.hostname_missing": "Operator › Platform › Domains: adding a host was sent without a hostname (a domain name such as help.example.com). Shown as a toast.",
+    "dots.socio_not_found": "Admin › Socios › one socio’s page (its settings, use and audit): the socio doesn’t exist, for example after it was deleted. Shown as a toast.",
+    "i18n.file_not_found": "The app asked the server for a translation file it doesn’t have (a language or a part of the app this server doesn’t ship). Rarely seen by people: the app falls back to English.",
+    "operations.admin_in_person": "Operations views that show people’s conversations or data (the access log, labeling, Learning triage): only an admin signed in to their own account may open them, never a member, an API key or a data token. Shown inline or as a toast.",
+    "inference.chatgpt_sign_in_failed": "Account › Inference › ChatGPT plan: signing in to ChatGPT to connect the person’s plan failed (refused, timed out or rate limited by OpenAI). Translate as a generic failure sentence. The en-US text here is only what translations replace: in English the app shows the provider’s own message from the server, which varies and has no variables."
 }

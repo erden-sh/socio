@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from '@socio/i18n/react';
 import type { CursorPage } from '@socio/shared/operations/operations';
 
+import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 
 /** A cursor-paged list as it loads (`useCursorList`). */
@@ -49,6 +50,8 @@ export function useCursorList<T>(path: string | null, { limit = 50 }: { limit?: 
     // The latest t, for the loader, which shouldn't load again when the language changes.
     const latestT = useRef(t);
     latestT.current = t;
+    // Why a page didn't load, in the reader's words (`useErrorText`); stable across renders.
+    const errorText = useErrorText();
     const [state, setState] = useState<ListState<T>>(fresh);
     const [round, setRound] = useState(0);
     // The request on its way, so a new path or an unmount stops it, and a
@@ -88,8 +91,7 @@ export function useCursorList<T>(path: string | null, { limit = 50 }: { limit?: 
                     setState((current) => ({
                         ...current,
                         loading: false,
-                        error:
-                            error instanceof Error && error.message ? error.message : latestT.current('lists:failed'),
+                        error: errorText(error, latestT.current('lists:failed')),
                     }));
                 })
                 .finally(() => {
@@ -98,7 +100,7 @@ export function useCursorList<T>(path: string | null, { limit = 50 }: { limit?: 
                     }
                 });
         },
-        [path, limit],
+        [path, limit, errorText],
     );
 
     useEffect(() => {
