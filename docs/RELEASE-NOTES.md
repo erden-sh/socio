@@ -29,6 +29,12 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+## v0.60.2 (2026-11-29)
+
+Upgrades no longer take a site down while the new version migrates its database: the health check no longer reads the database.
+
+- No downtime when an upgrade migrates
+
 ### Fixed
 
 - **Upgrades no longer take a site down while the new version migrates.** The container health check no longer reads the database, so a migration in the new version can't make the old one look unhealthy and get stopped early.
