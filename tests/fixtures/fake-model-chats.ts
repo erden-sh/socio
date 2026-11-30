@@ -9,6 +9,11 @@
 //   (scrolling and frame rate while a long answer streams);
 // - "smoke slow-stream": one short line a second for 60 s (a request still
 //   in flight when the app goes to the background, is locked or is stopped).
+// - "smoke page link": a `create_space_page` call (a page in the socio's
+//   default Space, which every socio may write), then an answer that is a
+//   link to that page and nothing else, three lines long on a phone, so a tap
+//   at the middle of the reply lands on the link's words
+//   (it opens the page in the app, on Android too).
 //
 // Pure data, so tests can read each script without starting the server.
 
@@ -51,6 +56,28 @@ export function smokeReviewAnswer(result: unknown): string {
         return 'The review closed without an answer: nothing was saved.';
     }
     return 'Not saved: you declined the draft.';
+}
+
+/** The words of the "smoke page link" answer's link: the whole answer, about three lines on a phone. */
+export const SMOKE_PAGE_LINK_LABEL =
+    'Open the page this socio just made in your Space, on its own screen in the app, from this link';
+
+/** The page the "smoke page link" turn creates, which its answer links to. */
+export const smokePageLinkPage = {
+    title: 'Smoke page link',
+    content: '# Smoke page link\n\nA page from the fake model, for the link in its answer.',
+};
+
+/** The "smoke page link" answer, from `create_space_page`'s result: a link to the page. */
+export function smokePageLinkAnswer(result: unknown): string {
+    let page: unknown = {};
+    try {
+        page = typeof result === 'string' ? JSON.parse(result) : result;
+    } catch {
+        // A result that isn't JSON made no page.
+    }
+    const url = typeof page === 'object' && page !== null ? (page as { url?: unknown }).url : undefined;
+    return typeof url === 'string' ? `[${SMOKE_PAGE_LINK_LABEL}](${url})` : 'No page was made.';
 }
 
 /** The 20k answer's slice size (characters) and the time between slices. */

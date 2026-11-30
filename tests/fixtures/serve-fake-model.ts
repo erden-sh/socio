@@ -53,13 +53,16 @@
 // last user message mentions "smoke review" calls review_space_page and
 // answers once the review's result comes; "smoke 20k" streams a 20,000
 // character Markdown answer at a fixed rate; "smoke slow-stream" streams
-// one line a second for 60 s.
+// one line a second for 60 s; "smoke page link" creates a page and answers
+// with a link to it.
 import { createServer, type ServerResponse } from 'node:http';
 
 import {
     SMOKE_20K_INTERVAL_MS,
     SMOKE_SLOW_INTERVAL_MS,
     smoke20kParts,
+    smokePageLinkAnswer,
+    smokePageLinkPage,
     smokeReviewAnswer,
     smokeReviewDraft,
     smokeSlowParts,
@@ -609,6 +612,19 @@ const server = createServer((request, response) => {
                 (result
                     ? text(smokeReviewAnswer(result.content))
                     : toolCall('review_space_page', smokeReviewDraft, results)) + 'data: [DONE]\n\n',
+            );
+            return;
+        }
+        if (latest.includes('smoke page link')) {
+            // The page made is the tool message after this turn's user
+            // message; until it comes, make it.
+            const lastUser = messages.findLastIndex((message) => message.role === 'user');
+            const result = messages.slice(lastUser + 1).find((message) => message.role === 'tool');
+            response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+            response.end(
+                (result
+                    ? text(smokePageLinkAnswer(result.content))
+                    : toolCall('create_space_page', smokePageLinkPage, results)) + 'data: [DONE]\n\n',
             );
             return;
         }

@@ -1,0 +1,73 @@
+# A page link in a socio's reply opens the page in the app, with workspace A
+# up (servers.mjs; run.mjs --credentials). On Android a reply's long-press menu
+# took every touch, so a tap on a link in its text did nothing (the root's
+# patches/@react-native-menu__menu@2.3.4.patch). In A's marker chat, Ada asks
+# for "smoke page link": the fake model makes a page in its Space and answers
+# with a link to it and nothing else, three lines long, so a tap at
+# the reply's middle lands on the link's words and opens the page's screen.
+appId: ${APP_ID}
+name: chat-page-link
+---
+# chat-open.yaml's start, but the chat from the Chats tab: on a tall phone
+# Home's row sits under the tab bar.
+- runFlow: launch.yaml
+- runFlow:
+    file: common/add-workspace.yaml
+    env:
+      ORIGIN: ${ORIGIN_A}
+- runFlow:
+    file: common/sign-in.yaml
+    env:
+      EMAIL: ada@example.test
+      SECRET: ${PASSWORD}
+- extendedWaitUntil:
+    visible:
+      id: home-screen
+    timeout: 30000
+- tapOn: 'Chats'
+- extendedWaitUntil:
+    visible:
+      text: '.*${CHAT_A}.*'
+    timeout: 30000
+- tapOn:
+    text: '.*${CHAT_A}.*'
+- extendedWaitUntil:
+    visible:
+      id: chat-composer-input
+    timeout: 30000
+- tapOn:
+    id: chat-composer-input
+- inputText: 'Please smoke page link'
+- tapOn:
+    id: chat-composer-send
+- extendedWaitUntil:
+    visible:
+      text: '(?s).*on its own screen in the app.*'
+    timeout: 60000
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - hideKeyboard
+# iOS has no hideKeyboard here, and with the keyboard up the transcript's
+# frames Maestro reads are off: a drag down the transcript puts it away.
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - swipe:
+          start: 50%, 25%
+          end: 50%, 45%
+# The transcript scrolls to the new reply's end: tap once it has settled.
+- waitForAnimationToEnd:
+    timeout: 5000
+- assertVisible:
+    text: '(?s).*on its own screen in the app.*'
+- takeScreenshot: chat-page-link-reply
+- tapOn:
+    text: '(?s)Open the page this socio just made.*'
+- extendedWaitUntil:
+    visible:
+      id: page-screen
+    timeout: 30000
+- takeScreenshot: chat-page-link-page

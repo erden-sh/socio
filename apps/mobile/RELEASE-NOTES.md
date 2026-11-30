@@ -19,6 +19,10 @@ Sign in with Google or Apple
 
 - Continue with Google or Apple when your Socio account uses a work email that isn't linked yet: Socio now emails a 6-digit code to your account's address, and the next screen says where it went (part of the address is hidden). Type or paste the code: it signs in as soon as the sixth digit is in, with no button. A wrong code empties the boxes and says how many tries are left. "Send a new code" waits 30 seconds after each email, and "Sign in another way" goes back to the other ways in.
 
+Chats
+
+- On Android, tap a link to a page in a socio's reply (for example a page in one of your Spaces): it now opens the page in the app, as it does on iPhone. A link to another website still opens in the browser, and pressing and holding a reply still shows its menu.
+
 ## 0.2.10 (build 4033, 2026-11-28)
 
 Your two notes on 0.2.9: remove a workspace from this phone, and workspace logos that follow the web; plus reply reports and a full-screen Update Socio.
