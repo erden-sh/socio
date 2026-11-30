@@ -180,7 +180,7 @@ export class CodingReports {
                 trigger: 'job',
                 causeId: run.id,
                 // In the person's language; the repository and the agent's words as they are.
-                title: (t) => t('notifications:coding.title', run.state === 'done' ? {} : { context: 'ended' }),
+                title: (t) => t(run.state === 'done' ? 'notifications:coding.finished' : 'notifications:coding.ended'),
                 message: (t) =>
                     t('notifications:coding.message', {
                         repository: session.repository,

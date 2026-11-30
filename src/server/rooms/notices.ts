@@ -331,7 +331,9 @@ export class RoomNotices implements NoticesShape {
             ...common,
             trigger: 'room_turn',
             title: (t) =>
-                t('notifications:room.turn.title', { socio: socioName(t), ...(failed ? { context: 'failed' } : {}) }),
+                t(failed ? 'notifications:room.turn.failedTitle' : 'notifications:room.turn.title', {
+                    socio: socioName(t),
+                }),
             message: failed
                 ? (t) => t('notifications:room.turn.failed')
                 : preview || ((t) => t('notifications:room.turn.open')),

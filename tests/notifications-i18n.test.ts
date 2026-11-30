@@ -63,16 +63,23 @@ const SPANISH = {
         socio: 'El socio',
         open: 'Abre la sala para leerlo.',
         report: { title: '{{socio}} informó sobre un trabajo', open: 'Abre la sala para leer el informe.' },
-        turn: { title: '{{socio}} te respondió', title_failed: '{{socio}} no pudo terminar' },
+        turn: { title: '{{socio}} te respondió', failedTitle: '{{socio}} no pudo terminar' },
         invite: { title: '{{person}} te invitó', message: 'Únete a la sala «{{room}}» para leer y escribir en ella.' },
     },
     coding: {
-        title: 'Prompt de código terminado',
-        title_ended: 'Prompt de código terminado antes de tiempo',
+        finished: 'Prompt de código terminado',
+        ended: 'Prompt de código terminado antes de tiempo',
         message: '{{repository}}: {{summary}}',
     },
 };
-const PORTUGUESE = { room: { report: { title: '{{socio}} relatou um trabalho' } } };
+/**
+ * Brazilian Portuguese with only the success titles: a failure must never
+ * borrow them (it falls back to en-US's failure words).
+ */
+const PORTUGUESE = {
+    room: { report: { title: '{{socio}} relatou um trabalho' }, turn: { title: '{{socio}} respondeu a você' } },
+    coding: { finished: 'Prompt de código concluído' },
+};
 
 /**
  * A catalog over these dictionaries, built in memory as the server builds
@@ -327,10 +334,11 @@ describe('the server’s text helper', () => {
         expect(t('notifications:test.title')).toBe('Notificación de prueba');
         expect(t('notifications:test.message')).toBe('This is a test from Socio.');
         expect(t('notifications:coding.noSummary')).toBe('See the session.');
-        expect(t('notifications:room.turn.title', { socio: 'Ada', context: 'failed' })).toBe('Ada no pudo terminar');
-        // pt-BR has one key: everything else is en-US's.
+        expect(t('notifications:room.turn.failedTitle', { socio: 'Ada' })).toBe('Ada no pudo terminar');
+        // pt-BR has a few keys: everything else is en-US's.
         expect(text.t('pt-BR', 'notifications:room.report.title', { socio: 'Ada' })).toBe('Ada relatou um trabalho');
-        expect(text.t('pt-BR', 'notifications:room.turn.title', { socio: 'Ada' })).toBe('Ada answered you');
+        expect(text.t('pt-BR', 'notifications:room.turn.title', { socio: 'Ada' })).toBe('Ada respondeu a você');
+        expect(text.t('pt-BR', 'notifications:room.open')).toBe('Open the room to read it.');
         expect(lines).toEqual([]);
         // A key no dictionary has (a broken build): nothing, said once.
         const missing = 'notifications:room.gone' as ServerKey;
@@ -403,6 +411,26 @@ describe('notifications in the recipient’s language', () => {
             { title: `${NAME}: Prompt de código terminado antes de tiempo`, body: 'acme/app: Tests fail.' },
         ]);
         expect(JSON.stringify(f.sent)).not.toMatch(/notifications:|coding\.|test\.message/);
+    });
+
+    it('never tells of a failure with a success’s words when only the success is translated', async () => {
+        const f = setup((preference) => createServerText({ catalog: fixtureCatalog(), preference }));
+        for (const user of USERS) {
+            f.workspace.setPreferences(user.id, { locale: 'pt-BR' });
+        }
+        await f.turn(f.rooms(), 'finished');
+        await f.turn(f.rooms(), 'failed');
+        await f.coding('done', 'Pronto.');
+        await f.coding('failed', 'Falhou.');
+        expect(f.sent.filter((sent) => sent.userId === 'alice').map(({ title }) => title)).toEqual([
+            `${NAME}: ${NAME} respondeu a você`,
+            `${NAME}: ${NAME} couldn’t finish`,
+        ]);
+        expect(f.sent.filter((sent) => sent.userId === 'bob').map(({ title }) => title)).toEqual([
+            `${NAME}: ${NAME} answered Alice`,
+            `${NAME}: Prompt de código concluído`,
+            `${NAME}: Coding prompt ended`,
+        ]);
     });
 
     it('writes plain text on every channel: push, Telegram and the in-app notice show a name as it is', async () => {
@@ -553,9 +581,8 @@ describe('the pseudo-locale', () => {
         const t = serverText(() => 'en-XA').tFor('anyone', 'plain');
         const keys = [...new Set([...flatten(ENGLISH).keys()].map((key) => pluralForm(key)?.base ?? key))];
         for (const key of keys) {
-            const [base, context] = key.split(/_(?=failed$|ended$)/);
             const values = { from: 'F', title: 'T', person: 'P', socio: 'S', room: 'R', repository: 'r', summary: 's' };
-            const written = t(`notifications:${base}` as ServerKey, context ? { ...values, context } : values);
+            const written = t(`notifications:${key}` as ServerKey, values);
             expect(written, key).toMatch(PSEUDO);
         }
     });

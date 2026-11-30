@@ -4665,7 +4665,7 @@ export interface EnglishResources {
             };
             turn: {
                 title: '{{socio}} answered you';
-                title_failed: '{{socio}} couldn’t finish';
+                failedTitle: '{{socio}} couldn’t finish';
                 open: 'Open the room to read the answer.';
                 failed: 'Your message didn’t get its answer. Open the room to try again.';
             };
@@ -4678,8 +4678,8 @@ export interface EnglishResources {
             };
         };
         coding: {
-            title: 'Coding prompt finished';
-            title_ended: 'Coding prompt ended';
+            finished: 'Coding prompt finished';
+            ended: 'Coding prompt ended';
             message: '{{repository}}: {{summary}}';
             noSummary: 'See the session.';
         };
