@@ -13,9 +13,9 @@ import { DotPlans } from './DotPlans';
  */
 export const schedulesModule: ClientModule = {
     id: MODULE_IDS.schedules,
-    title: 'Schedules & jobs',
-    navLabel: 'Schedules',
-    description: 'Recurring work your socios do for you, and the jobs they run.',
+    title: 'modules:title.schedules',
+    navLabel: 'modules:nav.schedules',
+    description: 'modules.details:description.schedules',
     icon: CalendarClock,
     tone: 'violet',
     order: 47,

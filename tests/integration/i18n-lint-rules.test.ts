@@ -32,6 +32,22 @@ const FILES: Record<string, string> = {
         '}',
         '',
     ].join('\n'),
+    // A module's manifest: its words are keys, or come from context.t.
+    'packages/client/src/modules/fake/module.ts': [
+        'export const fakeModule = {',
+        "    title: 'Fake lab',",
+        '    navLabel: `Lab`,',
+        "    description: 'modules.details:description.fake',",
+        '    commands: (context: { t: (key: string, values?: object) => string }, name: string) => [',
+        "        { id: 'fake:brew', label: `Brew with ${name}`, group: 'Actions' },",
+        "        { id: 'fake:ok', label: context.t('modules.details:commands.brew'), group: 'Actions' },",
+        "        { id: 'fake:data', label: name, keywords: ['brew'], group: 'Actions' },",
+        '    ],',
+        '};',
+        '',
+    ].join('\n'),
+    // The same properties outside a manifest, in a covered folder: not flagged.
+    'packages/client/src/modules/chat/palette-data.ts': "export const brew = { title: 'Fake lab', label: 'Brew' };\n",
     // Outside the ratchet's folders: literal text is still allowed.
     'packages/client/src/views/Literal.tsx': 'export const A = () => <p title="Help">Hello there</p>;\n',
     'packages/client/src/modules/chat/translate.tsx': [
@@ -115,6 +131,15 @@ describe('socio/no-literal-text', () => {
 
     it('leaves t(), numbers, punctuation and non-read attributes alone', () => {
         expect(of(`${LANGUAGE}/Fine.tsx`)).toEqual([]);
+    });
+
+    it('flags a module manifest’s titles, labels and descriptions given as text, not keys or context.t', () => {
+        expect(of('packages/client/src/modules/fake/module.ts')).toEqual([
+            '2: no-literal-text: Give title a key (modules, modules.details) or words from context.t (docs/I18N.md).',
+            '3: no-literal-text: Give navLabel a key (modules, modules.details) or words from context.t (docs/I18N.md).',
+            '6: no-literal-text: Give label a key (modules, modules.details) or words from context.t (docs/I18N.md).',
+        ]);
+        expect(of('packages/client/src/modules/chat/palette-data.ts')).toEqual([]);
     });
 
     it('isn’t on outside the folders it lists', () => {

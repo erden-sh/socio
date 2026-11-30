@@ -1,6 +1,8 @@
+import type { TFunction } from 'i18next';
 import type { LucideIcon } from 'lucide-react';
 import type { ComponentType } from 'react';
 
+import type { EnglishResources } from '@socio/i18n/resources.gen';
 import type { Issue, IssueLinkRef, IssueSummary } from '@socio/shared/issues/issue-types';
 import type { ModuleId } from '@socio/shared/modules';
 import type { SnippetPart } from '@socio/shared/pages/page-search';
@@ -11,11 +13,11 @@ import type { Shell } from '../shell/shell-context';
 export type { ModuleId };
 
 /**
- * What a module's predicates, badges and commands see: the shell's data
- * for the signed-in user (from the one workspace poll; modules never start
- * their own).
+ * What a module's access rule sees: the shell's data for the signed-in
+ * user (from the one workspace poll; modules never start their own). The
+ * server's gate builds it too, with no words (gate.tsx).
  */
-export interface ModuleContext {
+export interface ModuleAccessContext {
     admin: boolean;
     workspace: WorkspaceState;
     state: State;
@@ -25,13 +27,46 @@ export interface ModuleContext {
     homeDot: Dot;
 }
 
+/** The namespaces of the modules' own words: `modules` (root) and `modules.details`. */
+export type ModuleNamespaces = ['modules', 'modules.details'];
+
+/** The `t` modules put their words in with (`ModuleContext.t`). */
+export type ModuleT = TFunction<ModuleNamespaces>;
+
+/**
+ * What a module's badges and commands see, and what the shell derives its
+ * sidebar, launcher and palette with: the access context and `t`, from
+ * `useTranslation()` in `useModuleContext` at each render, so the words
+ * follow a language change (the header's crumbs get theirs the same way).
+ * `modules` is the root's; `modules.details` (descriptions, the palette's
+ * words) is in only where those show: Home inlines it, the palette loads
+ * it on demand.
+ */
+export interface ModuleContext extends ModuleAccessContext {
+    t: ModuleT;
+}
+
+type Modules = EnglishResources['modules'];
+type Details = EnglishResources['modules.details'];
+/** A module's name (`modules:title.<id>`): the launcher card, palette and breadcrumb. */
+export type ModuleTitleKey = `modules:title.${keyof Modules['title'] & string}`;
+/** A shorter or longer sidebar label (`modules:nav.<id>`). */
+export type ModuleNavKey = `modules:nav.${keyof Modules['nav'] & string}`;
+/** The name members see (`modules:member-title.<id>`). */
+export type ModuleMemberTitleKey = `modules:member-title.${keyof Modules['member-title'] & string}`;
+/** A module's one line (`modules.details:description.<id>`). */
+export type ModuleDescriptionKey = `modules.details:description.${keyof Details['description'] & string}`;
+/** The line members see (`modules.details:member-description.<id>`). */
+export type ModuleMemberDescriptionKey =
+    `modules.details:member-description.${keyof Details['member-description'] & string}`;
+
 /**
  * Who may use a module: `admin` for admins only, or a predicate (Telegram
  * only once it is configured). Hidden modules leave the sidebar, launcher
  * and palette, and their routes redirect to `/`. The server enforces access
  * on its own; this is navigation, not the control.
  */
-export type ModuleAccess = 'admin' | ((context: ModuleContext) => boolean);
+export type ModuleAccess = 'admin' | ((context: ModuleAccessContext) => boolean);
 
 /** Dialogs the shell owns, which a module can open instead of a route. */
 export type NavDialog = 'telegram' | 'settings' | 'account';
@@ -94,7 +129,7 @@ export interface PaletteSearchAnswer {
  */
 export interface PaletteSearch {
     /** Shown while the answer is out and nothing is listed ("Searching pages…"). */
-    waiting: string;
+    waiting: (context: ModuleContext) => string;
     run: (
         context: ModuleContext,
         query: string,
@@ -216,15 +251,15 @@ export type SidebarSection = 'workspace' | 'apps' | 'integrations' | 'settings' 
 export interface ClientModule {
     /** Shared with the server module of the same feature (`packages/shared/src/modules.ts`). */
     id: ModuleId;
-    /** The launcher card, palette and breadcrumb name. */
-    title: string;
+    /** The launcher card, palette and breadcrumb name: a key, shown through `t` (`modules`, the root's). */
+    title: ModuleTitleKey;
     /** The name members see, if it differs (Learning is Skills for them). */
-    memberTitle?: string;
+    memberTitle?: ModuleMemberTitleKey;
     /** The sidebar label, if it differs from the title. */
-    navLabel?: string;
-    /** One line for the launcher card and the palette. */
-    description: string;
-    memberDescription?: string;
+    navLabel?: ModuleNavKey;
+    /** One line for the launcher card and the palette (`modules.details`: Home and the palette only). */
+    description: ModuleDescriptionKey;
+    memberDescription?: ModuleMemberDescriptionKey;
     icon: LucideIcon;
     tone: Tone;
     /** Sidebar, launcher and palette order (ascending). */
@@ -243,7 +278,10 @@ export interface ClientModule {
      * (the "Ask a socio" panel), whose commands say what it does instead.
      */
     goTo?: boolean;
-    /** A count or status at the end of its sidebar row and on its card. */
+    /**
+     * A count or status at the end of its sidebar row and on its card: a
+     * number (formatted in the person's locale) or words from `context.t`.
+     */
     badge?: (context: ModuleContext) => string | number | undefined;
     /** Palette commands from the shell's data. */
     commands?: (context: ModuleContext) => PaletteCommand[];

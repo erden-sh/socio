@@ -17,8 +17,8 @@ import { ReportIssue, ReportIssueItem, ReportIssueMenuItem } from './ReportIssue
 /** Issues: the team's tracker, a board and a list, with issue detail. */
 export const issuesModule: ClientModule = {
     id: MODULE_IDS.issues,
-    title: 'Issues',
-    description: 'The team’s issue tracker: bugs, ideas and their status.',
+    title: 'modules:title.issues',
+    description: 'modules.details:description.issues',
     icon: ListTodo,
     tone: 'orange',
     order: 60,
@@ -32,10 +32,10 @@ export const issuesModule: ClientModule = {
         'home.widgets': [OpenIssuesWidget],
         'dot.past': [DotFilings],
     },
-    commands: () => [
+    commands: (context) => [
         {
             id: 'issues:new',
-            label: 'File an issue',
+            label: context.t('modules.details:commands.file-issue'),
             group: 'Actions',
             keywords: ['report', 'bug', 'new', 'issue', 'feedback'],
             icon: Bug,

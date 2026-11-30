@@ -12,8 +12,8 @@ import { ChatIcon, dotPath, DotsGroup, newChatPath, RecentChatsGroup, RECENT_CHA
 /** Chat: the Dots, new chats and conversations. */
 export const chatModule: ClientModule = {
     id: MODULE_IDS.chat,
-    title: 'Chat',
-    description: 'Start a conversation with one of your socios.',
+    title: 'modules:title.chat',
+    description: 'modules.details:description.chat',
     icon: MessageCircle,
     tone: 'mint',
     order: 10,
@@ -24,12 +24,12 @@ export const chatModule: ClientModule = {
         // Rooms (CB-212): only while Settings → Rooms is on.
         { order: 35, component: RoomsGroup },
     ],
-    commands: ({ workspace, state }) => [
-        ...workspace.dots
+    commands: (context) => [
+        ...context.workspace.dots
             .filter((dot) => !dot.archivedAt)
             .map((dot): PaletteCommand => ({
                 id: `dot:${dot.id}`,
-                label: `New chat with ${dot.name}`,
+                label: context.t('modules.details:commands.new-chat', { socio: dot.name }),
                 group: 'Socios',
                 keywords: [dot.name, 'new', 'chat', 'message'],
                 icon: ({ className }) => (
@@ -46,7 +46,7 @@ export const chatModule: ClientModule = {
             })),
         // A Dot's home page (CB-89), by its name: its chats follow, as their
         // hint is its name.
-        ...workspace.dots
+        ...context.workspace.dots
             .filter((dot) => !dot.archivedAt)
             .map((dot): PaletteCommand => ({
                 id: `dot-home:${dot.id}`,
@@ -66,11 +66,11 @@ export const chatModule: ClientModule = {
                 searchOnly: true,
                 run: ({ navigate }) => navigate(dotPath(dot)),
             })),
-        ...shownChats(workspace.conversations, state).map((thread, index): PaletteCommand => ({
+        ...shownChats(context.workspace.conversations, context.state).map((thread, index): PaletteCommand => ({
             id: `chat:${thread.id}`,
             label: thread.title,
-            group: thread.kind === 'room' && roomsOn(state) ? 'Rooms' : 'Recent chats',
-            hint: workspace.dots.find((dot) => dot.id === thread.dotId)?.name,
+            group: thread.kind === 'room' && roomsOn(context.state) ? 'Rooms' : 'Recent chats',
+            hint: context.workspace.dots.find((dot) => dot.id === thread.dotId)?.name,
             keywords: ['chat', 'conversation'],
             icon: ({ className }) => <ChatIcon thread={thread} className={className} />,
             searchOnly: index >= RECENT_CHATS,

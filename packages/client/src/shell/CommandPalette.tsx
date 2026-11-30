@@ -97,7 +97,8 @@ const knownGroup = (group: string): group is keyof typeof GROUP_HEADINGS => Obje
  * types: below the instant ones, never moving them.
  */
 export const CommandPalette = onDemand(
-    ['shell.palette', 'shell.help'],
+    // The modules' descriptions and commands (modules.details) too: Home inlines them, other pages load them here.
+    ['shell.palette', 'shell.help', 'modules.details'],
     function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
         const { t } = useTranslation(['shell.palette']);
         const heading = (group: string) =>
@@ -232,7 +233,7 @@ export const CommandPalette = onDemand(
                     <CommandEmpty>
                         {remote.pending
                             ? searchers.length === 1
-                                ? searchers[0]!.search!.waiting
+                                ? searchers[0]!.search!.waiting(context)
                                 : t('shell.palette:searching')
                             : t('shell.palette:nothing')}
                     </CommandEmpty>

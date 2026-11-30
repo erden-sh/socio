@@ -12,8 +12,8 @@ import type { ClientModule } from '../types';
  */
 export const mediaModule: ClientModule = {
     id: MODULE_IDS.media,
-    title: 'Media',
-    description: 'Your files and chat attachments, and which socios can read them.',
+    title: 'modules:title.media',
+    description: 'modules.details:description.media',
     icon: Images,
     tone: 'sky',
     order: 46,

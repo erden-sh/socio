@@ -32,8 +32,9 @@ export function megabytes(bytes: number) {
 /**
  * The "Continuous copy: …" line (CB-109): Litestream's copy of the
  * database, the write-ahead log's size and its alert level other than ok
- * (CB-315). Its words are `settings.backups`, which every page has: the
- * Platform page shows the line too.
+ * (CB-315). Its words are `settings.backups`, which no route inlines: the
+ * cards that show the line (Service setup, the Platform page's Continuous
+ * copy) load them on demand.
  */
 export function useContinuousLine() {
     const { t } = useTranslation(['settings.backups']);

@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
+import { getI18n } from 'react-i18next';
 import { RouterProvider } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -99,9 +100,12 @@ const ON_DEMAND = [
 const LIVE_CHAT = ['chat', 'chat.composer', 'chat.model', 'chat.trace', 'voice'];
 // Shared words the shell loads on demand: the role under the sidebar's name.
 const SHARED = ['roles'];
-// Another module's words a chat loads on demand: the approval cards' (the
-// Approvals pages inline them).
-const CHAT_ELSEWHERE = ['approvals.card'];
+// Another module's words a chat loads on demand: the approval cards' and a
+// socio access request's (the Approvals pages inline them).
+const CHAT_ELSEWHERE = ['approvals.card', 'settings.shared'];
+// The modules' descriptions and palette commands: Home inlines them, the
+// palette loads them on demand elsewhere.
+const MODULES_ELSEWHERE = ['modules.details'];
 const manifest = {
     release: '1.0.0',
     locales: {
@@ -110,7 +114,13 @@ const manifest = {
             ns: Object.fromEntries(
                 readdirSync(locales)
                     .map((name) => name.slice(0, -'.json'.length))
-                    .filter((ns) => !inlined.has(ns) || LIVE_CHAT.includes(ns) || CHAT_ELSEWHERE.includes(ns))
+                    .filter(
+                        (ns) =>
+                            !inlined.has(ns) ||
+                            LIVE_CHAT.includes(ns) ||
+                            CHAT_ELSEWHERE.includes(ns) ||
+                            MODULES_ELSEWHERE.includes(ns),
+                    )
                     .map((ns) => [ns, { hash: 'test', sourceHash: 'test' }]),
             ),
         },
@@ -137,7 +147,8 @@ const workspace = {
     spaces: [],
     dots: [{ id: 'd1', name: 'Bob', instructions: '', spaceIds: [], createdAt: 1 }],
     conversations: [{ id: 'c1', dotId: 'd1', ownerId: 'u-ada', title: 'Gamma', createdAt: 2 }],
-    setup: { model: true, voice: false, telegram: 'not_configured', missing: [] },
+    // Telegram online: its sidebar item and status badge show.
+    setup: { model: true, voice: false, telegram: 'online', missing: [] },
     calls: [],
     preferences: {},
 } as unknown as WorkspaceState;
@@ -225,7 +236,10 @@ beforeEach(() => {
     vi.stubGlobal('fetch', async (input: string) => {
         const file = /^\/i18n\/en-XA\/(.+)\.test\.json$/.exec(String(input));
         if (file) {
-            return ON_DEMAND.includes(file[1]!) || LIVE_CHAT.includes(file[1]!) || SHARED.includes(file[1]!)
+            return ON_DEMAND.includes(file[1]!) ||
+                LIVE_CHAT.includes(file[1]!) ||
+                SHARED.includes(file[1]!) ||
+                MODULES_ELSEWHERE.includes(file[1]!)
                 ? Response.json(pseudo(file[1]!))
                 : new Response('', { status: 404 });
         }
@@ -322,8 +336,10 @@ it('renders the sign-in screen in en-XA with only its namespaces', async () => {
 it('renders Home, the header and the chat sidebar in en-XA with only their namespaces', async () => {
     await open('/');
     expect(untranslated(readable($('[data-slot="app-header"]'), HEADER_SKIP))).toEqual([]);
-    // The launcher's cards are the modules' own titles (the registry), and
-    // What's new and the widgets are other modules'.
+    // What's new and the widgets are other modules'. The launcher's cards
+    // are the modules' titles and descriptions (modules, modules.details):
+    // a card shows its description up to the first comma, which cuts a
+    // pseudo-locale string's closing bracket, so they're read on their own.
     expect(
         untranslated(
             readable($('[data-slot="home"]'), [
@@ -333,9 +349,34 @@ it('renders Home, the header and the chat sidebar in en-XA with only their names
             ]),
         ),
     ).toEqual([]);
+    const cards = [...document.querySelectorAll('[data-slot="module-card"]')];
+    expect(cards.length).toBeGreaterThan(5);
+    for (const card of cards) {
+        const id = card.getAttribute('data-module')!;
+        expect(untranslated([card.querySelector('[data-slot="module-card-title"]')!.textContent!]), id).toEqual([]);
+        expect(card.querySelector('[data-slot="module-card-description"]')!.textContent, id).toMatch(/^\[/);
+        expect(untranslated([card.getAttribute('title')!]), id).toEqual([]);
+    }
     expect(untranslated(readable($('[data-nav="chat-socios"]')))).toEqual([]);
     expect(untranslated(readable($('[data-nav="chat-recent"]')))).toEqual([]);
 });
+
+it.each(['/', '/dots/d1', '/chats/c1'])(
+    'renders the sidebar’s module items, their labels and badges, in en-XA from the root’s namespaces on %s',
+    async (path) => {
+        await open(path);
+        const items = [...document.querySelectorAll('[data-sidebar="sidebar"] [data-module]')];
+        expect(items.map((item) => item.getAttribute('data-module'))).toEqual(
+            expect.arrayContaining(['memories', 'issues', 'telegram', 'settings', 'help']),
+        );
+        for (const item of items) {
+            expect(item.textContent, item.getAttribute('data-module')!).toMatch(/^\[/);
+            expect(untranslated(readable(item)), item.getAttribute('data-module')!).toEqual([]);
+        }
+        // Telegram's status badge is the modules' words too.
+        expect($('[data-module="telegram"] [data-sidebar="menu-badge"]').textContent).toMatch(/^\[/);
+    },
+);
 
 it('renders a socio’s home page in en-XA with only its namespaces', async () => {
     await open('/dots/d1');
@@ -424,6 +465,7 @@ it('loads a chat’s namespaces together with its data when navigating to it, ne
         'namespace chat.model',
         'namespace chat.report',
         'namespace rooms',
+        'namespace settings.shared',
         'namespace voice',
     ]);
     for (const event of namespaces) {
@@ -438,8 +480,9 @@ it('opens the palette, the Help menu and the connection details with their on-de
     });
     await settle();
     const palette = $('[role="dialog"]');
-    // The rows are the modules' commands (the registry), not the palette's words.
-    expect(untranslated(readable(palette, ['[cmdk-item]']))).toEqual([]);
+    // Its rows too: Go to a module, the modules' commands (modules.details, Home inlines them).
+    expect(palette.querySelectorAll('[cmdk-item]').length).toBeGreaterThan(5);
+    expect(untranslated(readable(palette))).toEqual([]);
     await act(async () => {
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
     });
@@ -449,6 +492,58 @@ it('opens the palette, the Help menu and the connection details with their on-de
     });
     await settle();
     expect(untranslated(readable($('[data-slot="shortcuts-dialog"]')))).toEqual([]);
+});
+
+it('opens the palette away from Home with the modules’ words loaded on demand', async () => {
+    await open('/dots/d1');
+    await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
+    });
+    await settle();
+    const palette = $('[role="dialog"]');
+    expect([...palette.querySelectorAll('[cmdk-item]')].map((row) => row.textContent)).toEqual(
+        expect.arrayContaining([expect.stringMatching(/^\[.*Ṁéɱöŕîéš/)]),
+    );
+    expect(untranslated(readable(palette))).toEqual([]);
+});
+
+it('switches the modules’ titles with the language, keeping the palette’s typing, and loads nothing again', async () => {
+    await open('/');
+    const i18n = getI18n();
+    // en-US's words at hand, as a page that loaded them has them.
+    for (const ns of [...routes.root!, ...routes.home!, ...ON_DEMAND, ...SHARED, ...MODULES_ELSEWHERE]) {
+        i18n.addResourceBundle('en-US', ns, JSON.parse(readFileSync(join(locales, `${ns}.json`), 'utf8')), true, true);
+    }
+    await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
+    });
+    await settle();
+    const input = $('[role="dialog"] input') as HTMLInputElement;
+    await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'mem');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await settle();
+    const item = $('[data-sidebar="sidebar"] [data-module="memories"]');
+    expect(item.textContent).toMatch(/^\[/);
+    const asked: string[] = [];
+    const fetching = globalThis.fetch;
+    vi.stubGlobal('fetch', (input: string, init?: RequestInit) => {
+        asked.push(String(input));
+        return fetching(input, init);
+    });
+    await act(async () => void (await i18n.changeLanguage('en-US')));
+    await settle();
+    // The same sidebar item and palette, now in English, with what was typed.
+    expect($('[data-sidebar="sidebar"] [data-module="memories"]')).toBe(item);
+    expect(item.querySelector('[data-slot="sidebar-menu-button"] span')!.textContent).toBe('Memories');
+    expect($('[data-module="telegram"] [data-sidebar="menu-badge"]').textContent).toBe('online');
+    expect($('[role="dialog"] input')).toBe(input);
+    expect(input.value).toBe('mem');
+    expect([...document.querySelectorAll('[role="dialog"] [cmdk-item]')].map((row) => row.textContent)).toContain(
+        'Go to Memories',
+    );
+    expect(asked.filter((url) => url.startsWith('/i18n/'))).toEqual([]);
 });
 
 /** A server render with the root's namespaces only (its instance has no backend). */

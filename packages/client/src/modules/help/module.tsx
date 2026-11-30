@@ -30,8 +30,8 @@ function GuidesItem({ close }: SlotProps['account.items']) {
 }
 export const helpModule: ClientModule = {
     id: MODULE_IDS.help,
-    title: 'Help',
-    description: 'Written help and optional product guides.',
+    title: 'modules:title.help',
+    description: 'modules.details:description.help',
     icon: BookOpen,
     tone: 'sky',
     order: 99,
@@ -39,10 +39,10 @@ export const helpModule: ClientModule = {
     sidebar: 'help',
     launcher: false,
     slots: { 'account.items': [GuidesItem] },
-    commands: () => [
+    commands: (context) => [
         {
             id: 'help:guides',
-            label: 'Getting started & guides',
+            label: context.t('modules.details:commands.guides'),
             group: 'Help',
             icon: Compass,
             keywords: ['onboarding', 'tutorial', 'tour', 'restart'],
@@ -50,7 +50,7 @@ export const helpModule: ClientModule = {
         },
         {
             id: 'help:getting-started',
-            label: 'Guide: Getting started',
+            label: context.t('modules.details:commands.getting-started'),
             group: 'Help',
             icon: Compass,
             keywords: ['onboarding', 'tour'],

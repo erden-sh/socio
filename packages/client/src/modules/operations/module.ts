@@ -13,8 +13,8 @@ import { OPS_HOME } from './sections';
  */
 export const operationsModule: ClientModule = {
     id: MODULE_IDS.operations,
-    title: 'Operations',
-    description: 'How the workspace is used, what fails and what it costs, over time.',
+    title: 'modules:title.operations',
+    description: 'modules.details:description.operations',
     icon: Gauge,
     tone: 'sky',
     order: 92,

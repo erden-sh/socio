@@ -12,8 +12,8 @@ import type { ClientModule } from '../types';
  */
 export const appsModule: ClientModule = {
     id: MODULE_IDS.apps,
-    title: 'Apps',
-    description: 'Mini apps your socios run for you, on their own addresses.',
+    title: 'modules:title.apps',
+    description: 'modules.details:description.apps',
     icon: AppWindow,
     tone: 'violet',
     order: 47,

@@ -16,6 +16,7 @@ import { openAppPath } from '../pages/page-navigation';
 import { SocioAccessCardBody, useAllowLabel } from '../settings/SocioAccessCard';
 
 import { useReportApproval, type ApprovalRegistry } from './ApprovalBar';
+import { APPROVAL_CARD_NAMESPACES } from './card-namespaces';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -204,7 +205,7 @@ export function AutoReview({ view }: { view: ApprovalView }) {
  * (CB-58), and a chat follows that turn through `onContinuation`, called
  * once the turn runs (or ran) after a decision this card saw being made.
  */
-export const ApprovalCard = inlinedOrOnDemand(['approvals.card'], WordedApprovalCard);
+export const ApprovalCard = inlinedOrOnDemand(APPROVAL_CARD_NAMESPACES, WordedApprovalCard);
 
 function WordedApprovalCard({
     id,

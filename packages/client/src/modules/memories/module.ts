@@ -7,18 +7,18 @@ import type { ClientModule } from '../types';
 /** Memories: preferences the user shares with their Dots. */
 export const memoriesModule: ClientModule = {
     id: MODULE_IDS.memories,
-    title: 'Memories',
-    description: 'Preferences you choose to share with your socios.',
+    title: 'modules:title.memories',
+    description: 'modules.details:description.memories',
     icon: BookOpen,
     tone: 'violet',
     order: 40,
     opens: { path: '/memories' },
     sidebar: 'workspace',
     badge: ({ state }) => state.memories.length,
-    commands: () => [
+    commands: (context) => [
         {
             id: 'memories:add',
-            label: 'Add memory',
+            label: context.t('modules.details:commands.add-memory'),
             group: 'Actions',
             keywords: ['new', 'memory', 'preference'],
             icon: Plus,

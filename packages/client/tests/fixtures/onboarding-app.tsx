@@ -69,8 +69,8 @@ export const exampleModules: ClientModule[] = [
     'operator',
 ].map((id) => ({
     id: id as ClientModule['id'],
-    title: id,
-    description: id,
+    title: `modules:title.${id}` as ClientModule['title'],
+    description: `modules.details:description.${id}` as ClientModule['description'],
     icon: BookOpen,
     tone: 'sky',
     order: 1,

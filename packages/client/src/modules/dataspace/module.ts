@@ -11,8 +11,8 @@ import type { ClientModule } from '../types';
  */
 export const dataModule: ClientModule = {
     id: MODULE_IDS.data,
-    title: 'Data',
-    description: 'Datasets and files your socios keep for you, and who may use them.',
+    title: 'modules:title.data',
+    description: 'modules.details:description.data',
     icon: Database,
     tone: 'emerald',
     order: 45,

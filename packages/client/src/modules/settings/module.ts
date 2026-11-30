@@ -10,9 +10,9 @@ import { SETTINGS_HOME } from './sections';
 /** Settings & setup: the settings pages under `/settings` (CB-95). */
 export const settingsModule: ClientModule = {
     id: MODULE_IDS.settings,
-    title: 'Settings',
-    navLabel: 'Settings & setup',
-    description: 'Workspace settings, the model and setup status.',
+    title: 'modules:title.settings',
+    navLabel: 'modules:nav.settings',
+    description: 'modules.details:description.settings',
     icon: Settings2,
     tone: 'slate',
     order: 90,

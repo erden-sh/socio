@@ -2,7 +2,7 @@ import type { GuideId } from '@socio/shared/onboarding';
 import { isAdmin, isOperator } from '@socio/shared/roles';
 
 import { canUse } from '../derive';
-import type { ClientModule, ModuleContext } from '../types';
+import type { ClientModule, ModuleAccessContext } from '../types';
 
 /**
  * A step of a guide. Its title and text are `onboarding.tour`'s
@@ -57,7 +57,7 @@ const step = (id: StepId, article: string, rest: Partial<GuideStep> = {}): Guide
 });
 
 /** Authored product guidance only: no user content becomes popover HTML. */
-export function availableGuides(context: ModuleContext, modules: readonly ClientModule[]): Guide[] {
+export function availableGuides(context: ModuleAccessContext, modules: readonly ClientModule[]): Guide[] {
     const { workspace, configured } = context;
     const socio = workspace.dots.find((d) => !d.archivedAt);
     const space = workspace.spaces[0];
