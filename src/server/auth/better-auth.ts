@@ -1817,14 +1817,19 @@ export class BetterAuthProvider implements AuthProvider {
         const email =
             inForce.emailLinks && this.allSenders().some((sender) => sender.via === 'email' && running(sender));
         const telegram = inForce.signInLink && this.senders.some((sender) => sender.via !== 'email' && running(sender));
+        // The sheet opens the web's sign-in, so it is offered only when the web has a way in the app
+        // lacks: a passkey, or a sign-in provider (SSO, OIDC, Google and the like; the app signs in with
+        // none of them itself). The app's own are the password form and sign-in codes, which go by the
+        // same senders as the web's links. Sign-up and the password reset aren't ways in: the app never
+        // offers sign-up, and its "Forgot password?" opens the web without the sheet.
+        const providers = settings.providers.some(({ id }) => inForce.providers.includes(id));
         return {
             id: this.workspaceId(),
             origin: settings.origin,
             methods: {
                 password: inForce.password,
                 passkey: inForce.passkey,
-                // The sheet signs in through the web, whatever the web's way in.
-                sheet: true,
+                sheet: inForce.passkey || providers,
                 signInCodes: email ? ('email' as const) : telegram ? ('telegram' as const) : null,
                 addDevice: appLinkVariant(settings.origin, settings) !== null,
                 // CB-570: verified by the cloud now, and on in the access policy.

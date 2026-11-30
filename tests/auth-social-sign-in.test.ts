@@ -878,6 +878,19 @@ describe('the manifest', () => {
         b.savePolicy({});
         expect((await b.manifest()).methods.social).toEqual([]);
     });
+
+    it('doesn’t offer the sheet for Google and Apple: the app signs in with them itself', async () => {
+        const b = await brain();
+        b.savePolicy({ passkey: false });
+        expect((await b.manifest()).methods).toMatchObject({
+            password: true,
+            passkey: false,
+            sheet: false,
+            social: ['google', 'apple'],
+        });
+        b.savePolicy({});
+        expect((await b.manifest()).methods).toMatchObject({ passkey: true, sheet: true });
+    });
 });
 
 it('logs no token, subject or email', async () => {
