@@ -29,6 +29,10 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### Changed
+
+- **The release workflow can be tried without publishing.** Only plain vX.Y.Z tags publish a release or copy images to the public registry; a manual run builds everything as a dry run.
+
 ## v0.60.1 (2026-11-29)
 
 Socios using Gemini can use tools, and every release image now runs on ARM servers as well as x86 and is published to a public registry. Android apps older than 0.2.10 are asked to update.

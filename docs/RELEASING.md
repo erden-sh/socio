@@ -62,6 +62,18 @@ with the digest the release's GHCR tag has (the workflow's summary lists both). 
 
 The copy is `scripts/publish-public-images.sh`, which the workflow calls for each image. To mirror a tag that already exists, or retry one, run it by hand with regctl installed: `scripts/publish-public-images.sh vX.Y.Z [image ...]` (all five without images). It logs in with `GHCR_USERNAME`/`GHCR_TOKEN` and `SOCIO_REGISTRY_USERNAME`/`SOCIO_REGISTRY_PASSWORD` when they are set, otherwise with regctl's own logins. It fails unless the public digest equals GHCR's and the index fetches by digest without a login. The public registry is a Cloudflare Worker with a body limit of about 100 MB, so never push to it with `docker push`, buildx or crane: regctl uploads layers in 50 MB chunks. A `docker login dcr.socio.sh` that succeeds proves nothing, since the registry's `/v2/` answers anonymously.
 
+## Trying the release workflow
+
+**Never push a test tag.** Any tag starting with `v` and a digit runs the release workflow; a test tag once published a public GitHub Release marked Latest. Only a plain `vX.Y.Z` tag (checked against `^v[0-9]+\.[0-9]+\.[0-9]+$` by the workflow's first job, `plan`) creates the GitHub Release or copies images to dcr.socio.sh. Any other `v` tag still builds the images and tags them on GHCR, but publishes nothing, and the run's summary says so.
+
+To try the workflow, run it by hand as a dry run instead:
+
+```sh
+gh workflow run release-images.yml -R erden-sh/socio -f ref=<branch or commit>
+```
+
+or **Run workflow** on the workflow's Actions page. `ref` defaults to `main`, `dry_run` to true. A dry run checks out `ref` and builds all five images for linux/amd64 and linux/arm64 exactly as a release does, pushing each to GHCR by digest only (no tag, and no build cache written). The merge job then assembles each image's index with `docker buildx imagetools create --dry-run`, which pushes nothing, checks it holds one linux/amd64 and one linux/arm64 image, and lists in the run summary the tag, public copy and GitHub Release a release would have made. `verify`, `release` and `publish-public` are skipped. A manual run can never publish: with `dry_run` off it fails before building anything.
+
 ## When images need rebuilding
 
 Build from the tag (`scripts/build-images.mjs`).
