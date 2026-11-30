@@ -6,6 +6,7 @@ import { RouterProvider, type RouteObject } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import type { ModuleId } from '@socio/shared/modules';
+import { searchCommands } from '@socio/shared/search/rank';
 import type { AgentRunSummary, Role, State, WorkspaceState } from '@socio/shared/types';
 
 import { ModulesProvider } from '../src/modules/context';
@@ -24,7 +25,7 @@ import { isPaletteShortcut } from '../src/shell/CommandPalette';
 
 import { createTestRouter } from './helpers/app-router';
 import { memoriesOf } from './helpers/memories';
-import { moduleT } from './helpers/module-t';
+import { moduleT, moduleTIn } from './helpers/module-t';
 
 vi.mock('@copilotkit/react-core/v2', () => ({
     CopilotKitProvider: ({ children }: { children: unknown }) => children,
@@ -309,6 +310,21 @@ it('derives the sidebar, launcher, palette and slots from the registry', () => {
     ]);
     expect(labels).not.toContain('Go to Ask a socio');
     expect(labels).toContain('Ask a socio about this screen');
+});
+
+it('finds a command by its words in the person’s language and, in every locale, in English', () => {
+    // Spanish words for the guides only; the rest falls back to en-US.
+    const t = moduleTIn('es-419', { 'modules.details': { keywords: { guides: 'recorrido guiado' } } });
+    const commands = moduleCommands(clientModules, { ...contextFor('admin'), t });
+    for (const query of ['recorrido guiado', 'guiado', 'tutorial', 'onboarding']) {
+        expect(
+            searchCommands(commands, query).map((command) => command.id),
+            query,
+        ).toContain('help:guides');
+    }
+    // The other commands keep their English words in Spanish too.
+    expect(searchCommands(commands, 'feedback').map((command) => command.id)).toContain('issues:new');
+    expect(searchCommands(commands, 'preference').map((command) => command.id)).toContain('memories:add');
 });
 
 it('opens the palette on Cmd/Ctrl+K, except where an editor took the key', () => {

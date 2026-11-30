@@ -161,6 +161,7 @@
                 "packages/client/src/modules/*/module.tsx",
                 "packages/client/src/shell/**",
                 "packages/client/src/root.tsx",
+                "packages/client/src/components/app-sidebar.tsx",
                 "packages/client/src/components/nav-user.tsx",
                 "packages/client/src/components/confirm-delete.tsx",
                 "packages/client/src/components/charts/SeriesChart.tsx",

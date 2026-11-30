@@ -639,6 +639,10 @@
         "label": "App · Search palette",
         "where": "The search and command palette, opened with a keyboard shortcut (Ctrl K) or the header's search, that finds socios, chats, pages, issues and commands as you type, grouped under headings."
     },
+    "shell.sidebar": {
+        "label": "Navigation · Sidebar",
+        "where": "The sidebar on every page: the workspace's name at the top, its New chat and Search buttons, the headings of its sections (Workspace, Apps, Integrations…), and the header's button that opens, folds or unfolds it."
+    },
     "shell.sign-in": {
         "label": "App · Sign-in screen",
         "where": "The screen shown before you are signed in: sign in with a password, passkey, provider or Telegram link, create an account, reset a password, open a one-time sign-in link, and set a new password."

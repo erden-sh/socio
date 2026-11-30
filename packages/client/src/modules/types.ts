@@ -56,6 +56,8 @@ export type ModuleNavKey = `modules:nav.${keyof Modules['nav'] & string}`;
 export type ModuleMemberTitleKey = `modules:member-title.${keyof Modules['member-title'] & string}`;
 /** A module's one line (`modules.details:description.<id>`). */
 export type ModuleDescriptionKey = `modules.details:description.${keyof Details['description'] & string}`;
+/** A palette command's search words (`modules.details:keywords.<command>`), see `searchWords`. */
+export type ModuleKeywordsKey = `modules.details:keywords.${keyof Details['keywords'] & string}`;
 /** The line members see (`modules.details:member-description.<id>`). */
 export type ModuleMemberDescriptionKey =
     `modules.details:member-description.${keyof Details['member-description'] & string}`;

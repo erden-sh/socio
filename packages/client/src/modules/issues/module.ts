@@ -5,6 +5,7 @@ import { issueKey, type IssueTitle } from '@socio/shared/issues/issue-types';
 import { MODULE_IDS } from '@socio/shared/modules';
 
 import { api } from '../../lib/api';
+import { searchWords } from '../derive';
 import type { ClientModule, PaletteCommand } from '../types';
 
 import { DotFilings } from './DotFilings';
@@ -37,7 +38,7 @@ export const issuesModule: ClientModule = {
             id: 'issues:new',
             label: context.t('modules.details:commands.file-issue'),
             group: 'Actions',
-            keywords: ['report', 'bug', 'new', 'issue', 'feedback'],
+            keywords: searchWords(context, 'modules.details:keywords.file-issue'),
             icon: Bug,
             run: () => openReport(),
         },

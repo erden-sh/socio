@@ -1,6 +1,7 @@
 import { AppWindow, Puzzle, type LucideIcon } from 'lucide-react';
 import type { ComponentType } from 'react';
 
+import { SOURCE_LOCALE } from '@socio/i18n/registry';
 import { formatNumber } from '@socio/shared/locale';
 
 import type {
@@ -8,6 +9,7 @@ import type {
     ModuleAccessContext,
     ModuleContext,
     ModuleId,
+    ModuleKeywordsKey,
     ModuleTarget,
     PaletteCommand,
     SidebarSection,
@@ -49,6 +51,15 @@ export const moduleTitle = (module: ClientModule, context: ModuleContext) =>
 
 export const moduleDescription = (module: ClientModule, context: ModuleContext) =>
     context.t((!context.admin && module.memberDescription) || module.description);
+
+/**
+ * A palette command's search words: the person's language's and en-US's,
+ * so English words find it in every locale. Each is one string of words
+ * (`modules.details:keywords.*`); the palette matches within it.
+ */
+export const searchWords = (context: ModuleContext, key: ModuleKeywordsKey) => [
+    ...new Set([context.t(key), context.t(key, { lng: SOURCE_LOCALE })]),
+];
 
 export const moduleTarget = (module: ClientModule, context: ModuleContext): ModuleTarget =>
     typeof module.opens === 'function' ? module.opens(context) : module.opens;

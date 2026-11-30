@@ -38,5 +38,17 @@
         "guides": "Getting started & guides",
         "getting-started": "Guide: Getting started"
     },
-    "searching-pages": "Searching pages…"
+    "searching-pages": "Searching pages…",
+    "keywords": {
+        "ask": "assistant help question panel socio",
+        "file-issue": "report bug new issue feedback",
+        "add-memory": "new memory preference",
+        "new-chat": "new chat message",
+        "socio-home": "home chats goals schedules",
+        "chat": "chat conversation",
+        "space": "space",
+        "page": "page",
+        "guides": "onboarding tutorial tour restart",
+        "getting-started": "onboarding tour"
+    }
 }
