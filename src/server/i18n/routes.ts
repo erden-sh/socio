@@ -19,7 +19,7 @@ const matches = (header: string | undefined, etag: string) =>
 
 const missing = (c: Context<AppEnv>) => {
     c.header('Cache-Control', 'no-store');
-    return c.json({ error: 'Not found.' }, 404);
+    return c.json({ error: 'Not found.', code: 'i18n.file_not_found' }, 404);
 };
 
 /** The body for the request's Accept-Encoding: Brotli, then gzip, then plain. */

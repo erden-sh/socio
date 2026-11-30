@@ -40,8 +40,10 @@ function failure(c: Context<AppEnv>, error: unknown, operation: string) {
         if (error.code) {
             return c.json(errorBody(error.message, error.code, errorParamsOf(error)), error.status);
         }
-        // A sign-in request's own words (ChatGPT's connect): English only.
-        return c.json({ error: error.message }, error.status);
+        // A sign-in request's own words (ChatGPT's connect, the only ByoError
+        // without a code): the English stays the provider's, and the code is
+        // one generic failure a translation can say in its own words.
+        return c.json({ error: error.message, code: 'inference.chatgpt_sign_in_failed' }, error.status);
     }
     reportFailure(operation, [safeFailure(error)]);
     return c.json({ error: 'This connection could not be completed.', code: 'inference.connection_failed' }, 502);
