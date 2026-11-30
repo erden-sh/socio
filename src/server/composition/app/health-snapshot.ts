@@ -9,8 +9,12 @@
  * new one listened. Now a call only reads this snapshot. A call that finds
  * it older than `refreshMs` schedules a reload after it answers; one runs
  * at a time, and none while `free` says the database would make it wait.
- * Past `staleMs` the snapshot is not served at all: the check still
- * answers, without the details.
+ * A reload runs through `run`, which gives its statements no busy wait,
+ * so a lock taken after `free` answered fails it at once rather than
+ * blocking the thread; one that ends with the database busy is dropped,
+ * since its sources may have hidden a failed read. Either way the old
+ * details stay. Past `staleMs` the snapshot is not served at all: the
+ * check still answers, without the details.
  */
 
 /** How often a call to `/healthz` reloads the details. */
@@ -29,6 +33,8 @@ export interface HealthSnapshotOptions<T> {
     load: () => Promise<T>;
     /** Whether a load may run now without waiting on a lock (`readsWithoutWaiting`); always by default. */
     free?: () => boolean;
+    /** How a load runs (`withBusyTimeout` at 0 on the shared connection); as it is by default. */
+    run?: <R>(load: () => Promise<R>) => Promise<R>;
     refreshMs?: number;
     staleMs?: number;
     now?: () => number;
@@ -92,7 +98,13 @@ export class HealthSnapshot<T> {
         }
         const started = this.now();
         try {
-            this.value = await this.options.load();
+            const { load, run } = this.options;
+            const value = await (run ? run(load) : load());
+            // Busy again by the end: a source may have swallowed a failed read.
+            if (this.options.free && !this.options.free()) {
+                return false;
+            }
+            this.value = value;
             this.at = started;
             this.failing = false;
             return true;

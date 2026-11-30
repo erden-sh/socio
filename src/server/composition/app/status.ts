@@ -8,7 +8,7 @@
  */
 import { Context, Effect, Layer } from 'effect';
 
-import { readsWithoutWaiting } from '@socio/data/lock-probe';
+import { readsWithoutWaiting, withBusyTimeout } from '@socio/data/lock-probe';
 import { callsSetup } from '@socio/foundation/voice/speech-provider';
 import {
     dictationSetup,
@@ -320,7 +320,16 @@ const AppStatusLive = Layer.effect(
             dictation: () => dictation,
             backups: () => ports.backups.peek(),
             draining: () => ports.draining.get(),
-            ...(databasePath ? { snapshot: { free: () => readsWithoutWaiting(databasePath) } } : {}),
+            // CB-318: the snapshot's reloads never wait on a lock: skipped
+            // while the file is busy, and with no busy wait while they run.
+            ...(databasePath
+                ? {
+                      snapshot: {
+                          free: () => readsWithoutWaiting(databasePath),
+                          run: (load) => withBusyTimeout(store.connection, 0, load),
+                      },
+                  }
+                : {}),
         });
         ports.setup.fill({ setup: (userId) => status.setup(userId) });
         return AppStatus.of(status);

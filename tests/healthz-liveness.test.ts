@@ -10,7 +10,7 @@ import { DatabaseSync, StatementSync } from 'node:sqlite';
 import { Context } from 'effect';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { readsWithoutWaiting } from '@socio/data/lock-probe';
+import { readsWithoutWaiting, withBusyTimeout } from '@socio/data/lock-probe';
 
 import { HEALTH_REFRESH_MS, HEALTH_STALE_MS, HealthSnapshot } from '../src/server/composition/app/health-snapshot.js';
 import { AppStatus } from '../src/server/composition/app/status.js';
@@ -59,10 +59,11 @@ function wedgeDatabase(ms: number) {
     return counts;
 }
 
-async function served() {
+/** A runtime over the app's database file (`database`: a connection the test opened on it). */
+async function served(open?: (path: string) => DatabaseSync) {
     const dir = tempDir();
     const path = testDatabaseFile(join(dir, 'app.db'));
-    const t = await makeTestRuntime({ database: path, app: {} });
+    const t = await makeTestRuntime({ database: open ? open(path) : path, app: {} });
     cleanups.push(() => t.dispose());
     mountProcessRoutes(t.app, t.edge, { state: 'leader' } as LeaderLease);
     const status = Context.get(t.edge.services, AppStatus);
@@ -102,7 +103,7 @@ describe('/healthz', () => {
         await status.health();
         expect(slow.statements).toBeGreaterThan(0);
         expect(performance.now() - deep).toBeGreaterThanOrEqual(200);
-    });
+    }, 60_000);
 
     it('stays 200 with only liveness and draining when the details are stale', async () => {
         const { app, platform } = await served();
@@ -116,7 +117,51 @@ describe('/healthz', () => {
         const body = await response.json();
         expect(body).toMatchObject({ ok: true, details: 'stale', draining: true, leader: 'leader' });
         expect(body).not.toHaveProperty('dataKey');
-    });
+    }, 60_000);
+
+    it('keeps answering when a lock is taken after the probe: the reload fails at once and the old details stay', async () => {
+        // A rollback journal, where an exclusive lock keeps readers out (WAL
+        // readers aren't blocked by a writer), on the connection the app shares.
+        let main: DatabaseSync | undefined;
+        let holder: DatabaseSync | undefined;
+        const { app, status } = await served((path) => {
+            main = new DatabaseSync(path);
+            main.exec('PRAGMA journal_mode=DELETE; PRAGMA busy_timeout=5000');
+            holder = new DatabaseSync(path);
+            cleanups.push(
+                () => holder!.close(),
+                () => main!.close(),
+            );
+            return main;
+        });
+        expect(main!.prepare('PRAGMA journal_mode').get()).toEqual({ journal_mode: 'delete' });
+        // The probe's own connection closes after its read succeeded: the
+        // lock is taken just then, between the probe and the reload's reads.
+        let armed = true;
+        const close = DatabaseSync.prototype.close;
+        vi.spyOn(DatabaseSync.prototype, 'close').mockImplementation(function (this: DatabaseSync) {
+            close.call(this);
+            if (armed && this !== main && this !== holder) {
+                armed = false;
+                holder!.exec('BEGIN EXCLUSIVE');
+                cleanups.push(() => holder!.exec('ROLLBACK'));
+            }
+        });
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+        const started = performance.now();
+        const reloading = status.refreshHealth();
+        const response = await app.request('/healthz');
+        expect(await reloading).toBe(false);
+        expect(performance.now() - started).toBeLessThan(2000);
+        expect(armed).toBe(false);
+        expect(response.status).toBe(200);
+        expect(await response.json()).toMatchObject({ ok: true, dataKey: 'not_set', leader: 'leader' });
+        expect(status.liveness()).toMatchObject({ ok: true, dataKey: 'not_set' });
+        expect(status.liveness()).not.toHaveProperty('details');
+        // The shared connection waits as before once the reload is over.
+        expect(main!.prepare('PRAGMA busy_timeout').get()).toEqual({ timeout: 5000 });
+    }, 60_000);
 });
 
 describe('readsWithoutWaiting', () => {
@@ -137,6 +182,33 @@ describe('readsWithoutWaiting', () => {
 
     it('says no for a file that is not there', () => {
         expect(readsWithoutWaiting(join(tempDir(), 'missing.db'))).toBe(false);
+    });
+});
+
+describe('withBusyTimeout', () => {
+    it('fails a read at once while another connection holds the file, then puts the wait back', async () => {
+        const path = join(tempDir(), 'busy.db');
+        const db = new DatabaseSync(path);
+        const holder = new DatabaseSync(path);
+        cleanups.push(
+            () => holder.close(),
+            () => db.close(),
+        );
+        db.exec('PRAGMA journal_mode=DELETE; PRAGMA busy_timeout=5000; CREATE TABLE t (x)');
+        holder.exec('BEGIN EXCLUSIVE');
+        const started = performance.now();
+        await expect(
+            withBusyTimeout(db, 0, async () => {
+                await Promise.resolve();
+                return db.prepare('SELECT count(*) AS n FROM t').get();
+            }),
+        ).rejects.toThrow(/locked|busy/i);
+        expect(performance.now() - started).toBeLessThan(1000);
+        expect(db.prepare('PRAGMA busy_timeout').get()).toEqual({ timeout: 5000 });
+        holder.exec('ROLLBACK');
+        expect(await withBusyTimeout(db, 0, async () => db.prepare('SELECT count(*) AS n FROM t').get())).toEqual({
+            n: 0,
+        });
     });
 });
 
@@ -235,6 +307,34 @@ describe('HealthSnapshot', () => {
         expect(s.read()).toEqual({ state: 'fresh', value: 1 });
         advance(HEALTH_STALE_MS);
         expect(s.read()).toEqual({ state: 'stale' });
+    });
+
+    it('loads through run, and drops a load that ends with the database busy', async () => {
+        let free = true;
+        const runs: string[] = [];
+        let loads = 0;
+        const s = new HealthSnapshot({
+            load: async () => {
+                loads++;
+                // A lock taken mid-load, whose failed read a source swallowed.
+                free = loads !== 2;
+                return loads;
+            },
+            free: () => free,
+            run: (load) => {
+                runs.push('run');
+                return load();
+            },
+            defer: () => {},
+            log: () => {},
+        });
+        expect(await s.refresh()).toBe(true);
+        expect(await s.refresh()).toBe(false);
+        expect(s.read()).toEqual({ state: 'fresh', value: 1 });
+        expect(runs).toHaveLength(2);
+        free = true;
+        expect(await s.refresh()).toBe(true);
+        expect(s.read()).toEqual({ state: 'fresh', value: 3 });
     });
 
     it('runs one load at a time', async () => {
