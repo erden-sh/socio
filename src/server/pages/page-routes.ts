@@ -13,7 +13,7 @@ import { isAdmin } from '@socio/shared/roles';
 
 import type { DataSpaceShape } from '../dataspace/contract.js';
 import { MediaError, type MediaEmbedsShape } from '../media/contract.js';
-import { SPACE_NOT_FOUND, SpaceAccessError } from '../spaces/contract.js';
+import { SpaceAccessError } from '../spaces/contract.js';
 
 import type { PageConversationsShape, PageCountersShape, PageMovesShape } from './contract.js';
 import { movePage } from './page-moves.js';
@@ -24,24 +24,11 @@ import { pagesViews, spaceItemsView, spaceItemsVersion } from './views.js';
 const MB = 1048576;
 
 /**
- * Pages' codes for the Space checks' refusals, by their English: Spaces'
- * own error has no code yet. Any other answers `pages.space_refused`, which
- * still shows the server's words in en-US.
- */
-const SPACE_REFUSALS: Readonly<Record<string, string>> = {
-    [SPACE_NOT_FOUND]: 'pages.space_not_found',
-    'Only this Space’s editors can do that.': 'pages.space_editors_only',
-};
-
-/**
  * A caught refusal's answer: its English, its code (a move's `page_changed`,
- * the `pages.` and `media.` codes, or Pages' for a Space check) and its
+ * the `pages.` and `media.` codes, a Space check's `spaces.` ones) and its
  * params when it has them.
  */
 function refusal(error: PageError | SpaceAccessError | MediaError) {
-    if (error instanceof SpaceAccessError) {
-        return errorBody(error.message, SPACE_REFUSALS[error.message] ?? 'pages.space_refused');
-    }
     return error.code ? errorBody(error.message, error.code, errorParamsOf(error)) : { error: error.message };
 }
 

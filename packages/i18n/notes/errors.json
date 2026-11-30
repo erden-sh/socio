@@ -801,7 +801,5 @@
     "pages.conversation_page_invalid": "A chat was saved as a page with a missing or too long title (160 characters max) or a malformed parent page. Shown in the chat's Save as page dialog.",
     "pages.invalid_json": "A pages request's body was not valid JSON; rarely seen. \"JSON\" is a format's name: keep it.",
     "pages.conversation_not_owned": "The chat a page action refers to doesn't exist or belongs to someone else. Shown on a review card or in the Save as page dialog. \"socio\" is a product name.",
-    "pages.operation_failed": "A page action failed for an internal reason (often the AI model setup). The draft is kept. Shown wherever the page action was started (page editor, review card, Save as page).",
-    "pages.space_editors_only": "A Space reader tried to change a page or the Space's pages; only its editors may. Shown on a page or in the Space's pages. \"Space\" is a product noun.",
-    "pages.space_refused": "The Space refused a page request for a reason with no words of its own here (the server's own words show in English). Shown on a page or in a Space's pages. \"Space\" is a product noun."
+    "pages.operation_failed": "A page action failed for an internal reason (often the AI model setup). The draft is kept. Shown wherever the page action was started (page editor, review card, Save as page)."
 }

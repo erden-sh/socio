@@ -3007,8 +3007,6 @@ export interface EnglishResources {
             invalid_json: 'Invalid JSON request.';
             conversation_not_owned: 'Conversation does not belong to this socio and owner.';
             operation_failed: 'Page operation could not complete. Check the model setup or retry; your draft has not been discarded.';
-            space_editors_only: 'Only this Space’s editors can do that.';
-            space_refused: 'You can’t do that in this Space.';
         };
     };
     help: {

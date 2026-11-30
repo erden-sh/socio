@@ -143,7 +143,7 @@ it('refuses pictures nobody may add here, in image words', async () => {
     // A Space the person can't read: as for one that isn't there.
     const outside = await f.image('nina', f.space, { fileId: await f.file('nina', 'n.png', PNG) });
     expect(outside.status).toBe(404);
-    expect(await outside.json()).toEqual({ error: 'Space not found.', code: 'pages.space_not_found' });
+    expect(await outside.json()).toEqual({ error: 'Space not found.', code: 'spaces.not_found' });
     // Someone else's file, or none: not found.
     for (const fileId of ['no-such-file', await f.file('mo', 'mo.png', PNG)]) {
         const missing = await f.image('ada', f.space, { fileId });
