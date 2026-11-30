@@ -23,6 +23,8 @@ const endpoint = {
     baseUrl: 'http://model.test/v1/',
     apiKey: 'unused',
     model: 'qwen-test',
+    // The replies below are Chat Completions answers.
+    wireApi: 'chat' as const,
     titleModelOptions: { chat_template_kwargs: { enable_thinking: false } },
 };
 
@@ -90,6 +92,36 @@ it('names a conversation once, after its first successful run', async () => {
         chat_template_kwargs: { enable_thinking: false },
     });
     expect(body.messages[1].content).toBe('User: Back up SQLite?\n\nAssistant: Use the backup API.');
+});
+
+it('names a conversation on the Responses API, thinking still off for Qwen on vLLM', async () => {
+    const answer = async () =>
+        Response.json({
+            output: [
+                { type: 'reasoning', id: 'rs_1', summary: [] },
+                {
+                    type: 'message',
+                    role: 'assistant',
+                    content: [{ type: 'output_text', text: 'Safely Backing Up SQLite' }],
+                },
+            ],
+        });
+    const urls: string[] = [];
+    const f = fixture(answer, { ...endpoint, wireApi: undefined });
+    const titler = f.titler as unknown as { fetchImpl: (url: string, init: RequestInit) => Promise<Response> };
+    const sent = titler.fetchImpl;
+    titler.fetchImpl = (url, init) => (urls.push(url), sent(url, init));
+    await f.run(new ScriptAgent('Use the backup API.'), 'r1');
+    expect(await f.title()).toBe('Safely Backing Up SQLite');
+    expect(urls).toEqual(['http://model.test/v1/responses']);
+    expect(JSON.parse(String(f.requests[0].body))).toEqual({
+        chat_template_kwargs: { enable_thinking: false },
+        model: 'qwen-test',
+        max_output_tokens: 1024,
+        instructions: expect.stringContaining('Write a short title'),
+        input: [{ role: 'user', content: 'User: Back up SQLite?\n\nAssistant: Use the backup API.' }],
+        store: false,
+    });
 });
 
 it('names a conversation whose first message carries attachments by their names', async () => {

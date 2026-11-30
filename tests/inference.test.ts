@@ -317,12 +317,14 @@ it('builds the shared model from the backend: adapter, capabilities, completion 
         label: 'Homelab',
         model: 'qwen',
         capabilities: { acceptsImages: true, maxImages: 2 },
-        modelOptions: { max_completion_tokens: 2200 },
+        // The Responses API: no wire API set anywhere.
+        modelOptions: { max_output_tokens: 2200 },
         chatCompletions: {
             baseUrl: backend.baseUrl,
             apiKey: backend.apiKey,
             model: 'qwen',
             titleModelOptions: { think: false },
+            wireApi: 'responses',
         },
     });
     expect(resolution.model.adapter().model).toBe('qwen');
@@ -338,7 +340,7 @@ it('skips titles while there is no shared backend', async () => {
     const thread = workspace.bindThread('thread', workspace.dots()[0].id, 'A question', 'bob');
     const requests: string[] = [];
     // The default shared backend, absent at first.
-    const shared: { endpoint?: { baseUrl: string; model: string } } = {};
+    const shared: { endpoint?: { baseUrl: string; model: string; wireApi?: 'chat' } } = {};
     const titler = new ThreadTitler(
         workspace,
         runner,
@@ -363,7 +365,8 @@ it('skips titles while there is no shared backend', async () => {
     await titler.idle();
     expect(requests).toEqual([]);
     expect(workspace.isTitled(thread.id)).toBe(false);
-    shared.endpoint = { baseUrl: 'http://orion.invalid/v1', model: 'qwen' };
+    // The reply above is a Chat Completions answer.
+    shared.endpoint = { baseUrl: 'http://orion.invalid/v1', model: 'qwen', wireApi: 'chat' };
     run(thread.id, 'finished');
     await titler.idle();
     expect(requests).toEqual(['http://orion.invalid/v1/chat/completions']);

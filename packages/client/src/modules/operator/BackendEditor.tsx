@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router';
 import { toast } from 'sonner';
 
 import { useTranslation } from '@socio/i18n/react';
-import type { BackendInput, InferenceBackendView } from '@socio/shared/inference';
+import { DEFAULT_WIRE_API, type BackendInput, type InferenceBackendView, type WireApi } from '@socio/shared/inference';
 import { formatNumber } from '@socio/shared/locale';
 
 import { api } from '../../lib/api';
@@ -38,7 +38,14 @@ export const inputOf = (backend: InferenceBackendView): BackendInput => ({
     maxCompletionTokens: backend.capabilities.maxCompletionTokens ?? null,
     contextWindow: backend.capabilities.contextWindow ?? null,
     titleModelOptions: backend.config.titleModelOptions ?? null,
+    // The explicit choice only: a backend without one keeps following the
+    // deployment's default (OPENAI_WIRE_API).
+    wireApi: backend.config.wireApi ?? null,
 });
+
+/** A native select's look, as the Updates card's. 16 px below md, so iOS doesn't zoom in on focus (CB-96). */
+const SELECT =
+    'h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-2 text-base shadow-xs md:text-sm dark:bg-input/30';
 
 const optionalNumber = (value: string) => (value.trim() ? Number(value.trim()) : null);
 
@@ -69,6 +76,9 @@ export function BackendEditor({
     const [titleOptions, setTitleOptions] = useState(
         initial?.titleModelOptions ? JSON.stringify(initial.titleModelOptions) : '',
     );
+    // What turns use now: the backend's own choice, else the deployment's default.
+    const shownWireApi = backend?.wireApi ?? DEFAULT_WIRE_API;
+    const [wireApi, setWireApi] = useState<WireApi>(shownWireApi);
     const [saving, setSaving] = useState(false);
     const submit = async (event: FormEvent) => {
         event.preventDefault();
@@ -93,6 +103,9 @@ export function BackendEditor({
             maxCompletionTokens: optionalNumber(maxTokens),
             contextWindow: optionalNumber(contextWindow),
             titleModelOptions: options,
+            // A new backend keeps what the form shows; an existing one without a
+            // choice of its own stays without one unless the operator changed it.
+            wireApi: !backend || backend.config.wireApi || wireApi !== shownWireApi ? wireApi : null,
             ...(removeKey ? { apiKey: null } : apiKey.trim() ? { apiKey } : {}),
         };
         setSaving(true);
@@ -157,6 +170,19 @@ export function BackendEditor({
                                 onChange={(e) => setModel(e.target.value)}
                                 placeholder={MODEL_EXAMPLE}
                             />
+                        </label>
+                        <label className={field}>
+                            {t('operator.backend:wire-api')}
+                            <select
+                                data-slot="native-select"
+                                className={SELECT}
+                                value={wireApi}
+                                onChange={(e) => setWireApi(e.target.value as WireApi)}
+                            >
+                                <option value="responses">{t('operator.backend:wire-api-responses')}</option>
+                                <option value="chat">{t('operator.backend:wire-api-chat')}</option>
+                            </select>
+                            <span className={hint}>{t('operator.backend:wire-api-hint')}</span>
                         </label>
                         <label className={field}>
                             {t('operator.backend:api-key')}

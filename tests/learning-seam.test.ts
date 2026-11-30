@@ -88,7 +88,7 @@ function fixture(
     });
     const analysis = workspace.openAnalysis(
         runner,
-        () => endpointOf({ baseUrl: 'http://model.test/v1', apiKey: 'k', model: 'qwen' }),
+        () => endpointOf({ baseUrl: 'http://model.test/v1', apiKey: 'k', model: 'qwen', wireApi: 'chat' }),
         fetchImpl,
     );
     // The seam's model: a fake provider answering per question.

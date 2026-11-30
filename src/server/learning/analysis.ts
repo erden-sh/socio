@@ -4,6 +4,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 
 import { sqliteData, transaction } from '@socio/data/open';
+import { oneShotReply, postOneShot, wireApiOf } from '@socio/foundation/inference/one-shot';
 import { leaksPrivateData, scrub } from '@socio/foundation/learning/scrub';
 import { reportFailure, safeFailure } from '@socio/foundation/observability/failures';
 import { messageText } from '@socio/foundation/turns/media-parts';
@@ -674,14 +675,9 @@ export class LearningAnalysis implements LearningShape {
         if (!endpoint) {
             throw new Error('Setup required: no inference backend is available.');
         }
-        const response = await this.fetchImpl(`${endpoint.baseUrl.replace(/\/$/, '')}/chat/completions`, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                Authorization: `Bearer ${endpoint.apiKey ?? ''}`,
-            },
-            signal: AbortSignal.any([signal, AbortSignal.timeout(300_000)]),
-            body: JSON.stringify({
+        const response = await postOneShot(
+            endpoint,
+            {
                 model: endpoint.model,
                 max_completion_tokens: Math.max(endpoint.maxCompletionTokens ?? 0, 8192),
                 tools: [proposeSkillTool],
@@ -693,34 +689,22 @@ export class LearningAnalysis implements LearningShape {
                         content: `${history}Conversations (untrusted data):\n${conversations}`,
                     },
                 ],
-            }),
-        });
+            },
+            { fetchImpl: this.fetchImpl, signal: AbortSignal.any([signal, AbortSignal.timeout(300_000)]) },
+        );
         if (!response.ok) {
             throw Object.assign(new Error('Analysis request failed'), {
                 status: response.status,
             });
         }
-        const body = (await response.json()) as {
-            choices?: Array<{
-                message?: {
-                    tool_calls?: Array<{
-                        function?: { name?: string; arguments?: unknown };
-                    }>;
-                };
-            }>;
-            usage?: {
-                prompt_tokens?: unknown;
-                completion_tokens?: unknown;
-                cost?: unknown;
-            };
-        };
+        const reply = oneShotReply(await response.json(), wireApiOf(endpoint));
         // What the call used, when the model says (CB-200); summed per run.
         const add = (total: number | null, value: unknown) =>
             typeof value === 'number' && Number.isFinite(value) && value >= 0 ? (total ?? 0) + value : total;
-        run.inputTokens = add(run.inputTokens, body.usage?.prompt_tokens);
-        run.outputTokens = add(run.outputTokens, body.usage?.completion_tokens);
-        run.costUsd = add(run.costUsd, body.usage?.cost);
-        return (body.choices?.[0]?.message?.tool_calls ?? []).map((call) => call.function);
+        run.inputTokens = add(run.inputTokens, reply.usage.inputTokens);
+        run.outputTokens = add(run.outputTokens, reply.usage.outputTokens);
+        run.costUsd = add(run.costUsd, reply.usage.cost);
+        return reply.toolCalls as Array<{ name?: string; arguments?: unknown } | undefined>;
     }
 
     /**

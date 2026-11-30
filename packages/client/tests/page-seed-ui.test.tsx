@@ -94,6 +94,7 @@ const backend = (label: string): InferenceBackendView => ({
     label,
     enabled: true,
     config: { baseUrl: 'http://127.0.0.1:9/v1', model: 'fake-model' },
+    wireApi: 'responses',
     hasApiKey: false,
     capabilities: { acceptsImages: false, maxImages: 0, maxCompletionTokens: 0 },
     status: 'ready',

@@ -32,6 +32,11 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 ### Changed
 
 - **The release workflow can be tried without publishing.** Only plain vX.Y.Z tags publish a release or copy images to the public registry; a manual run builds everything as a dry run.
+- **Model backends talk to the Responses API by default.** OpenAI-compatible backends use `/responses`, which OpenAI's newer models need for tools with reasoning (for example gpt-6-luna). Chat completions is still there for providers that don't support Responses: set API to Chat completions in Models, or `OPENAI_WIRE_API=chat`.
+
+### Upgrading
+
+- **Backends switch to the Responses API.** Every OpenAI-compatible backend without its own API setting, which is every existing one, now calls `{base URL}/responses` instead of `/chat/completions`; titles, chat names, triage, classification, Learning and research follow it. Nothing needs setting for that, and no migration runs. After upgrading, click **Test** on each backend: it now also checks the provider's `/responses` (vLLM and OpenAI have it). To stay on Chat completions, set **API → Chat completions** on that backend in Settings → Platform, or set `OPENAI_WIRE_API=chat` for every backend without its own setting (and research); unset, empty or `responses` keep the Responses API, and any other value stops the server at startup. `TITLE_MODEL_OPTIONS` keeps working: `{"chat_template_kwargs":{"enable_thinking":false}}` still turns Qwen's thinking off on vLLM.
 
 ## v0.60.2 (2026-11-29)
 

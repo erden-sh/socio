@@ -43,6 +43,7 @@ SESSION_SECRET='ci-ui-smoke-session-secret-0123456789' \
 OPENAI_BASE_URL="$model_base" \
 OPENAI_MODEL=fake-model \
 OPENAI_API_KEY=unused \
+OPENAI_WIRE_API=chat \
 TELEGRAM_BOT_TOKEN='' \
 PUSH_ENDPOINT_HOSTS=push.invalid \
 node dist/server/server/index.js &

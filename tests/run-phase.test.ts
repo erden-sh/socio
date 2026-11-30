@@ -112,6 +112,8 @@ it('tells the client which model the turn runs on, right after RUN_STARTED', asy
         log: () => {},
     });
     await inference.createBackend({
+        // The fake answers Chat Completions.
+        wireApi: 'chat',
         label: 'Homelab',
         baseUrl: 'http://orion.invalid/v1',
         model: 'qwen',

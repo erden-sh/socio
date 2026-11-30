@@ -143,6 +143,7 @@ const seeded: InferenceBackendView = {
     label: 'Self-hosted (qwen38-flash)',
     enabled: true,
     config: { baseUrl: 'http://model.example.test:8016/v1', model: 'qwen38-flash' },
+    wireApi: 'responses',
     hasApiKey: true,
     capabilities: {
         acceptsImages: true,
@@ -306,6 +307,8 @@ it('adds a backend with a write-only key', async () => {
         maxCompletionTokens: null,
         contextWindow: null,
         titleModelOptions: null,
+        // A new backend keeps what the form shows: Responses, the default.
+        wireApi: 'responses',
     });
 });
 
@@ -342,8 +345,50 @@ it('edits a backend on its own page, its context window included', async () => {
         maxCompletionTokens: 8192,
         contextWindow: 262144,
         titleModelOptions: null,
+        // No choice of its own, left as it was: it keeps following the default.
+        wireApi: null,
         enabled: true,
     });
+});
+
+/** The backend editor's API select. */
+const apiSelect = () =>
+    [...document.querySelectorAll('label')]
+        .find((label) => label.textContent?.startsWith('API'))!
+        .querySelector('select')!;
+
+it('shows the API setting, Responses by default, with its help', async () => {
+    render(<BackendEditor />);
+    await until(() => !!document.querySelector('form'), 'the form');
+    const select = apiSelect();
+    expect(select.value).toBe('responses');
+    expect([...select.options].map((option) => option.textContent)).toEqual([
+        'Responses (default)',
+        'Chat completions',
+    ]);
+    expect(text()).toContain(
+        "Responses (default): OpenAI's current API. Chat completions: for providers that don't support Responses yet.",
+    );
+});
+
+it('saves Chat completions for a backend when the operator picks it', async () => {
+    routes['PUT /api/inference/backends/b1'] = () => [200, seeded];
+    render(<BackendEditor backend={seeded} />);
+    await until(() => !!document.querySelector('form'), 'the form');
+    const select = apiSelect();
+    act(() => {
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(select, 'chat');
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    act(() => document.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+    await until(() => calls.some((call) => call.method === 'PUT'), 'the save request');
+    expect(calls.find((call) => call.method === 'PUT')?.body).toMatchObject({ wireApi: 'chat' });
+});
+
+it('shows a backend on Chat completions as it is set', async () => {
+    render(<BackendEditor backend={{ ...seeded, config: { ...seeded.config, wireApi: 'chat' }, wireApi: 'chat' }} />);
+    await until(() => !!document.querySelector('form'), 'the form');
+    expect(apiSelect().value).toBe('chat');
 });
 
 it('connects and disconnects a subscription from Account → Inference', async () => {

@@ -5353,11 +5353,15 @@ export interface EnglishResources {
         gone: 'That backend is gone. <back>Back to Platform</back>';
         'title-new': 'Add a backend';
         'title-edit': 'Edit {{label}}';
-        description: 'A self-hosted server that speaks the OpenAI Chat Completions API. Changes apply from the next turn.';
+        description: 'A self-hosted or hosted server that speaks the OpenAI API. Changes apply from the next turn.';
         name: 'Name';
         'name-placeholder': 'Homelab';
         'base-url': 'Base URL';
         model: 'Model';
+        'wire-api': 'API';
+        'wire-api-responses': 'Responses (default)';
+        'wire-api-chat': 'Chat completions';
+        'wire-api-hint': "Responses (default): OpenAI's current API. Chat completions: for providers that don't support Responses yet.";
         'api-key': 'API key';
         'key-stored': 'Stored; leave blank to keep it';
         'key-optional': 'Optional; keyless servers need none';
