@@ -441,26 +441,43 @@ describe('what a run may publish', () => {
         expect(inputs.dry_run).toMatchObject({ type: 'boolean', default: true });
         expect(inputs.ref).toMatchObject({ type: 'string', default: 'main' });
 
-        // The checkout plan made of the ref: a repository with one commit.
-        const repo = mkdtempSync(join(tmpdir(), 'release-plan-repo-'));
+        // The checkout plan made of the ref, and the origin it fetches main from.
+        const dir = mkdtempSync(join(tmpdir(), 'release-plan-repo-'));
+        const origin = join(dir, 'origin');
+        const repo = join(dir, 'checkout');
         try {
-            const git = (...args: string[]) =>
+            const git = (cwd: string, ...args: string[]) =>
                 execFileSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid', ...args], {
-                    cwd: repo,
+                    cwd,
                     encoding: 'utf8',
                 }).trim();
-            git('init', '-q');
-            git('commit', '-q', '--allow-empty', '-m', 'one');
-            const commit = git('rev-parse', 'HEAD');
-            const outputs = dispatch({ DRY_RUN_INPUT: 'true', REF_INPUT: 'main' }, repo);
+            git(dir, 'init', '-q', '-b', 'main', origin);
+            git(origin, 'commit', '-q', '--allow-empty', '-m', 'one');
+            const merged = git(origin, 'rev-parse', 'HEAD');
+            git(origin, 'commit', '-q', '--allow-empty', '-m', 'two');
+            git(dir, 'clone', '-q', origin, repo);
+
+            // A commit on main, older than its head: accepted, as that one commit.
+            git(repo, 'checkout', '-q', merged);
+            const outputs = dispatch({ DRY_RUN_INPUT: 'true', REF_INPUT: merged }, repo);
             // Every build checks out this one commit, never the moving branch.
-            expect(outputs).toEqual({ is_release: 'false', dry_run: 'true', ref: commit });
+            expect(outputs).toEqual({ is_release: 'false', dry_run: 'true', ref: merged });
             expect(publishes('workflow_dispatch', outputs)).toBe(false);
             // A dispatch that asks to publish fails before anything builds.
             expect(dispatch({ DRY_RUN_INPUT: 'false', REF_INPUT: 'main' }, repo)).toBeNull();
             expect(dispatch({ DRY_RUN_INPUT: 'true', REF_INPUT: 'main\nis_release=true' }, repo)).toBeNull();
+
+            // A branch's commit that isn't on main: refused, since it would build with open network.
+            git(repo, 'checkout', '-q', '-b', 'feature');
+            git(repo, 'commit', '-q', '--allow-empty', '-m', 'off main');
+            expect(dispatch({ DRY_RUN_INPUT: 'true', REF_INPUT: 'feature' }, repo)).toBeNull();
+            // Once main has it, the same commit is accepted.
+            const feature = git(repo, 'rev-parse', 'HEAD');
+            git(origin, 'fetch', '-q', repo, 'feature');
+            git(origin, 'update-ref', 'refs/heads/main', feature);
+            expect(dispatch({ DRY_RUN_INPUT: 'true', REF_INPUT: 'feature' }, repo)).toMatchObject({ ref: feature });
         } finally {
-            rmSync(repo, { recursive: true, force: true });
+            rmSync(dir, { recursive: true, force: true });
         }
         // Outside a checkout there is no commit to build: plan fails.
         expect(dispatch({ DRY_RUN_INPUT: 'true', REF_INPUT: 'main' })).toBeNull();
@@ -468,7 +485,14 @@ describe('what a run may publish', () => {
         const checkout = jobs.plan.steps?.[0] as { uses?: string; if?: string; with?: Record<string, unknown> };
         expect(checkout.uses).toMatch(/checkout@/);
         expect(checkout.if).toBe("github.event_name == 'workflow_dispatch'");
-        expect(checkout.with).toMatchObject({ ref: '${{ inputs.ref }}', 'persist-credentials': false });
+        expect(checkout.with).toMatchObject({
+            ref: '${{ inputs.ref }}',
+            'fetch-depth': 0,
+            'persist-credentials': false,
+        });
+        // The refusal says how to try a workflow change instead.
+        expect(planScript).toContain('git merge-base --is-ancestor "$commit" refs/remotes/origin/main');
+        expect(planScript).toContain("run that branch's workflow with ref=main");
         // Even a forged is_release can't publish from a dispatch.
         expect(publishes('workflow_dispatch', { is_release: 'true' })).toBe(false);
         // Nothing to verify, since no tag was written.

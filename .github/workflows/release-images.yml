@@ -74,7 +74,7 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: Commit or branch to build (code you would release; it builds with open network)
+        description: Commit or branch to build (must already be on main)
         type: string
         required: false
         default: main
@@ -96,7 +96,8 @@ jobs:
   # of a plain vX.Y.Z tag is a release (is_release=true); a manual run is a
   # dry run (dry_run=true) and must ask for one. A dry run's ref is
   # resolved here to one commit, so all ten builds check out the same one
-  # even if the branch moves while they queue.
+  # even if the branch moves while they queue, and it must already be on
+  # main: the builds run the ref's code with open network, unlike ci.yml.
   plan:
     runs-on: blacksmith-4vcpu-ubuntu-2604
     timeout-minutes: 5
@@ -111,6 +112,7 @@ jobs:
         if: github.event_name == 'workflow_dispatch'
         with:
           ref: ${{ inputs.ref }}
+          fetch-depth: 0 # the history, to check the commit is on main
           persist-credentials: false
       - name: Decide whether this run publishes
         id: plan
@@ -128,6 +130,12 @@ jobs:
             [[ "$ref" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "::error::ref must be a commit or branch name, got: $ref"; exit 1; }
             commit=$(git rev-parse --verify HEAD)
             [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::could not resolve $ref to a commit"; exit 1; }
+            # Only code already merged: the builds run it with open network.
+            git fetch --quiet --no-tags origin +refs/heads/main:refs/remotes/origin/main
+            if ! git merge-base --is-ancestor "$commit" refs/remotes/origin/main; then
+              echo "::error title=Not on main::$ref ($commit) is not on main. A dry run builds only commits already on main, since the build runs their code with open network. To try a workflow change from a branch, run that branch's workflow with ref=main: gh workflow run release-images.yml --ref <branch> -f ref=main"
+              exit 1
+            fi
             {
               echo "is_release=false"
               echo "dry_run=true"
