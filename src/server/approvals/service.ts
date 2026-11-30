@@ -198,16 +198,20 @@ export class ApprovalService implements ApprovalsShape {
     ): Promise<ApprovalPolicyView> {
         const handler = this.handlers.get(capability);
         if (!handler) {
-            throw new ApprovalError('Unknown approval capability.', 404);
+            throw new ApprovalError('Unknown approval capability.', 404, 'approvals.unknown_capability');
         }
         if (!APPROVAL_POLICIES.includes(policy)) {
-            throw new ApprovalError('Choose manual, auto or bypass.');
+            throw new ApprovalError('Choose manual, auto or bypass.', 400, 'approvals.policy_choice');
         }
         if (handler.manualOnly && policy !== 'manual') {
-            throw new ApprovalError('This capability requires your approval for every call.');
+            throw new ApprovalError(
+                'This capability requires your approval for every call.',
+                400,
+                'approvals.always_manual',
+            );
         }
         if (policy === 'auto' && handler.auto?.allowed === false) {
-            throw new ApprovalError('This capability is never decided automatically.');
+            throw new ApprovalError('This capability is never decided automatically.', 400, 'approvals.never_auto');
         }
         const now = Date.now();
         await this.uow.run(
@@ -243,7 +247,12 @@ export class ApprovalService implements ApprovalsShape {
     async setGuidance(userId: string, text: string): Promise<string> {
         const guidance = text.trim();
         if (guidance.length > AUTO_GUIDANCE_MAX) {
-            throw new ApprovalError(`Keep the guidance under ${AUTO_GUIDANCE_MAX} characters.`);
+            throw new ApprovalError(
+                `Keep the guidance under ${AUTO_GUIDANCE_MAX} characters.`,
+                400,
+                'approvals.guidance_length',
+                { max: AUTO_GUIDANCE_MAX },
+            );
         }
         await this.uow.run(
             async () => {
@@ -318,7 +327,7 @@ export class ApprovalService implements ApprovalsShape {
                             : { bindingId: input.binding?.bindingId ?? '' }),
                     })) >= limit.max
                 ) {
-                    throw new ApprovalError(limit.message, 409);
+                    throw new ApprovalError(limit.message, 409, 'approvals.limit_reached');
                 }
                 await this.repos.requests.insert({
                     id,
@@ -757,7 +766,7 @@ export class ApprovalService implements ApprovalsShape {
             // since, or a room archived, runs nothing there.
             const gone = this.options.standing?.(row);
             if (gone) {
-                throw new ApprovalError(gone, 409);
+                throw new ApprovalError(gone, 409, 'approvals.no_longer_standing');
             }
             const result = await handler.execute(this.record(row));
             const outcome = typeof result === 'string' ? result : result.outcome;
@@ -802,27 +811,31 @@ export class ApprovalService implements ApprovalsShape {
         // Only its person decides it: never a room admin or another member,
         // who get a missing request, not a refusal.
         if (!row || row.userId !== userId) {
-            throw new ApprovalError('Approval request not found.', 404);
+            throw new ApprovalError('Approval request not found.', 404, 'approvals.not_found');
         }
         const handler = this.handlers.get(row.capability);
         // A capability with a card (CB-232) is decided on that card only.
         // Its notice has no buttons, but button data is unsigned: a forged
         // press is refused here, either way.
         if (from === 'message' && handler?.card) {
-            throw new ApprovalError('Decide on its card in Socio.', 409);
+            throw new ApprovalError('Decide on its card in Socio.', 409, 'approvals.decide_in_socio');
         }
         if (row.status === 'pending' && row.expiresAt <= Date.now()) {
             await this.expire();
-            throw new ApprovalError('This request expired.', 409);
+            throw new ApprovalError('This request expired.', 409, 'approvals.expired');
         }
         // In a room only while they may still work there (CB-209).
         const gone = row.status === 'pending' && this.options.standing?.(row);
         if (gone) {
-            throw new ApprovalError(gone, 409);
+            throw new ApprovalError(gone, 409, 'approvals.no_longer_standing');
         }
         // Long details must be opened first, on every surface.
         if (approve && row.status === 'pending' && !row.openedAt && this.mustOpen(handler, row.payload)) {
-            throw new ApprovalError('Open the full details in Socio before you approve this.', 409);
+            throw new ApprovalError(
+                'Open the full details in Socio before you approve this.',
+                409,
+                'approvals.open_details',
+            );
         }
         const now = Date.now();
         // From a conversation, the request joins its turn's batch as it is
@@ -857,7 +870,7 @@ export class ApprovalService implements ApprovalsShape {
             { label: 'decide approval' },
         );
         if (!claimed) {
-            throw new ApprovalError('This request was already decided.', 409);
+            throw new ApprovalError('This request was already decided.', 409, 'approvals.already_decided');
         }
         try {
             if (approve) {
@@ -881,18 +894,22 @@ export class ApprovalService implements ApprovalsShape {
     async undo(id: string, userId: string): Promise<ApprovalView> {
         const row = await this.row(id);
         if (!row || row.userId !== userId) {
-            throw new ApprovalError('Approval request not found.', 404);
+            throw new ApprovalError('Approval request not found.', 404, 'approvals.not_found');
         }
         const auto = await this.repos.reviews.latest(id);
         if (!auto || auto.verdict !== 'approved' || row.decidedVia !== 'auto' || row.status !== 'approved') {
-            throw new ApprovalError('Only actions approved automatically can be undone here.', 409);
+            throw new ApprovalError(
+                'Only actions approved automatically can be undone here.',
+                409,
+                'approvals.undo_auto_only',
+            );
         }
         const handler = this.handlers.get(row.capability);
         if (!handler?.undo) {
-            throw new ApprovalError('This kind of action can’t be undone.', 400);
+            throw new ApprovalError('This kind of action can’t be undone.', 400, 'approvals.undo_unsupported');
         }
         if (!(await this.repos.reviews.claimUndo(auto.id, Date.now()))) {
-            throw new ApprovalError('This was already undone.', 409);
+            throw new ApprovalError('This was already undone.', 409, 'approvals.already_undone');
         }
         try {
             const outcome = (
@@ -917,14 +934,14 @@ export class ApprovalService implements ApprovalsShape {
                 },
                 { label: 'record undo failure' },
             );
-            throw new ApprovalError(line(error), 409);
+            throw new ApprovalError(line(error), 409, 'approvals.undo_failed');
         }
         return this.view((await this.row(id))!);
     }
     async get(id: string, userId: string): Promise<ApprovalView> {
         const row = await this.row(id);
         if (!row || row.userId !== userId) {
-            throw new ApprovalError('Approval request not found.', 404);
+            throw new ApprovalError('Approval request not found.', 404, 'approvals.not_found');
         }
         return this.view(row);
     }
@@ -1247,11 +1264,11 @@ export class ApprovalService implements ApprovalsShape {
     async open(id: string, userId: string): Promise<{ full: string }> {
         const row = await this.row(id);
         if (!row || row.userId !== userId) {
-            throw new ApprovalError('Approval request not found.', 404);
+            throw new ApprovalError('Approval request not found.', 404, 'approvals.not_found');
         }
         const handler = this.handlers.get(row.capability);
         if (!handler?.review) {
-            throw new ApprovalError('This request has no further details.', 404);
+            throw new ApprovalError('This request has no further details.', 404, 'approvals.no_details');
         }
         const full = handler.review.full(row.payload);
         if (!row.openedAt) {

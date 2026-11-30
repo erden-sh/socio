@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
+import { errorParamsOf } from '@socio/foundation/http/error-body';
 import { APPROVAL_CAPABILITIES } from '@socio/shared/approvals';
 import type { ScheduleView } from '@socio/shared/schedule-types';
 import type { Action, Task } from '@socio/shared/types';
@@ -101,12 +102,15 @@ export class ScheduleService implements SchedulesShape {
     async check(userId: string, dotId: string, input: ScheduleProposal) {
         const title = input.title.trim();
         if (!TITLE.test(title)) {
-            throw new ScheduleError('Give the schedule a title (1–80 characters).');
+            throw new ScheduleError('Give the schedule a title (1–80 characters).', 400, 'schedules.title');
         }
         const timezone = input.timezone?.trim() || 'UTC';
         if (!validTimeZone(timezone)) {
             throw new ScheduleError(
                 `Unknown time zone "${timezone.slice(0, 60)}". Use an IANA name such as Europe/Paris, or omit it for UTC.`,
+                400,
+                'schedules.time_zone',
+                { zone: timezone.slice(0, 60) },
             );
         }
         let cadence;
@@ -114,25 +118,32 @@ export class ScheduleService implements SchedulesShape {
             cadence = parseCadence(input.cadence);
         } catch (error) {
             if (error instanceof CadenceError) {
-                throw new ScheduleError(error.message);
+                throw new ScheduleError(error.message, 400, error.code, errorParamsOf(error));
             }
             throw error;
         }
         const now = Date.now();
         const first = nextRun(cadence, timezone, now, now);
         if (first === null) {
-            throw new ScheduleError('That cadence never runs. Check the dates.');
+            throw new ScheduleError('That cadence never runs. Check the dates.', 400, 'schedules.cadence_never');
         }
         const gap = shortestGap(cadence, timezone, now);
         if (gap < this.settings.minIntervalMs) {
             throw new ScheduleError(
                 `Schedules run at most every ${Math.round(this.settings.minIntervalMs / 60_000)} minutes. Choose a slower cadence.`,
+                400,
+                'schedules.cadence_too_often',
+                { minutes: Math.round(this.settings.minIntervalMs / 60_000) },
             );
         }
         if (input.action.kind === 'turn') {
             const prompt = input.action.prompt.trim();
             if (prompt.length < 3 || prompt.length > 4000) {
-                throw new ScheduleError('The prompt is 3 to 4,000 characters, and must make sense on its own.');
+                throw new ScheduleError(
+                    'The prompt is 3 to 4,000 characters, and must make sense on its own.',
+                    400,
+                    'schedules.prompt_length',
+                );
             }
         } else {
             try {
@@ -142,6 +153,7 @@ export class ScheduleService implements SchedulesShape {
                     throw new ScheduleError(
                         'No such job for this socio. job_list shows yours; save one with job_save first.',
                         404,
+                        'schedules.job_unknown',
                     );
                 }
                 throw error;
@@ -151,6 +163,8 @@ export class ScheduleService implements SchedulesShape {
             throw new ScheduleError(
                 `The user has ${this.settings.maxActivePerUser} active schedules, the most allowed. Cancel one first.`,
                 429,
+                'schedules.active_max',
+                { max: this.settings.maxActivePerUser },
             );
         }
         const action: ScheduleAction =
@@ -189,10 +203,10 @@ export class ScheduleService implements SchedulesShape {
      */
     async create(userId: string, dotId: string, raw: SchedulePayload): Promise<Task> {
         if (!this.workspace.dot(dotId)) {
-            throw new ScheduleError('The socio no longer exists.', 404);
+            throw new ScheduleError('The socio no longer exists.', 404, 'schedules.socio_gone');
         }
         if (this.workspace.dot(dotId)?.archivedAt) {
-            throw new ScheduleError('This socio is archived.', 409);
+            throw new ScheduleError('This socio is archived.', 409, 'schedules.socio_archived');
         }
         const { payload } = await this.check(userId, dotId, raw);
         // Its turns run in a conversation of their own, the owner's.
@@ -285,7 +299,7 @@ export class ScheduleService implements SchedulesShape {
         const task = await this.store.ownedTask(id, userId);
         const view = task && (await this.view(task));
         if (!view || (!task.cadence && !task.intervalSeconds) || (dotId && view.dotId !== dotId)) {
-            throw new ScheduleError('Schedule not found.', 404);
+            throw new ScheduleError('Schedule not found.', 404, 'schedules.not_found');
         }
         return view;
     }
@@ -293,11 +307,11 @@ export class ScheduleService implements SchedulesShape {
     async act(userId: string, id: string, action: Action, dotId?: string): Promise<ScheduleView> {
         const before = await this.get(userId, id, dotId);
         if (before.status === 'cancelled' && action !== 'cancel') {
-            throw new ScheduleError('This schedule was canceled.', 409);
+            throw new ScheduleError('This schedule was canceled.', 409, 'schedules.canceled');
         }
         // An archived Dot's schedules wait, paused, until it is unarchived.
         if ((action === 'resume' || action === 'run') && before.dotId && this.workspace.dot(before.dotId)?.archivedAt) {
-            throw new ScheduleError('This schedule’s socio is archived.', 409);
+            throw new ScheduleError('This schedule’s socio is archived.', 409, 'schedules.schedule_socio_archived');
         }
         await this.store.action(id, action);
         return this.get(userId, id);

@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { Trans, useTranslation } from '@socio/i18n/react';
 import type { DeletedSpace } from '@socio/shared/types';
 
+import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 import { LocalTime } from '../../lib/local-time';
 import { useShell } from '../../shell/shell-context';
@@ -20,6 +21,7 @@ import { Button } from '@/components/ui/button';
  */
 export function DeletedSpacesSection() {
     const { t } = useTranslation(['settings.deleted-spaces']);
+    const errorText = useErrorText();
     /** "Oct 12, 2026, 3:04 PM", in the reader's words once hydrated. */
     const when = (at: number) => t('settings.deleted-spaces:item.when', { at: new Date(at) });
     const shell = useShell();
@@ -29,9 +31,9 @@ export function DeletedSpacesSection() {
         try {
             setSpaces((await api<{ spaces: DeletedSpace[] }>('/admin/spaces/deleted')).spaces);
         } catch (error) {
-            toast.error(error instanceof Error ? error.message : t('settings.deleted-spaces:errors.load'));
+            toast.error(errorText(error, t('settings.deleted-spaces:errors.load')));
         }
-    }, [t]);
+    }, [t, errorText]);
     useEffect(() => {
         void load();
     }, [load]);
@@ -43,7 +45,7 @@ export function DeletedSpacesSection() {
             setSpaces((list) => list?.filter((item) => item.id !== space.id));
             await shell.refresh();
         } catch (error) {
-            toast.error(error instanceof Error ? error.message : t('settings.deleted-spaces:errors.restore'));
+            toast.error(errorText(error, t('settings.deleted-spaces:errors.restore')));
         } finally {
             setRestoring(undefined);
         }

@@ -7,6 +7,7 @@ import { SOCIO_ACCESS_CAPABILITIES, type SocioGrantView, type SocioGrantsState }
 import { inertText } from '@socio/shared/text/inert-text';
 
 import { ConfirmDelete } from '../../components/confirm-delete';
+import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 import { LocalTime } from '../../lib/local-time';
 import { useShell } from '../../shell/shell-context';
@@ -15,7 +16,11 @@ import { nativeSelect } from '@/components/form-fields';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 
-const failed = (e: unknown, fallback: string) => toast.error(e instanceof Error ? e.message : fallback);
+/** `toast.error` of a failed request, in the reader's language (`useErrorText`). */
+function useFailed() {
+    const errorText = useErrorText();
+    return useCallback((error: unknown, fallback: string) => toast.error(errorText(error, fallback)), [errorText]);
+}
 
 /** Where a grant was made, in words. */
 export function useGrantPlace() {
@@ -166,6 +171,7 @@ export function EndGrantDialog({
  */
 export function SocioAccessSection() {
     const { t } = useTranslation(['settings', 'settings.socio-access']);
+    const failed = useFailed();
     const shell = useShell();
     const [grants, setGrants] = useState<SocioGrantView[]>();
     const [approvals, setApprovals] = useState<ApprovalsState>();
@@ -177,7 +183,7 @@ export function SocioAccessSection() {
                 api<SocioGrantsState>('/actors/grants').then((answer) => setGrants(answer.grants)),
                 api<ApprovalsState>('/approvals').then(setApprovals),
             ]).catch((e) => failed(e, t('settings.socio-access:loadFailed'))),
-        [t],
+        [t, failed],
     );
     useEffect(() => void load(), [load]);
     const read = SOCIO_ACCESS_CAPABILITIES.read;

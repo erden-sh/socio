@@ -3,6 +3,8 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { SchemaSet } from '@socio/data/migrate';
 import { openDatabase, sqliteData, transaction } from '@socio/data/open';
 import type { DataContext } from '@socio/data/uow';
+import type { SpaceErrorCode } from '@socio/foundation/spaces/access-error';
+import type { ErrorParams } from '@socio/shared/api-error';
 import { legacyCharacterFor } from '@socio/shared/mascot';
 
 import { RoomAccessError } from '../rooms/contract.js';
@@ -361,7 +363,7 @@ export interface WorkspaceStoreParts<T extends WorkspaceStoreTypes = WorkspaceSt
         },
     ): T['spaceAccess'];
     /** The refusal Space access throws (`SpaceAccessError`). */
-    spaceAccessError(message: string, status: 400 | 404 | 409): Error;
+    spaceAccessError(message: string, status: 400 | 404 | 409, code: SpaceErrorCode, params?: ErrorParams): Error;
     /** Each socio's Soul; `audit` records a change on the socio's own audit. */
     souls(db: DatabaseSync, audit: (dotId: string, actor: string, detail: string, now: number) => void): T['souls'];
     computers(db: DatabaseSync): T['computers'];
@@ -472,7 +474,7 @@ export class WorkspaceStore<W extends WorkspaceStoreTypes = WorkspaceStoreTypes>
             audit,
             socios: () => socios,
             changes: this.accessChanges,
-            error: (message, status) => parts.spaceAccessError(message, status),
+            error: (message, status, code, params) => parts.spaceAccessError(message, status, code, params),
         });
         const socios = new SqliteSocios(this.db, { souls: this.souls, spaces, changes: this.accessChanges });
         this.computers = parts.computers(this.db);

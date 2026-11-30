@@ -55,7 +55,7 @@ export function actorRoutes(platform: ActorRouteServices) {
         const grant = platform.actors.grants.get(c.req.param('id') ?? '');
         // Another person's grant is "not found" to a person (no probing).
         if (!grant || (by === 'person' && grant.personId !== user.id)) {
-            return c.json({ error: 'Grant not found.' }, 404);
+            return c.json({ error: 'Grant not found.', code: 'actors.grant_not_found' }, 404);
         }
         if (grant.revokedAt !== null) {
             return c.json({ grant: view(grant, by === 'admin') });

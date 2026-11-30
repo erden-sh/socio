@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from '@socio/i18n/react';
 import type { TelegramStatus } from '@socio/shared/types';
 
+import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 import { useLiveTopic } from '../../lib/change-channel';
 
@@ -27,6 +28,7 @@ const STATUS_CONTEXT = {
  */
 export function TelegramLink() {
     const { t } = useTranslation(['telegram']);
+    const errorText = useErrorText();
     // The latest t, for the link's requests, which a language change doesn't repeat.
     const latestT = useRef(t);
     latestT.current = t;
@@ -56,7 +58,7 @@ export function TelegramLink() {
             }
             await load();
         } catch (e) {
-            setError(e instanceof Error ? e.message : latestT.current('telegram:failed'));
+            setError(errorText(e, latestT.current('telegram:failed')));
         } finally {
             setBusy(false);
         }

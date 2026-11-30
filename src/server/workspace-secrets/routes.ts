@@ -2,6 +2,7 @@ import { Hono, type Context } from 'hono';
 import { ZodError } from 'zod';
 
 import type { AppEnv } from '@socio/foundation/http/app-env';
+import { errorBody, errorParamsOf } from '@socio/foundation/http/error-body';
 import { RateLimits } from '@socio/foundation/http/rate-limits';
 import { isAdmin } from '@socio/shared/roles';
 import {
@@ -20,18 +21,29 @@ import { SecretError } from './service.js';
 
 const fail = (c: Context<AppEnv>, error: unknown) => {
     if (error instanceof SecretError) {
-        return c.json({ error: error.message }, error.status);
+        return c.json(errorBody(error.message, error.code, errorParamsOf(error)), error.status);
     }
     if (error instanceof ZodError) {
-        return c.json({ error: error.issues[0]?.message ?? 'Invalid request.' }, 400);
+        // The schema's own words, under one code: en-US shows them as they are.
+        return c.json(
+            { error: error.issues[0]?.message ?? 'Invalid request.', code: 'workspace-secrets.invalid_request' },
+            400,
+        );
     }
     throw error;
 };
+/**
+ * A refused read's code: a version no longer served (404), or a secret the
+ * workload may not read (403). Its English names the secret; the code needs
+ * no params, so nothing the workload asked for goes into a translation.
+ */
+const readRefusal = (status: 403 | 404) =>
+    status === 404 ? 'workspace-secrets.version_unavailable' : 'workspace-secrets.not_readable';
 const body = async (c: Context<AppEnv>) => {
     try {
         return (await c.req.json()) as unknown;
     } catch {
-        throw new SecretError('Send JSON.', 400);
+        throw new SecretError('Send JSON.', 400, 'workspace-secrets.send_json');
     }
 };
 
@@ -55,7 +67,10 @@ export function workspaceSecretRoutes(
     const admin = async (c: Context<AppEnv>, next: () => Promise<void>) => {
         c.header('Cache-Control', 'no-store');
         if (c.get('dataToken') || c.get('serviceKey') || c.get('pluginService') || !isAdmin(c.get('user'))) {
-            return c.json({ error: 'Only a workspace admin can manage secrets.' }, 403);
+            return c.json(
+                { error: 'Only a workspace admin can manage secrets.', code: 'workspace-secrets.admins_only' },
+                403,
+            );
         }
         await next();
     };
@@ -161,12 +176,19 @@ export function workspaceSecretRoutes(
         c.json(
             {
                 error: 'Send a workspace app’s data token (promoted apps only), or a plugin’s identity token and proof.',
+                code: 'workspace-secrets.workload_token',
             },
             401,
         );
     const tooMany = (c: Context<AppEnv>) => {
         c.header('Retry-After', '60');
-        return c.json({ error: 'Too many secret reads for this workload. Try again in a minute.' }, 429);
+        return c.json(
+            {
+                error: 'Too many secret reads for this workload. Try again in a minute.',
+                code: 'workspace-secrets.too_many_reads',
+            },
+            429,
+        );
     };
     const version = (c: Context<AppEnv>) => {
         const raw = c.req.query('version');
@@ -190,10 +212,15 @@ export function workspaceSecretRoutes(
         }
         const wanted = version(c);
         if (Number.isNaN(wanted)) {
-            return c.json({ error: 'version is a positive whole number.' }, 400);
+            return c.json(
+                { error: 'version is a positive whole number.', code: 'workspace-secrets.version_invalid' },
+                400,
+            );
         }
         const outcome = secrets.read(appId, c.req.param('name'), wanted, identityOf(c));
-        return outcome.ok ? c.json<WorkloadSecret>(outcome.secret) : c.json({ error: outcome.error }, outcome.status);
+        return outcome.ok
+            ? c.json<WorkloadSecret>(outcome.secret)
+            : c.json({ error: outcome.error, code: readRefusal(outcome.status) }, outcome.status);
     });
     // Several at once, all or nothing: a refusal names the refused, never a value.
     app.get('/workload/secrets', (c) => {
@@ -210,7 +237,14 @@ export function workspaceSecretRoutes(
             ),
         ];
         if (!names.length || names.length > SECRET_NAMES_PER_READ) {
-            return c.json({ error: `Name 1 to ${SECRET_NAMES_PER_READ} secrets in names=A,B.` }, 400);
+            return c.json(
+                {
+                    error: `Name 1 to ${SECRET_NAMES_PER_READ} secrets in names=A,B.`,
+                    code: 'workspace-secrets.names_count',
+                    params: { max: SECRET_NAMES_PER_READ },
+                },
+                400,
+            );
         }
         for (const _ of names) {
             if (!limits.take(appId)) {
@@ -222,13 +256,24 @@ export function workspaceSecretRoutes(
             .filter((name) => !secrets.check(appId, name, identityOf(c)).ok)
             .map((name) => name.slice(0, 64));
         if (denied.length) {
-            return c.json({ error: `Not readable by this workload: ${denied.join(', ')}.`, denied }, 403);
+            return c.json(
+                {
+                    error: `Not readable by this workload: ${denied.join(', ')}.`,
+                    code: 'workspace-secrets.not_readable_names',
+                    params: { names: denied.join(', ') },
+                    denied,
+                },
+                403,
+            );
         }
         const found: Record<string, WorkloadSecret> = {};
         for (const name of names) {
             const outcome = secrets.read(appId, name, undefined, identityOf(c));
             if (!outcome.ok) {
-                return c.json({ error: outcome.error, denied: [name] }, outcome.status);
+                return c.json(
+                    { error: outcome.error, code: readRefusal(outcome.status), denied: [name] },
+                    outcome.status,
+                );
             }
             found[name] = outcome.secret;
         }

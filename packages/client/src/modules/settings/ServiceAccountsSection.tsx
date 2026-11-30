@@ -16,6 +16,7 @@ import {
 
 import { ConfirmDelete } from '../../components/confirm-delete';
 import { nativeSelect } from '../../components/form-fields';
+import { useErrorText } from '../../i18n/error-text';
 import { useRoleLabel } from '../../i18n/roles';
 import { api } from '../../lib/api';
 
@@ -40,7 +41,11 @@ import { Input } from '@/components/ui/input';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { cn } from '@/lib/utils';
 
-const failed = (e: unknown, fallback: string) => toast.error(e instanceof Error ? e.message : fallback);
+/** `toast.error` of a failed request, in the reader's language (`useErrorText`). */
+function useFailed() {
+    const errorText = useErrorText();
+    return useCallback((error: unknown, fallback: string) => toast.error(errorText(error, fallback)), [errorText]);
+}
 /** Each scope's description (the scope itself is an identifier, shown as is). */
 const SCOPE_KEYS = {
     'issues:read': 'settings.service-accounts:scopes.issuesRead',
@@ -62,6 +67,7 @@ function NewKeyDialog({
     onCreated: () => void;
 }) {
     const { t } = useTranslation(['settings.service-accounts']);
+    const failed = useFailed();
     const [name, setName] = useState('');
     const [scopes, setScopes] = useState<ServiceScope[]>(['issues:read']);
     const [days, setDays] = useState<number>(90);
@@ -318,6 +324,7 @@ export function ServiceAccountsSection({
     onCount?: (count: number) => void;
 } = {}) {
     const { t } = useTranslation(['settings.service-accounts']);
+    const failed = useFailed();
     const roleLabel = useRoleLabel();
     const [accounts, setAccounts] = useState<ServiceAccountView[]>();
     const [keyFor, setKeyFor] = useState<ServiceAccountView>();
@@ -337,7 +344,7 @@ export function ServiceAccountsSection({
                     counted.current?.(all.length);
                 })
                 .catch((e) => failed(e, t('settings.service-accounts:errors.load'))),
-        [t],
+        [t, failed],
     );
     useEffect(() => void load(), [load]);
     // The deactivate preview's "Open <account>": into view, once it's there.

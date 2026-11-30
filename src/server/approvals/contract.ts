@@ -18,6 +18,8 @@
  */
 import { Context } from 'effect';
 
+import { withErrorParams } from '@socio/foundation/http/error-body';
+import type { ErrorParams } from '@socio/shared/api-error';
 import type {
     ApprovalAuditEntry,
     ApprovalCapabilityView,
@@ -232,16 +234,25 @@ export type SettledListener = (threadId: string) => void | Promise<void>;
 /**
  * A request refused, with the HTTP status the routes answer it with.
  * Thrown and caught with `instanceof` in five folders; kept a plain `Error`
- * so its name, message and JSON stay what they are today.
+ * so its name and message stay what they are today. `code` is the answer's
+ * error code (`approvals.<reason>`, docs/I18N.md "Error codes"), and
+ * `params` the values its English names, kept off the error's enumerable
+ * fields so no log prints them (`withErrorParams`).
  */
 export class ApprovalError extends Error {
     constructor(
         message: string,
-        readonly status: 400 | 403 | 404 | 409 = 400,
+        readonly status: 400 | 403 | 404 | 409,
+        readonly code: ApprovalErrorCode,
+        params?: ErrorParams,
     ) {
         super(message);
+        withErrorParams(this, params);
     }
 }
+
+/** An Approvals error code: `approvals.<reason>`, with its words in `errors:approvals.<reason>`. */
+export type ApprovalErrorCode = `approvals.${string}`;
 
 // ── Approvals ────────────────────────────────────────────────────────────
 

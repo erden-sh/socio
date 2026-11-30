@@ -9,6 +9,7 @@ import type { GoalView, JobView, ScheduleView, SchedulesState } from '@socio/sha
 import type { Action } from '@socio/shared/types';
 
 import { DataGrid, GridFilter, GridSearch, GridToolbar, RowActionsMenu } from '../../components/data-grid/DataGrid';
+import { useErrorText } from '../../i18n/error-text';
 import { api, apiIfChanged, PollTags, UNCHANGED } from '../../lib/api';
 import { useLiveTopic } from '../../lib/change-channel';
 import { useLoaderSeed } from '../../lib/page-loader';
@@ -31,7 +32,11 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 
-export const failed = (e: unknown, fallback: string) => toast.error(e instanceof Error ? e.message : fallback);
+/** `toast.error` of a failed request, in the reader's language (`useErrorText`). */
+function useFailed() {
+    const errorText = useErrorText();
+    return useCallback((error: unknown, fallback: string) => toast.error(errorText(error, fallback)), [errorText]);
+}
 
 /**
  * `/schedules`: the signed-in user's schedules (proposed by their Dots and
@@ -48,6 +53,7 @@ export function SchedulesPage({
     initial?: SchedulesState;
 } = {}) {
     const { t } = useTranslation(['schedules.list']);
+    const failed = useFailed();
     const [params, setParams] = useSearchParams();
     const tab = params.get('tab') ?? 'schedules';
     const admin = useIsAdmin();
@@ -71,7 +77,7 @@ export function SchedulesPage({
                     tags.set('/schedules', answer.tag);
                 })
                 .catch((e) => failed(e, t('schedules.list:load-failed'))),
-        [tags, t],
+        [tags, t, failed],
     );
     useEffect(() => {
         if (seeded.current) {
@@ -180,6 +186,7 @@ function Goals({ state, reload }: { state: SchedulesState; reload: () => void })
 
 function Schedules({ state, reload }: { state: SchedulesState; reload: () => void }) {
     const { t } = useTranslation(['schedules.list', 'schedules']);
+    const failed = useFailed();
     const words = useScheduleWords();
     const [busy, setBusy] = useState<string>();
     const [filter, setFilter] = useState<ScheduleFilter>({ query: '', status: '', dot: '' });
@@ -488,6 +495,7 @@ const byTime = (at: (schedule: ScheduleView) => number | null | undefined) => (a
 
 function Jobs({ state, reload }: { state: SchedulesState; reload: () => void }) {
     const { t } = useTranslation(['schedules.list', 'schedules']);
+    const failed = useFailed();
     const [open, setOpen] = useState<string>();
     const run = async (job: JobView) => {
         try {

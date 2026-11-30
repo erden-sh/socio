@@ -248,10 +248,10 @@ export class SpaceAccess implements SpaceAccessShape {
         // For a person, `reads` is `level` not null: one check, not two.
         const level = this.level(spaceId, userId);
         if (!level) {
-            throw new SpaceAccessError(NOT_FOUND, 404);
+            throw new SpaceAccessError(NOT_FOUND, 404, 'spaces.not_found');
         }
         if (needs === 'editor' && level !== 'editor') {
-            throw new SpaceAccessError('Only this Space’s editors can do that.', 403);
+            throw new SpaceAccessError('Only this Space’s editors can do that.', 403, 'spaces.editors_only');
         }
         return level;
     }
@@ -288,7 +288,7 @@ export class SpaceAccess implements SpaceAccessShape {
         this.require(spaceId, by, 'editor');
         const user = this.options.users().find((entry) => entry.id === userId);
         if (!user || this.options.isDeactivated(userId)) {
-            throw new SpaceAccessError('That person is not in the workspace.', 400);
+            throw new SpaceAccessError('That person is not in the workspace.', 400, 'spaces.person_not_in_workspace');
         }
         const before = this.options.repository.member(spaceId, userId);
         await this.options.repository.setMember({
@@ -318,7 +318,7 @@ export class SpaceAccess implements SpaceAccessShape {
         this.require(spaceId, by, 'editor');
         const removed = await this.options.repository.removeMember(spaceId, userId);
         if (!removed) {
-            throw new SpaceAccessError('That person is not in this Space.', 404);
+            throw new SpaceAccessError('That person is not in this Space.', 404, 'spaces.person_not_in_space');
         }
         this.options.changed?.(spaceId);
         this.options.audit?.({
@@ -342,7 +342,11 @@ export class SpaceAccess implements SpaceAccessShape {
             return;
         }
         if (!membersOnly && !this.isAdmin(by)) {
-            throw new SpaceAccessError('Only workspace admins open a Space to the whole workspace.', 403);
+            throw new SpaceAccessError(
+                'Only workspace admins open a Space to the whole workspace.',
+                403,
+                'spaces.open_admins_only',
+            );
         }
         if (membersOnly) {
             this.requirePrivacyEnforced();
@@ -363,6 +367,7 @@ export class SpaceAccess implements SpaceAccessShape {
             throw new SpaceAccessError(
                 'Socio is being updated: try making the Space private again in a few minutes.',
                 409,
+                'spaces.updating_private',
             );
         }
     }
@@ -377,10 +382,18 @@ export class SpaceAccess implements SpaceAccessShape {
     requireDeletable(spaceId: string, by: string) {
         this.require(spaceId, by, 'editor');
         if (!this.options.repository.membersOnly(spaceId) && !this.isAdmin(by)) {
-            throw new SpaceAccessError('Only workspace admins delete a Space for the whole workspace.', 403);
+            throw new SpaceAccessError(
+                'Only workspace admins delete a Space for the whole workspace.',
+                403,
+                'spaces.delete_admins_only',
+            );
         }
         if (!(this.options.deleteEnforced?.() ?? true)) {
-            throw new SpaceAccessError('Socio is being updated: try deleting the Space again in a few minutes.', 409);
+            throw new SpaceAccessError(
+                'Socio is being updated: try deleting the Space again in a few minutes.',
+                409,
+                'spaces.updating_delete',
+            );
         }
     }
 

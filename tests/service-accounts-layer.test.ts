@@ -54,6 +54,7 @@ describe('the service accounts layer', () => {
             _tag: 'ServiceAccountError',
             message: 'Service account not found.',
             status: 404,
+            code: 'service-accounts.not_found',
         });
     });
 });

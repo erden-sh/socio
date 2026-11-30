@@ -54,7 +54,7 @@ export function notificationRoutes(service: NotificationService) {
     const app = new Hono<AppEnv>();
     const signedIn: MiddlewareHandler<AppEnv> = async (c, next) => {
         if (c.get('serviceKey') || c.get('dataToken')) {
-            return c.json({ error: 'Sign in to the app for notifications.' }, 403);
+            return c.json({ error: 'Sign in to the app for notifications.', code: 'notifications.sign_in' }, 403);
         }
         await next();
     };
@@ -76,10 +76,19 @@ export function notificationRoutes(service: NotificationService) {
             })
             .safeParse(await c.req.json().catch(() => null));
         if (!parsed.success) {
-            return c.json({ error: 'That is not a push subscription.' }, 400);
+            return c.json(
+                { error: 'That is not a push subscription.', code: 'notifications.push_subscription_invalid' },
+                400,
+            );
         }
         if (!allowedEndpoint(parsed.data.endpoint, service.push.settings)) {
-            return c.json({ error: 'This browser’s push service is not one Socio sends to.' }, 400);
+            return c.json(
+                {
+                    error: 'This browser’s push service is not one Socio sends to.',
+                    code: 'notifications.push_service_refused',
+                },
+                400,
+            );
         }
         // The service worker's renewal can't tell the installed app from the
         // browser: it keeps the label the device had.
@@ -99,7 +108,7 @@ export function notificationRoutes(service: NotificationService) {
     app.delete('/notifications/push/subscriptions/:id', async (c) =>
         (await service.push.unsubscribe(c.get('user').id, c.req.param('id')))
             ? c.json({ ok: true })
-            : c.json({ error: 'Not found.' }, 404),
+            : c.json({ error: 'Not found.', code: 'notifications.push_subscription_not_found' }, 404),
     );
     app.post('/notifications/test', async (c) => {
         const channels = await service.test(c.get('user').id);
@@ -120,7 +129,7 @@ export function notificationRoutes(service: NotificationService) {
             .object({ ids: z.array(z.string().max(64)).max(20) })
             .safeParse(await c.req.json().catch(() => null));
         if (!parsed.success) {
-            return c.json({ error: 'Invalid notices.' }, 400);
+            return c.json({ error: 'Invalid notices.', code: 'notifications.notices_invalid' }, 400);
         }
         await service.seenInApp(c.get('user').id, parsed.data.ids);
         return c.json({ ok: true });

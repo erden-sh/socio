@@ -49,7 +49,10 @@ export function roomTopicRoutes(platform: RoomsPlatform) {
         try {
             const issued = await issue(parsed.data.confirmAudience);
             if (!available || !username) {
-                return c.json({ error: 'Telegram is not connected on this server.' }, 503);
+                return c.json(
+                    { error: 'Telegram is not connected on this server.', code: 'telegram.not_connected' },
+                    503,
+                );
             }
             const body: RoomTopicCode = {
                 ...issued,

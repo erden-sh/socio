@@ -13,6 +13,7 @@ import {
 import { dateTimeFormat } from '@socio/shared/locale';
 import { MODULE_IDS } from '@socio/shared/modules';
 
+import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 import { useLiveTopic } from '../../lib/change-channel';
 import { LocalTime } from '../../lib/local-time';
@@ -78,6 +79,7 @@ export function ApprovalsPage({
     initial?: ApprovalsState;
 } = {}) {
     const { t } = useTranslation(['approvals', 'approvals.card']);
+    const errorText = useErrorText();
     const statusLabel = useStatusLabel();
     const shell = useShell();
     const [params, setParams] = useSearchParams();
@@ -91,8 +93,8 @@ export function ApprovalsPage({
         () =>
             api<ApprovalsState>(filter === 'auto' ? '/approvals?review=auto' : '/approvals')
                 .then(setState)
-                .catch((e) => toast.error(e instanceof Error ? e.message : t('approvals:errors.load'))),
-        [filter, t],
+                .catch((e) => toast.error(errorText(e, t('approvals:errors.load')))),
+        [filter, t, errorText],
     );
     // Decided, undone or set in another tab.
     useLiveTopic('approvals', load);
@@ -113,7 +115,7 @@ export function ApprovalsPage({
             await api('/approvals/policies', 'PUT', { dotId, capability, policy });
             await load();
         } catch (e) {
-            toast.error(e instanceof Error ? e.message : t('approvals:errors.policy'));
+            toast.error(errorText(e, t('approvals:errors.policy')));
         }
     };
     const autoOn = state?.capabilities.filter((capability) => policyOf(capability.id) === 'auto') ?? [];
@@ -128,7 +130,7 @@ export function ApprovalsPage({
             }
             toast.success(t('approvals:toasts.auto-off'));
         } catch (e) {
-            toast.error(e instanceof Error ? e.message : t('approvals:errors.auto-off'));
+            toast.error(errorText(e, t('approvals:errors.auto-off')));
         }
         await load();
     };
@@ -142,7 +144,7 @@ export function ApprovalsPage({
             await load();
             toast.success(t('approvals:toasts.guidance'));
         } catch (e) {
-            toast.error(e instanceof Error ? e.message : t('approvals:errors.guidance'));
+            toast.error(errorText(e, t('approvals:errors.guidance')));
         } finally {
             setSavingGuidance(false);
         }
@@ -152,7 +154,7 @@ export function ApprovalsPage({
             await api(`/approvals/${encodeURIComponent(item.id)}/undo`, 'POST');
             toast.success(t('approvals:toasts.undone'));
         } catch (e) {
-            toast.error(e instanceof Error ? e.message : t('approvals:errors.undo'));
+            toast.error(errorText(e, t('approvals:errors.undo')));
         }
         await load();
     };

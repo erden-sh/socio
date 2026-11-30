@@ -573,7 +573,10 @@ it('lets members create Spaces only while the create-Spaces permission includes 
     expect(await permissions('alice')).toEqual({ createSpaces: true });
     const refused = await f.as('nina')('/spaces', 'POST', { name: 'Not now', private: true });
     expect(refused.status).toBe(403);
-    expect(await refused.json()).toEqual({ error: 'Only workspace admins can create Spaces in this workspace.' });
+    expect(await refused.json()).toEqual({
+        error: 'Only workspace admins can create Spaces in this workspace.',
+        code: 'spaces.create_admins_only',
+    });
     expect(f.workspace.spaces().some((space) => space.name === 'Not now')).toBe(false);
     // Admins still make either kind.
     expect((await f.as('alice')('/spaces', 'POST', { name: 'Admins open' })).status).toBe(201);

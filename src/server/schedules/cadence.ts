@@ -18,6 +18,8 @@
  * 03:30); a time that happens twice (fall back) runs once, the first time.
  * Everything is stored and compared as UTC instants.
  */
+import { withErrorParams } from '@socio/foundation/http/error-body';
+import type { ErrorParams } from '@socio/shared/api-error';
 
 export type Cadence =
     | {
@@ -53,7 +55,22 @@ export interface ClockTime {
     minute: number;
 }
 
-export class CadenceError extends Error {}
+/**
+ * A cadence that can't be read. `code` is its error code (`schedules.cadence_<reason>`,
+ * docs/I18N.md "Error codes"), and `params` the values its English names,
+ * kept off the error's enumerable fields (`withErrorParams`): they hold what
+ * the person typed.
+ */
+export class CadenceError extends Error {
+    constructor(
+        message: string,
+        readonly code: `schedules.cadence_${string}`,
+        params?: ErrorParams,
+    ) {
+        super(message);
+        withErrorParams(this, params);
+    }
+}
 
 const MINUTE = 60_000;
 const HOUR = 3_600_000;
@@ -97,27 +114,30 @@ function parseClock(raw: string, minuteOnly = false): ClockTime {
     if (past) {
         const minute = Number(past[1]);
         if (minute > 59) {
-            throw new CadenceError(`Invalid time "${raw}".`);
+            throw new CadenceError(`Invalid time "${raw}".`, 'schedules.cadence_time', { value: raw });
         }
         return { hour: 0, minute };
     }
     if (minuteOnly) {
-        throw new CadenceError('With hours, give minutes past the hour (at :30) or a clock time.');
+        throw new CadenceError(
+            'With hours, give minutes past the hour (at :30) or a clock time.',
+            'schedules.cadence_hours_at',
+        );
     }
     const match = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/.exec(text);
     if (!match) {
-        throw new CadenceError(`Invalid time "${raw}". Use HH:MM.`);
+        throw new CadenceError(`Invalid time "${raw}". Use HH:MM.`, 'schedules.cadence_time_format', { value: raw });
     }
     let hour = Number(match[1]);
     const minute = Number(match[2] ?? 0);
     if (match[3]) {
         if (hour < 1 || hour > 12) {
-            throw new CadenceError(`Invalid time "${raw}".`);
+            throw new CadenceError(`Invalid time "${raw}".`, 'schedules.cadence_time', { value: raw });
         }
         hour = (hour % 12) + (match[3] === 'pm' ? 12 : 0);
     }
     if (hour > 23 || minute > 59) {
-        throw new CadenceError(`Invalid time "${raw}".`);
+        throw new CadenceError(`Invalid time "${raw}".`, 'schedules.cadence_time', { value: raw });
     }
     return { hour, minute };
 }
@@ -135,7 +155,7 @@ function cronField(
             return named + (min === 1 ? 1 : 0);
         }
         if (!/^\d+$/.test(token)) {
-            throw new CadenceError(`Invalid cron "${raw}".`);
+            throw new CadenceError(`Invalid cron "${raw}".`, 'schedules.cadence_cron', { value: raw });
         }
         return Number(token);
     };
@@ -143,7 +163,7 @@ function cronField(
         const [range, stepText] = part.split('/');
         const step = stepText === undefined ? 1 : Number(stepText);
         if (!Number.isInteger(step) || step < 1) {
-            throw new CadenceError(`Invalid cron step in "${raw}".`);
+            throw new CadenceError(`Invalid cron step in "${raw}".`, 'schedules.cadence_cron_step', { value: raw });
         }
         let from: number;
         let to: number;
@@ -163,7 +183,9 @@ function cronField(
             to = 7;
         }
         if (from < min || to > (max === 6 ? 7 : max) || from > to) {
-            throw new CadenceError(`Cron value out of range in "${raw}".`);
+            throw new CadenceError(`Cron value out of range in "${raw}".`, 'schedules.cadence_cron_range', {
+                value: raw,
+            });
         }
         for (let n = from; n <= to; n += step) {
             values.add(max === 6 ? n % 7 : n);
@@ -175,7 +197,10 @@ function cronField(
 function parseCron(text: string): Cadence {
     const fields = text.split(/\s+/);
     if (fields.length !== 5) {
-        throw new CadenceError('A cron cadence has five fields: minute hour day-of-month month day-of-week.');
+        throw new CadenceError(
+            'A cron cadence has five fields: minute hour day-of-month month day-of-week.',
+            'schedules.cadence_cron_fields',
+        );
     }
     const minute = cronField(fields[0], 0, 59);
     const hour = cronField(fields[1], 0, 23);
@@ -214,10 +239,10 @@ const UNITS: Record<string, 'minute' | 'hour' | 'day' | 'week'> = {
 export function parseCadence(input: string): Cadence {
     const text = input.trim().toLowerCase().replace(/\s+/g, ' ');
     if (!text) {
-        throw new CadenceError('Give a cadence.');
+        throw new CadenceError('Give a cadence.', 'schedules.cadence_missing');
     }
     if (text.length > 120) {
-        throw new CadenceError('The cadence is too long.');
+        throw new CadenceError('The cadence is too long.', 'schedules.cadence_too_long');
     }
     if (ALIASES[text]) {
         return { ...parseCron(ALIASES[text]), text };
@@ -241,16 +266,17 @@ export function parseCadence(input: string): Cadence {
     if (!every) {
         throw new CadenceError(
             'Use a phrase like "every 6 hours", "every day at 09:00", "every monday at 08:30", or a five-field cron.',
+            'schedules.cadence_phrase',
         );
     }
     const count = every[1] === undefined ? 1 : Number(every[1]);
     if (!Number.isInteger(count) || count < 1 || count > 1000) {
-        throw new CadenceError('The count must be 1 to 1000.');
+        throw new CadenceError('The count must be 1 to 1000.', 'schedules.cadence_count');
     }
     let unit = UNITS[every[2]];
     let day = on ? weekday(on[1]) : undefined;
     if (on && day === undefined) {
-        throw new CadenceError(`Unknown weekday "${on[1]}".`);
+        throw new CadenceError(`Unknown weekday "${on[1]}".`, 'schedules.cadence_weekday', { value: on[1] });
     }
     // "every monday" is "every week on monday".
     if (!unit && every[1] === undefined) {
@@ -261,14 +287,14 @@ export function parseCadence(input: string): Cadence {
         }
     }
     if (!unit) {
-        throw new CadenceError(`Unknown unit "${every[2]}".`);
+        throw new CadenceError(`Unknown unit "${every[2]}".`, 'schedules.cadence_unit', { value: every[2] });
     }
     if (day !== undefined && unit !== 'week') {
-        throw new CadenceError('"on <weekday>" goes with weeks.');
+        throw new CadenceError('"on <weekday>" goes with weeks.', 'schedules.cadence_weekday_weeks');
     }
     if (unit === 'minute') {
         if (at) {
-            throw new CadenceError('Minutes take no "at".');
+            throw new CadenceError('Minutes take no "at".', 'schedules.cadence_minutes_at');
         }
         return {
             kind: 'interval',

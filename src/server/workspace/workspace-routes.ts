@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { withPrivateResultsWithheld, withToolActors } from '@socio/foundation/context/room-context';
 import type { AppEnv } from '@socio/foundation/http/app-env';
 import { conditionalJsonAsync } from '@socio/foundation/http/conditional';
+import { errorBody, errorParamsOf } from '@socio/foundation/http/error-body';
 import { requireAdmin } from '@socio/foundation/http/guards';
 import { roomDenialStatus } from '@socio/foundation/rooms/denial-status';
 import { turnProblems } from '@socio/foundation/rooms/turn-problems';
@@ -12,6 +13,7 @@ import { SpaceAccessError } from '@socio/foundation/spaces/access-error';
 import { messageText } from '@socio/foundation/turns/media-parts';
 import { UPGRADE_ENV, type UpgradeEnv, type VoiceShape } from '@socio/foundation/voice/voice-shape';
 import { isSupportedLocale } from '@socio/i18n/registry';
+import { ERROR_CODE } from '@socio/shared/api-error';
 import type { ModelChoice } from '@socio/shared/inference';
 import { modelChoiceInput } from '@socio/shared/inference/model-choice-input';
 import { learningContainerIdSchema, validateLearningSettings } from '@socio/shared/learning';
@@ -27,6 +29,7 @@ import { TraceTimes } from '@socio/shared/runs/trace-times';
 import { canEditSoul } from '@socio/shared/soul';
 import {
     SPACE_NAME_ERROR,
+    SPACE_NAME_MAX,
     spaceCreateInput,
     spaceRenameInput,
     type SpaceCreateRequest,
@@ -147,7 +150,10 @@ export interface WorkspaceRoutesDeps {
 /**
  * The errors of the workspace's routes, and of the routes mounted beside
  * them under `/api` (`composition/http/workspace.ts`): a known message as
- * it is, anything else as a generic one; always a 503.
+ * it is, anything else as a generic one; always a 503. An error that
+ * carries its own code (`<feature>.<reason>`, docs/I18N.md "Error codes")
+ * answers with it; a known message without one shares a code whose
+ * translation says only what is true of them all (en-US shows the English).
  */
 export const workspaceRouteError = (error: Error, c: Context<AppEnv>) => {
     const text = error.message;
@@ -155,18 +161,37 @@ export const workspaceRouteError = (error: Error, c: Context<AppEnv>) => {
         /^(Setup|Voice setup|Socio |Space |Specialist |Conversation |Call |This call|End the current|Voice provider|An audio|Conversation request)/.test(
             text,
         );
+    if (!known) {
+        return c.json(
+            {
+                error: 'The service request failed. Check the server configuration and try again.',
+                code: 'workspace.service_failed',
+            },
+            503,
+        );
+    }
+    const { code } = error as Error & { readonly code?: unknown };
     return c.json(
-        {
-            error: known ? text : 'The service request failed. Check the server configuration and try again.',
-        },
+        typeof code === 'string' && ERROR_CODE.test(code)
+            ? errorBody(text, code, errorParamsOf(error))
+            : { error: text, code: 'workspace.request_failed' },
         503,
     );
 };
 
+/** A Space name the create and rename rule refuses, with its code (docs/I18N.md, "Error codes"). */
+const spaceNameError = { error: SPACE_NAME_ERROR, code: 'spaces.name_invalid', params: { max: SPACE_NAME_MAX } };
+
 export function workspaceRoutes(platform: WorkspaceRoutesDeps, voice: VoiceShape, views: WorkspaceViewsShape) {
     const app = new Hono<AppEnv>();
     // Another user's thread or call is reported as missing, not forbidden.
-    const missing = (c: Context<AppEnv>, what = 'Conversation') => c.json({ error: `${what} not found.` }, 404);
+    const missing = (c: Context<AppEnv>, what: 'Conversation' | 'Call' = 'Conversation') =>
+        c.json(
+            what === 'Call'
+                ? { error: 'Call not found.', code: 'workspace.call_not_found' }
+                : { error: 'Conversation not found.', code: 'workspace.conversation_not_found' },
+            404,
+        );
     const ownsThread = (c: Context<AppEnv>, id: string) => {
         try {
             platform.workspace.requireOwnedThread(c.get('user').id, id);
@@ -186,7 +211,8 @@ export function workspaceRoutes(platform: WorkspaceRoutesDeps, voice: VoiceShape
     // A model choice must exist; with `userId`, that user must be able to use it.
     const choiceRefused = async (c: Context<AppEnv>, choice: ModelChoice | null | undefined, userId?: string) => {
         const problem = choice && (await platform.inference.choiceProblem(choice, userId));
-        return problem ? c.json({ error: problem }, 400) : undefined;
+        // The inference service's own words, under one code: en-US shows them as they are.
+        return problem ? c.json({ error: problem, code: 'workspace.model_choice' }, 400) : undefined;
     };
     // Polled by every tab: 304 when nothing changed (conditional.ts).
     app.get('/workspace', (c) =>
@@ -207,13 +233,13 @@ export function workspaceRoutes(platform: WorkspaceRoutesDeps, voice: VoiceShape
         const user = c.get('user');
         const data = spaceCreateInput.safeParse(await c.req.json());
         if (!data.success) {
-            return c.json({ error: SPACE_NAME_ERROR }, 400);
+            return c.json(spaceNameError, 400);
         }
         try {
             return c.json(await platform.spaceCreation.createAs(user, data.data), 201);
         } catch (error) {
             if (error instanceof SpaceAccessError) {
-                return c.json({ error: error.message }, error.status);
+                return c.json(errorBody(error.message, error.code, errorParamsOf(error)), error.status);
             }
             throw error;
         }
@@ -224,7 +250,7 @@ export function workspaceRoutes(platform: WorkspaceRoutesDeps, voice: VoiceShape
     // Spaces). Someone who can't read it gets the 404 of one not there.
     const spaceRefused = (c: Context<AppEnv>, error: unknown) => {
         if (error instanceof SpaceAccessError) {
-            return c.json({ error: error.message }, error.status);
+            return c.json(errorBody(error.message, error.code, errorParamsOf(error)), error.status);
         }
         throw error;
     };
@@ -233,7 +259,7 @@ export function workspaceRoutes(platform: WorkspaceRoutesDeps, voice: VoiceShape
     app.patch('/spaces/:spaceId', async (c) => {
         const data = spaceRenameInput.safeParse(await c.req.json().catch(() => null));
         if (!data.success) {
-            return c.json({ error: SPACE_NAME_ERROR }, 400);
+            return c.json(spaceNameError, 400);
         }
         try {
             return c.json(
@@ -266,6 +292,7 @@ export function workspaceRoutes(platform: WorkspaceRoutesDeps, voice: VoiceShape
             return c.json(
                 {
                     error: 'Provide a name, role instructions, and explicit tool permissions.',
+                    code: 'workspace.socio_input',
                 },
                 400,
             );
@@ -276,6 +303,8 @@ export function workspaceRoutes(platform: WorkspaceRoutesDeps, voice: VoiceShape
             return c.json(
                 {
                     error: `You have ${PERSONAL_DOTS_PER_USER} socios of your own, the limit.`,
+                    code: 'workspace.personal_socios_max',
+                    params: { max: PERSONAL_DOTS_PER_USER },
                 },
                 400,
             );
@@ -291,6 +320,7 @@ export function workspaceRoutes(platform: WorkspaceRoutesDeps, voice: VoiceShape
             return c.json(
                 {
                     error: error instanceof Error ? error.message : 'Invalid Learning settings.',
+                    code: 'workspace.learning_settings',
                 },
                 400,
             );
@@ -304,7 +334,13 @@ export function workspaceRoutes(platform: WorkspaceRoutesDeps, voice: VoiceShape
         if (
             [data.data.spaceId, ...(data.data.spaceIds ?? [])].some((id) => !platform.workspace.readsSpace(user.id, id))
         ) {
-            return c.json({ error: 'Space access must include a valid default destination.' }, 400);
+            return c.json(
+                {
+                    error: 'Space access must include a valid default destination.',
+                    code: 'workspace.space_destination',
+                },
+                400,
+            );
         }
         return c.json(
             platform.workspace.createDot(
@@ -332,16 +368,16 @@ export function workspaceRoutes(platform: WorkspaceRoutesDeps, voice: VoiceShape
             .extend({ instructions: dotSchema.shape.instructions.optional() })
             .safeParse(await c.req.json());
         if (!data.success) {
-            return c.json({ error: 'Invalid specialist settings.' }, 400);
+            return c.json({ error: 'Invalid specialist settings.', code: 'workspace.socio_settings_invalid' }, 400);
         }
         const current = platform.workspace.dot(c.req.param('id'));
         // Another person's own Dot is missing, not forbidden.
         if (!current || (!isAdmin(user) && current.ownerId && current.ownerId !== user.id)) {
-            return c.json({ error: 'Socio not found.' }, 404);
+            return c.json({ error: 'Socio not found.', code: 'workspace.socio_not_found' }, 404);
         }
         if (!isAdmin(user)) {
             if (!current.ownerId) {
-                return c.json({ error: 'Only an admin can change this.' }, 403);
+                return c.json({ error: 'Only an admin can change this.', code: 'workspace.admins_only' }, 403);
             }
             // Settings that reach beyond the person stay as an admin set them.
             data.data.issuesAllowed = current.issuesAllowed ?? false;
@@ -356,11 +392,15 @@ export function workspaceRoutes(platform: WorkspaceRoutesDeps, voice: VoiceShape
             !canEditSoul(user, current)
         ) {
             return c.json(
-                {
-                    error: current.ownerId
-                        ? 'Only its owner can change a personal socio’s Soul.'
-                        : 'Only an admin can change a company socio’s Soul.',
-                },
+                current.ownerId
+                    ? {
+                          error: 'Only its owner can change a personal socio’s Soul.',
+                          code: 'workspace.soul_owner_only',
+                      }
+                    : {
+                          error: 'Only an admin can change a company socio’s Soul.',
+                          code: 'workspace.soul_admins_only',
+                      },
                 403,
             );
         }
@@ -375,6 +415,7 @@ export function workspaceRoutes(platform: WorkspaceRoutesDeps, voice: VoiceShape
             return c.json(
                 {
                     error: error instanceof Error ? error.message : 'Invalid Learning settings.',
+                    code: 'workspace.learning_settings',
                 },
                 400,
             );
@@ -394,7 +435,13 @@ export function workspaceRoutes(platform: WorkspaceRoutesDeps, voice: VoiceShape
                 data.data.spaceIds.some((id) => !reads(id) && !current.spaceIds.includes(id)) ||
                 (data.data.spaceId !== undefined && data.data.spaceId !== current.spaceId && !reads(data.data.spaceId))
             ) {
-                return c.json({ error: 'Space access must include a valid default destination.' }, 400);
+                return c.json(
+                    {
+                        error: 'Space access must include a valid default destination.',
+                        code: 'workspace.space_destination',
+                    },
+                    400,
+                );
             }
             data.data.spaceIds = [...new Set([...data.data.spaceIds, ...current.spaceIds.filter((id) => !reads(id))])];
         }
@@ -406,14 +453,20 @@ export function workspaceRoutes(platform: WorkspaceRoutesDeps, voice: VoiceShape
         const user = c.get('user');
         const dot = platform.workspace.dot(c.req.param('id') ?? '');
         if (!dot || (!isAdmin(user) && dot.ownerId && dot.ownerId !== user.id)) {
-            return c.json({ error: 'Socio not found.' }, 404);
+            return c.json({ error: 'Socio not found.', code: 'workspace.socio_not_found' }, 404);
         }
         if (!isAdmin(user) && !dot.ownerId) {
-            return c.json({ error: 'Only an admin can change this.' }, 403);
+            return c.json({ error: 'Only an admin can change this.', code: 'workspace.admins_only' }, 403);
         }
         // The team always keeps a company Dot to talk to.
         if (archive && !dot.ownerId && !dot.archivedAt && platform.workspace.companyDots().length <= 1) {
-            return c.json({ error: 'This is the last company socio; make another one first.' }, 409);
+            return c.json(
+                {
+                    error: 'This is the last company socio; make another one first.',
+                    code: 'workspace.last_company_socio',
+                },
+                409,
+            );
         }
         // An archive an admin made is an admin's to undo.
         const archivedBy = dot.archivedBy ? platform.workspace.users().find((u) => u.id === dot.archivedBy) : undefined;
@@ -421,6 +474,7 @@ export function workspaceRoutes(platform: WorkspaceRoutesDeps, voice: VoiceShape
             return c.json(
                 {
                     error: 'An admin archived this socio; ask an admin to bring it back.',
+                    code: 'workspace.archived_by_admin',
                 },
                 403,
             );
@@ -438,7 +492,7 @@ export function workspaceRoutes(platform: WorkspaceRoutesDeps, voice: VoiceShape
         const user = c.get('user');
         const dot = platform.workspace.dot(c.req.param('id'));
         if (!dot || (dot.ownerId && dot.ownerId !== user.id)) {
-            return c.json({ error: 'Socio not found.' }, 404);
+            return c.json({ error: 'Socio not found.', code: 'workspace.socio_not_found' }, 404);
         }
         const titles = new Map(
             [
@@ -476,11 +530,14 @@ export function workspaceRoutes(platform: WorkspaceRoutesDeps, voice: VoiceShape
             .strict()
             .safeParse(await c.req.json());
         if (!data.success) {
-            return c.json({ error: 'Select a socio and a conversation title.' }, 400);
+            return c.json(
+                { error: 'Select a socio and a conversation title.', code: 'workspace.conversation_input' },
+                400,
+            );
         }
         // Another person's own Dot is missing, not forbidden.
         if (!platform.workspace.canUseDot(c.get('user').id, data.data.dotId)) {
-            return c.json({ error: 'Socio not found.' }, 404);
+            return c.json({ error: 'Socio not found.', code: 'workspace.socio_not_found' }, 404);
         }
         const refused = await choiceRefused(c, data.data.inference, c.get('user').id);
         if (refused) {
@@ -488,7 +545,14 @@ export function workspaceRoutes(platform: WorkspaceRoutesDeps, voice: VoiceShape
         }
         const { missing } = await platform.setup();
         if (missing.length) {
-            return c.json({ error: `Setup required: ${missing.join(', ')}.` }, 503);
+            return c.json(
+                {
+                    error: `Setup required: ${missing.join(', ')}.`,
+                    code: 'workspace.setup_required',
+                    params: { missing: missing.join(', ') },
+                },
+                503,
+            );
         }
         return c.json(
             await platform.createConversation(
@@ -527,13 +591,15 @@ export function workspaceRoutes(platform: WorkspaceRoutesDeps, voice: VoiceShape
             const field = (name: string) => data.error.issues.some((issue) => issue.path[0] === name);
             const titled = !!body && typeof body === 'object' && 'title' in body;
             return c.json(
-                {
-                    error: field('archived')
-                        ? 'Say whether the chat is archived (true or false).'
-                        : field('title') || (titled && !field('inference'))
-                          ? `Enter a title of 1 to ${MAX_CHAT_TITLE} characters.`
-                          : 'Pick a model.',
-                },
+                field('archived')
+                    ? { error: 'Say whether the chat is archived (true or false).', code: 'workspace.archived_input' }
+                    : field('title') || (titled && !field('inference'))
+                      ? {
+                            error: `Enter a title of 1 to ${MAX_CHAT_TITLE} characters.`,
+                            code: 'workspace.title_length',
+                            params: { max: MAX_CHAT_TITLE },
+                        }
+                      : { error: 'Pick a model.', code: 'workspace.model_required' },
                 400,
             );
         }
@@ -776,6 +842,7 @@ export function workspaceRoutes(platform: WorkspaceRoutesDeps, voice: VoiceShape
             return c.json(
                 {
                     error: error instanceof Error ? error.message : 'The conversation could not be deleted.',
+                    code: 'workspace.delete_failed',
                 },
                 409,
             );
@@ -819,6 +886,7 @@ export function workspaceRoutes(platform: WorkspaceRoutesDeps, voice: VoiceShape
             return c.json(
                 {
                     error: 'Use supported dictation, notification, language and versioned guide preferences.',
+                    code: 'workspace.preferences_invalid',
                 },
                 400,
             );
@@ -834,6 +902,8 @@ export function workspaceRoutes(platform: WorkspaceRoutesDeps, voice: VoiceShape
                 c.json(
                     {
                         error: `Recordings can be at most ${DICTATION_LIMITS.maxBytes / 1024 / 1024} MB.`,
+                        code: 'workspace.recording_too_large',
+                        params: { max: DICTATION_LIMITS.maxBytes / 1024 / 1024 },
                     },
                     413,
                 ),
@@ -841,11 +911,14 @@ export function workspaceRoutes(platform: WorkspaceRoutesDeps, voice: VoiceShape
         async (c) => {
             const type = c.req.header('x-file-type') ?? '';
             if (!DICTATION_AUDIO_TYPES[baseAudioType(type)]) {
-                return c.json({ error: 'Send the recording as audio (X-File-Type).' }, 415);
+                return c.json(
+                    { error: 'Send the recording as audio (X-File-Type).', code: 'workspace.recording_type' },
+                    415,
+                );
             }
             const audio = new Uint8Array(await c.req.arrayBuffer());
             if (!audio.length) {
-                return c.json({ error: 'The recording is empty.' }, 400);
+                return c.json({ error: 'The recording is empty.', code: 'workspace.recording_empty' }, 400);
             }
             return c.json({
                 text: await voice.transcribe(audio, type, c.req.raw.signal, c.get('user').id),
@@ -857,26 +930,37 @@ export function workspaceRoutes(platform: WorkspaceRoutesDeps, voice: VoiceShape
     app.get('/voice/realtime', (c) => {
         const upgrade = (c.env as UpgradeEnv | undefined)?.[UPGRADE_ENV];
         if (!upgrade || c.req.header('upgrade')?.toLowerCase() !== 'websocket') {
-            return c.json({ error: 'Open this as a WebSocket.' }, 426);
+            return c.json({ error: 'Open this as a WebSocket.', code: 'workspace.websocket_required' }, 426);
         }
         // People dictate: never a service key or a data token.
         if (c.get('serviceKey') || c.get('dataToken')) {
-            return c.json({ error: 'Only people dictate.' }, 403);
+            return c.json({ error: 'Only people dictate.', code: 'workspace.dictation_people_only' }, 403);
         }
         // A server about to restart takes no new sessions: the composer records.
         if (platform.draining) {
-            return c.json({ error: 'Socio is restarting: no live text now.' }, 409);
+            return c.json(
+                { error: 'Socio is restarting: no live text now.', code: 'workspace.live_text_restarting' },
+                409,
+            );
         }
         let provider;
         try {
             provider = voice.dictationProvider();
         } catch (error) {
-            return c.json({ error: (error as Error).message }, 503);
+            // The voice setup's own words, under one code: en-US shows them as they are.
+            return c.json({ error: (error as Error).message, code: 'workspace.dictation_unavailable' }, 503);
         }
         const userId = c.get('user').id;
         const refusal = voice.streams.admit(provider, userId);
         if (refusal) {
-            return c.json({ error: refusal.error }, refusal.status);
+            // Too many sessions (429), or a server without live text (409).
+            return c.json(
+                {
+                    error: refusal.error,
+                    code: refusal.status === 429 ? 'workspace.live_text_busy' : 'workspace.live_text_off',
+                },
+                refusal.status,
+            );
         }
         // Their own dictation language (CB-221), from what they saved.
         const language = voice.dictationLanguage(userId);
@@ -896,7 +980,10 @@ export function workspaceRoutes(platform: WorkspaceRoutesDeps, voice: VoiceShape
             .strict()
             .safeParse(await c.req.json().catch(() => null));
         if (!data.success) {
-            return c.json({ error: 'A conversation and audio SDP offer are required.' }, 400);
+            return c.json(
+                { error: 'A conversation and audio SDP offer are required.', code: 'workspace.call_input' },
+                400,
+            );
         }
         if (!ownsThread(c, data.data.threadId)) {
             return missing(c);
@@ -906,7 +993,10 @@ export function workspaceRoutes(platform: WorkspaceRoutesDeps, voice: VoiceShape
             return c.json(await voice.beginSelfHosted(data.data.threadId), 201);
         }
         if (!data.data.sdp) {
-            return c.json({ error: 'A conversation and audio SDP offer are required.' }, 400);
+            return c.json(
+                { error: 'A conversation and audio SDP offer are required.', code: 'workspace.call_input' },
+                400,
+            );
         }
         return c.json(
             {
@@ -922,10 +1012,10 @@ export function workspaceRoutes(platform: WorkspaceRoutesDeps, voice: VoiceShape
     app.get('/voice/call', (c) => {
         const upgrade = (c.env as UpgradeEnv | undefined)?.[UPGRADE_ENV];
         if (!upgrade || c.req.header('upgrade')?.toLowerCase() !== 'websocket') {
-            return c.json({ error: 'Open this as a WebSocket.' }, 426);
+            return c.json({ error: 'Open this as a WebSocket.', code: 'workspace.websocket_required' }, 426);
         }
         if (c.get('serviceKey') || c.get('dataToken')) {
-            return c.json({ error: 'Only people make calls.' }, 403);
+            return c.json({ error: 'Only people make calls.', code: 'workspace.calls_people_only' }, 403);
         }
         const id = c.req.query('id') ?? '';
         if (!id || !ownsCall(c, id)) {
@@ -949,7 +1039,10 @@ export function workspaceRoutes(platform: WorkspaceRoutesDeps, voice: VoiceShape
             .strict()
             .safeParse(await c.req.json());
         if (!data.success) {
-            return c.json({ error: 'A bounded compute request and tool call ID are required.' }, 400);
+            return c.json(
+                { error: 'A bounded compute request and tool call ID are required.', code: 'workspace.compute_input' },
+                400,
+            );
         }
         return c.json({
             text: await voice.compute(
@@ -968,7 +1061,10 @@ export function workspaceRoutes(platform: WorkspaceRoutesDeps, voice: VoiceShape
             .strict()
             .safeParse(await c.req.json());
         if (!data.success) {
-            return c.json({ error: 'Transcript exceeds the 20,000 character limit.' }, 400);
+            return c.json(
+                { error: 'Transcript exceeds the 20,000 character limit.', code: 'workspace.transcript_length' },
+                400,
+            );
         }
         platform.workspace.anchorCall(c.req.param('id'), data.data.anchorMessageId);
         return c.json(await voice.end(c.req.param('id'), data.data.transcript));

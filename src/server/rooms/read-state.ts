@@ -139,7 +139,7 @@ export function roomReadRoutes(platform: RoomsPlatform) {
         }
         const body = read.safeParse(await c.req.json().catch(() => ({}) as unknown));
         if (!body.success) {
-            return c.json({ error: 'Give a turn number, or none.' }, 400);
+            return c.json({ error: 'Give a turn number, or none.', code: 'rooms.read_turn_invalid' }, 400);
         }
         const state = await roomReads(platform).markRead(id, userId, body.data.seq);
         if (!state) {

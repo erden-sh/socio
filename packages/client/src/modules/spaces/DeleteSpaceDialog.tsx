@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import { Trans, useTranslation } from '@socio/i18n/react';
 import type { Space } from '@socio/shared/types';
 
+import { useErrorText } from '../../i18n/error-text';
 import { onDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
 
@@ -53,6 +54,7 @@ function DeleteSpaceConfirm({
     onDeleted: () => void | Promise<void>;
 }) {
     const { t } = useTranslation(['spaces.dialogs']);
+    const errorText = useErrorText();
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
     const [typed, setTyped] = useState('');
@@ -81,7 +83,7 @@ function DeleteSpaceConfirm({
             onOpenChange(false);
             await onDeleted();
         } catch (cause) {
-            setError(cause instanceof Error ? cause.message : t('spaces.dialogs:delete.failed'));
+            setError(errorText(cause, t('spaces.dialogs:delete.failed')));
         } finally {
             setBusy(false);
         }

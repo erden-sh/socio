@@ -588,10 +588,10 @@ function fakeApprovals() {
     const approvals: NonNullable<TelegramServices['approvals']> = {
         decide: async (id, userId, approve) => {
             if (userId !== 'alice') {
-                throw new ApprovalError('Approval request not found.', 404);
+                throw new ApprovalError('Approval request not found.', 404, 'approvals.not_found');
             }
             if (decided.some(([done]) => done === id)) {
-                throw new ApprovalError('This request was already decided.', 409);
+                throw new ApprovalError('This request was already decided.', 409, 'approvals.already_decided');
             }
             decided.push([id, userId, approve]);
             return {} as never;

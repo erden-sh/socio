@@ -259,12 +259,15 @@ export function historyRoutes(platform: HistoryRoutesDeps) {
     app.get('/conversations/:id/history', async (c) => {
         const thread = owned(c.get('user').id, c.req.param('id'));
         if (!thread) {
-            return c.json({ error: 'Conversation not found.' }, 404);
+            return c.json({ error: 'Conversation not found.', code: 'workspace.conversation_not_found' }, 404);
         }
         const after = cursor(c.req.query('after'));
         const before = cursor(c.req.query('before'));
         if (Number.isNaN(after) || Number.isNaN(before) || (after !== undefined && before !== undefined)) {
-            return c.json({ error: 'Ask for runs after one run or before one, not both.' }, 400);
+            return c.json(
+                { error: 'Ask for runs after one run or before one, not both.', code: 'workspace.history_cursor' },
+                400,
+            );
         }
         const reader = roomReader(thread, c.get('user').id);
         const history = await historyPage(platform.runner, platform.replay, thread.id, { after, before }, reader);
@@ -285,11 +288,11 @@ export function historyRoutes(platform: HistoryRoutesDeps) {
         const userId = c.get('user').id;
         const thread = owned(userId, c.req.param('id'));
         if (!thread) {
-            return c.json({ error: 'Conversation not found.' }, 404);
+            return c.json({ error: 'Conversation not found.', code: 'workspace.conversation_not_found' }, 404);
         }
         const after = cursor(c.req.query('after')) ?? cursor(c.req.header('Last-Event-ID'));
         if (Number.isNaN(after)) {
-            return c.json({ error: 'Ask for the runs after one run.' }, 400);
+            return c.json({ error: 'Ask for the runs after one run.', code: 'workspace.stream_cursor' }, 400);
         }
         return conversationStream({
             runner: platform.runner,
@@ -306,7 +309,7 @@ export function historyRoutes(platform: HistoryRoutesDeps) {
     app.get('/conversations/:id/tool-results/:toolCallId', async (c) => {
         const thread = owned(c.get('user').id, c.req.param('id'));
         if (!thread) {
-            return c.json({ error: 'Conversation not found.' }, 404);
+            return c.json({ error: 'Conversation not found.', code: 'workspace.conversation_not_found' }, 404);
         }
         const content = await fullToolResult(
             platform.runner,
@@ -315,7 +318,9 @@ export function historyRoutes(platform: HistoryRoutesDeps) {
             c.req.param('toolCallId'),
             roomReader(thread, c.get('user').id),
         );
-        return content === undefined ? c.json({ error: 'That step’s result isn’t stored.' }, 404) : c.json({ content });
+        return content === undefined
+            ? c.json({ error: 'That step’s result isn’t stored.', code: 'workspace.tool_result_missing' }, 404)
+            : c.json({ content });
     });
     return app;
 }

@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useCallback } from 'react';
 import { toast } from 'sonner';
 
 import { useTranslation } from '@socio/i18n/react';
 import { jobEntryCommand } from '@socio/shared/job-entry';
 import type { JobDetail, JobRunsPage, JobRunView } from '@socio/shared/schedule-types';
 
+import { useErrorText } from '../../i18n/error-text';
 import { onDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
 import { formatDuration, formatSeconds } from '../runs/format';
@@ -18,7 +19,11 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 
-const failed = (e: unknown, fallback: string) => toast.error(e instanceof Error ? e.message : fallback);
+/** `toast.error` of a failed request, in the reader's language (`useErrorText`). */
+function useFailed() {
+    const errorText = useErrorText();
+    return useCallback((error: unknown, fallback: string) => toast.error(errorText(error, fallback)), [errorText]);
+}
 
 /**
  * A job's panel on the Jobs tab, opened by its Details button: its code's
@@ -39,6 +44,7 @@ function JobPanelView({
     onDeleted: () => void;
 }) {
     const { t } = useTranslation(['schedules.job', 'schedules']);
+    const failed = useFailed();
     const [detail, setDetail] = useState<JobDetail>();
     const [run, setRun] = useState<JobRunView>();
     const [code, setCode] = useState<{
@@ -76,7 +82,7 @@ function JobPanelView({
         return () => {
             current = false;
         };
-    }, [jobId, refresh, t]);
+    }, [jobId, refresh, t, failed]);
     const runs = detail ? [...detail.runs, ...older.runs] : [];
     const moreRuns = older.runs.length ? older.more : !!detail?.moreRuns;
     const loadMore = () => {

@@ -10,6 +10,7 @@ import { SPACE_ROLES, type SpacePeopleView, type SpaceRole } from '@socio/shared
 import { SPACE_NAME_ERROR, SPACE_NAME_MAX } from '@socio/shared/spaces/create-input';
 import type { Space } from '@socio/shared/types';
 
+import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 import { SectionTitle } from '../../shell/Home';
 import { useShell } from '../../shell/shell-context';
@@ -30,8 +31,6 @@ const ROLE_KEYS = {
     member: 'spaces.settings:roles.member',
 } as const satisfies Record<SpaceRole, string>;
 
-const failure = (error: unknown, fallback: string) => (error instanceof Error ? error.message : fallback);
-
 /**
  * `/spaces/:id/settings` (CB-181): the Space's name, who sees it and its
  * people. Editors rename it (CB-366) and choose; readers see who is in it. Those who may delete it
@@ -39,6 +38,7 @@ const failure = (error: unknown, fallback: string) => (error instanceof Error ? 
  */
 export function SpaceSettings({ space }: { space: Space }) {
     const { t } = useTranslation(['spaces.settings']);
+    const errorText = useErrorText();
     const shell = useShell();
     const navigate = useNavigate();
     const [view, setView] = useState<SpacePeopleView>();
@@ -49,9 +49,9 @@ export function SpaceSettings({ space }: { space: Space }) {
         try {
             setView(await api<SpacePeopleView>(`${base}/people`));
         } catch (error) {
-            toast.error(failure(error, t('spaces.settings:people.load-failed')));
+            toast.error(errorText(error, t('spaces.settings:people.load-failed')));
         }
-    }, [base, t]);
+    }, [base, t, errorText]);
     useEffect(() => {
         void load();
     }, [load]);
@@ -68,7 +68,7 @@ export function SpaceSettings({ space }: { space: Space }) {
                 setView(next);
             }
         } catch (error) {
-            toast.error(failure(error, t('spaces.settings:people.save-failed')));
+            toast.error(errorText(error, t('spaces.settings:people.save-failed')));
         }
     };
 
@@ -172,6 +172,7 @@ export function SpaceSettings({ space }: { space: Space }) {
  */
 function SpaceName({ space, onRenamed }: { space: Space; onRenamed: () => Promise<unknown> }) {
     const { t } = useTranslation(['spaces.settings']);
+    const errorText = useErrorText();
     const [name, setName] = useState(space.name);
     const [saving, setSaving] = useState(false);
     // Another tab, or a socio, renamed it: show the name in force.
@@ -198,7 +199,7 @@ function SpaceName({ space, onRenamed }: { space: Space; onRenamed: () => Promis
                     await onRenamed();
                     toast.success(t('spaces.settings:name.renamed'));
                 } catch (error) {
-                    toast.error(failure(error, t('spaces.settings:name.failed')));
+                    toast.error(errorText(error, t('spaces.settings:name.failed')));
                 } finally {
                     setSaving(false);
                 }

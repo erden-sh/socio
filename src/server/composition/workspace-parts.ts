@@ -69,7 +69,7 @@ export const workspaceStoreParts: WorkspaceStoreParts<AppWorkspaceTypes> = {
         });
     },
     spaceAccess: (data, deps) => new SpaceAccess({ repository: sqliteSpaceAccess(data), ...deps }),
-    spaceAccessError: (message, status) => new SpaceAccessError(message, status),
+    spaceAccessError: (message, status, code, params) => new SpaceAccessError(message, status, code, params),
     souls: (db, audit) => new SoulStore(db, audit),
     computers: (db) => computerStoreOn(db),
     telegram: (db) => telegramLinksOn(db),

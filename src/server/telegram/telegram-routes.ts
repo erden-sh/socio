@@ -31,7 +31,7 @@ export function telegramRoutes(platform: TelegramRoutesPlatform) {
     app.post('/telegram/link', async (c) => {
         const bot = platform.telegram?.username;
         if (!bot || platform.telegram?.status !== 'online') {
-            return c.json({ error: 'Telegram is not connected on this server.' }, 503);
+            return c.json({ error: 'Telegram is not connected on this server.', code: 'telegram.not_connected' }, 503);
         }
         const { code, expiresAt } = await platform.workspace.telegram.createCode(c.get('user').id);
         return c.json({ url: `https://t.me/${bot}?start=${code}`, expiresAt }, 201);
