@@ -162,8 +162,19 @@ export function displayContent(content: unknown, text: string) {
     return [...(prose.trim() ? [{ type: 'text' as const, text: prose }] : []), ...refs.map(attachmentPart)];
 }
 
-/** Why the run endpoint refuses a message's content (a 400). */
-export class ContentError extends Error {}
+/** Why the run endpoint refuses a message's content (a 400), with its error code (docs/I18N.md, "Error codes"). */
+export class ContentError extends Error {
+    constructor(
+        message: string,
+        readonly code:
+            | 'turns.message_not_text'
+            | 'turns.attachments_outdated'
+            | 'turns.attach_with_button'
+            | 'turns.attachments_max',
+    ) {
+        super(message);
+    }
+}
 
 /**
  * The run endpoint's check of the user messages a request introduces (ids
@@ -190,7 +201,7 @@ export function checkNewUserContent(messages: unknown, known: ReadonlySet<string
             continue;
         }
         if (!Array.isArray(content)) {
-            throw new ContentError('A message must be text.');
+            throw new ContentError('A message must be text.', 'turns.message_not_text');
         }
         let refs = 0;
         for (const part of content as Part[]) {
@@ -201,15 +212,21 @@ export function checkNewUserContent(messages: unknown, known: ReadonlySet<string
             // `client_update_required` first (CB-553). This stays for any other sender
             // still holding the pre-1.0 shape (a tab or a script), which the guard doesn't read.
             if (part?.type === 'binary' && isAttachmentPart(part)) {
-                throw new ContentError('This version of Socio is out of date. Update it to send attachments.');
+                throw new ContentError(
+                    'This version of Socio is out of date. Update it to send attachments.',
+                    'turns.attachments_outdated',
+                );
             }
             if (!isAttachmentPart(part)) {
-                throw new ContentError('Attach files with the attach button.');
+                throw new ContentError('Attach files with the attach button.', 'turns.attach_with_button');
             }
             refs += 1;
         }
         if (refs > MEDIA_LIMITS.perMessage) {
-            throw new ContentError(`A message can carry at most ${MEDIA_LIMITS.perMessage} attachments.`);
+            throw new ContentError(
+                `A message can carry at most ${MEDIA_LIMITS.perMessage} attachments.`,
+                'turns.attachments_max',
+            );
         }
     }
 }

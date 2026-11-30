@@ -50,7 +50,13 @@ export function mountServiceKeys(app: Hono<AppEnv>, edge: AppEdge | undefined) {
             );
         }
         if (!serviceAccounts.take(found.key.keyId)) {
-            return c.json({ error: 'Too many requests for this key. Try again in a minute.' }, 429);
+            return c.json(
+                {
+                    error: 'Too many requests for this key. Try again in a minute.',
+                    code: 'service-accounts.key_rate_limited',
+                },
+                429,
+            );
         }
         c.set('serviceKey', found.key);
         c.set('user', found.user);

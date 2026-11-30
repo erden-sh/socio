@@ -16,6 +16,7 @@ import type { Hono } from 'hono';
 import { DataError } from '@socio/foundation/dataspace/data-error';
 import { allowedHost, originList } from '@socio/foundation/http/allowed-host';
 import type { AppEnv } from '@socio/foundation/http/app-env';
+import { errorBody, errorParamsOf } from '@socio/foundation/http/error-body';
 import { PLUGIN_IDENTITY_PREFIX } from '@socio/shared/identity-delivery';
 
 import type { AppEdge } from '../../main.js';
@@ -68,7 +69,7 @@ export function mountPluginIdentities(app: Hono<AppEnv>, edge: AppEdge | undefin
                     c.req.path.match(/^\/api\/workload\/secrets\/([^/]+)$/)?.[1] ?? c.req.query('names') ?? '';
                 workspaceSecrets.refuseStaleIdentity(stale.pluginId, stale.version, names);
             }
-            return c.json({ error: 'The plugin identity was refused.' }, 401);
+            return c.json({ error: 'The plugin identity was refused.', code: 'plugins.identity_refused' }, 401);
         }
         c.header('Cache-Control', 'no-store');
         c.header('X-Content-Type-Options', 'nosniff');
@@ -100,19 +101,19 @@ export function mountPluginServiceCalls(app: Hono<AppEnv>, edge: AppEdge | undef
         const id = c.req.param('id');
         const proof = c.req.header('x-cb-plugin-proof');
         if (!plugins.acceptsServiceCall(id, token, proof)) {
-            return c.json({ error: 'The plugin service was refused.' }, 401);
+            return c.json({ error: 'The plugin service was refused.', code: 'plugins.service_refused' }, 401);
         }
         if (
             !['GET', 'HEAD', 'DELETE'].includes(c.req.method) &&
             !c.req.header('content-type')?.includes('application/json')
         ) {
-            return c.json({ error: 'Use application/json.' }, 415);
+            return c.json({ error: 'Use application/json.', code: 'http.json_required' }, 415);
         }
         // Whose call it is (CB-232): the person or socio behind the
         // request's `x-cb-obo`, else the service's own background work.
         const caller = await plugins.serviceCaller(id, c.req.header('x-cb-obo'), c.req.method);
         if (!caller.ok) {
-            return c.json({ error: caller.error }, caller.status);
+            return c.json({ error: caller.error, code: caller.code }, caller.status);
         }
         c.set('pluginService', { pluginId: id });
         c.set('user', caller.user);
@@ -136,10 +137,10 @@ export function mountPluginActorCalls(app: Hono<AppEnv>, edge: AppEdge | undefin
         const token = header.startsWith('Bearer ') ? header.slice('Bearer '.length).trim() : undefined;
         const id = c.req.param('id');
         if (!plugins.acceptsServiceCall(id, token, c.req.header('x-cb-plugin-proof'))) {
-            return c.json({ error: 'The plugin service was refused.' }, 401);
+            return c.json({ error: 'The plugin service was refused.', code: 'plugins.service_refused' }, 401);
         }
         if (!c.req.header('content-type')?.includes('application/json')) {
-            return c.json({ error: 'Use application/json.' }, 415);
+            return c.json({ error: 'Use application/json.', code: 'http.json_required' }, 415);
         }
         c.header('Cache-Control', 'no-store');
         c.header('X-Content-Type-Options', 'nosniff');
@@ -164,10 +165,10 @@ export function mountPluginBackupRequests(app: Hono<AppEnv>, edge: AppEdge | und
         const token = header.startsWith(`Bearer ${PLUGIN_IDENTITY_PREFIX}`) ? header.slice(7).trim() : undefined;
         const identity = token ? plugins.workloadIdentity(token, c.req.header('x-cb-plugin-proof')) : undefined;
         if (!identity || identity.pluginId !== c.req.param('id')) {
-            return c.json({ error: 'The plugin identity was refused.' }, 401);
+            return c.json({ error: 'The plugin identity was refused.', code: 'plugins.identity_refused' }, 401);
         }
         if (!c.req.header('content-type')?.includes('application/json')) {
-            return c.json({ error: 'Use application/json.' }, 415);
+            return c.json({ error: 'Use application/json.', code: 'http.json_required' }, 415);
         }
         c.header('Cache-Control', 'no-store');
         c.header('X-Content-Type-Options', 'nosniff');
@@ -196,7 +197,10 @@ export function mountPluginDataTokens(app: Hono<AppEnv>, edge: AppEdge | undefin
     app.post('/api/workload/data-token', async (c) => {
         const plugin = c.get('pluginService');
         if (!plugins || !data || !plugin?.identity || plugin.identityVersion === undefined) {
-            return c.json({ error: 'Send the plugin’s own identity token and its proof.' }, 401);
+            return c.json(
+                { error: 'Send the plugin’s own identity token and its proof.', code: 'plugins.identity_required' },
+                401,
+            );
         }
         c.header('Cache-Control', 'no-store');
         c.header('X-Content-Type-Options', 'nosniff');
@@ -207,7 +211,10 @@ export function mountPluginDataTokens(app: Hono<AppEnv>, edge: AppEdge | undefin
             recent.set(id, window);
             c.header('Retry-After', '60');
             return c.json(
-                { error: 'Too many data token exchanges for this plugin. Reuse a token until it expires.' },
+                {
+                    error: 'Too many data token exchanges for this plugin. Reuse a token until it expires.',
+                    code: 'plugins.data_token_rate_limited',
+                },
                 429,
             );
         }
@@ -220,7 +227,13 @@ export function mountPluginDataTokens(app: Hono<AppEnv>, edge: AppEdge | undefin
             try {
                 parsed = JSON.parse(raw);
             } catch {
-                return c.json({ error: 'Send JSON: {} or { "datasets": ["name", …] }.' }, 400);
+                return c.json(
+                    {
+                        error: 'Send JSON: {} or { "datasets": ["name", …] }.',
+                        code: 'plugins.data_token_request_invalid',
+                    },
+                    400,
+                );
             }
             const keys = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? Object.keys(parsed) : null;
             const wanted = (parsed as { datasets?: unknown } | null)?.datasets;
@@ -232,12 +245,19 @@ export function mountPluginDataTokens(app: Hono<AppEnv>, edge: AppEdge | undefin
                         wanted.length > 16 ||
                         wanted.some((name) => typeof name !== 'string' || !name || name.length > 63)))
             ) {
-                return c.json({ error: 'Send JSON: {} or { "datasets": ["name", …] } (at most 16 names).' }, 400);
+                return c.json(
+                    {
+                        error: 'Send JSON: {} or { "datasets": ["name", …] } (at most 16 names).',
+                        code: 'plugins.data_token_datasets_invalid',
+                        params: { max: 16 },
+                    },
+                    400,
+                );
             }
             names = wanted as string[] | undefined;
         }
         if (!plugins.dataTokenLive(id, plugin.identityVersion)) {
-            return c.json({ error: 'The plugin identity was refused.' }, 401);
+            return c.json({ error: 'The plugin identity was refused.', code: 'plugins.identity_refused' }, 401);
         }
         try {
             const issued = data.issuePluginToken(id, plugin.identityVersion, names);
@@ -247,6 +267,7 @@ export function mountPluginDataTokens(app: Hono<AppEnv>, edge: AppEdge | undefin
                         error: issued.unbound.length
                             ? 'None of this plugin’s dataset needs is bound: an admin binds them on the plugin’s page.'
                             : 'This plugin has no datasets: its manifest declares none, or an admin deleted them (enable it again to make new ones).',
+                        code: issued.unbound.length ? 'plugins.datasets_unbound' : 'plugins.no_datasets',
                         unbound: issued.unbound,
                     },
                     404,
@@ -263,7 +284,13 @@ export function mountPluginDataTokens(app: Hono<AppEnv>, edge: AppEdge | undefin
             });
         } catch (error) {
             if (error instanceof DataError) {
-                return c.json({ error: error.message }, error.status);
+                // Its own code and params when it has a code, else the exchange's.
+                return c.json(
+                    error.code
+                        ? errorBody(error.message, error.code, errorParamsOf(error))
+                        : { error: error.message, code: 'plugins.data_token_refused' },
+                    error.status,
+                );
             }
             throw error;
         }

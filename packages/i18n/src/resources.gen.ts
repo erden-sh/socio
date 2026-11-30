@@ -2456,6 +2456,7 @@ export interface EnglishResources {
             account_input: 'Give the account a name and a role (member or admin).';
             settings_invalid: 'Invalid service account settings.';
             key_input: 'Name the key, pick at least one scope and a lifetime ({{days}} days).';
+            key_rate_limited: 'Too many requests for this key. Try again in a minute.';
         };
         spaces: {
             not_found: 'Space not found.';
@@ -2868,6 +2869,10 @@ export interface EnglishResources {
             view_rate_limited: 'Too many view queries: at most {{max, number}} a minute. Wait a minute, or refresh less often.';
             workspace_dataset_not_found: 'No workspace dataset with that id.';
             write_needs_same_dataset: 'Two of the plugin’s write needs name “{{dataset}}”; a dataset has one writer.';
+            data_token_invalid: 'The data token is invalid or expired.';
+            plugin_token_data_only: 'A plugin’s data token reaches the data API only.';
+            intake_token_rows_only: 'This intake token only adds rows: POST /api/data/datasets/{{dataset}}/tables/{{table}}/rows.';
+            api_token_data_only: 'A data API token reaches the data API only.';
         };
         learning: {
             invalid_scope: 'Choose a scope ID of 1–64 lowercase letters, numbers and single hyphens, or leave it blank.';
@@ -3027,6 +3032,7 @@ export interface EnglishResources {
             not_in_plan: 'Set by this server’s configuration: not part of this workspace’s plan.';
             lock_operator_only: 'Only an operator can lock a feature.';
             people_unknown: 'Choose people from this workspace.';
+            unavailable: 'This feature isn’t available to you.';
         };
         operator: {
             force_stop_invalid: 'Invalid force stop.';
@@ -3046,6 +3052,73 @@ export interface EnglishResources {
         web: {
             socio_not_found: 'Socio not found.';
             identity_invalid: 'Identity must be agent, browser, or null for the default.';
+        };
+        access: {
+            admin_only: 'Only an admin can change this.';
+        };
+        api: {
+            not_found: 'Not found.';
+        };
+        http: {
+            too_large: 'Request is too large.';
+            unknown_host: 'Unrecognized host.';
+            mock_sign_in_local: 'Mock sign-in works only on this machine (loopback).';
+            json_required: 'Use application/json.';
+            cross_origin: 'Cross-origin requests are not allowed.';
+            cross_site: 'Cross-site requests are not allowed.';
+            server_error: 'The server could not complete this request. Check server logs and database access.';
+            computer_refused: 'Not available from a socio’s computer.';
+        };
+        backup: {
+            continuous_copy_off: 'The continuous copy isn’t set up here.';
+            data_keys_unavailable: 'Not available here.';
+            reseal_not_started: 'The re-seal couldn’t start.';
+            recovery_key_required: 'Enter the recovery key.';
+            recovery_key_invalid: 'The recovery key must be 32 random bytes as 64 hex characters or base64 (openssl rand -hex 32).';
+            key_check_not_started: 'The check couldn’t start.';
+        };
+        settings: {
+            invalid: 'Invalid settings.';
+            branding_admin_only: 'Only an admin can change branding.';
+            keys_unavailable: 'Keys can’t be saved on this server.';
+            key_needs_https: 'A key is sent only over https (or to this machine): change the URL to https first.';
+            transcription_url_changed: 'The transcription URL has changed since this page loaded: check it, then set the key again.';
+            transcription_url_missing: 'No usable transcription URL is in force: save one first, then set the key.';
+        };
+        tasks: {
+            input_invalid: 'Enter a request between 3 and 4,000 characters; repeat intervals must be at least 60 seconds.';
+            research_off: 'Research is disabled in Settings.';
+            conversation_required: 'Select a conversation for this scheduled task.';
+            conversation_not_owned: 'Conversation is not owned by this workspace.';
+            not_found: 'Task not found.';
+            action_unknown: 'Unknown task action.';
+            interval_invalid: 'Repeat interval must be 60 seconds to one year, or null.';
+        };
+        plugins: {
+            identity_refused: 'The plugin identity was refused.';
+            service_refused: 'The plugin service was refused.';
+            identity_required: 'Send the plugin’s own identity token and its proof.';
+            data_token_rate_limited: 'Too many data token exchanges for this plugin. Reuse a token until it expires.';
+            data_token_request_invalid: 'Send JSON: {} or { "datasets": ["name", …] }.';
+            data_token_datasets_invalid: 'Send JSON: {} or { "datasets": ["name", …] } (at most {{max, number}} names).';
+            datasets_unbound: 'None of this plugin’s dataset needs is bound: an admin binds them on the plugin’s page.';
+            no_datasets: 'This plugin has no datasets: its manifest declares none, or an admin deleted them (enable it again to make new ones).';
+            data_token_refused: 'The data token couldn’t be issued.';
+            access_revoked: 'This access was revoked.';
+            obo_required: 'A change for a person needs their x-cb-obo.';
+            no_admin: 'No admin is available for plugin services.';
+        };
+        turns: {
+            scope_denied: 'Conversation scope denied.';
+            route_not_enabled: 'This runtime route is not enabled in Socio.';
+            conversation_not_owned: 'Conversation does not belong to this socio and owner.';
+            forged_note: 'This conversation holds a note Socio did not write.';
+            no_question_waiting: 'This conversation has no question waiting for an answer.';
+            message_too_long: 'This message is too long to send.';
+            message_not_text: 'A message must be text.';
+            attachments_outdated: 'This version of Socio is out of date. Update it to send attachments.';
+            attach_with_button: 'Attach files with the attach button.';
+            attachments_max: 'A message can carry at most {{max, number}} attachments.';
         };
     };
     help: {

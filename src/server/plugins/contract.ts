@@ -177,7 +177,10 @@ export interface InstalledPlugin {
 }
 
 /** A plugin data call's caller, from the service's `x-cb-obo`. */
-export type PluginCaller = { ok: true; user: User; grantId?: string } | { ok: false; status: 403; error: string };
+export type PluginCaller =
+    | { ok: true; user: User; grantId?: string }
+    /** `code`: the refusal's error code (docs/I18N.md, "Error codes"). */
+    | { ok: false; status: 403; error: string; code: 'plugins.access_revoked' };
 
 /** A redeemed launch code: the session cookie's value, where to go, and its age. */
 export interface RedeemedPluginSession {

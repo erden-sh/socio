@@ -1,10 +1,7 @@
 {
     "$comment": "Error answers without a code, by file (scripts/check-error-codes.mjs). Written by `node scripts/check-error-codes.mjs --write`. Counts only fall.",
-    "total": 256,
+    "total": 188,
     "files": {
-        "packages/foundation/src/flags/guard.ts": 1,
-        "packages/foundation/src/http/guards.ts": 1,
-        "packages/foundation/src/http/network-trust.ts": 1,
         "packages/foundation/src/operations/require-admin-person.ts": 1,
         "src/server/agents/mcp.ts": 7,
         "src/server/agents/routes.ts": 2,
@@ -14,15 +11,7 @@
         "src/server/auth/mock.ts": 1,
         "src/server/cloud/routes.ts": 1,
         "src/server/coding/routes.ts": 10,
-        "src/server/composition/app/turns.ts": 6,
         "src/server/composition/http/auth.ts": 1,
-        "src/server/composition/http/backup.ts": 7,
-        "src/server/composition/http/dataspace.ts": 6,
-        "src/server/composition/http/edge.ts": 9,
-        "src/server/composition/http/plugins.ts": 15,
-        "src/server/composition/http/service-accounts.ts": 1,
-        "src/server/composition/http/settings.ts": 6,
-        "src/server/composition/http/turns.ts": 13,
         "src/server/computers/computer-routes.ts": 5,
         "src/server/context/reaction-routes.ts": 4,
         "src/server/context/steering-routes.ts": 4,
@@ -35,12 +24,10 @@
         "src/server/i18n/routes.ts": 1,
         "src/server/inference/routes.ts": 10,
         "src/server/mcp/routes.ts": 6,
-        "src/server/operator/operator-routes.ts": 1,
         "src/server/plugins/calendar/data.ts": 1,
         "src/server/plugins/planner/data.ts": 4,
         "src/server/plugins/routes.ts": 15,
         "src/server/skills/routes.ts": 12,
-        "src/server/souls/soul-routes.ts": 6,
-        "src/server/web/mount.ts": 1
+        "src/server/souls/soul-routes.ts": 6
     }
 }

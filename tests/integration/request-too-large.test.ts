@@ -407,6 +407,7 @@ it('keeps a request without a session to 1 MB, and each new message a run brings
     expect(paste.status).toBe(413);
     expect(JSON.parse(paste.text)).toEqual({
         error: 'This message is too long to send.',
+        code: 'turns.message_too_long',
     });
     // So is anything else a client makes up, a tool result say.
     const made = await send([

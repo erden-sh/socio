@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
+import { readApiErrorBody } from '@socio/shared/api-error';
 import { threadRunning } from '@socio/shared/chat/thread-running';
+
+import { useErrorText } from '../../i18n/error-text';
+import { ApiError } from '../../lib/api';
 
 /**
  * A computer (Windows, macOS, Linux, ChromeOS) rather than a phone or
@@ -122,6 +126,11 @@ export interface RunErrorWords {
     threadRunning: string;
     /** A refusal for size that isn't a run's (a connect's): it offers Reconnect. */
     couldNotConnect: string;
+    /**
+     * The server's refusal in the reader's language (`useErrorText`): its
+     * `code` translated, else its own English. Without it, the English.
+     */
+    serverError?: (error: ApiError, fallback: string) => string;
 }
 
 /**
@@ -141,20 +150,36 @@ export function runErrorMessage(error: Error, words: RunErrorWords) {
         return words.couldNotConnect;
     }
     const payload = (error as Error & { payload?: unknown }).payload;
-    const message = payload && typeof payload === 'object' ? (payload as { error?: unknown }).error : undefined;
-    return typeof message === 'string' && message ? message : error.message;
+    const body = readApiErrorBody(payload);
+    if (!body?.error) {
+        return error.message;
+    }
+    if (!words.serverError || !body.code) {
+        return body.error;
+    }
+    const status = (error as Error & { status?: unknown }).status;
+    const refusal = new ApiError(
+        body.error,
+        typeof status === 'number' ? status : 0,
+        body.code,
+        body.params,
+        !!body.paramsRejected,
+    );
+    return words.serverError(refusal, body.error);
 }
 
 /** `runErrorMessage` with the chat's words (chat.composer). */
 export function useRunErrorMessage() {
     const { t } = useTranslation(['chat.composer']);
+    const serverError = useErrorText();
     return useCallback(
         (error: Error) =>
             runErrorMessage(error, {
                 threadRunning: t('chat.composer:unsent.thread-running'),
                 couldNotConnect: t('chat.composer:errors.could-not-connect'),
+                serverError,
             }),
-        [t],
+        [t, serverError],
     );
 }
 

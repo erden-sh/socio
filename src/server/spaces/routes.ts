@@ -36,7 +36,7 @@ export function spaceMemoryRoutes(service: SpaceMemoryShape, access: SpaceAccess
         if (error instanceof SpaceAccessError) {
             return c.json(errorBody(error.message, error.code, errorParamsOf(error)), error.status);
         }
-        // Space memory's own refusals have no code yet: their English, which every client shows.
+        // Space memory's own refusals carry their code (SpaceMemoryError); one without answers its English alone.
         if (error instanceof SpaceMemoryError) {
             return c.json(memoryRefusal(error), error.status);
         }
