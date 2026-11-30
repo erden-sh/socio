@@ -285,6 +285,8 @@ const REMOVALS: Record<string, string> = {
     'packages/data/src/backup.ts': 'backup rotation and partial backups',
     'src/server/backup/backup-service.ts': 'the backup run lock',
     'src/server/backup/backup-offsite.ts': 'the off-site copy’s sealed file once it is sent (CB-378)',
+    'src/server/backup/local-seal.ts':
+        'a plaintext local backup once its sealed copy opened to the same bytes, and the seal’s scratch and partial files',
     'src/server/backup/purge-backups.ts': 'permanent removals’ backups once past their days (CB-391)',
     'src/server/backup/plugin-store.ts':
         'plugin snapshots past their retention, the chunks no kept snapshot lists, failed chunks’ temporary files and the level 1 drill’s scratch copies (CB-458)',

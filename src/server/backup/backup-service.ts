@@ -1,8 +1,9 @@
 import { mkdirSync, readFileSync, rmSync, statSync, utimesSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { join } from 'node:path';
 
 import {
     backupDatabaseOnline,
+    backupStamp,
     backupUserData,
     mirrorObjects,
     PARTS_MIRROR,
@@ -61,6 +62,7 @@ import {
     type CopyAlertNotice,
 } from './copy-alerts.js';
 import { COPY_BEHIND_MS, continuousCopyStatus, newestCopyAt } from './litestream-status.js';
+import { localBackupFromEnv, localSealer } from './local-seal.js';
 import {
     delivered,
     noticed,
@@ -116,8 +118,9 @@ export function backupDirFromEnv(env: Record<string, string | undefined>): strin
 
 /**
  * Reads the backup settings. The off-site copy seals the database and
- * datasets under the data key, so it needs DATA_ENCRYPTION_KEY. Malformed
- * settings stop startup without echoing secrets.
+ * datasets under the data key, so it needs DATA_ENCRYPTION_KEY; with it,
+ * the local copies are sealed too unless BACKUP_LOCAL_SEAL=false.
+ * Malformed settings stop startup without echoing secrets.
  */
 export function backupSettingsFromEnv(
     env: Record<string, string | undefined>,
@@ -149,9 +152,12 @@ export function backupSettingsFromEnv(
     }
     const continuous = env.LITESTREAM_REPLICA_DIR?.trim();
     const litestream = env.LITESTREAM_BIN?.trim();
+    const local = localBackupFromEnv(env, options);
     const settings: BackupSettings = {
         directory: backupDirFromEnv(env),
         keep,
+        localKeep: local.localKeep,
+        sealLocal: local.sealLocal,
         intervalHours: interval,
         ltxIntervalSeconds: ltx,
         drillIntervalDays: drill,
@@ -327,6 +333,8 @@ export function lock(directory: string) {
 export async function runBackup(run: BackupRun): Promise<BackupResult> {
     const { settings } = run;
     const now = run.now ?? new Date();
+    // The local copies' retention; BACKUP_KEEP stays the off-site copy's.
+    const localKeep = settings.localKeep ?? settings.keep;
     const release = lock(settings.directory);
     const status = readBackupStatus(settings.directory);
     status.lastAttemptAt = now.getTime();
@@ -335,8 +343,14 @@ export async function runBackup(run: BackupRun): Promise<BackupResult> {
     const made: string[] = [];
     try {
         removeLeftovers(settings.directory);
-        const db = await backupDatabaseOnline(run.databasePath, settings.directory, settings.keep, now, {
+        if (settings.sealLocal && !run.keys?.current) {
+            throw new Error('Sealed local backups need DATA_ENCRYPTION_KEY.');
+        }
+        // Sealed under the data key as the off-site copy is (BACKUP_LOCAL_SEAL).
+        const seal = settings.sealLocal ? localSealer(run.keys!) : undefined;
+        const db = await backupDatabaseOnline(run.databasePath, settings.directory, localKeep, now, {
             prune: false,
+            ...(seal ? { seal } : {}),
         });
         made.push(db.path);
         let objects: BackupResult['objects'];
@@ -353,13 +367,14 @@ export async function runBackup(run: BackupRun): Promise<BackupResult> {
             );
         }
         // The mirror as of this run goes in before the copy gets its name.
-        const data = await backupUserData(run.userDataDir, settings.directory, settings.keep, now, {
+        const data = await backupUserData(run.userDataDir, settings.directory, localKeep, now, {
             prune: false,
             extra: run.objects ? (partial) => snapshotObjects(mirror.dir, partial) : undefined,
+            ...(seal ? { seal } : {}),
         });
         made.length = 0;
         // Plugin snapshots (CB-458): a failure here never fails the run.
-        const stamp = basename(db.path).replace(/^company-brain-(.+)\.sqlite$/, '$1');
+        const stamp = backupStamp(db.path)!;
         let plugins: BackupResult['plugins'];
         if (run.pluginStep) {
             try {
@@ -368,7 +383,7 @@ export async function runBackup(run: BackupRun): Promise<BackupResult> {
                 run.log?.(`Plugin backups: the run's plugin step failed: ${backupFailure(error)}`);
             }
         }
-        pruneBackups(settings.directory, settings.keep);
+        pruneBackups(settings.directory, localKeep);
         const pluginStore = pluginStoreOf(settings, run.keys);
         if (pluginStore) {
             try {

@@ -1,3 +1,4 @@
+import type { BackupSealer } from '@socio/data/backup';
 import { migrateDatabase, MigrationError } from '@socio/data/migrate';
 
 import { installedPluginSchemas } from '../plugins/plugin-schemas.js';
@@ -17,6 +18,7 @@ export function bootDatabase(
     options: {
         backupDirectory: string;
         keep?: number;
+        seal?: BackupSealer;
         log?: (line: string) => void;
     },
 ) {

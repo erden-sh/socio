@@ -63,6 +63,8 @@ it('reads the backup settings, the off-site copy only with a data key', () => {
     expect(backupSettingsFromEnv({}, { dataKey: false })).toEqual({
         directory: 'data/backups',
         keep: 14,
+        localKeep: 3,
+        sealLocal: false,
         intervalHours: 24,
         ltxIntervalSeconds: 60,
         drillIntervalDays: 30,
@@ -76,6 +78,8 @@ it('reads the backup settings, the off-site copy only with a data key', () => {
     ).toEqual({
         directory: '/backups',
         keep: 7,
+        localKeep: 3,
+        sealLocal: false,
         intervalHours: 0,
         ltxIntervalSeconds: 60,
         drillIntervalDays: 30,
@@ -83,6 +87,9 @@ it('reads the backup settings, the off-site copy only with a data key', () => {
     });
     for (const [env, message] of [
         [{ BACKUP_KEEP: '0' }, /^BACKUP_KEEP must/],
+        [{ BACKUP_LOCAL_KEEP: '0' }, /^BACKUP_LOCAL_KEEP must/],
+        [{ BACKUP_LOCAL_SEAL: 'yes' }, /^BACKUP_LOCAL_SEAL must/],
+        [{ BACKUP_LOCAL_SEAL: 'true' }, /^BACKUP_LOCAL_SEAL needs DATA_ENCRYPTION_KEY/],
         [{ BACKUP_INTERVAL_HOURS: '-1' }, /^BACKUP_INTERVAL_HOURS must/],
         [{ BACKUP_INTERVAL_HOURS: 'daily' }, /^BACKUP_INTERVAL_HOURS must/],
         [{ PURGE_BACKUP_DAYS: '0' }, /^PURGE_BACKUP_DAYS must/],

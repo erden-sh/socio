@@ -1,7 +1,7 @@
 import { closeSync, openSync, readFileSync, readSync, rmSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { dirname, join } from 'node:path';
 
-import { filesUnder, readManifest, writePrivate, type MirrorManifest } from '@socio/data/backup';
+import { backupStamp, filesUnder, readManifest, writePrivate, type MirrorManifest } from '@socio/data/backup';
 import { checkPrefix, type ObjectStore } from '@socio/data/object-store';
 import { sealFile } from '@socio/foundation/keys/sealed-files';
 import type { SecretBox } from '@socio/foundation/keys/secret-box';
@@ -23,7 +23,7 @@ export interface OffsiteCopy {
     prefix: string;
     /** The `backups` box: plaintext files are sealed under the data key. */
     box: SecretBox;
-    /** This run's database backup (`company-brain-….sqlite`). */
+    /** This run's database backup (`company-brain-….sqlite`, or `.sqlite.sealed` when sealed locally). */
     database: string;
     /** This run's `userdata-…` directory (its `objects/` is skipped). */
     userdata: string;
@@ -97,9 +97,11 @@ const newestFirst = (a: string, b: string) => (a < b ? 1 : a > b ? -1 : 0);
  * `snapshots/<stamp>/userdata/…` (datasets sealed here, files as stored)
  * and `snapshots/<stamp>/complete`, written last; plus `objects/<key>`,
  * an incremental mirror of the object store, sent when the source object
- * changed or the target lacks it. The database and datasets are plaintext
- * on the backup volume, so they are sealed under the data key first;
- * everything else already is, and a file that isn't stops the copy.
+ * changed or the target lacks it. The database and datasets are sealed
+ * under the data key first when they are plaintext on the backup volume
+ * (BACKUP_LOCAL_SEAL=false, or taken before sealing), and sent as stored
+ * when already sealed there; everything else already is sealed, and a
+ * file that isn't stops the copy.
  *
  * Keeps the newest `keep` complete snapshots; those of failed runs go. An
  * object gone from the source stays until every kept snapshot is newer
@@ -109,7 +111,10 @@ export async function copyOffsite(copy: OffsiteCopy): Promise<OffsiteResult> {
     const { target, box } = copy;
     const prefix = checkPrefix(copy.prefix);
     await target.ensureReady();
-    const stamp = basename(copy.database).replace(/^company-brain-(.+)\.sqlite$/, '$1');
+    const stamp = backupStamp(copy.database);
+    if (!stamp) {
+        throw new Error('The off-site copy was given a file that isn’t a database backup.');
+    }
     const snapshot = `${prefix}snapshots/${stamp}/`;
     let sent = 0;
     let bytes = 0;
@@ -149,7 +154,11 @@ export async function copyOffsite(copy: OffsiteCopy): Promise<OffsiteResult> {
         }
         return path;
     };
-    await putSealed(`${snapshot}company-brain.sqlite${SEALED}`, copy.database);
+    // Sealed locally already (BACKUP_LOCAL_SEAL): the same format, sent as stored.
+    const sealedHere = (path: string) => path.endsWith(SEALED);
+    const putDatabase = (key: string, path: string) =>
+        sealedHere(path) ? putFile(key, asStored(path)).then(() => undefined) : putSealed(key, path);
+    await putDatabase(`${snapshot}company-brain.sqlite${SEALED}`, copy.database);
     for (const file of filesUnder(copy.userdata)) {
         // Objects and analytical parts have mirrors of their own, sent once.
         if (file.startsWith('objects/') || /\.parts\//.test(file)) {
@@ -158,6 +167,8 @@ export async function copyOffsite(copy: OffsiteCopy): Promise<OffsiteResult> {
         const path = join(copy.userdata, ...file.split('/'));
         if (file.endsWith('.sqlite')) {
             await putSealed(`${snapshot}userdata/${file}${SEALED}`, path);
+        } else if (file.endsWith(`.sqlite${SEALED}`)) {
+            await putDatabase(`${snapshot}userdata/${file}`, path);
         } else {
             await putFile(`${snapshot}userdata/${file}`, asStored(path));
         }

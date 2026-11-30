@@ -81,7 +81,8 @@ const REASONS: readonly PluginSnapshotReason[] = ['scheduled', 'manual', 'reques
 const RUN_STAMP = /^\d{8}-\d{6}(?:-\d+)?$/;
 const RECORD_NAME = /^(\d{8}-\d{6}(?:-\d+)?)-([0-9A-HJKMNP-TV-Z]{26})\.json$/;
 const CHUNK_NAME = /^([0-9a-f]{64})\.sealed$/;
-const DATABASE_COPY = /^company-brain-(\d{8}-\d{6}(?:-\d+)?)\.sqlite$/;
+/** A run's database copy, sealed under the data key or (from before sealing) not. */
+const DATABASE_COPY = /^company-brain-(\d{8}-\d{6}(?:-\d+)?)\.sqlite(?:\.sealed)?$/;
 
 const stampOf = (time: number) => new Date(time).toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
 
@@ -200,7 +201,7 @@ export function keptRunStamps(directory: string): string[] {
     try {
         return readdirSync(directory)
             .map((name) => name.match(DATABASE_COPY)?.[1])
-            .filter((stamp): stamp is string => stamp !== undefined)
+            .filter((stamp, i, all): stamp is string => stamp !== undefined && all.indexOf(stamp) === i)
             .sort();
     } catch {
         return [];

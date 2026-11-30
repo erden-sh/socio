@@ -29,12 +29,17 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### Changed
+
+- **Local backups are sealed with the data key, and the backup volume keeps 3 runs.** With `DATA_ENCRYPTION_KEY` set, each backup's database copy (`company-brain-….sqlite.sealed`) and dataset copies in `userdata-…/` are sealed under it once their integrity is checked, in the same format as the off-site copy, which now sends them as stored. The backup the migrations take at startup is sealed too. `BACKUP_DIR` keeps the newest `BACKUP_LOCAL_KEEP` runs (default 3), while the off-site copy still keeps `BACKUP_KEEP` (default 14). `BACKUP_LOCAL_SEAL=false` keeps writing plaintext copies. Backups taken before still list, prune and restore. `backup-cli open <backup> <output>` restores any of them: a sealed or plaintext database copy, or a whole `userdata-…` run with its datasets opened. It says which data key a sealed backup needs when the one set can't open it. `backup-cli seal-local --apply` seals the older plaintext copies in place, checking that each opens to the same bytes before it removes the plaintext.
+
 ### Fixed
 
 - **The app no longer offers a redundant Continue button.** A workspace's manifest offers the web sign-in window only when the web has a way in the app lacks (passkeys or a sign-in provider), so where passwords are the only way in, the app shows just its own form.
 
 ### Upgrading
 
+- **Local backups: fewer kept, and sealed.** The first backup after upgrading prunes `BACKUP_DIR` to the newest 3 runs; set `BACKUP_LOCAL_KEEP=14` first to keep the old local retention. With `DATA_ENCRYPTION_KEY` set, new local copies are `….sqlite.sealed`: anything that reads `BACKUP_DIR` directly (restore scripts, snapshot listings) must accept that name and open the file with `backup-cli open`, or set `BACKUP_LOCAL_SEAL=false` until it does. The optional updater checks the pre-update backup's name, so update the updater image along with the app, or the next guided update is refused. Optionally run `backup-cli seal-local --apply` to seal the existing plaintext copies now. Keep `DATA_ENCRYPTION_KEY_PREVIOUS` after a key rotation while backups sealed under the old key remain.
 - A backend saved with a provider that has no Responses API (Gemini's OpenAI-compatible endpoint, for example) needs API → Chat completions in Settings → Platform after upgrading to v0.60.3.
 
 ## v0.60.3 (2026-11-30)

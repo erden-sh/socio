@@ -69,7 +69,8 @@ export interface UpdaterOptions {
     log?: (line: string) => void;
 }
 
-const BACKUP_DATABASE = /^company-brain-\d{8}-\d{6}\.sqlite$/;
+/** The pre-update database copy: sealed under the data key (BACKUP_LOCAL_SEAL), or plaintext. */
+const BACKUP_DATABASE = /^company-brain-\d{8}-\d{6}\.sqlite(?:\.sealed)?$/;
 const BACKUP_USERDATA = /^userdata-\d{8}-\d{6}$/;
 const VERSION = /^\d{1,6}\.\d{1,6}\.\d{1,6}$/;
 
