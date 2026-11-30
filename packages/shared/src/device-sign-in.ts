@@ -545,7 +545,11 @@ export const workspaceManifestSchema = z.object({
     methods: z.object({
         password: z.boolean(),
         passkey: z.boolean(),
-        /** The system sign-in sheet. */
+        /**
+         * The system sign-in sheet: only while the web's sign-in has a way in
+         * the app lacks (a passkey or a sign-in provider). An app sees `false`
+         * as no sheet, and keeps its password form and codes.
+         */
         sheet: z.boolean(),
         signInCodes: z.enum(SIGN_IN_CODE_CHANNELS).nullable(),
         addDevice: z.boolean(),
