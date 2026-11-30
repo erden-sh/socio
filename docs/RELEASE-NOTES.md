@@ -33,6 +33,16 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 - **The release workflow can be tried without publishing.** Only plain vX.Y.Z tags publish a release or copy images to the public registry; a manual run builds everything as a dry run.
 
+## v0.60.2 (2026-11-29)
+
+Upgrades no longer take a site down while the new version migrates its database: the health check no longer reads the database.
+
+- No downtime when an upgrade migrates
+
+### Fixed
+
+- **Upgrades no longer take a site down while the new version migrates.** The container health check no longer reads the database, so a migration in the new version can't make the old one look unhealthy and get stopped early.
+
 ## v0.60.1 (2026-11-29)
 
 Socios using Gemini can use tools, and every release image now runs on ARM servers as well as x86 and is published to a public registry. Android apps older than 0.2.10 are asked to update.
