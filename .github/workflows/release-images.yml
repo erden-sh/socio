@@ -46,8 +46,9 @@
 # on GHCR and verifies it, so it can be tested, but publishes no release and
 # copies nothing to the public registry; the run summary says so.
 #
-# A manual run (workflow_dispatch) is always a dry run: it checks out the
-# `ref` input (default main) and builds every image for both architectures
+# A manual run (workflow_dispatch) is always a dry run: plan resolves the
+# `ref` input (default main) to one commit, which every build checks out, and
+# it builds every image for both architectures
 # exactly as a release does, pushing each by digest only (no tag, and no
 # build cache write). merge then assembles each index with `imagetools
 # create --dry-run`, which pushes nothing, checks it holds one linux/amd64
@@ -93,16 +94,24 @@ env:
 jobs:
   # Decides what this run may publish, before anything builds. Only a push
   # of a plain vX.Y.Z tag is a release (is_release=true); a manual run is a
-  # dry run (dry_run=true) and must ask for one.
+  # dry run (dry_run=true) and must ask for one. A dry run's ref is
+  # resolved here to one commit, so all ten builds check out the same one
+  # even if the branch moves while they queue.
   plan:
     runs-on: blacksmith-4vcpu-ubuntu-2604
     timeout-minutes: 5
-    permissions: {}
+    permissions:
+      contents: read # resolve a dry run's ref to its commit
     outputs:
       is_release: ${{ steps.plan.outputs.is_release }}
       dry_run: ${{ steps.plan.outputs.dry_run }}
       ref: ${{ steps.plan.outputs.ref }}
     steps:
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
       - name: Decide whether this run publishes
         id: plan
         env:
@@ -117,13 +126,15 @@ jobs:
             fi
             ref="${REF_INPUT:-main}"
             [[ "$ref" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "::error::ref must be a commit or branch name, got: $ref"; exit 1; }
+            commit=$(git rev-parse --verify HEAD)
+            [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::could not resolve $ref to a commit"; exit 1; }
             {
               echo "is_release=false"
               echo "dry_run=true"
-              echo "ref=$ref"
+              echo "ref=$commit"
             } >> "$GITHUB_OUTPUT"
             {
-              echo "## Dry run of $ref"
+              echo "## Dry run of $ref at $commit"
               echo
               echo "Builds every image for linux/amd64 and linux/arm64 and assembles each index without pushing it."
               echo "**Nothing is tagged or published:** no image tag, no GitHub Release, no copy to dcr.socio.sh."

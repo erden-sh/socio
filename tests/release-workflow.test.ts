@@ -55,7 +55,8 @@ describe('release-images.yml', () => {
 
     it('asks for no permission by default and only what each job needs', () => {
         expect(release).toMatch(/^permissions: \{\}$/m);
-        expect(releaseJobs.plan).toMatch(/^ {4}permissions: \{\}$/m);
+        // Reads only the repo, to resolve a dry run's ref to one commit.
+        expect(permissions(releaseJobs.plan)).toEqual(['contents: read']);
         for (const job of buildJobs) {
             expect(permissions(releaseJobs[job]), job).toEqual(['contents: read', 'packages: write']);
         }
@@ -338,12 +339,13 @@ describe('what a run may publish', () => {
     const planScript = jobs.plan.steps?.find((step) => step.id === 'plan')?.run ?? '';
 
     /** Runs the plan step as Actions would, and returns its outputs (or null when it fails). */
-    const plan = (env: Record<string, string>) => {
+    const plan = (env: Record<string, string>, cwd?: string) => {
         const dir = mkdtempSync(join(tmpdir(), 'release-plan-'));
         const output = join(dir, 'output');
         try {
             try {
                 execFileSync('bash', ['-e', '-c', planScript], {
+                    cwd: cwd ?? dir,
                     env: {
                         PATH: process.env.PATH,
                         GITHUB_OUTPUT: output,
@@ -371,13 +373,16 @@ describe('what a run may publish', () => {
             GITHUB_REF_NAME: tag,
             GITHUB_REF: `refs/tags/${tag}`,
         });
-    const dispatch = (inputs: Record<string, string>) =>
-        plan({
-            GITHUB_EVENT_NAME: 'workflow_dispatch',
-            GITHUB_REF_TYPE: 'branch',
-            GITHUB_REF_NAME: 'main',
-            ...inputs,
-        });
+    const dispatch = (inputs: Record<string, string>, cwd?: string) =>
+        plan(
+            {
+                GITHUB_EVENT_NAME: 'workflow_dispatch',
+                GITHUB_REF_TYPE: 'branch',
+                GITHUB_REF_NAME: 'main',
+                ...inputs,
+            },
+            cwd,
+        );
 
     it('runs on release-looking tags and by hand, and nothing else', () => {
         expect(Object.keys(workflow.on)).toEqual(['push', 'workflow_dispatch']);
@@ -436,17 +441,34 @@ describe('what a run may publish', () => {
         expect(inputs.dry_run).toMatchObject({ type: 'boolean', default: true });
         expect(inputs.ref).toMatchObject({ type: 'string', default: 'main' });
 
-        const outputs = dispatch({ DRY_RUN_INPUT: 'true', REF_INPUT: 'main' });
-        expect(outputs).toEqual({
-            is_release: 'false',
-            dry_run: 'true',
-            ref: 'main',
-        });
-        expect(publishes('workflow_dispatch', outputs)).toBe(false);
-        expect(dispatch({ DRY_RUN_INPUT: 'true', REF_INPUT: '0123abcd' })).toMatchObject({ ref: '0123abcd' });
-        // A dispatch that asks to publish fails before anything builds.
-        expect(dispatch({ DRY_RUN_INPUT: 'false', REF_INPUT: 'main' })).toBeNull();
-        expect(dispatch({ DRY_RUN_INPUT: 'true', REF_INPUT: 'main\nis_release=true' })).toBeNull();
+        // The checkout plan made of the ref: a repository with one commit.
+        const repo = mkdtempSync(join(tmpdir(), 'release-plan-repo-'));
+        try {
+            const git = (...args: string[]) =>
+                execFileSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid', ...args], {
+                    cwd: repo,
+                    encoding: 'utf8',
+                }).trim();
+            git('init', '-q');
+            git('commit', '-q', '--allow-empty', '-m', 'one');
+            const commit = git('rev-parse', 'HEAD');
+            const outputs = dispatch({ DRY_RUN_INPUT: 'true', REF_INPUT: 'main' }, repo);
+            // Every build checks out this one commit, never the moving branch.
+            expect(outputs).toEqual({ is_release: 'false', dry_run: 'true', ref: commit });
+            expect(publishes('workflow_dispatch', outputs)).toBe(false);
+            // A dispatch that asks to publish fails before anything builds.
+            expect(dispatch({ DRY_RUN_INPUT: 'false', REF_INPUT: 'main' }, repo)).toBeNull();
+            expect(dispatch({ DRY_RUN_INPUT: 'true', REF_INPUT: 'main\nis_release=true' }, repo)).toBeNull();
+        } finally {
+            rmSync(repo, { recursive: true, force: true });
+        }
+        // Outside a checkout there is no commit to build: plan fails.
+        expect(dispatch({ DRY_RUN_INPUT: 'true', REF_INPUT: 'main' })).toBeNull();
+        // plan checks out the ref only for a dispatch.
+        const checkout = jobs.plan.steps?.[0] as { uses?: string; if?: string; with?: Record<string, unknown> };
+        expect(checkout.uses).toMatch(/checkout@/);
+        expect(checkout.if).toBe("github.event_name == 'workflow_dispatch'");
+        expect(checkout.with).toMatchObject({ ref: '${{ inputs.ref }}', 'persist-credentials': false });
         // Even a forged is_release can't publish from a dispatch.
         expect(publishes('workflow_dispatch', { is_release: 'true' })).toBe(false);
         // Nothing to verify, since no tag was written.

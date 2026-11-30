@@ -72,7 +72,7 @@ To try the workflow, run it by hand as a dry run instead:
 gh workflow run release-images.yml -R erden-sh/socio -f ref=<branch or commit>
 ```
 
-or **Run workflow** on the workflow's Actions page. `ref` defaults to `main`, `dry_run` to true. A dry run checks out `ref` and builds all five images for linux/amd64 and linux/arm64 exactly as a release does, pushing each to GHCR by digest only (no tag, and no build cache written). The merge job then assembles each image's index with `docker buildx imagetools create --dry-run`, which pushes nothing, checks it holds one linux/amd64 and one linux/arm64 image, and lists in the run summary the tag, public copy and GitHub Release a release would have made. `verify`, `release` and `publish-public` are skipped. A manual run can never publish: with `dry_run` off it fails before building anything.
+or **Run workflow** on the workflow's Actions page. `ref` defaults to `main`, `dry_run` to true. A dry run resolves `ref` to one commit (shown in the run summary), so every build uses the same one even if the branch moves, and builds all five images for linux/amd64 and linux/arm64 exactly as a release does, pushing each to GHCR by digest only (no tag, and no build cache written). The merge job then assembles each image's index with `docker buildx imagetools create --dry-run`, which pushes nothing, checks it holds one linux/amd64 and one linux/arm64 image, and lists in the run summary the tag, public copy and GitHub Release a release would have made. `verify`, `release` and `publish-public` are skipped. A manual run can never publish: with `dry_run` off it fails before building anything.
 
 ## When images need rebuilding
 
