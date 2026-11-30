@@ -231,11 +231,14 @@ describe('params', () => {
         expect(readApiErrorBody({ error: 'x', code: 'a.b', params: { issue: { nested: true } } })).toEqual({
             error: 'x',
             code: 'a.b',
+            paramsRejected: true,
         });
         expect(readApiErrorBody({ error: 'x', code: 'a.b', params: { lng: 'x'.repeat(501) } })).toEqual({
             error: 'x',
             code: 'a.b',
+            paramsRejected: true,
         });
+        expect(readApiErrorBody({ error: 'x', code: 'a.b', params: {} })).toEqual({ error: 'x', code: 'a.b' });
         expect(readApiErrorBody({ error: 'x', params: { issue: 'CB-2' } })).toEqual({ error: 'x' });
         expect(readApiErrorBody({ code: 'a.b' })).toBeUndefined();
         expect(readApiErrorBody('Bad gateway')).toBeUndefined();

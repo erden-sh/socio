@@ -24,7 +24,8 @@ export interface ErrorTranslator {
  * - otherwise the server's own English (`message`): en-US's words are the
  *   server's, so the source locale always shows what the server said, which
  *   may be more exact than a code shared by several features. A code this
- *   build doesn't know, from a newer server, is shown the same way;
+ *   build doesn't know, from a newer server, is shown the same way, and so is
+ *   one whose params the client rejected (`paramsRejected`);
  * - for anything else, an `Error`'s message, else `fallback`.
  */
 export function errorText(error: unknown, fallback: string, translator: ErrorTranslator): string {
@@ -32,7 +33,7 @@ export function errorText(error: unknown, fallback: string, translator: ErrorTra
         return error instanceof Error && error.message ? error.message : fallback;
     }
     const english = error.message || fallback;
-    if (!error.code) {
+    if (!error.code || error.paramsRejected) {
         return english;
     }
     const key = errorKey(error.code);

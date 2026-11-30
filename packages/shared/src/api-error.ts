@@ -78,20 +78,32 @@ function readParams(value: unknown): ErrorParams | undefined {
 }
 
 /**
+ * A body as a client read it: `paramsRejected` when it sent `params` that
+ * weren't in shape, so they were dropped. A translation would miss its
+ * values then, so the client shows `error` instead (the code stays, for
+ * whatever compares it).
+ */
+export interface ReadApiErrorBody extends ApiErrorBody {
+    readonly paramsRejected?: true;
+}
+
+/**
  * An error body read from an answer the client didn't check yet: the
  * `error` string, and `code` and `params` when they have the right shape
- * (a malformed `params` is dropped, so the translation falls back to
- * `error`). Undefined when there is no `error` string.
+ * (a malformed `params` is dropped and marked `paramsRejected`).
+ * Undefined when there is no `error` string.
  */
-export function readApiErrorBody(data: unknown): ApiErrorBody | undefined {
+export function readApiErrorBody(data: unknown): ReadApiErrorBody | undefined {
     if (!data || typeof data !== 'object' || typeof (data as { error?: unknown }).error !== 'string') {
         return undefined;
     }
     const { error, code, params } = data as { error: string; code?: unknown; params?: unknown };
-    const read = typeof code === 'string' && code.length > 0 && code.length <= 100 ? readParams(params) : undefined;
+    const coded = typeof code === 'string' && code.length > 0 && code.length <= 100;
+    const read = coded ? readParams(params) : undefined;
     return {
         error,
-        ...(typeof code === 'string' && code.length > 0 && code.length <= 100 ? { code } : {}),
+        ...(coded ? { code } : {}),
         ...(read && Object.keys(read).length ? { params: read } : {}),
+        ...(coded && params !== undefined && !read ? { paramsRejected: true as const } : {}),
     };
 }

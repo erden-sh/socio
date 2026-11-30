@@ -4,12 +4,12 @@
 // translates the code, the server's own English otherwise.
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 
 import { createReactI18n, I18nextProvider } from '@socio/i18n/react';
 
 import { errorText, useErrorText } from '../src/i18n/error-text';
-import { ApiError } from '../src/lib/api';
+import { api, ApiError } from '../src/lib/api';
 
 declare global {
     var IS_REACT_ACT_ENVIRONMENT: boolean;
@@ -27,7 +27,7 @@ const resources = {
         errors: {
             draining: 'Socio se está actualizando. Inténtalo en un minuto.',
             too_many_tries: 'Demasiados intentos. Inténtalo en unos minutos.',
-            issues: { blocker_not_found: 'No existe {{issue}}.' },
+            issues: { blocker_not_found: 'No existe {{issue}}.', unknown_field: 'Campo desconocido: {{fields}}.' },
         },
     },
 };
@@ -79,8 +79,36 @@ it('shows an error without a code as it is, and the fallback for anything else',
     expect(errorText('nope', 'Could not save.', translator)).toBe('Could not save.');
 });
 
+it("shows the server's English when the client rejected the params, from the answer to the words", async () => {
+    // Over 500 characters: readApiErrorBody drops the params, so a translation would miss {{fields}}.
+    const fields = Array.from({ length: 60 }, (_, at) => `field_${at}`).join(', ');
+    const english = `Unknown field: ${fields}.`;
+    vi.stubGlobal(
+        'fetch',
+        vi.fn(async () =>
+            Response.json({ error: english, code: 'issues.unknown_field', params: { fields } }, { status: 400 }),
+        ),
+    );
+    const failure = await api('/issues/1', 'PATCH', {}).catch((error: unknown) => error);
+    expect(failure).toMatchObject({ code: 'issues.unknown_field', params: undefined, paramsRejected: true });
+    expect(errorText(failure, 'Could not save.', translatorFor('es-419'))).toBe(english);
+    // The same answer with params in shape is translated.
+    vi.stubGlobal(
+        'fetch',
+        vi.fn(async () =>
+            Response.json(
+                { error: 'Unknown field: owner.', code: 'issues.unknown_field', params: { fields: 'owner' } },
+                { status: 400 },
+            ),
+        ),
+    );
+    const small = await api('/issues/1', 'PATCH', {}).catch((error: unknown) => error);
+    expect(errorText(small, 'Could not save.', translatorFor('es-419'))).toBe('Campo desconocido: owner.');
+});
+
 let root: Root | undefined;
 afterEach(() => {
+    vi.unstubAllGlobals();
     act(() => root?.unmount());
     root = undefined;
     document.body.innerHTML = '';

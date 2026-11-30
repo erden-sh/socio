@@ -14,6 +14,8 @@ export class ApiError extends Error {
         public status: number,
         public code?: string,
         public params?: ErrorParams,
+        /** The server sent params the client couldn't take: show `message`, not a translation missing its values. */
+        public paramsRejected = false,
     ) {
         super(message);
     }
@@ -49,6 +51,7 @@ async function answer<T>(response: Response): Promise<T> {
             // A code without English is still the server's code (a body of `{ code }` alone).
             body?.code ?? codeOf(data),
             body?.params,
+            body?.paramsRejected === true,
         );
     }
     return data as T;
