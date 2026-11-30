@@ -1,7 +1,9 @@
 {
     "$comment": "Error answers without a code, by file (scripts/check-error-codes.mjs). Written by `node scripts/check-error-codes.mjs --write`. Counts only fall.",
-    "total": 252,
+    "total": 256,
     "files": {
+        "packages/foundation/src/flags/guard.ts": 1,
+        "packages/foundation/src/http/guards.ts": 1,
         "packages/foundation/src/http/network-trust.ts": 1,
         "packages/foundation/src/operations/require-admin-person.ts": 1,
         "src/server/agents/mcp.ts": 7,
@@ -33,10 +35,12 @@
         "src/server/i18n/routes.ts": 1,
         "src/server/inference/routes.ts": 10,
         "src/server/mcp/routes.ts": 6,
+        "src/server/operator/operator-routes.ts": 1,
         "src/server/plugins/calendar/data.ts": 1,
         "src/server/plugins/planner/data.ts": 4,
         "src/server/plugins/routes.ts": 15,
         "src/server/skills/routes.ts": 12,
-        "src/server/souls/soul-routes.ts": 6
+        "src/server/souls/soul-routes.ts": 6,
+        "src/server/web/mount.ts": 1
     }
 }

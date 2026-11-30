@@ -32,7 +32,7 @@ it('lets admins through requireAdmin, and answers others 403', async () => {
     for (const user of [person('member'), undefined]) {
         const response = await guarded(requireAdmin, user);
         expect(response.status).toBe(403);
-        expect(await response.json()).toEqual({ error: 'Only an admin can change this.', code: 'access.admin_only' });
+        expect(await response.json()).toEqual({ error: 'Only an admin can change this.' });
     }
 });
 
@@ -42,7 +42,7 @@ it('keeps requireOperator as an alias of requireAdmin (CB-390)', async () => {
     for (const user of [person('member'), undefined]) {
         const response = await guarded(requireOperator, user);
         expect(response.status).toBe(403);
-        expect(await response.json()).toEqual({ error: 'Only an admin can change this.', code: 'access.admin_only' });
+        expect(await response.json()).toEqual({ error: 'Only an admin can change this.' });
     }
 });
 

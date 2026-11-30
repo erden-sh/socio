@@ -3008,12 +3008,6 @@ export interface EnglishResources {
             conversation_not_owned: 'Conversation does not belong to this socio and owner.';
             operation_failed: 'Page operation could not complete. Check the model setup or retry; your draft has not been discarded.';
         };
-        access: {
-            admin_only: 'Only an admin can change this.';
-        };
-        api: {
-            not_found: 'Not found.';
-        };
         bundle: {
             name_invalid: 'Name a bundle under BACKUP_DIR/bundles/ (letters, digits, . _ -).';
             import_running: 'An import is running. Wait for it to end.';
@@ -3021,7 +3015,6 @@ export interface EnglishResources {
         flags: {
             sign_in: 'Sign in to the app to manage features.';
             not_found: 'There is no such feature.';
-            unavailable: 'This feature isn’t available to you.';
             plan_id_invalid: 'A plan id is lowercase letters, digits and dashes.';
             plan_invalid: 'Give the plan a name (up to {{max, number}} characters) and say which features it includes.';
             unknown_features: 'No such feature: {{features}}.';

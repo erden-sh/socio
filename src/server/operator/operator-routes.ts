@@ -67,7 +67,7 @@ export function operatorRoutes<R>(sources: OperatorRouteSources, reads: Operator
         handle((c) =>
             Effect.gen(function* () {
                 if ((yield* reads.environment) !== 'development') {
-                    return c.json({ error: 'Not found.', code: 'api.not_found' }, 404);
+                    return c.json({ error: 'Not found.' }, 404);
                 }
                 yield* Effect.uninterruptible(Effect.promise(() => next()));
                 return c.res;

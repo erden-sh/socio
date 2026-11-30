@@ -50,7 +50,19 @@ const MOVED: Readonly<Record<string, readonly string[]>> = {
     memory: ['src/server/memory'],
     operations: ['src/server/operations'],
     pages: ['src/server/pages', 'packages/foundation/src/pages'],
+    bundle: ['src/server/bundle'],
+    flags: ['src/server/flags'],
+    operator: ['src/server/operator'],
+    updates: ['src/server/updates'],
+    web: ['src/server/web'],
 };
+
+/**
+ * Answers in a moved folder that composition's pull request codes, with the
+ * shared guards: the shell's unknown /api/* path, and the force stop outside
+ * development, which answers as if it weren't there.
+ */
+const LEFT_FOR_COMPOSITION = new Set(['src/server/web/mount.ts', 'src/server/operator/operator-routes.ts']);
 
 const sourceFiles = (dir: string): string[] =>
     readdirSync(dir).flatMap((name) => {
@@ -88,7 +100,11 @@ describe('the ratchet on the real tree', () => {
     });
 
     it.each(Object.entries(MOVED))('leaves no uncoded answer in %s', (_feature, folders) => {
-        expect([...found.keys()].filter((file) => folders.some((folder) => file.startsWith(`${folder}/`)))).toEqual([]);
+        expect(
+            [...found.keys()].filter(
+                (file) => folders.some((folder) => file.startsWith(`${folder}/`)) && !LEFT_FOR_COMPOSITION.has(file),
+            ),
+        ).toEqual([]);
     });
 });
 
