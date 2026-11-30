@@ -323,15 +323,25 @@ it('never opens a tampered seal', () => {
         }
     }
     // The old text edit (last two characters to `AA`, or `BB` after an `A`)
-    // changes only unused bits of a seal ending `BA`, about 1 in 600 seals: it
-    // still opens. Flipping a ciphertext bit doesn't.
+    // changes only unused bits when a seal ends `BA` and its base64url body's
+    // length leaves unused bits in the last character: 4 of them when the
+    // length is 2 more than a multiple of 4, 2 when it's 3 more (none when it
+    // is a multiple of 4). `A` and `B` differ in the lowest bit only, so the
+    // bytes decode the same and the seal still opens, about 1 in 600 seals.
+    // Flipping a ciphertext bit doesn't open.
     const box = boxes[1]!;
+    const body = (text: string) => text.slice(text.lastIndexOf('.') + 1);
+    const unusedTail = (text: string) => text.endsWith('BA') && [2, 3].includes(body(text).length % 4);
     let sealed = box.seal('x');
-    for (let i = 0; i < 100_000 && !sealed.endsWith('BA'); i += 1) {
+    for (let i = 0; i < 100_000 && !unusedTail(sealed); i += 1) {
         sealed = box.seal(randomBytes(1 + (i % 40)).toString('hex'));
     }
     expect(sealed).toMatch(/BA$/);
-    expect(() => box.open(sealed.slice(0, -2) + 'BB')).not.toThrow();
+    expect([2, 3]).toContain(body(sealed).length % 4);
+    const edited = sealed.slice(0, -2) + 'BB';
+    expect(edited).not.toBe(sealed);
+    expect(Buffer.from(body(edited), 'base64url')).toEqual(Buffer.from(body(sealed), 'base64url'));
+    expect(box.open(edited)).toEqual(box.open(sealed));
     expect(() => box.open(tamperSeal(sealed))).toThrow();
 });
 
