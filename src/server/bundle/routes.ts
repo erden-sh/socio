@@ -181,11 +181,24 @@ export function bundleRoutes(sources: BundleRouteSources, imports: BundleImports
     app.post('/operator/bundles/import', async (c) => {
         const parsed = importInput.safeParse(await c.req.json().catch(() => undefined));
         if (!parsed.success) {
-            return c.json({ error: 'Name a bundle under BACKUP_DIR/bundles/ (letters, digits, . _ -).' }, 400);
+            return c.json(
+                {
+                    error: 'Name a bundle under BACKUP_DIR/bundles/ (letters, digits, . _ -).',
+                    code: 'bundle.name_invalid',
+                },
+                400,
+            );
         }
         const started = imports.start(parsed.data, c.get('user').id, 'web');
         if (!started) {
-            return c.json({ error: 'An import is running. Wait for it to end.', run: imports.current() }, 409);
+            return c.json(
+                {
+                    error: 'An import is running. Wait for it to end.',
+                    code: 'bundle.import_running',
+                    run: imports.current(),
+                },
+                409,
+            );
         }
         return c.json({ run: started.run }, 202);
     });

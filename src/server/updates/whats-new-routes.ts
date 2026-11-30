@@ -41,7 +41,7 @@ export function whatsNewRoutes(
     const app = new Hono<AppEnv>();
     const signedIn: MiddlewareHandler<AppEnv> = async (c, next) => {
         if (c.get('serviceKey') || c.get('dataToken')) {
-            return c.json({ error: 'Sign in to the app for What’s new.' }, 403);
+            return c.json({ error: 'Sign in to the app for What’s new.', code: 'updates.whats_new_sign_in' }, 403);
         }
         c.header('Cache-Control', 'no-store');
         await next();
@@ -120,6 +120,8 @@ export function whatsNewRoutes(
             c.json(
                 {
                     error: `Send { "workspace"?: "0.7.0", "plugins"?: { "<plugin id>": "1.2.0" } } with at most ${WHATS_NEW_SEEN_MAX_PLUGINS} plugins.`,
+                    code: 'updates.whats_new_seen_invalid',
+                    params: { max: WHATS_NEW_SEEN_MAX_PLUGINS },
                 },
                 400,
             );

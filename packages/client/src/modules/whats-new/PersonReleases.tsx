@@ -4,6 +4,7 @@ import { Trans, useTranslation } from '@socio/i18n/react';
 import { dateTimeFormat } from '@socio/shared/locale';
 import type { PersonReleases as Seen } from '@socio/shared/updates/release-seen';
 
+import { useErrorText } from '../../i18n/error-text';
 import { useOnDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
 import { LocalTime } from '../../lib/local-time';
@@ -21,15 +22,16 @@ export function PersonReleases({ userId, name }: { userId: string; name: string 
     const worded = useOnDemand(['whats-new']);
     const { t } = useTranslation(['whats-new']);
     const [seen, setSeen] = useState<Seen>();
-    // The server's message, or '' for one in our words (put in words at render).
-    const [error, setError] = useState<string>();
+    const message = useErrorText();
+    // Why the load failed: put in words at render (useErrorText).
+    const [error, setError] = useState<{ cause: unknown }>();
     useEffect(() => {
         const controller = new AbortController();
         api<Seen>(`/admin/people/${encodeURIComponent(userId)}/releases`, 'GET', undefined, controller.signal)
             .then(setSeen)
-            .catch((e: unknown) => {
+            .catch((cause: unknown) => {
                 if (!controller.signal.aborted) {
-                    setError(e instanceof Error ? e.message : '');
+                    setError({ cause });
                 }
             });
         return () => controller.abort();
@@ -43,8 +45,8 @@ export function PersonReleases({ userId, name }: { userId: string; name: string 
             aria-label={t('whats-new:person.label', { name })}
             className="grid gap-1 rounded-md border border-dashed p-2 text-sm"
         >
-            {error !== undefined ? (
-                <span className="text-muted-foreground">{error || t('whats-new:person.load-failed')}</span>
+            {error ? (
+                <span className="text-muted-foreground">{message(error.cause, t('whats-new:person.load-failed'))}</span>
             ) : !seen ? (
                 <span className="text-muted-foreground">{t('whats-new:person.loading')}</span>
             ) : (

@@ -85,7 +85,7 @@ export function releaseRoutes(data: () => ReleaseData = releaseData) {
         const { version, commit, releases } = data();
         const asked = c.req.query('limit');
         if (asked !== undefined && !/^\d+$/.test(asked)) {
-            return c.json({ error: 'limit must be a whole number, 0 or more.' }, 400);
+            return c.json({ error: 'limit must be a whole number, 0 or more.', code: 'updates.limit_invalid' }, 400);
         }
         const limit = asked === undefined ? releases.length : Number(asked);
         // Just the version: no page, so no cursor either.
@@ -99,7 +99,7 @@ export function releaseRoutes(data: () => ReleaseData = releaseData) {
         const before = c.req.query('before');
         const start = before === undefined ? 0 : releases.findIndex((release) => release.tag === before) + 1;
         if (before !== undefined && (!RELEASE_TAG.test(before) || start === 0)) {
-            return c.json({ error: 'before must be the tag of a release.' }, 400);
+            return c.json({ error: 'before must be the tag of a release.', code: 'updates.before_invalid' }, 400);
         }
         const page = releases.slice(start, start + limit);
         return c.json({
@@ -113,7 +113,7 @@ export function releaseRoutes(data: () => ReleaseData = releaseData) {
         const tag = c.req.param('tag');
         const release = data().releases.find((item) => item.tag === tag);
         if (!release) {
-            return c.json({ error: 'No such release.' }, 404);
+            return c.json({ error: 'No such release.', code: 'updates.release_not_found' }, 404);
         }
         return c.json(release satisfies Release);
     });

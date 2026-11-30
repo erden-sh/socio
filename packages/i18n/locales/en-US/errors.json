@@ -843,5 +843,44 @@
         "invalid_json": "Invalid JSON request.",
         "conversation_not_owned": "Conversation does not belong to this socio and owner.",
         "operation_failed": "Page operation could not complete. Check the model setup or retry; your draft has not been discarded."
+    },
+    "bundle": {
+        "name_invalid": "Name a bundle under BACKUP_DIR/bundles/ (letters, digits, . _ -).",
+        "import_running": "An import is running. Wait for it to end."
+    },
+    "flags": {
+        "sign_in": "Sign in to the app to manage features.",
+        "not_found": "There is no such feature.",
+        "plan_id_invalid": "A plan id is lowercase letters, digits and dashes.",
+        "plan_invalid": "Give the plan a name (up to {{max, number}} characters) and say which features it includes.",
+        "unknown_features": "No such feature: {{features}}.",
+        "plan_not_found": "There is no such plan.",
+        "plan_in_use": "A workspace is on this plan: move it to another first.",
+        "plan_choice_invalid": "Choose a plan, or none.",
+        "rule_invalid": "Choose who it is on for: everyone, or up to {{max, number}} people and some roles.",
+        "not_in_deployment": "Not available in this deployment.",
+        "server_locked": "Set by this server’s configuration: admins can’t change it.",
+        "not_in_plan": "Set by this server’s configuration: not part of this workspace’s plan.",
+        "lock_operator_only": "Only an operator can lock a feature.",
+        "people_unknown": "Choose people from this workspace."
+    },
+    "operator": {
+        "force_stop_invalid": "Invalid force stop."
+    },
+    "updates": {
+        "settings_invalid": "Invalid settings.",
+        "tag_required": "Give the release tag to update to.",
+        "whats_new_sign_in": "Sign in to the app for What’s new.",
+        "seen_invalid": "Send { \"version\" } with a release version, like \"0.7.0\".",
+        "views_invalid": "Send { \"versions\" } with 1 to {{max, number}} versions of releases, like [\"0.7.0\"].",
+        "person_not_found": "No such person.",
+        "whats_new_seen_invalid": "Send { \"workspace\"?: \"0.7.0\", \"plugins\"?: { \"<plugin id>\": \"1.2.0\" } } with at most {{max, number}} plugins.",
+        "limit_invalid": "limit must be a whole number, 0 or more.",
+        "before_invalid": "before must be the tag of a release.",
+        "release_not_found": "No such release."
+    },
+    "web": {
+        "socio_not_found": "Socio not found.",
+        "identity_invalid": "Identity must be agent, browser, or null for the default."
     }
 }

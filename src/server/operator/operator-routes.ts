@@ -108,7 +108,7 @@ export function operatorRoutes<R>(sources: OperatorRouteSources, reads: Operator
     app.post('/operator/force-stop', async (c) => {
         const parsed = forceStopInput.safeParse(await c.req.json().catch(() => ({})));
         if (!parsed.success) {
-            return c.json({ error: 'Invalid force stop.' }, 400);
+            return c.json({ error: 'Invalid force stop.', code: 'operator.force_stop_invalid' }, 400);
         }
         const by = c.get('user').id;
         const result = await sources.work.forceStop({

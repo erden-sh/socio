@@ -8,6 +8,7 @@ import { dateTimeFormat } from '@socio/shared/locale';
 import type { ForceStopResult, OperatorWork, RunningWork } from '@socio/shared/operator';
 
 import { useRevalidateOn } from '../../hooks/use-tab-refresh';
+import { useErrorText } from '../../i18n/error-text';
 import { useOnDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
 import { LocalTime } from '../../lib/local-time';
@@ -54,7 +55,14 @@ export const PLATFORM_ON_DEMAND = [
     'settings.backups',
 ] as const;
 
-const failed = (e: unknown, fallback: string) => toast.error(e instanceof Error ? e.message : fallback);
+/**
+ * A toast for a failed request: the server's error in the reader's language
+ * (`useErrorText`, docs/I18N.md "Error codes"), else `fallback`.
+ */
+function useFailed() {
+    const message = useErrorText();
+    return (e: unknown, fallback: string) => toast.error(message(e, fallback));
+}
 // Native selects; `data-slot` keeps the legacy element styles off them.
 // 16 px below md, so iOS doesn't zoom in on focus (CB-96); full width, so
 // a long model name doesn't widen the page on a phone.
@@ -105,6 +113,10 @@ export function OperatorPage({
     // The latest t, for callbacks and effects that shouldn't run again when the language changes.
     const latestT = useRef(t);
     latestT.current = t;
+    // The same for the failure toast.
+    const failed = useFailed();
+    const latestFailed = useRef(failed);
+    latestFailed.current = failed;
     const capabilityLine = useCapabilityLine();
     const [state, setState] = useState<OperatorInferenceState | undefined>(initial);
     const seeded = useRef(!!initial);
@@ -118,7 +130,7 @@ export function OperatorPage({
         () =>
             api<OperatorWork>('/operator/work')
                 .then(setWork)
-                .catch((e) => failed(e, latestT.current('operator:work-load-failed'))),
+                .catch((e) => latestFailed.current(e, latestT.current('operator:work-load-failed'))),
         [],
     );
     useEffect(() => void loadWork(), [loadWork]);
@@ -127,7 +139,7 @@ export function OperatorPage({
         () =>
             api<OperatorInferenceState>('/inference')
                 .then(setState)
-                .catch((e) => failed(e, latestT.current('operator:load-failed'))),
+                .catch((e) => latestFailed.current(e, latestT.current('operator:load-failed'))),
         [],
     );
     useEffect(() => {
@@ -142,7 +154,7 @@ export function OperatorPage({
         try {
             await action();
         } catch (e) {
-            failed(e, latestT.current('operator:save-failed'));
+            latestFailed.current(e, latestT.current('operator:save-failed'));
         } finally {
             setBusy('');
             await load();
@@ -452,6 +464,7 @@ function ForceStopDialog({
     const { t } = useTranslation(['operator.work']);
     const ready = useOnDemand(['operator.work']);
     const workLines = useWorkLines();
+    const failed = useFailed();
     const [hold, setHold] = useState(true);
     const [busy, setBusy] = useState(false);
     /** The result toast's line. */

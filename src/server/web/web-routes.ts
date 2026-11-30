@@ -37,7 +37,7 @@ export function webRoutes(workspace: Pick<SociosShape, 'canUseDot' | 'dot'>, han
         workspace.canUseDot(c.get('user').id, c.req.param('id')) ||
         (isAdmin(c.get('user')) && workspace.dot(c.req.param('id')))
             ? next()
-            : c.json({ error: 'Socio not found.' }, 404),
+            : c.json({ error: 'Socio not found.', code: 'web.socio_not_found' }, 404),
     );
     app.get(
         '/dots/:id/web',
@@ -53,7 +53,13 @@ export function webRoutes(workspace: Pick<SociosShape, 'canUseDot' | 'dot'>, han
                     .strict()
                     .safeParse(yield* Effect.promise(() => c.req.json().catch(() => null)));
                 if (!parsed.success) {
-                    return c.json({ error: 'Identity must be agent, browser, or null for the default.' }, 400);
+                    return c.json(
+                        {
+                            error: 'Identity must be agent, browser, or null for the default.',
+                            code: 'web.identity_invalid',
+                        },
+                        400,
+                    );
                 }
                 const identities = yield* WebIdentities;
                 yield* Effect.promise(() =>
