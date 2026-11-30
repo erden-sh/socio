@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import { useTranslation } from '@socio/i18n/react';
 import type { Dot } from '@socio/shared/types';
 
+import { useErrorText } from '../../i18n/error-text';
 import { useOnDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
 import { useShell } from '../../shell/shell-context';
@@ -34,6 +35,7 @@ type DotPatch = Partial<Pick<Dot, 'name' | 'researchAllowed' | 'memoryAllowed' |
  */
 function useSaveDot() {
     const { t } = useTranslation(['chat.menu']);
+    const errorText = useErrorText();
     const shell = useShell();
     return async (dot: Dot, patch: DotPatch) => {
         const next = { ...dot, ...patch };
@@ -53,7 +55,7 @@ function useSaveDot() {
             await shell.refresh();
             return true;
         } catch (cause) {
-            toast.error(cause instanceof Error ? cause.message : t('chat.menu:dot.errors.save'));
+            toast.error(errorText(cause, t('chat.menu:dot.errors.save')));
             return false;
         }
     };
@@ -133,6 +135,7 @@ export function DotMenu({
     onLeave: () => void;
 }) {
     const { t } = useTranslation(['chat.menu']);
+    const errorText = useErrorText();
     const ready = useOnDemand(['chat.menu']);
     const shell = useShell();
     const navigate = useNavigate();
@@ -159,7 +162,7 @@ export function DotMenu({
             setConfirming(false);
             await shell.refresh();
         } catch (cause) {
-            toast.error(cause instanceof Error ? cause.message : t('chat.menu:dot.errors.archive'));
+            toast.error(errorText(cause, t('chat.menu:dot.errors.archive')));
         }
     };
     return (

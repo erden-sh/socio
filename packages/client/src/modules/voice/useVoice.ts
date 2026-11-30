@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from '@socio/i18n/react';
 import type { VoiceBackend } from '@socio/shared/voice/voice-call';
 
+import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 import { postWrite } from '../../lib/change-channel';
 
@@ -24,6 +25,7 @@ export interface VoiceOptions {
 }
 export function useVoice(threadId: string, onSaved: () => void, anchorMessageId?: string, options: VoiceOptions = {}) {
     const { t } = useTranslation(['voice']);
+    const errorText = useErrorText();
     // The latest t, for the call's callbacks: a language change mid-call
     // neither restarts nor ends anything. The transcript's "You:" and
     // "Socio:" stay English: they are for the socio, not for people.
@@ -126,7 +128,7 @@ export function useVoice(threadId: string, onSaved: () => void, anchorMessageId?
                 }
                 onSaved();
             } catch (e) {
-                setError(e instanceof Error ? e.message : latestT.current('voice:errors.receipt'));
+                setError(errorText(e, latestT.current('voice:errors.receipt')));
             } finally {
                 closeMedia();
                 selfHosted.current = undefined;
@@ -160,14 +162,14 @@ export function useVoice(threadId: string, onSaved: () => void, anchorMessageId?
             }
             onSaved();
         } catch (e) {
-            setError(e instanceof Error ? e.message : latestT.current('voice:errors.receipt'));
+            setError(errorText(e, latestT.current('voice:errors.receipt')));
         } finally {
             closeMedia();
             session.current = undefined;
             ending.current = false;
             setStatus('idle');
         }
-    }, [closeMedia, onSaved]);
+    }, [closeMedia, onSaved, errorText]);
     useEffect(
         () => () => {
             generation.current++;
@@ -433,7 +435,7 @@ export function useVoice(threadId: string, onSaved: () => void, anchorMessageId?
             closeMedia();
             session.current = undefined;
             setStatus('idle');
-            setError(e instanceof Error ? e.message : latestT.current('voice:errors.connect'));
+            setError(errorText(e, latestT.current('voice:errors.connect')));
         } finally {
             if (attempt === generation.current) {
                 connecting.current = false;
@@ -557,7 +559,7 @@ export function useVoice(threadId: string, onSaved: () => void, anchorMessageId?
                 closeMedia();
                 return;
             }
-            fail(e instanceof Error ? e.message : latestT.current('voice:errors.connect'));
+            fail(errorText(e, latestT.current('voice:errors.connect')));
         } finally {
             if (attempt === generation.current) {
                 connecting.current = false;

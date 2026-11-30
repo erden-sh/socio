@@ -19,6 +19,7 @@ import { availableDictation, chooseDictation, type DictationMethod } from '@soci
 
 import { useOffline } from '../../hooks/use-offline';
 import { useStickToBottom } from '../../hooks/use-stick-to-bottom';
+import { useErrorText } from '../../i18n/error-text';
 import { api, ApiError, browserOffline } from '../../lib/api';
 import { postChanges, useLiveTopic } from '../../lib/change-channel';
 import { AppLink } from '../../shell/AppLink';
@@ -147,6 +148,7 @@ export function Chat({
     onComputer?: () => void;
 }) {
     const { t } = useTranslation(['chat', 'chat.composer', 'shell']);
+    const errorText = useErrorText();
     const runErrorMessage = useRunErrorMessage();
     const inheritedModelLabel = useInheritedModelLabel();
     const { agent, isReady } = useAgent({
@@ -764,7 +766,7 @@ export function Chat({
             void store?.pull();
             onSaved();
         },
-        onError: (e) => setError(e instanceof Error ? e.message : t('chat.composer:errors.could-not-connect')),
+        onError: (e) => setError(errorText(e, t('chat.composer:errors.could-not-connect'))),
         // With the store, a pull of what's new; the connection replays the
         // turns since `replayAfter`, so those are what it must show.
         stored: store
@@ -939,7 +941,7 @@ export function Chat({
             if (e instanceof ApiError && e.code === 'queue_full') {
                 return;
             }
-            setError(e instanceof Error ? e.message : t('chat.composer:errors.queue-failed'));
+            setError(errorText(e, t('chat.composer:errors.queue-failed')));
         } finally {
             setQueueing(false);
         }
@@ -1158,7 +1160,7 @@ export function Chat({
                                         onSaved();
                                     } catch (e) {
                                         setModel(previous);
-                                        setError(e instanceof Error ? e.message : t('chat:header.model-failed'));
+                                        setError(errorText(e, t('chat:header.model-failed')));
                                     }
                                 }}
                             />
@@ -1179,7 +1181,7 @@ export function Chat({
                                         });
                                         openAppPath(spacePath(page.spaceId, page.id));
                                     } catch (e) {
-                                        setError(e instanceof Error ? e.message : t('chat:header.save-page-failed'));
+                                        setError(errorText(e, t('chat:header.save-page-failed')));
                                     }
                                 }}
                             >

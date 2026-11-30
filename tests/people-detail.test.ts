@@ -465,7 +465,10 @@ it('removes a revoked service key for good, audited by name and id; refuses live
     // Live, and expired but never revoked: revoke first.
     const refused = await remove(adaJar, live.key.id);
     expect(refused.status).toBe(409);
-    expect(await refused.json()).toEqual({ error: 'Revoke this key before deleting it for good.' });
+    expect(await refused.json()).toEqual({
+        error: 'Revoke this key before deleting it for good.',
+        code: 'service-accounts.key_not_revoked',
+    });
     expect((await remove(adaJar, lapsed.key.id)).status).toBe(409);
     expect((await remove(adaJar, 'nope')).status).toBe(404);
     expect((await remove(adaJar, old.key.id, 'svc_nobody')).status).toBe(404);

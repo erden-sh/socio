@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useRef } from 'react';
 
 import { SOURCE_LOCALE } from '@socio/i18n';
 import { useTranslation } from '@socio/i18n/react';
@@ -48,18 +48,21 @@ export function errorText(error: unknown, fallback: string, translator: ErrorTra
  * `errorText` for a component: `(error, fallback) => string`, in the
  * reader's language. Loads the `errors` namespace on demand when the
  * component mounts, so it is in by the time a request fails; until then
- * the server's English shows.
+ * the server's English shows. The function stays the same across renders
+ * and reads the latest translation when called, so a load callback or an
+ * effect that lists it doesn't run again when a dictionary arrives.
  */
 export function useErrorText() {
     const { t, i18n } = useTranslation('errors');
-    return useCallback(
-        (error: unknown, fallback: string) =>
-            errorText(error, fallback, {
-                languages: i18n.languages,
-                lookup: (lng, key) => i18n.getResource(lng, 'errors', key),
-                // The code is the server's, so the key is checked at run time (`lookup`), not by tsc.
-                translate: (key, params) => (t as unknown as (key: string, options: object) => string)(key, params),
-            }),
-        [t, i18n],
-    );
+    const latest = useRef({ t, i18n });
+    latest.current = { t, i18n };
+    return useCallback((error: unknown, fallback: string) => {
+        const { t, i18n } = latest.current;
+        return errorText(error, fallback, {
+            languages: i18n.languages,
+            lookup: (lng, key) => i18n.getResource(lng, 'errors', key),
+            // The code is the server's, so the key is checked at run time (`lookup`), not by tsc.
+            translate: (key, params) => (t as unknown as (key: string, options: object) => string)(key, params),
+        });
+    }, []);
 }

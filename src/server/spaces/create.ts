@@ -51,12 +51,12 @@ export function createSpaceAs(
     settings: Pick<Settings, 'spaceCreators'>,
 ): Promise<Space> {
     if (!canCreateSpaces(person, settings)) {
-        throw new SpaceAccessError(SPACE_CREATE_REFUSED, 403);
+        throw new SpaceAccessError(SPACE_CREATE_REFUSED, 403, 'spaces.create_admins_only');
     }
     const admin = isAdmin(person);
     const closed = input.private ?? !admin;
     if (!closed && !admin) {
-        throw new SpaceAccessError(OPEN_SPACE_REFUSED, 403);
+        throw new SpaceAccessError(OPEN_SPACE_REFUSED, 403, 'spaces.open_admins_only');
     }
     return workspace.createSpaceFor(person.id, {
         name: input.name,

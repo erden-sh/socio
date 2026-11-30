@@ -8,6 +8,7 @@ import type { ModuleServicesAccess } from '../modules/contract.js';
 
 import { JobError } from './jobs.js';
 import { CLAIM_MAX, ITEMS_PER_CALL, type LongRunService } from './long-runs.js';
+import { refusalBody } from './routes.js';
 import { FullLongRuns } from './tags.js';
 
 const key = z.string().min(1).max(200);
@@ -68,13 +69,19 @@ export function jobCheckpointRoutes(platform: { readonly longRuns: LongRunServic
         async (c) => {
             const scope = c.get('dataToken');
             if (scope?.purpose !== 'job') {
-                return c.json({ error: 'Only a job run’s data token reaches the checkpoint API.' }, 403);
+                return c.json(
+                    {
+                        error: 'Only a job run’s data token reaches the checkpoint API.',
+                        code: 'schedules.checkpoint_token',
+                    },
+                    403,
+                );
             }
             try {
                 return c.json((await work(c)) ?? { ok: true });
             } catch (error) {
                 if (error instanceof JobError || error instanceof DataError) {
-                    return c.json({ error: error.message }, error.status);
+                    return c.json(refusalBody(error), error.status);
                 }
                 throw error;
             }
@@ -82,7 +89,7 @@ export function jobCheckpointRoutes(platform: { readonly longRuns: LongRunServic
     const body = async <T>(c: Context<AppEnv>, schema: z.ZodType<T>) => {
         const parsed = schema.safeParse(await c.req.json().catch(() => null));
         if (!parsed.success) {
-            throw new JobError('Invalid request.');
+            throw new JobError('Invalid request.', 400, 'schedules.checkpoint_request');
         }
         return parsed.data;
     };

@@ -6,6 +6,7 @@ import { autoReasonLine, type ApprovalView } from '@socio/shared/approvals';
 import { carryingOn, mustOpenFirst } from '@socio/shared/approvals-view';
 import { dateTimeFormat } from '@socio/shared/locale';
 
+import { useErrorText } from '../../i18n/error-text';
 import { inlinedOrOnDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
 import { useLiveTopic } from '../../lib/change-channel';
@@ -26,6 +27,7 @@ const date = (value: number) => dateTimeFormat().format(value);
 /** An approval request's state, with approve and deny. */
 export function useApproval(id: string, initial?: ApprovalView) {
     const { t } = useTranslation(['approvals.card']);
+    const errorText = useErrorText();
     const [view, setView] = useState<ApprovalView | undefined>(initial);
     const [error, setError] = useState('');
     const [busy, setBusy] = useState(false);
@@ -37,8 +39,8 @@ export function useApproval(id: string, initial?: ApprovalView) {
                     setView(next);
                     setError('');
                 })
-                .catch((e) => setError(e instanceof Error ? e.message : t('approvals.card:card.load-failed'))),
-        [id, t],
+                .catch((e) => setError(errorText(e, t('approvals.card:card.load-failed')))),
+        [id, t, errorText],
     );
     useEffect(() => {
         if (!initial) {
@@ -71,7 +73,7 @@ export function useApproval(id: string, initial?: ApprovalView) {
         try {
             setView(await api<ApprovalView>(`/approvals/${encodeURIComponent(id)}/${path}`, 'POST', body));
         } catch (e) {
-            setError(e instanceof Error ? e.message : t('approvals.card:card.save-failed'));
+            setError(errorText(e, t('approvals.card:card.save-failed')));
             void load();
         } finally {
             pending.current = false;

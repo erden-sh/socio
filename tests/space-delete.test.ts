@@ -55,6 +55,7 @@ it('lets a private Space’s editors delete it, and only admins one for the whol
     expect(editor.status).toBe(403);
     expect(await editor.json()).toEqual({
         error: 'Only workspace admins delete a Space for the whole workspace.',
+        code: 'spaces.delete_admins_only',
     });
     expect((await f.remove('nina', f.open.id)).status).toBe(403);
     expect(await f.sidebar('nina')).toContain(f.open.id);

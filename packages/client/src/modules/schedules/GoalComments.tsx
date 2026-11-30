@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import { useTranslation } from '@socio/i18n/react';
 import { GOAL_COMMENT_MAX, type GoalView } from '@socio/shared/schedule-types';
 
+import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 
 import { When } from './schedule-words';
@@ -18,6 +19,7 @@ import { Textarea } from '@/components/ui/textarea';
  */
 export function GoalComments({ goal, dotName, onPosted }: { goal: GoalView; dotName: string; onPosted: () => void }) {
     const { t } = useTranslation(['schedules']);
+    const errorText = useErrorText();
     const [draft, setDraft] = useState('');
     const [busy, setBusy] = useState(false);
     const open = goal.status === 'active' || goal.status === 'paused';
@@ -28,7 +30,7 @@ export function GoalComments({ goal, dotName, onPosted }: { goal: GoalView; dotN
             setDraft('');
             onPosted();
         } catch (e) {
-            toast.error(e instanceof Error ? e.message : t('schedules:comments.failed'));
+            toast.error(errorText(e, t('schedules:comments.failed')));
         } finally {
             setBusy(false);
         }

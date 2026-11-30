@@ -13,7 +13,9 @@
  */
 import { Context } from 'effect';
 
+import type { SpaceErrorCode } from '@socio/foundation/spaces/access-error';
 import type { TranscriptionProvider, TranscriptionSources } from '@socio/foundation/voice/transcription-provider';
+import type { ErrorParams } from '@socio/shared/api-error';
 import type { WorkspaceAppEntry } from '@socio/shared/apps/app-types';
 import type { OwnedList, TransferParties, TransferTally } from '@socio/shared/auth';
 import type { HistoryPage } from '@socio/shared/chat/chat-history';
@@ -275,7 +277,7 @@ export interface SpacesShape {
      * Why a Space its editor may delete can't be now (CB-277): it is the
      * workspace's only one, or a socio saves new pages to it by default.
      */
-    spaceDeleteBlocker(spaceId: string, by: string): string | undefined;
+    spaceDeleteBlocker(spaceId: string, by: string): SpaceDeleteBlocker | undefined;
     /** Brings a deleted Space back (CB-277, workspace admins). */
     restoreSpace(spaceId: string, by: string, now?: number): Promise<Space>;
     /** A Space, deleted or not, with its stamps (admins' view, tests). */
@@ -689,3 +691,10 @@ export interface WorkspaceViewSourcesShape {
 export class WorkspaceViewSources extends Context.Service<WorkspaceViewSources, WorkspaceViewSourcesShape>()(
     'socio/workspace/WorkspaceViewSources',
 ) {}
+
+/** Why a Space can't be deleted now (`spaceDeleteBlocker`): the English, its error code and params. */
+export interface SpaceDeleteBlocker {
+    readonly message: string;
+    readonly code: SpaceErrorCode;
+    readonly params?: ErrorParams;
+}

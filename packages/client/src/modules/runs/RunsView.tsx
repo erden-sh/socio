@@ -5,6 +5,7 @@ import { useTranslation } from '@socio/i18n/react';
 import type { AgentRunStatus, AgentRunSummary } from '@socio/shared/types';
 import type { RunList } from '@socio/shared/web/web';
 
+import { useErrorText } from '../../i18n/error-text';
 import { apiIfChanged, PollTags, UNCHANGED } from '../../lib/api';
 import { useLiveTopic } from '../../lib/change-channel';
 import { LocalTime } from '../../lib/local-time';
@@ -67,6 +68,7 @@ export function RunsView({
     initial?: RunList;
 }) {
     const { t } = useTranslation(['runs']);
+    const errorText = useErrorText();
     // Other modules' per-run actions (Issues' "File issue").
     const runActions = useSlot('run.actions');
     const [filter, setFilter] = useState<AgentRunStatus | ''>('');
@@ -94,8 +96,8 @@ export function RunsView({
                 }
                 setError('');
             })
-            .catch((e) => setError(e instanceof Error ? e.message : String(e)));
-    }, [filter, tags]);
+            .catch((e) => setError(errorText(e, String(e))));
+    }, [filter, tags, errorText]);
     useEffect(() => {
         if (skipFirst.current) {
             skipFirst.current = false;

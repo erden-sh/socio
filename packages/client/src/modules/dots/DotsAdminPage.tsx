@@ -7,6 +7,7 @@ import type { DotActivity, DotAdminDetail, DotAdminRow } from '@socio/shared/dot
 import { dateTimeFormat } from '@socio/shared/locale';
 import { MODULE_IDS } from '@socio/shared/modules';
 
+import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 import { WorkspacePage } from '../../views/WorkspacePage';
 
@@ -16,7 +17,11 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 
-const failed = (e: unknown, fallback: string) => toast.error(e instanceof Error ? e.message : fallback);
+/** `toast.error` of a failed request, in the reader's language (`useErrorText`). */
+function useFailed() {
+    const errorText = useErrorText();
+    return useCallback((error: unknown, fallback: string) => toast.error(errorText(error, fallback)), [errorText]);
+}
 // The lists load in the browser, so these read the reader's locale and time zone.
 const dateTime = dateTimeFormat({ dateStyle: 'medium', timeStyle: 'short' });
 
@@ -38,6 +43,7 @@ function Status({ row }: { row: DotAdminRow }) {
 /** `/admin/dots`: every Dot, company Dots first, then everyone's own. */
 export function DotsAdminPage() {
     const { t } = useTranslation(['dots']);
+    const failed = useFailed();
     const latestT = useRef(t);
     latestT.current = t;
     const when = useWhen();
@@ -46,7 +52,7 @@ export function DotsAdminPage() {
         api<{ dots: DotAdminRow[] }>('/admin/dots')
             .then((answer) => setRows(answer.dots))
             .catch((e) => failed(e, latestT.current('dots:load-failed')));
-    }, []);
+    }, [failed]);
     return (
         <WorkspacePage
             slot="admin-dots"
@@ -90,6 +96,7 @@ export function DotsAdminPage() {
 /** `/admin/dots/:dotId`: one Dot's settings, use and audit. */
 export function DotAdminDetailPage({ dotId }: { dotId: string }) {
     const { t } = useTranslation(['dots']);
+    const failed = useFailed();
     const latestT = useRef(t);
     latestT.current = t;
     const when = useWhen();
@@ -110,7 +117,7 @@ export function DotAdminDetailPage({ dotId }: { dotId: string }) {
                 setNext(answer.next);
             })
             .catch((e) => failed(e, latestT.current('dots:detail.load-failed')));
-    }, [path]);
+    }, [path, failed]);
     useEffect(load, [load]);
     if (!detail) {
         return <Skeleton className="m-6 h-32" />;

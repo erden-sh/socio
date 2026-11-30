@@ -4,6 +4,8 @@ import { z } from 'zod';
 import { DataError } from '@socio/foundation/dataspace/data-error';
 import type { AppEnv } from '@socio/foundation/http/app-env';
 import { conditionalJson } from '@socio/foundation/http/conditional';
+import { errorBody, errorParamsOf } from '@socio/foundation/http/error-body';
+import type { ApiErrorBody } from '@socio/shared/api-error';
 import { GOAL_COMMENT_MAX, type SchedulesState } from '@socio/shared/schedule-types';
 
 import { ScheduleError } from './contract.js';
@@ -30,6 +32,16 @@ export type ScheduleRouteSources = ScheduleViewSources & {
 };
 
 /**
+ * A refusal's body (docs/I18N.md, "Error codes"): its English, with its code
+ * and params when it has a code. A `DataError`, the data space's, has none
+ * yet, so it answers its English alone, which every client shows.
+ */
+export const refusalBody = (error: Error & { readonly code?: unknown }): ApiErrorBody =>
+    typeof error.code === 'string'
+        ? errorBody(error.message, error.code, errorParamsOf(error))
+        : { error: error.message };
+
+/**
  * `/api/schedules`: a user's own schedules (the Dots' and their own
  * repeating tasks) and jobs. Nobody sees another user's; operators also get
  * everyone's counts, never titles, prompts, code or logs.
@@ -44,7 +56,7 @@ export function scheduleRoutes(platform: ScheduleRouteSources) {
                 return c.json((await work(c)) ?? { ok: true });
             } catch (error) {
                 if (error instanceof ScheduleError || error instanceof JobError || error instanceof DataError) {
-                    return c.json({ error: error.message }, error.status);
+                    return c.json(refusalBody(error), error.status);
                 }
                 throw error;
             }
@@ -65,10 +77,10 @@ export function scheduleRoutes(platform: ScheduleRouteSources) {
                 .strict()
                 .safeParse(await c.req.json().catch(() => null));
             if (!parsed.success) {
-                throw new ScheduleError('Unknown action.');
+                throw new ScheduleError('Unknown action.', 400, 'schedules.unknown_action');
             }
             if (parsed.data.action === 'run' && !platform.store.settings().researchAllowed) {
-                throw new ScheduleError('Research is disabled in Settings.', 403);
+                throw new ScheduleError('Research is disabled in Settings.', 403, 'schedules.research_disabled');
             }
             return schedules.act(user(c), id(c, 'id'), parsed.data.action);
         }),
@@ -82,7 +94,12 @@ export function scheduleRoutes(platform: ScheduleRouteSources) {
                 .strict()
                 .safeParse(await c.req.json().catch(() => null));
             if (!parsed.success) {
-                throw new ScheduleError(`Write the comment in 1 to ${GOAL_COMMENT_MAX} characters.`);
+                throw new ScheduleError(
+                    `Write the comment in 1 to ${GOAL_COMMENT_MAX} characters.`,
+                    400,
+                    'schedules.goal_comment_length',
+                    { max: GOAL_COMMENT_MAX },
+                );
             }
             return platform.goals.comment(user(c), undefined, id(c, 'id'), parsed.data.body);
         }),
@@ -103,7 +120,7 @@ export function scheduleRoutes(platform: ScheduleRouteSources) {
             const raw = c.req.query('limit');
             const limit = raw ? Number(raw) : undefined;
             if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 200)) {
-                throw new JobError('Invalid limit: give 1 to 200.');
+                throw new JobError('Invalid limit: give 1 to 200.', 400, 'schedules.limit_range', { max: 200 });
             }
             return jobs.runs(user(c), id(c, 'id'), c.req.query('before') ?? '', limit);
         }),
@@ -114,7 +131,7 @@ export function scheduleRoutes(platform: ScheduleRouteSources) {
             const raw = c.req.query('version');
             const version = raw ? Number(raw) : undefined;
             if (version !== undefined && !Number.isInteger(version)) {
-                throw new JobError('Invalid version.');
+                throw new JobError('Invalid version.', 400, 'schedules.job_version_invalid');
             }
             return jobs.code(user(c), id(c, 'id'), version);
         }),
@@ -146,7 +163,7 @@ export function scheduleRoutes(platform: ScheduleRouteSources) {
         handle(async (c) => {
             const stopped = await platform.longRuns.cancel(user(c), id(c, 'id'));
             if (!stopped) {
-                throw new JobError('The job isn’t running.', 409);
+                throw new JobError('The job isn’t running.', 409, 'schedules.job_not_running');
             }
             return stopped;
         }),
@@ -176,7 +193,7 @@ export function scheduleRoutes(platform: ScheduleRouteSources) {
             const raw = c.req.query('limit');
             const limit = raw ? Number(raw) : undefined;
             if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 200)) {
-                throw new ScheduleError('Invalid limit: give 1 to 200.');
+                throw new ScheduleError('Invalid limit: give 1 to 200.', 400, 'schedules.limit_range', { max: 200 });
             }
             return scheduleRunsView(platform, user(c), id(c, 'id'), c.req.query('before') ?? '', limit);
         }),

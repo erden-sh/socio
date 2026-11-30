@@ -136,6 +136,7 @@ it('answers 404 to anyone but the owner, and leaves the chat as it was', async (
         expect(response.status).toBe(404);
         expect(await response.json()).toEqual({
             error: 'Conversation not found.',
+            code: 'workspace.conversation_not_found',
         });
     }
     expect(f.workspace.thread('c1')).not.toHaveProperty('archivedAt');
@@ -192,6 +193,7 @@ it('refuses a body that isn’t a yes or no', async () => {
     }
     expect(await (await f.alice('/conversations/c1', 'PATCH', { archived: 'yes' })).json()).toEqual({
         error: 'Say whether the chat is archived (true or false).',
+        code: 'workspace.archived_input',
     });
     expect(f.workspace.thread('c1')).not.toHaveProperty('archivedAt');
     // Renaming and archiving at once does both.

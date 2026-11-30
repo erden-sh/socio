@@ -22,6 +22,7 @@ import {
 } from '@socio/shared/runs/run-trace';
 import { formatTokens } from '@socio/shared/token-count';
 
+import { useErrorText } from '../../i18n/error-text';
 import { onDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
 import { ToolImageThumb } from '../chat/trace/ToolImage';
@@ -219,6 +220,7 @@ function RunTimelineView({
 }) {
     const { t } = useTranslation(['runs.trace', 'runs.summary']);
     const words = useSummaryWords();
+    const errorText = useErrorText();
     const [view, setView] = useState<RunTraceView>();
     const [error, setError] = useState('');
     useEffect(() => {
@@ -235,11 +237,11 @@ function RunTimelineView({
             })
             .catch((e) => {
                 if (!controller.signal.aborted) {
-                    setError(e instanceof Error ? e.message : String(e));
+                    setError(errorText(e, String(e)));
                 }
             });
         return () => controller.abort();
-    }, [runId, version, via]);
+    }, [runId, version, via, errorText]);
     if (error) {
         return (
             <p role="alert" className="text-destructive">

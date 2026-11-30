@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { getI18n } from 'react-i18next';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -357,6 +358,30 @@ it('says when permission is refused, or the server refuses the push service', as
     );
     act(() => root!.unmount());
     host.remove();
+
+    // A coded refusal reads in the reader's language (docs/I18N.md, "Error codes").
+    const i18n = getI18n();
+    const before = i18n.language;
+    i18n.addResource('es-419', 'errors', 'notifications.push_service_refused', 'Socio no envía a este servicio.');
+    await act(async () => void (await i18n.changeLanguage('es-419')));
+    try {
+        subscription = null;
+        subscribeAnswer = () =>
+            Response.json(
+                {
+                    error: 'This browser’s push service is not one Socio sends to.',
+                    code: 'notifications.push_service_refused',
+                },
+                { status: 400 },
+            );
+        await render();
+        await click(button('Turn on for this browser'));
+        expect(host.querySelector('[data-slot="push-error"]')!.textContent).toBe('Socio no envía a este servicio.');
+        act(() => root!.unmount());
+        host.remove();
+    } finally {
+        await act(async () => void (await i18n.changeLanguage(before)));
+    }
 
     pushManager.subscribe.mockRejectedValueOnce(
         new DOMException('Registration failed - push service error', 'AbortError'),

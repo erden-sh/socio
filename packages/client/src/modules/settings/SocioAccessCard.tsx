@@ -12,6 +12,7 @@ import {
 } from '@socio/shared/socio-access';
 import { inertText } from '@socio/shared/text/inert-text';
 
+import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 import { CodingRuntimeBody } from '../coding/CodingRuntimeCard';
 import { CodingStartBody } from '../coding/CodingSessionCard';
@@ -164,6 +165,7 @@ function ActionBody({
 }) {
     const { t } = useTranslation(['settings.shared']);
     const kb = useSize();
+    const errorText = useErrorText();
     const [full, setFull] = useState<string>();
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
@@ -183,7 +185,7 @@ function ActionBody({
             setFull(answer.full);
             onOpened?.();
         } catch (e) {
-            setError(e instanceof Error ? e.message : t('settings.shared:action.openFailed'));
+            setError(errorText(e, t('settings.shared:action.openFailed')));
         } finally {
             setBusy(false);
         }

@@ -165,7 +165,11 @@ export class ServiceAccounts implements ServiceAccountsShape {
     get(id: string) {
         const account = this.list().find((entry) => entry.id === id);
         if (!account) {
-            throw new ServiceAccountError({ message: 'Service account not found.', status: 404 });
+            throw new ServiceAccountError({
+                message: 'Service account not found.',
+                status: 404,
+                code: 'service-accounts.not_found',
+            });
         }
         return account;
     }
@@ -188,7 +192,11 @@ export class ServiceAccounts implements ServiceAccountsShape {
     update(id: string, patch: { name?: string; role?: ServiceRole; description?: string }) {
         const account = this.get(id);
         if (account.disabledAt) {
-            throw new ServiceAccountError({ message: 'This service account is disabled.', status: 409 });
+            throw new ServiceAccountError({
+                message: 'This service account is disabled.',
+                status: 409,
+                code: 'service-accounts.disabled',
+            });
         }
         this.repos.accounts.updateNow(id, {
             name: patch.name ?? account.name,
@@ -209,11 +217,19 @@ export class ServiceAccounts implements ServiceAccountsShape {
     createKey(userId: string, input: { name: string; scopes: ServiceScope[]; days: number }, createdBy: string) {
         const account = this.get(userId);
         if (account.disabledAt) {
-            throw new ServiceAccountError({ message: 'This service account is disabled.', status: 409 });
+            throw new ServiceAccountError({
+                message: 'This service account is disabled.',
+                status: 409,
+                code: 'service-accounts.disabled',
+            });
         }
         const scopes = SERVICE_SCOPES.filter((scope) => input.scopes.includes(scope));
         if (!scopes.length) {
-            throw new ServiceAccountError({ message: 'Give the key at least one scope.', status: 400 });
+            throw new ServiceAccountError({
+                message: 'Give the key at least one scope.',
+                status: 400,
+                code: 'service-accounts.key_scopes',
+            });
         }
         const secret = randomBytes(32).toString('base64url');
         const token = `${SERVICE_KEY_PREFIX}${secret}`;
@@ -274,16 +290,25 @@ export class ServiceAccounts implements ServiceAccountsShape {
         const account = this.get(userId);
         const key = account.keys.find((entry) => entry.id === keyId);
         if (!key) {
-            throw new ServiceAccountError({ message: 'Key not found.', status: 404 });
+            throw new ServiceAccountError({
+                message: 'Key not found.',
+                status: 404,
+                code: 'service-accounts.key_not_found',
+            });
         }
         if (!key.revokedAt) {
             throw new ServiceAccountError({
                 message: 'Revoke this key before deleting it for good.',
                 status: 409,
+                code: 'service-accounts.key_not_revoked',
             });
         }
         if (!this.repos.keys.deleteRevokedNow(keyId, userId)) {
-            throw new ServiceAccountError({ message: 'Key not found.', status: 404 });
+            throw new ServiceAccountError({
+                message: 'Key not found.',
+                status: 404,
+                code: 'service-accounts.key_not_found',
+            });
         }
         return { account: { id: account.id, name: account.name }, key: { id: key.id, name: key.name } };
     }
@@ -308,7 +333,11 @@ export class ServiceAccounts implements ServiceAccountsShape {
         if (!changed) {
             const exists = this.get(userId).keys.some((key) => key.id === keyId);
             if (!exists) {
-                throw new ServiceAccountError({ message: 'Key not found.', status: 404 });
+                throw new ServiceAccountError({
+                    message: 'Key not found.',
+                    status: 404,
+                    code: 'service-accounts.key_not_found',
+                });
             }
         }
         return this.get(userId);

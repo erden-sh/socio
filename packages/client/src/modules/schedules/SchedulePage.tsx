@@ -7,6 +7,7 @@ import { MODULE_IDS } from '@socio/shared/modules';
 import type { ScheduleDetail, ScheduleRunsPage, ScheduleView } from '@socio/shared/schedule-types';
 import type { Action } from '@socio/shared/types';
 
+import { useErrorText } from '../../i18n/error-text';
 import { api, ApiError } from '../../lib/api';
 import { useLiveTopic } from '../../lib/change-channel';
 import { useLoaderSeed } from '../../lib/page-loader';
@@ -24,7 +25,11 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 
-const failed = (e: unknown, fallback: string) => toast.error(e instanceof Error ? e.message : fallback);
+/** `toast.error` of a failed request, in the reader's language (`useErrorText`). */
+function useFailed() {
+    const errorText = useErrorText();
+    return useCallback((error: unknown, fallback: string) => toast.error(errorText(error, fallback)), [errorText]);
+}
 const repeats = (schedule: ScheduleView) => !!schedule.cadence || !!schedule.intervalSeconds;
 /** A link within text: underlined, as in Markdown (IssueMarkdown). */
 const LINK = 'underline underline-offset-2 hover:text-primary';
@@ -82,6 +87,7 @@ export function SchedulePage({
     initial?: ScheduleDetail;
 } = {}) {
     const { t } = useTranslation(['schedules.detail', 'schedules']);
+    const failed = useFailed();
     const words = useScheduleWords();
     const { scheduleId = '' } = useRouteParams();
     const [detail, setDetail] = useState<ScheduleDetail | undefined>(
@@ -125,7 +131,7 @@ export function SchedulePage({
                 failed(e, t('schedules.detail:load-failed'));
             }
         }
-    }, [scheduleId, t]);
+    }, [scheduleId, t, failed]);
     useEffect(() => {
         loaded.current = 0;
         setOlder({ runs: [], more: false });

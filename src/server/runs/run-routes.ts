@@ -44,11 +44,14 @@ export function runRoutes(views: RunsViewsShape, { audit }: RunRoutesDeps = {}) 
     app.get('/runs', (c) => {
         const filter = status.safeParse(c.req.query('status') || undefined);
         if (!filter.success) {
-            return c.json({ error: 'Unknown run status.' }, 400);
+            return c.json({ error: 'Unknown run status.', code: 'runs.unknown_status' }, 400);
         }
         const limit = Number(c.req.query('limit') ?? RUN_LIMIT);
         if (!Number.isInteger(limit) || limit < 1 || limit > RUN_LIMIT) {
-            return c.json({ error: `Ask for 1 to ${RUN_LIMIT} runs.` }, 400);
+            return c.json(
+                { error: `Ask for 1 to ${RUN_LIMIT} runs.`, code: 'runs.limit_range', params: { max: RUN_LIMIT } },
+                400,
+            );
         }
         const user = c.get('user');
         // Polled by Runs: 304 when the list is the same (a body hash).
@@ -74,7 +77,7 @@ export function runRoutes(views: RunsViewsShape, { audit }: RunRoutesDeps = {}) 
             const user = c.get('user');
             const found = runTraceView({ id: user.id, admin: isAdmin(user) }, c.req.param('runId'));
             if (!found) {
-                return c.json({ error: 'Run not found.' }, 404);
+                return c.json({ error: 'Run not found.', code: 'runs.not_found' }, 404);
             }
             if (found.view.trace && found.ownerId !== user.id) {
                 served.set(c, {

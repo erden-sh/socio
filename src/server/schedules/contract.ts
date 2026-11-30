@@ -24,6 +24,8 @@
 import { Context } from 'effect';
 
 import type { DataTokenScope } from '@socio/foundation/http/app-env';
+import { withErrorParams } from '@socio/foundation/http/error-body';
+import type { ErrorParams } from '@socio/shared/api-error';
 import type { OwnedList, TransferParties, TransferTally } from '@socio/shared/auth';
 import type { IssueTitle } from '@socio/shared/issues/issue-types';
 import type {
@@ -149,16 +151,24 @@ export interface LongRunRow {
  * A schedule request that can't be served, with the HTTP status it answers
  * with. Caught with `instanceof` (`web/services.ts` turns a 404 into "not
  * found"); kept a plain `Error` so its name and message stay what they are
- * today.
+ * today. `code` is the answer's error code (docs/I18N.md, "Error codes"),
+ * and `params` the values its English names, kept off the error's
+ * enumerable fields so no log prints them (`withErrorParams`).
  */
 export class ScheduleError extends Error {
     constructor(
         message: string,
-        readonly status: 400 | 403 | 404 | 409 | 429 = 400,
+        readonly status: 400 | 403 | 404 | 409 | 429,
+        readonly code: ScheduleErrorCode,
+        params?: ErrorParams,
     ) {
         super(message);
+        withErrorParams(this, params);
     }
 }
+
+/** A Schedules (and jobs) error code: `schedules.<reason>`, with its words in `errors:schedules.<reason>`. */
+export type ScheduleErrorCode = `schedules.${string}`;
 
 // ── Tasks ────────────────────────────────────────────────────────────────
 
