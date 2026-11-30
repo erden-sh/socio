@@ -71,8 +71,9 @@ describe('the menu paths the pages give', () => {
         'Settings & setup': [['apps/mobile/src/shell/modules.ts', "navLabel: 'Settings & setup'"]],
         Notifications: [['apps/mobile/src/screens/settings.tsx', '<Section title="Notifications"']],
         'Add a device': [['packages/i18n/locales/en-US/shell.help.json', '"add-device": "Add a device",']],
-        // The web, for admins: Settings, its People entry, and the person page's footer button.
-        Settings: [['packages/client/src/components/app-sidebar.tsx', "settings: 'Settings'"]],
+        // The web, for admins: Settings (the sidebar's section, its en-US words), its People entry,
+        // and the person page's footer button.
+        Settings: [['packages/i18n/locales/en-US/shell.sidebar.json', '"settings": "Settings",']],
         People: [['packages/i18n/locales/en-US/settings.json', '"people": "People",']],
         'Deactivate…': [['packages/i18n/locales/en-US/settings.people.json', '"deactivate": "Deactivate…",']],
         // Leave workspace (CB-383): the web's Account group's Profile entry and its button, the
