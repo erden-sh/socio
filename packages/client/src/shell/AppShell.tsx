@@ -8,6 +8,7 @@ import { isAdmin } from '@socio/shared/roles';
 import type { Conversation, Dot, State, WorkspaceState } from '@socio/shared/types';
 
 import { useVisibleHeight } from '../hooks/use-visible-height';
+import { useErrorText } from '../i18n/error-text';
 import { api, ApiError } from '../lib/api';
 import { ClientOnly, useHydrated } from '../lib/client-only';
 import { ResultPane } from '../modules/chat/ResultPane';
@@ -57,6 +58,7 @@ export function AppShell(props: AppShellProps) {
     useEffect(() => recordRender('shell'));
     const { state, workspace, configured, refresh, setNotices } = props;
     const { t } = useTranslation(['shell']);
+    const errorText = useErrorText();
     const moduleT = useModuleT();
     const hints = useUiHints();
     const hydrated = useHydrated();
@@ -113,7 +115,7 @@ export function AppShell(props: AppShellProps) {
             if (e instanceof ApiError && e.status === 401) {
                 await refresh();
             }
-            setError(e instanceof Error ? e.message : t('shell:errors.save'));
+            setError(errorText(e, t('shell:errors.save')));
             return false;
         }
     };
@@ -146,7 +148,7 @@ export function AppShell(props: AppShellProps) {
             go(`/chats/${encodeURIComponent(next.id)}`);
             return true;
         } catch (e) {
-            setError(e instanceof Error ? e.message : t('shell:errors.new-chat'));
+            setError(errorText(e, t('shell:errors.new-chat')));
             return false;
         } finally {
             setBusy(false);

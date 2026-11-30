@@ -8,6 +8,7 @@ import type { ModelChoice } from '@socio/shared/inference';
 import type { Conversation, Dot, Result } from '@socio/shared/types';
 import { availableDictation, chooseDictation, type DictationMethod } from '@socio/shared/voice/dictation';
 
+import { useErrorText } from '../i18n/error-text';
 import { api, describeFailure } from '../lib/api';
 import { useLiveTopic } from '../lib/change-channel';
 import { ClientOnly } from '../lib/client-only';
@@ -89,6 +90,7 @@ export function useUnarchiveDot(dot: Dot) {
     const { t } = useTranslation(['chat.menu']);
     const shell = useShell();
     const { workspace, admin } = shell;
+    const errorText = useErrorText();
     const [busy, setBusy] = useState(false);
     const mine = !!dot.ownerId && dot.ownerId === workspace.user.id;
     const unarchive = async () => {
@@ -97,7 +99,7 @@ export function useUnarchiveDot(dot: Dot) {
             await api(`/dots/${encodeURIComponent(dot.id)}/unarchive`, 'POST');
             void shell.refresh();
         } catch (error) {
-            toast.error(error instanceof Error ? error.message : t('chat.menu:archived-notice.unarchive-failed'));
+            toast.error(errorText(error, t('chat.menu:archived-notice.unarchive-failed')));
         } finally {
             setBusy(false);
         }
