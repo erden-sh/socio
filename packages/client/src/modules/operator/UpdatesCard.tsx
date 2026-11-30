@@ -14,6 +14,7 @@ import {
     type UpdatesView,
 } from '@socio/shared/updates/updates';
 
+import { useErrorText } from '../../i18n/error-text';
 import { useOnDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
 import { LocalTime } from '../../lib/local-time';
@@ -37,13 +38,17 @@ import { Switch } from '@/components/ui/switch';
 
 const when = dateTimeFormat({ dateStyle: 'medium', timeStyle: 'short' });
 const dateTime = (value: number) => when.format(value);
-const failed = (e: unknown, fallback: string) => toast.error(e instanceof Error ? e.message : fallback);
+/**
+ * A toast for a failed request: the server's error in the reader's language
+ * (`useErrorText`, docs/I18N.md "Error codes"), else `fallback`.
+ */
+function useFailed() {
+    const message = useErrorText();
+    return (e: unknown, fallback: string) => toast.error(message(e, fallback));
+}
 // 16 px below md, so iOS doesn't zoom in on focus (CB-96).
 const field =
     'h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-2 text-base shadow-xs md:text-sm dark:bg-input/30';
-
-/** A failure the server gave no reason for: its words are looked up at render, once they're in. */
-const NO_REASON = Symbol('no reason');
 
 const bad = (phase: UpdatePhase) => phase === 'failed' || phase === 'rolled_back' || phase === 'rollback_failed';
 
@@ -74,8 +79,14 @@ export function UpdatesCard() {
     const latestT = useRef(t);
     latestT.current = t;
     const ready = useOnDemand(['operator.updates']);
+    const message = useErrorText();
+    // The latest failure toast, as latestT.
+    const failed = useFailed();
+    const latestFailed = useRef(failed);
+    latestFailed.current = failed;
     const [view, setView] = useState<UpdatesView>();
-    const [loadError, setLoadError] = useState<string | typeof NO_REASON>('');
+    // Why the last load failed: put in words at render, once they're in.
+    const [loadError, setLoadError] = useState<{ cause: unknown }>();
     const [busy, setBusy] = useState('');
     const [applying, setApplying] = useState<FeedRelease>();
     const load = useCallback(
@@ -83,9 +94,9 @@ export function UpdatesCard() {
             api<UpdatesView>('/updates')
                 .then((next) => {
                     setView(next);
-                    setLoadError('');
+                    setLoadError(undefined);
                 })
-                .catch((e: unknown) => setLoadError(e instanceof Error ? e.message : NO_REASON)),
+                .catch((cause: unknown) => setLoadError({ cause })),
         [],
     );
     useEffect(() => void load(), [load]);
@@ -107,7 +118,7 @@ export function UpdatesCard() {
         try {
             await action();
         } catch (e) {
-            failed(e, latestT.current('operator.updates:act-failed'));
+            latestFailed.current(e, latestT.current('operator.updates:act-failed'));
         } finally {
             setBusy('');
             await load();
@@ -140,9 +151,7 @@ export function UpdatesCard() {
                     <p className="text-destructive" role="status">
                         {active
                             ? t('operator.updates:restarting')
-                            : loadError === NO_REASON
-                              ? t('operator.updates:load-failed')
-                              : loadError}
+                            : message(loadError.cause, t('operator.updates:load-failed'))}
                     </p>
                 )}
                 {view && (
@@ -443,6 +452,7 @@ function ApplyDialog({
     const { t } = useTranslation(['operator.updates']);
     const through = releasesThrough(view.available, view.current.version, release.version);
     const needs = through.some((item) => item.upgrading === null || item.upgrading.length > 0);
+    const failed = useFailed();
     const [confirmed, setConfirmed] = useState(false);
     const [busy, setBusy] = useState(false);
     const start = async () => {
@@ -532,6 +542,7 @@ function FeedSettings({ view, onSaved }: { view: UpdatesView; onSaved: (view: Up
     const [autoApply, setAutoApply] = useState(settings.autoApply);
     const [staleDays, setStaleDays] = useState(String(settings.staleDays));
     const [saving, setSaving] = useState(false);
+    const failed = useFailed();
     const save = async (event: FormEvent) => {
         event.preventDefault();
         setSaving(true);

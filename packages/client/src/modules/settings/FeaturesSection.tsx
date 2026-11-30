@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { useTranslation } from '@socio/i18n/react';
@@ -14,6 +14,7 @@ import {
 import { normalizeRole, ROLES } from '@socio/shared/roles';
 import type { Role } from '@socio/shared/types';
 
+import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 import { EarlyAccessBadge } from '../../shell/flags';
 import { useShell } from '../../shell/shell-context';
@@ -25,7 +26,14 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 
-const failed = (e: unknown, fallback: string) => toast.error(e instanceof Error ? e.message : fallback);
+/**
+ * A toast for a failed request: the server's error in the reader's language
+ * (`useErrorText`, docs/I18N.md "Error codes"), else `fallback`.
+ */
+function useFailed() {
+    const message = useErrorText();
+    return (e: unknown, fallback: string) => toast.error(message(e, fallback));
+}
 
 /**
  * The roles these pages offer and name (CB-503): no role above admin. A
@@ -220,6 +228,7 @@ function FlagCard({
 }) {
     const { t } = useTranslation(['settings', 'settings.features']);
     const { valueLine, serverLine } = useFlagWords();
+    const failed = useFailed();
     const path = `/flags/${encodeURIComponent(flag.key)}/workspace`;
     const save = async (input: FlagRuleInput) => {
         try {
@@ -328,11 +337,15 @@ export function FeaturesSection({ page = 'features' }: { page?: FlagPage }) {
     const searchId = useId();
     const [state, setState] = useState<FlagsAdminState>();
     const [query, setQuery] = useState('');
+    // The latest failure toast: a new one (its words loaded) doesn't load again.
+    const failed = useFailed();
+    const latestFailed = useRef(failed);
+    latestFailed.current = failed;
     const load = useCallback(
         () =>
             api<FlagsAdminState>('/flags')
                 .then(setState)
-                .catch((e) => failed(e, t('settings.features:loadFailed'))),
+                .catch((e) => latestFailed.current(e, t('settings.features:loadFailed'))),
         [t],
     );
     const reload = useCallback(() => Promise.all([load(), shell.refresh()]), [load, shell]);

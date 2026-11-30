@@ -109,7 +109,7 @@ function nodeMiddlewares(middlewares: NodeMiddlewares) {
  * assets are cached for good.
  */
 export function mountWeb(app: Hono<AppEnv>, options: WebMountOptions) {
-    app.all('/api/*', (c) => c.json({ error: 'Not found.' }, 404));
+    app.all('/api/*', (c) => c.json({ error: 'Not found.', code: 'api.not_found' }, 404));
     if (options.middlewares) {
         app.use('*', nodeMiddlewares(options.middlewares));
     } else if (options.clientDir) {

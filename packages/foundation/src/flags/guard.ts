@@ -18,7 +18,7 @@ export const requireFlag =
     (flags: FlagGate, key: FlagKey): MiddlewareHandler<AppEnv> =>
     async (c, next) => {
         if (!flags.enabled(key, c.get('user').id)) {
-            return c.json({ error: 'This feature isn’t available to you.' }, 404);
+            return c.json({ error: 'This feature isn’t available to you.', code: 'flags.unavailable' }, 404);
         }
         await next();
     };

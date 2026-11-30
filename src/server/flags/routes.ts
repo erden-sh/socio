@@ -17,7 +17,7 @@ import {
 import { ROLES } from '@socio/shared/roles';
 
 import type { FlagAdminShape, FlagAuditEntry, FlagScope, FlagsWorkspaceShape } from './contract.js';
-import { workspaceBlocked } from './evaluate.js';
+import { BLOCKED_CODES, workspaceBlocked } from './evaluate.js';
 
 const ruleSchema = z
     .object({
@@ -68,14 +68,14 @@ export function flagRoutes({
     const app = new Hono<AppEnv>();
     const signedIn: MiddlewareHandler<AppEnv> = async (c, next) => {
         if (c.get('serviceKey') || c.get('dataToken')) {
-            return c.json({ error: 'Sign in to the app to manage features.' }, 403);
+            return c.json({ error: 'Sign in to the app to manage features.', code: 'flags.sign_in' }, 403);
         }
         await next();
     };
     app.use('/flags', signedIn);
     app.use('/flags/*', signedIn);
     const audit = (entry: FlagAuditEntry) => workspace.audit(entry);
-    const unknown = { error: 'There is no such feature.' };
+    const unknown = { error: 'There is no such feature.', code: 'flags.not_found' };
 
     // Only the flags this deployment has: no `dev` flag in a customer one (CB-503).
     const adminView = (userId: string): FlagAdminView[] =>
@@ -146,20 +146,29 @@ export function flagRoutes({
         const user = c.get('user');
         const id = c.req.param('id');
         if (!FLAG_TIER_ID.test(id)) {
-            return c.json({ error: 'A plan id is lowercase letters, digits and dashes.' }, 400);
+            return c.json(
+                { error: 'A plan id is lowercase letters, digits and dashes.', code: 'flags.plan_id_invalid' },
+                400,
+            );
         }
         const parsed = tierSchema.safeParse(await c.req.json().catch(() => null));
         if (!parsed.success) {
             return c.json(
                 {
                     error: `Give the plan a name (up to ${MAX_TIER_NAME} characters) and say which features it includes.`,
+                    code: 'flags.plan_invalid',
+                    params: { max: MAX_TIER_NAME },
                 },
                 400,
             );
         }
         const unknownKeys = Object.keys(parsed.data.flags).filter((key) => !flags.definition(key));
         if (unknownKeys.length) {
-            return c.json({ error: `No such feature: ${unknownKeys.join(', ')}.` }, 400);
+            const features = unknownKeys.join(', ');
+            return c.json(
+                { error: `No such feature: ${features}.`, code: 'flags.unknown_features', params: { features } },
+                400,
+            );
         }
         const before = flags.tier(id) ?? null;
         const tier = await flags.saveTier({ id, ...parsed.data }, user.id);
@@ -183,10 +192,13 @@ export function flagRoutes({
         const before = flags.tier(id);
         const outcome = await flags.deleteTier(id);
         if (outcome === 'missing') {
-            return c.json({ error: 'There is no such plan.' }, 404);
+            return c.json({ error: 'There is no such plan.', code: 'flags.plan_not_found' }, 404);
         }
         if (outcome === 'in-use') {
-            return c.json({ error: 'A workspace is on this plan: move it to another first.' }, 409);
+            return c.json(
+                { error: 'A workspace is on this plan: move it to another first.', code: 'flags.plan_in_use' },
+                409,
+            );
         }
         audit({
             actor: c.get('user').id,
@@ -205,11 +217,11 @@ export function flagRoutes({
             .strict()
             .safeParse(await c.req.json().catch(() => null));
         if (!parsed.success) {
-            return c.json({ error: 'Choose a plan, or none.' }, 400);
+            return c.json({ error: 'Choose a plan, or none.', code: 'flags.plan_choice_invalid' }, 400);
         }
         const { tierId } = parsed.data;
         if (tierId !== null && !flags.tier(tierId)) {
-            return c.json({ error: 'There is no such plan.' }, 404);
+            return c.json({ error: 'There is no such plan.', code: 'flags.plan_not_found' }, 404);
         }
         const before = flags.tenantTier()?.id ?? null;
         await flags.setTenantTier(tierId, c.get('user').id);
@@ -235,6 +247,8 @@ export function flagRoutes({
             return c.json(
                 {
                     error: `Choose who it is on for: everyone, or up to ${MAX_FLAG_PEOPLE} people and some roles.`,
+                    code: 'flags.rule_invalid',
+                    params: { max: MAX_FLAG_PEOPLE },
                 },
                 400,
             );
@@ -243,15 +257,15 @@ export function flagRoutes({
         if (scope === 'tenant') {
             const blocked = workspaceBlocked(flag, flags.layers(key), flags.internal);
             if (blocked) {
-                return c.json({ error: blocked }, 403);
+                return c.json({ error: blocked, code: BLOCKED_CODES[blocked] }, 403);
             }
             if (input.locked) {
-                return c.json({ error: 'Only an operator can lock a feature.' }, 403);
+                return c.json({ error: 'Only an operator can lock a feature.', code: 'flags.lock_operator_only' }, 403);
             }
         }
         const known = new Set(workspace.users().map((person) => person.id));
         if (input.people.some((id) => !known.has(id))) {
-            return c.json({ error: 'Choose people from this workspace.' }, 400);
+            return c.json({ error: 'Choose people from this workspace.', code: 'flags.people_unknown' }, 400);
         }
         const before = flags.rule(scope, key) ?? null;
         const after = await flags.setRule(scope, key, input, user.id);
@@ -278,7 +292,7 @@ export function flagRoutes({
         if (scope === 'tenant') {
             const blocked = workspaceBlocked(flag, flags.layers(key), flags.internal);
             if (blocked) {
-                return c.json({ error: blocked }, 403);
+                return c.json({ error: blocked, code: BLOCKED_CODES[blocked] }, 403);
             }
         }
         const before = flags.rule(scope, key);
