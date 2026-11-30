@@ -34,7 +34,10 @@ export function mountDataTokens(app: Hono<AppEnv>, edge: AppEdge | undefined) {
         if (!scope) {
             // A mini app holding a dead token recovers by itself (CB-291).
             data.tokens.refused?.(token);
-            return c.json({ error: 'The data token is invalid or expired.' }, 401);
+            return c.json(
+                { error: 'The data token is invalid or expired.', code: 'dataspace.data_token_invalid' },
+                401,
+            );
         }
         // A plugin's token, on every request: its plugin still installed and
         // enabled, the identity it was exchanged for still accepted, and only
@@ -45,10 +48,19 @@ export function mountDataTokens(app: Hono<AppEnv>, edge: AppEdge | undefined) {
                 scope.identityVersion !== undefined &&
                 !!plugins?.dataTokenLive(scope.pluginId, scope.identityVersion);
             if (!live) {
-                return c.json({ error: 'The data token is invalid or expired.' }, 401);
+                return c.json(
+                    { error: 'The data token is invalid or expired.', code: 'dataspace.data_token_invalid' },
+                    401,
+                );
             }
             if (c.req.path !== '/api/data' && !c.req.path.startsWith('/api/data/')) {
-                return c.json({ error: 'A plugin’s data token reaches the data API only.' }, 403);
+                return c.json(
+                    {
+                        error: 'A plugin’s data token reaches the data API only.',
+                        code: 'dataspace.plugin_token_data_only',
+                    },
+                    403,
+                );
             }
         }
         // An intake token: its one table's rows, by POST, and nothing else
@@ -73,6 +85,8 @@ export function mountDataTokens(app: Hono<AppEnv>, edge: AppEdge | undefined) {
                 return c.json(
                     {
                         error: `This intake token only adds rows: POST /api/data/datasets/${intake.datasetId}/tables/${intake.table}/rows.`,
+                        code: 'dataspace.intake_token_rows_only',
+                        params: { dataset: intake.datasetId, table: intake.table },
                     },
                     403,
                 );
@@ -80,7 +94,10 @@ export function mountDataTokens(app: Hono<AppEnv>, edge: AppEdge | undefined) {
         }
         // An admin's data API token: the data API only, too.
         if (scope.purpose === 'api' && c.req.path !== '/api/data' && !c.req.path.startsWith('/api/data/')) {
-            return c.json({ error: 'A data API token reaches the data API only.' }, 403);
+            return c.json(
+                { error: 'A data API token reaches the data API only.', code: 'dataspace.api_token_data_only' },
+                403,
+            );
         }
         if (
             !['GET', 'HEAD', 'DELETE'].includes(c.req.method) &&
@@ -92,7 +109,7 @@ export function mountDataTokens(app: Hono<AppEnv>, edge: AppEdge | undefined) {
                 /^application\/(x-ndjson|jsonl)\b/i.test(c.req.header('content-type') ?? '')
             )
         ) {
-            return c.json({ error: 'Use application/json.' }, 415);
+            return c.json({ error: 'Use application/json.', code: 'http.json_required' }, 415);
         }
         c.header('Cache-Control', 'no-store');
         c.header('X-Content-Type-Options', 'nosniff');

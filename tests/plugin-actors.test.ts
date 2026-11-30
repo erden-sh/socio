@@ -995,8 +995,14 @@ describe('a plugin service’s calls back into Socio', () => {
             ok: false,
             status: 403,
             error: expect.stringMatching(/x-cb-obo/),
+            code: 'plugins.obo_required',
         });
-        expect((await f.callback('POST')).status).toBe(403);
+        const refused = await f.callback('POST');
+        expect(refused.status).toBe(403);
+        expect(await refused.json()).toEqual({
+            error: 'A change for a person needs their x-cb-obo.',
+            code: 'plugins.obo_required',
+        });
         expect(await f.plugins.serviceCaller('crm', undefined, 'GET')).toMatchObject({
             ok: true,
             user: { id: 'alice' },

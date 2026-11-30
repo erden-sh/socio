@@ -39,39 +39,64 @@ const keysOf = (tree: Record<string, unknown>, prefix = ''): string[] =>
             : [`${prefix}${key}`],
     );
 
-/** Features whose every error answer has a code, like Issues': the folders that send their codes. */
+/**
+ * Features whose every error answer has a code, like Issues': the folders (or
+ * single files, for the shared glue) that send their codes.
+ */
 const MOVED: Readonly<Record<string, readonly string[]>> = {
     ask: ['src/server/ask'],
     'chat-name-suggestions': ['src/server/chat-name-suggestions'],
     classify: ['src/server/classify'],
-    dataspace: ['src/server/dataspace', 'packages/foundation/src/dataspace'],
+    dataspace: [
+        'src/server/dataspace',
+        'packages/foundation/src/dataspace',
+        'src/server/composition/http/dataspace.ts',
+    ],
     learning: ['src/server/learning'],
     media: ['src/server/media'],
     memory: ['src/server/memory'],
     operations: ['src/server/operations'],
     pages: ['src/server/pages', 'packages/foundation/src/pages'],
     bundle: ['src/server/bundle'],
-    flags: ['src/server/flags'],
+    flags: ['src/server/flags', 'packages/foundation/src/flags'],
     operator: ['src/server/operator'],
     updates: ['src/server/updates'],
     web: ['src/server/web'],
+    // The shared HTTP glue: the guards, the fallbacks and composition's routes (auth's are later).
+    access: ['packages/foundation/src/http/guards.ts'],
+    api: ['src/server/web/mount.ts', 'src/server/operator/operator-routes.ts'],
+    http: [
+        'packages/foundation/src/http/network-trust.ts',
+        'src/server/composition/http/edge.ts',
+        'src/server/composition/http/dataspace.ts',
+        'src/server/composition/http/plugins.ts',
+    ],
+    backup: ['src/server/composition/http/backup.ts'],
+    settings: ['src/server/composition/http/settings.ts'],
+    tasks: ['src/server/composition/http/turns.ts'],
+    turns: ['src/server/composition/app/turns.ts', 'packages/shared/src/media/refs.ts'],
+    plugins: [
+        'src/server/composition/http/plugins.ts',
+        'src/server/plugins/service.ts',
+        'src/server/plugins/actor.ts',
+        'src/server/plugins/contract.ts',
+    ],
+    'service-accounts': ['src/server/service-accounts', 'src/server/composition/http/service-accounts.ts'],
 };
 
-/**
- * Answers in a moved folder that composition's pull request codes, with the
- * shared guards: the shell's unknown /api/* path, and the force stop outside
- * development, which answers as if it weren't there.
- */
-const LEFT_FOR_COMPOSITION = new Set(['src/server/web/mount.ts', 'src/server/operator/operator-routes.ts']);
+/** Whether `file` is `entry` or under it. */
+const within = (file: string, entry: string) => file === entry || file.startsWith(`${entry}/`);
 
 const sourceFiles = (dir: string): string[] =>
-    readdirSync(dir).flatMap((name) => {
-        const path = join(dir, name);
-        if (statSync(path).isDirectory()) {
-            return name === 'node_modules' ? [] : sourceFiles(path);
-        }
-        return /\.tsx?$/.test(name) && !/\.test\.tsx?$/.test(name) ? [path] : [];
-    });
+    statSync(dir).isFile()
+        ? [dir]
+        : readdirSync(dir).flatMap((name) => {
+              const path = join(dir, name);
+              if (statSync(path).isDirectory()) {
+                  return name === 'node_modules' ? [] : sourceFiles(path);
+              }
+              return /\.tsx?$/.test(name) && !/\.test\.tsx?$/.test(name) ? [path] : [];
+          });
 
 describe('the ratchet on the real tree', () => {
     const found = scan(root);
@@ -100,11 +125,7 @@ describe('the ratchet on the real tree', () => {
     });
 
     it.each(Object.entries(MOVED))('leaves no uncoded answer in %s', (_feature, folders) => {
-        expect(
-            [...found.keys()].filter(
-                (file) => folders.some((folder) => file.startsWith(`${folder}/`)) && !LEFT_FOR_COMPOSITION.has(file),
-            ),
-        ).toEqual([]);
+        expect([...found.keys()].filter((file) => folders.some((folder) => within(file, folder)))).toEqual([]);
     });
 });
 

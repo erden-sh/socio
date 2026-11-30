@@ -85,6 +85,7 @@ it('lets a computer reach the data API, health and actor routes only', async () 
     expect(refused.status).toBe(403);
     expect(await refused.json()).toEqual({
         error: 'Not available from a socio’s computer.',
+        code: 'http.computer_refused',
     });
     expect((await call('/api/data/query', '10.0.28.9')).status).toBe(200);
     expect((await call('/api/auth/sign-in/email', '10.0.4.7')).status).toBe(200);

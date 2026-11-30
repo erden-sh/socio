@@ -2,6 +2,9 @@ import type { RoomAction } from '@socio/shared/rooms/rooms';
 
 import type { RuntimeScope, RuntimeScopeWorkspace } from './contract.js';
 
+/** What a refused runtime route throws (the app's runtime glue gives it its code). */
+export const RUNTIME_ROUTE_DENIED = 'This runtime route is not enabled in Socio.';
+
 /**
  * Admits a runtime request (AG-UI `run`, `connect`, `stop`) only on a
  * conversation its person may act in, by the one rule (CB-208): a private
@@ -21,7 +24,7 @@ export function validateRuntimeScope(
     const url = new URL(request.url);
     const prefix = '/api/copilotkit/';
     const deny = () => {
-        throw new Error('This runtime route is not enabled in Socio.');
+        throw new Error(RUNTIME_ROUTE_DENIED);
     };
     if (!url.pathname.startsWith(prefix)) {
         return deny();

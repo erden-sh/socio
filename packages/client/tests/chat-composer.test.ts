@@ -166,6 +166,31 @@ it("shows a refused run's own message instead of the raw HTTP error", () => {
     expect(runErrorMessage(tooBig, words)).toBe('Conversation could not connect.');
 });
 
+it("puts a refused run's code in the reader's words when it has one, else its English", () => {
+    const refused = Object.assign(new Error('HTTP 403: {...}'), {
+        status: 403,
+        payload: {
+            error: 'This conversation holds a note Socio did not write.',
+            code: 'turns.forged_note',
+        },
+    });
+    const seen: unknown[] = [];
+    const serverError = (error: unknown, fallback: string) => {
+        seen.push(error);
+        return `translated (${fallback})`;
+    };
+    expect(runErrorMessage(refused, { ...words, serverError })).toBe(
+        'translated (This conversation holds a note Socio did not write.)',
+    );
+    expect(seen[0]).toMatchObject({ status: 403, code: 'turns.forged_note', message: refused.payload.error });
+    // No code: the server's English, as before.
+    const plain = Object.assign(new Error('HTTP 503: {...}'), {
+        status: 503,
+        payload: { error: 'Socio is updating.' },
+    });
+    expect(runErrorMessage(plain, { ...words, serverError })).toBe('Socio is updating.');
+});
+
 it('reads a busy conversation from its code, never its text (CB-357)', () => {
     const busy = Object.assign(new Error('HTTP 409: {"error":"Thread already running","code":"thread_running"}'), {
         status: 409,

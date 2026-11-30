@@ -251,10 +251,10 @@ export function mountSettingsRoutes(
             .strict()
             .safeParse(await c.req.json().catch(() => null));
         if (!parsed.success) {
-            return c.json({ error: 'Invalid settings.' }, 400);
+            return c.json({ error: 'Invalid settings.', code: 'settings.invalid' }, 400);
         }
         if ('branding' in parsed.data && !isAdmin(c.get('user'))) {
-            return c.json({ error: 'Only an admin can change branding.' }, 403);
+            return c.json({ error: 'Only an admin can change branding.', code: 'settings.branding_admin_only' }, 403);
         }
         const previous = store.settings();
         const { limits, context, appLogs, transcriptionKey, rooms, appPolicy, ...rest } = parsed.data;
@@ -263,16 +263,17 @@ export function mountSettingsRoutes(
             secrets = () => ({ [TRANSCRIPTION_KEY_SETTING]: null });
         } else if (transcriptionKey) {
             if (!sources) {
-                return c.json({ error: 'Keys can’t be saved on this server.' }, 400);
+                return c.json({ error: 'Keys can’t be saved on this server.', code: 'settings.keys_unavailable' }, 400);
             }
             const url = normalizeTranscribeUrl(transcriptionKey.url);
             if (!url) {
-                return c.json({ error: 'Invalid settings.' }, 400);
+                return c.json({ error: 'Invalid settings.', code: 'settings.invalid' }, 400);
             }
             if (!keySafeUrl(url)) {
                 return c.json(
                     {
                         error: 'A key is sent only over https (or to this machine): change the URL to https first.',
+                        code: 'settings.key_needs_https',
                     },
                     400,
                 );
@@ -337,11 +338,19 @@ export function mountSettingsRoutes(
             if (!(error instanceof KeyUrlMismatch)) {
                 throw error;
             }
+            if (error.inForce) {
+                return c.json(
+                    {
+                        error: 'The transcription URL has changed since this page loaded: check it, then set the key again.',
+                        code: 'settings.transcription_url_changed',
+                    },
+                    409,
+                );
+            }
             return c.json(
                 {
-                    error: error.inForce
-                        ? 'The transcription URL has changed since this page loaded: check it, then set the key again.'
-                        : 'No usable transcription URL is in force: save one first, then set the key.',
+                    error: 'No usable transcription URL is in force: save one first, then set the key.',
+                    code: 'settings.transcription_url_missing',
                 },
                 409,
             );

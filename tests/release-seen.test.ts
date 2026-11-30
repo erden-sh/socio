@@ -375,7 +375,7 @@ it('refuses service keys, data tokens and other sites', async () => {
             }),
         ).toEqual({
             status: 403,
-            body: { error: 'Cross-origin requests are not allowed.' },
+            body: { error: 'Cross-origin requests are not allowed.', code: 'http.cross_origin' },
         });
     }
     expect(workspace.lastSeenRelease('bob')).toBeNull();

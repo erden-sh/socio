@@ -1722,6 +1722,7 @@ export class PluginService implements PluginsShape, PluginHostShape {
                     ok: false as const,
                     status: 403 as const,
                     error: 'This access was revoked.',
+                    code: 'plugins.access_revoked' as const,
                 };
             }
             return actors.caller(row, obo, method, (hash) => this.sessionByHash(id, hash));
@@ -1731,6 +1732,7 @@ export class PluginService implements PluginsShape, PluginHostShape {
                 ok: false as const,
                 status: 403 as const,
                 error: 'A change for a person needs their x-cb-obo.',
+                code: 'plugins.obo_required' as const,
             };
         }
         try {
@@ -1740,6 +1742,7 @@ export class PluginService implements PluginsShape, PluginHostShape {
                 ok: false as const,
                 status: 503 as const,
                 error: error instanceof Error ? error.message : 'No admin is available.',
+                code: 'plugins.no_admin' as const,
             };
         }
     }

@@ -95,7 +95,7 @@ export const computerMayCall = (path: string) => COMPUTER_ROUTES.some((route) =>
 export function computersGuard(trust: NetworkTrust): MiddlewareHandler {
     return async (c, next) => {
         if (inSubnet(trust.computers, peerAddress(c)) && !computerMayCall(c.req.path)) {
-            return c.json({ error: 'Not available from a socio’s computer.' }, 403);
+            return c.json({ error: 'Not available from a socio’s computer.', code: 'http.computer_refused' }, 403);
         }
         await next();
     };

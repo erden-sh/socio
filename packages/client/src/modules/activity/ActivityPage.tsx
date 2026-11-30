@@ -7,6 +7,7 @@ import { lowerText } from '@socio/shared/locale';
 import { MODULE_IDS } from '@socio/shared/modules';
 import type { Detail } from '@socio/shared/types';
 
+import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 import { useShell } from '../../shell/shell-context';
 import { WorkspacePage } from '../../views/WorkspacePage';
@@ -25,13 +26,14 @@ export function ActivityPage() {
     const { state } = shell;
     const [search, setSearch] = useState('');
     const [detail, setDetail] = useState<Detail>();
+    const message = useErrorText();
     // Reloads the open task after a change, as the old App-level mutate did.
     const mutate = async (path: string, method: string, body?: unknown) => {
         const done = await shell.mutate(path, method, body);
         if (done && detail) {
             await api<Detail>(`/tasks/${detail.task.id}`)
                 .then(setDetail)
-                .catch((e) => shell.setError(e instanceof Error ? e.message : t('activity:save-failed')));
+                .catch((e) => shell.setError(message(e, t('activity:save-failed'))));
         }
         return done;
     };
@@ -64,7 +66,7 @@ export function ActivityPage() {
                         onClick={() =>
                             void api<Detail>(`/tasks/${task.id}`)
                                 .then(setDetail)
-                                .catch((e) => shell.setError(e.message))
+                                .catch((e) => shell.setError(message(e, t('activity:save-failed'))))
                         }
                     />
                 ))}
