@@ -12,6 +12,7 @@ import {
 import { foldText } from '@socio/shared/pages/page-search';
 
 import { useSearchAsYouType } from '../../hooks/use-search-as-you-type';
+import { useErrorText } from '../../i18n/error-text';
 import { api, apiIfChanged, PollTags, UNCHANGED } from '../../lib/api';
 import { useLiveTopic } from '../../lib/change-channel';
 
@@ -62,7 +63,9 @@ export function useIssues() {
     const [users, setUsers] = useState<Record<string, string>>({});
     // How the listed issues' components read (CB-442), like `users`.
     const [components, setComponents] = useState<ComponentLabels>({});
-    const [error, setError] = useState('');
+    // The last load's failure, worded at render in the reader's language.
+    const [failure, setFailure] = useState<{ error: unknown }>();
+    const errorText = useErrorText();
     const [version, setVersion] = useState(0);
     const pending = useRef(new Map<number, IssueChange>());
     // The list's tag: a poll with no change is a 304 (api.ts).
@@ -73,7 +76,7 @@ export function useIssues() {
         try {
             const answer = await apiIfChanged<IssueList>('/issues', tags.get('/issues'));
             if (answer === UNCHANGED) {
-                setError('');
+                setFailure(undefined);
                 return served.current;
             }
             const next = answer.data;
@@ -88,10 +91,10 @@ export function useIssues() {
             setUsers((current) => shareIssueUsers(current, next.users));
             setComponents((current) => shareIssueLabels(current, next.components ?? {}));
             setVersion((count) => count + 1);
-            setError('');
+            setFailure(undefined);
             return snapshot;
         } catch (e) {
-            setError(e instanceof Error ? e.message : String(e));
+            setFailure({ error: e });
             return undefined;
         }
     }, [tags]);
@@ -205,7 +208,7 @@ export function useIssues() {
         issues,
         users,
         components,
-        error,
+        error: failure ? errorText(failure.error, String(failure.error)) : '',
         version,
         reload: load,
         reread,

@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { useTranslation } from '@socio/i18n/react';
 import { issueKey, type Issue, type IssueDetail } from '@socio/shared/issues/issue-types';
 
+import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 
 import { notifyIssuesChanged } from './report';
@@ -28,6 +29,7 @@ export function VoteButton({
     className?: string;
 }) {
     const { t } = useTranslation(['issues']);
+    const message = useErrorText();
     const current = { votes: issue.votes ?? 0, voted: !!issue.voted };
     const from = `${current.votes}|${current.voted}`;
     // What a click showed, until the issue itself changes.
@@ -45,7 +47,7 @@ export function VoteButton({
             notifyIssuesChanged();
         } catch (error) {
             setPending(undefined);
-            toast.error(error instanceof Error ? error.message : t('issues:votes.failed'));
+            toast.error(message(error, t('issues:votes.failed')));
         } finally {
             setBusy(false);
         }

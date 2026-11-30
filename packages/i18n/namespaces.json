@@ -163,6 +163,10 @@
         "label": "Socios · Soul box and coding status",
         "where": "The box about a socio’s Soul in its settings dialog, and the line a chat shows while a socio starts a coding session."
     },
+    "errors": {
+        "label": "Errors · Messages from the server",
+        "where": "Error messages the server sends when something you asked for can’t be done, shown in a toast, under a form or on a page: for now on the Issues board, an issue’s page and the Report issue dialog, and the sign-in, room and settings errors the app already names."
+    },
     "help": {
         "label": "Help · Account menu item",
         "where": "The item in the account menu, under the person’s name in the sidebar, that opens the product guides."

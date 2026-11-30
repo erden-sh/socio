@@ -16,7 +16,7 @@ export function checkAttachment(
 ): { name: string; mediaType: IssueAttachmentType } {
     const checked = inspectAttachment(name, declared, data);
     if (checked.refused) {
-        throw new IssueError(checked.message, checked.status);
+        throw new IssueError(checked.message, checked.status, checked.code);
     }
     return { name: checked.name, mediaType: checked.mediaType };
 }

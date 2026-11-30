@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import { useTranslation } from '@socio/i18n/react';
 import type { IssueDetail } from '@socio/shared/issues/issue-types';
 
+import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 
 import { useIssueTerms } from './issue-words';
@@ -11,8 +12,6 @@ import { PriorityPill, Tag } from './IssueBadges';
 import { ComponentChip, useComponentText } from './IssueComponents';
 
 import { Button } from '@/components/ui/button';
-
-const message = (error: unknown, fallback: string) => (error instanceof Error ? error.message : fallback);
 
 /**
  * Automatic triage (CB-30): the proposal the workspace's model made for a
@@ -31,6 +30,7 @@ export function IssueTriage({
     refresh: () => Promise<void>;
 }) {
     const { t } = useTranslation(['issues.detail']);
+    const message = useErrorText();
     const terms = useIssueTerms();
     const componentText = useComponentText();
     const proposal = detail.triage;

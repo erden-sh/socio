@@ -2285,7 +2285,7 @@ it('leaves deactivated people out of the assignee picker and gives them no new i
     // No new issue for Bob, filed or changed.
     const refusedNew = await file({ title: 'New', assigneeId: 'bob' });
     expect(refusedNew.status).toBe(400);
-    expect(await refusedNew.json()).toEqual({ error: ASSIGNEE_DEACTIVATED });
+    expect(await refusedNew.json()).toEqual({ error: ASSIGNEE_DEACTIVATED, code: 'issues.assignee_deactivated' });
     const refusedPatch = await b.call(adminJar, `/api/issues/${other}`, {
         method: 'PATCH',
         body: { assigneeId: 'bob' },

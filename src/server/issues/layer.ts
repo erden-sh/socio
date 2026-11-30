@@ -169,7 +169,7 @@ export const IssueBoardLive = Layer.effect(
             get: Effect.fn('IssueBoard.get')(function* (number: number) {
                 const issue = yield* Effect.promise(() => board.issues.get(number));
                 if (!issue) {
-                    return yield* new IssueNotFound({ message: 'Issue not found.' });
+                    return yield* new IssueNotFound({ message: 'Issue not found.', code: 'issues.not_found' });
                 }
                 return issue;
             }),

@@ -427,7 +427,9 @@ export class DotFilings implements BoardFilings {
         const parsed = boardListInput.parse({ ...filter, sort, limit, offset });
         if (parsed.component) {
             if (!this.components) {
-                throw new IssueError(`Unknown component: ${parsed.component}.`);
+                throw new IssueError(`Unknown component: ${parsed.component}.`, 400, 'issues.component_unknown', {
+                    component: parsed.component,
+                });
             }
             await this.components.checkFilter(userId, parsed.component);
         }
@@ -605,21 +607,25 @@ export class DotFilings implements BoardFilings {
      */
     private actor(turn: DotFilingTurn) {
         if (!DOT_FILING_TRIGGERS.includes(turn.trigger)) {
-            throw new IssueError('Unknown trigger for a socio action.');
+            throw new IssueError('Unknown trigger for a socio action.', 400, 'issues.action_trigger');
         }
         const dot = turn.dotId ? this.dotOf(turn.dotId) : undefined;
         if (!dot) {
-            throw new IssueError('Acting on the board needs a live socio.');
+            throw new IssueError('Acting on the board needs a live socio.', 400, 'issues.action_socio');
         }
         if (!turn.userId || !this.activePerson(turn.userId)) {
-            throw new IssueError('Acting on the board needs the person the socio acts for.');
+            throw new IssueError(
+                'Acting on the board needs the person the socio acts for.',
+                400,
+                'issues.action_person',
+            );
         }
         // A person's own Dot works only for them.
         if (dot.ownerId && dot.ownerId !== turn.userId) {
-            throw new IssueError('A person’s own socio acts only for them.');
+            throw new IssueError('A person’s own socio acts only for them.', 400, 'issues.action_own_socio');
         }
         if ((turn.trigger === 'goal' || turn.trigger === 'scheduled') && !turn.causeId) {
-            throw new IssueError('A scheduled socio action needs its goal or task.');
+            throw new IssueError('A scheduled socio action needs its goal or task.', 400, 'issues.action_goal');
         }
         return dot;
     }
@@ -1017,7 +1023,9 @@ export class DotFilings implements BoardFilings {
                     [];
                 if (components.length) {
                     if (!this.components) {
-                        throw new IssueError(`Unknown component: ${components[0]}.`);
+                        throw new IssueError(`Unknown component: ${components[0]}.`, 400, 'issues.component_unknown', {
+                            component: components[0],
+                        });
                     }
                     await this.components.set(issue.id, components, {
                         actorId: `dot:${turn.dotId}`,
@@ -1082,7 +1090,7 @@ export class DotFilings implements BoardFilings {
     ): Promise<DotEditResult> {
         const data = dotEditInput.parse(input);
         if (data.title === undefined && data.body === undefined) {
-            throw new IssueError('Provide a title or body to edit.');
+            throw new IssueError('Provide a title or body to edit.', 400, 'issues.edit_empty');
         }
         const dot = this.actor(turn);
         const user = this.user(turn.userId);

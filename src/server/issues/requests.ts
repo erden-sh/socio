@@ -126,7 +126,7 @@ export class DotRequests implements BoardRequests {
         const data = capabilityRequestInput.parse(input);
         const key = capabilityKey(data.capability);
         if (!key) {
-            throw new IssueError('Name the capability in a few words.');
+            throw new IssueError('Name the capability in a few words.', 400, 'issues.request_capability');
         }
         const dot = this.dotName(dotId) ?? 'A socio';
         const { requests, queries } = this.repos;

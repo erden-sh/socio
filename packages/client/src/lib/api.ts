@@ -1,12 +1,19 @@
+import { readApiErrorBody, type ErrorParams } from '@socio/shared/api-error';
 import { UNREADABLE_RESPONSE } from '@socio/shared/reconnect';
 
 import { postWrite } from './change-channel';
 
+/**
+ * A failed request: the server's English as `message`, and its error code and
+ * params when it sent them (`@socio/shared/api-error`). Show it through
+ * `useErrorText` (i18n/error-text.ts), which translates the code.
+ */
 export class ApiError extends Error {
     constructor(
         message: string,
         public status: number,
         public code?: string,
+        public params?: ErrorParams,
     ) {
         super(message);
     }
@@ -33,15 +40,24 @@ export async function api<T>(path: string, method = 'GET', body?: unknown, signa
 export { UNREADABLE_RESPONSE };
 
 async function answer<T>(response: Response): Promise<T> {
-    const data = (await response.json().catch(() => ({ error: UNREADABLE_RESPONSE }))) as {
-        error?: string;
-        code?: string;
-    };
+    const data: unknown = await response.json().catch(() => ({ error: UNREADABLE_RESPONSE }));
     if (!response.ok) {
-        throw new ApiError(data.error ?? `Request failed (${response.status}).`, response.status, data.code);
+        const body = readApiErrorBody(data);
+        throw new ApiError(
+            body?.error ?? `Request failed (${response.status}).`,
+            response.status,
+            // A code without English is still the server's code (a body of `{ code }` alone).
+            body?.code ?? codeOf(data),
+            body?.params,
+        );
     }
     return data as T;
 }
+
+const codeOf = (data: unknown) => {
+    const code = data && typeof data === 'object' ? (data as { code?: unknown }).code : undefined;
+    return typeof code === 'string' ? code : undefined;
+};
 
 /** What `apiIfChanged` gives on a `304`: the copy the caller holds is current. */
 export const UNCHANGED = Symbol('unchanged');
