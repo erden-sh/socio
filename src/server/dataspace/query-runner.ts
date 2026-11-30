@@ -1,6 +1,8 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 
 import { DataError } from '@socio/foundation/dataspace/data-error';
+import { errorParamsOf } from '@socio/foundation/http/error-body';
+import type { ErrorParams } from '@socio/shared/api-error';
 import type { CellValue, QueryResult } from '@socio/shared/data-types';
 
 import {
@@ -395,7 +397,7 @@ export class QueryRunner {
      */
     private async take(): Promise<ChildProcess> {
         if (this.closed) {
-            throw new DataError('The data space is shutting down.', 409);
+            throw new DataError('The data space is shutting down.', 409, 'dataspace.shutting_down');
         }
         while (this.busy.size >= (this.options.maxConcurrent ?? 4)) {
             await new Promise<void>((resolve) => this.waiting.push(resolve));
@@ -412,7 +414,7 @@ export class QueryRunner {
     }
     async run(job: QueryJob, timeoutMs: number): Promise<QueryResult> {
         if (this.closed) {
-            throw new DataError('The data space is shutting down.', 409);
+            throw new DataError('The data space is shutting down.', 409, 'dataspace.shutting_down');
         }
         while (this.busy.size >= (this.options.maxConcurrent ?? 4)) {
             await new Promise<void>((resolve) => this.waiting.push(resolve));
@@ -449,6 +451,8 @@ export class QueryRunner {
                     new DataError(
                         `The query ran longer than ${Math.round(timeoutMs / 100) / 10} s and was stopped. Narrow it (WHERE, LIMIT) or aggregate less.`,
                         504,
+                        'dataspace.query_timeout',
+                        { seconds: Math.round(timeoutMs / 100) / 10 },
                     ),
                 );
             }, timeoutMs);
@@ -473,7 +477,9 @@ export class QueryRunner {
                     return;
                 }
                 finish(false);
-                reject(new DataError('The query stopped unexpectedly (out of memory?).', 400));
+                reject(
+                    new DataError('The query stopped unexpectedly (out of memory?).', 400, 'dataspace.query_crashed'),
+                );
             };
             child.on('message', onMessage);
             child.once('exit', onExit);
@@ -493,7 +499,7 @@ export class QueryRunner {
      */
     async batch(job: BatchJob, timeoutMs: number, recover: () => boolean): Promise<BatchOutcome> {
         if (this.closed) {
-            throw new DataError('The data space is shutting down.', 409);
+            throw new DataError('The data space is shutting down.', 409, 'dataspace.shutting_down');
         }
         while (this.busy.size >= (this.options.maxConcurrent ?? 4)) {
             await new Promise<void>((resolve) => this.waiting.push(resolve));
@@ -528,12 +534,17 @@ export class QueryRunner {
                     reject(
                         committed === false
                             ? error
-                            : new DataError(
-                                  committed
-                                      ? 'The batch committed as it was stopped: its changes were kept. Check the data before you send it again.'
-                                      : 'The batch was stopped and whether it committed is not known. Check the data before you send it again.',
-                                  504,
-                              ),
+                            : committed
+                              ? new DataError(
+                                    'The batch committed as it was stopped: its changes were kept. Check the data before you send it again.',
+                                    504,
+                                    'dataspace.batch_stopped_committed',
+                                )
+                              : new DataError(
+                                    'The batch was stopped and whether it committed is not known. Check the data before you send it again.',
+                                    504,
+                                    'dataspace.batch_stopped_unknown',
+                                ),
                     );
                 };
                 if (child.exitCode !== null || child.signalCode !== null) {
@@ -549,6 +560,8 @@ export class QueryRunner {
                         new DataError(
                             `The batch ran longer than ${Math.round(timeoutMs / 100) / 10} s and was stopped; nothing it did was kept. Split it, or narrow its statements.`,
                             504,
+                            'dataspace.batch_timeout',
+                            { seconds: Math.round(timeoutMs / 100) / 10 },
                         ),
                     );
                 }
@@ -568,7 +581,11 @@ export class QueryRunner {
             const onExit = () => {
                 if (!settled) {
                     lost(
-                        new DataError('The batch stopped unexpectedly (out of memory?); nothing it did was kept.', 400),
+                        new DataError(
+                            'The batch stopped unexpectedly (out of memory?); nothing it did was kept.',
+                            400,
+                            'dataspace.batch_crashed',
+                        ),
                     );
                 }
             };
@@ -604,10 +621,10 @@ export class QueryRunner {
                     this.waiting.shift()?.();
                 }
             };
-            const stop = (message: string) => {
+            const stop = (message: string, code: string, params: ErrorParams) => {
                 if (!settled) {
                     finish(false);
-                    reject(new DataError(message, 504));
+                    reject(new DataError(message, 504, code, params));
                 }
             };
             const arm = () => {
@@ -616,6 +633,8 @@ export class QueryRunner {
                     () =>
                         stop(
                             `Statement ${results.length + 1} ran longer than ${Math.round(timeoutMs / 100) / 10} s and was stopped. Narrow it (WHERE, LIMIT) or aggregate less.`,
+                            'dataspace.statement_timeout',
+                            { statement: results.length + 1, seconds: Math.round(timeoutMs / 100) / 10 },
                         ),
                     timeoutMs,
                 );
@@ -624,6 +643,8 @@ export class QueryRunner {
                 () =>
                     stop(
                         `The read batch ran longer than ${Math.round(totalTimeoutMs / 100) / 10} s and was stopped. Send fewer statements, or narrow them.`,
+                        'dataspace.read_batch_timeout',
+                        { seconds: Math.round(totalTimeoutMs / 100) / 10 },
                     ),
                 totalTimeoutMs,
             );
@@ -644,13 +665,24 @@ export class QueryRunner {
                         new DataError(
                             `Statement ${reply.index + 1}: the batch's results passed ${Math.round(job.maxTotalBytes / 1024)} KB. Send fewer statements, or select fewer rows or columns.`,
                             413,
+                            'dataspace.read_batch_too_large',
+                            { statement: reply.index + 1, kb: Math.round(job.maxTotalBytes / 1024) },
                         ),
                     );
                 } else {
                     const error = queryError(reply.error);
                     reject(
                         reply.index >= 0
-                            ? new DataError(`Statement ${reply.index + 1}: ${error.message}`, error.status)
+                            ? // The statement's own reason, by its code, with which statement it was.
+                              new DataError(
+                                  `Statement ${reply.index + 1}: ${error.message}`,
+                                  error.status,
+                                  error.code,
+                                  {
+                                      ...errorParamsOf(error),
+                                      statement: reply.index + 1,
+                                  },
+                              )
                             : error,
                     );
                 }
@@ -658,7 +690,13 @@ export class QueryRunner {
             const onExit = () => {
                 if (!settled) {
                     finish(false);
-                    reject(new DataError('The read batch stopped unexpectedly (out of memory?).', 400));
+                    reject(
+                        new DataError(
+                            'The read batch stopped unexpectedly (out of memory?).',
+                            400,
+                            'dataspace.read_batch_crashed',
+                        ),
+                    );
                 }
             };
             child.on('message', onMessage);
@@ -678,7 +716,7 @@ export class QueryRunner {
         recover: () => void,
     ): Promise<{ sizeBytes: number; historyBytes: number }> {
         if (this.closed) {
-            throw new DataError('The data space is shutting down.', 409);
+            throw new DataError('The data space is shutting down.', 409, 'dataspace.shutting_down');
         }
         const child = this.spawn();
         this.busy.add(child);
@@ -716,6 +754,8 @@ export class QueryRunner {
                         new DataError(
                             `Compacting ran longer than ${Math.round(timeoutMs / 1000)} s and was stopped; the file is as it was.`,
                             504,
+                            'dataspace.compact_timeout',
+                            { seconds: Math.round(timeoutMs / 1000) },
                         ),
                     ),
                 timeoutMs,
@@ -732,11 +772,19 @@ export class QueryRunner {
                         : end(
                               new DataError(
                                   `Compacting failed: ${reply.error.replace(/^SQLITE_[A-Z_]+:?\s*/, '').slice(0, 200)}`,
+                                  400,
+                                  'dataspace.compact_failed',
                               ),
                           ),
             );
             child.once('exit', () =>
-                end(new DataError('Compacting stopped unexpectedly; the file is as it was.', 400)),
+                end(
+                    new DataError(
+                        'Compacting stopped unexpectedly; the file is as it was.',
+                        400,
+                        'dataspace.compact_crashed',
+                    ),
+                ),
             );
             child.send({ kind: 'vacuum', ...job });
         });
@@ -792,7 +840,11 @@ export class BatchExpectationError extends DataError {
 
 function batchError(reply: Extract<BatchReply, { ok: false }>, job: BatchJob) {
     if (reply.full) {
-        return new DataError('The dataset is full: it reached its size quota. Nothing in the batch was kept.', 413);
+        return new DataError(
+            'The dataset is full: it reached its size quota. Nothing in the batch was kept.',
+            413,
+            'dataspace.batch_quota_full',
+        );
     }
     if (reply.expect) {
         return new BatchExpectationError(reply.index, reply.expect.expected, reply.expect.actual);
@@ -801,17 +853,26 @@ function batchError(reply: Extract<BatchReply, { ok: false }>, job: BatchJob) {
         return new DataError(
             `Statement ${reply.index + 1}: its RETURNING rows passed ${job.returningMaxRows} rows, or the batch's passed ${Math.round(job.returningMaxBytes / 1024)} KB. Return fewer rows or columns. Nothing in the batch was kept.`,
             413,
+            'dataspace.batch_returning_too_large',
+            { statement: reply.index + 1, rows: job.returningMaxRows, kb: Math.round(job.returningMaxBytes / 1024) },
         );
     }
     const at = reply.index >= 0 ? `Statement ${reply.index + 1}: ` : '';
+    const statement = reply.index >= 0 ? { statement: reply.index + 1 } : undefined;
     if (/not authorized|prohibited/i.test(reply.error)) {
         return new DataError(
             `${at}not allowed in a batch. A batch may read this dataset's tables and insert, update (and, for a plugin's own datasets, delete) their rows; no DDL, PRAGMA, ATTACH, transactions, recursive CTEs, or file and extension functions. Nothing in the batch was kept.`,
             403,
+            statement ? 'dataspace.batch_statement_not_allowed' : 'dataspace.batch_not_allowed',
+            statement,
         );
     }
+    // SQLite's own message: a generic code, which statement it was in params.
     return new DataError(
         `${at}${reply.error.replace(/^SQLITE_[A-Z_]+:?\s*/, '').slice(0, 260)}. Nothing in the batch was kept.`,
+        400,
+        statement ? 'dataspace.batch_statement_failed' : 'dataspace.batch_failed',
+        statement,
     );
 }
 
@@ -820,10 +881,11 @@ function queryError(message: string) {
         return new DataError(
             'Not allowed: data_query may only SELECT from this dataset’s tables (no PRAGMA, ATTACH, writes, or file and extension functions).',
             403,
+            'dataspace.query_not_allowed',
         );
     }
     if (/readonly|read-only/i.test(message)) {
-        return new DataError('Queries are read-only.', 403);
+        return new DataError('Queries are read-only.', 403, 'dataspace.query_read_only');
     }
-    return new DataError(`The query failed: ${message}`);
+    return new DataError(`The query failed: ${message}`, 400, 'dataspace.query_failed');
 }

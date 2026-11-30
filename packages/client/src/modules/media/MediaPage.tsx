@@ -20,6 +20,7 @@ import { MODULE_IDS } from '@socio/shared/modules';
 import type { Dot } from '@socio/shared/types';
 
 import { useRevalidateOn } from '../../hooks/use-tab-refresh';
+import { useErrorText } from '../../i18n/error-text';
 import { onDemand } from '../../i18n/on-demand';
 import { dragHasFiles, namedFile, pastedFiles } from '../../lib/files';
 import { useLoaderSeed } from '../../lib/page-loader';
@@ -59,8 +60,6 @@ import {
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
-
-const failed = (e: unknown, fallback: string) => toast.error(e instanceof Error ? e.message : fallback);
 
 const KINDS: Array<{ value: MediaKind | ''; label: 'all' | MediaKind }> = [
     { value: '', label: 'all' },
@@ -121,9 +120,12 @@ export function MediaPage({
     initial?: MediaSeed;
 } = {}) {
     const { t } = useTranslation(['media']);
-    // The latest t, for callbacks and effects that shouldn't run again when the language changes.
+    const message = useErrorText();
+    // The latest t and wording, for callbacks and effects that shouldn't run again when the language changes.
     const latestT = useRef(t);
     latestT.current = t;
+    const latestMessage = useRef(message);
+    latestMessage.current = message;
     const shell = useShell();
     const dots = shell.workspace.dots;
     const dotName = useCallback((id: string) => dots.find((dot) => dot.id === id)?.name, [dots]);
@@ -216,7 +218,7 @@ export function MediaPage({
                 await moveFolder(drag.path, path);
             }
         } catch (e) {
-            failed(e, latestT.current('media:move-failed', { name }));
+            toast.error(latestMessage.current(e, latestT.current('media:move-failed', { name })));
             return false;
         }
         reload();
@@ -237,7 +239,11 @@ export function MediaPage({
                                 toast.success(latestT.current('media:moved-back', { name }));
                                 reload();
                             })
-                            .catch((e: unknown) => failed(e, latestT.current('media:move-back-failed', { name }))),
+                            .catch((e: unknown) =>
+                                toast.error(
+                                    latestMessage.current(e, latestT.current('media:move-back-failed', { name })),
+                                ),
+                            ),
                 },
             });
         }
@@ -273,7 +279,7 @@ export function MediaPage({
             })
             .catch((e: unknown) => {
                 if ((e as Error).name !== 'AbortError') {
-                    failed(e, latestT.current('media:load-failed'));
+                    toast.error(latestMessage.current(e, latestT.current('media:load-failed')));
                 }
             })
             .finally(() => {
@@ -300,7 +306,7 @@ export function MediaPage({
                 cursor: next.nextCursor,
             });
         } catch (e) {
-            failed(e, latestT.current('media:more-failed'));
+            toast.error(latestMessage.current(e, latestT.current('media:more-failed')));
         }
     };
 
@@ -329,7 +335,7 @@ export function MediaPage({
                 });
                 done += 1;
             } catch (e) {
-                failed(e, latestT.current('media:upload-failed', { name: file.name }));
+                toast.error(latestMessage.current(e, latestT.current('media:upload-failed', { name: file.name })));
             }
         }
         setUploading(undefined);
@@ -725,6 +731,7 @@ const MediaDialogs = onDemand(
         reload: () => void;
     }) {
         const { t } = useTranslation(['media.dialogs']);
+        const message = useErrorText();
         const movable = tree.filter((path) => path !== 'dots/');
         switch (dialog.kind) {
             case 'move':
@@ -781,7 +788,7 @@ const MediaDialogs = onDemand(
                                 openFolder(path);
                                 reload();
                             } catch (e) {
-                                failed(e, t('media.dialogs:create-failed'));
+                                toast.error(message(e, t('media.dialogs:create-failed')));
                             }
                         }}
                     />
@@ -806,7 +813,7 @@ const MediaDialogs = onDemand(
                                 openFolder(path);
                                 reload();
                             } catch (e) {
-                                failed(e, t('media.dialogs:rename-failed'));
+                                toast.error(message(e, t('media.dialogs:rename-failed')));
                             }
                         }}
                     />
@@ -828,7 +835,7 @@ const MediaDialogs = onDemand(
                                 onClose();
                                 reload();
                             } catch (e) {
-                                failed(e, t('media.dialogs:delete-file.failed'));
+                                toast.error(message(e, t('media.dialogs:delete-file.failed')));
                             }
                         }}
                     >
@@ -853,7 +860,7 @@ const MediaDialogs = onDemand(
                                 openFolder(parentFolder(folder));
                                 reload();
                             } catch (e) {
-                                failed(e, t('media.dialogs:delete-folder.failed'));
+                                toast.error(message(e, t('media.dialogs:delete-folder.failed')));
                             }
                         }}
                     >

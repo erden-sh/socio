@@ -509,6 +509,7 @@ it('keeps files in S3 when configured: moves local ones at start, serves them, a
     expect(down.status).toBe(503);
     expect(await down.json()).toEqual({
         error: 'File storage is unavailable; try again.',
+        code: 'dataspace.file_storage_unavailable',
     });
     expect(await setup()).toBe('s3_unreachable');
     expect(await f.platform.health()).toMatchObject({

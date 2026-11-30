@@ -165,7 +165,7 @@
     },
     "errors": {
         "label": "Errors · Messages from the server",
-        "where": "Error messages the server sends when something you asked for can’t be done, shown in a toast, under a form or on a page: for now on the Issues board, an issue’s page and the Report issue dialog, and the sign-in, room and settings errors the app already names."
+        "where": "Error messages the server sends when something you asked for can’t be done, shown in a toast, under a form or on a page: on Issues, Pages, Data, Media, Memories, Learning, Operations, the Ask a socio panel and chat name suggestions, and the sign-in, room and settings errors the app already names."
     },
     "help": {
         "label": "Help · Account menu item",

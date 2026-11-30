@@ -133,7 +133,7 @@ export function memoryRoutes(
             .strict()
             .safeParse(await body(c));
         if (!parsed.success) {
-            return c.json({ error: 'Send the zone shown.' }, 400);
+            return c.json({ error: 'Send the zone shown.', code: 'memory.invalid_zone' }, 400);
         }
         await store.timeZoneNotes.shown(c.get('user').id, 'page', parsed.data.zone);
         return c.json({ ok: true });
@@ -148,7 +148,7 @@ export function memoryRoutes(
             })
             .safeParse(c.req.query());
         if (!parsed.success) {
-            return c.json({ error: 'Search with up to 300 characters.' }, 400);
+            return c.json({ error: 'Search with up to 300 characters.', code: 'memory.invalid_search' }, 400);
         }
         return c.json(
             await episodesView(store, c.get('user').id, {
@@ -163,7 +163,7 @@ export function memoryRoutes(
     app.delete('/memories/episodes/:id', async (c) => {
         const userId = c.get('user').id;
         if (!(await store.episodes.remove(c.req.param('id'), userId))) {
-            return c.json({ error: 'Episode not found.' }, 404);
+            return c.json({ error: 'Episode not found.', code: 'memory.episode_not_found' }, 404);
         }
         audit?.({
             actor: userId,
@@ -178,7 +178,7 @@ export function memoryRoutes(
         const userId = c.get('user').id;
         const threadId = c.req.query('threadId')?.trim() || undefined;
         if (threadId && threadId.length > 200) {
-            return c.json({ error: 'Episode not found.' }, 404);
+            return c.json({ error: 'Episode not found.', code: 'memory.episode_not_found' }, 404);
         }
         const deleted = await store.episodes.removeAll(userId, { threadId });
         if (deleted) {
@@ -196,7 +196,7 @@ export function memoryRoutes(
     app.post('/memories', async (c) => {
         const parsed = memoryBody.safeParse(await body(c));
         if (!parsed.success) {
-            return c.json({ error: TEXT_ERROR }, 400);
+            return c.json({ error: TEXT_ERROR, code: 'memory.invalid_text', params: { max: MEMORY_TEXT_MAX } }, 400);
         }
         const memory = await store.memoryItems.add({
             userId: c.get('user').id,
@@ -210,7 +210,7 @@ export function memoryRoutes(
     app.put('/memories/profile', async (c) => {
         const parsed = profileBody.safeParse(await body(c));
         if (!parsed.success) {
-            return c.json({ error: 'A profile field is too long.' }, 400);
+            return c.json({ error: 'A profile field is too long.', code: 'memory.profile_field_too_long' }, 400);
         }
         // A time zone the person enters is one the clock can use (CB-159):
         // an IANA name. One saved before zones were checked, in their own
@@ -221,7 +221,7 @@ export function memoryRoutes(
         if (entered && entered !== saved) {
             const zone = ianaTimeZone(entered);
             if (!zone) {
-                return c.json({ error: TIME_ZONE_ERROR }, 400);
+                return c.json({ error: TIME_ZONE_ERROR, code: 'memory.invalid_time_zone' }, 400);
             }
             fields.timezone = zone;
         }
@@ -235,27 +235,27 @@ export function memoryRoutes(
     app.put('/memories/:id', async (c) => {
         const parsed = memoryPatch.safeParse(await body(c));
         if (!parsed.success) {
-            return c.json({ error: TEXT_ERROR }, 400);
+            return c.json({ error: TEXT_ERROR, code: 'memory.invalid_text', params: { max: MEMORY_TEXT_MAX } }, 400);
         }
         const memory = await store.memoryItems.update(c.req.param('id'), c.get('user').id, parsed.data);
-        return memory ? c.json(memory) : c.json({ error: 'Memory not found.' }, 404);
+        return memory ? c.json(memory) : c.json({ error: 'Memory not found.', code: 'memory.not_found' }, 404);
     });
     // A socio's proposal is used only once its person approves it.
     app.post('/memories/:id/approve', async (c) => {
         const memory = await store.memoryItems.approve(c.req.param('id'), c.get('user').id);
-        return memory ? c.json(memory) : c.json({ error: 'Memory not found.' }, 404);
+        return memory ? c.json(memory) : c.json({ error: 'Memory not found.', code: 'memory.not_found' }, 404);
     });
     // "Still true": the person confirms it, which keeps it fresh.
     app.post('/memories/:id/confirm', async (c) => {
         const memory = await store.memoryItems.confirm(c.req.param('id'), c.get('user').id);
-        return memory ? c.json(memory) : c.json({ error: 'Memory not found.' }, 404);
+        return memory ? c.json(memory) : c.json({ error: 'Memory not found.', code: 'memory.not_found' }, 404);
     });
     // CB-64: forgotten (or a proposal turned down), the memory is hidden from
     // the person and their socios, and kept.
     app.delete('/memories/:id', async (c) => {
         const userId = c.get('user').id;
         if (!(await store.memoryItems.forget(c.req.param('id'), userId))) {
-            return c.json({ error: 'Memory not found.' }, 404);
+            return c.json({ error: 'Memory not found.', code: 'memory.not_found' }, 404);
         }
         audit?.({
             actor: userId,

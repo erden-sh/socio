@@ -5,6 +5,7 @@ import { useTranslation } from '@socio/i18n/react';
 import type { OperationsSettingsView } from '@socio/shared/operations/operations';
 import { OPS_SESSION_GAP } from '@socio/shared/operations/operations-activity';
 
+import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 import { SettingsCard } from '../settings/AccountSettings';
 
@@ -21,6 +22,7 @@ import { Input } from '@/components/ui/input';
  */
 export function SessionGapSetting() {
     const { t } = useTranslation(['operations.settings', 'operations']);
+    const message = useErrorText();
     const { settings, saved } = useOpsSettings();
     const [minutes, setMinutes] = useState('');
     const [busy, setBusy] = useState(false);
@@ -39,7 +41,7 @@ export function SessionGapSetting() {
             setMinutes(String(view.sessionGapMinutes));
             toast.success(t('operations.settings:saved'));
         } catch (e) {
-            setError(e instanceof Error ? e.message : t('operations.settings:save-failed'));
+            setError(message(e, t('operations.settings:save-failed')));
         } finally {
             setBusy(false);
         }

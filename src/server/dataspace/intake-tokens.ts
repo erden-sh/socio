@@ -138,7 +138,11 @@ export class IntakeTokens {
     }
     private requireAdmin(userId: string) {
         if (!this.deps.activeAdmin(userId)) {
-            throw new DataError('Only a workspace admin manages intake tokens.', 403);
+            throw new DataError(
+                'Only a workspace admin manages intake tokens.',
+                403,
+                'dataspace.intake_token_admin_required',
+            );
         }
     }
     list(userId: string): IntakeTokenList {
@@ -158,29 +162,43 @@ export class IntakeTokens {
         this.requireAdmin(userId);
         const name = input.name.trim();
         if (!name || name.length > 60) {
-            throw new DataError('Name the token (1 to 60 characters).');
+            throw new DataError('Name the token (1 to 60 characters).', 400, 'dataspace.token_name_length');
         }
         const target = this.deps.targets().find((entry) => entry.id === input.datasetId);
         if (!target) {
             throw new DataError(
                 'Pick one of the company’s datasets no plugin is bound to: an intake token reaches no other.',
                 404,
+                'dataspace.intake_dataset_invalid',
             );
         }
         const table = target.tables.find((entry) => entry === input.table);
         if (!table) {
-            throw new DataError(`“${target.name}” has no table “${input.table}”.`, 404);
+            throw new DataError(
+                `“${target.name}” has no table “${input.table}”.`,
+                404,
+                'dataspace.dataset_table_not_found',
+                { dataset: target.name, table: input.table },
+            );
         }
         if (
             input.days !== undefined &&
             (!Number.isInteger(input.days) || input.days < 1 || input.days > INTAKE_TOKEN_DAYS_MAX)
         ) {
-            throw new DataError(`An expiry is 1 to ${INTAKE_TOKEN_DAYS_MAX} days, or none.`);
+            throw new DataError(
+                `An expiry is 1 to ${INTAKE_TOKEN_DAYS_MAX} days, or none.`,
+                400,
+                'dataspace.intake_token_days',
+                { max: INTAKE_TOKEN_DAYS_MAX },
+            );
         }
         const budget = input.rowsPerMinute ?? INTAKE_ROWS_PER_MINUTE;
         if (!Number.isInteger(budget) || budget < 1 || budget > INTAKE_ROWS_PER_MINUTE_MAX) {
             throw new DataError(
                 `A token’s budget is a whole number of rows a minute, 1 to ${INTAKE_ROWS_PER_MINUTE_MAX}.`,
+                400,
+                'dataspace.intake_token_budget',
+                { max: INTAKE_ROWS_PER_MINUTE_MAX },
             );
         }
         let card: IntakeCard | null = null;
@@ -190,7 +208,12 @@ export class IntakeTokens {
                 (column) => !columns.has(column.toLowerCase()),
             );
             if (unknown.length) {
-                throw new DataError(`The title names no column “${unknown[0]}” of “${table}”.`);
+                throw new DataError(
+                    `The title names no column “${unknown[0]}” of “${table}”.`,
+                    400,
+                    'dataspace.card_title_column_unknown',
+                    { column: unknown[0]!, table },
+                );
             }
             card = {
                 titleTemplate: input.card.titleTemplate.trim(),
@@ -231,7 +254,7 @@ export class IntakeTokens {
         this.requireAdmin(userId);
         const row = this.repo.byId(id);
         if (!row) {
-            throw new DataError('Token not found.', 404);
+            throw new DataError('Token not found.', 404, 'dataspace.token_not_found');
         }
         if (this.repo.revokeNow(id, now, userId)) {
             this.end(row, userId, 'revoked', now);

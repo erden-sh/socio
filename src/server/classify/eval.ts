@@ -1,3 +1,4 @@
+import { withErrorParams } from '@socio/foundation/http/error-body';
 import {
     FAILURE_LABELS,
     LEARNING_LABELS,
@@ -35,7 +36,19 @@ import { cleanTopics, intentQuestions, THEME_FIELDS } from './sessions.js';
  * the admin's topics, filler words aside).
  */
 
-export class EvalRefused extends Error {}
+/**
+ * Why an evaluation can't start, in English. `code` names it for the
+ * admin's **Evaluate** (docs/I18N.md, "Error codes"); the command line's
+ * refusals, which only print, have none.
+ */
+export class EvalRefused extends Error {
+    constructor(
+        message: string,
+        readonly code?: string,
+    ) {
+        super(message);
+    }
+}
 
 /** What an abstention counts as: Unclassified for failures, "unsure" for the rest. */
 export const ABSTAIN: Record<ClassifyUse, string> = {
@@ -239,19 +252,26 @@ export async function startEvaluation(
     const settings = classifier.settings(use);
     const current = await classifier.current(use, options.provider ?? settings.provider);
     if (!current) {
-        throw new EvalRefused('The provider isn’t set up: the workspace needs a default shared model.');
+        throw new EvalRefused(
+            'The provider isn’t set up: the workspace needs a default shared model.',
+            'classify.provider_not_set_up',
+        );
     }
     const labelsVersion = classifier.definition(use).labelsVersion;
     const golden = store.golden(use, labelsVersion);
     if (golden.length < MIN_GOLDEN) {
-        throw new EvalRefused(
-            `The golden set has ${golden.length} admin labels; an evaluation needs at least ${MIN_GOLDEN}. ${
-                use === 'failures'
-                    ? 'Label more Unclassified failures in Reliability.'
-                    : use === 'learning'
-                      ? 'Label more conversations in Learning’s triage list.'
-                      : 'Review more sessions in Operations → Themes.'
-            }`,
+        const [hint, code] =
+            use === 'failures'
+                ? ['Label more Unclassified failures in Reliability.', 'classify.golden_small_failures']
+                : use === 'learning'
+                  ? ['Label more conversations in Learning’s triage list.', 'classify.golden_small_learning']
+                  : ['Review more sessions in Operations → Themes.', 'classify.golden_small_sessions'];
+        throw withErrorParams(
+            new EvalRefused(
+                `The golden set has ${golden.length} admin labels; an evaluation needs at least ${MIN_GOLDEN}. ${hint}`,
+                code,
+            ),
+            { count: golden.length, min: MIN_GOLDEN },
         );
     }
     const startedAt = now();

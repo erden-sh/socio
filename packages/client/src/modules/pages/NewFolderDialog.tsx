@@ -2,6 +2,7 @@ import { useState } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
 
+import { useErrorText } from '../../i18n/error-text';
 import { onDemand } from '../../i18n/on-demand';
 
 import { Button } from '@/components/ui/button';
@@ -33,6 +34,7 @@ function NewFolderForm({
     onCreate: (title: string) => Promise<unknown>;
 }) {
     const { t } = useTranslation(['pages.dialogs']);
+    const message = useErrorText();
     const [name, setName] = useState('');
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
@@ -60,7 +62,7 @@ function NewFolderForm({
             onOpenChange(false);
         } catch (e) {
             setBusy(false);
-            setError(e instanceof Error ? e.message : t('pages.dialogs:folder.failed'));
+            setError(message(e, t('pages.dialogs:folder.failed')));
         }
     };
     return (

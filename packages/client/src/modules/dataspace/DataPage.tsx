@@ -15,6 +15,7 @@ import { formatNumber } from '@socio/shared/locale';
 import { MODULE_IDS } from '@socio/shared/modules';
 import type { Dot } from '@socio/shared/types';
 
+import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 import { useLiveTopic } from '../../lib/change-channel';
 import { LocalTime } from '../../lib/local-time';
@@ -32,8 +33,6 @@ import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-
-const failed = (e: unknown, fallback: string) => toast.error(e instanceof Error ? e.message : fallback);
 
 /** Where a dataset comes from, in a badge. */
 export function DatasetKind({ dataset }: { dataset: DatasetView }) {
@@ -120,9 +119,12 @@ export function DataPage({
     initial?: DataSpaceState;
 } = {}) {
     const { t } = useTranslation(['dataspace', 'dataspace.page']);
-    // The latest t, for callbacks and effects that shouldn't run again when the language changes.
+    const message = useErrorText();
+    // The latest t and wording, for callbacks and effects that shouldn't run again when the language changes.
     const latestT = useRef(t);
     latestT.current = t;
+    const latestMessage = useRef(message);
+    latestMessage.current = message;
     const shell = useShell();
     const [params, setParams] = useSearchParams();
     const tab = params.get('tab') ?? 'datasets';
@@ -135,7 +137,7 @@ export function DataPage({
             // Files are listed on Media; this page shows their count.
             api<DataSpaceState>('/data?files=false')
                 .then(setState)
-                .catch((e) => failed(e, latestT.current('dataspace.page:load-failed'))),
+                .catch((e) => toast.error(latestMessage.current(e, latestT.current('dataspace.page:load-failed')))),
         [],
     );
     useLiveTopic('data', load);
@@ -150,7 +152,7 @@ export function DataPage({
         if (tab === 'audit') {
             void api<DataAuditEntry[]>('/data/audit')
                 .then(setAudit)
-                .catch((e) => failed(e, latestT.current('dataspace.page:audit-failed')));
+                .catch((e) => toast.error(latestMessage.current(e, latestT.current('dataspace.page:audit-failed'))));
         }
     }, [tab]);
     const dots = shell.workspace.dots;
@@ -207,6 +209,7 @@ export function DataPage({
 
 function Datasets({ state, reload }: { state: DataSpaceState; reload: () => void }) {
     const { t } = useTranslation(['dataspace', 'dataspace.page']);
+    const message = useErrorText();
     const latestT = useRef(t);
     latestT.current = t;
     const [name, setName] = useState('');
@@ -222,7 +225,7 @@ function Datasets({ state, reload }: { state: DataSpaceState; reload: () => void
             setName('');
             reload();
         } catch (e) {
-            failed(e, latestT.current('dataspace.page:datasets.create-failed'));
+            toast.error(message(e, latestT.current('dataspace.page:datasets.create-failed')));
         } finally {
             setCreating(false);
         }
@@ -328,6 +331,7 @@ function Files({ count }: { count: number }) {
 
 function DotAccess({ state, dots, reload }: { state: DataSpaceState; dots: Dot[]; reload: () => void }) {
     const { t } = useTranslation(['dataspace', 'dataspace.page']);
+    const message = useErrorText();
     const latestT = useRef(t);
     latestT.current = t;
     const own = state.datasets.filter((dataset) => dataset.access === 'owner');
@@ -336,7 +340,7 @@ function DotAccess({ state, dots, reload }: { state: DataSpaceState; dots: Dot[]
             await api('/data/grants', 'PUT', body);
             reload();
         } catch (e) {
-            failed(e, latestT.current('dataspace.page:dots.save-failed'));
+            toast.error(message(e, latestT.current('dataspace.page:dots.save-failed')));
         }
     };
     const revoke = async (id: string) => {
@@ -344,7 +348,7 @@ function DotAccess({ state, dots, reload }: { state: DataSpaceState; dots: Dot[]
             await api(`/data/grants/${id}`, 'DELETE');
             reload();
         } catch (e) {
-            failed(e, latestT.current('dataspace.page:dots.remove-failed'));
+            toast.error(message(e, latestT.current('dataspace.page:dots.remove-failed')));
         }
     };
     return (

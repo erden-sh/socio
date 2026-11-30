@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 
 import type { AppEnv } from '@socio/foundation/http/app-env';
+import { errorBody, errorParamsOf } from '@socio/foundation/http/error-body';
 import { requireAdminPerson } from '@socio/foundation/operations/require-admin-person';
 import {
     CLASSIFY_USES,
@@ -79,9 +80,10 @@ export function classifyRoutes(
     const useOf = (value: string) =>
         (CLASSIFY_USES as readonly string[]).includes(value) ? (value as ClassifyUse) : undefined;
     const names = (id: string) => workspace.users().find((user) => user.id === id)?.name;
-    const noUse = { error: 'There is no such use.' };
+    const noUse = { error: 'There is no such use.', code: 'classify.no_use' };
     const noFailure = {
         error: 'There is no such failure, or its turn is still running.',
+        code: 'classify.no_failure',
     };
 
     app.get('/classify/uses/:use', async (c) => {
@@ -102,12 +104,13 @@ export function classifyRoutes(
             return c.json(
                 {
                     error: 'Send enabled as true or false, provider as workspace, threshold from 0.5 to 0.99, perDay as a whole number from 0 to 10000 and, for intent, labels as 2 to 16 distinct lowercase values with hints; null goes back to the server’s.',
+                    code: 'classify.settings_invalid',
                 },
                 400,
             );
         }
         if (parsed.data.labels !== undefined && use !== 'intent') {
-            return c.json({ error: 'Only intent has a list of labels.' }, 400);
+            return c.json({ error: 'Only intent has a list of labels.', code: 'classify.labels_intent_only' }, 400);
         }
         const before = {
             ...service.settings(use),
@@ -140,11 +143,12 @@ export function classifyRoutes(
         try {
             const started = await service.evaluate(c.get('user').id, use);
             if (!started) {
-                return c.json({ error: 'An evaluation is already running.' }, 409);
+                return c.json({ error: 'An evaluation is already running.', code: 'classify.eval_running' }, 409);
             }
         } catch (error) {
             if (error instanceof EvalRefused) {
-                return c.json({ error: error.message }, 409);
+                const body = errorBody(error.message, error.code ?? 'classify.eval_refused', errorParamsOf(error));
+                return c.json(body, 409);
             }
             throw error;
         }
@@ -166,7 +170,7 @@ export function classifyRoutes(
             const runId = c.req.param('runId');
             const level = c.req.query('level');
             if (!RUN_ID.test(runId) || (level !== 'turn' && level !== 'tool')) {
-                return c.json({ error: 'Send level as turn or tool.' }, 400);
+                return c.json({ error: 'Send level as turn or tool.', code: 'classify.level_invalid' }, 400);
             }
             const subject = service.failures.subject(runId, level);
             if (!subject) {
@@ -183,6 +187,8 @@ export function classifyRoutes(
             return c.json(
                 {
                     error: `Send level as turn or tool, and label as one of ${FAILURE_LABELS.join(', ')}.`,
+                    code: 'classify.failure_label_invalid',
+                    params: { labels: FAILURE_LABELS.join(', ') },
                 },
                 400,
             );
@@ -195,6 +201,7 @@ export function classifyRoutes(
             return c.json(
                 {
                     error: 'The rules already sort this failure; labels apply only to Unclassified ones.',
+                    code: 'classify.failure_sorted',
                 },
                 409,
             );
@@ -207,6 +214,7 @@ export function classifyRoutes(
     const sessionUse = (value: string | undefined) => (value === 'intent' || value === 'themes' ? value : undefined);
     const noSession = {
         error: 'There is no such session, or its turn is still running.',
+        code: 'classify.no_session',
     };
 
     app.get(
@@ -239,6 +247,8 @@ export function classifyRoutes(
                 return c.json(
                     {
                         error: `Send use as intent or themes, limit from 1 to ${OPS_PAGE_LIMIT.max}, and cursor as a list gave it.`,
+                        code: 'classify.sessions_query_invalid',
+                        params: { max: OPS_PAGE_LIMIT.max },
                     },
                     400,
                 );
@@ -296,7 +306,14 @@ export function classifyRoutes(
             const parsed = intentInput.safeParse(body);
             const values = service.intentLabels().map((label) => label.value);
             if (!parsed.success || !values.includes(parsed.data.value)) {
-                return c.json({ error: `Send value as one of ${values.join(', ')}.` }, 400);
+                return c.json(
+                    {
+                        error: `Send value as one of ${values.join(', ')}.`,
+                        code: 'classify.intent_invalid',
+                        params: { values: values.join(', ') },
+                    },
+                    400,
+                );
             }
             await service.sessions.relabelIntent(subject, parsed.data.value, c.get('user').id);
         } else {
@@ -305,6 +322,8 @@ export function classifyRoutes(
                 return c.json(
                     {
                         error: `Send topics as 1 to ${THEME_TOPICS} topics of at most ${THEME_TOPIC_CHARS} characters, and outcome as one of ${THEME_OUTCOMES.join(', ')}.`,
+                        code: 'classify.themes_invalid',
+                        params: { max: THEME_TOPICS, chars: THEME_TOPIC_CHARS, outcomes: THEME_OUTCOMES.join(', ') },
                     },
                     400,
                 );

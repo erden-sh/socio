@@ -87,18 +87,26 @@ export class DatasetAnalytics {
      */
     async run<T>(job: WorkerJob, options: { timeoutMs: number; concurrency: number }): Promise<T> {
         if (this.mode === 'off') {
-            throw new DataError('Analytical tables are off on this server (DATA_ANALYTICS_MODE=off).', 503);
+            throw new DataError(
+                'Analytical tables are off on this server (DATA_ANALYTICS_MODE=off).',
+                503,
+                'dataspace.analytics_off',
+            );
         }
         if (this.closed) {
-            throw new DataError('The data space is shutting down.', 409);
+            throw new DataError('The data space is shutting down.', 409, 'dataspace.shutting_down');
         }
         if (this.active >= options.concurrency) {
             if (this.waiting.length >= QUEUE_MAX) {
-                throw new DataError('Too many analytical jobs at once; try again in a few seconds.', 429);
+                throw new DataError(
+                    'Too many analytical jobs at once; try again in a few seconds.',
+                    429,
+                    'dataspace.analytics_busy',
+                );
             }
             await new Promise<void>((resolve) => this.waiting.push(resolve));
             if (this.closed) {
-                throw new DataError('The data space is shutting down.', 409);
+                throw new DataError('The data space is shutting down.', 409, 'dataspace.shutting_down');
             }
         }
         this.active++;
@@ -112,7 +120,11 @@ export class DatasetAnalytics {
     }
     private spawn() {
         if (Date.now() < this.startAfter) {
-            throw new DataError('The analytics process is restarting; try again in a few seconds.', 503);
+            throw new DataError(
+                'The analytics process is restarting; try again in a few seconds.',
+                503,
+                'dataspace.analytics_restarting',
+            );
         }
         const entry = this.options.entry ?? workerEntry();
         const child = fork(entry, [], {
@@ -138,7 +150,15 @@ export class DatasetAnalytics {
             if (reply.ok) {
                 waiting.resolve(reply.value);
             } else {
-                waiting.reject(new DataError(reply.error, reply.status as 400));
+                // A fault without a code (DuckDB's own, say) gets the generic one.
+                waiting.reject(
+                    new DataError(
+                        reply.error,
+                        reply.status as 400,
+                        reply.code ?? 'dataspace.analytics_failed',
+                        reply.params,
+                    ),
+                );
             }
         });
         child.on('error', (error) => this.options.log?.(`Data analytics: the process failed: ${error.message}`));
@@ -149,7 +169,9 @@ export class DatasetAnalytics {
             for (const [id, waiting] of [...this.pending]) {
                 if (waiting.child === child) {
                     this.pending.delete(id);
-                    waiting.reject(new DataError('The analytics process stopped; try again.', 503));
+                    waiting.reject(
+                        new DataError('The analytics process stopped; try again.', 503, 'dataspace.analytics_stopped'),
+                    );
                 }
             }
             if (this.closed || child.killed || this.stopping.has(child)) {
@@ -185,6 +207,8 @@ export class DatasetAnalytics {
                     new DataError(
                         `The analytical job ran longer than ${Math.round(timeoutMs / 1000)} s and was stopped.`,
                         504,
+                        'dataspace.analytics_job_timeout',
+                        { seconds: Math.round(timeoutMs / 1000) },
                     ),
                 );
                 // Its PID alone; jobs it was running with fail and may be sent again.
@@ -210,7 +234,9 @@ export class DatasetAnalytics {
             child.send({ id, job }, (error) => {
                 if (error && this.pending.delete(id)) {
                     done();
-                    reject(new DataError('The analytics process stopped; try again.', 503));
+                    reject(
+                        new DataError('The analytics process stopped; try again.', 503, 'dataspace.analytics_stopped'),
+                    );
                 }
             });
         });

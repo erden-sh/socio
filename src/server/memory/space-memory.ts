@@ -41,12 +41,12 @@ import type { TelegramThreads } from './turn.js';
  * line in the workspace audit: ids, never the entry's words.
  */
 
-const REFUSALS: Record<SpaceMemoryRefusal, [string, 400 | 404 | 409]> = {
-    not_found: ['Entry not found.', 404],
-    not_waiting: ['That proposal is no longer waiting.', 409],
-    changed: ['The entry changed since this was proposed, or was retired: read it again.', 409],
-    duplicate: ['This Space already has that entry, in use or waiting.', 409],
-    in_use: ['Retire the entry before deleting it.', 409],
+const REFUSALS: Record<SpaceMemoryRefusal, [string, 400 | 404 | 409, string]> = {
+    not_found: ['Entry not found.', 404, 'memory.entry_not_found'],
+    not_waiting: ['That proposal is no longer waiting.', 409, 'memory.proposal_not_waiting'],
+    changed: ['The entry changed since this was proposed, or was retired: read it again.', 409, 'memory.entry_changed'],
+    duplicate: ['This Space already has that entry, in use or waiting.', 409, 'memory.duplicate_entry'],
+    in_use: ['Retire the entry before deleting it.', 409, 'memory.entry_in_use'],
 };
 
 const refused = (reason: SpaceMemoryRefusal) => new SpaceMemoryError(...REFUSALS[reason]);
@@ -203,6 +203,8 @@ export class SpaceMemoryService implements SpaceMemoryShape {
                 throw new SpaceMemoryError(
                     `This Space has ${SPACE_MEMORY_ENTRIES_MAX} entries in use: retire some first.`,
                     409,
+                    'memory.entries_full',
+                    { max: SPACE_MEMORY_ENTRIES_MAX },
                 );
             }
             const version = this.settled(await this.deps.repository.add(memory, by));
@@ -213,6 +215,8 @@ export class SpaceMemoryService implements SpaceMemoryShape {
             throw new SpaceMemoryError(
                 `${SPACE_PROPOSALS_WAITING_MAX} proposals already wait in this Space: its editors review those first.`,
                 409,
+                'memory.proposals_full',
+                { max: SPACE_PROPOSALS_WAITING_MAX },
             );
         }
         const version = this.settled(await this.deps.repository.propose(memory));

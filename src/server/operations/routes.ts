@@ -6,6 +6,7 @@ import { operationsSettingsView } from '@socio/foundation/operations/settings-vi
 import type { LimitValues } from '@socio/shared/limits';
 import {
     OPS_METRICS,
+    OPS_PAGE_LIMIT,
     opsSearch,
     opsWindow,
     readOpsQuery,
@@ -146,7 +147,14 @@ export function operationsRoutes({
         const { query, invalid } = readOpsQuery(new URL(c.req.url).searchParams);
         if (invalid.length) {
             return {
-                refused: c.json({ error: `Check the range and filters: ${invalid.join(', ')}.` }, 400),
+                refused: c.json(
+                    {
+                        error: `Check the range and filters: ${invalid.join(', ')}.`,
+                        code: 'operations.invalid_scope',
+                        params: { fields: invalid.join(', ') },
+                    },
+                    400,
+                ),
             } as const;
         }
         const status = await reader.status();
@@ -167,6 +175,8 @@ export function operationsRoutes({
             return c.json(
                 {
                     error: `Send timeZone as a time zone name, such as Europe/Madrid, or sessionGapMinutes as whole minutes from ${OPS_SESSION_GAP.min} to ${OPS_SESSION_GAP.max}; null goes back to the server’s.`,
+                    code: 'operations.invalid_settings',
+                    params: { min: OPS_SESSION_GAP.min, max: OPS_SESSION_GAP.max },
                 },
                 400,
             );
@@ -192,7 +202,7 @@ export function operationsRoutes({
     app.get('/operations/series/:metric', async (c) => {
         const metric = c.req.param('metric');
         if (!(OPS_METRICS as readonly string[]).includes(metric)) {
-            return c.json({ error: 'There is no such metric.' }, 404);
+            return c.json({ error: 'There is no such metric.', code: 'operations.metric_not_found' }, 404);
         }
         const read = await scopeOf(c);
         if ('refused' in read) {
@@ -232,7 +242,10 @@ export function operationsRoutes({
         }
         const page = pageOf(c.req.query('cursor'), c.req.query('limit'));
         if (!page) {
-            return c.json({ error: PAGE_ERROR }, 400);
+            return c.json(
+                { error: PAGE_ERROR, code: 'operations.invalid_page', params: { max: OPS_PAGE_LIMIT.max } },
+                400,
+            );
         }
         const answer = await reader.turns(read.scope, page);
         return c.json<CursorPage<OpsTurnRow>>({
@@ -275,7 +288,10 @@ export function operationsRoutes({
             }
             const page = pageOf(c.req.query('cursor'), c.req.query('limit'));
             if (!page) {
-                return c.json({ error: PAGE_ERROR }, 400);
+                return c.json(
+                    { error: PAGE_ERROR, code: 'operations.invalid_page', params: { max: OPS_PAGE_LIMIT.max } },
+                    400,
+                );
             }
             const answer = await read(scoped.scope, page);
             return c.json<CursorPage<T>>({
@@ -345,7 +361,10 @@ export function operationsRoutes({
     app.get('/operations/capabilities/requests', async (c) => {
         const page = pageOf(c.req.query('cursor'), c.req.query('limit'));
         if (!page) {
-            return c.json({ error: PAGE_ERROR }, 400);
+            return c.json(
+                { error: PAGE_ERROR, code: 'operations.invalid_page', params: { max: OPS_PAGE_LIMIT.max } },
+                400,
+            );
         }
         const answer = await reader.requests(page);
         return c.json<CursorPage<OpsRequestRow>>({

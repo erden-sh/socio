@@ -33,6 +33,8 @@
  */
 import { Context } from 'effect';
 
+import { withErrorParams } from '@socio/foundation/http/error-body';
+import type { ErrorParams } from '@socio/shared/api-error';
 import type { OwnedList, ThreadFollower, TransferParties, TransferTally } from '@socio/shared/auth';
 import type {
     Episode,
@@ -512,14 +514,20 @@ export class TimeZones extends Context.Service<TimeZones, TimeZonesShape>()('soc
  * A Space memory refusal, with the HTTP status the routes answer it with.
  * Caught with `instanceof` in `spaces/` and the memories module; kept a
  * plain `Error` so its name, message and JSON stay what they are today.
+ * `code` is the answer's error code (`memory.<reason>`, docs/I18N.md
+ * "Error codes"), and `params` the values its English names, kept off the
+ * error's enumerable fields so no log prints them (`withErrorParams`).
  */
 export class SpaceMemoryError extends Error {
     constructor(
         message: string,
         readonly status: 400 | 403 | 404 | 409,
+        readonly code?: string,
+        params?: ErrorParams,
     ) {
         super(message);
         this.name = 'SpaceMemoryError';
+        withErrorParams(this, params);
     }
 }
 

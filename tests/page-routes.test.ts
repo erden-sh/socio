@@ -275,6 +275,7 @@ it.each([
     expect(response.status).toBe(404);
     expect(await response.json()).toEqual({
         error: 'Conversation does not belong to this socio and owner.',
+        code: 'pages.conversation_not_owned',
     });
 });
 
@@ -286,6 +287,7 @@ it('keeps page operation failures as 503 without exposing details', async () => 
     expect(response.status).toBe(503);
     expect(await response.json()).toEqual({
         error: 'Page operation could not complete. Check the model setup or retry; your draft has not been discarded.',
+        code: 'pages.operation_failed',
     });
 });
 

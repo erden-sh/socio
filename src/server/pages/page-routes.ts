@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import type { AppEnv } from '@socio/foundation/http/app-env';
 import { conditionalJson } from '@socio/foundation/http/conditional';
+import { errorBody, errorParamsOf } from '@socio/foundation/http/error-body';
 import { PageError } from '@socio/foundation/pages/page-error';
 import { pageImageUrl } from '@socio/shared/page-image';
 import { COVER_MAX_BYTES, LIBRARY_FIRST_SCREEN } from '@socio/shared/pages/page-library';
@@ -15,13 +16,22 @@ import { MediaError, type MediaEmbedsShape } from '../media/contract.js';
 import { SpaceAccessError } from '../spaces/contract.js';
 
 import type { PageConversationsShape, PageCountersShape, PageMovesShape } from './contract.js';
-import { PageChangedDuringMove } from './page-images.js';
 import { movePage } from './page-moves.js';
 import { pageInput, pagePatch } from './pages.js';
 import type { PagesWorkspace } from './slices.js';
 import { pagesViews, spaceItemsView, spaceItemsVersion } from './views.js';
 
 const MB = 1048576;
+
+/**
+ * A caught refusal's answer: its English, and its code and params when it
+ * has them (a move's `page_changed`, the `pages.` and `media.` codes).
+ * SpaceAccessError has no code yet: it answers its English alone.
+ */
+function refusal(error: PageError | SpaceAccessError | MediaError) {
+    const code = 'code' in error && typeof error.code === 'string' ? error.code : undefined;
+    return code ? errorBody(error.message, code, errorParamsOf(error)) : { error: error.message };
+}
 
 /** `PUT …/cover` (CB-308): one of the person's files, or an image of the Space. */
 const coverInput = z.union([
@@ -69,7 +79,10 @@ export function pageRoutes(platform: PageRouteServices) {
             return c.json(null);
         }
         if (!platform.workspace.socioReads(thread.id, receipt.spaceId)) {
-            return c.json({ error: 'This socio no longer has access to the selected Space.' }, 403);
+            return c.json(
+                { error: 'This socio no longer has access to the selected Space.', code: 'pages.socio_access_lost' },
+                403,
+            );
         }
         return c.json({
             ...platform.workspace.pages.get(receipt.spaceId, receipt.pageId),
@@ -81,7 +94,7 @@ export function pageRoutes(platform: PageRouteServices) {
             .extend({ toolCallId: z.string().min(1).max(200) })
             .safeParse(await c.req.json());
         if (!data.success) {
-            return c.json({ error: 'Enter a valid page draft.' }, 400);
+            return c.json({ error: 'Enter a valid page draft.', code: 'pages.draft_invalid' }, 400);
         }
         const thread = platform.workspace.requireOwnedThread(c.get('user').id, c.req.param('id'));
         const { spaceId: requested, toolCallId, ...draft } = data.data;
@@ -93,7 +106,10 @@ export function pageRoutes(platform: PageRouteServices) {
             platform.workspace.pages.forThread(thread.id)?.spaceId ??
             platform.workspace.dot(thread.dotId)!.spaceId;
         if (!platform.workspace.socioReads(thread.id, spaceId)) {
-            return c.json({ error: 'This socio no longer has access to the selected Space.' }, 403);
+            return c.json(
+                { error: 'This socio no longer has access to the selected Space.', code: 'pages.socio_access_lost' },
+                403,
+            );
         }
         return c.json(
             await platform.workspace.pages.createReviewed(spaceId, draft, thread.id, toolCallId, thread.ownerId),
@@ -118,10 +134,24 @@ export function pageRoutes(platform: PageRouteServices) {
         const limit = Number(c.req.query('limit') ?? PAGE_SEARCH_LIMIT);
         const offset = Number(c.req.query('offset') ?? 0);
         if (!Number.isInteger(limit) || limit < 1 || limit > PAGE_SEARCH_MAX_LIMIT) {
-            return c.json({ error: `Ask for 1 to ${PAGE_SEARCH_MAX_LIMIT} results.` }, 400);
+            return c.json(
+                {
+                    error: `Ask for 1 to ${PAGE_SEARCH_MAX_LIMIT} results.`,
+                    code: 'pages.search_limit_invalid',
+                    params: { max: PAGE_SEARCH_MAX_LIMIT },
+                },
+                400,
+            );
         }
         if (!Number.isInteger(offset) || offset < 0 || offset > PAGE_SEARCH_MAX_OFFSET) {
-            return c.json({ error: `Start at 0 to ${PAGE_SEARCH_MAX_OFFSET}.` }, 400);
+            return c.json(
+                {
+                    error: `Start at 0 to ${PAGE_SEARCH_MAX_OFFSET}.`,
+                    code: 'pages.search_offset_invalid',
+                    params: { max: PAGE_SEARCH_MAX_OFFSET },
+                },
+                400,
+            );
         }
         return c.json(
             views.pageSearchView(c.get('user').id, {
@@ -196,7 +226,10 @@ export function pageRoutes(platform: PageRouteServices) {
         }
         const limit = Number(c.req.query('limit') ?? LIBRARY_FIRST_SCREEN);
         if (!Number.isInteger(limit) || limit < 1 || limit > 500) {
-            return c.json({ error: 'Ask for 1 to 500 pages.' }, 400);
+            return c.json(
+                { error: 'Ask for 1 to 500 pages.', code: 'pages.library_limit_invalid', params: { max: 500 } },
+                400,
+            );
         }
         return conditionalJson(
             c,
@@ -215,6 +248,8 @@ export function pageRoutes(platform: PageRouteServices) {
             return c.json(
                 {
                     error: 'Enter a title (160 characters max) and Markdown content (100,000 max).',
+                    code: 'pages.page_input_invalid',
+                    params: { titleMax: 160, contentMax: 100000 },
                 },
                 400,
             );
@@ -224,7 +259,10 @@ export function pageRoutes(platform: PageRouteServices) {
     app.patch('/spaces/:spaceId/pages/:id', async (c) => {
         const data = pagePatch.safeParse(await c.req.json());
         if (!data.success) {
-            return c.json({ error: 'A valid page patch and expectedRevision are required.' }, 400);
+            return c.json(
+                { error: 'A valid page patch and expectedRevision are required.', code: 'pages.patch_invalid' },
+                400,
+            );
         }
         // The editor autosaves; saves within 10 minutes by one person keep one
         // revision.
@@ -240,7 +278,7 @@ export function pageRoutes(platform: PageRouteServices) {
         const spaceId = readable(c);
         const data = coverInput.safeParse(await c.req.json());
         if (!data.success) {
-            return c.json({ error: 'Choose an image for the cover.' }, 400);
+            return c.json({ error: 'Choose an image for the cover.', code: 'pages.cover_invalid' }, 400);
         }
         const { pages } = platform.workspace;
         const userId = c.get('user').id;
@@ -286,11 +324,11 @@ export function pageRoutes(platform: PageRouteServices) {
         const spaceId = readable(c);
         const data = folderInput.safeParse(await c.req.json().catch(() => null));
         if (!data.success) {
-            return c.json({ error: 'Say whether the page is a folder.' }, 400);
+            return c.json({ error: 'Say whether the page is a folder.', code: 'pages.folder_invalid' }, 400);
         }
         const userId = c.get('user').id;
         if (!platform.workspace.pages.canEdit(userId, spaceId)) {
-            return c.json({ error: 'You can’t edit pages in that Space.' }, 403);
+            return c.json({ error: 'You can’t edit pages in that Space.', code: 'pages.edit_not_allowed' }, 403);
         }
         return c.json(await platform.workspace.pages.setFolder(spaceId, c.req.param('id'), data.data.folder));
     });
@@ -306,11 +344,11 @@ export function pageRoutes(platform: PageRouteServices) {
             .strict()
             .safeParse(await c.req.json());
         if (!data.success) {
-            return c.json({ error: 'Choose an image.' }, 400);
+            return c.json({ error: 'Choose an image.', code: 'pages.image_invalid' }, 400);
         }
         const userId = c.get('user').id;
         if (!platform.workspace.pages.canEdit(userId, spaceId)) {
-            return c.json({ error: 'You can’t edit pages in that Space.' }, 403);
+            return c.json({ error: 'You can’t edit pages in that Space.', code: 'pages.edit_not_allowed' }, 403);
         }
         let embedId: string;
         try {
@@ -318,10 +356,17 @@ export function pageRoutes(platform: PageRouteServices) {
         } catch (error) {
             // Media's words name covers; a picture says its own.
             if (error instanceof MediaError && error.status === 413) {
-                return c.json({ error: `Images can be at most ${COVER_MAX_BYTES / MB} MB.` }, 413);
+                return c.json(
+                    {
+                        error: `Images can be at most ${COVER_MAX_BYTES / MB} MB.`,
+                        code: 'pages.image_too_large',
+                        params: { max: COVER_MAX_BYTES / MB },
+                    },
+                    413,
+                );
             }
             if (error instanceof MediaError && error.status === 415) {
-                return c.json({ error: 'That is not an image.' }, 415);
+                return c.json({ error: 'That is not an image.', code: 'pages.not_an_image' }, 415);
             }
             throw error;
         }
@@ -372,7 +417,7 @@ export function pageRoutes(platform: PageRouteServices) {
             .strict()
             .safeParse(await c.req.json());
         if (!data.success) {
-            return c.json({ error: 'Choose the Space to move the page to.' }, 400);
+            return c.json({ error: 'Choose the Space to move the page to.', code: 'pages.move_target_invalid' }, 400);
         }
         const { spaceId: to, ...rest } = data.data;
         // Its pictures, link cards' media and covers get copies in the new
@@ -392,7 +437,7 @@ export function pageRoutes(platform: PageRouteServices) {
         const spaceId = await platform.pageMoves.locate(c.req.param('id'));
         return spaceId && spaceAccess.canRead(spaceId, c.get('user').id)
             ? c.json({ spaceId })
-            : c.json({ error: 'Page not found.' }, 404);
+            : c.json({ error: 'Page not found.', code: 'pages.location_not_found' }, 404);
     });
     app.post('/spaces/:spaceId/pages/:id/conversation', async (c) => {
         readable(c);
@@ -401,7 +446,7 @@ export function pageRoutes(platform: PageRouteServices) {
             .strict()
             .safeParse(await c.req.json());
         if (!data.success) {
-            return c.json({ error: 'Choose a specialist.' }, 400);
+            return c.json({ error: 'Choose a specialist.', code: 'pages.specialist_missing' }, 400);
         }
         return c.json(
             await platform.pages.conversation(
@@ -421,7 +466,10 @@ export function pageRoutes(platform: PageRouteServices) {
             .strict()
             .safeParse(await c.req.json());
         if (!data.success) {
-            return c.json({ error: 'Enter a valid page title and parent.' }, 400);
+            return c.json(
+                { error: 'Enter a valid page title and parent.', code: 'pages.conversation_page_invalid' },
+                400,
+            );
         }
         platform.workspace.requireOwnedThread(c.get('user').id, c.req.param('id'));
         return c.json(
@@ -431,17 +479,15 @@ export function pageRoutes(platform: PageRouteServices) {
     });
     app.onError((error, c) =>
         error instanceof SyntaxError
-            ? c.json({ error: 'Invalid JSON request.' }, 400)
+            ? c.json({ error: 'Invalid JSON request.', code: 'pages.invalid_json' }, 400)
             : error instanceof PageError || error instanceof SpaceAccessError || error instanceof MediaError
-              ? c.json(
-                    { error: error.message, ...(error instanceof PageChangedDuringMove ? { code: error.code } : {}) },
-                    error.status,
-                )
+              ? c.json(refusal(error), error.status)
               : error.message === 'Conversation does not belong to this socio and owner.'
-                ? c.json({ error: error.message }, 404)
+                ? c.json({ error: error.message, code: 'pages.conversation_not_owned' }, 404)
                 : c.json(
                       {
                           error: 'Page operation could not complete. Check the model setup or retry; your draft has not been discarded.',
+                          code: 'pages.operation_failed',
                       },
                       503,
                   ),

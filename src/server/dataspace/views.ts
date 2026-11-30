@@ -64,7 +64,7 @@ export class DatasetViews {
             }
             this.pages.get(body.spaceId, body.pageId);
         } catch {
-            throw new DataError('Page not found.', 404);
+            throw new DataError('Page not found.', 404, 'dataspace.page_not_found');
         }
         const dataset = this.data.viewable(viewer, body.datasetId, body.spaceId);
         const params = body.params ?? [];
@@ -113,6 +113,8 @@ export class DatasetViews {
             throw new DataError(
                 `Too many view queries: at most ${this.perMinute} a minute. Wait a minute, or refresh less often.`,
                 429,
+                'dataspace.view_rate_limited',
+                { max: this.perMinute },
             );
         }
         recent.push(now);

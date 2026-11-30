@@ -224,7 +224,7 @@ it('fails a missing dataset file with a typed error and never creates it (CB-340
     } catch (error) {
         expect(error).toBeInstanceOf(DataError);
         expect((error as DatasetFileMissingError).status).toBe(503);
-        expect((error as DatasetFileMissingError).code).toBe('dataset_file_missing');
+        expect((error as DatasetFileMissingError).code).toBe('dataspace.dataset_file_missing');
         expect((error as Error).message).not.toContain(dir);
     }
     expect(existsSync(gone)).toBe(false);

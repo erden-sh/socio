@@ -5,11 +5,24 @@ import type { CellValue } from '@socio/shared/data-types';
 
 const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]{0,62}$/;
 
+/** The error code for an invalid name, by what the name is for. */
+const IDENTIFIER_CODES = {
+    name: 'dataspace.invalid_name',
+    column: 'dataspace.invalid_column',
+    'column name': 'dataspace.invalid_column_name',
+    table: 'dataspace.invalid_table',
+    'table name': 'dataspace.invalid_table_name',
+    'index name': 'dataspace.invalid_index_name',
+} as const;
+
 /** A table or column name: letters, digits and `_`, never SQLite's own. */
-export function identifier(name: string, what = 'name') {
+export function identifier(name: string, what: keyof typeof IDENTIFIER_CODES = 'name') {
     if (!IDENTIFIER.test(name) || /^sqlite_/i.test(name)) {
         throw new DataError(
             `Invalid ${what} "${String(name).slice(0, 80)}": use letters, digits and _ (up to 63, starting with a letter or _).`,
+            400,
+            IDENTIFIER_CODES[what],
+            { name: String(name).slice(0, 80) },
         );
     }
     return `"${name}"`;
@@ -120,13 +133,13 @@ export function oneStatement(sql: string): { statement: string; keyword: string 
                 }
             }
             if (i >= n) {
-                throw new DataError('The statement has an unclosed quote.');
+                throw new DataError('The statement has an unclosed quote.', 400, 'dataspace.sql_unclosed_quote');
             }
             i++;
         } else if (ch === '[') {
             const close = sql.indexOf(']', i + 1);
             if (close < 0) {
-                throw new DataError('The statement has an unclosed [.');
+                throw new DataError('The statement has an unclosed [.', 400, 'dataspace.sql_unclosed_bracket');
             }
             i = close + 1;
         } else if (ch === '-' && sql[i + 1] === '-') {
@@ -135,7 +148,7 @@ export function oneStatement(sql: string): { statement: string; keyword: string 
         } else if (ch === '/' && sql[i + 1] === '*') {
             const close = sql.indexOf('*/', i + 2);
             if (close < 0) {
-                throw new DataError('The statement has an unclosed comment.');
+                throw new DataError('The statement has an unclosed comment.', 400, 'dataspace.sql_unclosed_comment');
             }
             i = close + 2;
         } else if (ch === ';') {
@@ -147,7 +160,7 @@ export function oneStatement(sql: string): { statement: string; keyword: string 
     }
     const statement = end < 0 ? sql : sql.slice(0, end);
     if (end >= 0 && stripComments(sql.slice(end + 1)).replace(/[\s;]/g, '')) {
-        throw new DataError('Send one statement at a time.');
+        throw new DataError('Send one statement at a time.', 400, 'dataspace.sql_one_statement');
     }
     const head = stripComments(statement).trimStart();
     return { statement, keyword: /^[A-Za-z]+/.exec(head)?.[0]?.toUpperCase() };
@@ -165,6 +178,8 @@ export function singleQuery(sql: string) {
     if (!keyword || !['SELECT', 'WITH', 'VALUES'].includes(keyword)) {
         throw new DataError(
             'Only read-only SELECT (or WITH … SELECT) statements run here. Socios change data with data_create_table, data_add_column, data_insert and data_upsert.',
+            400,
+            'dataspace.sql_read_only',
         );
     }
     return statement;
@@ -204,7 +219,16 @@ export function bindable(value: unknown, column?: string): string | number | nul
     }
     if (typeof value === 'number') {
         if (!Number.isFinite(value)) {
-            throw new DataError(`${column ? `Column ${column}: ` : ''}numbers must be finite.`);
+            throw column
+                ? new DataError(
+                      `Column ${column}: numbers must be finite.`,
+                      400,
+                      'dataspace.column_number_not_finite',
+                      {
+                          column,
+                      },
+                  )
+                : new DataError('numbers must be finite.', 400, 'dataspace.number_not_finite');
         }
         return value;
     }

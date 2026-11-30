@@ -11,6 +11,7 @@ import {
 } from '@socio/shared/operations/operations';
 import { DEFAULT_TIME_ZONE } from '@socio/shared/time-zone';
 
+import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 
 /** How often an open section reads its numbers again, while the tab shows. */
@@ -88,6 +89,7 @@ export function useOpsSettingsState(): OpsSettingsState {
  */
 export function useOpsAnswer<T>(path: string | null) {
     const { t } = useTranslation(['operations']);
+    const message = useErrorText();
     const [answer, setAnswer] = useState<{ path: string; data: T }>();
     const [error, setError] = useState('');
     const [loading, setLoading] = useState(false);
@@ -114,7 +116,7 @@ export function useOpsAnswer<T>(path: string | null) {
                     if (current.signal.aborted) {
                         return;
                     }
-                    setError(e instanceof Error ? e.message : t('operations:load-failed'));
+                    setError(message(e, t('operations:load-failed')));
                 })
                 .finally(() => !current.signal.aborted && setLoading(false));
         };
@@ -129,7 +131,7 @@ export function useOpsAnswer<T>(path: string | null) {
             controller?.abort();
         };
         // A new reporting time zone cuts the answer differently.
-    }, [path, timeZone, t]);
+    }, [path, timeZone, t, message]);
     return {
         data: answer?.data,
         /** The answer on screen is for another path (a new range is loading). */

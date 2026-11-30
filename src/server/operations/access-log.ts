@@ -4,7 +4,7 @@ import { Hono, type MiddlewareHandler } from 'hono';
 
 import type { AppEnv } from '@socio/foundation/http/app-env';
 import { requireAdminPerson } from '@socio/foundation/operations/require-admin-person';
-import type { CursorPage } from '@socio/shared/operations/operations';
+import { OPS_PAGE_LIMIT, type CursorPage } from '@socio/shared/operations/operations';
 import {
     ACCESS_LOG_DEDUPE_MS,
     ACCESS_NAMED_FILTERS,
@@ -117,6 +117,7 @@ export function auditor({ log, now = Date.now, newId = randomUUID }: AccessLogDe
                 c.res = c.json(
                     {
                         error: 'This view couldn’t be written to the access log, so it isn’t shown. Try again.',
+                        code: 'operations.access_log_failed',
                     },
                     503,
                 );
@@ -141,7 +142,10 @@ export function accessLogRoutes({ log, names }: { log: AccessLogRepository; name
     app.get('/operations/access-log', requireAdminPerson, async (c) => {
         const page = pageOf(c.req.query('cursor'), c.req.query('limit'));
         if (!page || (page.cursor && typeof page.cursor.key !== 'number')) {
-            return c.json({ error: PAGE_ERROR }, 400);
+            return c.json(
+                { error: PAGE_ERROR, code: 'operations.invalid_page', params: { max: OPS_PAGE_LIMIT.max } },
+                400,
+            );
         }
         const answer = await log.page(page);
         const people = new Map(names.users().map((user) => [user.id, user.name]));

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { Trans, useTranslation } from '@socio/i18n/react';
+import { readApiErrorBody } from '@socio/shared/api-error';
 import {
     viewRoutes,
     type FieldDisplayOption,
@@ -20,8 +21,9 @@ import {
 import { DATASET_VIEWS_SCHEMA } from '@socio/shared/dataset-views/schema';
 import { formatNumber } from '@socio/shared/locale';
 
+import { useErrorText } from '../../i18n/error-text';
 import { onDemand } from '../../i18n/on-demand';
-import { UNREADABLE_RESPONSE, api } from '../../lib/api';
+import { ApiError, UNREADABLE_RESPONSE, api } from '../../lib/api';
 import { postWrite } from '../../lib/change-channel';
 
 import { fieldClass } from './format';
@@ -88,6 +90,12 @@ async function put(path: string, body: unknown) {
         postWrite(path);
     }
     return { status: response.status, data };
+}
+
+/** A refusal's body as the error `api()` would throw for it, for `useErrorText`; none if it has no `error`. */
+function refusal(status: number, data: unknown) {
+    const body = readApiErrorBody(data);
+    return body && new ApiError(body.error, status, body.code, body.params, body.paramsRejected === true);
 }
 
 /**
@@ -161,6 +169,7 @@ function FieldEditor({
     reload: () => unknown;
 }) {
     const { t } = useTranslation(['dataspace.fields']);
+    const message = useErrorText();
     const words = useFieldWords();
     const [kind, setKind] = useState(entry.kind);
     const [label, setLabel] = useState(entry.label === entry.field ? '' : entry.label);
@@ -206,12 +215,12 @@ function FieldEditor({
             } else if (status === 409 && data.code === 'options_in_use') {
                 setInUse(data as unknown as OptionsInUse);
             } else if (status === 409) {
-                toast.error(String(data.error ?? t('dataspace.fields:conflict')));
+                toast.error(message(refusal(status, data), t('dataspace.fields:conflict')));
                 await reload();
             } else if (status === 400 && Array.isArray(data.problems)) {
                 setProblems((data.problems as Array<{ message: string }>).map((problem) => problem.message));
             } else {
-                toast.error(String(data.error ?? t('dataspace.fields:save-status', { status })));
+                toast.error(message(refusal(status, data), t('dataspace.fields:save-status', { status })));
             }
         } catch {
             toast.error(t('dataspace.fields:save-failed'));

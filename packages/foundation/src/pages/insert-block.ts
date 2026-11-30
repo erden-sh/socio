@@ -23,7 +23,9 @@ export function insertBlock(content: string, block: string, afterHeading?: strin
           )
         : -1;
     if (wanted && at < 0) {
-        throw new PageError(`No heading "${afterHeading}" in this page.`, 400);
+        throw new PageError(`No heading "${afterHeading}" in this page.`, 400, 'pages.heading_not_found', {
+            heading: afterHeading ?? '',
+        });
     }
     if (at < 0) {
         return `${content.replace(/\s+$/, '')}${content.trim() ? '\n\n' : ''}${block}\n`;

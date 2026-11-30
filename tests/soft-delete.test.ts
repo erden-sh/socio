@@ -193,7 +193,7 @@ it('hides a deleted page and its subpages from the routes, the palette and socio
     for (const id of [root.id, child.id, early.id]) {
         const response = await bob(`/spaces/${space}/pages/${id}`);
         expect(response.status).toBe(410);
-        expect(await response.json()).toEqual({ error: 'This page was deleted.' });
+        expect(await response.json()).toEqual({ error: 'This page was deleted.', code: 'pages.page_deleted' });
         expect(
             (
                 await bob(`/spaces/${space}/pages/${id}`, 'PATCH', {

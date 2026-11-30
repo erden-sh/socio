@@ -121,6 +121,8 @@ export function mountActivityRoutes(
                 return c.json(
                     {
                         error: `Send cursor as a list gave it, limit from 1 to ${OPS_PAGE_LIMIT.max}, and outcome as one of ${OPS_OUTCOMES.join(', ')}.`,
+                        code: 'operations.invalid_outcome_page',
+                        params: { max: OPS_PAGE_LIMIT.max, outcomes: OPS_OUTCOMES.join(', ') },
                     },
                     400,
                 );

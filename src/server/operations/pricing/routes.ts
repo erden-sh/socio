@@ -218,7 +218,13 @@ export function pricingRoutes(context: ModuleContext) {
             .strict()
             .safeParse(await c.req.json().catch(() => null));
         if (!input.success) {
-            return c.json({ error: 'Send enabled as true or false, or null for the server’s.' }, 400);
+            return c.json(
+                {
+                    error: 'Send enabled as true or false, or null for the server’s.',
+                    code: 'operations.invalid_price_sync',
+                },
+                400,
+            );
         }
         const operations = { ...store.settings().operations };
         const before = priceSyncEnabled(operations, config.operations);
@@ -255,6 +261,7 @@ export function pricingRoutes(context: ModuleContext) {
             return c.json(
                 {
                     error: 'Price sync is off. Turn it on in Operations → Settings first.',
+                    code: 'operations.price_sync_off',
                 },
                 409,
             );
@@ -269,6 +276,7 @@ export function pricingRoutes(context: ModuleContext) {
             return c.json(
                 {
                     error: 'Send provider, model, inputPerM and outputPerM (US dollars per million tokens, 0 or more), and effectiveFrom (ms); cachedInputPerM and reasoningPerM may be null.',
+                    code: 'operations.invalid_price',
                 },
                 400,
             );
@@ -281,7 +289,7 @@ export function pricingRoutes(context: ModuleContext) {
     app.delete('/operations/pricing/prices/:id', async (c) => {
         const removed = await repo.removeAdminPrice(c.req.param('id'));
         if (!removed) {
-            return c.json({ error: 'There is no such admin price.' }, 404);
+            return c.json({ error: 'There is no such admin price.', code: 'operations.price_not_found' }, 404);
         }
         audit(c.get('user').id, 'delete', removed.id, {
             provider: removed.provider,
@@ -297,7 +305,7 @@ export function pricingRoutes(context: ModuleContext) {
     app.post('/operations/pricing/pools', async (c) => {
         const input = poolInput.safeParse(await c.req.json().catch(() => null));
         if (!input.success) {
-            return c.json({ error: poolError }, 400);
+            return c.json({ error: poolError, code: 'operations.invalid_pool' }, 400);
         }
         const now = Date.now();
         const pool = await repo.savePool({
@@ -314,11 +322,11 @@ export function pricingRoutes(context: ModuleContext) {
     app.put('/operations/pricing/pools/:id', async (c) => {
         const old = await repo.pool(c.req.param('id'));
         if (!old) {
-            return c.json({ error: 'There is no such cost pool.' }, 404);
+            return c.json({ error: 'There is no such cost pool.', code: 'operations.pool_not_found' }, 404);
         }
         const input = poolInput.safeParse(await c.req.json().catch(() => null));
         if (!input.success) {
-            return c.json({ error: poolError }, 400);
+            return c.json({ error: poolError, code: 'operations.invalid_pool' }, 400);
         }
         const pool = await repo.savePool({
             ...old,
@@ -332,7 +340,7 @@ export function pricingRoutes(context: ModuleContext) {
     app.delete('/operations/pricing/pools/:id', async (c) => {
         const removed = await repo.removePool(c.req.param('id'));
         if (!removed) {
-            return c.json({ error: 'There is no such cost pool.' }, 404);
+            return c.json({ error: 'There is no such cost pool.', code: 'operations.pool_not_found' }, 404);
         }
         audit(c.get('user').id, 'delete', removed.id, { name: removed.name });
         return c.body(null, 204);
@@ -341,16 +349,20 @@ export function pricingRoutes(context: ModuleContext) {
     app.post('/operations/pricing/pools/:id/readings', async (c) => {
         const pool = await repo.pool(c.req.param('id'));
         if (!pool) {
-            return c.json({ error: 'There is no such cost pool.' }, 404);
+            return c.json({ error: 'There is no such cost pool.', code: 'operations.pool_not_found' }, 404);
         }
         if (pool.kind !== 'variable') {
-            return c.json({ error: 'Only a variable pool takes meter readings.' }, 400);
+            return c.json(
+                { error: 'Only a variable pool takes meter readings.', code: 'operations.pool_not_variable' },
+                400,
+            );
         }
         const input = readingInput.safeParse(await c.req.json().catch(() => null));
         if (!input.success) {
             return c.json(
                 {
                     error: 'Send at (ms), quantity (0 or more), unit, and unitPrice in US dollars or null for the pool’s.',
+                    code: 'operations.invalid_reading',
                 },
                 400,
             );
@@ -363,7 +375,7 @@ export function pricingRoutes(context: ModuleContext) {
     app.delete('/operations/pricing/readings/:id', async (c) => {
         const removed = await repo.removeReading(c.req.param('id'));
         if (!removed) {
-            return c.json({ error: 'There is no such meter reading.' }, 404);
+            return c.json({ error: 'There is no such meter reading.', code: 'operations.reading_not_found' }, 404);
         }
         audit(c.get('user').id, 'delete', removed.poolId, { reading: removed.id });
         return c.body(null, 204);

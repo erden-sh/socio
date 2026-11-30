@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import { Trans, useTranslation } from '@socio/i18n/react';
 import { FAILURE_LABELS, type FailureLabel, type FailureLabelView } from '@socio/shared/classify';
 
+import { useErrorText } from '../../i18n/error-text';
 import { onDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
 
@@ -39,11 +40,12 @@ export const FailureLabelPanel = onDemand(['operations.failure-label', 'operatio
 
 function LabelPanel({ runId, level, timeZone }: { runId: string; level: 'turn' | 'tool'; timeZone: string }) {
     const { t } = useTranslation(['operations.failure-label', 'operations.reliability']);
+    const message = useErrorText();
     const [view, setView] = useState<FailureLabelView>();
     const [choice, setChoice] = useState<FailureLabel | ''>('');
     const [busy, setBusy] = useState(false);
-    // A server's message, or `true` for "Could not load its label." (said at render).
-    const [error, setError] = useState<string | boolean>('');
+    // A save's message, or the load's error (worded at render, "Could not load its label." if it gives no reason).
+    const [error, setError] = useState<string | { load: unknown }>('');
     const textId = useId();
     const path = `/classify/failures/${encodeURIComponent(runId)}`;
     useEffect(() => {
@@ -58,7 +60,7 @@ function LabelPanel({ runId, level, timeZone }: { runId: string; level: 'turn' |
             })
             .catch((e: unknown) => {
                 if (!controller.signal.aborted) {
-                    setError(e instanceof Error ? e.message : true);
+                    setError({ load: e });
                 }
             });
         return () => controller.abort();
@@ -79,16 +81,18 @@ function LabelPanel({ runId, level, timeZone }: { runId: string; level: 'turn' |
             );
             toast.success(t('operations.failure-label:saved'));
         } catch (e) {
-            setError(e instanceof Error ? e.message : t('operations.failure-label:save-failed'));
+            setError(message(e, t('operations.failure-label:save-failed')));
         } finally {
             setBusy(false);
         }
     };
 
+    const errorText =
+        typeof error === 'string' ? error : message(error.load, t('operations.failure-label:load-failed'));
     if (!view) {
-        return error ? (
+        return errorText ? (
             <p role="alert" className="m-0 text-sm text-destructive">
-                {error === true ? t('operations.failure-label:load-failed') : error}
+                {errorText}
             </p>
         ) : (
             <Skeleton className="h-24 w-full" />
@@ -175,9 +179,9 @@ function LabelPanel({ runId, level, timeZone }: { runId: string; level: 'turn' |
             ) : (
                 <p className="m-0 text-muted-foreground">{t('operations.failure-label:rules-only')}</p>
             )}
-            {error && (
+            {errorText && (
                 <p role="alert" className="m-0 text-destructive">
-                    {error}
+                    {errorText}
                 </p>
             )}
         </section>

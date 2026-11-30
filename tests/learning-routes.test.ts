@@ -237,7 +237,10 @@ it('refuses Analyze now with a 404 while learning-analyze-now is off (the defaul
     expect(f.platform.flags.enabled('learning-analyze-now', 'alice')).toBe(false);
     const refused = await alice('/learning/containers/research/analyze', 'POST', {});
     expect(refused.status).toBe(404);
-    expect(await refused.json()).toEqual({ error: 'This feature isn’t available to you.' });
+    expect(await refused.json()).toEqual({
+        error: 'This feature isn’t available to you.',
+        code: 'learning.feature_unavailable',
+    });
     expect(analyze).not.toHaveBeenCalled();
     // The rest of Learning still answers, and members still get the admin guard's 403.
     expect((await alice('/learning/containers/research')).status).toBe(200);

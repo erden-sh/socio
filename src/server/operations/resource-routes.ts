@@ -72,7 +72,10 @@ export function resourceRoutes({ db, services }: ModuleContext) {
     app.get('/operations/resources/computers', async (c) => {
         const { query, invalid } = readOpsQuery(new URL(c.req.url).searchParams);
         if (invalid.length) {
-            return c.json({ error: 'Invalid resource range or filters.' }, 400);
+            return c.json(
+                { error: 'Invalid resource range or filters.', code: 'operations.invalid_resource_scope' },
+                400,
+            );
         }
         const now = Date.now();
         const window = opsWindow(query, {
@@ -127,6 +130,7 @@ export function resourceRoutes({ db, services }: ModuleContext) {
             return c.json(
                 {
                     error: 'Retention is whole days from 0 to 36500 (0 keeps history); sampling is 60 to 3600 seconds in whole minutes. Use null for the server default.',
+                    code: 'operations.invalid_retention',
                 },
                 400,
             );

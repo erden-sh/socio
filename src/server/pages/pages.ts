@@ -523,7 +523,7 @@ export class Pages implements PageStoreShape {
     }
     requireSpace(spaceId: string) {
         if (!this.spaceExists(spaceId)) {
-            throw new PageError('Space not found.', 404);
+            throw new PageError('Space not found.', 404, 'pages.space_not_found');
         }
     }
     list(spaceId: string): Page[] {
@@ -722,8 +722,8 @@ export class Pages implements PageStoreShape {
         const row = this.db.prepare('SELECT * FROM pages WHERE id=? AND spaceId=?').get(id, spaceId);
         if (!row || row.deletedAt !== null) {
             throw row || this.db.prepare('SELECT 1 FROM page_deletions WHERE id=? AND spaceId=?').get(id, spaceId)
-                ? new PageError('This page was deleted.', 410)
-                : new PageError('Page not found in this Space.', 404);
+                ? new PageError('This page was deleted.', 410, 'pages.page_deleted')
+                : new PageError('Page not found in this Space.', 404, 'pages.page_not_found');
         }
         return this.pageOf(row);
     }
@@ -836,7 +836,11 @@ export class Pages implements PageStoreShape {
         return this.unit('set page folder', async () => {
             const page = this.get(spaceId, id);
             if (expectedRevision !== undefined && page.revision !== expectedRevision) {
-                throw new PageError('This page changed. Reload the latest revision before saving your draft.', 409);
+                throw new PageError(
+                    'This page changed. Reload the latest revision before saving your draft.',
+                    409,
+                    'pages.stale_revision',
+                );
             }
             if (page.folder === folder) {
                 return page;
@@ -857,7 +861,7 @@ export class Pages implements PageStoreShape {
         let cursor = parentId;
         while (cursor) {
             if (seen.has(cursor)) {
-                throw new PageError('A page cannot be moved into itself or a descendant.');
+                throw new PageError('A page cannot be moved into itself or a descendant.', 400, 'pages.move_into_self');
             }
             seen.add(cursor);
             cursor = this.get(spaceId, cursor).parentId;
@@ -885,7 +889,12 @@ export class Pages implements PageStoreShape {
         this.requireSpace(spaceId);
         const parsed = pageInput.safeParse(input);
         if (!parsed.success) {
-            throw new PageError('Pages require a title up to 160 characters and content up to 100,000 characters.');
+            throw new PageError(
+                'Pages require a title up to 160 characters and content up to 100,000 characters.',
+                400,
+                'pages.page_limits',
+                { titleMax: 160, contentMax: 100000 },
+            );
         }
         const data = parsed.data;
         this.parent(spaceId, data.parentId);
@@ -938,7 +947,11 @@ export class Pages implements PageStoreShape {
             const previous = this.reviewReceipt(threadId, toolCallId);
             if (previous) {
                 if (previous.spaceId !== spaceId) {
-                    throw new PageError('This review was already saved to another Space.', 409);
+                    throw new PageError(
+                        'This review was already saved to another Space.',
+                        409,
+                        'pages.review_other_space',
+                    );
                 }
                 if (
                     previous.draft &&
@@ -947,6 +960,7 @@ export class Pages implements PageStoreShape {
                     throw new PageError(
                         'This review was already saved with a different draft. Start a new review for the changed draft.',
                         409,
+                        'pages.review_draft_changed',
                     );
                 }
                 const page = this.get(spaceId, previous.pageId);
@@ -982,13 +996,17 @@ export class Pages implements PageStoreShape {
     ): Promise<Page> {
         const parsed = pagePatch.safeParse(input);
         if (!parsed.success) {
-            throw new PageError('A valid page patch and expectedRevision are required.');
+            throw new PageError('A valid page patch and expectedRevision are required.', 400, 'pages.patch_invalid');
         }
         const data = parsed.data;
         return this.unit('update page', async () => {
             const page = this.get(spaceId, id);
             if (page.revision !== data.expectedRevision) {
-                throw new PageError('This page changed. Reload the latest revision before saving your draft.', 409);
+                throw new PageError(
+                    'This page changed. Reload the latest revision before saving your draft.',
+                    409,
+                    'pages.stale_revision',
+                );
             }
             const parent = data.parentId === undefined ? page.parentId : data.parentId;
             this.parent(spaceId, parent, id);
@@ -1108,16 +1126,26 @@ export class Pages implements PageStoreShape {
                 tree.push(...all.filter((item) => item.parentId === tree[i].id));
             }
             if (!allowed(page)) {
-                throw new PageError('Only an admin or the person who created this page can delete it.', 403);
+                throw new PageError(
+                    'Only an admin or the person who created this page can delete it.',
+                    403,
+                    'pages.delete_not_allowed',
+                );
             }
             if (tree.length > 1 && !subpages) {
                 throw new PageError(
                     `This page has ${tree.length - 1} ${tree.length === 2 ? 'subpage' : 'subpages'}. Delete them with it, or move them first.`,
                     409,
+                    tree.length === 2 ? 'pages.has_subpage' : 'pages.has_subpages',
+                    { subpages: tree.length - 1 },
                 );
             }
             if (!tree.every(allowed)) {
-                throw new PageError('Only an admin can delete subpages someone else created.', 403);
+                throw new PageError(
+                    'Only an admin can delete subpages someone else created.',
+                    403,
+                    'pages.delete_subpages_not_allowed',
+                );
             }
             const deletedAt = Date.now();
             for (const item of tree) {
@@ -1184,7 +1212,7 @@ export class Pages implements PageStoreShape {
         const page = this.get(spaceId, pageId);
         const name = tag.trim();
         if (!name) {
-            throw new PageError('A tag must not be empty.', 400);
+            throw new PageError('A tag must not be empty.', 400, 'pages.tag_empty');
         }
         const now = Date.now();
         await this.repos.tags.upsert({

@@ -11,6 +11,7 @@ import { z, ZodError } from 'zod';
 import { DataError } from '@socio/foundation/dataspace/data-error';
 import type { AppEnv, DataTokenScope } from '@socio/foundation/http/app-env';
 import { conditionalJson } from '@socio/foundation/http/conditional';
+import { errorParamsOf } from '@socio/foundation/http/error-body';
 import type { DataSpaceState, DataUsageState } from '@socio/shared/data-types';
 import { specRunBody } from '@socio/shared/dataset-query/result';
 import { specValidateBody } from '@socio/shared/dataset-query/spec';
@@ -177,7 +178,7 @@ const param = (c: Context<AppEnv>, name: string) => c.req.param(name) ?? '';
 /** Streams a request body to `file`, refusing it (413) past `maxBytes`. */
 async function saveBody(stream: ReadableStream<Uint8Array> | null, file: string, maxBytes: number) {
     if (!stream) {
-        throw new DataError('Send the rows in the body.');
+        throw new DataError('Send the rows in the body.', 400, 'dataspace.body_missing');
     }
     mkdirSync(dirname(file), { recursive: true });
     const out = createWriteStream(file, { flags: 'wx', mode: 0o600 });
@@ -190,7 +191,12 @@ async function saveBody(stream: ReadableStream<Uint8Array> | null, file: string,
                     size += chunk.length;
                     done(
                         size > maxBytes
-                            ? new DataError(`Send at most ${Math.round(maxBytes / 1048576)} MB per append.`, 413)
+                            ? new DataError(
+                                  `Send at most ${Math.round(maxBytes / 1048576)} MB per append.`,
+                                  413,
+                                  'dataspace.append_too_large',
+                                  { max: Math.round(maxBytes / 1048576) },
+                              )
                             : null,
                         chunk,
                     );
@@ -200,7 +206,9 @@ async function saveBody(stream: ReadableStream<Uint8Array> | null, file: string,
         );
     } catch (error) {
         rmSync(file, { force: true });
-        throw error instanceof DataError ? error : new DataError('The body could not be read.');
+        throw error instanceof DataError
+            ? error
+            : new DataError('The body could not be read.', 400, 'dataspace.body_unreadable');
     }
 }
 
@@ -285,12 +293,25 @@ export function dataRoutes(
     };
     const userOnly: MiddlewareHandler<AppEnv> = async (c, next) => {
         if (c.get('dataToken')) {
-            return c.json({ error: 'A data token can’t do this; the user does it in the app.' }, 403);
+            return c.json(
+                {
+                    error: 'A data token can’t do this; the user does it in the app.',
+                    code: 'dataspace.token_user_only',
+                },
+                403,
+            );
         }
         await next();
     };
     const lacksScope = (c: Context<AppEnv>, scope: DataApiScope | readonly DataApiScope[]) =>
-        c.json({ error: `This data API token can’t do this: it needs ${[scope].flat().join(' or ')}.` }, 403);
+        c.json(
+            {
+                error: `This data API token can’t do this: it needs ${[scope].flat().join(' or ')}.`,
+                code: 'dataspace.token_scope_missing',
+                params: { scopes: [scope].flat().join(' or ') },
+            },
+            403,
+        );
     const hasScope = (token: DataTokenScope, scope: DataApiScope | readonly DataApiScope[]) =>
         [scope].flat().some((one) => !!token.apiToken?.scopes.includes(one));
     /**
@@ -301,7 +322,13 @@ export function dataRoutes(
         async function userOrApi(c, next) {
             const token = c.get('dataToken');
             if (token && token.purpose !== 'api') {
-                return c.json({ error: 'A data token can’t do this; the user does it in the app.' }, 403);
+                return c.json(
+                    {
+                        error: 'A data token can’t do this; the user does it in the app.',
+                        code: 'dataspace.token_user_only',
+                    },
+                    403,
+                );
             }
             if (token && !hasScope(token, scope)) {
                 return lacksScope(c, scope);
@@ -313,10 +340,22 @@ export function dataRoutes(
     const datasetsOnly: MiddlewareHandler<AppEnv> = async (c, next) => {
         const purpose = c.get('dataToken')?.purpose;
         if (purpose === 'plugin') {
-            return c.json({ error: 'A plugin’s data token reaches the datasets it declares, not files.' }, 403);
+            return c.json(
+                {
+                    error: 'A plugin’s data token reaches the datasets it declares, not files.',
+                    code: 'dataspace.plugin_token_no_files',
+                },
+                403,
+            );
         }
         if (purpose === 'api') {
-            return c.json({ error: 'A data API token reaches the company’s datasets, not files.' }, 403);
+            return c.json(
+                {
+                    error: 'A data API token reaches the company’s datasets, not files.',
+                    code: 'dataspace.api_token_no_files',
+                },
+                403,
+            );
         }
         await next();
     };
@@ -325,6 +364,7 @@ export function dataRoutes(
             return c.json(
                 {
                     error: 'Socios change datasets; the app browses, exports and deletes them.',
+                    code: 'dataspace.token_only',
                 },
                 403,
             );
@@ -350,7 +390,10 @@ export function dataRoutes(
             const token = c.get('dataToken');
             // An intake token adds rows to its one table, by its own route, and does nothing else.
             if (token?.apiToken?.intake) {
-                return c.json({ error: 'An intake token only adds rows to its one table.' }, 403);
+                return c.json(
+                    { error: 'An intake token only adds rows to its one table.', code: 'dataspace.intake_token_only' },
+                    403,
+                );
             }
             const op = access?.op && (typeof access.op === 'function' ? await access.op(c) : access.op);
             // An admin's data API token: only what its scopes name, on routes
@@ -358,7 +401,13 @@ export function dataRoutes(
             if (token?.purpose === 'api') {
                 const scope = access?.apiScope ?? (op ? API_SCOPE_OF[op] : null);
                 if (!scope) {
-                    return c.json({ error: 'A data API token can’t do this; an admin does it in the app.' }, 403);
+                    return c.json(
+                        {
+                            error: 'A data API token can’t do this; an admin does it in the app.',
+                            code: 'dataspace.api_token_admin_only',
+                        },
+                        403,
+                    );
                 }
                 if (!hasScope(token, scope)) {
                     return lacksScope(c, scope);
@@ -374,7 +423,7 @@ export function dataRoutes(
                 ...(access?.params ? { params: () => access.params!(c) } : {}),
             });
             if (!gate.ok) {
-                return c.json({ error: gate.error }, gate.status);
+                return c.json({ error: gate.error, code: gate.code }, gate.status);
             }
             let status = 500;
             try {
@@ -394,9 +443,13 @@ export function dataRoutes(
             return c.json(result ?? { ok: true });
         } catch (error) {
             if (error instanceof DataError) {
+                const params = errorParamsOf(error);
                 return c.json(
                     {
                         error: error.message,
+                        // Its code and the values its English names (docs/I18N.md, "Error codes").
+                        code: error.code,
+                        ...(params && Object.keys(params).length ? { params } : {}),
                         ...(error.message === VIEW_NO_ACCESS ? { code: VIEW_NO_ACCESS_CODE } : {}),
                         // CB-475: which statement's expectChanges failed, for a driver to report.
                         ...(error instanceof BatchExpectationError
@@ -412,7 +465,7 @@ export function dataRoutes(
                 );
             }
             if (error instanceof ZodError) {
-                return c.json({ error: 'Invalid request.' }, 400);
+                return c.json({ error: 'Invalid request.', code: 'dataspace.invalid_request' }, 400);
             }
             throw error;
         }
@@ -421,7 +474,7 @@ export function dataRoutes(
     const body = async <T>(c: Context<AppEnv>, schema: z.ZodType<T>) => {
         const parsed = schema.safeParse(await c.req.json().catch(() => null));
         if (!parsed.success) {
-            throw new DataError('Invalid request.');
+            throw new DataError('Invalid request.', 400, 'dataspace.invalid_request');
         }
         return parsed.data;
     };
@@ -519,7 +572,10 @@ export function dataRoutes(
     app.post(
         '/data/specs/validate',
         userOnly,
-        bodyLimit({ maxSize: 256 * 1024, onError: (c) => c.json({ error: 'Send a smaller spec.' }, 413) }),
+        bodyLimit({
+            maxSize: 256 * 1024,
+            onError: (c) => c.json({ error: 'Send a smaller spec.', code: 'dataspace.spec_too_large' }, 413),
+        }),
         handle(async (c) => validateSpec(space, c.get('user').id, await body(c, specValidateBody))),
     );
     // Running them: compiled to one SQLite statement and run as the person
@@ -529,10 +585,15 @@ export function dataRoutes(
     app.post(
         '/data/specs/run',
         userOnly,
-        bodyLimit({ maxSize: 256 * 1024, onError: (c) => c.json({ error: 'Send a smaller spec.' }, 413) }),
+        bodyLimit({
+            maxSize: 256 * 1024,
+            onError: (c) => c.json({ error: 'Send a smaller spec.', code: 'dataspace.spec_too_large' }, 413),
+        }),
         handle(async (c) => {
             const answer = await specs.run(c.get('user').id, await body(c, specRunBody));
-            return 'ok' in answer ? c.json({ error: 'This spec has problems.', ...answer }, 400) : answer;
+            return 'ok' in answer
+                ? c.json({ error: 'This spec has problems.', code: 'dataspace.spec_problems', ...answer }, 400)
+                : answer;
         }),
     );
     app.get(
@@ -584,7 +645,7 @@ export function dataRoutes(
                     );
                 }
                 if (spaceParentId) {
-                    throw new DataError('Put the dataset in a Space first.');
+                    throw new DataError('Put the dataset in a Space first.', 400, 'dataspace.space_first');
                 }
                 return c.json(space.createDataset(c.get('user').id, input), 201);
             },
@@ -677,7 +738,11 @@ export function dataRoutes(
         handle((c) => {
             const since = c.req.query('since');
             if (!since) {
-                throw new DataError('Send since: the sync token a read answered (<generation>.<value>).');
+                throw new DataError(
+                    'Send since: the sync token a read answered (<generation>.<value>).',
+                    400,
+                    'dataspace.since_missing',
+                );
             }
             const cursor = c.req.query('cursor');
             const schema = answerSchema(c.req.query('schema'));
@@ -713,7 +778,11 @@ export function dataRoutes(
     app.put(
         '/data/datasets/:id/tables/:table/fields/:field',
         userOrApi('data:admin'),
-        bodyLimit({ maxSize: 128 * 1024, onError: (c) => c.json({ error: 'Send smaller field settings.' }, 413) }),
+        bodyLimit({
+            maxSize: 128 * 1024,
+            onError: (c) =>
+                c.json({ error: 'Send smaller field settings.', code: 'dataspace.field_settings_too_large' }, 413),
+        }),
         handle(
             async (c) => {
                 const body = (await c.req.json().catch(() => null)) as unknown;
@@ -787,10 +856,18 @@ export function dataRoutes(
                 );
                 const { kind, partitionBy, retainDays, ...rest } = input;
                 if (kind !== 'analytical' && (partitionBy !== undefined || retainDays !== undefined)) {
-                    throw new DataError('partitionBy and retainDays are for analytical tables (kind: "analytical").');
+                    throw new DataError(
+                        'partitionBy and retainDays are for analytical tables (kind: "analytical").',
+                        400,
+                        'dataspace.analytical_only_options',
+                    );
                 }
                 if (kind === 'analytical' && input.history !== undefined) {
-                    throw new DataError('Analytical tables keep no row history: leave out history.');
+                    throw new DataError(
+                        'Analytical tables keep no row history: leave out history.',
+                        400,
+                        'dataspace.analytical_no_history',
+                    );
                 }
                 const actor = actorOf(c) as Exclude<DataActor, { kind: 'user' }>;
                 return space.write(actor, param(c, 'id'), {
@@ -1008,6 +1085,8 @@ export function dataRoutes(
                 if (!format) {
                     throw new DataError(
                         'Send application/x-ndjson (a row per line) or application/json ({ "rows": [...] }).',
+                        400,
+                        'dataspace.append_content_type',
                     );
                 }
                 const file = space.appendBodyPath(actor, param(c, 'id'));
@@ -1138,7 +1217,7 @@ export function dataRoutes(
         (c, next) =>
             bodyLimit({
                 maxSize: Math.ceil(space.limits.fileMaxBytes / 3) * 4 + 64 * 1024,
-                onError: (c) => c.json({ error: 'The file is too large.' }, 413),
+                onError: (c) => c.json({ error: 'The file is too large.', code: 'dataspace.file_too_large' }, 413),
             })(c, next),
         handle(
             async (c) => {

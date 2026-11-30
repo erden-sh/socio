@@ -11,6 +11,7 @@ import {
 } from '@socio/shared/classify';
 import { intentName } from '@socio/shared/operations/operations-themes';
 
+import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 
 import { formatWhen } from './format';
@@ -28,6 +29,7 @@ import { Skeleton } from '@/components/ui/skeleton';
  */
 export function SessionLabelPanel({ runId, timeZone }: { runId: string; timeZone: string }) {
     const { t } = useTranslation(['operations.themes', 'operations']);
+    const message = useErrorText();
     const [view, setView] = useState<SessionLabelView>();
     const [intent, setIntent] = useState('');
     const [topics, setTopics] = useState<string[]>(['', '', '']);
@@ -50,11 +52,11 @@ export function SessionLabelPanel({ runId, timeZone }: { runId: string; timeZone
             .then((next) => !controller.signal.aborted && show(next))
             .catch((e: unknown) => {
                 if (!controller.signal.aborted) {
-                    setError(e instanceof Error ? e.message : t('operations.themes:label.load-failed'));
+                    setError(message(e, t('operations.themes:label.load-failed')));
                 }
             });
         return () => controller.abort();
-    }, [path, t]);
+    }, [path, t, message]);
 
     const save = async (use: 'intent' | 'themes', body: unknown) => {
         setBusy(true);
@@ -63,7 +65,7 @@ export function SessionLabelPanel({ runId, timeZone }: { runId: string; timeZone
             show(await api<SessionLabelView>(`${path}/${use}`, 'PUT', body));
             toast.success(t('operations.themes:label.saved'));
         } catch (e) {
-            setError(e instanceof Error ? e.message : t('operations.themes:label.save-failed'));
+            setError(message(e, t('operations.themes:label.save-failed')));
         } finally {
             setBusy(false);
         }

@@ -2,6 +2,8 @@ import { useState } from 'react';
 
 import { Trans, useTranslation } from '@socio/i18n/react';
 
+import { useErrorText } from '../../i18n/error-text';
+
 import {
     acceptNameSuggestion,
     customizeNameSuggestion,
@@ -31,6 +33,7 @@ export function NameSuggestionCard({
     onSettled?: () => void;
 }) {
     const { t } = useTranslation(['chat.composer']);
+    const message = useErrorText();
     const [editing, setEditing] = useState(false);
     const [draft, setDraft] = useState(suggestion.suggestedName);
     const [busy, setBusy] = useState(false);
@@ -44,7 +47,7 @@ export function NameSuggestionCard({
             then?.();
             onSettled?.();
         } catch (err) {
-            setError(err instanceof Error ? err.message : t('chat.composer:name-suggestion.failed'));
+            setError(message(err, t('chat.composer:name-suggestion.failed')));
             setBusy(false);
         }
     };

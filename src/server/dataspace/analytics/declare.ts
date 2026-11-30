@@ -81,13 +81,13 @@ const MONTH_PARTITION = /^\d{4}-\d{2}$/;
 /** Whether a name the catalog gives is the engine's own (never a path escape). */
 export function engineId(id: string) {
     if (!ENGINE_ID.test(id)) {
-        throw new DataError('The dataset’s analytical catalog is damaged.', 503);
+        throw new DataError('The dataset’s analytical catalog is damaged.', 503, 'dataspace.analytics_catalog_damaged');
     }
     return id;
 }
 export function partitionName(partition: string) {
     if (!DAY_PARTITION.test(partition) && !MONTH_PARTITION.test(partition)) {
-        throw new DataError('The dataset’s analytical catalog is damaged.', 503);
+        throw new DataError('The dataset’s analytical catalog is damaged.', 503, 'dataspace.analytics_catalog_damaged');
     }
     return partition;
 }
@@ -108,6 +108,9 @@ export function analyticalType(raw: string) {
     }
     throw new DataError(
         `"${raw.slice(0, 40)}" is not an analytical column type: use ${ANALYTICAL_COLUMN_TYPES.join(', ')} or DECIMAL(p,s).`,
+        400,
+        'dataspace.analytics_column_type',
+        { type: raw.slice(0, 40), types: ANALYTICAL_COLUMN_TYPES.join(', ') },
     );
 }
 
@@ -160,26 +163,47 @@ export type AnalyticalTableInput = z.input<typeof analyticalTableInput>;
 export function checkDeclaration(raw: unknown, reserved: (name: string) => void) {
     const input = analyticalTableInput.parse(raw);
     if (!IDENTIFIER.test(input.table) || /^sqlite_/i.test(input.table)) {
-        throw new DataError(`Invalid table name "${input.table.slice(0, 80)}": use letters, digits and _.`);
+        throw new DataError(
+            `Invalid table name "${input.table.slice(0, 80)}": use letters, digits and _.`,
+            400,
+            'dataspace.analytics_table_name_invalid',
+            { name: input.table.slice(0, 80) },
+        );
     }
     reserved(input.table);
     const seen = new Set<string>();
     const columns = input.columns.map((item) => {
         if (!IDENTIFIER.test(item.name)) {
-            throw new DataError(`Invalid column name "${item.name.slice(0, 80)}": use letters, digits and _.`);
+            throw new DataError(
+                `Invalid column name "${item.name.slice(0, 80)}": use letters, digits and _.`,
+                400,
+                'dataspace.analytics_column_name_invalid',
+                { name: item.name.slice(0, 80) },
+            );
         }
         if (item.name.startsWith('__')) {
-            throw new DataError(`"${item.name}" is reserved: analytical column names can't start with __.`);
+            throw new DataError(
+                `"${item.name}" is reserved: analytical column names can't start with __.`,
+                400,
+                'dataspace.analytics_column_reserved',
+                { name: item.name },
+            );
         }
         if (seen.has(item.name.toLowerCase())) {
-            throw new DataError(`Column "${item.name}" is listed twice.`);
+            throw new DataError(`Column "${item.name}" is listed twice.`, 400, 'dataspace.column_listed_twice', {
+                column: item.name,
+            });
         }
         seen.add(item.name.toLowerCase());
         return { name: item.name, type: analyticalType(item.type), ...(item.notNull ? { notNull: true } : {}) };
     });
     const partition = columns.find((item) => item.name.toLowerCase() === input.partitionBy.column.toLowerCase());
     if (!partition || !['DATE', 'TIMESTAMP'].includes(partition.type) || !partition.notNull) {
-        throw new DataError('partitionBy.column must be a NOT NULL DATE or TIMESTAMP column of the table.');
+        throw new DataError(
+            'partitionBy.column must be a NOT NULL DATE or TIMESTAMP column of the table.',
+            400,
+            'dataspace.analytics_partition_column',
+        );
     }
     return {
         name: input.table,

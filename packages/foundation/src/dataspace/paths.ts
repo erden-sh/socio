@@ -13,7 +13,7 @@ export function normalizePath(raw: string, folder = false) {
         if (folder) {
             return '';
         }
-        throw new DataError('Give a file path, e.g. reports/summary.md.');
+        throw new DataError('Give a file path, e.g. reports/summary.md.', 400, 'dataspace.file_path_missing');
     }
     const segments = trimmed.split('/');
     if (
@@ -21,7 +21,11 @@ export function normalizePath(raw: string, folder = false) {
         segments.length > 12 ||
         segments.some((segment) => !FILE_SEGMENT.test(segment) || /^\.+$/.test(segment))
     ) {
-        throw new DataError('Use a relative path of letters, digits, spaces, . _ and - (no .. or empty parts).');
+        throw new DataError(
+            'Use a relative path of letters, digits, spaces, . _ and - (no .. or empty parts).',
+            400,
+            'dataspace.file_path_invalid',
+        );
     }
     return folder ? `${segments.join('/')}/` : segments.join('/');
 }
