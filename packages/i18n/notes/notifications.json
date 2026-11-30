@@ -1,0 +1,23 @@
+{
+    "titled": "Title of a notification on the reader's phone, computer, Telegram or in the app: who sent it, then the title they gave. {{from}} is a socio's name (one of Socio's AI agents), a room's name or Socio; {{title}} is the sender's own words, in any language. Keep both; change only the punctuation between them if your language needs it.",
+    "private.title": "Title of a notification when the reader chose private notifications, which hide the message: only who needs them. {{from}} is a socio's name (an AI agent), a room's name or Socio. Short: it shows on a lock screen.",
+    "private.body": "Text under the private notification's title, which hides the message: open the app to read why. Socio is the product's name.",
+    "app.from": "Who a notification from the app itself is from, shown as its sender before the title. It is the product's name, Socio; translate only if the product name is written differently in your script.",
+    "test.title": "Title of the test notification the reader sends to their own devices from Settings › Notifications.",
+    "test.message": "Text of the test notification the reader sends from Settings › Notifications, to check that notifications arrive. Socio is the product's name.",
+    "room.someone": "Stands in for a person's name in a room notification when the name isn't known, as {{person}} at the start of a sentence (\"Someone invited you\").",
+    "room.socio": "Stands in for a socio's name (one of Socio's AI agents; lowercase socio) in a room notification when the socio is gone, as {{socio}} at the start of a sentence (\"The socio answered you\").",
+    "room.open": "Text of a room notification (a mention, or an answer to someone else) when there is no message to preview: open the room to read it. A room is a shared conversation with people and socios.",
+    "room.mention.title": "Title of a notification: someone mentioned the reader with @ in a room's message. {{person}} is the person's name. The message's start follows as the text.",
+    "room.report.title": "Title of a notification to a room's members: a socio (an AI agent) reports back on a long job it ran. {{socio}} is the socio's name. The report's start follows as the text.",
+    "room.report.open": "Text of a socio's report notification when there is no report text to preview: open the room to read it.",
+    "room.turn.title": "Title of a notification: the socio the reader wrote to in a room answered them; with the context failed, it couldn't finish its answer. {{socio}} is the socio's name (an AI agent). The answer's start follows as the text.",
+    "room.turn.open": "Text of the notification that a socio answered the reader, when there is no answer to preview: open the room to read it.",
+    "room.turn.failed": "Text of the notification that a socio couldn't finish answering the reader's message in a room: the message got no answer, and they can open the room to try again.",
+    "room.activity.title": "Title of a notification to a room member who wants every update: a socio answered another member. {{socio}} is the socio's name (an AI agent), {{person}} the member it answered. The answer's start follows as the text.",
+    "room.invite.title": "Title of a notification: someone invited the reader to a room (a shared conversation with people and socios). {{person}} is the inviter's name; the room's name is the sender before the title.",
+    "room.invite.message": "Text of a room invitation's notification: the reader accepts it on the home page to read and write in the room. {{room}} is the room's name, in the reader's language's quotation marks.",
+    "coding.title": "Title of a notification: a coding prompt the reader gave a socio finished; with the context ended, it ended early (failed, was stopped or was lost). A coding prompt is a task a coding agent works on in a repository. The socio's name comes before it as the sender.",
+    "coding.message": "Text of the coding prompt's notification: {{repository}} is the repository's name (owner/name), {{summary}} the coding agent's last words, in its own language. Keep both; change only the punctuation if your language needs it.",
+    "coding.noSummary": "Stands in for the coding agent's last words in the coding prompt's notification when it left none: the reader can see the session (in the chat) for its result."
+}

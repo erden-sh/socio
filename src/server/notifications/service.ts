@@ -13,6 +13,7 @@ import {
     type NotificationDailyLimits,
 } from '@socio/shared/notifications';
 
+import type { ServerT, ServerTextShape } from '../i18n/contract.js';
 import type { MediaShape } from '../media/contract.js';
 
 import { render } from './channel.js';
@@ -26,6 +27,7 @@ import type {
     NotificationChannelsShape,
     NotificationContentInput,
     NotificationImage,
+    NoticeText,
     NotifierShape,
     NotifyInput,
     NotifyResult,
@@ -42,6 +44,9 @@ import { resolveImage, type ImageReader } from './images.js';
 import { sqliteNotificationRepositories } from './infra/sqlite/index.js';
 import { PresenceTracker } from './presence.js';
 import { PushChannel } from './push.js';
+
+/** A notice's text for its recipient (`NoticeText`): as it is, or written by their `t`. */
+const textOf = (text: NoticeText, t: ServerT) => (typeof text === 'string' ? text : text(t));
 
 /** How long notifications, deliveries and in-app notices are kept, in days (the resource policy). */
 export type NotificationRetention = () => {
@@ -81,6 +86,8 @@ export class NotificationService
             dailyLimits?: NotificationDailyLimits;
             /** The web reader a notification's outside image is downloaded through (images.ts). */
             web: ImageReader;
+            /** The words each notification is written in, in its recipient's language. */
+            text: ServerTextShape;
         },
     ) {
         this.appDeliveries = new AppDeliveryTasks(options.log);
@@ -95,6 +102,14 @@ export class NotificationService
             fetch: options.fetch,
         });
         this.register(this.push);
+    }
+
+    /**
+     * `t` in the person's language, for plain text: push, Telegram and the
+     * in-app notices all show text, never markup, so nothing is escaped.
+     */
+    private textFor(userId: string) {
+        return this.options.text.tFor(userId, 'plain');
     }
 
     get origin() {
@@ -179,6 +194,9 @@ export class NotificationService
         limits: NotificationDailyLimits = DEFAULT_NOTIFICATION_LIMITS,
     ): Promise<NotifyResult> {
         const path = input.path ?? `/chats/${encodeURIComponent(input.threadId)}`;
+        const t = this.textFor(input.userId);
+        const title = input.title === undefined ? undefined : textOf(input.title, t);
+        const message = textOf(input.message, t);
         const presence = this.presence.judge(input.userId, input.threadId);
         const views = await this.reaching(input.userId);
         // An image is kept only when a channel will show it.
@@ -214,8 +232,8 @@ export class NotificationService
                         threadId: input.threadId,
                         trigger: input.trigger,
                         causeId: input.causeId,
-                        title: input.title ?? '',
-                        message: input.message,
+                        title: title ?? '',
+                        message,
                         link: path,
                         imageToken: image?.token ?? null,
                         presence,
@@ -224,8 +242,8 @@ export class NotificationService
                 );
                 if (presence === 'in_app') {
                     await this.showInApp(input.userId, id, now, {
-                        title: input.title ? `${input.dot.name}: ${input.title}` : input.dot.name,
-                        body: input.message,
+                        title: title ? t('notifications:titled', { from: input.dot.name, title }) : input.dot.name,
+                        body: message,
                         link: path,
                     });
                 }
@@ -257,8 +275,8 @@ export class NotificationService
             views.map((view) => view.id),
             {
                 from: input.dot.name,
-                title: input.title,
-                message: input.message,
+                title,
+                message,
                 path,
                 // Its character now (CB-256), not the one the turn started with.
                 icon: dotAvatarPath(this.options.workspace.dot(input.dot.id) ?? input.dot),
@@ -330,7 +348,7 @@ export class NotificationService
             userId,
             views.map((view) => view.id),
             {
-                from: 'Socio',
+                from: this.textFor(userId)('notifications:app.from'),
                 title,
                 message,
                 path,
@@ -348,6 +366,9 @@ export class NotificationService
      * caller sends each cause once (`room_notices`).
      */
     async notifyPerson(input: PersonNotice): Promise<{ presence: Presence; channels: ChannelReport[] }> {
+        const t = this.textFor(input.userId);
+        const title = textOf(input.title, t);
+        const message = textOf(input.message, t);
         const presence = this.presence.judge(input.userId, input.threadId);
         const id = randomUUID();
         const now = Date.now();
@@ -359,16 +380,16 @@ export class NotificationService
                     threadId: input.threadId ?? null,
                     trigger: input.trigger,
                     causeId: input.causeId,
-                    title: input.title,
-                    message: input.message,
+                    title,
+                    message,
                     link: input.path,
                     imageToken: null,
                     presence,
                 });
                 if (presence === 'in_app') {
                     await this.showInApp(input.userId, id, now, {
-                        title: `${input.from}: ${input.title}`,
-                        body: input.message,
+                        title: t('notifications:titled', { from: input.from, title }),
+                        body: message,
                         link: input.path,
                     });
                 }
@@ -385,8 +406,8 @@ export class NotificationService
             views.map((view) => view.id),
             {
                 from: input.from,
-                title: input.title,
-                message: input.message,
+                title,
+                message,
                 path: input.path,
                 icon: input.icon ?? '/icons/icon-192.png',
                 ...(input.threadId ? { tag: input.threadId } : {}),
@@ -437,7 +458,7 @@ export class NotificationService
                             input.userId,
                             views.map((view) => view.id),
                             {
-                                from: 'Socio',
+                                from: this.textFor(input.userId)('notifications:app.from'),
                                 title: input.title,
                                 message: input.message,
                                 path: input.path,
@@ -468,6 +489,9 @@ export class NotificationService
     /** A person's test from Account → Notifications: every channel that's on, now. */
     async test(userId: string) {
         const views = await this.reaching(userId);
+        const t = this.textFor(userId);
+        const title = t('notifications:test.title');
+        const message = t('notifications:test.message');
         const id = randomUUID();
         await this.record(id, Date.now(), {
             userId,
@@ -475,8 +499,8 @@ export class NotificationService
             threadId: null,
             trigger: 'test',
             causeId: null,
-            title: 'Test notification',
-            message: 'This is a test from Socio.',
+            title,
+            message,
             link: '/settings/notifications',
             imageToken: null,
             presence: 'away',
@@ -486,9 +510,9 @@ export class NotificationService
             userId,
             views.map((view) => view.id),
             {
-                from: 'Socio',
-                title: 'Test notification',
-                message: 'This is a test from Socio.',
+                from: t('notifications:app.from'),
+                title,
+                message,
                 path: '/settings/notifications',
                 icon: '/icons/icon-192.png',
             },
@@ -503,6 +527,8 @@ export class NotificationService
         signal?: AbortSignal,
     ) {
         const reports: ChannelReport[] = [];
+        // The recipient's language as it is now, once for every channel.
+        const t = this.textFor(userId);
         for (const channelId of channelIds) {
             if (signal?.aborted) {
                 return reports;
@@ -530,7 +556,7 @@ export class NotificationService
                 if (!preference.enabled) {
                     continue;
                 }
-                const rendered = render(content, preference.content, this.origin);
+                const rendered = render(content, preference.content, this.origin, t);
                 let result;
                 try {
                     result = await (signal

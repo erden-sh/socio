@@ -1,16 +1,22 @@
 import type { NotificationContent } from '@socio/shared/notifications';
 
+import type { ServerT } from '../i18n/contract.js';
+
 import type { NotificationContentInput, RenderedNotification } from './contract.js';
 
 /**
  * The message as sent: "<title or Dot>", the message, its image; or in
  * private mode only "<Dot> needs you", which leaves the brain with no
- * message text and no image, encrypted or not.
+ * message text and no image, encrypted or not. Its words are the
+ * recipient's (`t`: `ServerTextShape.tFor(userId, 'plain')`), as plain
+ * text: every channel shows it as text (push, Telegram without a parse
+ * mode), so a name like `A<b & *c_d*` arrives as it is.
  */
 export function render(
     input: NotificationContentInput,
     content: NotificationContent,
     origin: string,
+    t: ServerT,
 ): RenderedNotification {
     const absolute = (path: string) => `${origin.replace(/\/$/, '')}${path}`;
     const common = {
@@ -22,13 +28,13 @@ export function render(
     if (content === 'private') {
         return {
             ...common,
-            title: `${input.from} needs you`,
-            body: 'Open Socio to see why.',
+            title: t('notifications:private.title', { from: input.from }),
+            body: t('notifications:private.body'),
         };
     }
     return {
         ...common,
-        title: input.title ? `${input.from}: ${input.title}` : input.from,
+        title: input.title ? t('notifications:titled', { from: input.from, title: input.title }) : input.from,
         body: input.message,
         ...(input.image ? { image: input.image } : {}),
     };
