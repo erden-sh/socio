@@ -1,0 +1,58 @@
+diff --git a/android/src/main/java/com/reactnativemenu/MenuView.kt b/android/src/main/java/com/reactnativemenu/MenuView.kt
+index cdbe544..ad4dc02 100644
+--- a/android/src/main/java/com/reactnativemenu/MenuView.kt
++++ b/android/src/main/java/com/reactnativemenu/MenuView.kt
+@@ -60,18 +60,39 @@ class MenuView(private val mContext: ReactContext) : ReactViewGroup(mContext) {
+       it.setOnClickListener {
+         performClick()
+       }
++      // Socio: a long-press menu's tap is its child's, so the child takes no click (and plays no click sound).
++      if (mIsOnLongPress) {
++        releaseClick(it)
++      }
++    }
++  }
++
++  // Socio: a long-press menu watches its touches on their way down and leaves them to its children,
++  // so a link's ClickableSpan in a reply's text still opens on a tap. Upstream intercepted every
++  // touch, so on Android a link in a long-press row never got one.
++  override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
++    if (mIsOnLongPress) {
++      mGestureDetector.onTouchEvent(ev)
+     }
++    return super.dispatchTouchEvent(ev)
+   }
+ 
+   override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+-    return true
++    return !mIsOnLongPress
+   }
+ 
+   override fun onTouchEvent(ev: MotionEvent): Boolean {
+-    mGestureDetector.onTouchEvent(ev)
++    if (!mIsOnLongPress) {
++      mGestureDetector.onTouchEvent(ev)
++    }
+     return true
+   }
+ 
++  private fun releaseClick(child: View) {
++    child.setOnClickListener(null)
++    child.isClickable = false
++  }
++
+   override fun performClick(): Boolean {
+     super.performClick()
+     if (!mIsOnLongPress) {
+@@ -110,6 +131,11 @@ class MenuView(private val mContext: ReactContext) : ReactViewGroup(mContext) {
+ 
+   fun setIsOpenOnLongPress(isLongPress: Boolean) {
+     mIsOnLongPress = isLongPress
++    if (isLongPress) {
++      for (index in 0 until childCount) {
++        releaseClick(getChildAt(index))
++      }
++    }
+   }
+ 
+   private val getActionsCount: Int

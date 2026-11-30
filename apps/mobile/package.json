@@ -93,6 +93,7 @@
         "install": {
             "exclude": [
                 "@legendapp/list",
+                "@react-native-menu/menu",
                 "react-native-enriched-markdown",
                 "react-native-keyboard-controller"
             ]
@@ -102,6 +103,7 @@
                 "@bacons/apple-targets"
             ],
             "buildFromSource": [
+                "@react-native-menu/menu",
                 "expo-camera",
                 "expo-sqlite",
                 "react-native-keyboard-controller"

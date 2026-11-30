@@ -11,7 +11,10 @@ import {
     SMOKE_20K_SLICE,
     SMOKE_SLOW_INTERVAL_MS,
     smoke20kAnswer,
+    SMOKE_PAGE_LINK_LABEL,
     smoke20kParts,
+    smokePageLinkAnswer,
+    smokePageLinkPage,
     smokeReviewAnswer,
     smokeReviewDraft,
     smokeSlowParts,
@@ -37,6 +40,13 @@ describe('the chat scripts', () => {
         // Synthetic only: the real server orders a skipped result before the next user message, which the fake model never reads.
         expect(smokeReviewAnswer(JSON.stringify({ skipped: true }))).toMatch(/closed without an answer/);
         expect(smokeReviewAnswer('not json')).toBe('Not saved: you declined the draft.');
+    });
+
+    it('smoke page link answers with a link to the page it made, and nothing else', () => {
+        const page = { id: 'p1', spaceId: 's1', title: 'Smoke page link', url: '/spaces/s1/pages/p1' };
+        expect(smokePageLinkAnswer(JSON.stringify(page))).toBe(`[${SMOKE_PAGE_LINK_LABEL}](/spaces/s1/pages/p1)`);
+        expect(smokePageLinkAnswer(JSON.stringify({ error: 'no' }))).toBe('No page was made.');
+        expect(smokePageLinkAnswer('not json')).toBe('No page was made.');
     });
 
     it('smoke 20k has tables, lists, closed fences and an unclosed one, in fixed slices', () => {
@@ -147,6 +157,24 @@ describe('the served streams', () => {
             { role: 'tool', tool_call_id: call.id, content: JSON.stringify(result) },
         ]);
         expect(second.chunks[0]!.delta.content).toBe('Saved the review as [Smoke review](/spaces/s1/p1).');
+        expect(second.chunks.at(-1)!.finish).toBe('stop');
+    });
+
+    it('smoke page link calls create_space_page, then links the page', async () => {
+        const first = await stream([{ role: 'user', content: 'smoke page link please' }]);
+        expect(first.done).toBe(true);
+        const call = first.chunks[0]!.delta.tool_calls![0]!;
+        expect(call.function.name).toBe('create_space_page');
+        expect(JSON.parse(call.function.arguments)).toEqual(smokePageLinkPage);
+        expect(first.chunks.at(-1)!.finish).toBe('tool_calls');
+
+        const pages = { id: 'p1', spaceId: 's1', title: 'Smoke page link', url: '/spaces/s1/pages/p1' };
+        const second = await stream([
+            { role: 'user', content: 'smoke page link please' },
+            { role: 'assistant', tool_calls: [{ id: call.id, type: 'function', function: call.function }] },
+            { role: 'tool', tool_call_id: call.id, content: JSON.stringify(pages) },
+        ]);
+        expect(second.chunks[0]!.delta.content).toBe(smokePageLinkAnswer(JSON.stringify(pages)));
         expect(second.chunks.at(-1)!.finish).toBe('stop');
     });
 

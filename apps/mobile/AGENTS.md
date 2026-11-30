@@ -153,7 +153,10 @@ A root native stack, with a native stack per tab, in `src/navigation/`:
   no button to hang from (a draft's Keep or Discard): the system's action sheet on iOS, an alert on
   Android. A native bar's button takes a `menu` (`BarMenu`, `bar-items.ts`): a UIMenu bar item on iOS
   (`type: 'menu'`), `ActionMenu` around the Material icon button on Android (the chat's ⋯). MenuView is
-  native: a change to it needs a prebuild.
+  native: a change to it needs a prebuild. On Android upstream's MenuView takes every touch; the root's
+  patch (`patches/@react-native-menu__menu@2.3.4.patch`) leaves a long-press menu's touches to the
+  row, so a link in a reply's text opens on a tap (`tests/native-config.test.ts`,
+  `e2e/flows/chat-page-link.yaml`).
 - **The root gate** (`root-gate.ts`) shows Add workspace with no workspace or while adding another
   (`rootState.setAdding`, the drawer's "Add a workspace"; Cancel or a sign-in ends it), the
   lock screen for a locked copy, and the shell otherwise. Each state opens on the first route of the
