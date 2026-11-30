@@ -11,7 +11,7 @@ import type {
 } from '@socio/shared/notifications';
 
 import { useErrorText } from '../../i18n/error-text';
-import { api } from '../../lib/api';
+import { api, ApiError } from '../../lib/api';
 import { useShell } from '../../shell/shell-context';
 import { RoomNotificationsCard } from '../rooms/RoomNotifySettings';
 
@@ -262,10 +262,15 @@ export function NotificationsSection({ telegram }: { telegram: boolean }) {
             });
             toast.success(t('settings.notifications:push.turnedOn'));
         } catch (e) {
-            // The browser's errors are DOMExceptions ("Registration failed …").
+            // The server's refusals are ApiErrors, in the reader's language;
+            // the browser's are DOMExceptions ("Registration failed …").
             const message = (e as { message?: unknown } | null)?.message;
             setPushError(
-                typeof message === 'string' && message ? message : t('settings.notifications:push.turnOnFailed'),
+                e instanceof ApiError
+                    ? errorText(e, t('settings.notifications:push.turnOnFailed'))
+                    : typeof message === 'string' && message
+                      ? message
+                      : t('settings.notifications:push.turnOnFailed'),
             );
         }
         await readBrowser();
