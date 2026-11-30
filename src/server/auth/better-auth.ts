@@ -20,6 +20,7 @@ import {
     withConsentGrant,
 } from '@socio/foundation/agents/oauth';
 import type { AppEnv } from '@socio/foundation/http/app-env';
+import { errorBody, errorParamsOf } from '@socio/foundation/http/error-body';
 import { requireAdmin } from '@socio/foundation/http/guards';
 import { clientAddress } from '@socio/foundation/http/network-trust';
 import { RateLimits } from '@socio/foundation/http/rate-limits';
@@ -446,6 +447,43 @@ const purgeDigest = (account: Account) =>
 
 /** Why the workspace owner can't be demoted or deactivated, or leave (CB-390). */
 const OWNER_STAYS_ADMIN = 'The workspace owner stays an active admin. Make another admin the owner first.';
+
+/**
+ * The account routes' refusals that come from a check rather than one route
+ * (docs/I18N.md, "Error codes"), by code: the checks return these words, and
+ * `accountRefusal` answers them with their code. One set of words is one code,
+ * whichever check or route says it.
+ */
+const ACCOUNT_REFUSALS = {
+    'auth.account_not_found': 'Account not found.',
+    'auth.account_changed': 'This account changed while you confirmed: check it again.',
+    'auth.keep_one_admin': 'Keep at least one admin.',
+    'auth.owner_stays_admin': OWNER_STAYS_ADMIN,
+    'auth.transfer_no_user': 'This account has no app user: it owns nothing.',
+    'auth.transfer_recipient_not_found': 'The new owner’s account was not found.',
+    'auth.transfer_same_person': 'Choose someone else as the new owner.',
+    'auth.transfer_recipient_deactivated': 'The new owner is deactivated: choose an active person.',
+    'auth.transfer_recipient_no_user': 'The new owner hasn’t signed in yet: choose a person with an app user.',
+    'auth.transfer_recipient_service_account': 'A service account can’t own a person’s work: choose a person.',
+    'auth.purge_self': 'You can’t remove yourself.',
+    'auth.purge_deactivate_first': 'Deactivate them first.',
+    'auth.owner_in_person': 'Ownership is handed over in person, not with a key.',
+    'auth.owner_transfer_owner_only': 'Only the workspace owner can make someone else the owner.',
+    'auth.owner_already': 'They are the workspace owner already.',
+    'auth.owner_inactive': 'Choose an active admin as the new owner.',
+    'auth.owner_not_admin': 'Only an admin can be the workspace owner: make them an admin first.',
+    'auth.owner_no_user': 'The new owner hasn’t signed in yet: choose an admin with an app user.',
+    'auth.owner_service_account': 'A service account can’t own the workspace: choose a person.',
+} as const;
+type AccountRefusalCode = keyof typeof ACCOUNT_REFUSALS;
+const ACCOUNT_REFUSAL_CODES = new Map<string, AccountRefusalCode>(
+    Object.entries(ACCOUNT_REFUSALS).map(([code, words]) => [words, code as AccountRefusalCode]),
+);
+/** A refusal's answer: its words as they are, with their code. */
+const accountRefusal = (words: string) => ({
+    error: words,
+    code: ACCOUNT_REFUSAL_CODES.get(words) ?? 'auth.account_refused',
+});
 
 /** What a "Make owner" step-up is bound to (CB-390): this account, under this name. */
 const ownerDigest = (account: Account) =>
@@ -1630,6 +1668,7 @@ export class BetterAuthProvider implements AuthProvider {
                     ok: false,
                     status: 401,
                     error: 'Sign in to continue.',
+                    code: 'sign_in',
                     counted: false,
                     locked: false,
                 };
@@ -1649,6 +1688,7 @@ export class BetterAuthProvider implements AuthProvider {
                     ok: false,
                     status: 429,
                     error: STEP_UP_LOCKED,
+                    code: 'auth.step_up_locked',
                     counted: false,
                     locked: false,
                 };
@@ -1679,6 +1719,11 @@ export class BetterAuthProvider implements AuthProvider {
                     : method === 'password'
                       ? 'That password is not right.'
                       : 'The passkey did not confirm it.',
+                code: locked
+                    ? 'auth.step_up_locked'
+                    : method === 'password'
+                      ? 'auth.step_up_password_wrong'
+                      : 'auth.step_up_passkey_failed',
                 counted: true,
                 locked,
             };
@@ -2502,14 +2547,17 @@ export class BetterAuthProvider implements AuthProvider {
         // same whether or not the account exists or can receive links.
         app.post('/api/auth/sign-in-link', async (c) => {
             if (!this.linkRequests.take(`ip:${this.clientIp(c) ?? 'unknown'}`)) {
-                return c.json({ error: 'Too many requests. Try again in a few minutes.' }, 429);
+                return c.json(
+                    { error: 'Too many requests. Try again in a few minutes.', code: 'auth.too_many_requests' },
+                    429,
+                );
             }
             const parsed = z
                 .object({ email })
                 .strict()
                 .safeParse(await c.req.json().catch(() => null));
             if (!parsed.success) {
-                return c.json({ error: 'Enter a valid email address.' }, 400);
+                return c.json({ error: 'Enter a valid email address.', code: 'auth.email_invalid' }, 400);
             }
             void this.requestSignInLink(parsed.data.email).catch((error) =>
                 reportFailure('Sign-in link failed', [safeFailure(error)]),
@@ -2536,7 +2584,7 @@ export class BetterAuthProvider implements AuthProvider {
             // a signed-out device's session ends before they see it (CB-352).
             this.endSignedOutDeviceSession(c.req.raw.headers);
             if (!this.settings.passkey && path.startsWith('/passkey/')) {
-                return c.json({ error: 'Passkeys are turned off.' }, 404);
+                return c.json({ error: 'Passkeys are turned off.', code: 'auth.passkeys_off' }, 404);
             }
             // Links are asked for through /api/auth/sign-in-link only; the admin
             // plugin's endpoints are not built (see `deactivation`).
@@ -2551,7 +2599,7 @@ export class BetterAuthProvider implements AuthProvider {
                 /^\/+organization(\/|$)/i.test(path) ||
                 (path.startsWith('/oauth2/') && !OAUTH_ENDPOINTS.includes(path))
             ) {
-                return c.json({ error: 'Not found.' }, 404);
+                return c.json({ error: 'Not found.', code: 'api.not_found' }, 404);
             }
             // CB-570: Google and Apple links are unlinked through /api/auth/social/link
             // only, which keeps a way in.
@@ -2569,7 +2617,7 @@ export class BetterAuthProvider implements AuthProvider {
                         : undefined;
                 const natives: readonly string[] = Object.values(NATIVE_PROVIDER_IDS);
                 if (natives.includes(String(row?.providerId)) || natives.includes(String(body?.providerId))) {
-                    return c.json({ error: 'Not found.' }, 404);
+                    return c.json({ error: 'Not found.', code: 'api.not_found' }, 404);
                 }
             }
             const off = await this.methodOff(c, path);
@@ -2788,6 +2836,8 @@ export class BetterAuthProvider implements AuthProvider {
         const { verifyOAuthQueryParams } = await import('@better-auth/oauth-provider');
         const expired = new AgentGrantError(
             'This approval has expired or is not valid. Connect again from your agent.',
+            400,
+            'auth.consent_expired',
         );
         if (!(await verifyOAuthQueryParams(query, this.settings.secret).catch(() => false))) {
             throw expired;
@@ -2800,6 +2850,9 @@ export class BetterAuthProvider implements AuthProvider {
         if (resources.length !== 1 || resources[0] !== resource) {
             throw new AgentGrantError(
                 `The agent must ask for this workspace's MCP endpoint, ${resource}. Connect it to that address.`,
+                400,
+                'auth.consent_wrong_resource',
+                { resource },
             );
         }
         const client = this.database()
@@ -2892,7 +2945,7 @@ export class BetterAuthProvider implements AuthProvider {
             const account = accountOf(c);
             const device = account && this.devices().byId(c.req.param('id'));
             if (!account || device?.userId !== account.id) {
-                return c.json({ error: 'Device not found.' }, 404);
+                return c.json({ error: 'Device not found.', code: 'auth.device_not_found' }, 404);
             }
             // Again is fine: already signed out (or erasing), nothing changes.
             const how = c.req.query('erase') === '1' ? 'revoked_and_erase' : 'revoked';
@@ -2907,7 +2960,10 @@ export class BetterAuthProvider implements AuthProvider {
         app.get(LEAVE_WORKSPACE_PATH, (c) => {
             const account = ownSession(c) ? accountOf(c) : undefined;
             if (!account) {
-                return c.json({ error: 'Only a person signed in to their own account can leave.' }, 403);
+                return c.json(
+                    { error: 'Only a person signed in to their own account can leave.', code: 'auth.leave_in_person' },
+                    403,
+                );
             }
             const code = this.leaveRefusal(account);
             return c.json(
@@ -2920,10 +2976,19 @@ export class BetterAuthProvider implements AuthProvider {
         app.post(LEAVE_WORKSPACE_PATH, async (c) => {
             const account = ownSession(c) ? accountOf(c) : undefined;
             if (!account) {
-                return c.json({ error: 'Only a person signed in to their own account can leave.' }, 403);
+                return c.json(
+                    { error: 'Only a person signed in to their own account can leave.', code: 'auth.leave_in_person' },
+                    403,
+                );
             }
             if (!leaveWorkspaceRequestSchema.safeParse(await c.req.json().catch(() => null)).success) {
-                return c.json({ error: 'Confirm that you want to leave: send { "confirm": "leave" }.' }, 400);
+                return c.json(
+                    {
+                        error: 'Confirm that you want to leave: send { "confirm": "leave" }.',
+                        code: 'auth.leave_confirm_required',
+                    },
+                    400,
+                );
             }
             const by = c.get('user').id;
             return this.oneMembershipChange(async () => {
@@ -3035,31 +3100,55 @@ export class BetterAuthProvider implements AuthProvider {
             const account = accountOf(c);
             const variant = this.inviteVariant();
             if (!account || !variant) {
-                return c.json({ error: 'This workspace doesn’t send links for the Socio app.' }, 409);
+                return c.json(
+                    { error: 'This workspace doesn’t send links for the Socio app.', code: 'auth.app_links_off' },
+                    409,
+                );
             }
             const sender = await this.senderFor(account.userId);
             if (!sender) {
-                return c.json({ error: 'There is no way to send you a link: no email or Telegram reaches you.' }, 409);
+                return c.json(
+                    {
+                        error: 'There is no way to send you a link: no email or Telegram reaches you.',
+                        code: 'auth.no_link_channel',
+                    },
+                    409,
+                );
             }
             if (!this.linksSent.take(account.id)) {
-                return c.json({ error: 'Several links went to you in the last 15 minutes. Try again later.' }, 429);
+                return c.json(
+                    {
+                        error: 'Several links went to you in the last 15 minutes. Try again later.',
+                        code: 'auth.app_link_rate_limited',
+                    },
+                    429,
+                );
             }
             try {
                 await sender.deliver(account.userId, { kind: 'app', url: this.workspaceAppLink(variant, 'w', {}) });
             } catch (error) {
                 reportFailure('App link failed', [safeFailure(error)]);
-                return c.json({ error: 'The link could not be sent. Try again later.' }, 502);
+                return c.json(
+                    { error: 'The link could not be sent. Try again later.', code: 'auth.app_link_not_sent' },
+                    502,
+                );
             }
             return c.json({ via: sender.via });
         });
         app.put('/api/auth/device/push', async (c) => {
             const parsed = devicePushBodySchema.safeParse(await c.req.json().catch(() => null));
             if (!parsed.success) {
-                return c.json({ error: 'Send the push subscription’s https endpoint.' }, 400);
+                return c.json(
+                    { error: 'Send the push subscription’s https endpoint.', code: 'auth.push_endpoint_invalid' },
+                    400,
+                );
             }
             const deviceId = this.requestDevices.get(c.req.raw);
             if (!deviceId) {
-                return c.json({ error: 'Only the Socio app’s own session can say this.' }, 403);
+                return c.json(
+                    { error: 'Only the Socio app’s own session can say this.', code: 'auth.app_session_only' },
+                    403,
+                );
             }
             const account = accountOf(c);
             if (!account) {
@@ -3099,14 +3188,17 @@ export class BetterAuthProvider implements AuthProvider {
         const consentQuery = z.string().min(1).max(8000);
         const refused = (c: Context<AppEnv>, error: unknown) => {
             if (error instanceof AgentGrantError) {
-                return c.json({ error: error.message }, error.status);
+                return c.json(
+                    errorBody(error.message, error.code ?? 'auth.consent_refused', errorParamsOf(error)),
+                    error.status,
+                );
             }
             throw error;
         };
         app.get('/api/agent-consent', async (c) => {
             const query = consentQuery.safeParse(c.req.query('query'));
             if (!query.success) {
-                return c.json({ error: 'Connect again from your agent.' }, 400);
+                return c.json({ error: 'Connect again from your agent.', code: 'auth.consent_invalid' }, 400);
             }
             try {
                 const { view } = await this.agentConsentRequest(query.data, c.get('user'));
@@ -3125,7 +3217,7 @@ export class BetterAuthProvider implements AuthProvider {
                 .strict()
                 .safeParse(await c.req.json().catch(() => null));
             if (!parsed.success) {
-                return c.json({ error: 'Approve or deny the agent.' }, 400);
+                return c.json({ error: 'Approve or deny the agent.', code: 'auth.consent_answer_required' }, 400);
             }
             const { query, accept, label } = parsed.data;
             const user = c.get('user');
@@ -3133,19 +3225,30 @@ export class BetterAuthProvider implements AuthProvider {
                 const { view, resource } = await this.agentConsentRequest(query, user);
                 if (!accept) {
                     const url = await this.oauthConsent(c, query, false);
-                    return url ? c.json({ url }) : c.json({ error: 'Connect again from your agent.' }, 400);
+                    return url
+                        ? c.json({ url })
+                        : c.json({ error: 'Connect again from your agent.', code: 'auth.consent_invalid' }, 400);
                 }
                 if (view.refusal) {
-                    return c.json({ error: view.refusal }, 403);
+                    return c.json(
+                        errorBody(view.refusal, 'auth.agent_domain_refused', { host: view.metadataHost }),
+                        403,
+                    );
                 }
                 if (!view.scopes.some((scope) => isGrantableScope(scope))) {
-                    return c.json({ error: 'The agent asked for nothing it could use here.' }, 400);
+                    return c.json(
+                        {
+                            error: 'The agent asked for nothing it could use here.',
+                            code: 'auth.consent_nothing_usable',
+                        },
+                        400,
+                    );
                 }
                 const session = await (
                     await this.auth()
                 ).api.getSession({ headers: this.cookies.incoming(c.req.raw.headers) });
                 if (!session) {
-                    return c.json({ error: 'Sign in to continue.' }, 401);
+                    return c.json({ error: 'Sign in to continue.', code: 'sign_in' }, 401);
                 }
                 const grants = this.grants();
                 const grant = grants.create({
@@ -3167,6 +3270,7 @@ export class BetterAuthProvider implements AuthProvider {
                     return c.json(
                         {
                             error: 'The agent could not be connected. Connect again from your agent.',
+                            code: 'auth.consent_failed',
                         },
                         400,
                     );
@@ -3181,14 +3285,17 @@ export class BetterAuthProvider implements AuthProvider {
             c.json(
                 {
                     error: error instanceof Error ? error.message : 'Could not change this.',
+                    code: 'auth.account_not_created',
                 },
                 400,
             );
         const OWNER_ONLY = {
             error: 'This is the workspace owner’s account: only the owner can change it. The owner can make another admin the owner first.',
+            code: 'auth.owner_only',
         };
         const DEACTIVATED = {
             error: 'This person is deactivated. Reactivate them first.',
+            code: 'auth.person_deactivated',
         };
         // The account a route names (CB-390: admins manage every account).
         // `change`: the route acts on the account, so the workspace owner's is
@@ -3199,7 +3306,7 @@ export class BetterAuthProvider implements AuthProvider {
         const target = (c: Context<AppEnv>, change = false) => {
             const account = this.accounts().find((a) => a.id === c.req.param('id'));
             if (!account) {
-                return { response: c.json({ error: 'Account not found.' }, 404) };
+                return { response: c.json({ error: 'Account not found.', code: 'auth.account_not_found' }, 404) };
             }
             if (change && this.isOwner(account) && account.userId !== c.get('user').id) {
                 return { response: c.json(OWNER_ONLY, 403) };
@@ -3244,7 +3351,13 @@ export class BetterAuthProvider implements AuthProvider {
             const limitText = c.req.query('limit') || '50';
             const limit = /^\d{1,3}$/.test(limitText) ? Number(limitText) : 0;
             if ((before !== undefined && !cursor) || limit < 1 || limit > 200) {
-                return c.json({ error: 'Page with `before` from the last page and a limit from 1 to 200.' }, 400);
+                return c.json(
+                    {
+                        error: 'Page with `before` from the last page and a limit from 1 to 200.',
+                        code: 'auth.audit_page_invalid',
+                    },
+                    400,
+                );
             }
             const trail: PersonTrail =
                 account.userId && this.facts
@@ -3276,19 +3389,31 @@ export class BetterAuthProvider implements AuthProvider {
                 .strict()
                 .safeParse(await c.req.json().catch(() => null));
             if (!parsed.success) {
-                return c.json({ error: `Name the new owner (to), and any of: ${ASSET_KINDS.join(', ')}.` }, 400);
+                return c.json(
+                    errorBody(
+                        `Name the new owner (to), and any of: ${ASSET_KINDS.join(', ')}.`,
+                        'auth.transfer_invalid',
+                        {
+                            kinds: ASSET_KINDS.join(', '),
+                        },
+                    ),
+                    400,
+                );
             }
             const { account, response } = target(c, true);
             if (!account) {
                 return response;
             }
             if (!this.assets) {
-                return c.json({ error: 'Transfers aren’t available on this server.' }, 501);
+                return c.json(
+                    { error: 'Transfers aren’t available on this server.', code: 'auth.transfers_unavailable' },
+                    501,
+                );
             }
             const recipient = this.accounts().find((a) => a.id === parsed.data.to);
             const refusal = this.transferRefusal(account, recipient);
             if (refusal || !recipient) {
-                return c.json({ error: refusal ?? 'Account not found.' }, 400);
+                return c.json(accountRefusal(refusal ?? 'Account not found.'), 400);
             }
             try {
                 const kinds = await this.assets.transfer(
@@ -3307,7 +3432,16 @@ export class BetterAuthProvider implements AuthProvider {
                 // changed meanwhile, storage down) carry their status.
                 const status = (error as { status?: unknown }).status;
                 if (status === 400 || status === 409 || status === 503) {
-                    return c.json({ error: (error as Error).message }, status);
+                    // Their own code and params when they carry one (a `DataError`).
+                    const code = (error as { code?: unknown }).code;
+                    return c.json(
+                        errorBody(
+                            (error as Error).message,
+                            typeof code === 'string' && code ? code : 'auth.transfer_failed',
+                            errorParamsOf(error),
+                        ),
+                        status,
+                    );
                 }
                 throw error;
             }
@@ -3317,7 +3451,7 @@ export class BetterAuthProvider implements AuthProvider {
         // the same backup, checks and audit as `pnpm run purge --apply`.
         const inPerson = (c: Context<AppEnv>) =>
             c.get('serviceKey') || c.get('dataToken')
-                ? c.json({ error: 'People are removed in person, not with a key.' }, 403)
+                ? c.json({ error: 'People are removed in person, not with a key.', code: 'auth.purge_in_person' }, 403)
                 : undefined;
         app.post('/api/accounts/:id/purge/step-up', requireAdmin, async (c) => {
             const { account, response } = target(c, true);
@@ -3330,7 +3464,13 @@ export class BetterAuthProvider implements AuthProvider {
             }
             const challenge = await this.stepUp.begin(c.req.raw, c.get('user'), purgeDigest(account));
             if (!challenge) {
-                return c.json({ error: 'Confirming a removal needs your own signed-in session.' }, 401);
+                return c.json(
+                    {
+                        error: 'Confirming a removal needs your own signed-in session.',
+                        code: 'auth.purge_session_required',
+                    },
+                    401,
+                );
             }
             return c.json(challenge);
         });
@@ -3344,7 +3484,13 @@ export class BetterAuthProvider implements AuthProvider {
                 .strict()
                 .safeParse(await c.req.json().catch(() => null));
             if (!parsed.success) {
-                return c.json({ error: 'Say whether to apply it; to apply, type their name and confirm.' }, 400);
+                return c.json(
+                    {
+                        error: 'Say whether to apply it; to apply, type their name and confirm.',
+                        code: 'auth.purge_invalid',
+                    },
+                    400,
+                );
             }
             const { account, response } = target(c, true);
             if (!account) {
@@ -3355,10 +3501,13 @@ export class BetterAuthProvider implements AuthProvider {
                 return refused;
             }
             if (!this.purger) {
-                return c.json({ error: 'Permanent removal isn’t available on this server.' }, 501);
+                return c.json(
+                    { error: 'Permanent removal isn’t available on this server.', code: 'auth.purge_unavailable' },
+                    501,
+                );
             }
             if (!account.userId) {
-                return c.json({ error: 'This account has no app user to remove.' }, 400);
+                return c.json({ error: 'This account has no app user to remove.', code: 'auth.purge_no_user' }, 400);
             }
             const user = c.get('user');
             const own = this.purgeRefusal(account, user);
@@ -3373,39 +3522,45 @@ export class BetterAuthProvider implements AuthProvider {
                 return c.json(result);
             }
             if (own) {
-                return c.json({ error: own }, 409);
+                return c.json(accountRefusal(own), 409);
             }
             if (parsed.data.confirmName !== account.name) {
-                return c.json({ error: 'Type their name exactly as shown to confirm.' }, 400);
+                return c.json(
+                    { error: 'Type their name exactly as shown to confirm.', code: 'auth.confirm_name_mismatch' },
+                    400,
+                );
             }
             if (!parsed.data.stepUp) {
-                return c.json({ error: 'Confirm it’s you first (step-up).' }, 401);
+                return c.json({ error: 'Confirm it’s you first (step-up).', code: 'auth.step_up_required' }, 401);
             }
             const proof = await this.stepUp.finish(c.req.raw, user, purgeDigest(account), parsed.data.stepUp);
             if (!proof.ok) {
-                return c.json({ error: proof.error }, proof.status);
+                return c.json({ error: proof.error, code: proof.code }, proof.status);
             }
             // Read again: the account may have changed while they confirmed.
             const now = this.accounts().find((a) => a.id === account.id);
             const changed =
                 !now || now.userId !== account.userId || now.name !== account.name
-                    ? 'This account changed while you confirmed: check it again.'
+                    ? ACCOUNT_REFUSALS['auth.account_changed']
                     : this.purgeRefusal(now, user);
             if (changed) {
-                return c.json({ error: changed }, 409);
+                return c.json(accountRefusal(changed), 409);
             }
             try {
                 const done = await this.purger.apply(account.userId, user.id, { name: account.name });
                 const result: PersonPurgeResult = { accountId: account.id, name: account.name, ...done };
                 return c.json(result);
             } catch (error) {
-                return c.json({ error: error instanceof Error ? error.message : 'The purge failed.' }, 409);
+                return c.json(
+                    { error: error instanceof Error ? error.message : 'The purge failed.', code: 'auth.purge_failed' },
+                    409,
+                );
             }
         });
         app.post('/api/accounts', requireAdmin, async (c) => {
             const parsed = accountInput.safeParse(await c.req.json().catch(() => null));
             if (!parsed.success) {
-                return c.json({ error: 'Enter a name, a valid email and a role.' }, 400);
+                return c.json({ error: 'Enter a name, a valid email and a role.', code: 'auth.account_invalid' }, 400);
             }
             try {
                 const id = await this.createAccount(parsed.data);
@@ -3427,7 +3582,7 @@ export class BetterAuthProvider implements AuthProvider {
                 .strict()
                 .safeParse(await c.req.json().catch(() => null));
             if (!parsed.success) {
-                return c.json({ error: 'Unknown role.' }, 400);
+                return c.json({ error: 'Unknown role.', code: 'auth.role_unknown' }, 400);
             }
             const { account, response } = target(c, true);
             if (!account) {
@@ -3438,6 +3593,7 @@ export class BetterAuthProvider implements AuthProvider {
                 return c.json(
                     {
                         error: 'This account is an admin by AUTH_ADMIN_EMAILS; an admin can take it off that list under Settings → Access.',
+                        code: 'auth.admin_by_rule',
                     },
                     400,
                 );
@@ -3449,14 +3605,14 @@ export class BetterAuthProvider implements AuthProvider {
                     return OWNER_STAYS_ADMIN;
                 }
                 if (next === 'member' && this.lastAdmin(current)) {
-                    return 'Keep at least one admin.';
+                    return ACCOUNT_REFUSALS['auth.keep_one_admin'];
                 }
                 const context = await (await this.auth()).$context;
                 await context.internalAdapter.updateUser(account.id, { role: next });
                 return undefined;
             });
             if (changed) {
-                return c.json({ error: changed }, 400);
+                return c.json(accountRefusal(changed), 400);
             }
             if (isAdmin(account) && !isAdmin({ role: next }) && account.userId) {
                 await this.notifyAdminRevoked(account.userId);
@@ -3489,6 +3645,7 @@ export class BetterAuthProvider implements AuthProvider {
                 return c.json(
                     {
                         error: 'Sign-in links are turned off (Settings → Access). Make a password link instead.',
+                        code: 'auth.sign_in_links_off',
                     },
                     409,
                 );
@@ -3498,6 +3655,7 @@ export class BetterAuthProvider implements AuthProvider {
                 return c.json(
                     {
                         error: 'This person has no linked Telegram, or the bot is not running. Make a password link instead.',
+                        code: 'auth.no_telegram',
                     },
                     409,
                 );
@@ -3508,12 +3666,9 @@ export class BetterAuthProvider implements AuthProvider {
             });
             if (sent === undefined) {
                 return c.json(
-                    {
-                        error:
-                            sender.via === 'email'
-                                ? 'The mail server did not take the message.'
-                                : 'Telegram did not take the message.',
-                    },
+                    sender.via === 'email'
+                        ? { error: 'The mail server did not take the message.', code: 'auth.mail_not_sent' }
+                        : { error: 'Telegram did not take the message.', code: 'auth.telegram_not_sent' },
                     502,
                 );
             }
@@ -3521,6 +3676,7 @@ export class BetterAuthProvider implements AuthProvider {
                 return c.json(
                     {
                         error: 'Several links went to this person in the last 15 minutes. Try again later.',
+                        code: 'auth.person_link_rate_limited',
                     },
                     429,
                 );
@@ -3556,7 +3712,7 @@ export class BetterAuthProvider implements AuthProvider {
             }
             const device = this.devices().byId(c.req.param('deviceId'));
             if (device?.userId !== account.id) {
-                return c.json({ error: 'Device not found.' }, 404);
+                return c.json({ error: 'Device not found.', code: 'auth.device_not_found' }, 404);
             }
             const how = c.req.query('erase') === '1' ? 'revoked_and_erase' : 'revoked';
             await this.endDevices(account.id, c.get('user').id, how, 'admin_devices', { only: [device.id] });
@@ -3574,7 +3730,7 @@ export class BetterAuthProvider implements AuthProvider {
                 | { token: string; userAgent: string | null; deviceId: string | null }
                 | undefined;
             if (!session) {
-                return c.json({ error: 'Session not found.' }, 404);
+                return c.json({ error: 'Session not found.', code: 'auth.session_not_found' }, 404);
             }
             // Only this session: its device signs out (audited as the
             // admin's) if it was the device's last one.
@@ -3607,7 +3763,7 @@ export class BetterAuthProvider implements AuthProvider {
                 const current = this.accounts().find((entry) => entry.id === account.id) ?? account;
                 const refusal = this.deactivationRefusal(current);
                 if (refusal) {
-                    return c.json({ error: refusal }, 400);
+                    return c.json(accountRefusal(refusal), 400);
                 }
                 return c.json(await this.listed(await this.deactivate(account.id, c.get('user').id)));
             });
@@ -3626,11 +3782,11 @@ export class BetterAuthProvider implements AuthProvider {
         // owner stays an admin. Audited, and every admin is told.
         const ownerTransfer = (c: Context<AppEnv>, account: Account) => {
             if (c.get('serviceKey') || c.get('dataToken')) {
-                return 'Ownership is handed over in person, not with a key.';
+                return ACCOUNT_REFUSALS['auth.owner_in_person'];
             }
             const owner = this.ownerAccount();
             if (!owner || owner.userId !== c.get('user').id) {
-                return 'Only the workspace owner can make someone else the owner.';
+                return ACCOUNT_REFUSALS['auth.owner_transfer_owner_only'];
             }
             return this.ownerRefusal(account);
         };
@@ -3641,11 +3797,17 @@ export class BetterAuthProvider implements AuthProvider {
             }
             const refused = ownerTransfer(c, account);
             if (refused) {
-                return c.json({ error: refused }, 403);
+                return c.json(accountRefusal(refused), 403);
             }
             const challenge = await this.stepUp.begin(c.req.raw, c.get('user'), ownerDigest(account));
             if (!challenge) {
-                return c.json({ error: 'Confirming a new owner needs your own signed-in session.' }, 401);
+                return c.json(
+                    {
+                        error: 'Confirming a new owner needs your own signed-in session.',
+                        code: 'auth.owner_session_required',
+                    },
+                    401,
+                );
             }
             return c.json(challenge);
         });
@@ -3655,7 +3817,7 @@ export class BetterAuthProvider implements AuthProvider {
                 .strict()
                 .safeParse(await c.req.json().catch(() => null));
             if (!parsed.success) {
-                return c.json({ error: 'Type their name and confirm.' }, 400);
+                return c.json({ error: 'Type their name and confirm.', code: 'auth.owner_confirm_invalid' }, 400);
             }
             const { account, response } = target(c);
             if (!account) {
@@ -3663,25 +3825,28 @@ export class BetterAuthProvider implements AuthProvider {
             }
             const refused = ownerTransfer(c, account);
             if (refused) {
-                return c.json({ error: refused }, 403);
+                return c.json(accountRefusal(refused), 403);
             }
             if (parsed.data.confirmName !== account.name) {
-                return c.json({ error: 'Type their name exactly as shown to confirm.' }, 400);
+                return c.json(
+                    { error: 'Type their name exactly as shown to confirm.', code: 'auth.confirm_name_mismatch' },
+                    400,
+                );
             }
             if (!parsed.data.stepUp) {
-                return c.json({ error: 'Confirm it’s you first (step-up).' }, 401);
+                return c.json({ error: 'Confirm it’s you first (step-up).', code: 'auth.step_up_required' }, 401);
             }
             const user = c.get('user');
             const proof = await this.stepUp.finish(c.req.raw, user, ownerDigest(account), parsed.data.stepUp);
             if (!proof.ok) {
-                return c.json({ error: proof.error }, proof.status);
+                return c.json({ error: proof.error, code: proof.code }, proof.status);
             }
             // One at a time with role changes, leaving and deactivating: read
             // again, as either side may have changed while they confirmed.
             const changed = await this.oneMembershipChange(async () => {
                 const now = this.accounts().find((a) => a.id === account.id);
                 if (!now || now.userId !== account.userId || now.name !== account.name) {
-                    return 'This account changed while you confirmed: check it again.';
+                    return ACCOUNT_REFUSALS['auth.account_changed'];
                 }
                 const again = ownerTransfer(c, now);
                 if (again) {
@@ -3691,7 +3856,7 @@ export class BetterAuthProvider implements AuthProvider {
                 return undefined;
             });
             if (changed) {
-                return c.json({ error: changed }, 409);
+                return c.json(accountRefusal(changed), 409);
             }
             return c.json(await this.listed(this.accounts().find((a) => a.id === account.id)));
         });
@@ -3709,7 +3874,7 @@ export class BetterAuthProvider implements AuthProvider {
     private groupRoutes(app: Hono<AppEnv>) {
         const failed = (c: Context<AppEnv>, error: unknown) => {
             if (error instanceof GroupError) {
-                return c.json({ error: error.message }, error.status);
+                return c.json(errorBody(error.message, error.code, errorParamsOf(error)), error.status);
             }
             throw error;
         };
@@ -3718,7 +3883,13 @@ export class BetterAuthProvider implements AuthProvider {
         app.post('/api/groups', requireAdmin, async (c) => {
             const parsed = groupCreateSchema.safeParse(await c.req.json().catch(() => null));
             if (!parsed.success) {
-                return c.json({ error: 'Name the group (up to 60 characters) and choose its permissions.' }, 400);
+                return c.json(
+                    {
+                        error: 'Name the group (up to 60 characters) and choose its permissions.',
+                        code: 'auth.group_invalid',
+                    },
+                    400,
+                );
             }
             try {
                 const group = this.groups().create(parsed.data.name, parsed.data.permissions);
@@ -3731,7 +3902,13 @@ export class BetterAuthProvider implements AuthProvider {
         app.patch('/api/groups/:id', requireAdmin, async (c) => {
             const parsed = groupUpdateSchema.safeParse(await c.req.json().catch(() => null));
             if (!parsed.success) {
-                return c.json({ error: 'Give the group a name (up to 60 characters) or permissions.' }, 400);
+                return c.json(
+                    {
+                        error: 'Give the group a name (up to 60 characters) or permissions.',
+                        code: 'auth.group_change_invalid',
+                    },
+                    400,
+                );
             }
             try {
                 const group = this.groups().update(c.req.param('id'), parsed.data);
@@ -3804,7 +3981,7 @@ export class BetterAuthProvider implements AuthProvider {
      */
     deactivationRefusal(account: Account, { shell = false }: { shell?: boolean } = {}): string | undefined {
         if (this.lastAdmin(account)) {
-            return 'Keep at least one admin.';
+            return ACCOUNT_REFUSALS['auth.keep_one_admin'];
         }
         if (!shell && !account.deactivated && this.isOwner(account)) {
             return OWNER_STAYS_ADMIN;
@@ -3819,22 +3996,22 @@ export class BetterAuthProvider implements AuthProvider {
      */
     private transferRefusal(account: Account, recipient: Account | undefined): string | undefined {
         if (!account.userId) {
-            return 'This account has no app user: it owns nothing.';
+            return ACCOUNT_REFUSALS['auth.transfer_no_user'];
         }
         if (!recipient) {
-            return 'The new owner’s account was not found.';
+            return ACCOUNT_REFUSALS['auth.transfer_recipient_not_found'];
         }
         if (recipient.id === account.id || recipient.userId === account.userId) {
-            return 'Choose someone else as the new owner.';
+            return ACCOUNT_REFUSALS['auth.transfer_same_person'];
         }
         if (recipient.deactivated) {
-            return 'The new owner is deactivated: choose an active person.';
+            return ACCOUNT_REFUSALS['auth.transfer_recipient_deactivated'];
         }
         if (!recipient.userId) {
-            return 'The new owner hasn’t signed in yet: choose a person with an app user.';
+            return ACCOUNT_REFUSALS['auth.transfer_recipient_no_user'];
         }
         if (this.database().prepare('SELECT 1 FROM service_accounts WHERE userId=?').get(recipient.userId)) {
-            return 'A service account can’t own a person’s work: choose a person.';
+            return ACCOUNT_REFUSALS['auth.transfer_recipient_service_account'];
         }
         return undefined;
     }
@@ -3846,7 +4023,7 @@ export class BetterAuthProvider implements AuthProvider {
      */
     private purgeRefusal(account: Account, by: User): string | undefined {
         if (account.userId === by.id) {
-            return 'You can’t remove yourself.';
+            return ACCOUNT_REFUSALS['auth.purge_self'];
         }
         const last = this.deactivationRefusal(account);
         if (last) {
@@ -3856,7 +4033,7 @@ export class BetterAuthProvider implements AuthProvider {
             return OWNER_STAYS_ADMIN;
         }
         if (!account.deactivated) {
-            return 'Deactivate them first.';
+            return ACCOUNT_REFUSALS['auth.purge_deactivate_first'];
         }
         return undefined;
     }
@@ -3909,19 +4086,19 @@ export class BetterAuthProvider implements AuthProvider {
      */
     private ownerRefusal(account: Account): string | undefined {
         if (this.isOwner(account)) {
-            return 'They are the workspace owner already.';
+            return ACCOUNT_REFUSALS['auth.owner_already'];
         }
         if (account.deactivated) {
-            return 'Choose an active admin as the new owner.';
+            return ACCOUNT_REFUSALS['auth.owner_inactive'];
         }
         if (!this.companyAdmin(account)) {
-            return 'Only an admin can be the workspace owner: make them an admin first.';
+            return ACCOUNT_REFUSALS['auth.owner_not_admin'];
         }
         if (!account.userId) {
-            return 'The new owner hasn’t signed in yet: choose an admin with an app user.';
+            return ACCOUNT_REFUSALS['auth.owner_no_user'];
         }
         if (this.database().prepare('SELECT 1 FROM service_accounts WHERE userId=?').get(account.userId)) {
-            return 'A service account can’t own the workspace: choose a person.';
+            return ACCOUNT_REFUSALS['auth.owner_service_account'];
         }
         return undefined;
     }

@@ -162,12 +162,22 @@ export interface StepUpSession {
 }
 
 /** A step-up's outcome, as the routes answer it. */
+/** Why a step-up proof was refused, as the answer's code. */
+export type StepUpRefusalCode =
+    | 'sign_in'
+    | 'auth.step_up_expired'
+    | 'auth.step_up_locked'
+    | 'auth.step_up_password_wrong'
+    | 'auth.step_up_passkey_failed';
+
 export type StepUpResult =
     | { ok: true; method: StepUpMethod; session: StepUpSession }
     | {
           ok: false;
           status: 401 | 403 | 429;
           error: string;
+          /** The answer's code (docs/I18N.md, "Error codes"), beside `error`. */
+          code: StepUpRefusalCode;
           /** This failure counts towards the lock (a wrong password or passkey). */
           counted: boolean;
           /** This failure locked step-up for the rest of the window. */

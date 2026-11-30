@@ -1270,7 +1270,7 @@ it('has one admin tier: admins manage every account, and the operator role is re
         body: { role: 'operator' },
     });
     expect(granted.status).toBe(400);
-    expect(await granted.json()).toEqual({ error: 'Unknown role.' });
+    expect(await granted.json()).toEqual({ error: 'Unknown role.', code: 'auth.role_unknown' });
     expect(
         (await b.call(ada, '/api/accounts', { body: { email: 'oz@example.com', name: 'Oz', role: 'operator' } }))
             .status,
@@ -1283,10 +1283,11 @@ it('has one admin tier: admins manage every account, and the operator role is re
     expect(last.status).toBe(400);
     expect(await last.json()).toEqual({
         error: 'The workspace owner stays an active admin. Make another admin the owner first.',
+        code: 'auth.owner_stays_admin',
     });
     const gone = await b.call(ada, `/api/accounts/${id('ada@example.com')}`, { method: 'DELETE' });
     expect(gone.status).toBe(400);
-    expect(await gone.json()).toEqual({ error: 'Keep at least one admin.' });
+    expect(await gone.json()).toEqual({ error: 'Keep at least one admin.', code: 'auth.keep_one_admin' });
     // Olga, now a member, can't touch the owner's account in any case.
     expect((await b.call(olga, `/api/accounts/${id('ada@example.com')}`)).status).toBe(403);
 });
@@ -1791,6 +1792,7 @@ it('deactivates a person: sessions end, sign-in is refused, their content stays 
         expect(link.status).toBe(409);
         expect(await link.json()).toEqual({
             error: 'This person is deactivated. Reactivate them first.',
+            code: 'auth.person_deactivated',
         });
     }
     expect(
@@ -1982,11 +1984,12 @@ it('keeps the last active admin; deactivated ones are not counted (CB-390: one a
     const own = `/api/accounts/${id('olga@example.com')}`;
     const self = await b.call(olga, `${own}/deactivate`, { body: {} });
     expect(self.status).toBe(400);
-    expect(await self.json()).toEqual({ error: 'Keep at least one admin.' });
+    expect(await self.json()).toEqual({ error: 'Keep at least one admin.', code: 'auth.keep_one_admin' });
     // Olga, the first admin, is also the owner (CB-390).
     const stepDown = await b.call(olga, own, { method: 'PATCH', body: { role: 'member' } });
     expect(await stepDown.json()).toEqual({
         error: 'The workspace owner stays an active admin. Make another admin the owner first.',
+        code: 'auth.owner_stays_admin',
     });
     // A deactivated admin's role is no guard: demoting Ada is fine.
     const demote = await b.call(olga, `/api/accounts/${id('ada@example.com')}`, {
@@ -2021,6 +2024,7 @@ it('keeps at least one active admin when the others are deactivated', async () =
         expect(response.status).toBe(400);
         expect(await response.json()).toEqual({
             error: 'Keep at least one admin.',
+            code: 'auth.keep_one_admin',
         });
     }
     // Ada is the first admin, so the owner: her own demotion says so (CB-390).
@@ -2028,6 +2032,7 @@ it('keeps at least one active admin when the others are deactivated', async () =
     expect(demote.status).toBe(400);
     expect(await demote.json()).toEqual({
         error: 'The workspace owner stays an active admin. Make another admin the owner first.',
+        code: 'auth.owner_stays_admin',
     });
 });
 
@@ -2554,6 +2559,7 @@ it('lists what a person owns, hands it to another active person, then lets an ad
     expect((await b.call(adaJar, `/api/accounts/${eve.id}/deactivate`, { body: {} })).status).toBe(200);
     expect(await json<{ error: string }>(transfer({ to: eve.id }), 400)).toEqual({
         error: 'The new owner is deactivated: choose an active person.',
+        code: 'auth.transfer_recipient_deactivated',
     });
 
     // Deactivated, Carl still owns it all; the preview says so.
@@ -2633,7 +2639,7 @@ it('lists what a person owns, hands it to another active person, then lets an ad
             }),
             409,
         ),
-    ).toEqual({ error: 'Deactivate them first.' });
+    ).toEqual({ error: 'Deactivate them first.', code: 'auth.purge_deactivate_first' });
     // And under the write lock: an active person is never removed, even past the route's checks.
     await expect(b.provider['purger']!.apply(carl.userId, ola.userId, { name: 'Carl' })).rejects.toThrow(
         'no longer deactivated',

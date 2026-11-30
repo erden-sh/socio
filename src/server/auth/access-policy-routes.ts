@@ -13,10 +13,16 @@ import { AccessPolicyError, type AccessPolicyService } from './access-policy.js'
  */
 const adminInPerson: MiddlewareHandler<AppEnv> = async (c, next) => {
     if (c.get('serviceKey') || c.get('dataToken')) {
-        return c.json({ error: 'The access policy is changed in person, not with a key.' }, 403);
+        return c.json(
+            { error: 'The access policy is changed in person, not with a key.', code: 'auth.policy_in_person' },
+            403,
+        );
     }
     if (!isAdmin(c.get('user'))) {
-        return c.json({ error: 'Only an admin can see or change the access policy.' }, 403);
+        return c.json(
+            { error: 'Only an admin can see or change the access policy.', code: 'auth.policy_admin_only' },
+            403,
+        );
     }
     await next();
 };
@@ -26,6 +32,7 @@ const failed = (c: Context<AppEnv>, error: unknown) => {
         return c.json(
             {
                 error: error.message,
+                code: error.code,
                 ...(error.impact ? { impact: error.impact } : {}),
             },
             error.status,

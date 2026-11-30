@@ -112,6 +112,7 @@ export const expiredStepUp = (): StepUpResult => ({
     ok: false,
     status: 403,
     error: STEP_UP_EXPIRED,
+    code: 'auth.step_up_expired',
     counted: false,
     locked: false,
 });

@@ -62,7 +62,7 @@ const MOVED: Readonly<Record<string, readonly string[]>> = {
     operator: ['src/server/operator'],
     updates: ['src/server/updates'],
     web: ['src/server/web'],
-    // The shared HTTP glue: the guards, the fallbacks and composition's routes (auth's are later).
+    // The shared HTTP glue: the guards, the fallbacks and composition's routes.
     access: ['packages/foundation/src/http/guards.ts'],
     api: ['src/server/web/mount.ts', 'src/server/operator/operator-routes.ts'],
     http: [
@@ -88,6 +88,8 @@ const MOVED: Readonly<Record<string, readonly string[]>> = {
     souls: ['src/server/souls'],
     context: ['src/server/context'],
     inference: ['src/server/inference'],
+    // Sign-in and accounts: Socio's own answers (Better Auth's own codes pass through as they are).
+    auth: ['src/server/auth', 'src/server/composition/http/auth.ts'],
 };
 
 /**

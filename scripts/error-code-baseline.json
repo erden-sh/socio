@@ -1,13 +1,9 @@
 {
     "$comment": "Error answers without a code, by file (scripts/check-error-codes.mjs). Written by `node scripts/check-error-codes.mjs --write`. Counts only fall.",
-    "total": 75,
+    "total": 7,
     "files": {
         "packages/foundation/src/operations/require-admin-person.ts": 1,
-        "src/server/auth/access-policy-routes.ts": 3,
-        "src/server/auth/better-auth.ts": 63,
-        "src/server/auth/mock.ts": 1,
         "src/server/cloud/routes.ts": 1,
-        "src/server/composition/http/auth.ts": 1,
         "src/server/docs/http.ts": 1,
         "src/server/domains/routes.ts": 1,
         "src/server/dots/dot-admin.ts": 1,
