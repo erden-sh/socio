@@ -32,7 +32,7 @@ import { SandboxSettingRows } from './infra/rows.js';
 export class SandboxSettingsError extends Error {
     constructor(
         message: string,
-        readonly code?: string,
+        readonly code: string,
         params?: ErrorParams,
         options?: ErrorOptions,
     ) {

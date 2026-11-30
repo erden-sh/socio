@@ -63,10 +63,7 @@ export function sessionRoutes(parts: SessionRoutesParts) {
             return c.json(await parts.sessions().settings.save(body, c.get('user').id));
         } catch (error) {
             if (error instanceof SandboxSettingsError) {
-                return c.json(
-                    error.code ? errorBody(error.message, error.code, errorParamsOf(error)) : { error: error.message },
-                    400,
-                );
+                return c.json(errorBody(error.message, error.code, errorParamsOf(error)), 400);
             }
             throw error;
         }
@@ -156,7 +153,11 @@ export function sessionRoutes(parts: SessionRoutesParts) {
             return c.json(outcome);
         } catch (error) {
             if (error instanceof CodingRefusal) {
-                return c.json(error.code ? errorBody(error.message, error.code) : { error: error.message }, 409);
+                // A refusal without its own code (most are socios' tool results): the generic one.
+                return c.json(
+                    errorBody(error.message, error.code ?? 'coding.control_refused', errorParamsOf(error)),
+                    409,
+                );
             }
             throw error;
         }

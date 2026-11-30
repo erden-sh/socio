@@ -25,7 +25,7 @@ import { OptionRows } from './infra/g5-rows.js';
 export class GatewayOptionsError extends Error {
     constructor(
         message: string,
-        readonly code?: string,
+        readonly code: string,
         params?: ErrorParams,
     ) {
         super(message);

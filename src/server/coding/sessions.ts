@@ -4,8 +4,10 @@ import { nextTurn } from '@socio/data/events';
 import { transaction } from '@socio/data/open';
 import { personSeedOf } from '@socio/data/person-seed';
 import { redactSocioTokens } from '@socio/foundation/actors/redact';
+import { withErrorParams } from '@socio/foundation/http/error-body';
 import type { DotTurn } from '@socio/foundation/turns/turn';
 import type { ActorDenyReason, ActorRevokeReason, ActorScope, Audience } from '@socio/shared/actor-scopes';
+import type { ErrorParams } from '@socio/shared/api-error';
 import { personalModelId } from '@socio/shared/coding/coding-gateway';
 import { CODING_BRANCH } from '@socio/shared/coding/coding-repos';
 import {
@@ -130,8 +132,11 @@ export class CodingRefusal extends Error {
         message: string,
         /** The answer's error code (`coding.<reason>`), where a route answers it. */
         readonly code?: string,
+        /** The values its English names, kept off the error's enumerable fields (`withErrorParams`). */
+        params?: ErrorParams,
     ) {
         super(message);
+        withErrorParams(this, params);
     }
 }
 
@@ -1740,7 +1745,10 @@ export class CodingSessions implements SessionsShape {
 
     private live(session: SessionRecord) {
         if (session.state === 'ended') {
-            throw new CodingRefusal('context_closed', `This session has ended (${session.endReason ?? 'ended'}).`);
+            const reason = session.endReason ?? 'ended';
+            throw new CodingRefusal('context_closed', `This session has ended (${reason}).`, 'coding.session_ended', {
+                reason,
+            });
         }
     }
 

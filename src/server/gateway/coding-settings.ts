@@ -129,7 +129,7 @@ export class CodingSettingsError extends Error {
     constructor(
         message: string,
         readonly status: 400 | 404 = 400,
-        readonly code?: string,
+        readonly code: string,
         params?: ErrorParams,
     ) {
         super(message);

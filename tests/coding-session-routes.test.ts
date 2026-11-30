@@ -287,6 +287,21 @@ it('rejects bad host controls: 404 for another person, 400 for an unknown op, 40
     expect((await world.post(`/sessions/${session!.id}/control`, { op: 'steer' })).status).toBe(409);
 });
 
+it('answers a control on a session that just ended with its code and why it ended', async () => {
+    const world = await setup({ hostMode: true });
+    const { session } = await world.started();
+    await eventually(() => world.service.sessions.get(session!.id)!.state === 'ready');
+    // The session ends between the card's render and the person's click.
+    await world.service.end(session!.id, 'stopped', 'system');
+    const answer = await world.post(`/sessions/${session!.id}/control`, { op: 'interrupt' });
+    expect(answer.status).toBe(409);
+    expect(await answer.json()).toEqual({
+        error: 'This session has ended (stopped).',
+        code: 'coding.session_ended',
+        params: { reason: 'stopped' },
+    });
+});
+
 /** Inserts one gateway_exchanges row for a session, for the viewer/export tests. */
 function logExchange(world: Awaited<ReturnType<typeof setup>>, sessionId: string, seq: number) {
     world.connection

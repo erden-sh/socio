@@ -1313,7 +1313,9 @@
         "host_not_running": "This session’s agent host is not running.",
         "steer_message_missing": "Steering needs a message.",
         "rollback_turn_missing": "Rollback needs a turn to roll back to.",
-        "fork_turn_missing": "Fork needs a turn to fork from."
+        "fork_turn_missing": "Fork needs a turn to fork from.",
+        "session_ended": "This session has ended ({{reason}}).",
+        "control_refused": "The session refused this control."
     },
     "computers": {
         "socio_not_found": "Socio not found.",

@@ -848,9 +848,7 @@ export function gitSettingsRoutes(sources: GatewaySources): Hono<AppEnv> | undef
         if (error instanceof RepositorySettingError) {
             return {
                 status: error.status,
-                body: error.code
-                    ? errorBody(error.message, error.code, errorParamsOf(error))
-                    : { error: error.message },
+                body: errorBody(error.message, error.code, errorParamsOf(error)),
             };
         }
         throw error;
