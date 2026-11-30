@@ -679,8 +679,8 @@ export class QueryRunner {
                                   error.status,
                                   error.code,
                                   {
-                                      ...errorParamsOf(error),
                                       statement: reply.index + 1,
+                                      ...errorParamsOf(error),
                                   },
                               )
                             : error,

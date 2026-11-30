@@ -1855,8 +1855,8 @@ export class DatasetEngine {
                 if (error instanceof DataError) {
                     // The statement's own reason, by its code, with which statement it was.
                     throw new DataError(`Statement ${index + 1}: ${error.message}`, error.status, error.code, {
-                        ...errorParamsOf(error),
                         statement: index + 1,
+                        ...errorParamsOf(error),
                     });
                 }
                 throw error;

@@ -4,6 +4,7 @@ import { dirname } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { errorParamsOf } from '@socio/foundation/http/error-body';
 import { WORKSPACE_OWNER_ID, nonPersonOwnerId, type DataSpaceState, type QueryResult } from '@socio/shared/data-types';
 import type { PluginBindingPlan, PluginNeedPlan } from '@socio/shared/plugins/bindings';
 
@@ -360,6 +361,33 @@ describe('workspace-allocated plugin datasets (CB-451)', () => {
         expect(f.platform.plugins.get('misfit')).toBeUndefined();
     });
 
+    it('names the reader’s need, not the writer’s, when binding a writer would break a reader', async () => {
+        const { f, datasetId } = await eventsWorld();
+        await f.platform.plugins.install('dashboards', {}, { bindings: { bookings: { datasetId } } });
+        await f.platform.plugins.uninstall('events');
+        // A new writer whose need retypes a column the reader expects.
+        offer(f, 'breaker', 'Breaker', [
+            {
+                name: 'events',
+                access: 'write',
+                tables: [
+                    {
+                        ...EVENTS_TABLE,
+                        columns: EVENTS_TABLE.columns.map((column) =>
+                            column.name === 'stated_total' ? { ...column, type: 'TEXT' } : column,
+                        ),
+                    },
+                ],
+            },
+        ]);
+        const refused = await f.platform.plugins
+            .install('breaker', {}, { bindings: { events: { datasetId } } })
+            .catch((error: unknown) => error);
+        expect((refused as Error).message).toMatch(/^The need “events”: .*would break Dashboards.*its need “bookings”/);
+        expect(refused).toMatchObject({ code: 'dataspace.reader_would_break' });
+        expect(errorParamsOf(refused)).toMatchObject({ dataset: 'events', plugin: 'Dashboards', need: 'bookings' });
+    });
+
     it('refuses a writer’s schema change that would break a reader, naming the reader', async () => {
         const { f, datasetId } = await eventsWorld();
         await f.platform.plugins.install('dashboards', {}, { bindings: { bookings: { datasetId } } });
@@ -384,9 +412,14 @@ describe('workspace-allocated plugin datasets (CB-451)', () => {
             ],
             '2.0.0',
         );
-        await expect(updateAcked(f.platform.plugins, 'events', 'alice')).rejects.toThrow(
+        const refused = await updateAcked(f.platform.plugins, 'events', 'alice').catch((error: unknown) => error);
+        expect(refused).toBeInstanceOf(Error);
+        expect((refused as Error).message).toMatch(
             /would break Dashboards, which reads it \(its need “bookings”\): column "events.stated_total" is TEXT, expected REAL/,
         );
+        // Its code and params name the reader's need, not the writer's (docs/I18N.md, "Error codes").
+        expect(refused).toMatchObject({ code: 'dataspace.reader_would_break' });
+        expect(errorParamsOf(refused)).toMatchObject({ dataset: 'events', plugin: 'Dashboards', need: 'bookings' });
         expect(f.platform.plugins.get('events')).toMatchObject({ version: '1.0.0' });
         // Disabled, the update is checked the same way before it is adopted.
         await f.platform.plugins.setEnabled('events', false);

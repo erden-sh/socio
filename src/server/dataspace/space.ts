@@ -1342,10 +1342,11 @@ export class DataSpace implements DataSpaceShape {
                     }
                     const problem = this.needProblem(pluginId, declared, row);
                     if (problem) {
-                        // The problem's own reason, by its code, with the need it is for.
+                        // The problem's own reason, by its code and its own params: they
+                        // win over the need it is for (a reader's `need`, CB-451).
                         throw new DataError(`${named}: ${problem.message}`, 409, problem.code, {
-                            ...errorParamsOf(problem),
                             need: declared.name,
+                            ...errorParamsOf(problem),
                         });
                     }
                     target = row;
@@ -1716,11 +1717,12 @@ export class DataSpace implements DataSpaceShape {
                                 error instanceof DataError && error.code
                                     ? error.code
                                     : 'dataspace.manifest_column_refused',
+                                // The column refusal's own params win over where it was.
                                 {
-                                    ...errorParamsOf(error),
                                     dataset: row.name,
                                     table: table.name,
                                     column: column.name,
+                                    ...errorParamsOf(error),
                                 },
                             );
                         }
@@ -4725,8 +4727,8 @@ export class DataSpace implements DataSpaceShape {
                     if (error instanceof DataError) {
                         // The statement's own reason, by its code, with which statement it was.
                         throw new DataError(`Statement ${index + 1}: ${error.message}`, error.status, error.code, {
-                            ...errorParamsOf(error),
                             statement: index + 1,
+                            ...errorParamsOf(error),
                         });
                     }
                     throw error;
