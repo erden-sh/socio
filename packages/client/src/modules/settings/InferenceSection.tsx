@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import { useTranslation } from '@socio/i18n/react';
 import type { ByoConnectStep, UserInferenceKind, UserInferenceState } from '@socio/shared/inference';
 
+import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 
 import { Badge } from '@/components/ui/badge';
@@ -17,8 +18,6 @@ const STATE_KEYS = {
     disconnected: 'settings.inference:state.disconnected',
 } as const satisfies Record<UserInferenceKind['state'], string>;
 
-const failed = (e: unknown, fallback: string) => toast.error(e instanceof Error ? e.message : fallback);
-
 /**
  * Settings → Account → Inference: the subscriptions an
  * operator lets users connect (ChatGPT among them), with Connect,
@@ -28,6 +27,9 @@ const failed = (e: unknown, fallback: string) => toast.error(e instanceof Error 
  */
 export function InferenceSection() {
     const { t } = useTranslation(['settings.inference']);
+    // A failure in the reader's words (`useErrorText`): stable across renders.
+    const message = useErrorText();
+    const failed = useCallback((e: unknown, fallback: string) => toast.error(message(e, fallback)), [message]);
     const [state, setState] = useState<UserInferenceState>();
     const [step, setStep] = useState<{ kind: string } & ByoConnectStep>();
     const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -36,7 +38,7 @@ export function InferenceSection() {
             api<UserInferenceState>('/me/inference')
                 .then(setState)
                 .catch((e) => failed(e, t('settings.inference:loadFailed'))),
-        [t],
+        [t, failed],
     );
     useEffect(() => {
         void load();

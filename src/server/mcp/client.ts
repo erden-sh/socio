@@ -50,7 +50,12 @@ export async function withMcpClient<T>(
             reconnectionDelayGrowFactor: 1,
         },
         fetch: async (input, init) => {
-            mcpAssert(String(input) === options.url, 'External protocol request changed its destination.');
+            mcpAssert(
+                String(input) === options.url,
+                'External protocol request changed its destination.',
+                400,
+                'mcp.destination_changed',
+            );
             const response = await options.fetch(input, {
                 ...init,
                 signal: AbortSignal.any([options.signal, ...(init?.signal ? [init.signal] : [])]),
@@ -84,11 +89,22 @@ export async function listMcpCatalog(
             timeout: MCP_LIMITS.requestMs,
         });
         tools.push(...response.tools);
-        mcpAssert(tools.length <= MCP_LIMITS.tools, 'The external server exposes too many tools.');
+        mcpAssert(
+            tools.length <= MCP_LIMITS.tools,
+            'The external server exposes too many tools.',
+            400,
+            'mcp.tool_limit',
+            { max: MCP_LIMITS.tools },
+        );
         if (!response.nextCursor) {
             return reviewMcpCatalog(tools);
         }
-        mcpAssert(!seen.has(response.nextCursor), 'The external tool catalog repeated its cursor.');
+        mcpAssert(
+            !seen.has(response.nextCursor),
+            'The external tool catalog repeated its cursor.',
+            400,
+            'mcp.catalog_cursor_repeated',
+        );
         seen.add(response.nextCursor);
         cursor = response.nextCursor;
     }

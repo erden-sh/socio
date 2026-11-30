@@ -19,6 +19,7 @@ import {
 import { LogRedactor, secretSettings } from '@socio/foundation/apps/log-redact';
 import type { AppsSettings } from '@socio/foundation/apps/settings';
 import { DataError } from '@socio/foundation/dataspace/data-error';
+import { errorParamsOf } from '@socio/foundation/http/error-body';
 import type { ActorRevokeReason } from '@socio/shared/actor-scopes';
 import { DEFAULT_APP_LOG_RETENTION, type AppLogRetention } from '@socio/shared/apps/app-log-retention';
 import { manifestChanges, parseAppManifest, type AppManifest } from '@socio/shared/apps/app-manifest';
@@ -202,6 +203,7 @@ export class AppPromotions {
             throw new AppError(
                 'The workspace app runtime is not set up here (APPS_RUNTIME_URL); apps can be packaged but not promoted.',
                 503,
+                'apps.runtime_not_set_up',
             );
         }
         return this.options.runtime;
@@ -209,7 +211,7 @@ export class AppPromotions {
     private owned(id: string, userId: string) {
         const app = this.apps.get(id);
         if (!app || app.ownerUserId !== userId) {
-            throw new AppError('App not found.', 404);
+            throw new AppError('App not found.', 404, 'apps.not_found');
         }
         return app;
     }
@@ -273,12 +275,22 @@ export class AppPromotions {
             );
         } catch (error) {
             if (error instanceof DataError && error.status === 503) {
-                throw new AppError(error.message, 503);
+                throw new AppError(error.message, 503, error.code, errorParamsOf(error));
             }
-            throw new AppError(`Version ${row.version}'s bundle is gone from the data space; package it again.`, 409);
+            throw new AppError(
+                `Version ${row.version}'s bundle is gone from the data space; package it again.`,
+                409,
+                'apps.bundle_gone',
+                { version: row.version },
+            );
         }
         if (sha(bytes) !== row.sha256) {
-            throw new AppError(`Version ${row.version}'s bundle doesn't match its checksum; package it again.`, 409);
+            throw new AppError(
+                `Version ${row.version}'s bundle doesn't match its checksum; package it again.`,
+                409,
+                'apps.bundle_checksum_mismatch',
+                { version: row.version },
+            );
         }
         return bytes;
     }
@@ -334,7 +346,9 @@ export class AppPromotions {
         try {
             await this.options.data.putFile({ kind: 'user', userId }, path, packed.bytes, 'application/gzip');
         } catch (error) {
-            throw new AppError(message(error), error instanceof DataError && error.status === 503 ? 503 : 413);
+            throw error instanceof DataError
+                ? new AppError(error.message, error.status === 503 ? 503 : 413, error.code, errorParamsOf(error))
+                : new AppError(message(error), 413);
         }
         await this.write('package app', async () => {
             await this.repos.versions.add({
@@ -628,7 +642,11 @@ export class AppPromotions {
         const app = this.owned(id, userId);
         const row = version ? this.versionRow(id, version) : this.latest(id);
         if (!row) {
-            throw new AppError('Nothing is packaged yet: ask the socio to package the app (app_package).', 409);
+            throw new AppError(
+                'Nothing is packaged yet: ask the socio to package the app (app_package).',
+                409,
+                'apps.nothing_packaged',
+            );
         }
         const rows = this.versionRows(id);
         const before = rows.find((item) => item.version < row.version);
@@ -665,31 +683,60 @@ export class AppPromotions {
                 throw new AppError(
                     `The dataset “${dataset.ref}” the manifest names no longer exists; package a version without it.`,
                     409,
+                    'apps.dataset_missing',
+                    { dataset: dataset.ref },
                 );
             }
             // A company socio's shared data, only for someone who may see it
             // (CB-229): never a way into it, whatever the choice (CB-354).
             if (dataset.sharedArea && !this.options.data.canSeeShared(app.ownerUserId, app.dotId)) {
+                const socio = this.options.workspace.dot(app.dotId)?.name ?? 'the socio';
                 throw new AppError(
-                    `You can’t see ${this.options.workspace.dot(app.dotId)?.name ?? 'the socio'}’s shared data, so this app can’t be promoted with it. Package a version that doesn’t use “scratch”, or ask an admin to promote it.`,
+                    `You can’t see ${socio}’s shared data, so this app can’t be promoted with it. Package a version that doesn’t use “scratch”, or ask an admin to promote it.`,
                     403,
+                    'apps.shared_data_hidden',
+                    { socio },
                 );
             }
             if (!choice) {
-                throw new AppError(`Choose what happens to “${dataset.name}”: ${dataset.choices.join(', ')}.`);
+                const choices = dataset.choices.join(', ');
+                throw new AppError(
+                    `Choose what happens to “${dataset.name}”: ${choices}.`,
+                    400,
+                    'apps.dataset_choice_missing',
+                    { dataset: dataset.name, choices },
+                );
             }
             if (!dataset.choices.includes(choice.choice)) {
-                throw new AppError(`“${dataset.name}” can be ${dataset.choices.join(' or ')}, not ${choice.choice}.`);
+                const choices = dataset.choices.join(' or ');
+                throw new AppError(
+                    `“${dataset.name}” can be ${choices}, not ${choice.choice}.`,
+                    400,
+                    'apps.dataset_choice_invalid',
+                    { dataset: dataset.name, choices, choice: choice.choice },
+                );
             }
             if (choice.choice === 'share' && !spaces.some((s) => s.id === choice.spaceId)) {
-                throw new AppError(`Choose the Space to share “${dataset.name}” with.`);
+                throw new AppError(
+                    `Choose the Space to share “${dataset.name}” with.`,
+                    400,
+                    'apps.share_space_missing',
+                    { dataset: dataset.name },
+                );
             }
             // Only a Space's editors place a dataset in it (CB-451), checked
             // before anything moves: a moved table can't be moved back.
             this.requirePlacing(app, choice);
             const name = (choice.name ?? '').trim();
             if (name && (name.length > 80 || !LINE.test(name))) {
-                throw new AppError('A dataset name is one line of up to 80 characters.');
+                throw new AppError(
+                    'A dataset name is one line of up to 80 characters.',
+                    400,
+                    'apps.dataset_name_invalid',
+                    {
+                        max: 80,
+                    },
+                );
             }
             return { dataset, choice: { ...choice, name } };
         });
@@ -701,7 +748,7 @@ export class AppPromotions {
             choice.spaceId &&
             !this.options.workspace.spaceAccess.canEdit(choice.spaceId, app.ownerUserId)
         ) {
-            throw new AppError(SPACE_PLACE_REFUSED, 403);
+            throw new AppError(SPACE_PLACE_REFUSED, 403, 'dataspace.space_place_refused');
         }
     }
     private checkEnv(manifest: AppManifest, env: Record<string, string>) {
@@ -709,10 +756,13 @@ export class AppPromotions {
         const out: Record<string, string> = {};
         for (const [name, value] of Object.entries(env ?? {})) {
             if (!names.includes(name)) {
-                throw new AppError(`The manifest has no setting ${name}.`);
+                throw new AppError(`The manifest has no setting ${name}.`, 400, 'apps.env_unknown', { name });
             }
             if (typeof value !== 'string' || value.length > 300 || !LINE.test(value)) {
-                throw new AppError(`${name} is one line of up to 300 characters.`);
+                throw new AppError(`${name} is one line of up to 300 characters.`, 400, 'apps.env_invalid', {
+                    name,
+                    max: 300,
+                });
             }
             out[name] = value;
         }
@@ -814,7 +864,7 @@ export class AppPromotions {
                 });
             } catch (error) {
                 if (error instanceof DataError) {
-                    throw new AppError(error.message, 409);
+                    throw new AppError(error.message, 409, error.code, errorParamsOf(error));
                 }
                 throw error;
             }
@@ -930,7 +980,7 @@ export class AppPromotions {
         const runtime = this.requireRuntime();
         const row = this.versionRow(app.id, version);
         if (!row) {
-            throw new AppError(`Version ${version} doesn't exist.`, 404);
+            throw new AppError(`Version ${version} doesn't exist.`, 404, 'apps.version_not_found', { version });
         }
         this.statuses.delete(app.id);
         try {
@@ -958,8 +1008,12 @@ export class AppPromotions {
             });
             return started;
         } catch (error) {
-            if (error instanceof RuntimeRefused || error instanceof RuntimeUnavailable) {
-                throw new AppError(error.message, error instanceof RuntimeRefused ? 409 : 503);
+            // The runtime's own words: a code for the situation (docs/I18N.md).
+            if (error instanceof RuntimeRefused) {
+                throw new AppError(error.message, 409, 'apps.runtime_refused');
+            }
+            if (error instanceof RuntimeUnavailable) {
+                throw new AppError(error.message, 503, 'apps.runtime_unavailable');
             }
             throw error;
         }
@@ -975,6 +1029,8 @@ export class AppPromotions {
                 throw new AppError(
                     `The runtime refused version ${row.version}: ${error.message}`,
                     error instanceof RuntimeRefused ? 409 : 503,
+                    'apps.version_refused',
+                    { version: row.version },
                 );
             }
             throw error;
@@ -1159,12 +1215,18 @@ export class AppPromotions {
     private checkPromote(userId: string, input: PromotePayload) {
         const app = this.owned(input.appId, userId);
         if (app.status === 'promoted' || app.status === 'unpublished') {
-            throw new AppError('This app is promoted already; propose a new version with app_update.', 409);
+            throw new AppError(
+                'This app is promoted already; propose a new version with app_update.',
+                409,
+                'apps.already_promoted',
+            );
         }
         this.requireRuntime();
         const row = this.versionRow(app.id, input.version);
         if (!row) {
-            throw new AppError(`Version ${input.version} doesn't exist.`, 404);
+            throw new AppError(`Version ${input.version} doesn't exist.`, 404, 'apps.version_not_found', {
+                version: input.version,
+            });
         }
         const manifest = JSON.parse(row.manifest) as AppManifest;
         const checked = this.checkChoices(app, this.planDatasets(app, manifest), input.datasets ?? []);
@@ -1350,7 +1412,7 @@ export class AppPromotions {
     async rollback(id: string, userId: string) {
         const app = this.owned(id, userId);
         if (app.status !== 'promoted' || !app.previousVersion || !app.liveVersion) {
-            throw new AppError('There is no previous version to roll back to.', 409);
+            throw new AppError('There is no previous version to roll back to.', 409, 'apps.no_previous_version');
         }
         await this.runAndReset(app, app.previousVersion);
         await this.repos.apps.setVersions(id, app.previousVersion, app.liveVersion, Date.now());
@@ -1366,7 +1428,7 @@ export class AppPromotions {
     async unpublish(id: string, userId: string) {
         const app = this.owned(id, userId);
         if (app.status !== 'promoted') {
-            throw new AppError('Only a promoted app can be unpublished.', 409);
+            throw new AppError('Only a promoted app can be unpublished.', 409, 'apps.unpublish_not_promoted');
         }
         await this.repos.apps.setStatus(id, 'unpublished', Date.now());
         this.dropToken(id);
@@ -1388,7 +1450,7 @@ export class AppPromotions {
     async publish(id: string, userId: string) {
         const app = this.owned(id, userId);
         if (app.status !== 'unpublished' || !app.liveVersion) {
-            throw new AppError('Only an unpublished app can be published again.', 409);
+            throw new AppError('Only an unpublished app can be published again.', 409, 'apps.publish_not_unpublished');
         }
         await this.repos.apps.setStatus(id, 'promoted', Date.now());
         // A new envelope key: nothing signed before the unpublish verifies.
@@ -1471,7 +1533,11 @@ export class AppPromotions {
     async logs(app: AppRecord) {
         const id = app.id;
         if (app.status !== 'promoted' && app.status !== 'unpublished') {
-            throw new AppError('Logs are for promoted apps; an ephemeral app logs in its computer.', 409);
+            throw new AppError(
+                'Logs are for promoted apps; an ephemeral app logs in its computer.',
+                409,
+                'apps.logs_not_promoted',
+            );
         }
         try {
             return await this.requireRuntime().logs(id, 300);
@@ -1482,7 +1548,8 @@ export class AppPromotions {
             if (error instanceof AppError) {
                 throw error;
             }
-            throw new AppError(message(error), 503);
+            // The runtime's own words: a code for the situation (docs/I18N.md).
+            throw new AppError(message(error), 503, 'apps.logs_unavailable');
         }
     }
 

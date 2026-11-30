@@ -8,7 +8,7 @@ import type { McpConnectionsState } from '@socio/shared/mcp-connections';
 import { api } from '../src/lib/api';
 import { McpConnectionsSection } from '../src/modules/settings/McpConnectionsSection';
 
-vi.mock('../src/lib/api', () => ({ api: vi.fn() }));
+vi.mock('../src/lib/api', async (actual) => ({ ...(await actual<typeof import('../src/lib/api')>()), api: vi.fn() }));
 declare global {
     var IS_REACT_ACT_ENVIRONMENT: boolean;
 }

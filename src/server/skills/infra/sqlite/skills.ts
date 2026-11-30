@@ -4,12 +4,13 @@ import { and, asc, desc, eq, isNull, type SQL } from 'drizzle-orm';
 
 import { skillDocument } from '@socio/shared/chat/chat-skills';
 
-import type {
-    SkillContent,
-    SkillProvenance,
-    SkillRevision,
-    WorkspaceSkill,
-    WorkspaceSkillsRepository,
+import {
+    SkillImportError,
+    type SkillContent,
+    type SkillProvenance,
+    type SkillRevision,
+    type WorkspaceSkill,
+    type WorkspaceSkillsRepository,
 } from '../../contract.js';
 import { provenanceKey, provenanceOf } from '../../domain/repositories.js';
 
@@ -166,7 +167,10 @@ export class SqliteSkillsRepository extends SqliteRepository implements Workspac
                 found?.id !== expected?.id ||
                 found?.sha256 !== expected?.sha256
             ) {
-                throw new Error('The workspace skill changed since preview. Preview the import again.');
+                throw new SkillImportError(
+                    'The workspace skill changed since preview. Preview the import again.',
+                    'skills.import_skill_changed',
+                );
             }
             const prior = found && provenanceOf(found);
             if (

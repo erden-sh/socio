@@ -4,6 +4,7 @@ import { useTranslation } from '@socio/i18n/react';
 import type { CodingThreadEventView, CodingThreadEventsPage } from '@socio/shared/coding/coding-sessions';
 import { inertText } from '@socio/shared/text/inert-text';
 
+import { useErrorText } from '../../i18n/error-text';
 import { api, ApiError } from '../../lib/api';
 
 import { Badge } from '@/components/ui/badge';
@@ -140,6 +141,7 @@ export function CodingThreadTranscript({
     const latestT = useRef(t);
     latestT.current = t;
     const eventLabel = useEventLabel();
+    const message = useErrorText();
     const [events, setEvents] = useState<CodingThreadEventView[]>([]);
     const [error, setError] = useState<string | null>(null);
     const [after, setAfter] = useState(0);
@@ -202,11 +204,8 @@ export function CodingThreadTranscript({
             await api(`/gateway/sessions/${encodeURIComponent(id)}/control`, 'POST', { op, ...body });
             setError(null);
         } catch (failure) {
-            setError(
-                failure instanceof ApiError && failure.message
-                    ? failure.message
-                    : latestT.current('coding.session:transcript.control-failed'),
-            );
+            const fallback = latestT.current('coding.session:transcript.control-failed');
+            setError(failure instanceof ApiError ? message(failure, fallback) : fallback);
         } finally {
             setBusy(null);
         }

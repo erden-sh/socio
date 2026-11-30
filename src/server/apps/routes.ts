@@ -2,11 +2,12 @@ import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 
 import type { AppEnv } from '@socio/foundation/http/app-env';
+import { errorBody, errorParamsOf } from '@socio/foundation/http/error-body';
 import type { AppAttemptsState, AppsState, DotAppsState } from '@socio/shared/apps/app-types';
 
 import type { ActorActionsShape, ActorCall } from '../actors/contract.js';
 
-import type { AppExtractions } from './contract.js';
+import type { AppExtractions, ExtractionDelivery } from './contract.js';
 import { AppError, AppsService, safeNext } from './service.js';
 
 /**
@@ -36,6 +37,18 @@ const promote = z
 const remove = z.object({ data: z.enum(['keep', 'delete']) }).strict();
 const OBO_HEADER = 'x-cb-obo';
 
+/**
+ * A refused extraction's code when its delivery names none: by status, as
+ * the gateway words each (`gateway/extract.ts`). Its English stays the
+ * delivery's own.
+ */
+const EXTRACTION_CODES: Record<Exclude<ExtractionDelivery['status'], 200>, string> = {
+    401: 'apps.extraction_obo_invalid',
+    403: 'apps.extraction_refused',
+    404: 'apps.extraction_not_found',
+    410: 'apps.extraction_gone',
+};
+
 const attemptQuery = z.object({
     version: z.coerce.number().int().min(1).optional(),
     attempt: z.coerce.number().int().min(1).optional(),
@@ -53,7 +66,9 @@ export function appRoutes(apps: AppsService, actions: AppsRoutesActions, extract
     const app = new Hono<AppEnv>();
     const fail = (c: Context<AppEnv>, error: unknown) => {
         if (error instanceof AppError) {
-            return c.json({ error: error.message }, error.status);
+            // Every refusal a route reaches names its code; 'apps.failed' only
+            // if one ever doesn't.
+            return c.json(errorBody(error.message, error.code ?? 'apps.failed', errorParamsOf(error)), error.status);
         }
         throw error;
     };
@@ -93,7 +108,7 @@ export function appRoutes(apps: AppsService, actions: AppsRoutesActions, extract
         };
     };
     const refused = (c: Context<AppEnv>) =>
-        c.json({ error: 'Send the app’s data token and the request’s x-cb-obo.' }, 403);
+        c.json({ error: 'Send the app’s data token and the request’s x-cb-obo.', code: 'apps.obo_required' }, 403);
     // The handlers are shared with plugins (actors' `ActorActions`).
     app.post('/apps/actor/continuations', async (c) => {
         const found = await caller(c);
@@ -140,7 +155,7 @@ export function appRoutes(apps: AppsService, actions: AppsRoutesActions, extract
         }
         const id = c.req.param('id');
         if (!/^[0-9a-f-]{36}$/.test(id)) {
-            return c.json({ error: 'No such extraction.' }, 404);
+            return c.json({ error: 'No such extraction.', code: 'apps.extraction_not_found' }, 404);
         }
         const answer = await extractions({
             id,
@@ -148,7 +163,7 @@ export function appRoutes(apps: AppsService, actions: AppsRoutesActions, extract
             obo: c.req.header(OBO_HEADER),
         });
         if (answer.status !== 200) {
-            return c.json({ error: answer.error }, answer.status);
+            return c.json({ error: answer.error, code: answer.code ?? EXTRACTION_CODES[answer.status] }, answer.status);
         }
         return new Response(new Uint8Array(answer.body), {
             status: 200,
@@ -185,7 +200,7 @@ export function appRoutes(apps: AppsService, actions: AppsRoutesActions, extract
     app.post('/apps/:id/launch', async (c) => {
         const parsed = launch.safeParse(await c.req.json().catch(() => ({})));
         if (!parsed.success) {
-            return c.json({ error: 'Invalid request.' }, 400);
+            return c.json({ error: 'Invalid request.', code: 'apps.request_invalid' }, 400);
         }
         try {
             return c.json({
@@ -198,7 +213,7 @@ export function appRoutes(apps: AppsService, actions: AppsRoutesActions, extract
     app.patch('/apps/:id', async (c) => {
         const parsed = share.safeParse(await c.req.json().catch(() => null));
         if (!parsed.success) {
-            return c.json({ error: 'Choose a Space, or none.' }, 400);
+            return c.json({ error: 'Choose a Space, or none.', code: 'apps.share_space_invalid' }, 400);
         }
         try {
             return c.json(await apps.share(c.req.param('id'), c.get('user').id, parsed.data.sharedSpaceId));
@@ -225,6 +240,7 @@ export function appRoutes(apps: AppsService, actions: AppsRoutesActions, extract
             return c.json(
                 {
                     error: 'Choose a version and, for each dataset, what happens to it.',
+                    code: 'apps.promotion_choices_invalid',
                 },
                 400,
             );
@@ -270,7 +286,10 @@ export function appRoutes(apps: AppsService, actions: AppsRoutesActions, extract
     app.post('/apps/:id/delete', async (c) => {
         const parsed = remove.safeParse(await c.req.json().catch(() => null));
         if (!parsed.success) {
-            return c.json({ error: 'Say whether its data goes too: data keep or delete.' }, 400);
+            return c.json(
+                { error: 'Say whether its data goes too: data keep or delete.', code: 'apps.delete_data_invalid' },
+                400,
+            );
         }
         try {
             const target = apps.get(c.req.param('id'));
@@ -300,7 +319,7 @@ export function appRoutes(apps: AppsService, actions: AppsRoutesActions, extract
     app.get('/apps/:id/attempts', async (c) => {
         const parsed = attemptQuery.safeParse(c.req.query());
         if (!parsed.success) {
-            return c.json({ error: 'Ask for a version or attempt number.' }, 400);
+            return c.json({ error: 'Ask for a version or attempt number.', code: 'apps.attempt_query_invalid' }, 400);
         }
         try {
             const target = apps.logsOf(c.req.param('id'), owner(c));

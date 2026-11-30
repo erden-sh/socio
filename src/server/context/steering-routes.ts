@@ -141,7 +141,8 @@ export function steeringRoutes(platform: SteeringRouteSources) {
             ...(platform.runner.activeRunId(threadId) && { running: true }),
         };
     };
-    const missing = (c: Context<AppEnv>) => c.json({ error: 'Conversation not found.' }, 404);
+    const missing = (c: Context<AppEnv>) =>
+        c.json({ error: 'Conversation not found.', code: 'context.conversation_not_found' }, 404);
     const delivered = (c: Context<AppEnv>) =>
         c.json(
             {
@@ -154,6 +155,8 @@ export function steeringRoutes(platform: SteeringRouteSources) {
         c.json(
             {
                 error: `Write a message of at most ${STEERING_MAX_CHARS.toLocaleString('en')} characters.`,
+                code: 'context.message_invalid',
+                params: { max: STEERING_MAX_CHARS },
             },
             400,
         );
@@ -161,6 +164,7 @@ export function steeringRoutes(platform: SteeringRouteSources) {
         c.json(
             {
                 error: 'One of the attachments is no longer there. Remove it and attach the file again.',
+                code: 'context.attachment_gone',
             },
             400,
         );
@@ -205,7 +209,10 @@ export function steeringRoutes(platform: SteeringRouteSources) {
             return missing(c);
         }
         if (await platform.workspace.telegram.threadInfo(thread.id)) {
-            return c.json({ error: 'Send messages for this conversation in Telegram.' }, 409);
+            return c.json(
+                { error: 'Send messages for this conversation in Telegram.', code: 'context.telegram_only' },
+                409,
+            );
         }
         const body = queued.safeParse(await c.req.json().catch(() => null));
         if (!body.success) {

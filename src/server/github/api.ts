@@ -49,7 +49,7 @@ async function readBody(response: Response, limit: number) {
         size += chunk.value.length;
         if (size > limit) {
             await reader!.cancel();
-            throw new GitHubError('GitHub’s answer was too large.');
+            throw new GitHubError('GitHub’s answer was too large.', undefined, 'github.answer_too_large');
         }
         chunks.push(chunk.value);
     }
@@ -124,20 +124,30 @@ class GitHubHttp {
                 signal,
             });
         } catch {
-            throw new GitHubError(
-                this.options.signal?.aborted
-                    ? 'The request was stopped before GitHub answered.'
-                    : timeout.aborted
-                      ? 'GitHub did not answer in time.'
-                      : 'GitHub could not be reached.',
-            );
+            throw this.options.signal?.aborted
+                ? new GitHubError(
+                      'The request was stopped before GitHub answered.',
+                      undefined,
+                      'github.request_stopped',
+                  )
+                : timeout.aborted
+                  ? new GitHubError('GitHub did not answer in time.', undefined, 'github.timeout')
+                  : new GitHubError('GitHub could not be reached.', undefined, 'github.unreachable');
         }
         if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) {
             await response.body?.cancel();
-            throw new GitHubError(
-                `GitHub answered with a redirect${response.status ? ` (${response.status})` : ''}, which is not followed: the repository was probably renamed or moved. Check the repository in Settings.`,
-                response.status || undefined,
-            );
+            throw response.status
+                ? new GitHubError(
+                      `GitHub answered with a redirect (${response.status}), which is not followed: the repository was probably renamed or moved. Check the repository in Settings.`,
+                      response.status,
+                      'github.redirect_status',
+                      { status: response.status },
+                  )
+                : new GitHubError(
+                      'GitHub answered with a redirect, which is not followed: the repository was probably renamed or moved. Check the repository in Settings.',
+                      undefined,
+                      'github.redirect_settings',
+                  );
         }
         return response;
     }
@@ -190,9 +200,12 @@ class GitHubHttp {
             .join(': ')
             .replace(/\.$/, '');
         const hint = init.hint?.(response.status);
+        // GitHub's own words can't be translated: the generic code, with the status.
         throw new GitHubError(
             this.clean(`GitHub answered ${response.status}${detail ? `: ${detail}` : ''}${hint ? ` (${hint})` : ''}.`),
             response.status,
+            'github.answered',
+            { status: response.status },
         );
     }
 }
@@ -243,7 +256,7 @@ export class GitHubApp implements GitHubAppShape {
             !data.pem.includes('PRIVATE KEY') ||
             typeof data.owner?.login !== 'string'
         ) {
-            throw new GitHubError('GitHub’s answer had no App in it.');
+            throw new GitHubError('GitHub’s answer had no App in it.', undefined, 'github.answer_no_app');
         }
         return {
             id: String(data.id),
@@ -286,7 +299,11 @@ export class GitHubApp implements GitHubAppShape {
                     : this.hint(status),
         });
         if (typeof data.id !== 'number' || typeof data.account?.login !== 'string') {
-            throw new GitHubError('GitHub’s answer had no installation in it.');
+            throw new GitHubError(
+                'GitHub’s answer had no installation in it.',
+                undefined,
+                'github.answer_no_installation',
+            );
         }
         return { id: String(data.id), account: data.account.login };
     }
@@ -301,7 +318,11 @@ export class GitHubApp implements GitHubAppShape {
                     : this.hint(status),
         });
         if (typeof data.id !== 'number') {
-            throw new GitHubError('GitHub’s answer had no installation in it.');
+            throw new GitHubError(
+                'GitHub’s answer had no installation in it.',
+                undefined,
+                'github.answer_no_installation',
+            );
         }
         return String(data.id);
     }
@@ -318,6 +339,9 @@ export class GitHubApp implements GitHubAppShape {
         if (installation.account.toLowerCase() !== owner.toLowerCase()) {
             throw new GitHubError(
                 `The GitHub App is installed on ${installation.account}, not on ${owner}, the repository’s owner; install it on ${repository}.`,
+                undefined,
+                'github.installation_elsewhere',
+                { account: installation.account, owner, repository },
             );
         }
         return id;
@@ -338,7 +362,11 @@ export class GitHubApp implements GitHubAppShape {
             !asked.length ||
             asked.some(([key, value]) => !PERMISSION_KEYS.includes(key) || (value !== 'read' && value !== 'write'))
         ) {
-            throw new GitHubError('An installation token may ask only for contents and pull requests.');
+            throw new GitHubError(
+                'An installation token may ask only for contents and pull requests.',
+                undefined,
+                'github.token_permissions',
+            );
         }
         const { data } = await this.http.json<{
             token?: unknown;
@@ -356,7 +384,7 @@ export class GitHubApp implements GitHubAppShape {
                     : this.hint(status),
         });
         if (typeof data.token !== 'string' || !data.token) {
-            throw new GitHubError('GitHub’s answer had no token in it.');
+            throw new GitHubError('GitHub’s answer had no token in it.', undefined, 'github.answer_no_token');
         }
         const token = data.token;
         // Exactly what was asked, and the metadata read GitHub always adds
@@ -368,11 +396,17 @@ export class GitHubApp implements GitHubAppShape {
         const granted = Object.entries(data.permissions ?? {});
         if (granted.some(([key, value]) => allowed[key] !== value)) {
             await this.revoke(token);
-            throw new GitHubError(
-                permissions === INSTALLATION_PERMISSIONS
-                    ? 'GitHub granted the token more than it needs, so it was not used.'
-                    : 'GitHub granted the token more than was asked for, so it was not used.',
-            );
+            throw permissions === INSTALLATION_PERMISSIONS
+                ? new GitHubError(
+                      'GitHub granted the token more than it needs, so it was not used.',
+                      undefined,
+                      'github.token_too_broad',
+                  )
+                : new GitHubError(
+                      'GitHub granted the token more than was asked for, so it was not used.',
+                      undefined,
+                      'github.token_beyond_request',
+                  );
         }
         return { token, revoke: () => this.revoke(token) };
     }
@@ -447,7 +481,7 @@ export class GitHubRepository implements GitHubRepositoryShape {
             repoPath(this.options.repository, `/commits/${encodeURIComponent(ref)}`),
         );
         if (typeof data.sha !== 'string' || !SHA.test(data.sha)) {
-            throw new GitHubError('GitHub’s answer had no commit in it.');
+            throw new GitHubError('GitHub’s answer had no commit in it.', undefined, 'github.answer_no_commit');
         }
         return data.sha;
     }
@@ -488,13 +522,14 @@ export class GitHubRepository implements GitHubRepositoryShape {
                 } as RequestInit,
             );
         } catch {
-            throw new GitHubError('GitHub could not be reached.');
+            throw new GitHubError('GitHub could not be reached.', undefined, 'github.unreachable');
         }
         if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) {
             await response.body?.cancel();
             throw new GitHubError(
                 'GitHub answered with a redirect, which is not followed: the repository was probably renamed or moved.',
                 response.status || undefined,
+                'github.redirect',
             );
         }
         return response;
@@ -531,14 +566,29 @@ export class GitHubRepository implements GitHubRepositoryShape {
         });
         if (!advertised.ok) {
             await advertised.body?.cancel();
-            throw new GitHubError(
-                `GitHub refused the push (${advertised.status})${[401, 403, 404].includes(advertised.status) ? ': check the repository, and that the GitHub App is installed on it with contents write' : ''}.`,
-                advertised.status,
-            );
+            throw [401, 403, 404].includes(advertised.status)
+                ? new GitHubError(
+                      `GitHub refused the push (${advertised.status}): check the repository, and that the GitHub App is installed on it with contents write.`,
+                      advertised.status,
+                      'github.push_forbidden',
+                      { status: advertised.status },
+                  )
+                : new GitHubError(
+                      `GitHub refused the push (${advertised.status}).`,
+                      advertised.status,
+                      'github.push_refused',
+                      {
+                          status: advertised.status,
+                      },
+                  );
         }
         const lines = readPktLines(await readBody(advertised, ANSWER_LIMIT));
         if (lines[0] !== '# service=git-receive-pack\n') {
-            throw new GitHubError('GitHub’s answer to the push was not git’s.');
+            throw new GitHubError(
+                'GitHub’s answer to the push was not git’s.',
+                undefined,
+                'github.push_answer_invalid',
+            );
         }
         const refs = new Map<string, string>();
         const capabilities = new Set<string>();
@@ -562,10 +612,15 @@ export class GitHubRepository implements GitHubRepositoryShape {
             return 'present' as const;
         }
         if (existing) {
-            throw new GitHubError(`${branch} is already on GitHub with other commits, so it was not overwritten.`);
+            throw new GitHubError(
+                `${branch} is already on GitHub with other commits, so it was not overwritten.`,
+                undefined,
+                'github.branch_exists',
+                { branch },
+            );
         }
         if (!capabilities.has('report-status')) {
-            throw new GitHubError('GitHub did not offer to report the push.');
+            throw new GitHubError('GitHub did not offer to report the push.', undefined, 'github.push_unreported');
         }
         // Creating a ref (old id all zeros): never an update, never forced.
         const response = await this.git('/git-receive-pack', {
@@ -574,15 +629,25 @@ export class GitHubRepository implements GitHubRepositoryShape {
         });
         if (!response.ok) {
             await response.body?.cancel();
-            throw new GitHubError(`GitHub refused the push (${response.status}).`, response.status);
+            throw new GitHubError(
+                `GitHub refused the push (${response.status}).`,
+                response.status,
+                'github.push_refused',
+                {
+                    status: response.status,
+                },
+            );
         }
         const report = readPktLines(await readBody(response, ANSWER_LIMIT))
             .filter((line): line is string => line !== null)
             .map((line) => line.replace(/\n$/, ''));
         const unpack = report.find((line) => line.startsWith('unpack '));
         if (unpack !== 'unpack ok') {
+            // Git's own words can't be translated: the generic code.
             throw new GitHubError(
                 this.http.clean(`GitHub could not take the commits: ${unpack?.slice(7) || 'no report'}.`),
+                undefined,
+                'github.commits_refused',
             );
         }
         if (report.includes(`ok ${ref}`)) {
@@ -591,6 +656,8 @@ export class GitHubRepository implements GitHubRepositoryShape {
         const refused = report.find((line) => line.startsWith(`ng ${ref} `));
         throw new GitHubError(
             this.http.clean(`GitHub refused the branch: ${refused?.slice(ref.length + 4) || 'no report'}.`),
+            undefined,
+            'github.branch_refused',
         );
     }
 
@@ -651,7 +718,7 @@ export class GitHubRepository implements GitHubRepositoryShape {
             typeof data.html_url !== 'string' ||
             !data.html_url.startsWith('https://')
         ) {
-            throw new GitHubError('GitHub’s answer had no pull request.');
+            throw new GitHubError('GitHub’s answer had no pull request.', undefined, 'github.answer_no_pull_request');
         }
         return {
             number: data.number,

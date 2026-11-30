@@ -75,7 +75,10 @@ export function reactionRoutes(platform: ReactionRouteSources, replay: Pick<Even
         shared: !!thread.team || thread.kind === 'room',
         messages: store.view(thread.id, userId),
     });
-    const missing = (what: string) => ({ error: `${what} not found.` });
+    const missing = (what: 'Conversation' | 'Message') =>
+        what === 'Conversation'
+            ? { error: 'Conversation not found.', code: 'context.conversation_not_found' }
+            : { error: 'Message not found.', code: 'context.message_not_found' };
 
     // Polled by the chat: 304 when nothing changed (conditional.ts).
     app.get('/conversations/:id/reactions', async (c) => {
@@ -122,7 +125,10 @@ export function reactionRoutes(platform: ReactionRouteSources, replay: Pick<Even
         const { userId, thread, messageId } = found;
         const kind = c.req.param('kind');
         if (!isReactionKind(kind)) {
-            return c.json({ error: 'React with up, down, retry or needs-work.' }, 400);
+            return c.json(
+                { error: 'React with up, down, retry or needs-work.', code: 'context.reaction_invalid' },
+                400,
+            );
         }
         let body: ReactionBody = {};
         if (add) {
@@ -132,13 +138,15 @@ export function reactionRoutes(platform: ReactionRouteSources, replay: Pick<Even
                 try {
                     json = JSON.parse(raw);
                 } catch {
-                    return c.json({ error: 'The body must be JSON.' }, 400);
+                    return c.json({ error: 'The body must be JSON.', code: 'context.body_not_json' }, 400);
                 }
                 const parsed = reactionBody.safeParse(json);
                 if (!parsed.success) {
                     return c.json(
                         {
                             error: `A report has a reason (${REPORT_REASON_IDS.join(', ')}), an optional note of at most ${REPORT_NOTE_MAX} characters, and the consent it was confirmed under; nothing else.`,
+                            code: 'context.report_invalid',
+                            params: { reasons: REPORT_REASON_IDS.join(', '), max: REPORT_NOTE_MAX },
                         },
                         400,
                     );
@@ -146,7 +154,7 @@ export function reactionRoutes(platform: ReactionRouteSources, replay: Pick<Even
                 body = parsed.data;
             }
             if (body.report && kind !== 'down') {
-                return c.json({ error: 'Only a thumbs-down carries a report.' }, 400);
+                return c.json({ error: 'Only a thumbs-down carries a report.', code: 'context.report_not_down' }, 400);
             }
         }
         const db = platform.workspace.db;

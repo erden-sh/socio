@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import { useTranslation } from '@socio/i18n/react';
 import type { CodingOptionsView } from '@socio/shared/coding/coding-gateway';
 
+import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 import { SettingsCard } from '../settings/AccountSettings';
 
@@ -21,6 +22,7 @@ import { Checkbox } from '@/components/ui/checkbox';
  */
 export function CodingPlansSection() {
     const { t } = useTranslation(['coding.settings']);
+    const message = useErrorText();
     const [view, setView] = useState<CodingOptionsView>();
     const [busy, setBusy] = useState(false);
     useEffect(() => {
@@ -48,7 +50,7 @@ export function CodingPlansSection() {
             );
             toast.success(t('coding.settings:plans.saved'));
         } catch (error) {
-            toast.error(error instanceof Error ? error.message : t('coding.settings:plans.save-failed'));
+            toast.error(message(error, t('coding.settings:plans.save-failed')));
         }
         setBusy(false);
     };

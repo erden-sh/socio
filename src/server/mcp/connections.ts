@@ -41,20 +41,22 @@ export class McpConnections implements McpConnectionsShape {
             !this.stopped && this.access.active(userId),
             'Sign in with an active account to manage your connections.',
             403,
+            'mcp.account_inactive',
         );
     }
     socio(userId: string, dotId: string) {
         this.person(userId);
-        mcpAssert(this.access.socio(userId, dotId), 'Socio not found.', 404);
+        mcpAssert(this.access.socio(userId, dotId), 'Socio not found.', 404, 'mcp.socio_not_found');
     }
     owned(userId: string, id: string, generation?: number): StoredMcpConnection {
         this.person(userId);
         const row = this.repository.owned(userId, id);
-        mcpAssert(row, 'Connection not found.', 404);
+        mcpAssert(row, 'Connection not found.', 404, 'mcp.connection_not_found');
         mcpAssert(
             generation === undefined || row.generation === generation,
             'This connection changed; reconnect or review it again.',
             409,
+            'mcp.connection_changed',
         );
         return row;
     }
@@ -89,6 +91,8 @@ export class McpConnections implements McpConnectionsShape {
                 this.repository.count(userId) < MCP_LIMITS.connections,
                 'At most 20 custom connections per person.',
                 409,
+                'mcp.connection_limit',
+                { max: MCP_LIMITS.connections },
             );
             const row: StoredMcpConnection = {
                 id: randomUUID(),
@@ -129,6 +133,7 @@ export class McpConnections implements McpConnectionsShape {
             value.userId === userId && value.connectionId === id && value.generation === generation,
             'Connection credential identity mismatch.',
             409,
+            'mcp.credential_mismatch',
         );
         return value.data;
     }
@@ -145,6 +150,7 @@ export class McpConnections implements McpConnectionsShape {
                 await this.repository.replaceSecret(userId, id, generation, row.secret, sealed),
                 'Connection changed while saving credentials.',
                 409,
+                'mcp.credentials_changed',
             );
         });
     }
@@ -172,22 +178,27 @@ export class McpConnections implements McpConnectionsShape {
             .parse(input);
         await this.repository.atomic(async () => {
             const row = this.owned(userId, id, selection.generation);
-            mcpAssert(this.access.socio(userId, selection.dotId), 'Socio not found.', 404);
+            mcpAssert(this.access.socio(userId, selection.dotId), 'Socio not found.', 404, 'mcp.socio_not_found');
             mcpAssert(
                 ['review', 'connected'].includes(row.state) && row.catalogRevision === selection.catalogRevision,
                 'Review the current tool catalog before granting access.',
                 409,
+                'mcp.catalog_not_reviewed',
             );
             const catalog = JSON.parse(row.catalog) as McpToolView[];
             mcpAssert(
                 new Set(selection.tools).size === selection.tools.length &&
                     selection.tools.every((name) => catalog.some((tool) => tool.name === name && tool.supported)),
                 'Select only supported tools from the reviewed catalog.',
+                400,
+                'mcp.tools_unsupported',
             );
             mcpAssert(
                 this.repository.grants(userId, id).length < 100 || this.repository.grant(userId, id, selection.dotId),
                 'At most 100 socio grants per connection.',
                 409,
+                'mcp.grant_limit',
+                { max: 100 },
             );
             await this.repository.saveGrant(
                 userId,
@@ -237,6 +248,7 @@ export class McpConnections implements McpConnectionsShape {
             this.totalScopes < 8 && (this.ownerScopes.get(userId) ?? 0) < 4,
             'Too many external operations are already running. Try again when one finishes.',
             429,
+            'mcp.operations_busy',
         );
         this.totalScopes++;
         this.ownerScopes.set(userId, (this.ownerScopes.get(userId) ?? 0) + 1);

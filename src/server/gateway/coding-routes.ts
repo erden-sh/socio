@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 
 import { requireFlag } from '@socio/foundation/flags/guard';
 import type { AppEnv } from '@socio/foundation/http/app-env';
+import { errorBody, errorParamsOf } from '@socio/foundation/http/error-body';
 import { requireAdmin } from '@socio/foundation/http/guards';
 import type { CodingSettingsState } from '@socio/shared/coding/coding-gateway';
 
@@ -50,7 +51,10 @@ export function codingSettingsRoutes(sources: GatewaySources, gateway: ModelGate
     };
     const failed = (error: unknown) => {
         if (error instanceof CodingSettingsError) {
-            return { body: { error: error.message }, status: error.status };
+            return {
+                body: errorBody(error.message, error.code, errorParamsOf(error)),
+                status: error.status,
+            };
         }
         throw error;
     };
@@ -68,7 +72,7 @@ export function codingSettingsRoutes(sources: GatewaySources, gateway: ModelGate
     });
     app.delete('/coding/models/:id', async (c) => {
         if (!(await settings.deleteModel(c.req.param('id'), c.get('user').id))) {
-            return c.json({ error: 'That model isn’t listed.' }, 404);
+            return c.json({ error: 'That model isn’t listed.', code: 'gateway.model_not_listed' }, 404);
         }
         return c.json(await state());
     });
@@ -90,7 +94,7 @@ export function codingSettingsRoutes(sources: GatewaySources, gateway: ModelGate
             return c.json(await gateway.options.save(await body(c), c.get('user').id));
         } catch (error) {
             if (error instanceof GatewayOptionsError) {
-                return c.json({ error: error.message }, 400);
+                return c.json(errorBody(error.message, error.code, errorParamsOf(error)), 400);
             }
             throw error;
         }

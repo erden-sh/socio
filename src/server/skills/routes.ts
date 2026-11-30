@@ -2,6 +2,7 @@ import { Hono, type MiddlewareHandler } from 'hono';
 import { z } from 'zod';
 
 import type { AppEnv } from '@socio/foundation/http/app-env';
+import { errorBody, errorParamsOf } from '@socio/foundation/http/error-body';
 import { requireAdmin } from '@socio/foundation/http/guards';
 import {
     CHAT_SKILL_MODES,
@@ -20,7 +21,7 @@ import { isAdmin } from '@socio/shared/roles';
 
 import type { ConversationsShape, PeopleShape } from '../workspace/contract.js';
 
-import type { SkillSessionsRepository, WorkspaceSkillsRepository } from './contract.js';
+import { SkillImportError, type SkillSessionsRepository, type WorkspaceSkillsRepository } from './contract.js';
 import { skillImporter, importSourceSchema, importApplySchema, type GitHubSkillImporter } from './github-import.js';
 import type { ChatSkills } from './registry.js';
 
@@ -55,13 +56,21 @@ export function chatSkillRoutes({
     const app = new Hono<AppEnv>();
     const signedIn: MiddlewareHandler<AppEnv> = async (c, next) => {
         if (c.get('serviceKey') || c.get('dataToken')) {
-            return c.json({ error: 'Sign in to the app for chat skills.' }, 403);
+            return c.json({ error: 'Sign in to the app for chat skills.', code: 'skills.sign_in_app' }, 403);
         }
         await next();
     };
     app.use('/chat-skills', signedIn);
     app.use('/chat-skills/*', signedIn);
-    const missing = { error: 'That skill doesn’t exist.' };
+    const missing = { error: 'That skill doesn’t exist.', code: 'skills.not_found' };
+    /**
+     * A refused import: its own code when the importer refused it, else
+     * the generic one (a library's or the network's message, in English).
+     */
+    const importFailed = (error: unknown, code: string, fallback: string) =>
+        error instanceof SkillImportError
+            ? errorBody(error.message, error.code, errorParamsOf(error))
+            : errorBody(error instanceof Error ? error.message : fallback, code);
 
     app.get('/chat-skills', async (c) => {
         const admin = isAdmin(c.get('user'));
@@ -82,6 +91,7 @@ export function chatSkillRoutes({
             return c.json(
                 {
                     error: 'Supply a public GitHub repository URL, ref and SKILL.md path.',
+                    code: 'skills.import_source_missing',
                 },
                 400,
             );
@@ -89,30 +99,23 @@ export function chatSkillRoutes({
         try {
             return c.json(await importer.preview(c.get('user').id, input.data));
         } catch (error) {
-            return c.json(
-                {
-                    error: error instanceof Error ? error.message : 'Could not preview that source.',
-                },
-                400,
-            );
+            return c.json(importFailed(error, 'skills.import_preview_failed', 'Could not preview that source.'), 400);
         }
     });
     app.post('/chat-skills/import/apply', requireAdmin, async (c) => {
         const input = importApplySchema.safeParse(await c.req.json().catch(() => null));
         if (!input.success) {
-            return c.json({ error: 'Apply a reviewed preview ID and its source SHA-256.' }, 400);
+            return c.json(
+                { error: 'Apply a reviewed preview ID and its source SHA-256.', code: 'skills.import_preview_missing' },
+                400,
+            );
         }
         try {
             return c.json({
                 skill: await importer.apply(c.get('user').id, input.data),
             });
         } catch (error) {
-            return c.json(
-                {
-                    error: error instanceof Error ? error.message : 'Could not apply that preview.',
-                },
-                409,
-            );
+            return c.json(importFailed(error, 'skills.import_apply_failed', 'Could not apply that preview.'), 409);
         }
     });
 
@@ -120,7 +123,7 @@ export function chatSkillRoutes({
     app.get('/chat-skills/threads/:threadId', async (c) => {
         const thread = await workspace.readableThread(c.get('user').id, c.req.param('threadId'));
         if (!thread) {
-            return c.json({ error: 'Conversation not found.' }, 404);
+            return c.json({ error: 'Conversation not found.', code: 'skills.conversation_not_found' }, 404);
         }
         // Each person's own: in a shared chat, another's isn't theirs to see.
         const on = await registry.active(thread.id, c.get('user').id);
@@ -137,7 +140,7 @@ export function chatSkillRoutes({
     app.post('/chat-skills/threads/:threadId/end', async (c) => {
         const userId = c.get('user').id;
         if (!(await workspace.readableThread(userId, c.req.param('threadId')))) {
-            return c.json({ error: 'Conversation not found.' }, 404);
+            return c.json({ error: 'Conversation not found.', code: 'skills.conversation_not_found' }, 404);
         }
         const ended = await sessions.end(c.req.param('threadId'), userId, 'stopped');
         return c.json({ ended: ended ? ended.skill : null });
@@ -149,12 +152,16 @@ export function chatSkillRoutes({
             return c.json(
                 {
                     error: 'A skill’s name is up to 32 lowercase letters, digits and hyphens.',
+                    code: 'skills.name_invalid',
                 },
                 400,
             );
         }
         if (RESERVED_SKILL_NAMES.includes(name)) {
-            return c.json({ error: `/${name} is a built-in name.` }, 409);
+            return c.json(
+                { error: `/${name} is a built-in name.`, code: 'skills.name_reserved', params: { name } },
+                409,
+            );
         }
         const current = await repository.get(name);
         const schema =
@@ -173,6 +180,8 @@ export function chatSkillRoutes({
             return c.json(
                 {
                     error: `Give the skill a description (up to ${SKILL_DESCRIPTION_MAX} characters), instructions (up to ${SKILL_INSTRUCTIONS_MAX}) and how long it stays on.`,
+                    code: 'skills.body_invalid',
+                    params: { maxDescription: SKILL_DESCRIPTION_MAX, maxInstructions: SKILL_INSTRUCTIONS_MAX },
                 },
                 400,
             );
@@ -200,10 +209,12 @@ export function chatSkillRoutes({
     app.post('/chat-skills/:name/rollback', requireAdmin, async (c) => {
         const body = z.object({ revision: z.number().int().min(1) }).safeParse(await c.req.json().catch(() => null));
         if (!body.success) {
-            return c.json({ error: 'Say which revision to go back to.' }, 400);
+            return c.json({ error: 'Say which revision to go back to.', code: 'skills.revision_missing' }, 400);
         }
         const skill = await repository.rollback(c.req.param('name'), body.data.revision, c.get('user').id);
-        return skill ? c.json({ skill }) : c.json({ error: 'That revision doesn’t exist.' }, 404);
+        return skill
+            ? c.json({ skill })
+            : c.json({ error: 'That revision doesn’t exist.', code: 'skills.revision_not_found' }, 404);
     });
 
     app.delete('/chat-skills/:name', requireAdmin, async (c) =>

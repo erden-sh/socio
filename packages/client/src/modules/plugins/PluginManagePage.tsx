@@ -16,11 +16,11 @@ import { openReport } from '../issues/report';
 import {
     BackupBadge,
     backupAlarm,
-    failed,
     INSTALLED_PATH,
     OpenAnyHttpsScope,
     OpenPlugin,
     PluginMark,
+    useFailed,
     usePluginWords,
     type InstalledRow,
     type PluginBackupInfo,
@@ -177,6 +177,7 @@ const BACKUP_POLL_MS = 3_000;
  */
 function PluginBackupsSection({ id, enabled }: { id: string; enabled: boolean }) {
     const { t } = useTranslation(['plugins.manage']);
+    const failed = useFailed();
     // The latest t, for callbacks and effects that shouldn't run again when the language changes.
     const latestT = useRef(t);
     latestT.current = t;
@@ -194,7 +195,7 @@ function PluginBackupsSection({ id, enabled }: { id: string; enabled: boolean })
         } catch (error) {
             failed(error, latestT.current('plugins.manage:backups.load-failed'));
         }
-    }, [id]);
+    }, [id, failed]);
     useEffect(() => {
         void load();
     }, [load]);
@@ -294,6 +295,7 @@ function PluginBackupsSection({ id, enabled }: { id: string; enabled: boolean })
  */
 export function PluginManagePage({ id }: { id: string }) {
     const { t } = useTranslation(['plugins', 'plugins.manage']);
+    const failed = useFailed();
     // The latest t, for callbacks and effects that shouldn't run again when the language changes.
     const latestT = useRef(t);
     latestT.current = t;
@@ -326,7 +328,7 @@ export function PluginManagePage({ id }: { id: string }) {
         } catch (error) {
             failed(error, latestT.current('plugins.manage:load-failed'));
         }
-    }, [id]);
+    }, [id, failed]);
     useEffect(() => {
         setLoaded(undefined);
         void load();

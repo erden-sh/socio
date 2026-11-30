@@ -12,6 +12,7 @@ import {
     type CodingRepositoryView,
 } from '@socio/shared/coding/coding-repos';
 
+import { useErrorText } from '../../i18n/error-text';
 import { useOnDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
 import { SettingsCard } from '../settings/AccountSettings';
@@ -30,8 +31,6 @@ import { Input } from '@/components/ui/input';
  * outside-provider models a repository allows are its Models card). The
  * server answers 404 while the coding flags are off; then nothing shows.
  */
-
-const message = (error: unknown, fallback: string) => (error instanceof Error ? error.message : fallback);
 
 /** The base branches field's example: a branch name, the same in every language. */
 const BASE_EXAMPLE = 'main';
@@ -52,8 +51,11 @@ const LIMIT_KEYS = [
     'extractRetentionHours',
 ] as const satisfies ReadonlyArray<keyof CodingGitLimits>;
 
-/** Throws why `api` couldn't save (`fallback` without a reason), for useAutosave to show. */
-async function saving<T>(request: Promise<T>, fallback: string) {
+/**
+ * Throws why `api` couldn't save, in the reader's words (`useErrorText`;
+ * `fallback` without a reason), for useAutosave to show.
+ */
+async function saving<T>(request: Promise<T>, fallback: string, message: ReturnType<typeof useErrorText>) {
     try {
         return await request;
     } catch (failure) {
@@ -77,6 +79,7 @@ function RepositoryCard({
     onChange: (view: CodingRepositoriesView) => void;
 }) {
     const { t } = useTranslation(['coding.repositories']);
+    const message = useErrorText();
     const id = repository.repository.replace(/[^A-Za-z0-9]/g, '-');
     const name = repository.repository;
     const path = `/gateway/repositories/${name}`;
@@ -102,7 +105,11 @@ function RepositoryCard({
                 standingExtraction: values.extraction && values.standing,
             };
             onChange(
-                await saving(api<CodingRepositoriesView>(path, 'PUT', body), t('coding.repositories:save-failed')),
+                await saving(
+                    api<CodingRepositoriesView>(path, 'PUT', body),
+                    t('coding.repositories:save-failed'),
+                    message,
+                ),
             );
         },
     );
@@ -290,6 +297,7 @@ function LimitsForm({
     onChange: (view: CodingRepositoriesView) => void;
 }) {
     const { t } = useTranslation(['coding.repositories']);
+    const message = useErrorText();
     const keys = LIMIT_KEYS;
     const auto = useAutosave(
         Object.fromEntries(keys.map((key) => [key, String(view.limits[key])])) as Record<keyof CodingGitLimits, string>,
@@ -302,6 +310,7 @@ function LimitsForm({
                         Object.fromEntries(keys.map((key) => [key, Number(values[key])])),
                     ),
                     t('coding.repositories:save-failed'),
+                    message,
                 ),
             ),
     );
@@ -361,6 +370,7 @@ function LimitsForm({
 
 export function CodingRepositoriesSection() {
     const { t } = useTranslation(['coding.repositories']);
+    const message = useErrorText();
     // Its words load on demand (below the fold), while its own request runs.
     const ready = useOnDemand(['coding.repositories']);
     const [view, setView] = useState<CodingRepositoriesView>();

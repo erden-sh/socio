@@ -6,7 +6,7 @@ import type { PluginDataBudget } from '@socio/shared/data-types';
 
 import { api } from '../../lib/api';
 
-import { failed } from './plugin-rows';
+import { useFailed } from './plugin-rows';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -19,6 +19,7 @@ import { Input } from '@/components/ui/input';
  */
 export function PluginDataBudgetField({ pluginId }: { pluginId: string }) {
     const { t } = useTranslation(['plugins.manage']);
+    const failed = useFailed();
     // The latest t, for callbacks and effects that shouldn't run again when the language changes.
     const latestT = useRef(t);
     latestT.current = t;
@@ -34,7 +35,7 @@ export function PluginDataBudgetField({ pluginId }: { pluginId: string }) {
         api<PluginDataBudget>(path)
             .then(show)
             .catch((error) => failed(error, latestT.current('plugins.manage:budget.load-failed')));
-    }, [path, show]);
+    }, [path, show, failed]);
     // An answer of another shape (an older server) shows nothing.
     if (typeof budget?.statementsPerMinute !== 'number') {
         return null;

@@ -37,7 +37,10 @@ export const MANIFEST_PATH = '/api/github/manifest';
 const hosts = (deps: ConnectDeps) => deps.github?.hosts ?? GITHUB_HOSTS;
 const origin = (deps: ConnectDeps) => {
     if (!deps.appOrigin) {
-        throw new FlowStateError('Set APP_ORIGIN first: GitHub sends you back to the app’s address.');
+        throw new FlowStateError(
+            'Set APP_ORIGIN first: GitHub sends you back to the app’s address.',
+            'github.app_origin_missing',
+        );
     }
     return deps.appOrigin.replace(/\/$/, '');
 };
@@ -48,11 +51,12 @@ export async function start(deps: ConnectDeps, userId: string) {
     if (await deps.settings.appUnreadable()) {
         throw new SealedAppError(
             'The GitHub App saved here can’t be opened (its data key is gone). Select Disconnect first, then Connect GitHub.',
+            'github.app_unreadable_here',
         );
     }
     const { repository } = await deps.settings.inForce();
     if (!repository) {
-        throw new FlowStateError('Save the repository first (owner/name).');
+        throw new FlowStateError('Save the repository first (owner/name).', 'github.repository_missing');
     }
     const owner = repository.split('/')[0];
     const state = await deps.settings.startFlow(userId, 'create', owner);
@@ -114,6 +118,9 @@ export async function created(deps: ConnectDeps, userId: string, input: { code: 
     if (app.owner.toLowerCase() !== owner.toLowerCase()) {
         throw new GitHubError(
             `The App was created under ${app.owner}, not ${owner}, so it can’t be installed on the repository. Delete it on GitHub and connect again, creating it under ${owner}.`,
+            undefined,
+            'github.app_owner_mismatch',
+            { account: app.owner, owner },
         );
     }
     await deps.settings.saveApp(app);
@@ -130,7 +137,12 @@ export async function installed(deps: ConnectDeps, userId: string, input: { inst
     const credentials = await deps.settings.connectedApp();
     const installation = await new GitHubApp(credentials, deps.github).installation(input.installationId);
     if (installation.account.toLowerCase() !== owner.toLowerCase()) {
-        throw new GitHubError(`The App was installed on ${installation.account}, not ${owner}.`);
+        throw new GitHubError(
+            `The App was installed on ${installation.account}, not ${owner}.`,
+            undefined,
+            'github.installation_owner_mismatch',
+            { account: installation.account, owner },
+        );
     }
     await deps.settings.saveInstallation(installation.id);
     deps.log(`GitHub: App installation ${installation.id} recorded by user=${userId}`);

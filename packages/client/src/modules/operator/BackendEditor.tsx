@@ -6,6 +6,7 @@ import { useTranslation } from '@socio/i18n/react';
 import { DEFAULT_WIRE_API, type BackendInput, type InferenceBackendView, type WireApi } from '@socio/shared/inference';
 import { formatNumber } from '@socio/shared/locale';
 
+import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 import { groupOf } from '../settings/sections';
 import { SettingsLayout } from '../settings/SettingsLayout';
@@ -62,6 +63,7 @@ export function BackendEditor({
     backend?: InferenceBackendView;
 }) {
     const { t } = useTranslation(['operator.backend']);
+    const message = useErrorText();
     const navigate = useNavigate();
     const initial = backend && inputOf(backend);
     const [label, setLabel] = useState(initial?.label ?? '');
@@ -121,7 +123,7 @@ export function BackendEditor({
             toast.success(backend ? t('operator.backend:saved') : t('operator.backend:added'));
             void navigate(PLATFORM_PATH);
         } catch (e) {
-            toast.error(e instanceof Error ? e.message : t('operator.backend:save-failed'));
+            toast.error(message(e, t('operator.backend:save-failed')));
         } finally {
             setSaving(false);
         }

@@ -39,7 +39,9 @@
  */
 import { Context } from 'effect';
 
+import { withErrorParams } from '@socio/foundation/http/error-body';
 import type { SealState } from '@socio/foundation/keys/secret-box';
+import type { ErrorParams } from '@socio/shared/api-error';
 import type { GitHubAppInput, GitHubAppView } from '@socio/shared/github-types';
 
 // ── Plain types and constants ────────────────────────────────────────────
@@ -127,12 +129,20 @@ export type FlowPhase = 'create' | 'install';
  * (callers check it with `instanceof`).
  */
 export class GitHubError extends Error {
+    /**
+     * `code` is the answer's error code (`github.<reason>`, docs/I18N.md
+     * "Error codes"), and `params` the values its English names, kept off
+     * the error's enumerable fields (`withErrorParams`).
+     */
     constructor(
         message: string,
         readonly status?: number,
+        readonly code?: string,
+        params?: ErrorParams,
     ) {
         super(message);
         this.name = 'GitHubError';
+        withErrorParams(this, params);
     }
 }
 

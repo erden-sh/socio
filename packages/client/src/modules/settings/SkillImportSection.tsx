@@ -3,6 +3,7 @@ import { useState, type FormEvent } from 'react';
 import { Trans, useTranslation } from '@socio/i18n/react';
 import type { SkillImportPreview, SkillImportSource } from '@socio/shared/chat/chat-skills';
 
+import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 
 import { Button } from '@/components/ui/button';
@@ -39,6 +40,7 @@ export function skillImportDiff(before: string, after: string) {
 /** Import is an explicit preview followed by applying those exact bytes. */
 export function SkillImportSection({ onSaved }: { onSaved: () => Promise<void> }) {
     const { t } = useTranslation(['settings.chat-skills']);
+    const errorText = useErrorText();
     const [source, setSource] = useState<SkillImportSource>({
         url: '',
         ref: 'main',
@@ -63,7 +65,7 @@ export function SkillImportSection({ onSaved }: { onSaved: () => Promise<void> }
         try {
             setPreview(await api<SkillImportPreview>('/chat-skills/import/preview', 'POST', source));
         } catch (cause) {
-            setError(cause instanceof Error ? cause.message : t('settings.chat-skills:import.previewFailed'));
+            setError(errorText(cause, t('settings.chat-skills:import.previewFailed')));
         } finally {
             setBusy(false);
         }
@@ -89,7 +91,7 @@ export function SkillImportSection({ onSaved }: { onSaved: () => Promise<void> }
             setPreview(undefined);
             await onSaved();
         } catch (cause) {
-            setError(cause instanceof Error ? cause.message : t('settings.chat-skills:import.applyFailed'));
+            setError(errorText(cause, t('settings.chat-skills:import.applyFailed')));
         } finally {
             setBusy(false);
         }

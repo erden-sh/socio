@@ -2,7 +2,9 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 
 import type { AppEnv } from '@socio/foundation/http/app-env';
+import { errorBody, errorParamsOf } from '@socio/foundation/http/error-body';
 import { requireAdmin } from '@socio/foundation/http/guards';
+import { ERROR_CODE } from '@socio/shared/api-error';
 import type { ComputerAction } from '@socio/shared/computers/computer-types';
 
 import type { SociosShape } from '../workspace/contract.js';
@@ -20,33 +22,38 @@ export function computerRoutes(computers: ComputersShape, workspace?: SociosShap
     app.use('/dots/:id/computer/*', async (c, next) => {
         const dot = workspace?.dot(c.req.param('id'));
         if (dot?.ownerId && dot.ownerId !== c.get('user').id) {
-            return c.json({ error: 'Socio not found.' }, 404);
+            return c.json({ error: 'Socio not found.', code: 'computers.socio_not_found' }, 404);
         }
         // An archived Dot's computer can be looked at, not used.
         if (dot?.archivedAt && c.req.method !== 'GET') {
-            return c.json({ error: 'This socio is archived.' }, 409);
+            return c.json({ error: 'This socio is archived.', code: 'computers.socio_archived' }, 409);
         }
         await next();
     });
     app.use('/dots/:id/computer', async (c, next) => {
         const dot = workspace?.dot(c.req.param('id'));
         if (dot?.ownerId && dot.ownerId !== c.get('user').id) {
-            return c.json({ error: 'Socio not found.' }, 404);
+            return c.json({ error: 'Socio not found.', code: 'computers.socio_not_found' }, 404);
         }
         // An archived Dot's computer can be looked at, not used.
         if (dot?.archivedAt && c.req.method !== 'GET') {
-            return c.json({ error: 'This socio is archived.' }, 409);
+            return c.json({ error: 'This socio is archived.', code: 'computers.socio_archived' }, 409);
         }
         await next();
     });
-    app.onError((error, c) =>
-        c.json(
-            {
-                error: error instanceof z.ZodError ? 'Invalid computer request.' : error.message,
-            },
-            400,
-        ),
-    );
+    // The service's refusals carry their code (`ComputerError`), and so
+    // does another feature's error passed on; anything else is a generic
+    // failure with its own words.
+    app.onError((error, c) => {
+        if (error instanceof z.ZodError) {
+            return c.json({ error: 'Invalid computer request.', code: 'computers.request_invalid' }, 400);
+        }
+        const code = (error as { code?: unknown }).code;
+        if (typeof code === 'string' && ERROR_CODE.test(code)) {
+            return c.json(errorBody(error.message, code, errorParamsOf(error)), 400);
+        }
+        return c.json({ error: error.message, code: 'computers.request_failed' }, 400);
+    });
     app.get('/dots/:id/computer', async (c) => c.json(await computers.status(c.req.param('id'))));
     // Members use a Dot's computer within the permissions an admin grants.
     app.patch('/dots/:id/computer/permissions', requireAdmin, async (c) =>

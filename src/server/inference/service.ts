@@ -743,24 +743,29 @@ export class InferenceService implements InferenceShape {
     }) {
         if (settings.defaultBackendId !== undefined) {
             if (settings.defaultBackendId !== null && !(await this.store.backend(settings.defaultBackendId))) {
-                throw new ByoError('Backend not found.', 404);
+                throw new ByoError('Backend not found.', 404, 'inference.backend_not_found');
             }
             await this.store.setDefaultBackendId(settings.defaultBackendId);
         }
         if (settings.allowedByoKinds) {
             const unknown = settings.allowedByoKinds.filter((id) => !this.kinds.has(id));
             if (unknown.length) {
-                throw new ByoError(`Unknown inference kind: ${unknown.join(', ')}.`);
+                throw new ByoError(`Unknown inference kind: ${unknown.join(', ')}.`, 400, 'inference.kind_unknown', {
+                    kind: unknown.join(', '),
+                });
             }
             await this.store.setAllowedByoKinds(settings.allowedByoKinds);
         }
         for (const [id, model] of Object.entries(settings.byoModels ?? {})) {
             const kind = this.kinds.get(id);
             if (!kind?.models) {
-                throw new ByoError(`Unknown inference kind: ${id}.`);
+                throw new ByoError(`Unknown inference kind: ${id}.`, 400, 'inference.kind_unknown', { kind: id });
             }
             if (model !== null && !kind.models.choices.some((c) => c.id === model)) {
-                throw new ByoError(`Unknown model for ${kind.label}: ${model}.`);
+                throw new ByoError(`Unknown model for ${kind.label}: ${model}.`, 400, 'inference.model_unknown', {
+                    kind: kind.label,
+                    model,
+                });
             }
             await this.store.setByoModel(id, model);
         }
@@ -851,7 +856,7 @@ export class InferenceService implements InferenceShape {
     async connect(userId: string, kindId: string, body: unknown) {
         const kind = (await this.allowedKinds()).find((entry) => entry.id === kindId);
         if (!kind) {
-            throw new ByoError('This kind of connection is not allowed.', 404);
+            throw new ByoError('This kind of connection is not allowed.', 404, 'inference.kind_not_allowed');
         }
         return kind.connect(this.access(userId, kind), body);
     }

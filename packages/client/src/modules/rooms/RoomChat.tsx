@@ -30,6 +30,7 @@ import { messageAuthor } from '@socio/shared/runs/socio-fields';
 import type { Conversation, Dot, TranscriptTurnProblem } from '@socio/shared/types';
 
 import { useStickToBottom } from '../../hooks/use-stick-to-bottom';
+import { useErrorText } from '../../i18n/error-text';
 import { useOnDemand } from '../../i18n/on-demand';
 import { api, ApiError } from '../../lib/api';
 import { Mascot } from '../../locals/Mascot';
@@ -590,6 +591,8 @@ function RoomComposer({
     const [busy, setBusy] = useState(false);
     const [stopping, setStopping] = useState(false);
     const [problem, setProblem] = useState('');
+    // The queue's refusal (steering), in the reader's language (`useErrorText`).
+    const errorText = useErrorText();
     // The room's active socios as @mention candidates too (CB-284): a socio
     // pick inserts @Name and routes by the text the server parses.
     const socioCandidates = mentionableSocios(socios);
@@ -668,7 +671,7 @@ function RoomComposer({
             mentions.reset();
             onSent(answer.message);
         } catch (error) {
-            setProblem(failure(error, t('rooms:composer.send-failed')));
+            setProblem(errorText(error, t('rooms:composer.send-failed')));
         } finally {
             setBusy(false);
         }

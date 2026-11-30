@@ -45,7 +45,9 @@ import type { IncomingMessage } from 'node:http';
 import { Context } from 'effect';
 
 import type { AgentActor } from '@socio/foundation/agents/actor';
+import { withErrorParams } from '@socio/foundation/http/error-body';
 import type { AgentGrantAdminView, AgentGrantView } from '@socio/shared/agent-grants';
+import type { ErrorParams } from '@socio/shared/api-error';
 import type { User } from '@socio/shared/types';
 
 // ── Plain types ──────────────────────────────────────────────────────────
@@ -134,14 +136,20 @@ export interface ClientMetadata {
  * A plain `Error` during the migration: callers check it with `instanceof`,
  * and a `Data.TaggedError` would change its name and how it prints. Its
  * `(message, status)` constructor stays too: `auth/better-auth.ts` builds
- * it, so converting it waits for auth's call sites.
+ * it, so converting it waits for auth's call sites. `code` is the answer's
+ * error code (`agents.<reason>`, docs/I18N.md "Error codes") and `params`
+ * the values its English names, kept off the error's enumerable fields
+ * (`withErrorParams`); auth's call sites pass none.
  */
 export class AgentGrantError extends Error {
     constructor(
         message: string,
         readonly status: 400 | 403 | 404 = 400,
+        readonly code?: string,
+        params?: ErrorParams,
     ) {
         super(message);
+        withErrorParams(this, params);
     }
 }
 

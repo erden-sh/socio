@@ -5,6 +5,7 @@ import { Trans, useTranslation } from '@socio/i18n/react';
 import { configErrors, configType, type PluginConfigField } from '@socio/shared/plugins/plugin-config';
 
 import { nativeSelect } from '../../components/form-fields';
+import { useErrorText } from '../../i18n/error-text';
 import { SaveError, SaveStatusNote, type SaveStatus } from '../settings/autosave';
 
 import type { InstalledRow } from './plugin-rows';
@@ -117,6 +118,7 @@ export function PluginSettingsForm({
     // The latest t, for callbacks and effects that shouldn't run again when the language changes.
     const latestT = useRef(t);
     latestT.current = t;
+    const errorText = useErrorText();
     const fields = plugin.configFields ?? {};
     const initial = plugin.config ?? {};
     const [values, setValues] = useState<Config>(initial);
@@ -185,15 +187,11 @@ export function PluginSettingsForm({
             } catch (failure) {
                 unapplied.current = true;
                 setApplyStatus('failed');
-                setApplyError(
-                    failure instanceof Error && failure.message
-                        ? failure.message
-                        : latestT.current('plugins.settings:apply-failed'),
-                );
+                setApplyError(errorText(failure, latestT.current('plugins.settings:apply-failed')));
             }
         };
         return (queues.get(plugin.id) ?? Promise.resolve()).then(run, run);
-    }, [plugin.id]);
+    }, [plugin.id, errorText]);
 
     const show = useCallback((next: Config) => {
         valuesRef.current = next;
@@ -225,11 +223,7 @@ export function PluginSettingsForm({
                     ok = true;
                     setError('');
                 } catch (failure) {
-                    setError(
-                        failure instanceof Error && failure.message
-                            ? failure.message
-                            : latestT.current('plugins.settings:save-failed'),
-                    );
+                    setError(errorText(failure, latestT.current('plugins.settings:save-failed')));
                 } finally {
                     pending.current -= 1;
                     if (!pending.current) {
@@ -243,7 +237,7 @@ export function PluginSettingsForm({
             queues.set(plugin.id, done);
             return done;
         },
-        [plugin.id, apply],
+        [plugin.id, apply, errorText],
     );
 
     /** Saves what is typed now (its valid part), when it differs from what is saved. */

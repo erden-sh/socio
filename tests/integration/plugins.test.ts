@@ -1371,12 +1371,15 @@ it('answers a refused or failed plugin install with JSON the toast can show (dep
     failure = new RuntimeRefused('An infra service update may only change plugin-network attachments.', 403);
     expect(await install()).toEqual({
         status: 409,
-        body: { error: 'An infra service update may only change plugin-network attachments.' },
+        body: {
+            error: 'An infra service update may only change plugin-network attachments.',
+            code: 'plugins.runtime_refused',
+        },
     });
     failure = new RuntimeUnavailable('The workspace app runtime is unavailable right now.');
     expect(await install()).toEqual({
         status: 503,
-        body: { error: 'The workspace app runtime is unavailable right now.' },
+        body: { error: 'The workspace app runtime is unavailable right now.', code: 'plugins.runtime_unavailable' },
     });
     // Anything else keeps its detail in the server log.
     failure = new Error('connect ECONNREFUSED 10.0.0.7:2375');
@@ -1427,14 +1430,20 @@ it('classifies the apps runtime’s real answers on a plugin install: refusal, o
             );
         expect(await install()).toEqual({
             status: 409,
-            body: { error: 'Only an internal socio-plugin-net-<id> overlay can be attached or detached.' },
+            body: {
+                error: 'Only an internal socio-plugin-net-<id> overlay can be attached or detached.',
+                code: 'plugins.runtime_refused',
+            },
         });
         // The runtime's own 503 sentence is an outage the admin may read.
         answer = () =>
             Response.json({ error: 'Docker could not attach company-brain_apps (HTTP 500).' }, { status: 503 });
         expect(await install()).toEqual({
             status: 503,
-            body: { error: 'Docker could not attach company-brain_apps (HTTP 500).' },
+            body: {
+                error: 'Docker could not attach company-brain_apps (HTTP 500).',
+                code: 'plugins.runtime_unavailable',
+            },
         });
         // Any other runtime 5xx keeps its detail in the server log.
         answer = () => Response.json({ error: 'internal diagnostic detail' }, { status: 500 });
@@ -1451,7 +1460,7 @@ it('classifies the apps runtime’s real answers on a plugin install: refusal, o
         };
         expect(await install()).toEqual({
             status: 503,
-            body: { error: 'The workspace app runtime is unavailable right now.' },
+            body: { error: 'The workspace app runtime is unavailable right now.', code: 'plugins.runtime_unavailable' },
         });
     } finally {
         errors.mockRestore();

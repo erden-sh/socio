@@ -164,12 +164,20 @@ describe('a plugin’s page (admins)', () => {
 
     it('passes on the host’s refusal', async () => {
         const { host } = fakeBackups({
-            backUpNow: () => ({ ok: false, status: 409, error: 'The plugin is disabled: enable it to back it up.' }),
+            backUpNow: () => ({
+                ok: false,
+                status: 409,
+                error: 'The plugin is disabled: enable it to back it up.',
+                code: 'plugins.backup_plugin_disabled',
+            }),
         });
         const { app } = routes('admin', host);
         const answer = await app.request('/api/plugins/acme-notes/backup', { method: 'POST' });
         expect(answer.status).toBe(409);
-        expect(await answer.json()).toEqual({ error: 'The plugin is disabled: enable it to back it up.' });
+        expect(await answer.json()).toEqual({
+            error: 'The plugin is disabled: enable it to back it up.',
+            code: 'plugins.backup_plugin_disabled',
+        });
     });
 
     it('refuses members', async () => {
@@ -260,11 +268,16 @@ describe('socio.backup.request: the plugin’s own identity and proof only', () 
                 ok: false,
                 status: 429,
                 error: 'Too many backup requests: at most one an hour and four a day.',
+                code: 'plugins.backup_requests_limited',
                 retryAfterSeconds: 1800,
             }),
         });
         const answer = await w.send({ authorization: `Bearer ${w.identity}`, 'x-cb-plugin-proof': w.proof('plain') });
         expect(answer.status).toBe(429);
         expect(answer.headers.get('retry-after')).toBe('1800');
+        expect(await answer.json()).toEqual({
+            error: 'Too many backup requests: at most one an hour and four a day.',
+            code: 'plugins.backup_requests_limited',
+        });
     });
 });

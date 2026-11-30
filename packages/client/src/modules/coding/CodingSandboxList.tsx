@@ -4,6 +4,7 @@ import { useTranslation } from '@socio/i18n/react';
 import type { CodingSandboxList as SandboxList, CodingSandboxView } from '@socio/shared/coding/coding-sessions';
 import { inertText } from '@socio/shared/text/inert-text';
 
+import { useErrorText } from '../../i18n/error-text';
 import { useOnDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
 import { plainHover } from '../../lib/plain-button';
@@ -68,6 +69,8 @@ export function CodingSandboxList({ dotId, active }: { dotId: string; active: bo
     // Its words load while the list does: nothing shows until they're in.
     const ready = useOnDemand(LIST_NAMESPACES);
     const ageText = useAgeText();
+    // A failure in the reader's words: stable, so `load` keeps its identity.
+    const message = useErrorText();
     const sandboxStatus = useSandboxStatus();
     const [list, setList] = useState<SandboxList>();
     const [error, setError] = useState<string | typeof NO_REASON>('');
@@ -89,9 +92,9 @@ export function CodingSandboxList({ dotId, active }: { dotId: string; active: bo
             if (controller.current?.signal.aborted) {
                 return;
             }
-            setError(cause instanceof Error ? cause.message : NO_REASON);
+            setError(cause instanceof Error ? message(cause, cause.message) || NO_REASON : NO_REASON);
         }
-    }, [dotId]);
+    }, [dotId, message]);
     useEffect(() => {
         if (!active) {
             return;
@@ -123,7 +126,7 @@ export function CodingSandboxList({ dotId, active }: { dotId: string; active: bo
             );
             await load();
         } catch (cause) {
-            setError(cause instanceof Error ? cause.message : latestT.current('coding.computer:stop-failed'));
+            setError(message(cause, latestT.current('coding.computer:stop-failed')));
         } finally {
             setStopping(null);
         }

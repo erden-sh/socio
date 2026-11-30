@@ -38,13 +38,35 @@ import type { ToolDefinition } from '@copilotkit/runtime/v2';
 import type { AnyTextAdapter } from '@tanstack/ai';
 import { Context } from 'effect';
 
+import { withErrorParams } from '@socio/foundation/http/error-body';
 import type { ChatSkill } from '@socio/foundation/skills/chat-skill';
 import type { DotTurn } from '@socio/foundation/turns/turn';
 import type { WebReadRequest, WebReadResult } from '@socio/foundation/web/reads';
+import type { ErrorParams } from '@socio/shared/api-error';
 import type { ChatSkillMode } from '@socio/shared/chat/chat-skills';
 
 import type { FitOptions, TimeMarkersShape } from '../context/contract.js';
 import type { MediaShape } from '../media/contract.js';
+
+// ── Errors ───────────────────────────────────────────────────────────────
+
+/**
+ * Why a skill import (`github-import.ts`) was refused: its message is safe
+ * to show, `code` is the answer's error code (`skills.<reason>`,
+ * docs/I18N.md "Error codes"), and `params` the values its English names,
+ * kept off the error's enumerable fields (`withErrorParams`). Its `name` and
+ * message are those of the plain `Error` it replaced, for the agent tools.
+ */
+export class SkillImportError extends Error {
+    constructor(
+        message: string,
+        readonly code: string,
+        params?: ErrorParams,
+    ) {
+        super(message);
+        withErrorParams(this, params);
+    }
+}
 
 // ── Repositories (`domain/repositories.ts`) ──────────────────────────────
 

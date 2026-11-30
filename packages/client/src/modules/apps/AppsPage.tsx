@@ -15,6 +15,7 @@ import type {
 import { dateTimeFormat } from '@socio/shared/locale';
 import { MODULE_IDS } from '@socio/shared/modules';
 
+import { useErrorText } from '../../i18n/error-text';
 import { onDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
 import { useShell } from '../../shell/shell-context';
@@ -38,7 +39,11 @@ import {
 } from '@/components/ui/dialog';
 import { Skeleton } from '@/components/ui/skeleton';
 
-const failed = (e: unknown, fallback: string) => toast.error(e instanceof Error ? e.message : fallback);
+/** A failed request's toast, in the reader's language; the same function across renders. */
+function useFailed() {
+    const message = useErrorText();
+    return useCallback((e: unknown, fallback: string) => toast.error(message(e, fallback)), [message]);
+}
 
 /** Native selects; `data-slot` keeps the legacy element styles off them. */
 const fieldClass = 'h-9 rounded-md border border-input bg-transparent px-2 text-sm shadow-xs dark:bg-input/30';
@@ -130,6 +135,7 @@ function useHealthLine() {
 /** Deleting a promoted app: what happens to its data is said, not assumed. Its words load on demand (apps.dialogs). */
 function DeleteForm({ app, onClose, onDone }: { app: AppView; onClose: () => void; onDone: () => void }) {
     const { t } = useTranslation(['apps.dialogs']);
+    const failed = useFailed();
     const [data, setData] = useState<'keep' | 'delete'>();
     const [busy, setBusy] = useState(false);
     const remove = async () => {
@@ -244,6 +250,7 @@ function useAttemptLabel() {
 function LogsView({ app, onClose }: { app: AppView; onClose: () => void }) {
     const { t } = useTranslation(['apps.dialogs']);
     const attemptLabel = useAttemptLabel();
+    const failed = useFailed();
     // The latest t, for callbacks and effects that shouldn't run again when the language changes.
     const latestT = useRef(t);
     latestT.current = t;
@@ -257,7 +264,7 @@ function LogsView({ app, onClose }: { app: AppView; onClose: () => void }) {
                 failed(e, latestT.current('apps.dialogs:logs.load-failed'));
                 setState({ attempts: [], attempt: null, note: latestT.current('apps.dialogs:logs.none') });
             });
-    }, [app.id, chosen]);
+    }, [app.id, chosen, failed]);
     const attempt = state?.attempt;
     return (
         <Dialog open onOpenChange={(open) => !open && onClose()}>
@@ -419,6 +426,7 @@ function OtherApps({ apps }: { apps: readonly AppDirectoryEntry[] }) {
 export function AppsPage() {
     const { t } = useTranslation(['apps']);
     const healthLine = useHealthLine();
+    const failed = useFailed();
     // The latest t, for callbacks and effects that shouldn't run again when the language changes.
     const latestT = useRef(t);
     latestT.current = t;
@@ -449,7 +457,7 @@ export function AppsPage() {
             .then(setState)
             .catch((e) => failed(e, latestT.current('apps:load-failed')))
             .finally(() => setBusy(false));
-    }, []);
+    }, [failed]);
     useEffect(() => void load(), [load]);
     const share = async (app: AppView, sharedSpaceId: string | null) => {
         try {

@@ -1,8 +1,10 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 
 import type { UnitOfWork } from '@socio/data/uow';
+import { withErrorParams } from '@socio/foundation/http/error-body';
 import type { SecretBox } from '@socio/foundation/keys/secret-box';
 import { renamedSetting } from '@socio/foundation/settings/renamed-setting';
+import type { ErrorParams } from '@socio/shared/api-error';
 import { GITHUB_REPOSITORY, type GitHubAppInput, type GitHubAppView } from '@socio/shared/github-types';
 
 import type { FlowPhase, GitHubAppConfig, GitHubAppCredentials, GitHubAdminShape, GitHubAppEnv } from './contract.js';
@@ -61,11 +63,27 @@ export function gitHubAppFromEnv(
     };
 }
 
+/**
+ * A refusal of the connect flow, with the answer's error code
+ * (`github.<reason>`) and the values its English names, kept off the
+ * error's enumerable fields (`withErrorParams`).
+ */
+class GitHubFlowError extends Error {
+    constructor(
+        message: string,
+        readonly code: string,
+        params?: ErrorParams,
+    ) {
+        super(message);
+        withErrorParams(this, params);
+    }
+}
+
 /** The saved App could not be opened: its data key is gone. */
-export class SealedAppError extends Error {}
+export class SealedAppError extends GitHubFlowError {}
 
 /** A connect step's state did not match: expired, used, or not this admin's. */
-export class FlowStateError extends Error {}
+export class FlowStateError extends GitHubFlowError {}
 
 const KEYS = {
     app: 'github.app',
@@ -127,6 +145,7 @@ export class GitHubAppSettings implements GitHubAdminShape {
         } catch {
             throw new SealedAppError(
                 'The GitHub App saved in Settings can’t be opened (its data key is gone); select Disconnect there, then Connect GitHub.',
+                'github.app_unreadable',
             );
         }
     }
@@ -239,7 +258,7 @@ export class GitHubAppSettings implements GitHubAdminShape {
     async connectedApp(): Promise<GitHubAppCredentials & { owner: string }> {
         const saved = await this.storedApp();
         if (!saved) {
-            throw new FlowStateError('No GitHub App is connected here.');
+            throw new FlowStateError('No GitHub App is connected here.', 'github.app_missing');
         }
         return { id: saved.id, privateKey: saved.privateKey, owner: saved.owner };
     }
@@ -286,6 +305,7 @@ export class GitHubAppSettings implements GitHubAdminShape {
         if (!ok) {
             throw new FlowStateError(
                 'This GitHub step has expired, was used already, or was not started here; select Connect GitHub again.',
+                'github.step_expired',
             );
         }
         if (consume) {
