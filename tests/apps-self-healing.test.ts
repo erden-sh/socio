@@ -134,7 +134,7 @@ async function until<T>(read: () => Promise<T> | T, ok: (value: T) => boolean, m
         if (Date.now() > deadline) {
             throw new Error(`timed out; last ${JSON.stringify(value)}`);
         }
-        await new Promise((resolve) => setTimeout(resolve, 100));
+        await new Promise((resolve) => setTimeout(resolve, 25));
         value = await read();
     }
     return value as NonNullable<T>;
@@ -251,14 +251,40 @@ async function fixture() {
         return (await response.json()) as { status: number | null; pid: number };
     };
     const log = () => readFileSync(join(home, '.socio/apps/tracker.log'), 'utf8');
-    // A server that never answers says why in its log (EADDRINUSE, say).
+    const pidFile = join(home, '.socio/apps/tracker.pid');
+    const pid = () => (existsSync(pidFile) ? Number(readFileSync(pidFile, 'utf8').trim()) || 0 : 0);
+    /** Its process's state (Linux): R running, S sleeping, D waiting on I/O, Z exited, or why it's unknown. */
+    const state = (of: number) => {
+        try {
+            return readFileSync(`/proc/${of}/stat`, 'utf8')
+                .replace(/^.*\) /s, '')
+                .split(' ')[0];
+        } catch {
+            return alive(of) ? 'unknown' : 'gone';
+        }
+    };
+    // Starting the app is real work, a new Node process: it answers within
+    // 0.1 to 0.4 s even on a busy host, but on a loaded CI runner one didn't
+    // within 15 s (#123's first CI run). So it gets the 30 s the platform
+    // gives an app itself (`upWaitMs`), well inside the tests' 45 s; a
+    // process that is gone fails at once instead of waiting. Either way the
+    // error says what its process was doing, and its log says why (EADDRINUSE, say).
     const up = () =>
         until(
             () => get().catch(() => null),
-            (value) => !!value,
+            (value) => {
+                const now = pid();
+                if (!value && now && !alive(now)) {
+                    throw new Error('it exited before it answered');
+                }
+                return !!value;
+            },
+            30_000,
         ).catch((error: Error) => {
             const output = existsSync(join(home, '.socio/apps/tracker.log')) ? log() : '(no log)';
-            throw new Error(`${error.message}; the app's log: ${output}`);
+            const now = pid();
+            const holder = now ? `its process ${now} (${state(now)})` : 'no process';
+            throw new Error(`${error.message}; ${holder}; the app's log: ${output}`);
         });
     return { platform, register, get, up, port, home, runs, notices, log, spaceId: home0 };
 }

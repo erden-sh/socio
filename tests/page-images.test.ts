@@ -476,44 +476,75 @@ it('stops a move whole when a page loses its pictures between reading and writin
 });
 
 it('screens and reads page text in linear time, whatever its line prefixes', () => {
-    // Warmed once, then the best of three, so a busy machine or the first
-    // compile doesn't decide it; a quadratic or exponential read would take
-    // seconds here, not milliseconds.
-    const time = (run: () => unknown) => {
-        run();
-        let best = Infinity;
-        for (let i = 0; i < 3; i++) {
+    // Linear time as a growth rate, not milliseconds: each read is timed on
+    // a text and on one 8 times as long, in the same run, so a busy machine
+    // slows both alike. A linear read takes about 8 times as long on the
+    // long text; a quadratic one, 64 times; an exponential one (backtracking
+    // on line prefixes), far more.
+    const GROWTH = 8;
+    /** Milliseconds a call takes, over enough calls to run 5 ms (timer noise). */
+    const perCall = (run: () => unknown) => {
+        for (let calls = 1; ; calls *= 2) {
             const start = performance.now();
-            run();
-            best = Math.min(best, performance.now() - start);
+            for (let i = 0; i < calls; i++) {
+                run();
+            }
+            const took = performance.now() - start;
+            if (took >= 5) {
+                return took / calls;
+            }
         }
-        return best;
     };
-    const longQuote = '> - '.repeat(25_000);
-    for (const text of [
-        '-  '.repeat(24) + 'text',
-        longQuote,
-        `${longQuote}\`\`\` image`,
-        ' \t'.repeat(50_000),
-        '```' + ' '.repeat(100_000),
-        '`'.repeat(100_000),
-        `${'1. '.repeat(30_000)}~~~`,
-    ]) {
-        const label = `${JSON.stringify(text.slice(0, 12))}… (${text.length})`;
-        expect(
-            time(() => mayHavePictures(text)),
-            label,
-        ).toBeLessThan(20);
+    /**
+     * How many times longer `read` takes on the long text than on the short
+     * one: the best of each over up to 5 interleaved rounds (the short
+     * text's warmed first), so a burst of load or the first compile doesn't
+     * decide it.
+     */
+    const growth = (read: (text: string) => unknown, short: string, long: string) => {
+        read(short);
+        let shortest = Infinity;
+        let longest = Infinity;
+        for (let round = 0; round < 5; round++) {
+            shortest = Math.min(
+                shortest,
+                perCall(() => read(short)),
+            );
+            longest = Math.min(
+                longest,
+                perCall(() => read(long)),
+            );
+            if (longest / shortest < 3 * GROWTH) {
+                break;
+            }
+        }
+        return longest / shortest;
+    };
+    // Each text by its count of repeats, at its long size.
+    const texts: Array<[(n: number) => string, number]> = [
+        [(n) => '-  '.repeat(n) + 'text', 24],
+        [(n) => '> - '.repeat(n), 25_000],
+        [(n) => `${'> - '.repeat(n)}\`\`\` image`, 25_000],
+        [(n) => ' \t'.repeat(n), 50_000],
+        [(n) => '```' + ' '.repeat(n), 100_000],
+        [(n) => '`'.repeat(n), 100_000],
+        [(n) => `${'1. '.repeat(n)}~~~`, 30_000],
+    ];
+    const reads: Array<[string, (text: string) => unknown]> = [
+        ['mayHavePictures', mayHavePictures],
         // The merge's and fences' reader, on the same untrusted lines.
-        expect(
-            time(() => findFences(text)),
-            label,
-        ).toBeLessThan(20);
-        expect(
-            time(() => mergeUnits(`${text}\n${text}\n`)),
-            label,
-        ).toBeLessThan(40);
+        ['findFences', findFences],
+        ['mergeUnits', (text) => mergeUnits(`${text}\n${text}\n`)],
+    ];
+    for (const [text, repeats] of texts) {
+        const short = text(repeats / GROWTH);
+        const long = text(repeats);
+        for (const [name, read] of reads) {
+            const label = `${name} on ${JSON.stringify(long.slice(0, 12))}… (${short.length} and ${long.length})`;
+            expect(growth(read, short, long), label).toBeLessThan(3 * GROWTH);
+        }
     }
+    const longQuote = '> - '.repeat(25_000);
     expect(mayHavePictures('-  '.repeat(24) + 'text')).toBe(false);
     expect(mayHavePictures(`${longQuote}\`\`\` image`)).toBe(true);
 });
