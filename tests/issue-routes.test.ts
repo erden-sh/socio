@@ -262,7 +262,9 @@ it('lets only admins delete issues', async () => {
     const { alice, bob, platform } = await fixture();
     const { issue } = await json<IssueDetail>(bob('/issues', 'POST', { title: 'Delete me' }));
     await bob('/issues/1/comments', 'POST', { body: 'A comment.' });
-    expect((await bob('/issues/1', 'DELETE')).status).toBe(403);
+    const refused = await bob('/issues/1', 'DELETE');
+    expect(refused.status).toBe(403);
+    expect(await json(refused)).toEqual({ error: 'Only an admin can change this.', code: 'issues.admin_only' });
     expect((await alice('/issues/1', 'DELETE')).status).toBe(200);
     expect((await alice('/issues/1')).status).toBe(404);
     expect(await platform.board.issues.comments(issue.id)).toEqual([]);

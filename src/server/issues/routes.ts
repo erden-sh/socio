@@ -1,12 +1,11 @@
-import { Hono, type Context } from 'hono';
+import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z, ZodError } from 'zod';
 
 import type { AppEnv } from '@socio/foundation/http/app-env';
 import { conditionalJsonAsync } from '@socio/foundation/http/conditional';
 import { errorBody, errorParamsOf } from '@socio/foundation/http/error-body';
-import { requireAdmin } from '@socio/foundation/http/guards';
-import { createRefusal, patchRefusal, REFUSAL_CODES } from '@socio/foundation/issues/permissions';
+import { ADMINS_ONLY, createRefusal, patchRefusal, REFUSAL_CODES } from '@socio/foundation/issues/permissions';
 import type { ApiErrorBody } from '@socio/shared/api-error';
 import { issueRef, issueWatchInput, issueWatchPage } from '@socio/shared/issues/board-inputs';
 import type { IssueComponentOptions } from '@socio/shared/issues/issue-components';
@@ -96,6 +95,17 @@ function invalid(error: ZodError): ApiErrorBody {
  */
 const failureBody = (error: { message: string; code?: string }): ApiErrorBody =>
     error.code ? errorBody(error.message, error.code, errorParamsOf(error)) : { error: error.message };
+
+/**
+ * The admin guard for the board's triage routes: the shared `requireAdmin`'s
+ * refusal, in the same words, with Issues' code.
+ */
+const requireAdmin: MiddlewareHandler<AppEnv> = async (c, next) => {
+    if (!isAdmin(c.get('user'))) {
+        return c.json({ error: ADMINS_ONLY, code: REFUSAL_CODES[ADMINS_ONLY] }, 403);
+    }
+    await next();
+};
 
 /** Each typed failure's status: the edge's table, not the domain's. */
 const ISSUE_STATUS = {
