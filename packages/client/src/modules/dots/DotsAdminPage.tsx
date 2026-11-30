@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { toast } from 'sonner';
 
+import { Trans, useTranslation } from '@socio/i18n/react';
 import type { DotActivity, DotAdminDetail, DotAdminRow } from '@socio/shared/dot-admin-types';
+import { dateTimeFormat } from '@socio/shared/locale';
 import { MODULE_IDS } from '@socio/shared/modules';
 
 import { api } from '../../lib/api';
@@ -15,32 +17,42 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 
 const failed = (e: unknown, fallback: string) => toast.error(e instanceof Error ? e.message : fallback);
-const when = (t: number | null) =>
-    t
-        ? new Date(t).toLocaleString(undefined, {
-              dateStyle: 'medium',
-              timeStyle: 'short',
-          })
-        : '—';
+// The lists load in the browser, so these read the reader's locale and time zone.
+const dateTime = dateTimeFormat({ dateStyle: 'medium', timeStyle: 'short' });
+
+/** A time as the tables show it, or the "none" mark. */
+function useWhen() {
+    const { t } = useTranslation(['dots']);
+    return (at: number | null) => (at ? dateTime.format(at) : t('dots:none'));
+}
 
 function Status({ row }: { row: DotAdminRow }) {
-    return row.dot.archivedAt ? <Badge variant="secondary">archived</Badge> : <Badge variant="outline">active</Badge>;
+    const { t } = useTranslation(['dots']);
+    return row.dot.archivedAt ? (
+        <Badge variant="secondary">{t('dots:status.archived')}</Badge>
+    ) : (
+        <Badge variant="outline">{t('dots:status.active')}</Badge>
+    );
 }
 
 /** `/admin/dots`: every Dot, company Dots first, then everyone's own. */
 export function DotsAdminPage() {
+    const { t } = useTranslation(['dots']);
+    const latestT = useRef(t);
+    latestT.current = t;
+    const when = useWhen();
     const [rows, setRows] = useState<DotAdminRow[]>();
     useEffect(() => {
         api<{ dots: DotAdminRow[] }>('/admin/dots')
             .then((answer) => setRows(answer.dots))
-            .catch((e) => failed(e, 'Could not load the socios.'));
+            .catch((e) => failed(e, latestT.current('dots:load-failed')));
     }, []);
     return (
         <WorkspacePage
             slot="admin-dots"
             module={MODULE_IDS.dots}
-            title="Socios"
-            description="Every socio in the workspace: the company’s, and each person’s own. Open one for its settings, who uses it and its audit: every turn, filing, approval and computer, web and data action, with who it acted for."
+            title={t('dots:title')}
+            description={t('dots:description')}
         >
             {!rows ? (
                 <Skeleton className="h-32" />
@@ -48,11 +60,11 @@ export function DotsAdminPage() {
                 <Table data-slot="admin-dot-list">
                     <TableHeader>
                         <TableRow>
-                            <TableHead>Socio</TableHead>
-                            <TableHead>Owner</TableHead>
-                            <TableHead>Chats</TableHead>
-                            <TableHead>People</TableHead>
-                            <TableHead>Last activity</TableHead>
+                            <TableHead>{t('dots:list.socio')}</TableHead>
+                            <TableHead>{t('dots:list.owner')}</TableHead>
+                            <TableHead>{t('dots:list.chats')}</TableHead>
+                            <TableHead>{t('dots:list.people')}</TableHead>
+                            <TableHead>{t('dots:list.last-activity')}</TableHead>
                         </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -62,9 +74,9 @@ export function DotsAdminPage() {
                                     <Link to={`/admin/dots/${encodeURIComponent(row.dot.id)}`}>{row.dot.name}</Link>{' '}
                                     <Status row={row} />
                                 </TableCell>
-                                <TableCell>{row.ownerName ?? 'Company'}</TableCell>
-                                <TableCell>{row.conversations}</TableCell>
-                                <TableCell>{row.people}</TableCell>
+                                <TableCell>{row.ownerName ?? t('dots:list.company')}</TableCell>
+                                <TableCell>{t('dots:count', { n: row.conversations })}</TableCell>
+                                <TableCell>{t('dots:count', { n: row.people })}</TableCell>
                                 <TableCell>{when(row.lastActivityAt)}</TableCell>
                             </TableRow>
                         ))}
@@ -75,10 +87,12 @@ export function DotsAdminPage() {
     );
 }
 
-const on = (value: unknown) => (value ? 'on' : 'off');
-
 /** `/admin/dots/:dotId`: one Dot's settings, use and audit. */
 export function DotAdminDetailPage({ dotId }: { dotId: string }) {
+    const { t } = useTranslation(['dots']);
+    const latestT = useRef(t);
+    latestT.current = t;
+    const when = useWhen();
     const [detail, setDetail] = useState<DotAdminDetail>();
     // Older pages: their lines, names and the cursor after the last one.
     const [more, setMore] = useState<DotActivity[]>([]);
@@ -95,7 +109,7 @@ export function DotAdminDetailPage({ dotId }: { dotId: string }) {
                 setNames({});
                 setNext(answer.next);
             })
-            .catch((e) => failed(e, 'Could not load the socio.'));
+            .catch((e) => failed(e, latestT.current('dots:detail.load-failed')));
     }, [path]);
     useEffect(load, [load]);
     if (!detail) {
@@ -105,14 +119,16 @@ export function DotAdminDetailPage({ dotId }: { dotId: string }) {
     const users = { ...detail.users, ...names };
     const dot = row.dot;
     const activity = [...detail.activity, ...more];
-    const name = (id: string | null) => (id ? (users[id] ?? id) : '—');
+    const name = (id: string | null) => (id ? (users[id] ?? id) : t('dots:none'));
+    const on = (value: unknown) => (value ? t('dots:detail.on') : t('dots:detail.off'));
+    const spaces = detail.spaces.map((space) => space.name);
     const archive = async () => {
         setBusy(true);
         try {
             await api(`/dots/${encodeURIComponent(dot.id)}/${dot.archivedAt ? 'unarchive' : 'archive'}`, 'POST');
             load();
         } catch (e) {
-            failed(e, 'Could not change the socio.');
+            failed(e, t('dots:detail.change-failed'));
         } finally {
             setBusy(false);
         }
@@ -128,7 +144,7 @@ export function DotAdminDetailPage({ dotId }: { dotId: string }) {
             setNames((known) => ({ ...known, ...page.users }));
             setNext(page.next);
         } catch (e) {
-            failed(e, 'Could not load more.');
+            failed(e, t('dots:detail.more-failed'));
         } finally {
             setLoading(false);
         }
@@ -140,63 +156,84 @@ export function DotAdminDetailPage({ dotId }: { dotId: string }) {
             bodyClassName="grid grid-cols-1 gap-4"
             title={dot.name}
             description={
-                <>
-                    {row.ownerName ? `${row.ownerName}’s own socio` : 'A company socio'} · made {when(dot.createdAt)}
-                    {dot.archivedAt ? ` · archived ${when(dot.archivedAt)} by ${name(dot.archivedBy ?? null)}` : ''}
-                </>
+                dot.archivedAt
+                    ? t('dots:detail.summary-archived', {
+                          owner: row.ownerName
+                              ? t('dots:detail.own', { name: row.ownerName })
+                              : t('dots:detail.company'),
+                          made: when(dot.createdAt),
+                          archived: when(dot.archivedAt),
+                          by: name(dot.archivedBy ?? null),
+                      })
+                    : t('dots:detail.summary', {
+                          owner: row.ownerName
+                              ? t('dots:detail.own', { name: row.ownerName })
+                              : t('dots:detail.company'),
+                          made: when(dot.createdAt),
+                      })
             }
         >
             <Card>
                 <CardHeader>
-                    <CardTitle>Settings</CardTitle>
+                    <CardTitle>{t('dots:detail.settings')}</CardTitle>
                     <CardDescription>
-                        {row.conversations} chats with {row.people} people · {detail.filings} board filings ·{' '}
-                        {detail.goals.active} active goals of {detail.goals.total}
+                        {t('dots:detail.usage', {
+                            chats: t('dots:detail.chats', { count: row.conversations }),
+                            people: t('dots:detail.people', { count: row.people }),
+                            filings: t('dots:detail.filings', { count: detail.filings }),
+                            goals: t('dots:detail.goals', { count: detail.goals.active, total: detail.goals.total }),
+                        })}
                     </CardDescription>
                 </CardHeader>
                 <CardContent className="grid gap-2 text-sm">
                     <p className="whitespace-pre-wrap">{dot.instructions}</p>
                     <p className="text-muted-foreground">
-                        <Link
-                            className="underline underline-offset-2 hover:text-foreground"
-                            to={`/dots/${encodeURIComponent(dot.id)}/soul`}
-                        >
-                            Soul{dot.soul ? `, version ${dot.soul.version}` : ''}
-                        </Link>
-                        : its role, voice and every version
+                        <Trans
+                            t={t}
+                            i18nKey={dot.soul ? 'dots:detail.soul-version' : 'dots:detail.soul'}
+                            values={{ version: dot.soul?.version ?? 0 }}
+                            components={{
+                                soul: (
+                                    <Link
+                                        className="underline underline-offset-2 hover:text-foreground"
+                                        to={`/dots/${encodeURIComponent(dot.id)}/soul`}
+                                    />
+                                ),
+                            }}
+                        />
                     </p>
                     <p className="text-muted-foreground">
-                        Research {on(dot.researchAllowed)} · memories {on(dot.memoryAllowed)} · Improvements board
-                        filing {on(dot.issuesAllowed)} · Spaces:{' '}
-                        {detail.spaces.map((space) => space.name).join(', ') || 'none'}
+                        {t('dots:detail.switches', {
+                            research: on(dot.researchAllowed),
+                            memories: on(dot.memoryAllowed),
+                            filing: on(dot.issuesAllowed),
+                            spaces: spaces.length ? t('dots:detail.spaces', { spaces }) : t('dots:detail.no-spaces'),
+                        })}
                     </p>
                     <div>
                         <Button variant="outline" size="sm" disabled={busy} onClick={() => void archive()}>
-                            {dot.archivedAt ? 'Unarchive' : 'Archive'}
+                            {dot.archivedAt ? t('dots:detail.unarchive') : t('dots:detail.archive')}
                         </Button>
                     </div>
                 </CardContent>
             </Card>
             <Card>
                 <CardHeader>
-                    <CardTitle>Audit</CardTitle>
-                    <CardDescription>
-                        Newest first: what this socio did and who changed it, with the person it acted for. Metadata
-                        only, never chat, page or data contents.
-                    </CardDescription>
+                    <CardTitle>{t('dots:audit.title')}</CardTitle>
+                    <CardDescription>{t('dots:audit.description')}</CardDescription>
                 </CardHeader>
                 <CardContent>
                     {!activity.length ? (
-                        <p className="text-sm text-muted-foreground">Nothing yet.</p>
+                        <p className="text-sm text-muted-foreground">{t('dots:audit.empty')}</p>
                     ) : (
                         <Table data-slot="admin-dot-audit">
                             <TableHeader>
                                 <TableRow>
-                                    <TableHead>When</TableHead>
-                                    <TableHead>What</TableHead>
-                                    <TableHead>By</TableHead>
-                                    <TableHead>For</TableHead>
-                                    <TableHead>Detail</TableHead>
+                                    <TableHead>{t('dots:audit.when')}</TableHead>
+                                    <TableHead>{t('dots:audit.what')}</TableHead>
+                                    <TableHead>{t('dots:audit.by')}</TableHead>
+                                    <TableHead>{t('dots:audit.for')}</TableHead>
+                                    <TableHead>{t('dots:audit.detail')}</TableHead>
                                 </TableRow>
                             </TableHeader>
                             <TableBody>
@@ -204,7 +241,11 @@ export function DotAdminDetailPage({ dotId }: { dotId: string }) {
                                     <TableRow key={`${line.at}:${index}`} data-kind={line.kind}>
                                         <TableCell className="whitespace-nowrap">{when(line.at)}</TableCell>
                                         <TableCell>
-                                            <Badge variant="outline">{line.kind}</Badge>
+                                            <Badge variant="outline">
+                                                {t(`dots:kind.${line.kind}` as 'dots:kind.turn', {
+                                                    defaultValue: line.kind,
+                                                })}
+                                            </Badge>
                                         </TableCell>
                                         <TableCell>{name(line.actor)}</TableCell>
                                         <TableCell>{name(line.onBehalfOf)}</TableCell>
@@ -218,26 +259,30 @@ export function DotAdminDetailPage({ dotId }: { dotId: string }) {
                     )}
                     {next && (
                         <Button variant="ghost" size="sm" disabled={loading} onClick={() => void older()}>
-                            Older
+                            {t('dots:audit.older')}
                         </Button>
                     )}
                 </CardContent>
             </Card>
             <Card>
                 <CardHeader>
-                    <CardTitle>Chats</CardTitle>
-                    <CardDescription>Owners and dates only: each chat is its owner’s to read.</CardDescription>
+                    <CardTitle>{t('dots:chats.title')}</CardTitle>
+                    <CardDescription>{t('dots:chats.description')}</CardDescription>
                 </CardHeader>
                 <CardContent className="grid gap-1 text-sm">
                     {detail.conversations.map((thread) => (
                         <span key={thread.id}>
                             {name(thread.ownerId)}{' '}
-                            <span className="text-muted-foreground">· started {when(thread.createdAt)}</span>
+                            <span className="text-muted-foreground">
+                                {t('dots:chats.started', { when: when(thread.createdAt) })}
+                            </span>
                         </span>
                     ))}
-                    {!detail.conversations.length && <span className="text-muted-foreground">No chats.</span>}
+                    {!detail.conversations.length && (
+                        <span className="text-muted-foreground">{t('dots:chats.empty')}</span>
+                    )}
                     <Link to="/admin/dots" className="mt-2">
-                        ← All socios
+                        {t('dots:chats.all')}
                     </Link>
                 </CardContent>
             </Card>

@@ -1,0 +1,36 @@
+{
+    "scopes": {
+        "load-failed": "Could not load scopes.",
+        "save-failed": "Could not save scope.",
+        "title": "Learning scopes",
+        "description": "Assign a socio to a new or existing scope. Changes apply to new conversations; existing evidence and published skills stay in their original scope.",
+        "socio": "Socio",
+        "id": "Scope ID",
+        "id-placeholder": "research-workflow",
+        "id-help": "Use lowercase letters, numbers and hyphens. Leave blank to stop collecting new evidence for this socio.",
+        "use": "Use this scope’s published skills",
+        "saving": "Saving…",
+        "save": "Save scope",
+        "saved": "Scope saved. Start new conversations to collect evidence.",
+        "no-socio": "Create a socio first, then assign its Learning scope here."
+    },
+    "review": {
+        "label": "Proposal review",
+        "save-failed": "Could not save.",
+        "name": "Name",
+        "description": "When to use it",
+        "body": "SKILL.md",
+        "changes": "Changes from published revision {{revision, number}}",
+        "new": "New skill",
+        "evidence_one": "Evidence: {{count, number}} conversation. Check that nothing private made it into the skill.",
+        "evidence_other": "Evidence: {{count, number}} conversations. Check that nothing private made it into the skill.",
+        "unknown-owner": "unknown owner",
+        "triage": "Triage: {{line}}",
+        "why": "Why: {{rationale}}",
+        "approve": "Approve and publish",
+        "save": "Save edits",
+        "reject": "Reject",
+        "published": "This proposal was published.",
+        "rejected": "This proposal was rejected."
+    }
+}

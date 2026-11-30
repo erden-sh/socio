@@ -1,11 +1,12 @@
 import { ChevronRight } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 
-import { LEARNING_LABEL_NAMES, MIN_GOLDEN, type LearningLabel } from '@socio/shared/classify';
+import { Trans, useTranslation } from '@socio/i18n/react';
+import { MIN_GOLDEN, type LearningLabel } from '@socio/shared/classify';
 import {
     PROPOSAL_PAGE,
     PROPOSAL_PAGE_MAX,
-    droppedWhy,
+    type LearningDropReason,
     type LearningContainerDetail as ContainerDetail,
     type LearningContainerSummary as ContainerSummary,
     type LearningProposalPage,
@@ -16,9 +17,9 @@ import {
     type LearningSocioSettings,
     type LearningTriageView,
 } from '@socio/shared/learning';
-import { formatNumber } from '@socio/shared/locale';
 import { intentName } from '@socio/shared/operations/operations-themes';
 
+import { useOnDemand } from '../../i18n/on-demand';
 import { api, apiIfChanged, PollTags, UNCHANGED } from '../../lib/api';
 import { useLiveTopic } from '../../lib/change-channel';
 import { useIsAdmin } from '../../shell/current-user';
@@ -112,52 +113,88 @@ export async function refreshOlder(
     return { items, cursor };
 }
 
-const percent = (value: number) => `${Math.round(value * 100)}%`;
-
 /**
- * A run's status line: " Last run: succeeded (manual), 2 proposals, 1
- * dropped (…), 3 conversations left out by triage, 12,000 tokens, $0.0100."
+ * A run's status line, in the page's words: "Last run: succeeded
+ * (manual), 2 proposals, 1 dropped (…), 3 conversations left out by
+ * triage, 12,000 tokens, $0.0100."
  */
-export function runLine(run: LearningRunView) {
-    const parts = [`${run.proposals} proposal${run.proposals === 1 ? '' : 's'}`];
-    if (run.dropped) {
-        parts.push(`${run.dropped} dropped${droppedWhy(run.dropReasons)}`);
-    }
-    if (run.skipped) {
-        parts.push(`${run.skipped} conversation${run.skipped === 1 ? '' : 's'} left out by triage`);
-    }
-    // Runs from before CB-200, and models that don't say, have none.
-    const reported = (value: number | null | undefined) => (typeof value === 'number' ? value : undefined);
-    const input = reported(run.inputTokens);
-    const output = reported(run.outputTokens);
-    if (input !== undefined || output !== undefined) {
-        parts.push(`${formatNumber((input ?? 0) + (output ?? 0))} tokens`);
-    }
-    const cost = reported(run.costUsd);
-    if (cost !== undefined) {
-        parts.push(`$${cost.toFixed(4)}`);
-    }
-    return ` Last run: ${run.status} (${run.trigger}), ${parts.join(', ')}.`;
+export function useRunLine() {
+    const { t } = useTranslation(['learning']);
+    return (run: LearningRunView) => {
+        const parts: string[] = [t('learning:run.proposals', { count: run.proposals })];
+        if (run.dropped) {
+            const reasons = Object.entries(run.dropReasons ?? {}).map(([reason, n]) =>
+                t(`learning:run.drop.${reason as LearningDropReason}` as 'learning:run.drop.malformed', {
+                    n: n ?? 0,
+                    defaultValue: `${n ?? 0} ${reason}`,
+                }),
+            );
+            parts.push(
+                reasons.length
+                    ? t('learning:run.dropped-why', { n: run.dropped, reasons })
+                    : t('learning:run.dropped', { n: run.dropped }),
+            );
+        }
+        if (run.skipped) {
+            parts.push(t('learning:run.skipped', { count: run.skipped }));
+        }
+        // Runs from before CB-200, and models that don't say, have none.
+        const reported = (value: number | null | undefined) => (typeof value === 'number' ? value : undefined);
+        const input = reported(run.inputTokens);
+        const output = reported(run.outputTokens);
+        if (input !== undefined || output !== undefined) {
+            parts.push(t('learning:run.tokens', { count: (input ?? 0) + (output ?? 0) }));
+        }
+        const cost = reported(run.costUsd);
+        if (cost !== undefined) {
+            parts.push(t('learning:run.cost', { cost }));
+        }
+        return t('learning:run.line', {
+            status: t(`learning:run.status.${run.status}` as 'learning:run.status.succeeded', {
+                defaultValue: run.status,
+            }),
+            trigger: t(`learning:run.trigger.${run.trigger}` as 'learning:run.trigger.manual', {
+                defaultValue: run.trigger,
+            }),
+            parts,
+        });
+    };
+}
+
+/** A label's name: "Shows a repeatable procedure", "One-off". */
+function useLabelName() {
+    const { t } = useTranslation(['learning']);
+    return (label: LearningLabel) =>
+        label === 'repeatable' ? t('learning:label.repeatable') : t('learning:label.one-off');
 }
 
 /** A conversation's triage in a few words: "82% repeatable · intent Write". */
-export function triageLine(triage: {
-    label: LearningLabel | null;
-    source: 'admin' | 'model' | null;
-    score: number | null;
-    intent: string | null;
-}) {
-    const parts: string[] = [];
-    if (triage.label) {
-        parts.push(`${LEARNING_LABEL_NAMES[triage.label]}${triage.source === 'admin' ? ' (admin)' : ''}`);
-    }
-    if (triage.score !== null) {
-        parts.push(`model: ${percent(triage.score)} repeatable`);
-    }
-    if (triage.intent) {
-        parts.push(`intent: ${intentName(triage.intent)}`);
-    }
-    return parts.join(' · ');
+export function useTriageLine() {
+    const { t } = useTranslation(['learning']);
+    const labelName = useLabelName();
+    return (triage: {
+        label: LearningLabel | null;
+        source: 'admin' | 'model' | null;
+        score: number | null;
+        intent: string | null;
+    }) => {
+        const parts: string[] = [];
+        if (triage.label) {
+            parts.push(
+                triage.source === 'admin'
+                    ? t('learning:triage.label-admin', { label: labelName(triage.label) })
+                    : labelName(triage.label),
+            );
+        }
+        if (triage.score !== null) {
+            parts.push(t('learning:triage.score', { score: triage.score }));
+        }
+        if (triage.intent) {
+            // An intent's name is the workspace's own (Operations › Themes): data.
+            parts.push(t('learning:triage.intent', { intent: intentName(triage.intent) }));
+        }
+        return parts.join(' · ');
+    };
 }
 
 /** Line diff (LCS) between the published SKILL.md and a proposal. */
@@ -201,6 +238,9 @@ function FieldLabel(props: ComponentProps<'label'>) {
 
 /** Scope creation and edits reuse each socio's Learning assignment. */
 export function ScopeSettings({ onSaved }: { onSaved: () => void | Promise<void> }) {
+    const { t } = useTranslation(['learning', 'learning.review']);
+    // The form's words load on demand (`learning.review`), with the scopes.
+    const worded = useOnDemand(['learning.review']);
     const [dots, setDots] = useState<LearningSocioSettings[]>();
     const [draft, setDraft] = useState<LearningSocioSettings>();
     const [busy, setBusy] = useState(false);
@@ -213,16 +253,16 @@ export function ScopeSettings({ onSaved }: { onSaved: () => void | Promise<void>
             setDots(next);
             setDraft(next[0]);
         } catch (cause) {
-            setError(cause instanceof Error ? cause.message : 'Could not load scopes.');
+            setError(cause instanceof Error ? cause.message : t('learning.review:scopes.load-failed'));
         }
     };
     return (
         <section className="col-span-full min-w-0">
             <Button variant="outline" aria-expanded={!!dots} onClick={() => (dots ? setDots(undefined) : void load())}>
-                Manage scopes
+                {t('learning:scopes')}
             </Button>
             {error && <ErrorNote>{error}</ErrorNote>}
-            {dots && (
+            {dots && worded && (
                 <form
                     className="mt-3 max-w-xl rounded-lg border p-4"
                     onSubmit={async (event) => {
@@ -247,20 +287,17 @@ export function ScopeSettings({ onSaved }: { onSaved: () => void | Promise<void>
                             setSaved(true);
                             await onSaved();
                         } catch (cause) {
-                            setError(cause instanceof Error ? cause.message : 'Could not save scope.');
+                            setError(cause instanceof Error ? cause.message : t('learning.review:scopes.save-failed'));
                         } finally {
                             setBusy(false);
                         }
                     }}
                 >
-                    <h2 className={HEADING}>Learning scopes</h2>
-                    <p className={MUTED}>
-                        Assign a socio to a new or existing scope. Changes apply to new conversations; existing evidence
-                        and published skills stay in their original scope.
-                    </p>
+                    <h2 className={HEADING}>{t('learning.review:scopes.title')}</h2>
+                    <p className={MUTED}>{t('learning.review:scopes.description')}</p>
                     {draft ? (
                         <fieldset disabled={busy}>
-                            <FieldLabel htmlFor="learning-scope-socio">Socio</FieldLabel>
+                            <FieldLabel htmlFor="learning-scope-socio">{t('learning.review:scopes.socio')}</FieldLabel>
                             <select
                                 id="learning-scope-socio"
                                 className="w-full rounded-md border bg-background p-2 text-sm"
@@ -276,12 +313,12 @@ export function ScopeSettings({ onSaved }: { onSaved: () => void | Promise<void>
                                     </option>
                                 ))}
                             </select>
-                            <FieldLabel htmlFor="learning-scope-id">Scope ID</FieldLabel>
+                            <FieldLabel htmlFor="learning-scope-id">{t('learning.review:scopes.id')}</FieldLabel>
                             <Input
                                 id="learning-scope-id"
                                 maxLength={64}
                                 pattern="[a-z0-9]+(-[a-z0-9]+)*"
-                                placeholder="research-workflow"
+                                placeholder={t('learning.review:scopes.id-placeholder')}
                                 value={draft.learningContainerId ?? ''}
                                 onChange={(event) => {
                                     const id = event.target.value;
@@ -293,10 +330,7 @@ export function ScopeSettings({ onSaved }: { onSaved: () => void | Promise<void>
                                     setSaved(false);
                                 }}
                             />
-                            <p className={MUTED}>
-                                Use lowercase letters, numbers and hyphens. Leave blank to stop collecting new evidence
-                                for this socio.
-                            </p>
+                            <p className={MUTED}>{t('learning.review:scopes.id-help')}</p>
                             <label className="my-3 flex items-center gap-2 text-sm">
                                 <input
                                     type="checkbox"
@@ -310,19 +344,19 @@ export function ScopeSettings({ onSaved }: { onSaved: () => void | Promise<void>
                                         setSaved(false);
                                     }}
                                 />
-                                Use this scope’s published skills
+                                {t('learning.review:scopes.use')}
                             </label>
                             <Button type="submit" disabled={busy}>
-                                {busy ? 'Saving…' : 'Save scope'}
+                                {busy ? t('learning.review:scopes.saving') : t('learning.review:scopes.save')}
                             </Button>
                             {saved && (
                                 <p role="status" className={MUTED}>
-                                    Scope saved. Start new conversations to collect evidence.
+                                    {t('learning.review:scopes.saved')}
                                 </p>
                             )}
                         </fieldset>
                     ) : (
-                        <p className={MUTED}>Create a socio first, then assign its Learning scope here.</p>
+                        <p className={MUTED}>{t('learning.review:scopes.no-socio')}</p>
                     )}
                 </form>
             )}
@@ -331,6 +365,7 @@ export function ScopeSettings({ onSaved }: { onSaved: () => void | Promise<void>
 }
 
 function PublishedSkillList({ initial }: { initial?: PublishedSkills }) {
+    const { t } = useTranslation(['learning']);
     const [containers, setContainers] = useState<PublishedSkills | undefined>(initial);
     const seeded = useRef(!!initial);
     useEffect(() => {
@@ -343,8 +378,8 @@ function PublishedSkillList({ initial }: { initial?: PublishedSkills }) {
     const all = containers?.flatMap((c) => c.skills.map((skill) => ({ ...skill, containerId: c.containerId })));
     return (
         <section data-slot="learning-skills">
-            <h2 className={HEADING}>Published skills</h2>
-            <p className={MUTED}>Reviewed procedures your socios can load. Admins choose what is published.</p>
+            <h2 className={HEADING}>{t('learning:skills.title')}</h2>
+            <p className={MUTED}>{t('learning:skills.description')}</p>
             {all?.length ? (
                 <ul className={cn(LIST, 'mt-3')}>
                     {all.map((skill) => (
@@ -355,13 +390,17 @@ function PublishedSkillList({ initial }: { initial?: PublishedSkills }) {
                     ))}
                 </ul>
             ) : (
-                <p className={MUTED}>{containers ? 'No skills yet.' : 'Loading…'}</p>
+                <p className={MUTED}>{containers ? t('learning:skills.empty') : t('learning:loading')}</p>
             )}
         </section>
     );
 }
 
 function ProposalReview({ id, onDone }: { id: string; onDone: () => void }) {
+    const { t } = useTranslation(['learning', 'learning.review']);
+    // Its words load on demand (`learning.review`), with the proposal.
+    const worded = useOnDemand(['learning.review']);
+    const triageLine = useTriageLine();
     const [detail, setDetail] = useState<ProposalDetail>();
     const [draft, setDraft] = useState({
         name: '',
@@ -380,8 +419,8 @@ function ProposalReview({ id, onDone }: { id: string; onDone: () => void }) {
             });
         });
     }, [id]);
-    if (!detail) {
-        return <p className={cn(MUTED, 'mt-2.5')}>Loading proposal…</p>;
+    if (!detail || !worded) {
+        return <p className={cn(MUTED, 'mt-2.5')}>{t('learning:loading')}</p>;
     }
     const pending = detail.proposal.status === 'pending';
     const act = async (path: string, method: string, body: unknown = {}) => {
@@ -396,28 +435,32 @@ function ProposalReview({ id, onDone }: { id: string; onDone: () => void }) {
             }
             onDone();
         } catch (e) {
-            setError(e instanceof Error ? e.message : 'Could not save.');
+            setError(e instanceof Error ? e.message : t('learning.review:review.save-failed'));
         } finally {
             setBusy(false);
         }
     };
     return (
-        <section aria-label="Proposal review" data-slot="learning-review" className="mt-2.5 flex flex-col gap-1.5">
-            <FieldLabel htmlFor="skill-name">Name</FieldLabel>
+        <section
+            aria-label={t('learning.review:review.label')}
+            data-slot="learning-review"
+            className="mt-2.5 flex flex-col gap-1.5"
+        >
+            <FieldLabel htmlFor="skill-name">{t('learning.review:review.name')}</FieldLabel>
             <Input
                 id="skill-name"
                 value={draft.name}
                 disabled={!pending}
                 onChange={(e) => setDraft({ ...draft, name: e.target.value })}
             />
-            <FieldLabel htmlFor="skill-description">When to use it</FieldLabel>
+            <FieldLabel htmlFor="skill-description">{t('learning.review:review.description')}</FieldLabel>
             <Input
                 id="skill-description"
                 value={draft.description}
                 disabled={!pending}
                 onChange={(e) => setDraft({ ...draft, description: e.target.value })}
             />
-            <FieldLabel htmlFor="skill-body">SKILL.md</FieldLabel>
+            <FieldLabel htmlFor="skill-body">{t('learning.review:review.body')}</FieldLabel>
             {/* 16px below md, so iOS doesn't zoom in on focus (CB-96). */}
             <Textarea
                 id="skill-body"
@@ -429,7 +472,11 @@ function ProposalReview({ id, onDone }: { id: string; onDone: () => void }) {
             />
             <Disclosure
                 defaultOpen
-                title={detail.current ? `Changes from published revision ${detail.current.revision}` : 'New skill'}
+                title={
+                    detail.current
+                        ? t('learning.review:review.changes', { revision: detail.current.revision })
+                        : t('learning.review:review.new')
+                }
             >
                 <pre
                     data-slot="learning-diff"
@@ -450,9 +497,7 @@ function ProposalReview({ id, onDone }: { id: string; onDone: () => void }) {
                     ))}
                 </pre>
             </Disclosure>
-            <Disclosure
-                title={`Evidence: ${detail.evidence.length} conversation${detail.evidence.length === 1 ? '' : 's'}. Check that nothing private made it into the skill.`}
-            >
+            <Disclosure title={t('learning.review:review.evidence', { count: detail.evidence.length })}>
                 {detail.evidence.map((thread) => (
                     <article
                         key={thread.threadId}
@@ -460,10 +505,12 @@ function ProposalReview({ id, onDone }: { id: string; onDone: () => void }) {
                         className="my-2 border-l-2 pl-2.5 text-xs"
                     >
                         <strong>{thread.title}</strong>{' '}
-                        <small className="text-[11px]">{thread.ownerId ?? 'unknown owner'}</small>
+                        <small className="text-[11px]">
+                            {thread.ownerId ?? t('learning.review:review.unknown-owner')}
+                        </small>
                         {thread.triage && (
                             <p data-slot="learning-evidence-triage" className="my-1 text-[11px] text-muted-foreground">
-                                Triage: {triageLine(thread.triage)}
+                                {t('learning.review:review.triage', { line: triageLine(thread.triage) })}
                             </p>
                         )}
                         {thread.messages.map((message, index) => (
@@ -474,22 +521,30 @@ function ProposalReview({ id, onDone }: { id: string; onDone: () => void }) {
                     </article>
                 ))}
             </Disclosure>
-            {detail.proposal.rationale && <p className={cn(MUTED, 'mt-2')}>Why: {detail.proposal.rationale}</p>}
+            {detail.proposal.rationale && (
+                <p className={cn(MUTED, 'mt-2')}>
+                    {t('learning.review:review.why', { rationale: detail.proposal.rationale })}
+                </p>
+            )}
             {error && <ErrorNote>{error}</ErrorNote>}
             {pending ? (
                 <div className="mt-2 flex flex-wrap gap-2">
                     <Button size="sm" disabled={busy} onClick={() => void act('/publish', 'POST')}>
-                        Approve and publish
+                        {t('learning.review:review.approve')}
                     </Button>
                     <Button size="sm" variant="outline" disabled={busy} onClick={() => void act('', 'PATCH')}>
-                        Save edits
+                        {t('learning.review:review.save')}
                     </Button>
                     <Button size="sm" variant="outline" disabled={busy} onClick={() => void act('/reject', 'POST')}>
-                        Reject
+                        {t('learning.review:review.reject')}
                     </Button>
                 </div>
             ) : (
-                <p className={cn(MUTED, 'mt-2')}>This proposal was {detail.proposal.status}.</p>
+                <p className={cn(MUTED, 'mt-2')}>
+                    {detail.proposal.status === 'published'
+                        ? t('learning.review:review.published')
+                        : t('learning.review:review.rejected')}
+                </p>
             )}
         </section>
     );
@@ -521,6 +576,8 @@ function ErrorNote({ children }: { children: ReactNode }) {
 }
 
 function ContainerPanel({ id, initial }: { id: string; initial?: ContainerDetail }) {
+    const { t } = useTranslation(['learning']);
+    const runLine = useRunLine();
     const [detail, setDetail] = useState<ContainerDetail | undefined>(initial);
     // Analyze now has never worked: shown only while `learning-analyze-now` is on.
     const analyzeNow = useFlag('learning-analyze-now');
@@ -607,13 +664,13 @@ function ContainerPanel({ id, initial }: { id: string; initial?: ContainerDetail
                 cursor: page.nextCursor,
             }));
         } catch (e) {
-            setError(e instanceof Error ? e.message : 'Could not load more.');
+            setError(e instanceof Error ? e.message : t('learning:more-failed'));
         } finally {
             setLoadingMore(false);
         }
     };
     if (!detail) {
-        return <p className={MUTED}>Loading…</p>;
+        return <p className={MUTED}>{t('learning:loading')}</p>;
     }
     const act = async (path: string, method = 'POST', body: unknown = {}) => {
         setError('');
@@ -621,25 +678,24 @@ function ContainerPanel({ id, initial }: { id: string; initial?: ContainerDetail
             await api(`/learning/containers/${id}${path}`, method, body);
             void load();
         } catch (e) {
-            setError(e instanceof Error ? e.message : 'Could not update.');
+            setError(e instanceof Error ? e.message : t('learning:update-failed'));
         }
     };
     const lastRun = detail.runs[0];
     return (
-        <section aria-label={`Container ${id}`} data-slot="learning-container" className="min-w-0">
+        <section aria-label={t('learning:container.label', { id })} data-slot="learning-container" className="min-w-0">
             <header className="flex flex-wrap items-start justify-between gap-4">
                 <div className="min-w-0 flex-1 basis-64">
                     <h2 className={HEADING}>{id}</h2>
                     <p className={MUTED}>
-                        {detail.newEvidence} new conversation
-                        {detail.newEvidence === 1 ? '' : 's'} since the last analysis.
-                        {lastRun && runLine(lastRun)}
+                        {t('learning:container.new', { count: detail.newEvidence })}
+                        {lastRun && ` ${runLine(lastRun)}`}
                         {lastRun?.error ? ` ${lastRun.error}` : ''}
                     </p>
                 </div>
                 {detail.running ? (
                     <Button variant="outline" onClick={() => void act('/cancel')}>
-                        Cancel analysis
+                        {t('learning:container.cancel')}
                     </Button>
                 ) : (
                     analyzeNow && (
@@ -648,26 +704,26 @@ function ContainerPanel({ id, initial }: { id: string; initial?: ContainerDetail
                             aria-describedby={`learning-readiness-${id}`}
                             onClick={() => void act('/analyze')}
                         >
-                            Analyze now
+                            {t('learning:container.analyze')}
                         </Button>
                     )
                 )}
             </header>
             <p id={`learning-readiness-${id}`} className={cn(MUTED, 'mt-2')}>
                 {!detail.configured
-                    ? 'Analysis needs an enabled default shared model. An operator can configure it under Settings → Inference; personal chat subscriptions are not used for Learning.'
+                    ? t('learning:readiness.unconfigured')
                     : !detail.newEvidence
-                      ? 'No new finished conversations to analyze. Conversations started after a socio joins this scope become evidence when they finish.'
+                      ? t('learning:readiness.no-evidence')
                       : analyzeNow
-                        ? 'Analysis runs daily after 02:00 server time, catches up after downtime, or starts now with Analyze now.'
-                        : 'Analysis runs daily after 02:00 server time and catches up after downtime.'}
+                        ? t('learning:readiness.daily-now')
+                        : t('learning:readiness.daily')}
             </p>
             {error && (
                 <div className="mt-3">
                     <ErrorNote>{error}</ErrorNote>
                 </div>
             )}
-            <h3 className={SECTION}>Proposals</h3>
+            <h3 className={SECTION}>{t('learning:proposals.title')}</h3>
             {proposals.length ? (
                 <ul data-slot="learning-proposals" className={LIST}>
                     {proposals.map((proposal) => (
@@ -681,7 +737,15 @@ function ContainerPanel({ id, initial }: { id: string; initial?: ContainerDetail
                                 <strong>{proposal.name}</strong>
                             </Button>{' '}
                             <small className="text-xs">
-                                {proposal.status} · {proposal.evidenceThreadIds.length} evidence
+                                {t('learning:proposals.meta', {
+                                    status: t(
+                                        `learning:proposals.status.${proposal.status}` as 'learning:proposals.status.pending',
+                                        {
+                                            defaultValue: proposal.status,
+                                        },
+                                    ),
+                                    n: proposal.evidenceThreadIds.length,
+                                })}
                             </small>
                             <p className={ITEM_TEXT}>{proposal.description}</p>
                             {selected === proposal.id && (
@@ -698,10 +762,7 @@ function ContainerPanel({ id, initial }: { id: string; initial?: ContainerDetail
                 </ul>
             ) : (
                 <p className={MUTED}>
-                    No proposals yet. Analysis runs daily after 02:00
-                    {analyzeNow
-                        ? ', after 15 new conversations, or when you press Analyze now.'
-                        : ' or after 15 new conversations.'}
+                    {analyzeNow ? t('learning:proposals.empty-now') : t('learning:proposals.empty')}
                 </p>
             )}
             {cursor && (
@@ -712,33 +773,36 @@ function ContainerPanel({ id, initial }: { id: string; initial?: ContainerDetail
                     disabled={loadingMore}
                     onClick={() => void loadMore()}
                 >
-                    Load more
+                    {t('learning:proposals.more')}
                 </Button>
             )}
             {detail.triage && <TriagePanel triage={detail.triage} onLabelled={() => void load()} />}
-            <h3 className={SECTION}>Published</h3>
+            <h3 className={SECTION}>{t('learning:published.title')}</h3>
             {detail.published.length ? (
                 <ul data-slot="learning-published" className={LIST}>
                     {detail.published.map((skill) => (
                         <li key={skill.name} data-slot="learning-skill" className={ITEM}>
-                            <strong>{skill.name}</strong> <small className="text-xs">revision {skill.revision}</small>
+                            <strong>{skill.name}</strong>{' '}
+                            <small className="text-xs">
+                                {t('learning:published.revision', { revision: skill.revision })}
+                            </small>
                             <p className={ITEM_TEXT}>{skill.description}</p>
                             <Button
                                 variant="outline"
                                 size="sm"
                                 onClick={() => void act(`/skills/${skill.name}/revoke`)}
                             >
-                                Revoke
+                                {t('learning:published.revoke')}
                             </Button>
                         </li>
                     ))}
                 </ul>
             ) : (
-                <p className={MUTED}>Nothing published in this container.</p>
+                <p className={MUTED}>{t('learning:published.empty')}</p>
             )}
             {detail.revision > 0 && (
                 <div className="mt-4 flex flex-wrap items-center gap-2 text-xs">
-                    Deliver
+                    {t('learning:deliver.title')}
                     <Select
                         value={detail.pinned ? String(detail.pinned) : LATEST}
                         onValueChange={(value) =>
@@ -747,16 +811,18 @@ function ContainerPanel({ id, initial }: { id: string; initial?: ContainerDetail
                             })
                         }
                     >
-                        <SelectTrigger aria-label="Delivered revision" size="sm">
+                        <SelectTrigger aria-label={t('learning:deliver.label')} size="sm">
                             <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
-                            <SelectItem value={LATEST}>the latest (revision {detail.revision})</SelectItem>
+                            <SelectItem value={LATEST}>
+                                {t('learning:deliver.latest', { revision: detail.revision })}
+                            </SelectItem>
                             {Array.from({ length: detail.revision }, (_, i) => i + 1)
                                 .reverse()
                                 .map((revision) => (
                                     <SelectItem key={revision} value={String(revision)}>
-                                        revision {revision} (pinned)
+                                        {t('learning:deliver.pinned', { revision })}
                                     </SelectItem>
                                 ))}
                         </SelectContent>
@@ -773,6 +839,9 @@ function ContainerPanel({ id, initial }: { id: string; initial?: ContainerDetail
  * which an admin can label (the golden set an evaluation needs).
  */
 function TriagePanel({ triage, onLabelled }: { triage: LearningSeamView; onLabelled: () => void }) {
+    const { t } = useTranslation(['learning']);
+    const triageLine = useTriageLine();
+    const labelName = useLabelName();
     const [busy, setBusy] = useState<string>();
     const [error, setError] = useState('');
     const label = async (thread: LearningTriageView, value: LearningLabel) => {
@@ -782,7 +851,7 @@ function TriagePanel({ triage, onLabelled }: { triage: LearningSeamView; onLabel
             await api(`/learning/threads/${encodeURIComponent(thread.threadId)}/triage`, 'PUT', { label: value });
             onLabelled();
         } catch (e) {
-            setError(e instanceof Error ? e.message : 'Could not save the label.');
+            setError(e instanceof Error ? e.message : t('learning:triage.label-failed'));
         } finally {
             setBusy(undefined);
         }
@@ -791,33 +860,47 @@ function TriagePanel({ triage, onLabelled }: { triage: LearningSeamView; onLabel
         ? triage.threads
         : triage.threads.filter((thread) => thread.label || thread.score !== null);
     return (
-        <section aria-label="Triage" data-slot="learning-triage">
-            <h3 className={SECTION}>Triage</h3>
+        <section aria-label={t('learning:triage.title')} data-slot="learning-triage">
+            <h3 className={SECTION}>{t('learning:triage.title')}</h3>
             <p className={MUTED} data-slot="learning-triage-status">
                 {triage.enabled
-                    ? `On, with ${triage.available ? triage.version : 'no model: set up a default shared model'}. ${
+                    ? [
+                          triage.available
+                              ? t('learning:triage.on', { model: triage.version ?? '' })
+                              : t('learning:triage.on-no-model'),
                           triage.passed
-                              ? 'Its answers count: conversations it is sure are one-off stay out of the analysis, and it checks proposals for repeats and private details.'
-                              : `Suggestions only until this version passes an evaluation against admins’ labels (${formatNumber(triage.golden)} of at least ${MIN_GOLDEN}); it still drops proposals it is sure hold private details.`
-                      } An analysis also starts when one intent recurs in ${triage.intentRecurrence} sessions.`
-                    : 'Off. With Learning triage on, the workspace’s model reads each new conversation’s title and what people asked, scrubbed of contact details and secrets, and only conversations that show a repeatable procedure go to the analysis.'}{' '}
-                Last 24 hours: {formatNumber(triage.callsToday)} of {formatNumber(triage.perDay)} calls ·{' '}
-                {formatNumber(triage.tokensToday)} tokens ·{' '}
-                {triage.costToday === null ? 'cost not reported' : `$${triage.costToday.toFixed(4)}`}. Switch, threshold
-                and daily cap:{' '}
-                <a href="/operations/settings" className="underline underline-offset-2">
-                    Operations → Settings
-                </a>
-                .
+                              ? t('learning:triage.passed')
+                              : t('learning:triage.suggestions', { golden: triage.golden, min: MIN_GOLDEN }),
+                          t('learning:triage.recurrence', { count: triage.intentRecurrence }),
+                      ].join(' ')
+                    : t('learning:triage.off')}{' '}
+                {t('learning:triage.usage', {
+                    calls: triage.callsToday,
+                    perDay: triage.perDay,
+                    tokens: triage.tokensToday,
+                    cost:
+                        triage.costToday === null
+                            ? t('learning:triage.no-cost')
+                            : t('learning:triage.cost', { cost: triage.costToday }),
+                })}{' '}
+                <Trans
+                    t={t}
+                    i18nKey="learning:triage.settings"
+                    components={{
+                        link: <a href="/operations/settings" className="underline underline-offset-2" />,
+                    }}
+                />
             </p>
             {error && <ErrorNote>{error}</ErrorNote>}
             {shown.length > 0 && (
                 <ul data-slot="learning-triage-list" className={cn(LIST, 'mt-2')}>
                     {shown.map((thread) => (
                         <li key={thread.threadId} data-slot="learning-triage-item" className={ITEM}>
-                            <strong className="text-sm break-words">{thread.title || 'Untitled conversation'}</strong>{' '}
+                            <strong className="text-sm break-words">
+                                {thread.title || t('learning:triage.untitled')}
+                            </strong>{' '}
                             <small className="text-xs text-muted-foreground">
-                                {thread.pending ? 'new' : 'analyzed'}
+                                {thread.pending ? t('learning:triage.new') : t('learning:triage.analyzed')}
                             </small>
                             <p className={ITEM_TEXT}>
                                 {triageLine({
@@ -825,11 +908,15 @@ function TriagePanel({ triage, onLabelled }: { triage: LearningSeamView; onLabel
                                     source: thread.label?.source ?? null,
                                     score: thread.score,
                                     intent: thread.intent,
-                                }) || 'Not triaged yet.'}
+                                }) || t('learning:triage.not-triaged')}
                             </p>
                             <div
                                 role="group"
-                                aria-label={`Label ${thread.title || 'this conversation'}`}
+                                aria-label={
+                                    thread.title
+                                        ? t('learning:triage.label-group', { title: thread.title })
+                                        : t('learning:triage.label-group-untitled')
+                                }
                                 className="flex flex-wrap gap-2"
                             >
                                 {(['repeatable', 'one-off'] as const).map((value) => {
@@ -843,7 +930,7 @@ function TriagePanel({ triage, onLabelled }: { triage: LearningSeamView; onLabel
                                             disabled={busy === thread.threadId}
                                             onClick={() => void label(thread, value)}
                                         >
-                                            {LEARNING_LABEL_NAMES[value]}
+                                            {labelName(value)}
                                         </Button>
                                     );
                                 })}
@@ -861,6 +948,7 @@ const LATEST = 'latest';
 
 /** Learning: admins review proposals; everyone sees published skills. */
 export function LearningView({ initial }: { initial?: LearningSeed } = {}) {
+    const { t } = useTranslation(['learning']);
     const admin = useIsAdmin();
     const seed = initial?.admin === admin ? initial : undefined;
     const [containers, setContainers] = useState<ContainerSummary[] | undefined>(
@@ -911,7 +999,7 @@ export function LearningView({ initial }: { initial?: LearningSeed } = {}) {
                     });
                 }}
             />
-            <nav aria-label="Learning containers" className="flex min-w-0 flex-col gap-1">
+            <nav aria-label={t('learning:containers.label')} className="flex min-w-0 flex-col gap-1">
                 {containers?.map((container) => (
                     <Button
                         key={container.id}
@@ -923,16 +1011,19 @@ export function LearningView({ initial }: { initial?: LearningSeed } = {}) {
                     >
                         <span className="w-full truncate">{container.id}</span>
                         <small className="text-[11px] whitespace-normal text-muted-foreground">
-                            {container.pendingProposals} to review · {container.published} published
-                            {container.running ? ' · analyzing' : ''}
+                            {container.running
+                                ? t('learning:containers.summary-analyzing', {
+                                      pending: container.pendingProposals,
+                                      published: container.published,
+                                  })
+                                : t('learning:containers.summary', {
+                                      pending: container.pendingProposals,
+                                      published: container.published,
+                                  })}
                         </small>
                     </Button>
                 ))}
-                {containers && !containers.length && (
-                    <p className={MUTED}>
-                        No learning containers. Set one in a socio’s settings to start collecting evidence.
-                    </p>
-                )}
+                {containers && !containers.length && <p className={MUTED}>{t('learning:containers.empty')}</p>}
             </nav>
             {selected && (
                 <ContainerPanel

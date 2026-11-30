@@ -222,7 +222,7 @@ it('filters admin guides and unavailable features; every substantive step has a 
         expect(guides.some((g) => g.id === 'administration')).toBe(role !== 'member');
         // Running Socio is an admin's guide too (CB-390: no operator role).
         expect(guides.some((g) => g.id === 'operations')).toBe(role === 'admin');
-        expect(guides.map((g) => g.title)).not.toContain('Operator guide');
+        expect(guides.map((g) => g.id)).not.toContain('operator');
         for (const guide of guides) {
             expect(new Set(guide.steps.map((s) => s.id)).size).toBe(guide.steps.length);
             for (const step of guide.steps) {

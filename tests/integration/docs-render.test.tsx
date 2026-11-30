@@ -2,7 +2,8 @@ import { renderToString } from 'react-dom/server';
 import {
     createStaticHandler,
     createStaticRouter,
-    MemoryRouter,
+    createMemoryRouter,
+    RouterProvider,
     RouterContextProvider,
     StaticRouterProvider,
 } from 'react-router';
@@ -51,10 +52,13 @@ it('SSR renders sanitized catalog data with real Fumadocs UI and metadata, no hi
         url: new URL('https://socio.example/docs'),
         pattern: '/docs/*',
     });
+    // A data router, as the app's: Fumadocs' providers revalidate through it.
     const html = renderToString(
-        <MemoryRouter initialEntries={['/docs']}>
-            <DocsView {...data} />
-        </MemoryRouter>,
+        <RouterProvider
+            router={createMemoryRouter([{ path: '*', element: <DocsView {...data} /> }], {
+                initialEntries: ['/docs'],
+            })}
+        />,
     );
     expect(html).toContain('Help center');
     expect(html).toContain('Get started');

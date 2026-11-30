@@ -1,0 +1,79 @@
+{
+    "title": "Socios",
+    "description": "Every socio in the workspace: the company’s, and each person’s own. Open one for its settings, who uses it and its audit: every turn, filing, approval and computer, web and data action, with who it acted for.",
+    "load-failed": "Could not load the socios.",
+    "none": "—",
+    "count": "{{n, number}}",
+    "status": {
+        "archived": "archived",
+        "active": "active"
+    },
+    "list": {
+        "socio": "Socio",
+        "owner": "Owner",
+        "chats": "Chats",
+        "people": "People",
+        "last-activity": "Last activity",
+        "company": "Company"
+    },
+    "detail": {
+        "load-failed": "Could not load the socio.",
+        "change-failed": "Could not change the socio.",
+        "more-failed": "Could not load more.",
+        "own": "{{name}}’s own socio",
+        "company": "A company socio",
+        "summary": "{{owner}} · made {{made}}",
+        "summary-archived": "{{owner}} · made {{made}} · archived {{archived}} by {{by}}",
+        "settings": "Settings",
+        "usage": "{{chats}} with {{people}} · {{filings}} · {{goals}}",
+        "chats_one": "{{count, number}} chat",
+        "chats_other": "{{count, number}} chats",
+        "people_one": "{{count, number}} person",
+        "people_other": "{{count, number}} people",
+        "filings_one": "{{count, number}} board filing",
+        "filings_other": "{{count, number}} board filings",
+        "goals_one": "{{count, number}} active goal of {{total, number}}",
+        "goals_other": "{{count, number}} active goals of {{total, number}}",
+        "soul": "<soul>Soul</soul>: its role, voice and every version",
+        "soul-version": "<soul>Soul, version {{version, number}}</soul>: its role, voice and every version",
+        "switches": "Research {{research}} · memories {{memories}} · Improvements board filing {{filing}} · {{spaces}}",
+        "on": "on",
+        "off": "off",
+        "spaces": "Spaces: {{spaces, list}}",
+        "no-spaces": "Spaces: none",
+        "archive": "Archive",
+        "unarchive": "Unarchive"
+    },
+    "audit": {
+        "title": "Audit",
+        "description": "Newest first: what this socio did and who changed it, with the person it acted for. Metadata only, never chat, page or data contents.",
+        "empty": "Nothing yet.",
+        "when": "When",
+        "what": "What",
+        "by": "By",
+        "for": "For",
+        "detail": "Detail",
+        "older": "Older"
+    },
+    "kind": {
+        "settings": "settings",
+        "turn": "turn",
+        "filing": "filing",
+        "issue": "issue",
+        "comment": "comment",
+        "vote": "vote",
+        "approval": "approval",
+        "computer": "computer",
+        "web": "web",
+        "data": "data",
+        "job": "job",
+        "goal": "goal"
+    },
+    "chats": {
+        "title": "Chats",
+        "description": "Owners and dates only: each chat is its owner’s to read.",
+        "started": "· started {{when}}",
+        "empty": "No chats.",
+        "all": "← All socios"
+    }
+}

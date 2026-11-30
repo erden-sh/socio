@@ -1,0 +1,7 @@
+{
+    "title": "Learning",
+    "pending_one": "{{count, number}} proposal to review",
+    "pending_other": "{{count, number}} proposals to review",
+    "none": "Nothing to review",
+    "description": "Skills reach a socio only once you publish them."
+}

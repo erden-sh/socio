@@ -1,6 +1,9 @@
 import { GraduationCap } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
+import { useTranslation } from '@socio/i18n/react';
+
+import { onDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
 import { HomeWidget } from '../../shell/HomeWidget';
 import { useShell } from '../../shell/shell-context';
@@ -8,36 +11,36 @@ import { useShell } from '../../shell/shell-context';
 /** For admins: Learning proposals waiting for review, loaded once. */
 export function ProposalsWidget() {
     const { admin } = useShell();
+    return admin ? <PendingProposals /> : null;
+}
+
+/** The card, once its words are in (`learning.widget`, on demand). */
+const PendingProposals = onDemand(['learning.widget'], function PendingProposals() {
+    const { t } = useTranslation(['learning.widget']);
     const [pending, setPending] = useState<number>();
     useEffect(() => {
-        if (!admin) {
-            return;
-        }
         const controller = new AbortController();
         void api<{ pendingProposals: number }[]>('/learning/containers', 'GET', undefined, controller.signal)
             .then((containers) => setPending(containers.reduce((sum, item) => sum + item.pendingProposals, 0)))
             .catch(() => undefined);
         return () => controller.abort();
-    }, [admin]);
-    if (!admin) {
-        return null;
-    }
+    }, []);
     return (
         <HomeWidget
             icon={GraduationCap}
             tone="emerald"
-            title="Learning"
+            title={t('learning.widget:title')}
             to="/learning"
             actionable={!!pending}
             value={
                 pending === undefined
                     ? '…'
                     : pending
-                      ? `${pending} ${pending === 1 ? 'proposal' : 'proposals'} to review`
-                      : 'Nothing to review'
+                      ? t('learning.widget:pending', { count: pending })
+                      : t('learning.widget:none')
             }
         >
-            Skills reach a socio only once you publish them.
+            {t('learning.widget:description')}
         </HomeWidget>
     );
-}
+});

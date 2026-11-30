@@ -1,0 +1,27 @@
+{
+    "title": "From your chats",
+    "description": "What your socios keep of your own chats once they get long: decisions, results and what each chat was about. They recall them in your other chats of your own, never in team chats or rooms.",
+    "description-retention_one": "What your socios keep of your own chats once they get long: decisions, results and what each chat was about. They recall them in your other chats of your own, never in team chats or rooms. Each is deleted after {{count, number}} day without coming up.",
+    "description-retention_other": "What your socios keep of your own chats once they get long: decisions, results and what each chat was about. They recall them in your other chats of your own, never in team chats or rooms. Each is deleted after {{count, number}} days without coming up.",
+    "load-failed": "Could not load episodes.",
+    "delete-failed": "Could not delete. Try again.",
+    "search": "Search episodes",
+    "count_one": "{{count, number}} episode",
+    "count_other": "{{count, number}} episodes",
+    "delete-all": "Delete all",
+    "summary": "What the chat was about",
+    "from-chat": "From <chat>{{title}}</chat> with {{socio}} · <time/>",
+    "from-a-chat": "From a chat with {{socio}} · <time/>",
+    "delete": "Delete episode",
+    "no-match": "No episode matches. Try other words.",
+    "empty": "Nothing yet. Episodes come from your own chats once they are long enough to be compacted, or when you send /compact.",
+    "delete-one": {
+        "title": "Delete this episode?",
+        "description": "Your socios stop recalling it at once, and it is removed from the workspace. Backups keep it until they age out. The chat it came from is not changed."
+    },
+    "delete-all-confirm": {
+        "title": "Delete all your episodes?",
+        "description_one": "All {{count, number}} episode go at once, and your socios stop recalling them. Your chats and memories are not changed. New ones are kept as your chats go on.",
+        "description_other": "All {{count, number}} episodes go at once, and your socios stop recalling them. Your chats and memories are not changed. New ones are kept as your chats go on."
+    }
+}

@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 
+import { useTranslation } from '@socio/i18n/react';
 import {
     GUIDE_IDS,
     GUIDE_VERSION,
@@ -9,6 +10,7 @@ import {
     type OnboardingPreferences,
 } from '@socio/shared/onboarding';
 
+import { onDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
 import { useHydrated } from '../../lib/client-only';
 import { navigateOrLoad } from '../../shell/build-skew';
@@ -17,7 +19,7 @@ import { useShell } from '../../shell/shell-context';
 import { useModuleContext, useModules } from '../context';
 
 import { OPEN_GUIDES } from './events';
-import { availableGuides } from './guides';
+import { availableGuides, type Guide } from './guides';
 import { TourLayer } from './TourLayer';
 
 import { Button } from '@/components/ui/button';
@@ -32,7 +34,137 @@ import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
  */
 export const chatView = (pathname: string) => /^\/(chats\/[^/]+|dots\/[^/]+\/new)\/?$/.test(pathname);
 
-/** One controller per signed-in person; preferences, not a browser flag, own dismissal. */
+/** The offer's words: start or continue the guide, or skip it (`onboarding`, on demand). */
+const OfferContent = onDemand(
+    ['onboarding'],
+    function OfferContent({
+        resumable,
+        hint,
+        start,
+        skip,
+    }: {
+        resumable: boolean;
+        /** Where to find it later: under the header's Help button. */
+        hint: boolean;
+        start: () => void;
+        skip: () => void;
+    }) {
+        const { t } = useTranslation(['onboarding']);
+        return (
+            <>
+                <strong className="font-medium">
+                    {resumable ? t('onboarding:offer.title-continue') : t('onboarding:offer.title')}
+                </strong>
+                <p className="text-sm text-muted-foreground">{t('onboarding:offer.description')}</p>
+                <div className="flex flex-wrap gap-2">
+                    <Button onClick={start}>
+                        {resumable ? t('onboarding:offer.continue') : t('onboarding:offer.start')}
+                    </Button>
+                    <Button variant="ghost" onClick={skip}>
+                        {t('onboarding:offer.skip')}
+                    </Button>
+                </div>
+                {hint && <p className="text-xs text-muted-foreground">{t('onboarding:offer.later')}</p>}
+            </>
+        );
+    },
+);
+
+/** The offer's frame, labeled, once its words are in. */
+const OfferFrame = onDemand(
+    ['onboarding'],
+    function OfferFrame({ children }: { children: (label: string) => ReactNode }) {
+        const { t } = useTranslation(['onboarding']);
+        return children(t('onboarding:offer.label'));
+    },
+);
+
+/** The guides to choose from, opened from Help (`onboarding`, on demand). */
+const GuidesMenu = onDemand(
+    ['onboarding'],
+    function GuidesMenu({
+        guides,
+        progress,
+        open,
+        onOpenChange,
+        choose,
+    }: {
+        guides: readonly Guide[];
+        progress: OnboardingPreferences;
+        open: boolean;
+        onOpenChange: (open: boolean) => void;
+        choose: (id: GuideId, restart?: boolean) => void;
+    }) {
+        const { t } = useTranslation(['onboarding']);
+        return (
+            <Dialog open={open} onOpenChange={onOpenChange}>
+                <DialogContent className="max-h-[85dvh] overflow-y-auto">
+                    <DialogHeader>
+                        <DialogTitle>{t('onboarding:menu.title')}</DialogTitle>
+                        <DialogDescription>{t('onboarding:menu.description')}</DialogDescription>
+                    </DialogHeader>
+                    <a className="text-sm underline" href="/docs" target="_blank" rel="noopener">
+                        {t('onboarding:menu.help-center')}
+                    </a>
+                    {guides.map((g) => {
+                        const title = t(`onboarding:guides.${g.id}.title`);
+                        return (
+                            <section key={g.id} className="grid gap-2 border-t pt-3" aria-label={title}>
+                                <h3 className="font-medium">{title}</h3>
+                                <p className="text-sm text-muted-foreground">
+                                    {t(`onboarding:guides.${g.id}.description`)}
+                                </p>
+                                <div className="flex flex-wrap gap-2">
+                                    <Button onClick={() => choose(g.id)}>
+                                        {progress[g.id]?.version === GUIDE_VERSION &&
+                                        progress[g.id]?.status !== 'completed'
+                                            ? t('onboarding:menu.continue', { guide: title })
+                                            : t('onboarding:menu.start', { guide: title })}
+                                    </Button>
+                                    {progress[g.id] && (
+                                        <Button variant="outline" onClick={() => choose(g.id, true)}>
+                                            {t('onboarding:menu.restart', { guide: title })}
+                                        </Button>
+                                    )}
+                                </div>
+                            </section>
+                        );
+                    })}
+                </DialogContent>
+            </Dialog>
+        );
+    },
+);
+
+/** The progress couldn't be saved: why, and Retry (`onboarding`, on demand). */
+const SaveError = onDemand(['onboarding'], function SaveError({ retry }: { retry: () => void }) {
+    const { t } = useTranslation(['onboarding']);
+    return (
+        <div role="alert" className="fixed right-3 bottom-3 z-50 max-w-sm rounded-lg border bg-card p-3 text-sm">
+            {t('onboarding:save-failed')}
+            <Button size="sm" variant="outline" onClick={retry}>
+                {t('onboarding:retry')}
+            </Button>
+        </div>
+    );
+});
+
+/** The guide asked for isn't this person's (`onboarding`, on demand). */
+const Unavailable = onDemand(['onboarding'], function Unavailable({ close }: { close: () => void }) {
+    const { t } = useTranslation(['onboarding']);
+    return (
+        <section role="status" className="fixed right-3 bottom-3 z-50 rounded-lg border bg-card p-3">
+            {t('onboarding:unavailable')}
+            <Button onClick={close}>{t('onboarding:close')}</Button>
+        </section>
+    );
+});
+
+/**
+ * One controller per signed-in person; preferences, not a browser flag, own
+ * dismissal. Its words load on demand (`onboarding`, and the tour's
+ * `onboarding.tour`), only once it shows something.
+ */
 export function Onboarding() {
     const shell = useShell();
     const context = useModuleContext();
@@ -48,8 +180,11 @@ export function Onboarding() {
     const guides = useMemo(() => JSON.parse(definitions) as ReturnType<typeof availableGuides>, [definitions]);
     const [progress, setProgress] = useState<OnboardingPreferences>(shell.workspace.preferences?.onboarding ?? {});
     const [menu, setMenu] = useState(false);
+    // Once opened, the menu stays mounted, so it can animate closed.
+    const [menuOpened, setMenuOpened] = useState(false);
     const [active, setActive] = useState<{ id: GuideId; stepId: string }>();
-    const [saveError, setSaveError] = useState('');
+    // The last save failed: shown until one succeeds.
+    const [saveError, setSaveError] = useState(false);
     // Put away with Escape, until the next page load.
     const [hidden, setHidden] = useState(false);
     // The offer opens from the header's Help button (CB-308), where it
@@ -76,11 +211,11 @@ export function Onboarding() {
                 try {
                     await api('/preferences', 'PATCH', { onboarding: { [id]: value } });
                     if (alive.current) {
-                        setSaveError('');
+                        setSaveError(false);
                     }
                 } catch {
                     if (alive.current) {
-                        setSaveError('Your guide progress could not be saved. Use Help to retry before signing out.');
+                        setSaveError(true);
                     }
                 }
             });
@@ -117,6 +252,7 @@ export function Onboarding() {
             } else {
                 setActive(undefined);
                 setMenu(true);
+                setMenuOpened(true);
             }
         };
         window.addEventListener(OPEN_GUIDES, open);
@@ -155,30 +291,18 @@ export function Onboarding() {
     const unseen = progress['getting-started']?.version !== GUIDE_VERSION;
     const resumable = progress['getting-started']?.status === 'in_progress';
     const offer = (
-        <>
-            <strong className="font-medium">{resumable ? 'Continue your guide' : 'Find your way around Socio'}</strong>
-            <p className="text-sm text-muted-foreground">
-                An optional guide to socios, conversations and shared pages. You stay in control.
-            </p>
-            <div className="flex flex-wrap gap-2">
-                <Button onClick={() => choose('getting-started')}>
-                    {resumable ? 'Continue guide' : 'Start guide'}
-                </Button>
-                <Button
-                    variant="ghost"
-                    onClick={() => {
-                        remember('getting-started', {
-                            version: GUIDE_VERSION,
-                            status: 'dismissed',
-                            stepId: progress['getting-started']?.stepId ?? 'welcome',
-                        });
-                    }}
-                >
-                    Skip
-                </Button>
-            </div>
-            {helpButton && <p className="text-xs text-muted-foreground">Later: Help → Help and guides</p>}
-        </>
+        <OfferContent
+            resumable={resumable}
+            hint={!!helpButton}
+            start={() => choose('getting-started')}
+            skip={() => {
+                remember('getting-started', {
+                    version: GUIDE_VERSION,
+                    status: 'dismissed',
+                    stepId: progress['getting-started']?.stepId ?? 'welcome',
+                });
+            }}
+        />
     );
     return (
         <>
@@ -193,96 +317,64 @@ export function Onboarding() {
                     // (a board's view switch, New issue), so it opens by itself only
                     // on Home; elsewhere Help → Help and guides has it.
                     location.pathname === '/' && (
-                        <Popover
-                            open
-                            onOpenChange={(open) => {
-                                if (!open) {
-                                    setHidden(true);
-                                }
-                            }}
-                        >
-                            <PopoverAnchor virtualRef={anchorRef} />
-                            <PopoverContent
-                                aria-label="Getting started guide"
-                                data-tour="onboarding-offer"
-                                align="end"
-                                sideOffset={8}
-                                collisionPadding={12}
-                                className="grid w-[min(300px,calc(100vw-24px))] gap-2 rounded-xl bg-card p-4 text-card-foreground shadow-lg"
-                                // An offer, not a question: it doesn't take the focus. Anchored
-                                // under the header it sits over the page's own controls, so a
-                                // click elsewhere (or Escape) puts it away until the next page
-                                // load, and the click still reaches what it was aimed at.
-                                onOpenAutoFocus={(event) => event.preventDefault()}
-                            >
-                                {offer}
-                            </PopoverContent>
-                        </Popover>
+                        <OfferFrame>
+                            {(label) => (
+                                <Popover
+                                    open
+                                    onOpenChange={(open) => {
+                                        if (!open) {
+                                            setHidden(true);
+                                        }
+                                    }}
+                                >
+                                    <PopoverAnchor virtualRef={anchorRef} />
+                                    <PopoverContent
+                                        aria-label={label}
+                                        data-tour="onboarding-offer"
+                                        align="end"
+                                        sideOffset={8}
+                                        collisionPadding={12}
+                                        className="grid w-[min(300px,calc(100vw-24px))] gap-2 rounded-xl bg-card p-4 text-card-foreground shadow-lg"
+                                        // An offer, not a question: it doesn't take the focus. Anchored
+                                        // under the header it sits over the page's own controls, so a
+                                        // click elsewhere (or Escape) puts it away until the next page
+                                        // load, and the click still reaches what it was aimed at.
+                                        onOpenAutoFocus={(event) => event.preventDefault()}
+                                    >
+                                        {offer}
+                                    </PopoverContent>
+                                </Popover>
+                            )}
+                        </OfferFrame>
                     )
                 ) : (
-                    <section
-                        aria-label="Getting started guide"
-                        data-tour="onboarding-offer"
-                        className="fixed right-3 bottom-3 z-30 grid w-[min(360px,calc(100vw-24px))] gap-2 rounded-xl border bg-card p-4 text-card-foreground shadow-lg"
-                    >
-                        {offer}
-                    </section>
+                    <OfferFrame>
+                        {(label) => (
+                            <section
+                                aria-label={label}
+                                data-tour="onboarding-offer"
+                                className="fixed right-3 bottom-3 z-30 grid w-[min(360px,calc(100vw-24px))] gap-2 rounded-xl border bg-card p-4 text-card-foreground shadow-lg"
+                            >
+                                {offer}
+                            </section>
+                        )}
+                    </OfferFrame>
                 ))}
             {saveError && (
-                <div
-                    role="alert"
-                    className="fixed right-3 bottom-3 z-50 max-w-sm rounded-lg border bg-card p-3 text-sm"
-                >
-                    {saveError}
-                    <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => {
-                            for (const id of GUIDE_IDS) {
-                                const p = progress[id];
-                                if (p) {
-                                    remember(id, p);
-                                }
+                <SaveError
+                    retry={() => {
+                        for (const id of GUIDE_IDS) {
+                            const p = progress[id];
+                            if (p) {
+                                remember(id, p);
                             }
-                        }}
-                    >
-                        Retry saving
-                    </Button>
-                </div>
+                        }
+                    }}
+                />
             )}
-            <Dialog open={menu} onOpenChange={setMenu}>
-                <DialogContent className="max-h-[85dvh] overflow-y-auto">
-                    <DialogHeader>
-                        <DialogTitle>Help &amp; getting started</DialogTitle>
-                        <DialogDescription>
-                            Choose a short guide. Read More opens its article in a separate tab so your place stays
-                            here.
-                        </DialogDescription>
-                    </DialogHeader>
-                    <a className="text-sm underline" href="/docs" target="_blank" rel="noopener">
-                        Open the help center
-                    </a>
-                    {guides.map((g) => (
-                        <section key={g.id} className="grid gap-2 border-t pt-3" aria-label={g.title}>
-                            <h3 className="font-medium">{g.title}</h3>
-                            <p className="text-sm text-muted-foreground">{g.description}</p>
-                            <div className="flex flex-wrap gap-2">
-                                <Button onClick={() => choose(g.id)}>
-                                    {progress[g.id]?.version === GUIDE_VERSION && progress[g.id]?.status !== 'completed'
-                                        ? 'Continue'
-                                        : 'Start'}{' '}
-                                    {g.title}
-                                </Button>
-                                {progress[g.id] && (
-                                    <Button variant="outline" onClick={() => choose(g.id, true)}>
-                                        Restart {g.title}
-                                    </Button>
-                                )}
-                            </div>
-                        </section>
-                    ))}
-                </DialogContent>
-            </Dialog>
+            {menuOpened && (
+                <GuidesMenu guides={guides} progress={progress} open={menu} onOpenChange={setMenu} choose={choose} />
+            )}
             {hydrated && guide && index >= 0 && (
                 <TourLayer
                     guide={guide}
@@ -295,12 +387,7 @@ export function Onboarding() {
                     openPage={go}
                 />
             )}
-            {active && (!guide || index < 0) && (
-                <section role="status" className="fixed right-3 bottom-3 z-50 rounded-lg border bg-card p-3">
-                    This guide is no longer available for your account or this workspace.
-                    <Button onClick={() => setActive(undefined)}>Close guide</Button>
-                </section>
-            )}
+            {active && (!guide || index < 0) && <Unavailable close={() => setActive(undefined)} />}
         </>
     );
 }

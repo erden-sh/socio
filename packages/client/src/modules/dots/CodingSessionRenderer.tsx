@@ -2,9 +2,11 @@ import { useRenderTool } from '@copilotkit/react-core/v2';
 import { useEffect, useState } from 'react';
 import { z } from 'zod';
 
-import { CODING_CARD_TOOLS, CODING_PRIVATE_LINE } from '@socio/shared/coding/coding-sessions';
+import { useTranslation } from '@socio/i18n/react';
+import { CODING_CARD_TOOLS } from '@socio/shared/coding/coding-sessions';
 import type { CodingSessionView } from '@socio/shared/coding/coding-sessions';
 
+import { useOnDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
 import { CodingSessionPanel } from '../coding/CodingSessionCard';
 import type { ToolRenderProps } from '../types';
@@ -64,17 +66,21 @@ export function withheldResult(result: unknown): boolean {
     return !!value && typeof value === 'object' && (value as { withheld?: unknown }).withheld === true;
 }
 
-/** The neutral line others see of a coding session's result in a room. */
+/** The neutral line others see of a coding session's result in a room (`coding.session`, on demand). */
 export function PrivateCodingLine() {
-    return (
+    const worded = useOnDemand(['coding.session']);
+    const { t } = useTranslation(['coding.session']);
+    return worded ? (
         <p className="m-0 text-sm text-muted-foreground" data-slot="coding-session-private">
-            {CODING_PRIVATE_LINE}
+            {t('coding.session:private')}
         </p>
-    );
+    ) : null;
 }
 
 /** This conversation's running session, while a tool that names none runs. */
 function RunningSession({ threadId }: { threadId: string }) {
+    const worded = useOnDemand(['dots.parts']);
+    const { t } = useTranslation(['dots.parts']);
     const [id, setId] = useState<string | null>(null);
     useEffect(() => {
         const controller = new AbortController();
@@ -91,11 +97,11 @@ function RunningSession({ threadId }: { threadId: string }) {
     }, [threadId]);
     return id ? (
         <CodingSessionPanel id={id} />
-    ) : (
+    ) : worded ? (
         <p className="m-0 text-sm text-muted-foreground" role="status">
-            Working on the coding session…
+            {t('dots.parts:coding.working')}
         </p>
-    );
+    ) : null;
 }
 
 function OneTool({ name, threadId }: { name: string; threadId: string }) {
