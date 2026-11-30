@@ -29,8 +29,17 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+## v0.60.3 (2026-11-30)
+
+Model backends use the Responses API by default, so OpenAI's newer models can call tools while reasoning. More pages, the sidebar, search and Issues' error messages are translatable.
+
+- Model backends talk to the Responses API by default; Chat completions is a setting away
+- More of Socio is translatable, including error messages
+
 ### Changed
 
+- **More of Socio speaks your language.** What's new, Dots, Agents, Learning, Memories, Onboarding, Docs and Help, every module's title and badges, the sidebar, and the search palette are translatable. Search also matches English words in every language.
+- **Error messages can be translated.** Server errors carry a code the app translates when your language has it, and otherwise show the English as before. Issues is the first area moved over.
 - **The release workflow can be tried without publishing.** Only plain vX.Y.Z tags publish a release or copy images to the public registry; a manual run builds everything as a dry run.
 - **Model backends talk to the Responses API by default.** OpenAI-compatible backends use `/responses`, which OpenAI's newer models need for tools with reasoning (for example gpt-6-luna). Chat completions is still there for providers that don't support Responses: set API to Chat completions in Models, or `OPENAI_WIRE_API=chat`.
 
