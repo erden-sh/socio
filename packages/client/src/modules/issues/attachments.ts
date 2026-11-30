@@ -2,6 +2,7 @@ import { useTranslation } from '@socio/i18n/react';
 import { acceptFiles as acceptAttachments, ATTACHMENT_EXTENSIONS } from '@socio/shared/issues/issue-attachment-files';
 import type { IssueAttachment } from '@socio/shared/issues/issue-types';
 
+import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 import { namedFile as namedAnyFile, pastedFiles } from '../../lib/files';
 import { forgetOnSignOut } from '../../shell/auth-channel';
@@ -50,10 +51,10 @@ export async function uploadAttachment(number: number, file: File, commentId?: s
     });
 }
 
-/** A file that didn't upload: its name, and the server's reason when it gave one. */
+/** A file that didn't upload: its name, and the error when the request failed with a reason. */
 export interface UploadFailure {
     name: string;
-    reason?: string;
+    error?: Error;
 }
 
 /** Uploads files one by one; returns each that failed (`useUploadProblems` words them). */
@@ -65,7 +66,7 @@ export async function uploadAll(number: number, files: readonly File[], commentI
         } catch (error) {
             failed.push({
                 name: file.name,
-                ...(error instanceof Error && error.message ? { reason: error.message } : {}),
+                ...(error instanceof Error && error.message ? { error } : {}),
             });
         }
     }
@@ -75,10 +76,11 @@ export async function uploadAll(number: number, files: readonly File[], commentI
 /** Each failed upload as a line: "photo.png: <the reason>". */
 export function useUploadProblems() {
     const { t } = useTranslation(['issues.form']);
+    const reasonOf = useErrorText();
     return (failed: readonly UploadFailure[]) =>
         failed.map((file) =>
-            file.reason
-                ? t('issues.form:upload-failed', { name: file.name, reason: file.reason })
+            file.error
+                ? t('issues.form:upload-failed', { name: file.name, reason: reasonOf(file.error, file.error.message) })
                 : t('issues.form:upload-failed-plain', { name: file.name }),
         );
 }

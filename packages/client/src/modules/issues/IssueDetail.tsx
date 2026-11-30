@@ -21,6 +21,7 @@ import {
 import { listFormat } from '@socio/shared/locale';
 import type { User } from '@socio/shared/types';
 
+import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 import { useLiveTopic } from '../../lib/change-channel';
 import { Slot } from '../context';
@@ -57,8 +58,6 @@ import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
-
-const message = (error: unknown, fallback: string) => (error instanceof Error ? error.message : fallback);
 
 /**
  * One issue, over the board (`/issues/CB-12`): the description, attachments,
@@ -147,10 +146,12 @@ function IssueDetailBody({
     reread?: () => Promise<readonly IssueSummary[] | undefined>;
 }) {
     const { t } = useTranslation(['issues', 'issues.detail', 'issues.terms']);
+    const message = useErrorText();
     const terms = useIssueTerms();
     const uploadProblems = useUploadProblems();
     const [detail, setDetail] = useState<IssueDetail | undefined>(initial);
-    const [missing, setMissing] = useState('');
+    // Why the issue isn't shown: words, or a failed load, worded at render in the reader's language.
+    const [missing, setMissing] = useState<string | { error: unknown }>('');
     // Opened from the loader's copy: no second read on mount.
     const seeded = useRef(!!initial);
     const refresh = useCallback(async () => {
@@ -159,9 +160,9 @@ function IssueDetailBody({
             setDetail(next);
             onChanged(next);
         } catch (error) {
-            setMissing(message(error, t('issues.detail:load-failed')));
+            setMissing({ error });
         }
-    }, [number, onChanged, t]);
+    }, [number, onChanged]);
     useEffect(() => {
         if (seeded.current) {
             seeded.current = false;
@@ -226,7 +227,7 @@ function IssueDetailBody({
             <div className="grid gap-4 p-6">
                 <DialogTitle>{issueKey(number)}</DialogTitle>
                 <p data-slot="issue-missing" className="text-sm text-muted-foreground">
-                    {missing}
+                    {typeof missing === 'string' ? missing : message(missing.error, t('issues.detail:load-failed'))}
                 </p>
                 <DialogFooter>
                     <Button variant="outline" onClick={onClose}>
@@ -787,6 +788,7 @@ function ReadOnlyFields({ detail }: { detail: IssueDetail }) {
 
 function DeleteIssue({ number, onDeleted }: { number: number; onDeleted: () => void }) {
     const { t } = useTranslation(['issues.detail']);
+    const message = useErrorText();
     const [confirming, setConfirming] = useState(false);
     const [busy, setBusy] = useState(false);
     const key = issueKey(number);

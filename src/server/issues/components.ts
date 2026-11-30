@@ -39,7 +39,10 @@ import type { ComponentRepository, ComponentRow } from './domain/repositories.js
  */
 
 /** Unknown, or hidden from this reader: the same answer, so it can't probe. */
-const unknown = (ref: string) => new IssueError(`Unknown component: ${ref.slice(0, 80)}.`);
+const unknown = (ref: string) =>
+    new IssueError(`Unknown component: ${ref.slice(0, 80)}.`, 400, 'issues.component_unknown', {
+        component: ref.slice(0, 80),
+    });
 
 interface Resolved {
     key: string;
@@ -383,7 +386,12 @@ export class IssueComponents implements BoardComponents {
                     }
                 }
                 if (next.length > ISSUE_COMPONENTS_MAX) {
-                    throw new IssueError(`An issue can have at most ${ISSUE_COMPONENTS_MAX} components.`);
+                    throw new IssueError(
+                        `An issue can have at most ${ISSUE_COMPONENTS_MAX} components.`,
+                        400,
+                        'issues.components_max',
+                        { max: ISSUE_COMPONENTS_MAX },
+                    );
                 }
                 const before = sortRefs(current.map((row) => row.ref));
                 const after = sortRefs(next.map((row) => row.ref));

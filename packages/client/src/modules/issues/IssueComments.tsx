@@ -16,6 +16,7 @@ import type {
 import { dateTimeFormat, listFormat } from '@socio/shared/locale';
 import type { User } from '@socio/shared/types';
 
+import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 import { LocalTime } from '../../lib/local-time';
 
@@ -52,8 +53,6 @@ function useAuthorName() {
     };
 }
 
-const message = (error: unknown, fallback: string) => (error instanceof Error ? error.message : fallback);
-
 /**
  * An issue's comments: everyone adds them (with pasted or picked files);
  * authors edit their own; authors and admins delete them.
@@ -70,6 +69,7 @@ export function IssueComments({
     deleteAttachment: (file: IssueAttachment) => void;
 }) {
     const { t } = useTranslation(['issues.detail']);
+    const message = useErrorText();
     const uploadProblems = useUploadProblems();
     const number = detail.issue.number;
     const [text, setText] = useState('');
@@ -193,6 +193,7 @@ function CommentItem({
     deleteAttachment: (file: IssueAttachment) => void;
 }) {
     const { t } = useTranslation(['issues.detail']);
+    const message = useErrorText();
     const authorName = useAuthorName();
     const [editing, setEditing] = useState<string>();
     const [confirming, setConfirming] = useState(false);

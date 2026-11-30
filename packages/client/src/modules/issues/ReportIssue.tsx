@@ -18,6 +18,7 @@ import {
 } from '@socio/shared/issues/issue-types';
 import { MODULE_IDS } from '@socio/shared/modules';
 
+import { useErrorText } from '../../i18n/error-text';
 import { onDemand, useOnDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
 import { HeaderMenuItem } from '../../shell/header-menu';
@@ -163,6 +164,7 @@ export function ReportIssueMenuItem({ moduleId }: SlotProps['header.menu']) {
 
 function ReportDialog({ draft }: { draft: ReportDraft }) {
     const { t } = useTranslation(['issues.report']);
+    const message = useErrorText();
     const terms = useIssueTerms();
     const uploadProblems = useUploadProblems();
     const navigate = useNavigate();
@@ -245,7 +247,7 @@ function ReportDialog({ draft }: { draft: ReportDraft }) {
                 });
             }
         } catch (e) {
-            toast.error(e instanceof Error ? e.message : t('issues.report:failed'));
+            toast.error(message(e, t('issues.report:failed')));
         } finally {
             setBusy(false);
         }

@@ -200,6 +200,7 @@ it('imports through an admin-only, idempotent route and exports for everyone', a
     expect(malformed.status).toBe(400);
     expect(await malformed.json()).toEqual({
         error: 'No issue table found (a row starting “| ID |”).',
+        code: 'issues.import_no_table',
     });
 });
 

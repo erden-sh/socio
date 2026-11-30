@@ -26,6 +26,8 @@ export interface AttachmentRefusal {
     readonly refused: true;
     readonly message: string;
     readonly status: 400 | 413 | 415;
+    /** The answer's error code (docs/I18N.md, "Error codes"). */
+    readonly code: 'issues.attachment_too_large' | 'issues.attachment_empty' | 'issues.attachment_type';
 }
 
 /** An accepted upload: its cleaned name and the type detected from its content. */
@@ -46,15 +48,21 @@ export function inspectAttachment(
     data: Uint8Array,
 ): AcceptedAttachment | AttachmentRefusal {
     if (data.byteLength > ISSUE_ATTACHMENT_MAX_BYTES) {
-        return { refused: true, message: 'Attachments can be at most 5 MB.', status: 413 };
+        return {
+            refused: true,
+            message: 'Attachments can be at most 5 MB.',
+            status: 413,
+            code: 'issues.attachment_too_large',
+        };
     }
     if (!data.byteLength) {
-        return { refused: true, message: 'The file is empty.', status: 400 };
+        return { refused: true, message: 'The file is empty.', status: 400, code: 'issues.attachment_empty' };
     }
     const refused: AttachmentRefusal = {
         refused: true,
         message: 'Attach a PNG, JPEG, GIF or WebP image, a PDF or a plain text file.',
         status: 415,
+        code: 'issues.attachment_type',
     };
     const mediaType = detectType(data);
     if (!mediaType) {
