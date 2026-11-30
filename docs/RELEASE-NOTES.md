@@ -29,6 +29,10 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### Changed
+
+- **The release workflow can be tried without publishing.** Only plain vX.Y.Z tags publish a release or copy images to the public registry; a manual run builds everything as a dry run.
+
 ## v0.60.2 (2026-11-29)
 
 Upgrades no longer take a site down while the new version migrates its database: the health check no longer reads the database.

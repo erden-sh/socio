@@ -38,8 +38,27 @@
 # so hosts can pull without a GitHub login:
 #   image: dcr.socio.sh/<owner>/company-brain:vX.Y.Z@sha256:<index-digest>
 #
+# Only a plain release tag publishes. The plan job checks the tag against
+# ^v[0-9]+\.[0-9]+\.[0-9]+$ (an `if:` can't match a regex) and the two
+# publishing jobs, release (the GitHub Release) and publish-public (the copy
+# to dcr.socio.sh), run only when it says is_release=true. Any other tag
+# that matches the trigger (v1.2.3-rc.1, say) still builds, merges its tag
+# on GHCR and verifies it, so it can be tested, but publishes no release and
+# copies nothing to the public registry; the run summary says so.
+#
+# A manual run (workflow_dispatch) is always a dry run: plan resolves the
+# `ref` input (default main) to one commit, which every build checks out, and
+# it builds every image for both architectures
+# exactly as a release does, pushing each by digest only (no tag, and no
+# build cache write). merge then assembles each index with `imagetools
+# create --dry-run`, which pushes nothing, checks it holds one linux/amd64
+# and one linux/arm64 image, and prints the tag and public copy a release
+# would have made. verify, release and publish-public never run on a
+# dispatch, and a dispatch with dry_run=false fails in plan before any
+# build. Never push a test tag to try the workflow (docs/RELEASING.md).
+#
 # Security: only maintainers push release tags, and this workflow runs only
-# on tag pushes, never on pull requests. Each job logs in to GHCR with the
+# on tag pushes and maintainers' manual dry runs, never on pull requests. Each job logs in to GHCR with the
 # auto-provided GITHUB_TOKEN; only publish-public has another secret, the
 # public registry's login (SOCIO_REGISTRY_USERNAME/_PASSWORD). Permissions
 # are per job: build and merge jobs packages:write, verify packages:read,
@@ -51,6 +70,19 @@ on:
   push:
     tags:
       - 'v[0-9]*'
+  # A dry run only: builds and merges without tagging or publishing.
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Commit or branch to build (must already be on main)
+        type: string
+        required: false
+        default: main
+      dry_run:
+        description: Dry run (always; a manual run never publishes)
+        type: boolean
+        required: false
+        default: true
 
 # Each job asks for its own permissions; nothing by default.
 permissions: {}
@@ -60,10 +92,90 @@ env:
   OWNER: ${{ github.repository_owner }}
 
 jobs:
+  # Decides what this run may publish, before anything builds. Only a push
+  # of a plain vX.Y.Z tag is a release (is_release=true); a manual run is a
+  # dry run (dry_run=true) and must ask for one. A dry run's ref is
+  # resolved here to one commit, so all ten builds check out the same one
+  # even if the branch moves while they queue, and it must already be on
+  # main: the builds run the ref's code with open network, unlike ci.yml.
+  plan:
+    runs-on: blacksmith-4vcpu-ubuntu-2604
+    timeout-minutes: 5
+    permissions:
+      contents: read # resolve a dry run's ref to its commit
+    outputs:
+      is_release: ${{ steps.plan.outputs.is_release }}
+      dry_run: ${{ steps.plan.outputs.dry_run }}
+      ref: ${{ steps.plan.outputs.ref }}
+    steps:
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0 # the history, to check the commit is on main
+          persist-credentials: false
+      - name: Decide whether this run publishes
+        id: plan
+        env:
+          DRY_RUN_INPUT: ${{ inputs.dry_run }}
+          REF_INPUT: ${{ inputs.ref }}
+        run: |
+          set -eu
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            if [ "$DRY_RUN_INPUT" != true ]; then
+              echo "::error title=Manual runs are dry runs::A manual run never publishes. Leave dry_run on; a release is published only by pushing a plain vX.Y.Z tag."
+              exit 1
+            fi
+            ref="${REF_INPUT:-main}"
+            [[ "$ref" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "::error::ref must be a commit or branch name, got: $ref"; exit 1; }
+            commit=$(git rev-parse --verify HEAD)
+            [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::could not resolve $ref to a commit"; exit 1; }
+            # Only code already merged: the builds run it with open network.
+            git fetch --quiet --no-tags origin +refs/heads/main:refs/remotes/origin/main
+            if ! git merge-base --is-ancestor "$commit" refs/remotes/origin/main; then
+              echo "::error title=Not on main::$ref ($commit) is not on main. A dry run builds only commits already on main, since the build runs their code with open network. To try a workflow change from a branch, run that branch's workflow with ref=main: gh workflow run release-images.yml --ref <branch> -f ref=main"
+              exit 1
+            fi
+            {
+              echo "is_release=false"
+              echo "dry_run=true"
+              echo "ref=$commit"
+            } >> "$GITHUB_OUTPUT"
+            {
+              echo "## Dry run of $ref at $commit"
+              echo
+              echo "Builds every image for linux/amd64 and linux/arm64 and assembles each index without pushing it."
+              echo "**Nothing is tagged or published:** no image tag, no GitHub Release, no copy to dcr.socio.sh."
+            } >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF_TYPE" = tag ]; then
+            if [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              is_release=true
+              echo "## Release $GITHUB_REF_NAME" >> "$GITHUB_STEP_SUMMARY"
+            else
+              is_release=false
+              echo "::warning title=Not a release tag::$GITHUB_REF_NAME is not a plain vX.Y.Z tag: images are built and tagged on GHCR only; no GitHub Release is created and nothing is copied to dcr.socio.sh."
+              {
+                echo "## $GITHUB_REF_NAME is not a release"
+                echo
+                echo "Only a plain vX.Y.Z tag publishes. This run builds, merges and verifies the images under $GITHUB_REF_NAME on GHCR,"
+                echo "but **creates no GitHub Release and copies nothing to dcr.socio.sh**."
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
+            {
+              echo "is_release=$is_release"
+              echo "dry_run=false"
+              echo "ref="
+            } >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::unexpected event $GITHUB_EVENT_NAME on $GITHUB_REF"
+            exit 1
+          fi
+
   # The three root-Dockerfile targets: single Dockerfile, repo context, no
   # external trees. Parallel; each builds one image for one architecture and
   # pushes it by digest.
   root:
+    needs: plan
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     permissions:
@@ -84,31 +196,42 @@ jobs:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1
         if: matrix.arch == 'amd64'
         with:
+          ref: ${{ needs.plan.outputs.ref }}
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: matrix.arch == 'arm64'
         with:
+          ref: ${{ needs.plan.outputs.ref }}
           persist-credentials: false
       - uses: useblacksmith/setup-docker-builder@00b770997181b0ea829a64add3dbd306fe9cfa25 # v1
         if: matrix.arch == 'amd64'
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         if: matrix.arch == 'arm64'
+      # The commit checked out: the tag's on a push, the ref's on a dry run
+      # (where GITHUB_SHA is the default branch's head, not the ref's).
+      - name: Resolve the commit
+        run: echo "COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
       - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Build and push ${{ matrix.build.image }} (${{ matrix.arch }}) by digest
+        env:
+          DRY_RUN: ${{ needs.plan.outputs.dry_run }}
         run: |
+          # A dry run reads the build cache but never writes it (no tags at all).
+          cache_to=(--cache-to type=registry,ref=$REGISTRY/$OWNER/${{ matrix.build.image }}:buildcache-${{ matrix.arch }},mode=max,ignore-error=true)
+          if [ "$DRY_RUN" = true ]; then cache_to=(); fi
           docker buildx build \
             --platform linux/${{ matrix.arch }} \
             --target ${{ matrix.build.target }} \
             --output type=image,name=$REGISTRY/$OWNER/${{ matrix.build.image }},push-by-digest=true,name-canonical=true,push=true \
             --metadata-file /tmp/build-metadata.json \
             --cache-from type=registry,ref=$REGISTRY/$OWNER/${{ matrix.build.image }}:buildcache-${{ matrix.arch }} \
-            --cache-to type=registry,ref=$REGISTRY/$OWNER/${{ matrix.build.image }}:buildcache-${{ matrix.arch }},mode=max,ignore-error=true \
-            --build-arg APP_COMMIT=${GITHUB_SHA} \
-            --label org.opencontainers.image.revision=${GITHUB_SHA} \
+            "${cache_to[@]}" \
+            --build-arg APP_COMMIT=${COMMIT} \
+            --label org.opencontainers.image.revision=${COMMIT} \
             --label org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY} \
             .
       - name: Keep the digest for merge
@@ -134,6 +257,7 @@ jobs:
   # longer. Tagged with the release tag only, like every other image here:
   # all five carry the same version.
   socio-coding:
+    needs: plan
     runs-on: ${{ matrix.runner }}
     timeout-minutes: ${{ matrix.timeout }}
     permissions:
@@ -149,15 +273,21 @@ jobs:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1
         if: matrix.arch == 'amd64'
         with:
+          ref: ${{ needs.plan.outputs.ref }}
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: matrix.arch == 'arm64'
         with:
+          ref: ${{ needs.plan.outputs.ref }}
           persist-credentials: false
       - uses: useblacksmith/setup-docker-builder@00b770997181b0ea829a64add3dbd306fe9cfa25 # v1
         if: matrix.arch == 'amd64'
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         if: matrix.arch == 'arm64'
+      # The commit checked out: the tag's on a push, the ref's on a dry run
+      # (where GITHUB_SHA is the default branch's head, not the ref's).
+      - name: Resolve the commit
+        run: echo "COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
       - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
         with:
           registry: ${{ env.REGISTRY }}
@@ -192,14 +322,19 @@ jobs:
           echo "GROK_COMMIT=$(pins commit $GR)" >> $GITHUB_ENV
           echo "GROK_SOURCE_REV=$(pins source_rev $GR)" >> $GITHUB_ENV
       - name: Build and push socio-coding (${{ matrix.arch }}) by digest
+        env:
+          DRY_RUN: ${{ needs.plan.outputs.dry_run }}
         run: |
+          # A dry run reads the build cache but never writes it (no tags at all).
+          cache_to=(--cache-to type=registry,ref=$REGISTRY/$OWNER/socio-coding:buildcache-${{ matrix.arch }},mode=max,ignore-error=true)
+          if [ "$DRY_RUN" = true ]; then cache_to=(); fi
           docker buildx build \
             --platform linux/${{ matrix.arch }} \
             --file deployment/coding/coding.Dockerfile \
             --output type=image,name=$REGISTRY/$OWNER/socio-coding,push-by-digest=true,name-canonical=true,push=true \
             --metadata-file /tmp/build-metadata.json \
             --cache-from type=registry,ref=$REGISTRY/$OWNER/socio-coding:buildcache-${{ matrix.arch }} \
-            --cache-to type=registry,ref=$REGISTRY/$OWNER/socio-coding:buildcache-${{ matrix.arch }},mode=max,ignore-error=true \
+            "${cache_to[@]}" \
             --build-arg OPENCODE_VERSION \
             --build-arg OPENCODE_SHA256 \
             --build-arg OPENCODE_ARM64_SHA256 \
@@ -220,7 +355,7 @@ jobs:
             --build-arg GROK_TAG \
             --build-arg GROK_COMMIT \
             --build-arg GROK_SOURCE_REV \
-            --label org.opencontainers.image.revision=${GITHUB_SHA} \
+            --label org.opencontainers.image.revision=${COMMIT} \
             --label org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY} \
             .
       - name: Keep the digest for merge
@@ -244,6 +379,7 @@ jobs:
   # build context. Checkout OpenBot at that pinned rev into a sibling dir
   # and pass it via --build-context openbot=…
   supervisor:
+    needs: plan
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     permissions:
@@ -259,15 +395,21 @@ jobs:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1
         if: matrix.arch == 'amd64'
         with:
+          ref: ${{ needs.plan.outputs.ref }}
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: matrix.arch == 'arm64'
         with:
+          ref: ${{ needs.plan.outputs.ref }}
           persist-credentials: false
       - uses: useblacksmith/setup-docker-builder@00b770997181b0ea829a64add3dbd306fe9cfa25 # v1
         if: matrix.arch == 'amd64'
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         if: matrix.arch == 'arm64'
+      # The commit checked out: the tag's on a push, the ref's on a dry run
+      # (where GITHUB_SHA is the default branch's head, not the ref's).
+      - name: Resolve the commit
+        run: echo "COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
       - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
         with:
           registry: ${{ env.REGISTRY }}
@@ -279,16 +421,21 @@ jobs:
           git -C /tmp/openbot fetch --depth 1 origin b6932d31a8d6e7896c15139dfc27a6c6911deb27
           git -C /tmp/openbot checkout b6932d31a8d6e7896c15139dfc27a6c6911deb27
       - name: Build and push supervisor (${{ matrix.arch }}) by digest
+        env:
+          DRY_RUN: ${{ needs.plan.outputs.dry_run }}
         run: |
+          # A dry run reads the build cache but never writes it (no tags at all).
+          cache_to=(--cache-to type=registry,ref=$REGISTRY/$OWNER/company-brain-supervisor:buildcache-${{ matrix.arch }},mode=max,ignore-error=true)
+          if [ "$DRY_RUN" = true ]; then cache_to=(); fi
           docker buildx build \
             --platform linux/${{ matrix.arch }} \
             --file deployment/computers/supervisor.Dockerfile \
             --output type=image,name=$REGISTRY/$OWNER/company-brain-supervisor,push-by-digest=true,name-canonical=true,push=true \
             --metadata-file /tmp/build-metadata.json \
             --cache-from type=registry,ref=$REGISTRY/$OWNER/company-brain-supervisor:buildcache-${{ matrix.arch }} \
-            --cache-to type=registry,ref=$REGISTRY/$OWNER/company-brain-supervisor:buildcache-${{ matrix.arch }},mode=max,ignore-error=true \
+            "${cache_to[@]}" \
             --build-context openbot=/tmp/openbot \
-            --label org.opencontainers.image.revision=${GITHUB_SHA} \
+            --label org.opencontainers.image.revision=${COMMIT} \
             --label org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY} \
             .
       - name: Keep the digest for merge
@@ -310,7 +457,7 @@ jobs:
   # digests (Docker's multi-runner pattern). It runs only once every build
   # finished, so no tag is written unless all ten builds pushed.
   merge:
-    needs: [root, socio-coding, supervisor]
+    needs: [plan, root, socio-coding, supervisor]
     runs-on: blacksmith-4vcpu-ubuntu-2604
     timeout-minutes: 10
     permissions:
@@ -342,13 +489,42 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Create ${{ matrix.image }}:<tag> from the amd64 and arm64 digests
         working-directory: /tmp/digests
+        env:
+          DRY_RUN: ${{ needs.plan.outputs.dry_run }}
+          IS_RELEASE: ${{ needs.plan.outputs.is_release }}
         run: |
           set -eu
           digests=(*)
           [ "${#digests[@]}" -eq 2 ] || { echo "FAIL: expected 2 digests (amd64, arm64), got ${digests[*]}"; exit 1; }
-          docker buildx imagetools create \
-            --tag $REGISTRY/$OWNER/${{ matrix.image }}:${GITHUB_REF_NAME} \
-            $(printf "$REGISTRY/$OWNER/${{ matrix.image }}@sha256:%s " "${digests[@]}")
+          sources=$(printf "$REGISTRY/$OWNER/${{ matrix.image }}@sha256:%s " "${digests[@]}")
+          if [ "$DRY_RUN" = true ]; then
+            # --dry-run prints the index instead of pushing it: no tag is written.
+            docker buildx imagetools create --dry-run \
+              --tag $REGISTRY/$OWNER/${{ matrix.image }}:dry-run \
+              $sources > /tmp/index.json
+            jq -e '.mediaType == "application/vnd.oci.image.index.v1+json"
+                   or .mediaType == "application/vnd.docker.distribution.manifest.list.v2+json"' /tmp/index.json > /dev/null \
+              || { echo "FAIL: ${{ matrix.image }} did not assemble into an index"; exit 1; }
+            for arch in amd64 arm64; do
+              jq -e --arg arch "$arch" \
+                '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == $arch)] | length == 1' \
+                /tmp/index.json > /dev/null \
+                || { echo "FAIL: ${{ matrix.image }} has no single linux/$arch image"; exit 1; }
+            done
+            jq -r '.manifests[] | select(.platform.os == "linux") | "  \(.platform.os)/\(.platform.architecture) \(.digest)"' /tmp/index.json
+            {
+              echo "### ${{ matrix.image }}: dry run, nothing pushed"
+              echo "- a release would tag \`$REGISTRY/$OWNER/${{ matrix.image }}:vX.Y.Z\` as this index of linux/amd64 and linux/arm64"
+              echo "- and copy it to \`dcr.socio.sh/$OWNER/${{ matrix.image }}:vX.Y.Z\`, then create the vX.Y.Z GitHub Release"
+            } | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            docker buildx imagetools create \
+              --tag $REGISTRY/$OWNER/${{ matrix.image }}:${GITHUB_REF_NAME} \
+              $sources
+            if [ "$IS_RELEASE" != true ]; then
+              echo "${{ matrix.image }}:${GITHUB_REF_NAME} is on GHCR only: not a release tag, so it is never published." | tee -a "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
 
   # Verify every published tag is an index holding exactly one linux/amd64
   # and one linux/arm64 image, and print its index digest (the release flow
@@ -359,7 +535,9 @@ jobs:
   # since Buildx's imagetools template exposes the manifest there, not at
   # .MediaType/.Manifests.
   verify:
-    needs: merge
+    needs: [plan, merge]
+    # A dry run tagged nothing to verify; merge checked each index instead.
+    if: needs.plan.outputs.dry_run == 'false'
     runs-on: blacksmith-4vcpu-ubuntu-2604
     timeout-minutes: 5
     permissions:
@@ -404,7 +582,9 @@ jobs:
   # release from the tag, using the Unreleased section the release script
   # moved into the tag's docs/RELEASE-NOTES.md as the body.
   release:
-    needs: verify
+    needs: [plan, verify]
+    # Only a push of a plain vX.Y.Z tag; never a dry run or another tag.
+    if: github.event_name == 'push' && needs.plan.outputs.is_release == 'true'
     runs-on: blacksmith-4vcpu-ubuntu-2604
     timeout-minutes: 5
     permissions:
@@ -443,7 +623,9 @@ jobs:
   # the index must fetch by digest with no login. Without the registry login
   # in the repository's secrets (a fork), the job skips with a notice.
   publish-public:
-    needs: verify
+    needs: [plan, verify]
+    # Only a push of a plain vX.Y.Z tag; never a dry run or another tag.
+    if: github.event_name == 'push' && needs.plan.outputs.is_release == 'true'
     runs-on: blacksmith-4vcpu-ubuntu-2604
     timeout-minutes: 30
     permissions:
