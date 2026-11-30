@@ -1,5 +1,5 @@
 import { useTranslation } from '@socio/i18n/react';
-import { DEACTIVATED_MESSAGE, type AuthSession } from '@socio/shared/auth';
+import type { AuthSession } from '@socio/shared/auth';
 import type { SocialLink, SocialProvider } from '@socio/shared/device-sign-in';
 import {
     LEAVE_WORKSPACE_PATH,
@@ -201,7 +201,11 @@ const SOCIAL_ERROR_KEYS = {
     failed: 'failed',
 } as const satisfies Record<WebSocialSignInError, string>;
 
-/** Messages for the `?error=` codes an OAuth sign-in comes back with (`shell.sign-in`). */
+/**
+ * Messages for the `?error=` codes an OAuth sign-in comes back with
+ * (`shell.sign-in`). BANNED_USER isn't one: the sign-in screen words it as
+ * a request's refusal (`useErrorText`).
+ */
 export function useSignInError() {
     const { t } = useTranslation(['shell.sign-in']);
     return (code: string | null, description?: string | null) => {
@@ -216,9 +220,6 @@ export function useSignInError() {
         }
         if (code === 'INVALID_TOKEN' || code === 'new_user_signup_disabled') {
             return t('shell.sign-in:errors.link-used');
-        }
-        if (code === 'BANNED_USER') {
-            return DEACTIVATED_MESSAGE;
         }
         if (code === 'METHOD_OFF') {
             return t('shell.sign-in:errors.method-off');

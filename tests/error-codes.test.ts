@@ -91,6 +91,14 @@ const MOVED: Readonly<Record<string, readonly string[]>> = {
 };
 
 /**
+ * Better Auth's own codes the web translates (`auth.ba.<code>`): no code
+ * Socio sends, but the client's list for the codes `/api/auth` passes on
+ * from Better Auth (packages/client/src/i18n/better-auth-errors.ts, held to
+ * these keys by tests/integration/better-auth-error-text.test.ts).
+ */
+const BETTER_AUTH_KEY = /^auth\.ba\.[a-z][a-z0-9_]*$/;
+
+/**
  * Literals in a moved folder that look like its codes but aren't: GitHub's
  * stored settings rows (`github/settings.ts`), and the Cloud connection's
  * (`cloud/contract.ts`).
@@ -215,7 +223,7 @@ describe('the errors namespace', () => {
     });
 
     it('names new codes <feature>.<reason>, never ending in a plural form', () => {
-        const named = english.filter((key) => key.includes('.'));
+        const named = english.filter((key) => key.includes('.') && !BETTER_AUTH_KEY.test(key));
         expect(named.filter((key) => !ERROR_CODE.test(key) || PLURAL_SUFFIX.test(key))).toEqual([]);
         expect(english.filter((key) => PLURAL_SUFFIX.test(key))).toEqual([]);
     });
@@ -247,7 +255,7 @@ describe('the errors namespace', () => {
                     .map((match) => match[1])
                     .filter((code) => !NOT_CODES.has(code)),
             );
-            const keyed = new Set(english.filter((key) => key.startsWith(`${feature}.`)));
+            const keyed = new Set(english.filter((key) => key.startsWith(`${feature}.`) && !BETTER_AUTH_KEY.test(key)));
             expect(sent.size).toBeGreaterThan(0);
             expect([...sent].filter((code) => !keyed.has(code))).toEqual([]);
             expect([...keyed].filter((code) => !sent.has(code))).toEqual([]);

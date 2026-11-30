@@ -13,6 +13,7 @@ import {
     type WebSocialLinkResult,
 } from '@socio/shared/web-social';
 
+import { useErrorText } from '../../i18n/error-text';
 import { useRoleLabel } from '../../i18n/roles';
 import {
     addPasskey,
@@ -40,6 +41,15 @@ import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 
 const failed = (e: unknown, fallback: string) => toast.error(e instanceof Error ? e.message : fallback);
+/**
+ * `failed` for Better Auth's own endpoints (passkeys, the password, the
+ * name, signing out everywhere): its codes on BETTER_AUTH_ERROR_KEYS are
+ * translated, the rest show its English.
+ */
+function useFailed() {
+    const message = useErrorText();
+    return useCallback((e: unknown, fallback: string) => toast.error(message(e, fallback)), [message]);
+}
 // The shared native select (components/form-fields.tsx, CB-258), here too
 // for the settings sections that import it from this file.
 export { nativeSelect };
@@ -60,6 +70,7 @@ export function AccountSections({
     const { t } = useTranslation(['settings.account']);
     const roleLabel = useRoleLabel();
     const user = useContext(CurrentUser);
+    const authFailed = useFailed();
     if (!methods) {
         return (
             <SettingsCard>
@@ -105,7 +116,7 @@ export function AccountSections({
                                     await signOutEverywhere();
                                     onSignedOut();
                                 } catch (e) {
-                                    failed(e, t('settings.account:sessions.failed'));
+                                    authFailed(e, t('settings.account:sessions.failed'));
                                 }
                             }}
                         >
@@ -317,14 +328,15 @@ export function SettingsCard({ children }: { children: ReactNode }) {
 
 function Passkeys() {
     const { t } = useTranslation(['settings.account']);
+    const authFailed = useFailed();
     const [passkeys, setPasskeys] = useState<Passkey[]>();
     const [name, setName] = useState('');
     const load = useCallback(
         () =>
             listPasskeys()
                 .then(setPasskeys)
-                .catch((e) => failed(e, t('settings.account:passkeys.loadFailed'))),
-        [t],
+                .catch((e) => authFailed(e, t('settings.account:passkeys.loadFailed'))),
+        [t, authFailed],
     );
     useEffect(() => void load(), [load]);
     return (
@@ -348,7 +360,7 @@ function Passkeys() {
                                     await deletePasskey(passkey.id);
                                     await load();
                                 } catch (e) {
-                                    failed(e, t('settings.account:passkeys.removeFailed'));
+                                    authFailed(e, t('settings.account:passkeys.removeFailed'));
                                 }
                             }}
                         >
@@ -370,7 +382,7 @@ function Passkeys() {
                         await load();
                         toast.success(t('settings.account:passkeys.added'));
                     } catch (e) {
-                        failed(e, t('settings.account:passkeys.addFailed'));
+                        authFailed(e, t('settings.account:passkeys.addFailed'));
                     }
                 }}
             >
@@ -390,6 +402,7 @@ function Passkeys() {
 /** The name others see on conversations, issues and comments. */
 function Profile() {
     const { t } = useTranslation(['settings.account']);
+    const authFailed = useFailed();
     const user = useContext(CurrentUser);
     const [name, setName] = useState(user?.name ?? '');
     const trimmed = name.trim();
@@ -404,7 +417,7 @@ function Profile() {
                         await updateName(trimmed);
                         toast.success(t('settings.account:name.saved'));
                     } catch (e) {
-                        failed(e, t('settings.account:name.failed'));
+                        authFailed(e, t('settings.account:name.failed'));
                     }
                 }}
             >
@@ -426,6 +439,7 @@ function Profile() {
 
 function PasswordChange() {
     const { t } = useTranslation(['settings.account']);
+    const authFailed = useFailed();
     const [current, setCurrent] = useState('');
     const [next, setNext] = useState('');
     return (
@@ -441,7 +455,7 @@ function PasswordChange() {
                         setNext('');
                         toast.success(t('settings.account:password.changed'));
                     } catch (e) {
-                        failed(e, t('settings.account:password.failed'));
+                        authFailed(e, t('settings.account:password.failed'));
                     }
                 }}
             >

@@ -6,6 +6,8 @@ import { errorKey, type ErrorParams } from '@socio/shared/api-error';
 
 import { ApiError } from '../lib/api';
 
+import { betterAuthErrorKey } from './better-auth-errors';
+
 /** What `errorText` needs of i18next: the reader's languages, a resource lookup and a translation. */
 export interface ErrorTranslator {
     /** The reader's locale and its fallbacks, in order (`i18n.languages`). */
@@ -20,7 +22,9 @@ export interface ErrorTranslator {
  * What to show for a failed request (docs/I18N.md, "Error codes"):
  *
  * - an `ApiError` with a code that the reader's locale, or a fallback before
- *   en-US, translates: `errors:<code>`, with the error's params as values;
+ *   en-US, translates: `errors:<code>`, with the error's params as values.
+ *   Better Auth's own codes are translated only when they are on
+ *   `BETTER_AUTH_ERROR_KEYS`, by the key it gives them;
  * - otherwise the server's own English (`message`): en-US's words are the
  *   server's, so the source locale always shows what the server said, which
  *   may be more exact than a code shared by several features. A code this
@@ -36,7 +40,7 @@ export function errorText(error: unknown, fallback: string, translator: ErrorTra
     if (!error.code || error.paramsRejected) {
         return english;
     }
-    const key = errorKey(error.code);
+    const key = betterAuthErrorKey(error.code) ?? errorKey(error.code);
     const translated = translator.languages?.find((lng) => typeof translator.lookup(lng, key) === 'string');
     if (!translated || translated === SOURCE_LOCALE) {
         return english;

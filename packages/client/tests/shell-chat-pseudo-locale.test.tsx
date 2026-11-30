@@ -98,8 +98,9 @@ const ON_DEMAND = [
 // (voice) with them: some chat pages inline them, the others load them on
 // demand, as does the Ask panel.
 const LIVE_CHAT = ['chat', 'chat.composer', 'chat.model', 'chat.trace', 'voice'];
-// Shared words the shell loads on demand: the role under the sidebar's name.
-const SHARED = ['roles'];
+// Shared words the shell loads on demand: the role under the sidebar's name,
+// and a failed request's (the sign-in screen's refusals).
+const SHARED = ['roles', 'errors'];
 // Another module's words a chat loads on demand: the approval cards' and a
 // socio access request's (the Approvals pages inline them).
 const CHAT_ELSEWHERE = ['approvals.card', 'settings.shared'];
@@ -202,6 +203,13 @@ const respond = (path: string): [number, unknown] => {
     }
     if (path === '/api/dots/d1/soul') {
         return [200, soul];
+    }
+    // Better Auth's refusals, as the server passes them on.
+    if (path === '/api/auth/sign-in/email') {
+        return [401, { error: 'Invalid email or password', code: 'INVALID_EMAIL_OR_PASSWORD' }];
+    }
+    if (path === '/api/auth/reset-password') {
+        return [400, { error: 'Invalid token', code: 'INVALID_TOKEN' }];
     }
     if (path === '/api/auth/session') {
         return [
@@ -337,6 +345,33 @@ it('renders the sign-in screen in en-XA with only its namespaces', async () => {
     expect(main.querySelector('form')).not.toBeNull();
     expect(untranslated(readable(main))).toEqual([]);
 });
+
+/** Types into `input` as a person would. */
+const fill = (input: HTMLInputElement, value: string) => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+};
+
+it.each([
+    ['/', ['input[type="email"]', 'input[type="password"]']],
+    ['/reset-password?token=t1', ['input[type="password"]', 'input[type="password"] ~ input[type="password"]']],
+])(
+    'words Better Auth’s refusal on the sign-in screen at %s in en-XA, from the errors it loads on demand',
+    async (path, inputs) => {
+        signedIn = false;
+        await open(path);
+        const form = $('main form') as HTMLFormElement;
+        for (const selector of inputs) {
+            const input = form.querySelector<HTMLInputElement>(selector)!;
+            act(() => fill(input, input.type === 'email' ? 'ada@example.test' : 'correct-horse-battery'));
+        }
+        await act(async () => form.requestSubmit());
+        await settle();
+        const alert = $('main [role="alert"]');
+        expect(alert.textContent).toMatch(/^\[/);
+        expect(untranslated(readable(alert))).toEqual([]);
+    },
+);
 
 it('renders Home, the header and the chat sidebar in en-XA with only their namespaces', async () => {
     await open('/');
