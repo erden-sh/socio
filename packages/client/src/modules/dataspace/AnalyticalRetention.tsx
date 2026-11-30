@@ -8,6 +8,7 @@ import {
     type AnalyticalRetentionPreview,
 } from '@socio/shared/dataspace/analytics';
 
+import { useErrorText } from '../../i18n/error-text';
 import { onDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
 
@@ -64,6 +65,7 @@ export const AnalyticalRetentionControl = onDemand(
         saved: () => unknown;
     }) {
         const { t } = useTranslation(['dataspace.retention']);
+        const message = useErrorText();
         const keeps = (days: number | null) =>
             days ? t('dataspace.retention:days', { count: days }) : t('dataspace.retention:every');
         const [value, setValue] = useState(String(retention.days ?? ''));
@@ -78,7 +80,7 @@ export const AnalyticalRetentionControl = onDemand(
                 toast.success(t('dataspace.retention:saved'));
                 await saved();
             } catch (e) {
-                toast.error(e instanceof Error ? e.message : t('dataspace.retention:save-failed'));
+                toast.error(message(e, t('dataspace.retention:save-failed')));
             } finally {
                 setBusy(false);
             }
@@ -98,7 +100,7 @@ export const AnalyticalRetentionControl = onDemand(
                 }
                 setConfirm({ change, preview });
             } catch (e) {
-                toast.error(e instanceof Error ? e.message : t('dataspace.retention:preview-failed'));
+                toast.error(message(e, t('dataspace.retention:preview-failed')));
             } finally {
                 setBusy(false);
             }

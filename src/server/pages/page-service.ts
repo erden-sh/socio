@@ -61,7 +61,11 @@ export class PageService implements PageConversationsShape {
             // The socio must have the Space, and its person read it (CB-181).
             !this.workspace.spaceAccess.reads(spaceId, { dotId, people: [userId] })
         ) {
-            throw new PageError('Choose a specialist in this Space with access enabled.', 400);
+            throw new PageError(
+                'Choose a specialist in this Space with access enabled.',
+                400,
+                'pages.specialist_unavailable',
+            );
         }
         const key = `${pageId}:${dotId}:${userId}`;
         const pending = this.pending.get(key);
@@ -76,7 +80,11 @@ export class PageService implements PageConversationsShape {
         const task = (async () => {
             const candidateId = randomUUID();
             if (!(await this.workspace.pages.reserveThread(pageId, dotId, userId, candidateId))) {
-                throw new PageError('This page conversation is being created. Retry shortly.', 409);
+                throw new PageError(
+                    'This page conversation is being created. Retry shortly.',
+                    409,
+                    'pages.conversation_pending',
+                );
             }
             const threadId = this.workspace.pages.thread(pageId, dotId, userId)!.threadId;
             try {
@@ -94,7 +102,7 @@ export class PageService implements PageConversationsShape {
                         people: [userId],
                     })
                 ) {
-                    throw new PageError('Space access has been revoked.');
+                    throw new PageError('Space access has been revoked.', 400, 'pages.space_access_revoked');
                 }
                 const thread =
                     this.workspace.thread(threadId) ?? this.workspace.bindThread(threadId, dotId, page.title, userId);
@@ -134,16 +142,19 @@ export class PageService implements PageConversationsShape {
         }
         const content = chunks.join('\n\n');
         if (!content) {
-            throw new PageError('This conversation has no persisted text to save.');
+            throw new PageError('This conversation has no persisted text to save.', 400, 'pages.conversation_empty');
         }
         if (content.length > 100000) {
             throw new PageError(
                 'This conversation exceeds the 100,000 character page limit. Save a shorter conversation.',
+                400,
+                'pages.conversation_too_long',
+                { max: 100000 },
             );
         }
         const destination = this.workspace.pages.forThread(threadId)?.spaceId ?? dot.spaceId;
         if (!this.workspace.socioReads(threadId, destination, dot.id)) {
-            throw new PageError('Space access has been revoked.', 400);
+            throw new PageError('Space access has been revoked.', 400, 'pages.space_access_revoked');
         }
         return this.workspace.pages.create(destination, { title, content, parentId }, threadId, thread.ownerId);
     }

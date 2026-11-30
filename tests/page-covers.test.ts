@@ -155,7 +155,7 @@ it('refuses covers nobody may set here', async () => {
     // Space that isn't there.
     const outside = await f.cover('nina', f.page.id, { fileId: image });
     expect(outside.status).toBe(404);
-    expect(await outside.json()).toEqual({ error: 'Space not found.' });
+    expect(await outside.json()).toEqual({ error: 'Space not found.', code: 'spaces.not_found' });
     // An image of another Space can't be borrowed.
     const elsewhere = await f.platform.media.saveEmbedMedia('ada', {
         name: 'card.png',
@@ -167,12 +167,12 @@ it('refuses covers nobody may set here', async () => {
     });
     const borrowed = await f.cover('ada', f.page.id, { embedId: elsewhere.id });
     expect(borrowed.status).toBe(404);
-    expect(await borrowed.json()).toEqual({ error: 'Image not found.' });
+    expect(await borrowed.json()).toEqual({ error: 'Image not found.', code: 'media.image_not_found' });
     // Not an image.
     const text = await f.file('ada', 'notes.txt', Buffer.from('Just text.'));
     const notImage = await f.cover('ada', f.page.id, { fileId: text });
     expect(notImage.status).toBe(415);
-    expect(await notImage.json()).toEqual({ error: 'That is not an image.' });
+    expect(await notImage.json()).toEqual({ error: 'That is not an image.', code: 'media.not_an_image' });
     const svg = await f.file('ada', 'logo.svg', Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>'));
     expect((await f.cover('ada', f.page.id, { fileId: svg })).status).toBe(415);
     // Too large: over 5 MB.
@@ -181,6 +181,8 @@ it('refuses covers nobody may set here', async () => {
     expect(tooLarge.status).toBe(413);
     expect(await tooLarge.json()).toEqual({
         error: 'Covers can be at most 5 MB.',
+        code: 'media.cover_too_large',
+        params: { max: 5 },
     });
     const justFits = await f.file('ada', 'fits.png', pngOf(5 * MB));
     expect((await f.cover('ada', f.page.id, { fileId: justFits })).status).toBe(200);
@@ -188,7 +190,7 @@ it('refuses covers nobody may set here', async () => {
     for (const fileId of ['no-such-file', await f.file('mo', 'mo.png', PNG)]) {
         const missing = await f.cover('ada', f.page.id, { fileId });
         expect(missing.status).toBe(404);
-        expect(await missing.json()).toEqual({ error: 'File not found.' });
+        expect(await missing.json()).toEqual({ error: 'File not found.', code: 'media.file_not_found' });
     }
     // Neither or both: a bad request.
     for (const body of [{}, { fileId: image, embedId: 'x' }, { url: 'x' }]) {
@@ -209,7 +211,7 @@ it('refuses covers nobody may set here', async () => {
         }),
     ]) {
         expect(response.status).toBe(410);
-        expect(await response.json()).toEqual({ error: 'This page was deleted.' });
+        expect(await response.json()).toEqual({ error: 'This page was deleted.', code: 'pages.page_deleted' });
     }
     // Nothing was recorded for the refused cover.
     expect(await embeds.repos.embeds.forSpace(f.space, 100)).toEqual(before);
@@ -311,7 +313,7 @@ it('offers the Space’s images to its readers only, newest first', async () => 
     // Someone who can't read the Space: as for one that isn't there.
     const outside = await images('nina');
     expect(outside.status).toBe(404);
-    expect(await outside.json()).toEqual({ error: 'Space not found.' });
+    expect(await outside.json()).toEqual({ error: 'Space not found.', code: 'spaces.not_found' });
     // The same file set twice is listed once, as its newest embed.
     const again = await f.json<Page>(f.cover('mo', f.page.id, { fileId }));
     expect(again.cover!.id).not.toBe(cover!.id);

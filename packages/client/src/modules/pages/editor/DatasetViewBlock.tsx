@@ -6,9 +6,10 @@ import { Trans, useTranslation } from '@socio/i18n/react';
 import type { DatasetView } from '@socio/shared/data-types';
 import { VIEW_DISPLAYS, type ViewDisplay, type ViewDraft } from '@socio/shared/dataset-view';
 
+import { useErrorText } from '../../../i18n/error-text';
 import { api } from '../../../lib/api';
 import { DatasetViewDisplay } from '../../../views/DatasetViewDisplay';
-import { useDatasetView } from '../../../views/use-dataset-view';
+import { useDatasetView, VIEW_LOAD_FAILED } from '../../../views/use-dataset-view';
 import { openAppPath } from '../page-navigation';
 
 import { useDatasetViewPage } from './dataset-view-context';
@@ -33,6 +34,7 @@ const REFRESH_CHOICES = [0, 30, 60, 300, 900, 3600] as const;
  */
 export function DatasetViewBlock({ node, editor, updateAttributes, deleteNode, selected }: ReactNodeViewProps) {
     const { t } = useTranslation(['pages.editor']);
+    const message = useErrorText();
     const page = useDatasetViewPage();
     const saved = nodeDraft(node.attrs);
     const editable = editor.isEditable;
@@ -148,12 +150,12 @@ export function DatasetViewBlock({ node, editor, updateAttributes, deleteNode, s
                     </p>
                 ) : state.status === 'denied' ? (
                     <p className="dataset-view-state" data-state="denied" role="note">
-                        <Lock size={15} aria-hidden /> {state.message}
+                        <Lock size={15} aria-hidden /> {message(state.error, VIEW_LOAD_FAILED)}
                     </p>
                 ) : state.status === 'error' ? (
                     <>
                         <p className="dataset-view-state" data-state="error" role="alert">
-                            {state.message}
+                            {message(state.error, VIEW_LOAD_FAILED)}
                         </p>
                         {result && (
                             <DatasetViewDisplay
@@ -264,6 +266,7 @@ function ViewEditor({
     onRemove: () => void;
 }) {
     const { t } = useTranslation(['pages.editor']);
+    const message = useErrorText();
     const [draft, setDraft] = useState<ViewDraft>(saved);
     const [datasets, setDatasets] = useState<DatasetView[]>();
     const [loadError, setLoadError] = useState('');
@@ -271,13 +274,12 @@ function ViewEditor({
         let live = true;
         api<DatasetView[]>('/data/datasets').then(
             (all) => live && setDatasets(usableDatasets(all, spaceId)),
-            (error: unknown) =>
-                live && setLoadError(error instanceof Error ? error.message : t('pages.editor:view.form.list-failed')),
+            (error: unknown) => live && setLoadError(message(error, t('pages.editor:view.form.list-failed'))),
         );
         return () => {
             live = false;
         };
-    }, [spaceId, t]);
+    }, [spaceId, t, message]);
     /** Auto-refresh's choice, in words: off, or every so many seconds, minutes or hours. */
     const every = (seconds: number) =>
         !seconds

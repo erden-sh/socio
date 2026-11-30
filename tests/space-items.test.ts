@@ -179,7 +179,7 @@ describe('placing datasets (editors only)', () => {
         // Mo reads Deals but doesn't edit it.
         const refused = await f.as('mo')(`/data/datasets/${mine.id}`, 'PATCH', { sharedSpaceId: f.deals });
         expect(refused.status).toBe(403);
-        expect(await refused.json()).toEqual({ error: SPACE_PLACE_REFUSED });
+        expect(await refused.json()).toEqual({ error: SPACE_PLACE_REFUSED, code: 'dataspace.space_place_refused' });
         // The open Space: every member reads it, none edits it.
         expect((await f.as('mo')(`/data/datasets/${mine.id}`, 'PATCH', { sharedSpaceId: f.open })).status).toBe(403);
         // "New dataset" in a Space: refused before anything is made.

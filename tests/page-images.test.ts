@@ -143,12 +143,12 @@ it('refuses pictures nobody may add here, in image words', async () => {
     // A Space the person can't read: as for one that isn't there.
     const outside = await f.image('nina', f.space, { fileId: await f.file('nina', 'n.png', PNG) });
     expect(outside.status).toBe(404);
-    expect(await outside.json()).toEqual({ error: 'Space not found.' });
+    expect(await outside.json()).toEqual({ error: 'Space not found.', code: 'spaces.not_found' });
     // Someone else's file, or none: not found.
     for (const fileId of ['no-such-file', await f.file('mo', 'mo.png', PNG)]) {
         const missing = await f.image('ada', f.space, { fileId });
         expect(missing.status).toBe(404);
-        expect(await missing.json()).toEqual({ error: 'File not found.' });
+        expect(await missing.json()).toEqual({ error: 'File not found.', code: 'media.file_not_found' });
     }
     // Not an image (SVG neither).
     for (const [name, bytes] of [
@@ -157,12 +157,16 @@ it('refuses pictures nobody may add here, in image words', async () => {
     ] as const) {
         const refused = await f.image('ada', f.space, { fileId: await f.file('ada', name, bytes) });
         expect(refused.status, name).toBe(415);
-        expect(await refused.json()).toEqual({ error: 'That is not an image.' });
+        expect(await refused.json()).toEqual({ error: 'That is not an image.', code: 'pages.not_an_image' });
     }
     // The cover's limit, said for a picture.
     const tooLarge = await f.image('ada', f.space, { fileId: await f.file('ada', 'large.png', pngOf(5 * MB + 1)) });
     expect(tooLarge.status).toBe(413);
-    expect(await tooLarge.json()).toEqual({ error: 'Images can be at most 5 MB.' });
+    expect(await tooLarge.json()).toEqual({
+        error: 'Images can be at most 5 MB.',
+        code: 'pages.image_too_large',
+        params: { max: 5 },
+    });
     expect((await f.image('ada', f.space, { fileId: await f.file('ada', 'fits.png', pngOf(5 * MB)) })).status).toBe(
         201,
     );
@@ -438,7 +442,7 @@ it.each(['destination', 'source'] as const)(
         const moved = await f.as('ada')(`/spaces/${f.space}/pages/${page.id}/move`, 'POST', { spaceId: f.board });
         // The refusal the first check gives a person who can't read a Space.
         expect(moved.status).toBe(404);
-        expect(await moved.json()).toEqual({ error: 'Space not found.' });
+        expect(await moved.json()).toEqual({ error: 'Space not found.', code: 'pages.space_not_found' });
         // Nothing copied, the page where and as it was.
         expect(await f.embeds(f.board)).toEqual([]);
         const there = await f.json<Page>(f.as('mo')(`/spaces/${f.space}/pages/${page.id}`));

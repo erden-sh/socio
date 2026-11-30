@@ -7,6 +7,7 @@ import { pageAncestors, pageChildren } from '@socio/shared/pages/page-hierarchy'
 import type { Page, PageCover, PageSummary } from '@socio/shared/pages/page-library';
 import type { WorkspaceState } from '@socio/shared/types';
 
+import { useErrorText } from '../../i18n/error-text';
 import { useOnDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
 import { ClientOnly } from '../../lib/client-only';
@@ -84,6 +85,7 @@ export function PageDocument({
     onCreateDot: () => void;
 }) {
     const { t } = useTranslation(['pages']);
+    const message = useErrorText();
     // The editor's words load on demand (the page's clientLoader starts them): its loading line until they're in.
     const editorWords = useOnDemand(['pages.editor']);
     const { controller, state } = usePageAutosave(page, onSaved);
@@ -129,7 +131,7 @@ export function PageDocument({
             onFolder?.(next);
             setNotice('');
         } catch (error) {
-            setNotice(error instanceof Error ? error.message : t('pages:document.notices.folder-failed'));
+            setNotice(message(error, t('pages:document.notices.folder-failed')));
         }
     };
     const [goalSeed, setGoalSeed] = useState<{
@@ -174,7 +176,7 @@ export function PageDocument({
             controller.useLatest();
             setNotice('');
         } catch (error) {
-            setNotice(error instanceof Error ? error.message : t('pages:document.notices.latest-failed'));
+            setNotice(message(error, t('pages:document.notices.latest-failed')));
         }
     };
     const descendants = new Set([page.id]);
@@ -192,7 +194,9 @@ export function PageDocument({
     // Why the last save didn't go: the server's reason, or ours in the page's words.
     const saveError = state.problem
         ? t(`pages:document.save-errors.${state.problem}`, { title: PAGE_TITLE_MAX, content: PAGE_CONTENT_MAX })
-        : state.error;
+        : state.error
+          ? message(state.error, t('pages:document.save-errors.failed'))
+          : undefined;
     const sourceReason = safety.code ? t(`pages:document.source.reasons.${safety.code}`) : safety.reason;
     // No data-slot on the frames around the page's text (page-chrome.tsx).
     return (

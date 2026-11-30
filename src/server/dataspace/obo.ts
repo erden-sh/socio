@@ -103,7 +103,7 @@ export type Gate =
           /** Records the outcome of a socio's write: call with the status. */
           after?: (status: number) => void;
       }
-    | { ok: false; status: 400 | 403; error: string; reason?: ActorDenyReason };
+    | { ok: false; status: 400 | 403; error: string; code: string; reason?: ActorDenyReason };
 
 const REFUSED = {
     obo: 'This app adopted socio access: send the request’s x-cb-obo with this call.',
@@ -114,7 +114,32 @@ const REFUSED = {
     stray: 'x-cb-obo goes with an app’s data token only.',
     strayApproval: 'x-cb-approval goes with an app’s data token and x-cb-obo.',
     approvalShape: 'x-cb-approval is not an approval id.',
+    ended: 'This access was revoked or has ended.',
 } as const;
+
+type Refusal = (typeof REFUSED)[keyof typeof REFUSED];
+
+/** Each refusal's error code (docs/I18N.md, "Error codes"). */
+const REFUSAL_CODES: Record<Refusal, string> = {
+    [REFUSED.obo]: 'dataspace.obo_required',
+    [REFUSED.invalid]: 'dataspace.obo_invalid',
+    [REFUSED.denied]: 'dataspace.obo_denied',
+    [REFUSED.approval]: 'dataspace.approval_required',
+    [REFUSED.unusable]: 'dataspace.approval_unusable',
+    [REFUSED.stray]: 'dataspace.obo_stray',
+    [REFUSED.strayApproval]: 'dataspace.approval_stray',
+    [REFUSED.approvalShape]: 'dataspace.approval_shape',
+    [REFUSED.ended]: 'dataspace.access_ended',
+};
+
+/** A refusal, with its code. */
+const refused = (status: 400 | 403, error: Refusal, reason?: ActorDenyReason): Gate => ({
+    ok: false,
+    status,
+    error,
+    code: REFUSAL_CODES[error],
+    ...(reason ? { reason } : {}),
+});
 
 /**
  * The data API's check of a request against its actor. One per
@@ -138,16 +163,16 @@ export class DataAuthority {
         // only shaped like an approval id, before anything is looked up.
         if (approval !== undefined) {
             if (!appId || obo === undefined) {
-                return { ok: false, status: 400, error: REFUSED.strayApproval };
+                return refused(400, REFUSED.strayApproval);
             }
             if (!APPROVAL_ID.test(approval)) {
-                return { ok: false, status: 400, error: REFUSED.approvalShape };
+                return refused(400, REFUSED.approvalShape);
             }
         }
         if (!appId)
         // A computer's, a job's or a session's request: as before.
         {
-            return obo !== undefined ? { ok: false, status: 400, error: REFUSED.stray } : { ok: true };
+            return obo !== undefined ? refused(400, REFUSED.stray) : { ok: true };
         }
         const terms = this.space.delegation?.terms(appId);
         // An app that hasn't adopted the contract, on its own: as before.
@@ -162,7 +187,7 @@ export class DataAuthority {
         const correlationId = `data-${randomUUID()}`;
         const deny = (
             reason: ActorDenyReason,
-            error: string,
+            error: Refusal,
             who: { personId?: string; socioId?: string; grantId?: string } = {},
             correlation = correlationId,
             resource?: { kind: string; id: string },
@@ -185,7 +210,7 @@ export class DataAuthority {
                 },
                 '',
             );
-            return { ok: false, status: 403, error, reason };
+            return refused(403, error, reason);
         };
 
         if (obo === undefined) {
@@ -262,7 +287,7 @@ export class DataAuthority {
         const session = await this.space.delegation?.session(appId, claims.sessionHash!);
         const access = session && this.space.delegation?.personAccess(appId, session.userId);
         if (!session || !access || !personMay(access, tier, dataset, terms)) {
-            return { ok: false, status: 403, error: REFUSED.denied };
+            return refused(403, REFUSED.denied);
         }
         return { ok: true };
     }
@@ -280,7 +305,7 @@ export class DataAuthority {
             correlationId: string;
             deny: (
                 reason: ActorDenyReason,
-                error: string,
+                error: Refusal,
                 who?: { personId?: string; socioId?: string; grantId?: string },
                 correlation?: string,
                 resource?: { kind: string; id: string },
@@ -303,7 +328,7 @@ export class DataAuthority {
                 decision.allowed ? 'grant_missing' : decision.reason,
                 decision.allowed || !['grant_revoked', 'grant_expired', 'grant_idle'].includes(decision.reason)
                     ? REFUSED.denied
-                    : 'This access was revoked or has ended.',
+                    : REFUSED.ended,
                 grant ? who(grant) : { grantId },
                 correlationId,
             );

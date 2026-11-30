@@ -100,7 +100,11 @@ export class DataApiTokens {
     }
     private requireAdmin(userId: string) {
         if (!this.deps.activeAdmin(userId)) {
-            throw new DataError('Only a workspace admin manages data API tokens.', 403);
+            throw new DataError(
+                'Only a workspace admin manages data API tokens.',
+                403,
+                'dataspace.api_token_admin_required',
+            );
         }
     }
     list(userId: string): DataApiTokenList {
@@ -122,20 +126,30 @@ export class DataApiTokens {
         this.requireAdmin(userId);
         const name = input.name.trim();
         if (!name || name.length > 60) {
-            throw new DataError('Name the token (1 to 60 characters).');
+            throw new DataError('Name the token (1 to 60 characters).', 400, 'dataspace.token_name_length');
         }
         const scopes = DATA_API_SCOPES.filter((scope) => input.scopes.includes(scope));
         if (!scopes.length) {
-            throw new DataError('Give the token at least one scope.');
+            throw new DataError('Give the token at least one scope.', 400, 'dataspace.api_token_scope_required');
         }
         const days = input.days ?? DATA_API_TOKEN_DAYS_DEFAULT;
         if (!Number.isInteger(days) || days < 1 || days > DATA_API_TOKEN_DAYS_MAX) {
-            throw new DataError(`A token lives 1 to ${DATA_API_TOKEN_DAYS_MAX} days.`);
+            throw new DataError(
+                `A token lives 1 to ${DATA_API_TOKEN_DAYS_MAX} days.`,
+                400,
+                'dataspace.api_token_days',
+                { max: DATA_API_TOKEN_DAYS_MAX },
+            );
         }
         const max = this.deps.budgetMax;
         const budget = input.statementsPerMinute ?? Math.min(DATA_API_TOKEN_STATEMENTS_PER_MINUTE, max);
         if (!Number.isInteger(budget) || budget < 1 || budget > max) {
-            throw new DataError(`A token’s budget is a whole number of operations a minute, 1 to ${max}.`);
+            throw new DataError(
+                `A token’s budget is a whole number of operations a minute, 1 to ${max}.`,
+                400,
+                'dataspace.api_token_budget',
+                { max },
+            );
         }
         const secret = randomBytes(32).toString('base64url');
         const token = `${DATA_API_TOKEN_PREFIX}${secret}`;
@@ -168,7 +182,7 @@ export class DataApiTokens {
         this.requireAdmin(userId);
         const row = this.repo.byId(id);
         if (!row) {
-            throw new DataError('Token not found.', 404);
+            throw new DataError('Token not found.', 404, 'dataspace.token_not_found');
         }
         if (this.repo.revokeNow(id, now, userId)) {
             this.end(row, userId, 'revoked', now);

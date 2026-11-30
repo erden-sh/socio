@@ -18,6 +18,7 @@ import type { PageTreeItem } from '@socio/shared/pages/page-library';
 
 import { ConfirmDelete } from '../../components/confirm-delete';
 import { useRevalidateOn } from '../../hooks/use-tab-refresh';
+import { useErrorText } from '../../i18n/error-text';
 import { onDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
 import { LocalTime } from '../../lib/local-time';
@@ -47,7 +48,6 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Textarea } from '@/components/ui/textarea';
 
 const PAGE = 50;
-const failed = (e: unknown, fallback: string) => toast.error(e instanceof Error ? e.message : fallback);
 
 /** A cell as the table browser shows it: text, a number, or a BLOB's size. */
 function useCell() {
@@ -132,9 +132,12 @@ export function DatasetPage({
     initial?: DatasetDetail | null;
 } = {}) {
     const { t } = useTranslation(['dataspace', 'dataspace.dataset']);
-    // The latest t, for callbacks and effects that shouldn't run again when the language changes.
+    const message = useErrorText();
+    // The latest t and wording, for callbacks and effects that shouldn't run again when the language changes.
     const latestT = useRef(t);
     latestT.current = t;
+    const latestMessage = useRef(message);
+    latestMessage.current = message;
     const retentionLine = useRetentionLine();
     const { datasetId = '' } = useRouteParams();
     const shell = useShell();
@@ -220,7 +223,7 @@ export function DatasetPage({
         }
         void api<RowsPage>(`${base}/tables/${encodeURIComponent(table)}/rows?offset=${offset}&limit=${PAGE}`)
             .then(setPage)
-            .catch((e) => failed(e, latestT.current('dataspace.dataset:rows-failed')));
+            .catch((e) => toast.error(latestMessage.current(e, latestT.current('dataspace.dataset:rows-failed'))));
         // A new copy of the dataset (a revalidation, a save): its rows too.
     }, [base, table, offset, detail, selectedAnalytical]);
     useEffect(() => {
@@ -240,7 +243,7 @@ export function DatasetPage({
             setResult(await api<QueryResult>(`${base}/${analytical ? 'analytics/query' : 'query'}`, 'POST', { sql }));
         } catch (e) {
             setResult(undefined);
-            setQueryError(e instanceof Error ? e.message : latestT.current('dataspace.dataset:query-failed'));
+            setQueryError(message(e, latestT.current('dataspace.dataset:query-failed')));
         } finally {
             setRunning(false);
         }
@@ -251,7 +254,7 @@ export function DatasetPage({
             setHistoryOff(undefined);
             await load();
         } catch (e) {
-            failed(e, latestT.current('dataspace.dataset:history-failed'));
+            toast.error(message(e, latestT.current('dataspace.dataset:history-failed')));
         }
     };
     const compact = async (cancel: boolean) => {
@@ -259,7 +262,7 @@ export function DatasetPage({
             await api(`${base}/compact`, 'POST', cancel ? { cancel: true } : {});
             await load();
         } catch (e) {
-            failed(e, latestT.current('dataspace.dataset:compact-failed'));
+            toast.error(message(e, latestT.current('dataspace.dataset:compact-failed')));
         }
     };
     const patch = async (body: Record<string, unknown>) => {
@@ -267,7 +270,7 @@ export function DatasetPage({
             await api(base, 'PATCH', body);
             await load();
         } catch (e) {
-            failed(e, latestT.current('dataspace.dataset:save-failed'));
+            toast.error(message(e, latestT.current('dataspace.dataset:save-failed')));
         }
     };
     if (missing) {
@@ -803,6 +806,7 @@ const DeleteRowDialog = onDemand(
         deleted: () => Promise<unknown>;
     }) {
         const { t } = useTranslation(['dataspace.dialogs']);
+        const message = useErrorText();
         return (
             <ConfirmDelete
                 title={t('dataspace.dialogs:delete-row.title')}
@@ -814,7 +818,7 @@ const DeleteRowDialog = onDemand(
                         onClose();
                         await deleted();
                     } catch (error) {
-                        failed(error, t('dataspace.dialogs:delete-row.failed'));
+                        toast.error(message(error, t('dataspace.dialogs:delete-row.failed')));
                     }
                 }}
             >
@@ -878,6 +882,7 @@ const DeleteDatasetDialog = onDemand(
         deleted: () => void;
     }) {
         const { t } = useTranslation(['dataspace.dialogs']);
+        const message = useErrorText();
         const context = plugin ? (shared ? 'workspace-shared' : 'workspace') : shared ? 'shared' : undefined;
         return (
             <AlertDialog open onOpenChange={(open) => !open && onClose()}>
@@ -900,7 +905,7 @@ const DeleteDatasetDialog = onDemand(
                                     toast.success(t('dataspace.dialogs:delete-dataset.deleted', { name }));
                                     deleted();
                                 } catch (e) {
-                                    failed(e, t('dataspace.dialogs:delete-dataset.failed'));
+                                    toast.error(message(e, t('dataspace.dialogs:delete-dataset.failed')));
                                 }
                             }}
                         >

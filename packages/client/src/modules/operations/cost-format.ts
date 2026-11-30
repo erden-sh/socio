@@ -9,6 +9,7 @@ import {
     type PricingView,
 } from '@socio/shared/operations/operations-cost';
 
+import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 
 const whole = numberFormat({
@@ -84,6 +85,7 @@ export const dayOf = (value: string) => {
  */
 export function usePricing() {
     const { t } = useTranslation(['operations.cost']);
+    const message = useErrorText();
     const [view, setView] = useState<PricingView>();
     const [error, setError] = useState('');
     const reload = useCallback(
@@ -96,11 +98,11 @@ export function usePricing() {
                 }
             } catch (e) {
                 if (!signal?.aborted) {
-                    setError(e instanceof Error ? e.message : t('operations.cost:load-failed'));
+                    setError(message(e, t('operations.cost:load-failed')));
                 }
             }
         },
-        [t],
+        [t, message],
     );
     useEffect(() => {
         const controller = new AbortController();

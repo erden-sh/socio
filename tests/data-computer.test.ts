@@ -415,7 +415,11 @@ it('scopes a company socio’s command token to its shared area: a copy taken wh
     ]) {
         expect(checks[key], key).toEqual({
             status: 404,
-            body: { error: sharedComputerNoDataset(name) },
+            body: {
+                error: sharedComputerNoDataset(name),
+                code: 'dataspace.shared_computer_no_dataset',
+                params: { name },
+            },
         });
     }
     // "scratch" is the socio's shared dataset, not Alice's.
@@ -427,7 +431,7 @@ it('scopes a company socio’s command token to its shared area: a copy taken wh
     for (const key of ['boardWrite', 'boardRows']) {
         expect(checks[key], key).toEqual({
             status: 403,
-            body: { error: SHARED_COMPUTER_READ_ONLY },
+            body: { error: SHARED_COMPUTER_READ_ONLY, code: 'dataspace.shared_computer_read_only' },
         });
     }
     expect(data.list({ kind: 'dot', userId: 'alice', dotId: f.id }).find((item) => item.id === board.id)?.tables).toBe(

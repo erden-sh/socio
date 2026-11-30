@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { Trans, useTranslation } from '@socio/i18n/react';
 import type { OpsRoomAudit, OpsRoomEvent, OpsRoomHeading } from '@socio/shared/operations/operations-access';
 
+import { useErrorText } from '../../i18n/error-text';
 import { useOnDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
 
@@ -102,6 +103,7 @@ export function RoomAudit({ roomId, via }: { roomId: string; via: string }) {
 
 function Events({ roomId, via }: { roomId: string; via: string }) {
     const { t } = useTranslation(['operations.room-audit', 'operations']);
+    const message = useErrorText();
     const ready = useOnDemand(['operations.room-audit']);
     const { timeZone } = useOpsSettings();
     const [answer, setAnswer] = useState<OpsRoomAudit>();
@@ -117,11 +119,11 @@ function Events({ roomId, via }: { roomId: string; via: string }) {
             .then((found) => !controller.signal.aborted && setAnswer(found))
             .catch((e: unknown) => {
                 if (!controller.signal.aborted) {
-                    setError(e instanceof Error ? e.message : t('operations:load-failed'));
+                    setError(message(e, t('operations:load-failed')));
                 }
             });
         return () => controller.abort();
-    }, [roomId, via, t]);
+    }, [roomId, via, t, message]);
     if (error) {
         return (
             <p role="alert" className="m-0 mt-3 text-destructive">

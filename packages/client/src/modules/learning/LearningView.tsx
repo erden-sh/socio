@@ -19,6 +19,7 @@ import {
 } from '@socio/shared/learning';
 import { intentName } from '@socio/shared/operations/operations-themes';
 
+import { useErrorText } from '../../i18n/error-text';
 import { useOnDemand } from '../../i18n/on-demand';
 import { api, apiIfChanged, PollTags, UNCHANGED } from '../../lib/api';
 import { useLiveTopic } from '../../lib/change-channel';
@@ -239,6 +240,7 @@ function FieldLabel(props: ComponentProps<'label'>) {
 /** Scope creation and edits reuse each socio's Learning assignment. */
 export function ScopeSettings({ onSaved }: { onSaved: () => void | Promise<void> }) {
     const { t } = useTranslation(['learning', 'learning.review']);
+    const message = useErrorText();
     // The form's words load on demand (`learning.review`), with the scopes.
     const worded = useOnDemand(['learning.review']);
     const [dots, setDots] = useState<LearningSocioSettings[]>();
@@ -253,7 +255,7 @@ export function ScopeSettings({ onSaved }: { onSaved: () => void | Promise<void>
             setDots(next);
             setDraft(next[0]);
         } catch (cause) {
-            setError(cause instanceof Error ? cause.message : t('learning.review:scopes.load-failed'));
+            setError(message(cause, t('learning.review:scopes.load-failed')));
         }
     };
     return (
@@ -287,7 +289,7 @@ export function ScopeSettings({ onSaved }: { onSaved: () => void | Promise<void>
                             setSaved(true);
                             await onSaved();
                         } catch (cause) {
-                            setError(cause instanceof Error ? cause.message : t('learning.review:scopes.save-failed'));
+                            setError(message(cause, t('learning.review:scopes.save-failed')));
                         } finally {
                             setBusy(false);
                         }
@@ -398,6 +400,7 @@ function PublishedSkillList({ initial }: { initial?: PublishedSkills }) {
 
 function ProposalReview({ id, onDone }: { id: string; onDone: () => void }) {
     const { t } = useTranslation(['learning', 'learning.review']);
+    const message = useErrorText();
     // Its words load on demand (`learning.review`), with the proposal.
     const worded = useOnDemand(['learning.review']);
     const triageLine = useTriageLine();
@@ -435,7 +438,7 @@ function ProposalReview({ id, onDone }: { id: string; onDone: () => void }) {
             }
             onDone();
         } catch (e) {
-            setError(e instanceof Error ? e.message : t('learning.review:review.save-failed'));
+            setError(message(e, t('learning.review:review.save-failed')));
         } finally {
             setBusy(false);
         }
@@ -577,6 +580,10 @@ function ErrorNote({ children }: { children: ReactNode }) {
 
 function ContainerPanel({ id, initial }: { id: string; initial?: ContainerDetail }) {
     const { t } = useTranslation(['learning']);
+    const message = useErrorText();
+    // The latest wording, for the poll, which shouldn't restart when the language changes.
+    const latestMessage = useRef(message);
+    latestMessage.current = message;
     const runLine = useRunLine();
     const [detail, setDetail] = useState<ContainerDetail | undefined>(initial);
     // Analyze now has never worked: shown only while `learning-analyze-now` is on.
@@ -631,7 +638,7 @@ function ContainerPanel({ id, initial }: { id: string; initial?: ContainerDetail
                 setOlder(refreshed);
             }
         } catch (e) {
-            setError(e instanceof Error ? e.message : String(e));
+            setError(latestMessage.current(e, String(e)));
         } finally {
             polling.current = false;
         }
@@ -664,7 +671,7 @@ function ContainerPanel({ id, initial }: { id: string; initial?: ContainerDetail
                 cursor: page.nextCursor,
             }));
         } catch (e) {
-            setError(e instanceof Error ? e.message : t('learning:more-failed'));
+            setError(message(e, t('learning:more-failed')));
         } finally {
             setLoadingMore(false);
         }
@@ -678,7 +685,7 @@ function ContainerPanel({ id, initial }: { id: string; initial?: ContainerDetail
             await api(`/learning/containers/${id}${path}`, method, body);
             void load();
         } catch (e) {
-            setError(e instanceof Error ? e.message : t('learning:update-failed'));
+            setError(message(e, t('learning:update-failed')));
         }
     };
     const lastRun = detail.runs[0];
@@ -840,6 +847,7 @@ function ContainerPanel({ id, initial }: { id: string; initial?: ContainerDetail
  */
 function TriagePanel({ triage, onLabelled }: { triage: LearningSeamView; onLabelled: () => void }) {
     const { t } = useTranslation(['learning']);
+    const message = useErrorText();
     const triageLine = useTriageLine();
     const labelName = useLabelName();
     const [busy, setBusy] = useState<string>();
@@ -851,7 +859,7 @@ function TriagePanel({ triage, onLabelled }: { triage: LearningSeamView; onLabel
             await api(`/learning/threads/${encodeURIComponent(thread.threadId)}/triage`, 'PUT', { label: value });
             onLabelled();
         } catch (e) {
-            setError(e instanceof Error ? e.message : t('learning:triage.label-failed'));
+            setError(message(e, t('learning:triage.label-failed')));
         } finally {
             setBusy(undefined);
         }

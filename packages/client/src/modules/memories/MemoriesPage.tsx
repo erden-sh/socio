@@ -8,6 +8,7 @@ import { dateTimeFormat } from '@socio/shared/locale';
 import { PROFILE_FIELDS, type MemoriesState, type MemoryItem } from '@socio/shared/memory';
 import { MODULE_IDS } from '@socio/shared/modules';
 
+import { useErrorText } from '../../i18n/error-text';
 import { api, apiIfChanged, PollTags, UNCHANGED } from '../../lib/api';
 import { useLiveTopic } from '../../lib/change-channel';
 import { LocalTime } from '../../lib/local-time';
@@ -29,7 +30,6 @@ import { Card } from '@/components/ui/card';
 const dayFormat = dateTimeFormat({ dateStyle: 'medium' });
 const day = (value: number) => dayFormat.format(value);
 const EMPTY: MemoriesState = { profile: null, memories: [], proposals: [] };
-const failure = (error: unknown, fallback: string) => (error instanceof Error ? error.message : fallback);
 
 type Editing =
     | { kind: 'memory'; memory?: MemoryItem }
@@ -49,8 +49,11 @@ const ghost = 'size-7.25 text-muted-foreground';
 export function MemoriesPage({ initial }: { initial?: MemoriesState } = {}) {
     const shell = useShell();
     const { t } = useTranslation(['memories']);
+    const message = useErrorText();
     const latestT = useRef(t);
     latestT.current = t;
+    const latestMessage = useRef(message);
+    latestMessage.current = message;
     const profileLabel = useProfileLabel();
     const { workspace, state: shellState } = shell;
     const [state, setState] = useState<MemoriesState | undefined>(initial);
@@ -71,7 +74,9 @@ export function MemoriesPage({ initial }: { initial?: MemoriesState } = {}) {
                     setState(answer.data);
                     tags.set('/memories', answer.tag);
                 })
-                .catch((error: unknown) => toast.error(failure(error, latestT.current('memories:load-failed')))),
+                .catch((error: unknown) =>
+                    toast.error(latestMessage.current(error, latestT.current('memories:load-failed'))),
+                ),
         [tags],
     );
     // A socio's proposal arrives from the server: a poll finds it.
@@ -101,7 +106,7 @@ export function MemoriesPage({ initial }: { initial?: MemoriesState } = {}) {
             await load();
             return undefined;
         } catch (error) {
-            return failure(error, t('memories:save-failed'));
+            return message(error, t('memories:save-failed'));
         }
     };
     const act = async (path: string, method: string) => {

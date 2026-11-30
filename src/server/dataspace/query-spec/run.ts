@@ -264,6 +264,8 @@ export class SpecRunner {
             throw new DataError(
                 `Too many queries: at most ${this.perMinute} a minute. Wait a minute, or refresh less often.`,
                 429,
+                'dataspace.query_rate_limited',
+                { max: this.perMinute },
             );
         }
         recent.push(now);

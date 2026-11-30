@@ -39,9 +39,9 @@ export class AskService implements AskShape {
     private refuse(userId: string, dotId: string): never {
         // Another person's own socio is missing, not forbidden.
         if (!this.needs.socios.canUseDot(userId, dotId)) {
-            throw new AskError('Socio not found.', 404);
+            throw new AskError('Socio not found.', 404, 'ask.socio_not_found');
         }
-        throw new AskError('Choose a socio with access to this Space.');
+        throw new AskError('Choose a socio with access to this Space.', 400, 'ask.socio_no_access');
     }
     /** The socio the person asked last, if it may answer here; else the first that may. */
     private defaultSocio(userId: string, item: ResolvedContext) {
@@ -100,7 +100,7 @@ export class AskService implements AskShape {
     /** Remembers the socio the person picked, for the next screen. */
     pick(userId: string, dotId: string) {
         if (!this.needs.socios.canUseDot(userId, dotId)) {
-            throw new AskError('Socio not found.', 404);
+            throw new AskError('Socio not found.', 404, 'ask.socio_not_found');
         }
         this.threads.setLastSocio(userId, dotId);
     }

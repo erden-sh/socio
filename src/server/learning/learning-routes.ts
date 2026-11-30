@@ -7,6 +7,7 @@ import { requireAdmin } from '@socio/foundation/http/guards';
 import { scrub } from '@socio/foundation/learning/scrub';
 import { requireAdminPerson } from '@socio/foundation/operations/require-admin-person';
 import { messageText } from '@socio/foundation/turns/media-parts';
+import type { ApiErrorBody } from '@socio/shared/api-error';
 import { LEARNING_LABELS, type LearningLabel } from '@socio/shared/classify';
 import {
     PROPOSAL_PAGE,
@@ -36,6 +37,42 @@ const containerId = z
     .string()
     .max(64)
     .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
+
+/**
+ * The answer to a scope setting that didn't save: the English of what
+ * refused it (`validateLearningSettings`, or the socio gone since it was
+ * read), with its code; anything else is the generic refusal.
+ */
+function settingsRefusal(error: unknown): ApiErrorBody {
+    const message = error instanceof Error ? error.message : 'Could not save scope settings.';
+    switch (message) {
+        case 'Socio Learning container ID must use 1–64 lowercase letters, numbers, and single hyphens.':
+            return { error: message, code: 'learning.invalid_container_id' };
+        case 'Socio skill delivery requires a Learning container.':
+            return { error: message, code: 'learning.delivery_needs_container' };
+        case 'Socio not found.':
+            return { error: message, code: 'learning.socio_not_found' };
+        default:
+            return { error: message, code: 'learning.settings_not_saved' };
+    }
+}
+
+/**
+ * The answer to an analysis that didn't start (`LearningAnalysis.analyze`
+ * throws plain errors): its English, with the code of each known refusal,
+ * and the generic one for anything else.
+ */
+function analyzeRefusal(error: unknown): ApiErrorBody {
+    const message = error instanceof Error ? error.message : 'Could not start.';
+    switch (message) {
+        case 'An analysis is already running for this container.':
+            return { error: message, code: 'learning.analysis_running' };
+        case 'Setup required: the model is not configured.':
+            return { error: message, code: 'learning.model_not_configured' };
+        default:
+            return { error: message, code: 'learning.analysis_not_started' };
+    }
+}
 
 /**
  * What Learning's routes read, from the platform: the analysis (with its
@@ -93,6 +130,7 @@ export function learningRoutes(platform: LearningRouteSources) {
             return c.json(
                 {
                     error: 'Choose a scope ID of 1–64 lowercase letters, numbers and single hyphens, or leave it blank.',
+                    code: 'learning.invalid_scope',
                 },
                 400,
             );
@@ -100,18 +138,13 @@ export function learningRoutes(platform: LearningRouteSources) {
         // Read after the request body: preserve other settings saved while it arrived.
         const dot = workspace.dot(c.req.param('id'));
         if (!dot) {
-            return c.json({ error: 'Socio not found.' }, 404);
+            return c.json({ error: 'Socio not found.', code: 'learning.socio_not_found' }, 404);
         }
         try {
             validateLearningSettings(body.data.learningContainerId, body.data.skillDeliveryEnabled);
             return c.json(settings(workspace.updateDot(dot.id, { ...dot, ...body.data }, c.get('user').id)));
         } catch (error) {
-            return c.json(
-                {
-                    error: error instanceof Error ? error.message : 'Could not save scope settings.',
-                },
-                400,
-            );
+            return c.json(settingsRefusal(error), 400);
         }
     });
     // Both polled by Learning: 304 when the answer is the same (a body hash).
@@ -120,7 +153,7 @@ export function learningRoutes(platform: LearningRouteSources) {
     app.get('/learning/containers/:id', (c) => {
         const id = container(c);
         if (!id) {
-            return c.json({ error: 'Container not found.' }, 404);
+            return c.json({ error: 'Container not found.', code: 'learning.container_not_found' }, 404);
         }
         return conditionalJsonAsync(c, () =>
             learningContainerView(views, id, {
@@ -133,16 +166,23 @@ export function learningRoutes(platform: LearningRouteSources) {
     app.get('/learning/containers/:id/proposals', (c) => {
         const id = container(c);
         if (!id) {
-            return c.json({ error: 'Container not found.' }, 404);
+            return c.json({ error: 'Container not found.', code: 'learning.container_not_found' }, 404);
         }
         const limit = Number(c.req.query('limit') ?? PROPOSAL_PAGE);
         if (!Number.isInteger(limit) || limit < 1 || limit > PROPOSAL_PAGE_MAX) {
-            return c.json({ error: `Ask for 1 to ${PROPOSAL_PAGE_MAX} proposals.` }, 400);
+            return c.json(
+                {
+                    error: `Ask for 1 to ${PROPOSAL_PAGE_MAX} proposals.`,
+                    code: 'learning.invalid_page_size',
+                    params: { max: PROPOSAL_PAGE_MAX },
+                },
+                400,
+            );
         }
         const cursor = c.req.query('cursor');
         const after = cursor ? parseProposalCursor(cursor) : undefined;
         if (cursor && !after) {
-            return c.json({ error: 'That page cursor is not valid.' }, 400);
+            return c.json({ error: 'That page cursor is not valid.', code: 'learning.invalid_cursor' }, 400);
         }
         return c.json(
             learningProposalsView(views, id, {
@@ -158,33 +198,35 @@ export function learningRoutes(platform: LearningRouteSources) {
         // as if the route weren't there. Checked in the handler, so the
         // routes' order (tests/http-order.test.ts) stays as it is.
         if (!platform.flags.enabled('learning-analyze-now', c.get('user').id)) {
-            return c.json({ error: 'This feature isn’t available to you.' }, 404);
+            return c.json({ error: 'This feature isn’t available to you.', code: 'learning.feature_unavailable' }, 404);
         }
         const id = container(c);
         if (!id) {
-            return c.json({ error: 'Container not found.' }, 404);
+            return c.json({ error: 'Container not found.', code: 'learning.container_not_found' }, 404);
         }
         try {
             const { run } = await learning.analyze(id, 'manual', c.get('user').id);
             return c.json(run, 202);
         } catch (error) {
-            return c.json({ error: error instanceof Error ? error.message : 'Could not start.' }, 409);
+            return c.json(analyzeRefusal(error), 409);
         }
     });
     app.post('/learning/containers/:id/cancel', (c) => {
         const id = container(c);
-        return id ? c.json({ cancelled: learning.cancel(id) }) : c.json({ error: 'Container not found.' }, 404);
+        return id
+            ? c.json({ cancelled: learning.cancel(id) })
+            : c.json({ error: 'Container not found.', code: 'learning.container_not_found' }, 404);
     });
     app.post('/learning/containers/:id/skills/:name/revoke', (c) => {
         const id = container(c);
         const name = c.req.param('name');
         if (!id || !SKILL_NAME.test(name)) {
-            return c.json({ error: 'Skill not found.' }, 404);
+            return c.json({ error: 'Skill not found.', code: 'learning.skill_not_found' }, 404);
         }
         try {
             return c.json(skills.revoke(id, name, c.get('user').id));
         } catch {
-            return c.json({ error: 'That skill is not published.' }, 404);
+            return c.json({ error: 'That skill is not published.', code: 'learning.skill_not_published' }, 404);
         }
     });
     app.put('/learning/containers/:id/pin', async (c) => {
@@ -194,13 +236,13 @@ export function learningRoutes(platform: LearningRouteSources) {
             .strict()
             .safeParse(await c.req.json().catch(() => null));
         if (!id || !body.success) {
-            return c.json({ error: 'Choose a revision, or null to unpin.' }, 400);
+            return c.json({ error: 'Choose a revision, or null to unpin.', code: 'learning.invalid_revision' }, 400);
         }
         try {
             skills.pin(id, body.data.revision);
             return c.json({ pinned: body.data.revision });
         } catch {
-            return c.json({ error: 'Container revision not found.' }, 404);
+            return c.json({ error: 'Container revision not found.', code: 'learning.revision_not_found' }, 404);
         }
     });
 
@@ -209,7 +251,7 @@ export function learningRoutes(platform: LearningRouteSources) {
     app.get('/learning/proposals/:id', async (c) => {
         const found = proposal(c);
         if (!found) {
-            return c.json({ error: 'Proposal not found.' }, 404);
+            return c.json({ error: 'Proposal not found.', code: 'learning.proposal_not_found' }, 404);
         }
         const triage = learning.seamTriage();
         const evidence = await Promise.all(
@@ -261,10 +303,13 @@ export function learningRoutes(platform: LearningRouteSources) {
     app.patch('/learning/proposals/:id', async (c) => {
         const found = proposal(c);
         if (!found) {
-            return c.json({ error: 'Proposal not found.' }, 404);
+            return c.json({ error: 'Proposal not found.', code: 'learning.proposal_not_found' }, 404);
         }
         if (found.status !== 'pending') {
-            return c.json({ error: 'Only pending proposals can be edited.' }, 409);
+            return c.json(
+                { error: 'Only pending proposals can be edited.', code: 'learning.proposal_not_pending' },
+                409,
+            );
         }
         const body = z
             .object({
@@ -278,6 +323,7 @@ export function learningRoutes(platform: LearningRouteSources) {
             return c.json(
                 {
                     error: 'Use a lowercase, hyphenated name, a one-line description, and a SKILL.md body.',
+                    code: 'learning.invalid_proposal',
                 },
                 400,
             );
@@ -287,10 +333,10 @@ export function learningRoutes(platform: LearningRouteSources) {
     app.post('/learning/proposals/:id/publish', (c) => {
         const found = proposal(c);
         if (!found) {
-            return c.json({ error: 'Proposal not found.' }, 404);
+            return c.json({ error: 'Proposal not found.', code: 'learning.proposal_not_found' }, 404);
         }
         if (found.status !== 'pending') {
-            return c.json({ error: 'This proposal was already reviewed.' }, 409);
+            return c.json({ error: 'This proposal was already reviewed.', code: 'learning.already_reviewed' }, 409);
         }
         const user = c.get('user').id;
         const revision = skills.saveRevision(
@@ -318,12 +364,19 @@ export function learningRoutes(platform: LearningRouteSources) {
             .strict()
             .safeParse(await c.req.json().catch(() => null));
         if (!body.success) {
-            return c.json({ error: `Send label as one of ${LEARNING_LABELS.join(', ')}.` }, 400);
+            return c.json(
+                {
+                    error: `Send label as one of ${LEARNING_LABELS.join(', ')}.`,
+                    code: 'learning.invalid_label',
+                    params: { labels: LEARNING_LABELS.join(', ') },
+                },
+                400,
+            );
         }
         const thread = workspace.thread(threadId);
         const container = thread ? evidence.containerOf(threadId) : undefined;
         if (!triage || !thread || !container) {
-            return c.json({ error: 'That conversation is not Learning evidence.' }, 404);
+            return c.json({ error: 'That conversation is not Learning evidence.', code: 'learning.not_evidence' }, 404);
         }
         await triage.relabel(threadId, body.data.label as LearningLabel, c.get('user').id);
         const [row] = triage.threads(container, evidence.analyzedThrough(container), { threadId, limit: 1 });
@@ -332,10 +385,10 @@ export function learningRoutes(platform: LearningRouteSources) {
     app.post('/learning/proposals/:id/reject', (c) => {
         const found = proposal(c);
         if (!found) {
-            return c.json({ error: 'Proposal not found.' }, 404);
+            return c.json({ error: 'Proposal not found.', code: 'learning.proposal_not_found' }, 404);
         }
         if (found.status !== 'pending') {
-            return c.json({ error: 'This proposal was already reviewed.' }, 409);
+            return c.json({ error: 'This proposal was already reviewed.', code: 'learning.already_reviewed' }, 409);
         }
         return c.json(learning.review(found.id, { status: 'rejected' }, c.get('user').id));
     });

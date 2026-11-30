@@ -84,6 +84,7 @@ it('lets admins and operators delete any page, members only the pages they creat
     expect(refused.status).toBe(403);
     expect(await refused.json()).toEqual({
         error: 'Only an admin or the person who created this page can delete it.',
+        code: 'pages.delete_not_allowed',
     });
     expect(workspace.pages.get(space, bobs.id).title).toBe('Bob’s notes');
 
@@ -107,6 +108,7 @@ it('lets admins and operators delete any page, members only the pages they creat
     expect((await alice(`/spaces/nope/pages/${daves.id}`, 'DELETE')).status).toBe(404);
     expect(await json(alice(path(daves), 'DELETE'))).toEqual({
         error: 'This page was deleted.',
+        code: 'pages.page_deleted',
     });
 });
 
@@ -122,12 +124,15 @@ it('refuses a page with subpages unless asked, then deletes the whole subtree', 
     expect(refused.status).toBe(409);
     expect(await refused.json()).toEqual({
         error: 'This page has 2 subpages. Delete them with it, or move them first.',
+        code: 'pages.has_subpages',
+        params: { subpages: 2 },
     });
     // Bob created the root and the child, not the grandchild: nothing goes.
     const partly = await bob(`${path}?subpages=true`, 'DELETE');
     expect(partly.status).toBe(403);
     expect(await partly.json()).toEqual({
         error: 'Only an admin can delete subpages someone else created.',
+        code: 'pages.delete_subpages_not_allowed',
     });
     expect(workspace.pages.list(space)).toHaveLength(4);
 
@@ -178,7 +183,7 @@ it('keeps conversations about a deleted page as ordinary ones and its review rec
     // can't be saved again as a new page.
     const receipt = await bob('/conversations/review-thread/reviewed-page/call-1');
     expect(receipt.status).toBe(410);
-    expect(await receipt.json()).toEqual({ error: 'This page was deleted.' });
+    expect(await receipt.json()).toEqual({ error: 'This page was deleted.', code: 'pages.page_deleted' });
     await expect(
         workspace.pages.createReviewed(space, { title: 'Reviewed', content: 'Body' }, 'review-thread', 'call-1', 'bob'),
     ).rejects.toThrow('This page was deleted.');

@@ -151,7 +151,7 @@ it('refuses the switch to anyone who may not edit the page', async () => {
     // Outside the private Space: as for a Space that isn't there.
     const outside = await f.folder('nina', f.page.id, { folder: true });
     expect(outside.status).toBe(404);
-    expect(await outside.json()).toEqual({ error: 'Space not found.' });
+    expect(await outside.json()).toEqual({ error: 'Space not found.', code: 'spaces.not_found' });
     // Someone who reads it but may not edit its pages (a read-only key).
     vi.spyOn(f.workspace.pages, 'canEdit').mockReturnValue(false);
     const reader = await f.folder('mo', f.page.id, { folder: true });

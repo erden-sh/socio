@@ -23,6 +23,7 @@ import { Trans, useTranslation } from '@socio/i18n/react';
 import type { AskContextKind, AskLookup, AskOpened } from '@socio/shared/ask';
 import type { Conversation } from '@socio/shared/types';
 
+import { useErrorText } from '../../i18n/error-text';
 import { onDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
 import { HeaderMenuItem } from '../../shell/header-menu';
@@ -169,9 +170,12 @@ export function AskPanel({
     onLeave: () => void;
 }) {
     const { t } = useTranslation(['ask']);
-    // The latest t, for the lookup, which shouldn't run again when the language changes.
+    const message = useErrorText();
+    // The latest t and wording, for the lookup, which shouldn't run again when the language changes.
     const latestT = useRef(t);
     latestT.current = t;
+    const latestMessage = useRef(message);
+    latestMessage.current = message;
     const shell = useShell();
     const { workspace, state } = shell;
     const params = useRouteParams();
@@ -219,7 +223,7 @@ export function AskPanel({
                 if (active) {
                     setLookup({
                         path,
-                        error: error instanceof Error ? error.message : latestT.current('ask:load-failed'),
+                        error: latestMessage.current(error, latestT.current('ask:load-failed')),
                     });
                 }
             });
@@ -283,7 +287,7 @@ export function AskPanel({
             setDraft('');
             void shell.refresh();
         } catch (e) {
-            setError(e instanceof Error ? e.message : t('ask:ask-failed'));
+            setError(message(e, t('ask:ask-failed')));
         } finally {
             setBusy(false);
         }

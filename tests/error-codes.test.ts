@@ -39,6 +39,19 @@ const keysOf = (tree: Record<string, unknown>, prefix = ''): string[] =>
             : [`${prefix}${key}`],
     );
 
+/** Features whose every error answer has a code, like Issues': the folders that send their codes. */
+const MOVED: Readonly<Record<string, readonly string[]>> = {
+    ask: ['src/server/ask'],
+    'chat-name-suggestions': ['src/server/chat-name-suggestions'],
+    classify: ['src/server/classify'],
+    dataspace: ['src/server/dataspace', 'packages/foundation/src/dataspace'],
+    learning: ['src/server/learning'],
+    media: ['src/server/media'],
+    memory: ['src/server/memory'],
+    operations: ['src/server/operations'],
+    pages: ['src/server/pages', 'packages/foundation/src/pages'],
+};
+
 const sourceFiles = (dir: string): string[] =>
     readdirSync(dir).flatMap((name) => {
         const path = join(dir, name);
@@ -72,6 +85,10 @@ describe('the ratchet on the real tree', () => {
 
     it('leaves no uncoded answer in Issues', () => {
         expect([...found.keys()].filter((file) => file.startsWith('src/server/issues/'))).toEqual([]);
+    });
+
+    it.each(Object.entries(MOVED))('leaves no uncoded answer in %s', (_feature, folders) => {
+        expect([...found.keys()].filter((file) => folders.some((folder) => file.startsWith(`${folder}/`)))).toEqual([]);
     });
 });
 
@@ -186,6 +203,23 @@ describe('the errors namespace', () => {
         expect([...sent].filter((code) => !keyed.has(code))).toEqual([]);
         expect([...keyed].filter((code) => !sent.has(code))).toEqual([]);
     });
+
+    it.each(Object.entries(MOVED))(
+        'has the words for every code %s sends, and no key of its that nothing sends',
+        (feature, folders) => {
+            const source = folders
+                .flatMap((folder) => sourceFiles(join(root, folder)))
+                .map((file) => readFileSync(file, 'utf8'))
+                .join('\n');
+            const sent = new Set(
+                [...source.matchAll(new RegExp(`'(${feature}\\.[a-z_]+)'`, 'g'))].map((match) => match[1]),
+            );
+            const keyed = new Set(english.filter((key) => key.startsWith(`${feature}.`)));
+            expect(sent.size).toBeGreaterThan(0);
+            expect([...sent].filter((code) => !keyed.has(code))).toEqual([]);
+            expect([...keyed].filter((code) => !sent.has(code))).toEqual([]);
+        },
+    );
 });
 
 describe('params', () => {

@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import { useTranslation } from '@socio/i18n/react';
 import type { PriceSyncView, PricingView } from '@socio/shared/operations/operations-cost';
 
+import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 import { SettingsCard } from '../settings/AccountSettings';
 
@@ -18,6 +19,7 @@ import { Switch } from '@/components/ui/switch';
  */
 export function PriceSyncSetting() {
     const { t } = useTranslation(['operations.settings', 'operations']);
+    const message = useErrorText();
     const [sync, setSync] = useState<PriceSyncView>();
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
@@ -27,11 +29,11 @@ export function PriceSyncSetting() {
             .then((view) => !controller.signal.aborted && setSync(view.sync))
             .catch((e: unknown) => {
                 if (!controller.signal.aborted) {
-                    setError(e instanceof Error ? e.message : t('operations:load-failed'));
+                    setError(message(e, t('operations:load-failed')));
                 }
             });
         return () => controller.abort();
-    }, [t]);
+    }, [t, message]);
     const save = async (enabled: boolean | null) => {
         setBusy(true);
         setError('');
@@ -43,7 +45,7 @@ export function PriceSyncSetting() {
             );
             toast.success(t('operations.settings:saved'));
         } catch (e) {
-            setError(e instanceof Error ? e.message : t('operations.settings:save-failed'));
+            setError(message(e, t('operations.settings:save-failed')));
         } finally {
             setBusy(false);
         }

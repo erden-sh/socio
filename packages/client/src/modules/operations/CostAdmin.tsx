@@ -17,6 +17,7 @@ import {
     type PricingView,
 } from '@socio/shared/operations/operations-cost';
 
+import { useErrorText } from '../../i18n/error-text';
 import { onDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
 
@@ -54,6 +55,7 @@ function ErrorLine({ error }: { error: string }) {
 /** Runs a change, tells how it went, and reads the prices again. */
 function useChange(reload: Reload) {
     const { t } = useTranslation(['operations.cost-admin']);
+    const message = useErrorText();
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
     const run = async (work: () => Promise<unknown>, done: string) => {
@@ -65,7 +67,7 @@ function useChange(reload: Reload) {
             await reload();
             return true;
         } catch (e) {
-            setError(e instanceof Error ? e.message : t('operations.cost-admin:save-failed'));
+            setError(message(e, t('operations.cost-admin:save-failed')));
             return false;
         } finally {
             setBusy(false);

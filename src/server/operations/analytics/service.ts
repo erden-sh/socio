@@ -23,7 +23,7 @@ export function analyticsHttpApp(engine: AnalyticsHandler, secret: string) {
     app.use('*', async (c, next) => {
         const supplied = c.req.header('authorization')?.match(/^Bearer (.+)$/)?.[1];
         if (!sameSecret(supplied, secret)) {
-            return c.json({ error: 'Unauthorized' }, 401);
+            return c.json({ error: 'Unauthorized', code: 'operations.analytics_unauthorized' }, 401);
         }
         await next();
     });
@@ -31,7 +31,8 @@ export function analyticsHttpApp(engine: AnalyticsHandler, secret: string) {
         '/v1/rpc',
         bodyLimit({
             maxSize: 64 * 1024,
-            onError: (c) => c.json({ error: 'Request is too large.' }, 413),
+            onError: (c) =>
+                c.json({ error: 'Request is too large.', code: 'operations.analytics_request_too_large' }, 413),
         }),
         async (c) => {
             let body: unknown;

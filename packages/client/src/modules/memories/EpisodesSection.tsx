@@ -7,6 +7,7 @@ import { Trans, useTranslation } from '@socio/i18n/react';
 import { dateTimeFormat } from '@socio/shared/locale';
 import type { Episode, EpisodesState } from '@socio/shared/memory';
 
+import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 import { useLiveTopic } from '../../lib/change-channel';
 import { LocalTime } from '../../lib/local-time';
@@ -19,7 +20,6 @@ import { Input } from '@/components/ui/input';
 
 const dayFormat = dateTimeFormat({ dateStyle: 'medium' });
 const day = (value: number) => dayFormat.format(value);
-const failure = (error: unknown, fallback: string) => (error instanceof Error ? error.message : fallback);
 
 type Confirming = { kind: 'one'; episode: Episode } | { kind: 'all' };
 
@@ -38,8 +38,11 @@ export function EpisodesSection({
     chat: (id: string | null) => { id: string; title: string } | undefined;
 }) {
     const { t } = useTranslation(['memories.episodes']);
+    const message = useErrorText();
     const latestT = useRef(t);
     latestT.current = t;
+    const latestMessage = useRef(message);
+    latestMessage.current = message;
     const [state, setState] = useState<EpisodesState>();
     const [query, setQuery] = useState('');
     const [confirming, setConfirming] = useState<Confirming>();
@@ -56,7 +59,7 @@ export function EpisodesSection({
             }
         } catch (error) {
             if (asked === latest.current) {
-                toast.error(failure(error, latestT.current('memories.episodes:load-failed')));
+                toast.error(latestMessage.current(error, latestT.current('memories.episodes:load-failed')));
             }
         }
     }, []);
@@ -72,7 +75,7 @@ export function EpisodesSection({
             await api(path, 'DELETE');
             await load(query);
         } catch (error) {
-            toast.error(failure(error, t('memories.episodes:delete-failed')));
+            toast.error(message(error, t('memories.episodes:delete-failed')));
         }
     };
 

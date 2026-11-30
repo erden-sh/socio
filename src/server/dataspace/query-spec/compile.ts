@@ -1330,6 +1330,8 @@ export function tooManyBuckets(bucket: DateBucket) {
     return new DataError(
         `This answer would fill more than 5,000 ${bucket} buckets: use a larger bucket, a shorter window, or fill: false.`,
         400,
+        'dataspace.spec_too_many_buckets',
+        { bucket },
     );
 }
 

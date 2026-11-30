@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import { useTranslation } from '@socio/i18n/react';
 import type { SocioGrantView, SocioGrantsState } from '@socio/shared/socio-access';
 
+import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 import { SettingsCard } from '../settings/AccountSettings';
 import { EndGrantDialog, GrantItem } from '../settings/SocioAccessSection';
@@ -16,6 +17,7 @@ import { EndGrantDialog, GrantItem } from '../settings/SocioAccessSection';
  */
 export function SocioAccessPage() {
     const { t } = useTranslation(['operations.socio-access']);
+    const message = useErrorText();
     const [grants, setGrants] = useState<SocioGrantView[]>();
     const [ending, setEnding] = useState<SocioGrantView>();
     const [error, setError] = useState('');
@@ -26,8 +28,8 @@ export function SocioAccessPage() {
                     setGrants(answer.grants);
                     setError('');
                 })
-                .catch((e) => setError(e instanceof Error ? e.message : t('operations.socio-access:load-failed'))),
-        [t],
+                .catch((e) => setError(message(e, t('operations.socio-access:load-failed')))),
+        [t, message],
     );
     useEffect(() => void load(), [load]);
     return (
@@ -58,7 +60,7 @@ export function SocioAccessPage() {
                             toast.success(t('operations.socio-access:ended'));
                             await load();
                         } catch (e) {
-                            toast.error(e instanceof Error ? e.message : t('operations.socio-access:end-failed'));
+                            toast.error(message(e, t('operations.socio-access:end-failed')));
                         }
                         setEnding(undefined);
                     }}

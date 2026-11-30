@@ -10,6 +10,7 @@ import { objectKey, userDirName } from '@socio/data/storage/keys';
 import { DataError } from '@socio/foundation/dataspace/data-error';
 import { normalizePath } from '@socio/foundation/dataspace/paths';
 import type { DataTokenScope } from '@socio/foundation/http/app-env';
+import { errorParamsOf } from '@socio/foundation/http/error-body';
 import { LEGACY_KEY, SecretBox, type DataKeyring, type SealState } from '@socio/foundation/keys/secret-box';
 import type { ComputerExecEnv } from '@socio/foundation/turns/turn';
 import { APPROVAL_CAPABILITIES } from '@socio/shared/approvals';
@@ -44,7 +45,7 @@ import {
 } from '@socio/shared/data-types';
 import type { FieldSetting } from '@socio/shared/dataset-query/kinds';
 import { specPath } from '@socio/shared/dataset-query/spec';
-import { VIEW_NO_ACCESS } from '@socio/shared/dataset-view';
+import { VIEW_NO_ACCESS, VIEW_NO_ACCESS_CODE } from '@socio/shared/dataset-view';
 import {
     VIEW_WRITE_CODES,
     fieldSettingsRequest,
@@ -603,17 +604,26 @@ export class DataSpace implements DataSpaceShape {
     ) {
         const intake = apiToken(actor) ? actor.apiToken.intake : undefined;
         if (!intake || !apiToken(actor)) {
-            throw new DataError('Only an intake token adds rows this way.', 403);
+            throw new DataError('Only an intake token adds rows this way.', 403, 'dataspace.intake_token_required');
         }
         if (input.datasetId !== intake.datasetId || input.table !== intake.table) {
             this.audit(actor, 'insert', 'denied', {
                 target: `${input.datasetId}.${input.table}`,
                 detail: 'insert outside an intake token’s one table',
             });
-            throw new DataError('This intake token adds rows to one table only, and this isn’t it.', 403);
+            throw new DataError(
+                'This intake token adds rows to one table only, and this isn’t it.',
+                403,
+                'dataspace.intake_wrong_table',
+            );
         }
         if (input.rows.length > INTAKE_ROWS_PER_REQUEST) {
-            throw new DataError(`Send at most ${INTAKE_ROWS_PER_REQUEST} rows per request.`, 413);
+            throw new DataError(
+                `Send at most ${INTAKE_ROWS_PER_REQUEST} rows per request.`,
+                413,
+                'dataspace.intake_too_many_rows',
+                { max: INTAKE_ROWS_PER_REQUEST },
+            );
         }
         // Its budget counts rows.
         this.limitRate(actor, input.rows.length);
@@ -626,6 +636,7 @@ export class DataSpace implements DataSpaceShape {
             throw new DataError(
                 'This intake token’s dataset is gone, or a plugin is bound to it now: it adds rows nowhere.',
                 404,
+                'dataspace.intake_dataset_gone',
             );
         }
         this.refuseNonWriter(actor, row, 'insert');
@@ -656,11 +667,15 @@ export class DataSpace implements DataSpaceShape {
                 throw error;
             }
             if (error instanceof Error && /ON CONFLICT clause does not match/i.test(error.message)) {
-                throw new DataError('The key must be the table’s primary key or one of its unique indexes.');
+                throw new DataError(
+                    'The key must be the table’s primary key or one of its unique indexes.',
+                    400,
+                    'dataspace.upsert_key_not_unique',
+                );
             }
-            throw new DataError(
-                error instanceof Error && 'issues' in error ? 'Invalid rows.' : 'The rows could not be added.',
-            );
+            throw error instanceof Error && 'issues' in error
+                ? new DataError('Invalid rows.', 400, 'dataspace.rows_invalid')
+                : new DataError('The rows could not be added.', 400, 'dataspace.rows_not_added');
         }
         this.touch(row, options.sizes);
         this.audit(actor, 'insert', 'ok', {
@@ -725,7 +740,7 @@ export class DataSpace implements DataSpaceShape {
     withHistoryRows(datasetId: string, table: string) {
         const row = this.withDeletedDataset(datasetId);
         if (!row) {
-            throw new DataError('Dataset not found.', 404);
+            throw new DataError('Dataset not found.', 404, 'dataspace.dataset_not_found');
         }
         return this.engine.withHistoryOf(this.datasetPath(row), table);
     }
@@ -816,7 +831,7 @@ export class DataSpace implements DataSpaceShape {
     private managedRow(userId: string, id: string) {
         const row = this.row(id);
         if (!row || !this.manages(userId, row)) {
-            throw new DataError('Dataset not found.', 404);
+            throw new DataError('Dataset not found.', 404, 'dataspace.dataset_not_found');
         }
         return row;
     }
@@ -995,16 +1010,21 @@ export class DataSpace implements DataSpaceShape {
      * expects. A `read` need: every expected table and column is there, of a
      * type that reads as the one expected.
      */
-    private needProblem(pluginId: string, declared: DeclaredPluginDataset, row: DatasetRow): string | undefined {
+    private needProblem(pluginId: string, declared: DeclaredPluginDataset, row: DatasetRow): DataError | undefined {
         if (pluginNeedAccess(declared) === 'read') {
             const problems = readProblems(declared.tables, this.tablesOf(row));
             return problems.length
-                ? `“${row.name}” doesn’t have what the need expects: ${problems.join('; ')}.`
+                ? new DataError(
+                      `“${row.name}” doesn’t have what the need expects: ${problems.join('; ')}.`,
+                      409,
+                      'dataspace.need_misfit',
+                      { dataset: row.name, problems: problems.join('; ') },
+                  )
                 : undefined;
         }
         const writer = this.liveWriter(row.id);
         if (writer && writer.pluginId !== pluginId) {
-            return `“${row.name}” is written by ${this.pluginName(writer.pluginId)}, and a dataset has one writer.`;
+            return this.oneWriter(row, writer.pluginId);
         }
         const broken = this.readersBroken(row, declared.tables, pluginId);
         if (broken) {
@@ -1015,9 +1035,26 @@ export class DataSpace implements DataSpaceShape {
                 this.ensureDeclaredTables(this.pluginActor(pluginId), row, declared.tables, false);
             }
         } catch (error) {
-            return error instanceof Error ? error.message : 'Its tables don’t fit the need.';
+            // The refusal's own reason, by its code; anything else in generic words.
+            return error instanceof DataError
+                ? new DataError(error.message, 409, error.code, errorParamsOf(error))
+                : new DataError(
+                      error instanceof Error ? error.message : 'Its tables don’t fit the need.',
+                      409,
+                      'dataspace.need_tables_misfit',
+                  );
         }
         return undefined;
+    }
+    /** A dataset another plugin writes: one writer per dataset. */
+    private oneWriter(row: DatasetRow, writerPluginId: string) {
+        const plugin = this.pluginName(writerPluginId);
+        return new DataError(
+            `“${row.name}” is written by ${plugin}, and a dataset has one writer.`,
+            409,
+            'dataspace.dataset_has_writer',
+            { dataset: row.name, plugin },
+        );
     }
     /**
      * Whether a writer's declared tables would break a plugin bound to read
@@ -1028,7 +1065,7 @@ export class DataSpace implements DataSpaceShape {
         row: DatasetRow,
         declared: readonly PluginDatasetTable[] | undefined,
         writerPluginId: string,
-    ): string | undefined {
+    ): DataError | undefined {
         const readers = this.repos.bindings
             .liveForDataset(row.id)
             .filter((binding) => binding.access === 'read' && binding.pluginId !== writerPluginId);
@@ -1039,7 +1076,13 @@ export class DataSpace implements DataSpaceShape {
         for (const reader of readers) {
             const problems = readProblems(this.declaredNeed(reader.pluginId, reader.need)?.tables, after);
             if (problems.length) {
-                return `This change to “${row.name}” would break ${this.pluginName(reader.pluginId)}, which reads it (its need “${reader.need}”): ${problems.join('; ')}. An admin unbinds that reader first.`;
+                const plugin = this.pluginName(reader.pluginId);
+                return new DataError(
+                    `This change to “${row.name}” would break ${plugin}, which reads it (its need “${reader.need}”): ${problems.join('; ')}. An admin unbinds that reader first.`,
+                    409,
+                    'dataspace.reader_would_break',
+                    { dataset: row.name, plugin, need: reader.need, problems: problems.join('; ') },
+                );
             }
         }
         return undefined;
@@ -1064,6 +1107,8 @@ export class DataSpace implements DataSpaceShape {
         throw new DataError(
             `Written by ${name}: only that plugin writes “${row.name}”. Read it through grants and Space sharing.`,
             403,
+            'dataspace.plugin_writes_dataset',
+            { plugin: name, dataset: row.name },
         );
     }
     /** Ends a binding (rebind, unbind, uninstall, the dataset deleted), audited; the plugin's tokens end with it. */
@@ -1099,6 +1144,8 @@ export class DataSpace implements DataSpaceShape {
                 throw new DataError(
                     `“${declared.name}” is a read need: bind it to an existing dataset, or leave it unbound.`,
                     409,
+                    'dataspace.need_read_only_existing',
+                    { need: declared.name },
                 );
             }
             // The workspace's; its plugin's own while the previous release
@@ -1112,11 +1159,11 @@ export class DataSpace implements DataSpaceShape {
         } else {
             const found = this.row(choice.datasetId);
             if (!found || !isCompanyOwner(found.ownerUserId)) {
-                throw new DataError('No workspace dataset with that id.', 404);
+                throw new DataError('No workspace dataset with that id.', 404, 'dataspace.workspace_dataset_not_found');
             }
             const problem = this.needProblem(pluginId, declared, found);
             if (problem) {
-                throw new DataError(problem, 409);
+                throw problem;
             }
             row = found;
         }
@@ -1135,12 +1182,11 @@ export class DataSpace implements DataSpaceShape {
         } catch (error) {
             if (error instanceof Error && /UNIQUE/i.test(error.message)) {
                 const writer = this.liveWriter(row.id);
-                throw new DataError(
-                    writer && writer.pluginId !== pluginId
-                        ? `“${row.name}” is written by ${this.pluginName(writer.pluginId)}, and a dataset has one writer.`
-                        : `The need “${declared.name}” is bound already.`,
-                    409,
-                );
+                throw writer && writer.pluginId !== pluginId
+                    ? this.oneWriter(row, writer.pluginId)
+                    : new DataError(`The need “${declared.name}” is bound already.`, 409, 'dataspace.need_bound', {
+                          need: declared.name,
+                      });
             }
             throw error;
         }
@@ -1270,6 +1316,8 @@ export class DataSpace implements DataSpaceShape {
                         throw new DataError(
                             `${named} writes: bind it to a new dataset or an existing one; only a read need may stay unbound.`,
                             409,
+                            'dataspace.need_write_unbound',
+                            { need: declared.name },
                         );
                     }
                 } else if (choice === 'new') {
@@ -1277,17 +1325,29 @@ export class DataSpace implements DataSpaceShape {
                         throw new DataError(
                             `${named} reads: bind it to an existing dataset, or leave it unbound.`,
                             409,
+                            'dataspace.need_read_new',
+                            { need: declared.name },
                         );
                     }
                     target = 'new';
                 } else {
                     const row = this.row(choice.datasetId);
                     if (!row || !isCompanyOwner(row.ownerUserId)) {
-                        throw new DataError(`${named}: no workspace dataset with that id.`, 404);
+                        throw new DataError(
+                            `${named}: no workspace dataset with that id.`,
+                            404,
+                            'dataspace.need_dataset_not_found',
+                            { need: declared.name },
+                        );
                     }
                     const problem = this.needProblem(pluginId, declared, row);
                     if (problem) {
-                        throw new DataError(`${named}: ${problem}`, 409);
+                        // The problem's own reason, by its code and its own params: they
+                        // win over the need it is for (a reader's `need`, CB-451).
+                        throw new DataError(`${named}: ${problem.message}`, 409, problem.code, {
+                            need: declared.name,
+                            ...errorParamsOf(problem),
+                        });
                     }
                     target = row;
                 }
@@ -1301,12 +1361,14 @@ export class DataSpace implements DataSpaceShape {
                             throw new DataError(
                                 `${named} would no longer fit “${row.name}”, which it is bound to: ${problems.join('; ')}.`,
                                 409,
+                                'dataspace.need_no_longer_fits',
+                                { need: declared.name, dataset: row.name, problems: problems.join('; ') },
                             );
                         }
                     } else {
                         const broken = this.readersBroken(row, declared.tables, pluginId);
                         if (broken) {
-                            throw new DataError(broken, 409);
+                            throw broken;
                         }
                         target = row;
                     }
@@ -1322,6 +1384,8 @@ export class DataSpace implements DataSpaceShape {
                     throw new DataError(
                         `Two of the plugin’s write needs name “${target.name}”; a dataset has one writer.`,
                         409,
+                        'dataspace.write_needs_same_dataset',
+                        { dataset: target.name },
                     );
                 }
                 writing.add(target.id);
@@ -1370,7 +1434,9 @@ export class DataSpace implements DataSpaceShape {
     ) {
         const declared = datasets.find((item) => item.name.toLowerCase() === need.toLowerCase());
         if (!declared) {
-            throw new DataError(`This plugin declares no need named “${need}”.`, 404);
+            throw new DataError(`This plugin declares no need named “${need}”.`, 404, 'dataspace.need_not_declared', {
+                need,
+            });
         }
         this.ensurePluginDatasets(pluginId, datasets, { choices: { [declared.name]: choice }, by });
         return this.pluginBindingPlan(pluginId, datasets, true).needs.find((item) => item.need === declared.name)!;
@@ -1405,7 +1471,7 @@ export class DataSpace implements DataSpaceShape {
                         name: row.name,
                         description: row.description,
                         ...(writer ? { writer: { id: writer.pluginId, name: this.pluginName(writer.pluginId) } } : {}),
-                        ...(problem ? { problem } : {}),
+                        ...(problem ? { problem: problem.message } : {}),
                     };
                 });
             const before = current
@@ -1591,6 +1657,8 @@ export class DataSpace implements DataSpaceShape {
                     throw new DataError(
                         `Dataset "${row.name}", table "${declared.table}": it is a transactional table, the manifest declares an analytical one. A table's kind never changes.`,
                         409,
+                        'dataspace.manifest_table_transactional',
+                        { dataset: row.name, table: declared.table },
                     );
                 }
                 this.ensureDeclaredAnalytical(
@@ -1606,6 +1674,8 @@ export class DataSpace implements DataSpaceShape {
                 throw new DataError(
                     `Dataset "${row.name}", table "${declared.table}": it is an analytical table, the manifest declares a transactional one. A table's kind never changes.`,
                     409,
+                    'dataspace.manifest_table_analytical',
+                    { dataset: row.name, table: declared.table },
                 );
             }
             const table = existing.get(declared.table.toLowerCase());
@@ -1626,15 +1696,34 @@ export class DataSpace implements DataSpaceShape {
                         throw new DataError(
                             `Dataset "${row.name}", table "${table.name}": column "${have.name}" is ${have.type || 'untyped'}, the manifest declares ${type}. Columns are never retyped.`,
                             409,
+                            'dataspace.manifest_column_retyped',
+                            {
+                                dataset: row.name,
+                                table: table.name,
+                                column: have.name,
+                                type: have.type || 'untyped',
+                                declared: type,
+                            },
                         );
                     }
                     if (!have) {
                         try {
                             this.engine.checkAddColumn(engineColumn(column), count++);
                         } catch (error) {
+                            // The engine's own reason, by its code, with where it is.
                             throw new DataError(
                                 `Dataset "${row.name}", table "${table.name}", column "${column.name}": ${error instanceof Error ? error.message : 'refused'}`,
                                 409,
+                                error instanceof DataError && error.code
+                                    ? error.code
+                                    : 'dataspace.manifest_column_refused',
+                                // The column refusal's own params win over where it was.
+                                {
+                                    dataset: row.name,
+                                    table: table.name,
+                                    column: column.name,
+                                    ...errorParamsOf(error),
+                                },
                             );
                         }
                     }
@@ -1659,6 +1748,14 @@ export class DataSpace implements DataSpaceShape {
                     throw new DataError(
                         `Dataset "${row.name}", table "${table.name}": column "${have.name}" is ${have.type || 'untyped'}, the manifest declares ${type}. Columns are never retyped.`,
                         409,
+                        'dataspace.manifest_column_retyped',
+                        {
+                            dataset: row.name,
+                            table: table.name,
+                            column: have.name,
+                            type: have.type || 'untyped',
+                            declared: type,
+                        },
                     );
                 }
                 if (!have) {
@@ -1768,6 +1865,13 @@ export class DataSpace implements DataSpaceShape {
             throw new DataError(
                 `${named}: it is partitioned by ${table.partitionBy.column} (${table.partitionBy.grain}), the manifest declares ${want.partitionBy.column} (${want.partitionBy.grain}). Partitioning never changes.`,
                 409,
+                'dataspace.manifest_partition_changed',
+                {
+                    dataset: row.name,
+                    table: table.name,
+                    partition: `${table.partitionBy.column} (${table.partitionBy.grain})`,
+                    declared: `${want.partitionBy.column} (${want.partitionBy.grain})`,
+                },
             );
         }
         for (const column of want.columns) {
@@ -1776,12 +1880,22 @@ export class DataSpace implements DataSpaceShape {
                 throw new DataError(
                     `${named}: column "${have.name}" is ${have.type}${have.notNull ? ' NOT NULL' : ''}, the manifest declares ${column.type}${column.notNull ? ' NOT NULL' : ''}. Columns are never retyped.`,
                     409,
+                    'dataspace.manifest_analytical_column_retyped',
+                    {
+                        dataset: row.name,
+                        table: table.name,
+                        column: have.name,
+                        type: `${have.type}${have.notNull ? ' NOT NULL' : ''}`,
+                        declared: `${column.type}${column.notNull ? ' NOT NULL' : ''}`,
+                    },
                 );
             }
             if (!have && column.notNull) {
                 throw new DataError(
                     `${named}: a column added to an existing analytical table may be null; the manifest declares "${column.name}" NOT NULL.`,
                     409,
+                    'dataspace.manifest_analytical_column_not_null',
+                    { dataset: row.name, table: table.name, column: column.name },
                 );
             }
         }
@@ -1789,7 +1903,12 @@ export class DataSpace implements DataSpaceShape {
             (column) => !table.columns.some((item) => item.name.toLowerCase() === column.name.toLowerCase()),
         ).length;
         if (table.columns.length + adding > MAX_COLUMNS) {
-            throw new DataError(`${named}: a table holds at most ${MAX_COLUMNS} columns.`, 413);
+            throw new DataError(
+                `${named}: a table holds at most ${MAX_COLUMNS} columns.`,
+                413,
+                'dataspace.manifest_too_many_columns',
+                { dataset: row.name, table: table.name, max: MAX_COLUMNS },
+            );
         }
         if (!apply) {
             return;
@@ -1900,7 +2019,12 @@ export class DataSpace implements DataSpaceShape {
         const path = this.datasetPath(row);
         const found = existsSync(path) ? this.engine.analyticalTable(path, table) : undefined;
         if (!found) {
-            throw new DataError(`No analytical table "${table}" in this dataset.`, 404);
+            throw new DataError(
+                `No analytical table "${table}" in this dataset.`,
+                404,
+                'dataspace.analytical_table_not_found',
+                { table },
+            );
         }
         return { row, path, table: found };
     }
@@ -1912,6 +2036,9 @@ export class DataSpace implements DataSpaceShape {
         if (typeof days !== 'number' || !Number.isInteger(days) || days < 1 || days > ANALYTICAL_RETAIN_DAYS_MAX) {
             throw new DataError(
                 `Retention is a whole number of days from 1 to ${ANALYTICAL_RETAIN_DAYS_MAX}, or null to keep everything.`,
+                400,
+                'dataspace.retention_days_invalid',
+                { max: ANALYTICAL_RETAIN_DAYS_MAX },
             );
         }
         return days;
@@ -2022,7 +2149,12 @@ export class DataSpace implements DataSpaceShape {
                 (name) => !datasets.some((item) => item.name.toLowerCase() === name.toLowerCase()),
             );
             if (unknown.length) {
-                throw new DataError(`This plugin has no bound need named ${unknown.join(', ')}.`, 404);
+                throw new DataError(
+                    `This plugin has no bound need named ${unknown.join(', ')}.`,
+                    404,
+                    'dataspace.bound_need_not_found',
+                    { needs: unknown.join(', ') },
+                );
             }
             datasets = datasets.filter((item) => wanted.has(item.name.toLowerCase()));
             unbound = [];
@@ -2078,7 +2210,11 @@ export class DataSpace implements DataSpaceShape {
     /** A plugin's budget, for its page: admins only (CB-473). */
     pluginBudget(userId: string, pluginId: string): PluginDataBudget {
         if (!this.isAdminId(userId)) {
-            throw new DataError('Only an admin sees a plugin’s data budget.', 403);
+            throw new DataError(
+                'Only an admin sees a plugin’s data budget.',
+                403,
+                'dataspace.plugin_budget_admin_read',
+            );
         }
         return this.pluginStatementBudget(pluginId);
     }
@@ -2089,10 +2225,14 @@ export class DataSpace implements DataSpaceShape {
      */
     setPluginBudget(userId: string, pluginId: string, statementsPerMinute: number | null): PluginDataBudget {
         if (!this.isAdminId(userId)) {
-            throw new DataError('Only an admin changes a plugin’s data budget.', 403);
+            throw new DataError(
+                'Only an admin changes a plugin’s data budget.',
+                403,
+                'dataspace.plugin_budget_admin_change',
+            );
         }
         if (this.pluginSource?.declared(pluginId) === undefined) {
-            throw new DataError('That plugin isn’t installed.', 404);
+            throw new DataError('That plugin isn’t installed.', 404, 'dataspace.plugin_not_installed');
         }
         if (
             statementsPerMinute !== null &&
@@ -2102,6 +2242,9 @@ export class DataSpace implements DataSpaceShape {
         ) {
             throw new DataError(
                 `A plugin’s budget is a whole number of operations a minute, 1 to ${PLUGIN_BUDGET_MAX}.`,
+                400,
+                'dataspace.plugin_budget_invalid',
+                { max: PLUGIN_BUDGET_MAX },
             );
         }
         const before = this.pluginStatementBudget(pluginId);
@@ -2143,14 +2286,26 @@ export class DataSpace implements DataSpaceShape {
         // A write batch counts as its statements; a read batch as one.
         if (recent.length + statements > budget) {
             this.rate.set(key, recent);
-            throw new DataError(
-                plugin
-                    ? `Too many data operations: this plugin may make ${budget} a minute (an admin raises it on the plugin’s page). Send reads as one read batch, or wait a minute.`
-                    : api
-                      ? `Too many data operations: this data API token may make ${budget} a minute. Send rows in batches, reads as one read batch, or wait a minute.`
-                      : `Too many data operations: at most ${budget} a minute. Batch rows into one data_insert, or wait a minute.`,
-                429,
-            );
+            throw plugin
+                ? new DataError(
+                      `Too many data operations: this plugin may make ${budget} a minute (an admin raises it on the plugin’s page). Send reads as one read batch, or wait a minute.`,
+                      429,
+                      'dataspace.plugin_rate_limited',
+                      { max: budget },
+                  )
+                : api
+                  ? new DataError(
+                        `Too many data operations: this data API token may make ${budget} a minute. Send rows in batches, reads as one read batch, or wait a minute.`,
+                        429,
+                        'dataspace.api_token_rate_limited',
+                        { max: budget },
+                    )
+                  : new DataError(
+                        `Too many data operations: at most ${budget} a minute. Batch rows into one data_insert, or wait a minute.`,
+                        429,
+                        'dataspace.rate_limited',
+                        { max: budget },
+                    );
         }
         for (let i = 0; i < statements; i++) {
             recent.push(now);
@@ -2257,6 +2412,8 @@ export class DataSpace implements DataSpaceShape {
             throw new DataError(
                 `Your data space is full (${Math.round(this.limits.userMaxBytes / 1048576)} MB). Delete datasets or files in the app's Data page.`,
                 413,
+                'dataspace.user_space_full',
+                { max: Math.round(this.limits.userMaxBytes / 1048576) },
             );
         }
         return Math.min(this.limits.datasetMaxBytes, left);
@@ -2266,7 +2423,7 @@ export class DataSpace implements DataSpaceShape {
     private requireDot(dotId: string) {
         const dot = this.options.workspace.dot(dotId);
         if (!dot) {
-            throw new DataError('Socio not found.', 404);
+            throw new DataError('Socio not found.', 404, 'dataspace.socio_not_found');
         }
         return dot;
     }
@@ -2334,13 +2491,15 @@ export class DataSpace implements DataSpaceShape {
     ): DatasetView {
         const name = input.name.trim();
         if (!NAME.test(name)) {
-            throw new DataError('Name the dataset (1 to 80 characters).');
+            throw new DataError('Name the dataset (1 to 80 characters).', 400, 'dataspace.dataset_name_length');
         }
         // A plugin declares at most PLUGIN_DATASETS_MAX in its manifest.
         if (!isCompanyOwner(userId) && this.countFor(userId) >= this.limits.maxDatasets) {
             throw new DataError(
                 `You have the most datasets allowed (${this.limits.maxDatasets}). Delete one first.`,
                 413,
+                'dataspace.too_many_datasets',
+                { max: this.limits.maxDatasets },
             );
         }
         const now = Date.now();
@@ -2438,17 +2597,27 @@ export class DataSpace implements DataSpaceShape {
         const all = this.engine.tables(this.datasetPath(source)).map((table) => table.name);
         const missing = (input.tables ?? []).filter((name) => !all.includes(name));
         if (missing.length) {
-            throw new DataError(`“${source.name}” has no table ${missing.join(', ')}.`, 404);
+            throw new DataError(
+                `“${source.name}” has no table ${missing.join(', ')}.`,
+                404,
+                'dataspace.dataset_tables_missing',
+                { dataset: source.name, tables: missing.join(', ') },
+            );
         }
         const moving = input.tables?.length ? [...input.tables] : all;
         const workspace = reservedUserId(targetOwner);
         if (this.usage(targetOwner).totalBytes + source.sizeBytes > this.limits.userMaxBytes) {
-            throw new DataError(
-                workspace
-                    ? 'The socio’s data space is too full to move this data; delete its datasets or files first.'
-                    : 'Your data space is too full to move this data; delete datasets or files first.',
-                413,
-            );
+            throw workspace
+                ? new DataError(
+                      'The socio’s data space is too full to move this data; delete its datasets or files first.',
+                      413,
+                      'dataspace.move_socio_space_full',
+                  )
+                : new DataError(
+                      'Your data space is too full to move this data; delete datasets or files first.',
+                      413,
+                      'dataspace.move_space_full',
+                  );
         }
         const created = this.createDataset(
             targetOwner,
@@ -2507,7 +2676,7 @@ export class DataSpace implements DataSpaceShape {
     private ownedRow(userId: string, id: string) {
         const row = this.row(id);
         if (!row || row.ownerUserId !== userId) {
-            throw new DataError('Dataset not found.', 404);
+            throw new DataError('Dataset not found.', 404, 'dataspace.dataset_not_found');
         }
         return row;
     }
@@ -2528,12 +2697,16 @@ export class DataSpace implements DataSpaceShape {
         const row = this.managedRow(userId, id);
         const name = patch.name?.trim() ?? row.name;
         if (!NAME.test(name)) {
-            throw new DataError('Name the dataset (1 to 80 characters).');
+            throw new DataError('Name the dataset (1 to 80 characters).', 400, 'dataspace.dataset_name_length');
         }
         // A `plugin:<id>` dataset not moved to the workspace yet is found by
         // its name; a workspace dataset by its binding (CB-451), so it may be renamed.
         if (isPluginOwner(row.ownerUserId) && name !== row.name) {
-            throw new DataError('A plugin’s dataset keeps the name its plugin declares.', 409);
+            throw new DataError(
+                'A plugin’s dataset keeps the name its plugin declares.',
+                409,
+                'dataspace.plugin_dataset_name_fixed',
+            );
         }
         const placement = this.placement(userId, row, patch);
         if (
@@ -2541,14 +2714,14 @@ export class DataSpace implements DataSpaceShape {
             patch.retentionDays !== null &&
             (!Number.isInteger(patch.retentionDays) || patch.retentionDays < 1 || patch.retentionDays > 3650)
         ) {
-            throw new DataError('Retention is 1 to 3,650 days, or none.');
+            throw new DataError('Retention is 1 to 3,650 days, or none.', 400, 'dataspace.retention_range');
         }
         if (
             patch.historyDays !== undefined &&
             patch.historyDays !== null &&
             (!Number.isInteger(patch.historyDays) || patch.historyDays < 1 || patch.historyDays > 3650)
         ) {
-            throw new DataError('Row history is kept 1 to 3,650 days, or always.');
+            throw new DataError('Row history is kept 1 to 3,650 days, or always.', 400, 'dataspace.history_range');
         }
         const next = {
             name,
@@ -2652,10 +2825,10 @@ export class DataSpace implements DataSpaceShape {
      */
     private requirePlacing(userId: string, spaceId: string) {
         if (!this.readsSpace(userId, spaceId)) {
-            throw new DataError('Space not found.', 404);
+            throw new DataError('Space not found.', 404, 'dataspace.space_not_found');
         }
         if (!this.editsSpace(userId, spaceId)) {
-            throw new DataError(SPACE_PLACE_REFUSED, 403);
+            throw new DataError(SPACE_PLACE_REFUSED, 403, 'dataspace.space_place_refused');
         }
     }
     /** Whether a page is a live page of a Space: the pages' own answer, wired by the composition. */
@@ -2679,14 +2852,14 @@ export class DataSpace implements DataSpaceShape {
         const space = patch.sharedSpaceId === undefined ? row.sharedSpaceId : patch.sharedSpaceId;
         if (!space) {
             if (patch.spaceParentId || patch.spacePosition) {
-                throw new DataError('Put the dataset in a Space first.');
+                throw new DataError('Put the dataset in a Space first.', 400, 'dataspace.space_first');
             }
             return patch.sharedSpaceId === null && row.sharedSpaceId
                 ? { spaceParentId: null, spacePosition: null, spaceAddedAt: null }
                 : undefined;
         }
         if (patch.spacePosition != null && !SPACE_POSITION.test(patch.spacePosition)) {
-            throw new DataError('Invalid position.');
+            throw new DataError('Invalid position.', 400, 'dataspace.invalid_position');
         }
         const joins = space !== row.sharedSpaceId;
         const parent =
@@ -2698,7 +2871,7 @@ export class DataSpace implements DataSpaceShape {
         }
         this.requirePlacing(userId, space);
         if (parent !== null && !this.livePage(space, parent)) {
-            throw new DataError('That page isn’t in this Space.', 404);
+            throw new DataError('That page isn’t in this Space.', 404, 'dataspace.page_not_in_space');
         }
         return {
             spaceParentId: parent,
@@ -2718,7 +2891,7 @@ export class DataSpace implements DataSpaceShape {
         this.requirePlacing(userId, input.sharedSpaceId);
         const parent = input.spaceParentId ?? null;
         if (parent !== null && !this.livePage(input.sharedSpaceId, parent)) {
-            throw new DataError('That page isn’t in this Space.', 404);
+            throw new DataError('That page isn’t in this Space.', 404, 'dataspace.page_not_in_space');
         }
         const made = this.createDataset(userId, { name: input.name, description: input.description });
         const row = this.row(made.id)!;
@@ -2882,7 +3055,7 @@ export class DataSpace implements DataSpaceShape {
                     this.canSeeShared(userId, row.ownerUserId.slice(SOCIO_OWNER_PREFIX.length))
                 ))
         ) {
-            throw new DataError('Dataset not found.', 404);
+            throw new DataError('Dataset not found.', 404, 'dataspace.dataset_not_found');
         }
         return row;
     }
@@ -2904,7 +3077,7 @@ export class DataSpace implements DataSpaceShape {
                 (row.sharedSpaceId !== spaceId || !this.readsSpace(viewer, spaceId)) &&
                 !(socioShared && this.canSeeShared(viewer, row.ownerUserId.slice(SOCIO_OWNER_PREFIX.length))))
         ) {
-            throw new DataError(VIEW_NO_ACCESS, 403);
+            throw new DataError(VIEW_NO_ACCESS, 403, VIEW_NO_ACCESS_CODE);
         }
         return {
             id: row.id,
@@ -2960,7 +3133,12 @@ export class DataSpace implements DataSpaceShape {
     private tableOf(row: DatasetRow, table: string) {
         const info = this.tablesOf(row).find((item) => item.name === table);
         if (!info) {
-            throw new DataError(`Dataset "${row.name}" has no table "${table.slice(0, 80)}".`, 404);
+            throw new DataError(
+                `Dataset "${row.name}" has no table "${table.slice(0, 80)}".`,
+                404,
+                'dataspace.dataset_table_missing',
+                { dataset: row.name, table: table.slice(0, 80) },
+            );
         }
         return info;
     }
@@ -2995,7 +3173,11 @@ export class DataSpace implements DataSpaceShape {
     /** A company dataset a data API token reaches with `need`, counted against its budget. */
     private apiDataset(actor: AgentActor, ref: string, need: GrantAccess) {
         if (!apiToken(actor)) {
-            throw new DataError('Only a data API token does this outside the app.', 403);
+            throw new DataError(
+                'Only a data API token does this outside the app.',
+                403,
+                'dataspace.api_token_required',
+            );
         }
         this.limitRate(actor);
         return this.resolve(actor, ref, need).row;
@@ -3003,7 +3185,12 @@ export class DataSpace implements DataSpaceShape {
     /** Whether a data API token has a scope (the routes check it first; this holds it here too). */
     private requireApiScope(actor: AgentActor, scope: DataApiScope) {
         if (!apiToken(actor) || !actor.apiToken.scopes.includes(scope)) {
-            throw new DataError(`This needs a data API token with ${scope}.`, 403);
+            throw new DataError(
+                `This needs a data API token with ${scope}.`,
+                403,
+                'dataspace.api_token_scope_required_for',
+                { scope },
+            );
         }
         return actor.apiToken;
     }
@@ -3024,15 +3211,17 @@ export class DataSpace implements DataSpaceShape {
         if (input.sharedSpaceId) {
             this.requirePlacing(token.createdBy, input.sharedSpaceId);
             if (parent !== null && !this.livePage(input.sharedSpaceId, parent)) {
-                throw new DataError('That page isn’t in this Space.', 404);
+                throw new DataError('That page isn’t in this Space.', 404, 'dataspace.page_not_in_space');
             }
         } else if (parent !== null) {
-            throw new DataError('Put the dataset in a Space first.');
+            throw new DataError('Put the dataset in a Space first.', 400, 'dataspace.space_first');
         }
         if (this.companyRows().length >= this.limits.maxDatasets) {
             throw new DataError(
                 `The workspace has the most company datasets a data API token may make (${this.limits.maxDatasets}). Delete one in the app first.`,
                 413,
+                'dataspace.api_token_too_many_datasets',
+                { max: this.limits.maxDatasets },
             );
         }
         const made = this.createDataset(
@@ -3099,7 +3288,11 @@ export class DataSpace implements DataSpaceShape {
         as?: AgentActor,
     ): FieldSaveOutcome {
         if (as && !apiToken(as)) {
-            throw new DataError('Only a data API token saves field settings outside the app.', 403);
+            throw new DataError(
+                'Only a data API token saves field settings outside the app.',
+                403,
+                'dataspace.api_token_field_settings',
+            );
         }
         const actor: DataActor = as ?? { kind: 'user', userId };
         const row = as ? this.apiDataset(as, id, 'write') : this.readable(userId, id);
@@ -3135,7 +3328,12 @@ export class DataSpace implements DataSpaceShape {
             (item) => item.name.toLowerCase() === field.toLowerCase(),
         );
         if (!column) {
-            throw new DataError(`Table "${info.name}" has no column "${field.slice(0, 80)}".`, 404);
+            throw new DataError(
+                `Table "${info.name}" has no column "${field.slice(0, 80)}".`,
+                404,
+                'dataspace.table_column_missing',
+                { table: info.name, column: field.slice(0, 80) },
+            );
         }
         const current = () => this.fieldEntries(row, info, true, false).find((entry) => entry.field === column.name)!;
         const conflict = (): FieldSaveOutcome => {
@@ -3460,7 +3658,12 @@ export class DataSpace implements DataSpaceShape {
         // on it, CB-451): several entries of one dataset are that dataset.
         const named = visible.filter((item) => item.row.name.toLowerCase() === wanted.toLowerCase());
         if (new Set(named.map((item) => item.row.id)).size > 1) {
-            throw new DataError(`Several datasets are named "${wanted}"; use the id from data_list.`);
+            throw new DataError(
+                `Several datasets are named "${wanted}"; use the id from data_list.`,
+                400,
+                'dataspace.dataset_name_ambiguous_id',
+                { name: wanted },
+            );
         }
         return widest(named);
     }
@@ -3494,7 +3697,9 @@ export class DataSpace implements DataSpaceShape {
                 target,
                 detail: own ? `${need} of the user's own data from a shared computer` : `${need} without a grant`,
             });
-            throw new DataError(sharedComputerNoDataset(target), 404);
+            throw new DataError(sharedComputerNoDataset(target), 404, 'dataspace.shared_computer_no_dataset', {
+                name: target,
+            });
         }
         if (!match && apiToken(actor)) {
             this.audit(actor, 'access', 'denied', {
@@ -3504,6 +3709,8 @@ export class DataSpace implements DataSpaceShape {
             throw new DataError(
                 `No company dataset "${wanted ?? ''}" is available to this token. A data API token reaches the workspace’s own datasets no plugin is bound to (GET /api/data/datasets lists them), never a person’s, a socio’s or a plugin’s.`,
                 404,
+                'dataspace.api_token_dataset_not_found',
+                { name: wanted ?? '' },
             );
         }
         if (!match && pluginToken(actor)) {
@@ -3514,6 +3721,8 @@ export class DataSpace implements DataSpaceShape {
             throw new DataError(
                 `No dataset "${wanted ?? 'scratch'}" is bound to this plugin. Its token reaches only the datasets an admin bound to its manifest's needs (GET /api/data/datasets lists them).`,
                 404,
+                'dataspace.plugin_dataset_not_bound',
+                { name: wanted ?? 'scratch' },
             );
         }
         if (!match) {
@@ -3524,6 +3733,8 @@ export class DataSpace implements DataSpaceShape {
             throw new DataError(
                 `No dataset "${wanted}" is available to this socio. data_list shows yours; request a grant with data_request_access, which shows the user an approval card.`,
                 404,
+                'dataspace.socio_dataset_not_found',
+                { name: String(wanted) },
             );
         }
         if (need === 'write' && match.access !== 'write') {
@@ -3539,20 +3750,28 @@ export class DataSpace implements DataSpaceShape {
                         : 'write on a read grant',
             });
             if (apiToken(actor)) {
-                throw new DataError('This data API token only reads: it has neither data:write nor data:admin.', 403);
+                throw new DataError(
+                    'This data API token only reads: it has neither data:write nor data:admin.',
+                    403,
+                    'dataspace.api_token_read_only',
+                );
             }
             if (socioReach(actor)) {
-                throw new DataError(SHARED_COMPUTER_READ_ONLY, 403);
+                throw new DataError(SHARED_COMPUTER_READ_ONLY, 403, 'dataspace.shared_computer_read_only');
             }
             if (pluginToken(actor)) {
                 throw new DataError(
                     `This plugin reads "${match.ref ?? match.row.name}" (a read need): its token may query it, never write it.`,
                     403,
+                    'dataspace.plugin_read_need',
+                    { name: match.ref ?? match.row.name },
                 );
             }
             throw new DataError(
                 `This socio may only read "${match.row.name}". Ask for write access with data_request_access.`,
                 403,
+                'dataspace.socio_read_only',
+                { name: match.row.name },
             );
         }
         return match;
@@ -3602,7 +3821,7 @@ export class DataSpace implements DataSpaceShape {
         let row: DatasetRow;
         if (actor.kind === 'user') {
             if (!ref) {
-                throw new DataError('Choose a dataset.');
+                throw new DataError('Choose a dataset.', 400, 'dataspace.dataset_required');
             }
             row = this.readable(actor.userId, ref);
         } else {
@@ -3630,6 +3849,9 @@ export class DataSpace implements DataSpaceShape {
                 missing && this.engine.analyticalTable(this.datasetPath(row), missing[1]!)
                     ? new DataError(
                           `"${missing[1]}" is an analytical table: query it with POST /api/data/datasets/:id/analytics/query (DuckDB SQL), which reads both kinds of table.`,
+                          400,
+                          'dataspace.query_analytical_table',
+                          { table: missing[1]! },
                       )
                     : raw;
             this.audit(actor, 'query', error instanceof DataError && error.status === 403 ? 'denied' : 'error', {
@@ -3667,12 +3889,17 @@ export class DataSpace implements DataSpaceShape {
     ): Promise<DataReadBatchResult> {
         const max = this.limits.batchMaxStatements;
         if (!Array.isArray(statements) || !statements.length || statements.length > max) {
-            throw new DataError(`A read batch has 1 to ${max} statements.`, statements?.length > max ? 413 : 400);
+            throw new DataError(
+                `A read batch has 1 to ${max} statements.`,
+                statements?.length > max ? 413 : 400,
+                'dataspace.read_batch_size',
+                { max },
+            );
         }
         let row: DatasetRow;
         if (actor.kind === 'user') {
             if (!ref) {
-                throw new DataError('Choose a dataset.');
+                throw new DataError('Choose a dataset.', 400, 'dataspace.dataset_required');
             }
             row = this.readable(actor.userId, ref);
         } else {
@@ -3799,6 +4026,7 @@ export class DataSpace implements DataSpaceShape {
                 throw new DataError(
                     'Only the dataset’s owner, or a plugin on its own dataset, switches row history.',
                     403,
+                    'dataspace.history_owner_only',
                 );
             }
             this.limitRate(actor);
@@ -4025,7 +4253,11 @@ export class DataSpace implements DataSpaceShape {
      */
     private analyticalReach(actor: DataActor, row: DatasetRow, need: 'write' | 'read') {
         if (!this.analytics.enabled) {
-            throw new DataError('Analytical tables are off on this server (DATA_ANALYTICS_MODE=off).', 503);
+            throw new DataError(
+                'Analytical tables are off on this server (DATA_ANALYTICS_MODE=off).',
+                503,
+                'dataspace.analytics_off',
+            );
         }
         // Bound to the plugin within its token (CB-451): a reader reads, only its writer writes.
         // Install and update work as the plugin with no token (no ids): by
@@ -4047,13 +4279,18 @@ export class DataSpace implements DataSpaceShape {
             throw new DataError(
                 'Analytical tables are only in datasets bound to service plugins for now: the plugin that writes one writes them, plugins bound to read it and admins read them.',
                 403,
+                'dataspace.analytics_plugins_only',
             );
         }
     }
     /** Throws unless this server makes analytical tables now (the mode, a deploy under way). */
     private analyticalTablesAvailable() {
         if (!this.analytics.enabled) {
-            throw new DataError('Analytical tables are off on this server (DATA_ANALYTICS_MODE=off).', 503);
+            throw new DataError(
+                'Analytical tables are off on this server (DATA_ANALYTICS_MODE=off).',
+                503,
+                'dataspace.analytics_off',
+            );
         }
         this.analyticsContractKept();
     }
@@ -4063,6 +4300,7 @@ export class DataSpace implements DataSpaceShape {
             throw new DataError(
                 'A deploy is under way and the previous release doesn’t know analytical tables yet: try again in a few minutes.',
                 409,
+                'dataspace.analytics_deploy_pending',
             );
         }
     }
@@ -4162,11 +4400,20 @@ export class DataSpace implements DataSpaceShape {
             this.analyticalReach(actor, row, 'write');
             this.analyticsContractKept();
             if (appendId !== null && !/^[\x21-\x7e]{1,200}$/.test(appendId)) {
-                throw new DataError('An append id is 1 to 200 visible ASCII characters.');
+                throw new DataError(
+                    'An append id is 1 to 200 visible ASCII characters.',
+                    400,
+                    'dataspace.append_id_invalid',
+                );
             }
             const table = this.engine.analyticalTable(path, tableName);
             if (!table) {
-                throw new DataError(`No analytical table "${tableName}" in this dataset.`, 404);
+                throw new DataError(
+                    `No analytical table "${tableName}" in this dataset.`,
+                    404,
+                    'dataspace.analytical_table_not_found',
+                    { table: tableName },
+                );
             }
             const duplicate = (before: Array<{ rows: number; bytes: number }>) => ({
                 status: 'done' as const,
@@ -4208,7 +4455,11 @@ export class DataSpace implements DataSpaceShape {
                     try {
                         const now = this.resolve(actor, row.id, 'write').row;
                         if (now.id !== row.id || now.ownerUserId !== row.ownerUserId) {
-                            throw new DataError('The dataset changed while the rows were staged: append again.', 409);
+                            throw new DataError(
+                                'The dataset changed while the rows were staged: append again.',
+                                409,
+                                'dataspace.dataset_changed_while_staged',
+                            );
                         }
                         this.analyticalReach(actor, now, 'write');
                     } catch (error) {
@@ -4404,7 +4655,12 @@ export class DataSpace implements DataSpaceShape {
     async batch(actor: AgentActor, ref: string | undefined, statements: DataBatchStatement[]): Promise<WriteResult> {
         const max = this.limits.batchMaxStatements;
         if (!Array.isArray(statements) || !statements.length || statements.length > max) {
-            throw new DataError(`A batch has 1 to ${max} statements.`, statements?.length > max ? 413 : 400);
+            throw new DataError(
+                `A batch has 1 to ${max} statements.`,
+                statements?.length > max ? 413 : 400,
+                'dataspace.batch_size',
+                { max },
+            );
         }
         this.limitRate(actor, statements.length);
         const selected = this.resolve(actor, ref, 'write');
@@ -4422,6 +4678,8 @@ export class DataSpace implements DataSpaceShape {
                 throw new DataError(
                     `“${target.name}” is shared with a Space, where each change needs its owner’s approval: send single writes instead of a batch.`,
                     409,
+                    'dataspace.batch_shared_dataset',
+                    { dataset: target.name },
                 );
             }
         };
@@ -4443,11 +4701,14 @@ export class DataSpace implements DataSpaceShape {
             if (error instanceof DataError) {
                 throw error;
             }
-            throw new DataError(
-                error instanceof Error && 'issues' in error
-                    ? `Invalid input: ${JSON.stringify((error as { issues: unknown[] }).issues[0]).slice(0, 200)}`
-                    : 'The batch failed; nothing in it was kept.',
-            );
+            // Zod's own issue is shown as it is in English; a generic code for it.
+            throw error instanceof Error && 'issues' in error
+                ? new DataError(
+                      `Invalid input: ${JSON.stringify((error as { issues: unknown[] }).issues[0]).slice(0, 200)}`,
+                      400,
+                      'dataspace.invalid_input',
+                  )
+                : new DataError('The batch failed; nothing in it was kept.', 400, 'dataspace.batch_write_failed');
         };
         let runs;
         try {
@@ -4455,12 +4716,20 @@ export class DataSpace implements DataSpaceShape {
                 try {
                     const expected = statement.expectChanges;
                     if (expected !== undefined && (!Number.isInteger(expected) || expected < 0)) {
-                        throw new DataError('expectChanges is a whole number of changes, 0 or more.');
+                        throw new DataError(
+                            'expectChanges is a whole number of changes, 0 or more.',
+                            400,
+                            'dataspace.expect_changes_invalid',
+                        );
                     }
                     return batchRuns(statement, { allowDelete, insertMaxRows: this.limits.insertMaxRows });
                 } catch (error) {
                     if (error instanceof DataError) {
-                        throw new DataError(`Statement ${index + 1}: ${error.message}`, error.status);
+                        // The statement's own reason, by its code, with which statement it was.
+                        throw new DataError(`Statement ${index + 1}: ${error.message}`, error.status, error.code, {
+                            statement: index + 1,
+                            ...errorParamsOf(error),
+                        });
                     }
                     throw error;
                 }
@@ -4486,7 +4755,11 @@ export class DataSpace implements DataSpaceShape {
                     (current.row.ownerUserId === owner ||
                         (isCompanyOwner(owner) && isCompanyOwner(current.row.ownerUserId)));
                 if (!current || current.access !== 'write' || !sameOwner) {
-                    throw new DataError('This dataset is no longer one this token may write.', 403);
+                    throw new DataError(
+                        'This dataset is no longer one this token may write.',
+                        403,
+                        'dataspace.token_write_revoked',
+                    );
                 }
                 refuseShared(current.row);
                 row = current.row;
@@ -4612,7 +4885,12 @@ export class DataSpace implements DataSpaceShape {
             } else {
                 const rows = Array.isArray(write.rows) ? write.rows : [];
                 if (rows.length > this.limits.insertMaxRows) {
-                    throw new DataError(`Send at most ${this.limits.insertMaxRows} rows per call.`, 413);
+                    throw new DataError(
+                        `Send at most ${this.limits.insertMaxRows} rows per call.`,
+                        413,
+                        'dataspace.call_too_many_rows',
+                        { max: this.limits.insertMaxRows },
+                    );
                 }
                 result = this.engine.insert(
                     path,
@@ -4647,11 +4925,14 @@ export class DataSpace implements DataSpaceShape {
                 throw error;
             }
             // Zod: a malformed column, row or value.
-            throw new DataError(
-                error instanceof Error && 'issues' in error
-                    ? `Invalid input: ${JSON.stringify((error as { issues: unknown[] }).issues[0]).slice(0, 200)}`
-                    : 'The change failed.',
-            );
+            // Zod's own issue is shown as it is in English; a generic code for it.
+            throw error instanceof Error && 'issues' in error
+                ? new DataError(
+                      `Invalid input: ${JSON.stringify((error as { issues: unknown[] }).issues[0]).slice(0, 200)}`,
+                      400,
+                      'dataspace.invalid_input',
+                  )
+                : new DataError('The change failed.', 400, 'dataspace.change_failed');
         }
     }
     /** A Dot asks for a new dataset: `data.create_dataset` approval. */
@@ -4660,10 +4941,15 @@ export class DataSpace implements DataSpaceShape {
         const dot = this.requireDot(actor.dotId);
         const name = input.name.trim();
         if (!NAME.test(name)) {
-            throw new DataError('Name the dataset (1 to 80 characters).');
+            throw new DataError('Name the dataset (1 to 80 characters).', 400, 'dataspace.dataset_name_length');
         }
         if (this.countFor(actor.userId) >= this.limits.maxDatasets) {
-            throw new DataError(`The user has the most datasets allowed (${this.limits.maxDatasets}).`, 413);
+            throw new DataError(
+                `The user has the most datasets allowed (${this.limits.maxDatasets}).`,
+                413,
+                'dataspace.user_too_many_datasets',
+                { max: this.limits.maxDatasets },
+            );
         }
         return this.options.approvals.request<CreateDatasetPayload>({
             userId: actor.userId,
@@ -4701,12 +4987,17 @@ export class DataSpace implements DataSpaceShape {
                 (row) => row.id === input.dataset || row.name.toLowerCase() === wanted,
             );
             if (rows.length !== 1) {
-                throw new DataError(
-                    rows.length
-                        ? 'Several datasets have that name; ask the user which one.'
-                        : 'The user has no dataset by that name or id.',
-                    404,
-                );
+                throw rows.length
+                    ? new DataError(
+                          'Several datasets have that name; ask the user which one.',
+                          404,
+                          'dataspace.dataset_name_ambiguous',
+                      )
+                    : new DataError(
+                          'The user has no dataset by that name or id.',
+                          404,
+                          'dataspace.user_dataset_not_found',
+                      );
             }
             payload = { datasetId: rows[0].id, access: input.access };
             target = `dataset “${rows[0].name}”`;
@@ -4717,7 +5008,7 @@ export class DataSpace implements DataSpaceShape {
             };
             target = `folder ${payload.folder}`;
         } else {
-            throw new DataError('Name a dataset or a folder.');
+            throw new DataError('Name a dataset or a folder.', 400, 'dataspace.grant_target_missing');
         }
         return this.options.approvals.request<GrantPayload>({
             userId: actor.userId,
@@ -4759,13 +5050,13 @@ export class DataSpace implements DataSpaceShape {
         const dot = this.requireDot(input.dotId);
         // Another person's own Dot works only for them: no data of yours for it.
         if (dot.ownerId && dot.ownerId !== userId) {
-            throw new DataError('Socio not found.', 404);
+            throw new DataError('Socio not found.', 404, 'dataspace.socio_not_found');
         }
         if (dot.archivedAt) {
-            throw new DataError('This socio is archived.', 409);
+            throw new DataError('This socio is archived.', 409, 'dataspace.socio_archived');
         }
         if (!!input.datasetId === !!input.folder) {
-            throw new DataError('Grant a dataset or a folder.');
+            throw new DataError('Grant a dataset or a folder.', 400, 'dataspace.grant_target_required');
         }
         let datasetId: string | null = null;
         let folder: string | null = null;
@@ -4774,14 +5065,18 @@ export class DataSpace implements DataSpaceShape {
         if (input.datasetId) {
             const row = this.managedRow(userId, input.datasetId);
             if (row.scratchForDotId === input.dotId) {
-                throw new DataError('A socio always has its own scratch dataset.');
+                throw new DataError(
+                    'A socio always has its own scratch dataset.',
+                    400,
+                    'dataspace.socio_scratch_always',
+                );
             }
             datasetId = row.id;
             owner = row.ownerUserId;
         } else {
             folder = normalizePath(input.folder!, true);
             if (!folder) {
-                throw new DataError('Name a folder, e.g. reports/.');
+                throw new DataError('Name a folder, e.g. reports/.', 400, 'dataspace.folder_required_grant');
             }
         }
         // Synchronous: mini app promotion grants without waiting (CB-110).
@@ -4811,7 +5106,7 @@ export class DataSpace implements DataSpaceShape {
         const as = owner && isCompanyOwner(owner.ownerUserId) && this.isAdminId(userId) ? owner.ownerUserId : userId;
         const grant = await this.repos.grants.remove(as, grantId);
         if (!grant) {
-            throw new DataError('Grant not found.', 404);
+            throw new DataError('Grant not found.', 404, 'dataspace.grant_not_found');
         }
         this.audit({ kind: 'user', userId }, 'revoke', 'ok', {
             datasetId: grant.datasetId,
@@ -4830,7 +5125,7 @@ export class DataSpace implements DataSpaceShape {
         const owner = this.requireShared(userId, dotId);
         const row = this.workspaceDataset(dotId, id);
         if (!row) {
-            throw new DataError('Dataset not found.', 404);
+            throw new DataError('Dataset not found.', 404, 'dataspace.dataset_not_found');
         }
         this.deleteDataset(owner, row.id, { kind: 'user', userId }, stamp);
         this.audit({ kind: 'user', userId }, 'delete', 'ok', {
@@ -4860,7 +5155,7 @@ export class DataSpace implements DataSpaceShape {
         this.requireShared(userId, dotId);
         const dot = this.requireDot(dotId);
         if (dot.archivedAt) {
-            throw new DataError('This socio is archived.', 409);
+            throw new DataError('This socio is archived.', 409, 'dataspace.socio_archived');
         }
         const id = this.repos.grants.setNow({
             id: randomUUID(),
@@ -4891,7 +5186,7 @@ export class DataSpace implements DataSpaceShape {
         this.requireShared(userId, dotId);
         const row = this.workspaceDataset(dotId, datasetId);
         if (!row) {
-            throw new DataError('Dataset not found.', 404);
+            throw new DataError('Dataset not found.', 404, 'dataspace.dataset_not_found');
         }
         return this.options.approvals.request<GrantPayload>({
             userId,
@@ -4967,7 +5262,7 @@ export class DataSpace implements DataSpaceShape {
     async withDeletedContent(id: string) {
         const row = this.withDeletedFile(id);
         if (!row) {
-            throw new DataError('No such file.', 404);
+            throw new DataError('No such file.', 404, 'dataspace.no_such_file');
         }
         return this.open(row);
     }
@@ -4979,7 +5274,11 @@ export class DataSpace implements DataSpaceShape {
         if (driver === 'local') {
             return this.legacy;
         }
-        throw new DataError('This file is in object storage, which isn’t configured here (S3_ENDPOINT).', 503);
+        throw new DataError(
+            'This file is in object storage, which isn’t configured here (S3_ENDPOINT).',
+            503,
+            'dataspace.object_storage_off',
+        );
     }
     private key(driver: StorageDriver, userId: string, fileId: string) {
         return objectKey(driver, this.tenantId, userId, fileId);
@@ -5052,7 +5351,7 @@ export class DataSpace implements DataSpaceShape {
             if (driver === 's3') {
                 this.storageReachable = false;
             }
-            throw new DataError('File storage is unavailable; try again.', 503);
+            throw new DataError('File storage is unavailable; try again.', 503, 'dataspace.file_storage_unavailable');
         }
     }
     private folders(actor: AgentActor) {
@@ -5127,12 +5426,16 @@ export class DataSpace implements DataSpaceShape {
             .some((entry) => need === 'read' || entry.access === 'write');
         if (!access) {
             this.audit(actor, action, 'denied', { target: full });
-            throw new DataError(
-                need === 'write'
-                    ? `This socio may not write ${full}. Its own folder is ${ownFolder(actor.dotId)}; ask for a folder grant with data_request_access.`
-                    : `This socio may not read ${full}.`,
-                403,
-            );
+            throw need === 'write'
+                ? new DataError(
+                      `This socio may not write ${full}. Its own folder is ${ownFolder(actor.dotId)}; ask for a folder grant with data_request_access.`,
+                      403,
+                      'dataspace.socio_file_write_denied',
+                      { path: full, folder: ownFolder(actor.dotId) },
+                  )
+                : new DataError(`This socio may not read ${full}.`, 403, 'dataspace.socio_file_read_denied', {
+                      path: full,
+                  });
         }
         return full;
     }
@@ -5164,18 +5467,27 @@ export class DataSpace implements DataSpaceShape {
             path = this.dotPath(actor, rawPath, 'write');
         }
         if (data.length > this.limits.fileMaxBytes) {
-            throw new DataError(`Files can be at most ${Math.round(this.limits.fileMaxBytes / 1048576)} MB.`, 413);
+            throw new DataError(
+                `Files can be at most ${Math.round(this.limits.fileMaxBytes / 1048576)} MB.`,
+                413,
+                'dataspace.file_size_limit',
+                { max: Math.round(this.limits.fileMaxBytes / 1048576) },
+            );
         }
         // A shared computer's files are the socio's shared area (CB-224).
         const userId = dataOwner(actor);
         return this.exclusive(userId, async () => {
             const existing = await this.repos.files.at(userId, path);
             if (existing && options.create) {
-                throw new DataError(`There is a file at ${path} already.`, 409);
+                throw new DataError(`There is a file at ${path} already.`, 409, 'dataspace.file_exists', { path });
             }
             const used = this.usage(userId).totalBytes - (existing?.storedSize ?? 0);
             if (used + data.length + 32 > this.limits.userMaxBytes) {
-                throw new DataError('The data space is full. Delete datasets or files in the app.', 413);
+                throw new DataError(
+                    'The data space is full. Delete datasets or files in the app.',
+                    413,
+                    'dataspace.space_full_files',
+                );
             }
             const driver = this.objects.driver;
             const previous = existing && (await this.previousBytes(existing));
@@ -5301,6 +5613,8 @@ export class DataSpace implements DataSpaceShape {
             throw new DataError(
                 `${row.path} can't be read here, so replacing it would lose it. Save under another path, or delete it first (it is kept).`,
                 409,
+                'dataspace.file_unreadable_replace',
+                { path: row.path },
             );
         }
     }
@@ -5327,7 +5641,12 @@ export class DataSpace implements DataSpaceShape {
             // Moved to S3 while this read waited: read it from there.
             const again = await this.repos.files.withDeleted(id);
             if (attempt || !again || again.storage === driver) {
-                throw new DataError(`The contents of ${row.path} are missing.`, 404);
+                throw new DataError(
+                    `The contents of ${row.path} are missing.`,
+                    404,
+                    'dataspace.file_contents_missing',
+                    { path: row.path },
+                );
             }
             current = again;
         }
@@ -5351,12 +5670,14 @@ export class DataSpace implements DataSpaceShape {
             // files_copy names a company socio's shared folder `shared/<name>`;
             // its computer's token names the same file `<name>` (CB-361).
             const wanted = normalizePath(rawPath);
-            throw new DataError(
-                socioReach(actor) && wanted.startsWith(SHARED_FOLDER)
-                    ? `No file ${path}. A file files_copy put at ${wanted} is path ${wanted.slice(SHARED_FOLDER.length)} here, without ${SHARED_FOLDER}.`
-                    : `No file ${path}.`,
-                404,
-            );
+            throw socioReach(actor) && wanted.startsWith(SHARED_FOLDER)
+                ? new DataError(
+                      `No file ${path}. A file files_copy put at ${wanted} is path ${wanted.slice(SHARED_FOLDER.length)} here, without ${SHARED_FOLDER}.`,
+                      404,
+                      'dataspace.file_not_found_shared',
+                      { path, copied: wanted, here: wanted.slice(SHARED_FOLDER.length) },
+                  )
+                : new DataError(`No file ${path}.`, 404, 'dataspace.file_not_found', { path });
         }
         const data = await this.open(row);
         if (actor.kind !== 'user') {
@@ -5371,7 +5692,7 @@ export class DataSpace implements DataSpaceShape {
     async getFileById(actor: DataActor, fileId: string) {
         const row = await this.repos.files.byId(fileId);
         if (!row || row.ownerUserId !== actor.userId) {
-            throw new DataError('No such file.', 404);
+            throw new DataError('No such file.', 404, 'dataspace.no_such_file');
         }
         return this.getFile(actor, row.path);
     }
@@ -5445,7 +5766,7 @@ export class DataSpace implements DataSpaceShape {
         const fileId = await this.exclusive(userId, async () => {
             const row = await this.repos.files.at(userId, path);
             if (!row) {
-                throw new DataError(`No file ${path}.`, 404);
+                throw new DataError(`No file ${path}.`, 404, 'dataspace.file_not_found', { path });
             }
             await this.repos.files.markDeleted(row.id, {
                 at,
@@ -5480,7 +5801,11 @@ export class DataSpace implements DataSpaceShape {
      */
     async deleteFileAs(actor: AgentActor, rawPath: string) {
         if (actor.kind !== 'token' || actor.purpose !== 'computer' || !socioReach(actor) || actor.appId) {
-            throw new DataError('A data token can’t do this; the user does it in the app.', 403);
+            throw new DataError(
+                'A data token can’t do this; the user does it in the app.',
+                403,
+                'dataspace.token_user_only',
+            );
         }
         this.limitRate(actor);
         const path = this.dotPath(actor, rawPath, 'write', 'files_delete');
@@ -5496,13 +5821,13 @@ export class DataSpace implements DataSpaceShape {
         const moved = await this.exclusive(userId, async () => {
             const row = await this.repos.files.at(userId, from);
             if (!row) {
-                throw new DataError(`No file ${from}.`, 404);
+                throw new DataError(`No file ${from}.`, 404, 'dataspace.file_not_found', { path: from });
             }
             if (from === to) {
                 return row;
             }
             if (await this.repos.files.at(userId, to)) {
-                throw new DataError(`There is a file at ${to} already.`, 409);
+                throw new DataError(`There is a file at ${to} already.`, 409, 'dataspace.file_exists', { path: to });
             }
             const renamed = from.split('/').pop() !== to.split('/').pop();
             await this.repos.files.move(row.id, to, Date.now(), renamed);
@@ -5527,13 +5852,13 @@ export class DataSpace implements DataSpaceShape {
         const from = normalizePath(rawFrom, true);
         const to = normalizePath(rawTo, true);
         if (!from || !to) {
-            throw new DataError('Name the folder, e.g. reports/.');
+            throw new DataError('Name the folder, e.g. reports/.', 400, 'dataspace.folder_name_required');
         }
         if (from === to) {
             return 0;
         }
         if (to.startsWith(from)) {
-            throw new DataError('A folder can’t move into itself.');
+            throw new DataError('A folder can’t move into itself.', 400, 'dataspace.folder_into_itself');
         }
         const target = (path: string) => `${to}${path.slice(from.length)}`;
         const moved = await this.exclusive(userId, async () => {
@@ -5548,7 +5873,9 @@ export class DataSpace implements DataSpaceShape {
                 }
             }
             if (clash) {
-                throw new DataError(`There is a file at ${target(clash.path)} already.`, 409);
+                throw new DataError(`There is a file at ${target(clash.path)} already.`, 409, 'dataspace.file_exists', {
+                    path: target(clash.path),
+                });
             }
             const now = Date.now();
             // One unit of work (CB-110), as `also` writes through Media's
@@ -5594,12 +5921,18 @@ export class DataSpace implements DataSpaceShape {
         // literal `shared/` subfolder into its own folder (CB-268).
         if (to.startsWith(SHARED_FOLDER)) {
             if (actor.kind !== 'dot' || this.options.workspace.dot(actor.dotId)?.ownerId) {
-                throw new DataError(
-                    actor.kind === 'dot'
-                        ? `The ${SHARED_FOLDER} destination is only a company socio's shared computer folder; this socio doesn't have one. Its computer already reaches its own folder (dots/${actor.dotId}/), so copy to a plain path like "${to.slice(SHARED_FOLDER.length)}" instead.`
-                        : `The ${SHARED_FOLDER} destination is only a company socio's shared computer folder.`,
-                    400,
-                );
+                throw actor.kind === 'dot'
+                    ? new DataError(
+                          `The ${SHARED_FOLDER} destination is only a company socio's shared computer folder; this socio doesn't have one. Its computer already reaches its own folder (dots/${actor.dotId}/), so copy to a plain path like "${to.slice(SHARED_FOLDER.length)}" instead.`,
+                          400,
+                          'dataspace.shared_folder_socio_none',
+                          { folder: `dots/${actor.dotId}/`, path: to.slice(SHARED_FOLDER.length) },
+                      )
+                    : new DataError(
+                          `The ${SHARED_FOLDER} destination is only a company socio's shared computer folder.`,
+                          400,
+                          'dataspace.shared_folder_only',
+                      );
             }
             return this.putFile(
                 { ...actor, reach: 'socio' },
@@ -5912,14 +6245,14 @@ export class DataSpace implements DataSpaceShape {
     /** The shared area, or the same 404 as a socio that doesn't exist. */
     private requireShared(userId: string, dotId: string) {
         if (!this.canSeeShared(userId, dotId)) {
-            throw new DataError('Socio not found.', 404);
+            throw new DataError('Socio not found.', 404, 'dataspace.socio_not_found');
         }
         return sharedOwner(dotId);
     }
     private sharedDataset(dotId: string) {
         const row = this.scratch(sharedOwner(dotId), dotId, false);
         if (!row) {
-            throw new DataError('This socio has no shared dataset.', 404);
+            throw new DataError('This socio has no shared dataset.', 404, 'dataspace.socio_no_shared_dataset');
         }
         return row;
     }
@@ -6269,7 +6602,11 @@ export class DataSpace implements DataSpaceShape {
                     const actor: AgentActor = { kind: 'dot', userId, dotId };
                     const visible = widest(this.visible(actor).filter((item) => item.row.id === payload.datasetId));
                     if (!visible || visible.access !== 'write') {
-                        throw new DataError('The socio no longer has write access to this dataset.', 403);
+                        throw new DataError(
+                            'The socio no longer has write access to this dataset.',
+                            403,
+                            'dataspace.socio_write_revoked',
+                        );
                     }
                     const result = this.applyWrite(actor, visible.row, payload.write);
                     return `Done in “${visible.row.name}”: ${describeWrite(payload.write)}${'changes' in result ? ` (${String(result.changes)} change(s))` : ''}.`;

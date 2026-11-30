@@ -6,6 +6,7 @@ import { z } from 'zod';
 
 import { DataError } from '@socio/foundation/dataspace/data-error';
 import type { AppEnv } from '@socio/foundation/http/app-env';
+import { errorBody, errorParamsOf } from '@socio/foundation/http/error-body';
 import { EMBED_MEDIA_ID } from '@socio/shared/embed-card';
 import { MEDIA_LIMITS, UPLOAD_HEADER } from '@socio/shared/media-types';
 
@@ -54,7 +55,7 @@ export function mediaRoutes(media: MediaService) {
     const views = mediaViews(media);
     const signedIn: MiddlewareHandler<AppEnv> = async (c, next) => {
         if (c.get('serviceKey') || c.get('dataToken')) {
-            return c.json({ error: 'Sign in to the app to use files.' }, 403);
+            return c.json({ error: 'Sign in to the app to use files.', code: 'media.sign_in_required' }, 403);
         }
         await next();
     };
@@ -71,16 +72,22 @@ export function mediaRoutes(media: MediaService) {
                 return c.json(result ?? { ok: true });
             } catch (error) {
                 if (error instanceof MediaError || error instanceof DataError) {
-                    return c.json({ error: error.message }, error.status);
+                    return c.json(
+                        error.code
+                            ? errorBody(error.message, error.code, errorParamsOf(error))
+                            : { error: error.message },
+                        error.status,
+                    );
                 }
                 throw error;
             }
         };
-    const missing = (c: Context<AppEnv>) => c.json({ error: 'Attachment not found.' }, 404);
+    const missing = (c: Context<AppEnv>) =>
+        c.json({ error: 'Attachment not found.', code: 'media.attachment_not_found' }, 404);
     const body = async <T>(c: Context<AppEnv>, schema: z.ZodType<T>) => {
         const parsed = schema.safeParse(await c.req.json().catch(() => null));
         if (!parsed.success) {
-            throw new MediaError('Invalid request.');
+            throw new MediaError('Invalid request.', 400, 'media.invalid_request');
         }
         return parsed.data;
     };
@@ -127,6 +134,8 @@ export function mediaRoutes(media: MediaService) {
                     c.json(
                         {
                             error: `Files can be at most ${Math.round(media.data.limits.fileMaxBytes / MB)} MB.`,
+                            code: 'media.file_too_large',
+                            params: { max: Math.round(media.data.limits.fileMaxBytes / MB) },
                         },
                         413,
                     ),
@@ -139,20 +148,22 @@ export function mediaRoutes(media: MediaService) {
                 throw new MediaError(
                     `Upload the file's bytes as application/octet-stream with ${UPLOAD_HEADER}: 1.`,
                     415,
+                    'media.upload_format',
+                    { header: UPLOAD_HEADER },
                 );
             }
             const purpose = c.req.query('purpose');
             if (purpose !== 'attachment' && purpose !== 'file') {
-                throw new MediaError('Say what the upload is for (purpose).');
+                throw new MediaError('Say what the upload is for (purpose).', 400, 'media.upload_purpose');
             }
             let name: string;
             try {
                 name = decodeURIComponent(c.req.header('x-file-name') ?? '');
             } catch {
-                throw new MediaError('The file name is not readable.');
+                throw new MediaError('The file name is not readable.', 400, 'media.file_name_unreadable');
             }
             if (!name.trim() || name.length > 1000) {
-                throw new MediaError('Name the file (X-File-Name).');
+                throw new MediaError('Name the file (X-File-Name).', 400, 'media.file_name_missing');
             }
             const bytes = new Uint8Array(await c.req.arrayBuffer());
             const result = await media.upload(c.get('user').id, {
@@ -183,7 +194,7 @@ export function mediaRoutes(media: MediaService) {
             const { data } = await media.content(row).catch((error: unknown) => {
                 // The file was deleted under it: the bubble shows "Removed".
                 if (error instanceof DataError && error.status === 404) {
-                    throw new MediaError('Attachment not found.', 404);
+                    throw new MediaError('Attachment not found.', 404, 'media.attachment_not_found');
                 }
                 throw error;
             });
@@ -217,7 +228,7 @@ export function mediaRoutes(media: MediaService) {
                   })
                 : undefined;
             if (!found) {
-                return c.json({ error: 'Media not found.' }, 404);
+                return c.json({ error: 'Media not found.', code: 'media.media_not_found' }, 404);
             }
             return serve(c, found.data, found.file.name, 'private, no-cache');
         }),
@@ -230,7 +241,7 @@ export function mediaRoutes(media: MediaService) {
         handle((c) => {
             const query = listQuery.safeParse(c.req.query());
             if (!query.success) {
-                throw new MediaError('Invalid request.');
+                throw new MediaError('Invalid request.', 400, 'media.invalid_request');
             }
             return views.mediaView(c.get('user').id, query.data);
         }),

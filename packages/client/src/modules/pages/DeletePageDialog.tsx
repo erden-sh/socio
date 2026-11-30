@@ -6,6 +6,7 @@ import type { PageSummary } from '@socio/shared/pages/page-library';
 import { isAdmin } from '@socio/shared/roles';
 import type { User } from '@socio/shared/types';
 
+import { useErrorText } from '../../i18n/error-text';
 import { onDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
 
@@ -59,6 +60,7 @@ function DeletePageConfirm({
     onDeleted: (ids: string[]) => void;
 }) {
     const { t } = useTranslation(['pages.dialogs', 'spaces.nav']);
+    const message = useErrorText();
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
     const subpages = subpagesOf(page, pages);
@@ -76,7 +78,7 @@ function DeletePageConfirm({
             toast.success(t('pages.dialogs:delete.deleted', { title }));
             onDeleted(deleted);
         } catch (cause) {
-            setError(cause instanceof Error ? cause.message : t('pages.dialogs:delete.failed'));
+            setError(message(cause, t('pages.dialogs:delete.failed')));
         } finally {
             setBusy(false);
         }

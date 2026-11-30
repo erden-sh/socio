@@ -9,6 +9,7 @@ import { TraceTimes } from '@socio/shared/runs/trace-times';
 import type { MessageAuthor } from '@socio/shared/types';
 
 import { useCursorList } from '../../components/infinite-list/use-cursor-list';
+import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 import { useCrumbTitle } from '../../shell/crumb-title';
 import { chatColumn } from '../chat/chat-chrome';
@@ -147,6 +148,7 @@ export function TranscriptPage({
     via: string | null;
 }) {
     const { t } = useTranslation(['operations.transcript', 'operations']);
+    const message = useErrorText();
     const about = useAbout();
     const { timeZone } = useOpsSettings();
     const via = asked && ACCESS_VIA.test(asked) ? asked : 'link';
@@ -165,11 +167,11 @@ export function TranscriptPage({
             .then((view) => !controller.signal.aborted && setChat(view))
             .catch((e: unknown) => {
                 if (!controller.signal.aborted) {
-                    setError(e instanceof Error ? e.message : t('operations.transcript:open-failed'));
+                    setError(message(e, t('operations.transcript:open-failed')));
                 }
             });
         return () => controller.abort();
-    }, [threadId, via, t]);
+    }, [threadId, via, t, message]);
     useCrumbTitle(threadId, chat?.title ?? t('operations:crumbs.chat'));
     return (
         <OperationsLayout

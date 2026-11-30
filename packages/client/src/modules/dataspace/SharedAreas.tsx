@@ -6,6 +6,7 @@ import { useTranslation } from '@socio/i18n/react';
 import type { SharedAreaView, SharedOrigin } from '@socio/shared/data-types';
 
 import { ConfirmDelete } from '../../components/confirm-delete';
+import { useErrorText } from '../../i18n/error-text';
 import { onDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
 
@@ -170,6 +171,7 @@ const DeleteSharedItem = onDemand(
         reload: () => Promise<unknown>;
     }) {
         const { t } = useTranslation(['dataspace.dialogs']);
+        const message = useErrorText();
         return (
             <ConfirmDelete
                 title={t('dataspace.dialogs:shared-delete.title', { name: label })}
@@ -181,9 +183,7 @@ const DeleteSharedItem = onDemand(
                         onClose();
                         await reload();
                     } catch (error) {
-                        toast.error(
-                            error instanceof Error ? error.message : t('dataspace.dialogs:shared-delete.failed'),
-                        );
+                        toast.error(message(error, t('dataspace.dialogs:shared-delete.failed')));
                     }
                 }}
             >

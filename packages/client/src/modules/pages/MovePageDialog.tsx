@@ -5,6 +5,7 @@ import { useTranslation } from '@socio/i18n/react';
 import type { Page, PageSummary } from '@socio/shared/pages/page-library';
 import type { Space } from '@socio/shared/types';
 
+import { useErrorText } from '../../i18n/error-text';
 import { onDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
 
@@ -51,6 +52,7 @@ function MovePageConfirm({
     onMoved: (page: Page, moved: string[]) => void;
 }) {
     const { t } = useTranslation(['pages.dialogs', 'spaces.nav']);
+    const message = useErrorText();
     const titleOf = (item: Pick<PageSummary, 'title'>) => item.title.trim() || t('spaces.nav:untitled-page');
     const targets = spaces.filter((space) => space.id !== page.spaceId);
     const [to, setTo] = useState('');
@@ -79,7 +81,7 @@ function MovePageConfirm({
             toast.success(t('pages.dialogs:move.moved', { title, space: chosen.name }));
             onMoved(result.page, result.moved);
         } catch (cause) {
-            setError(cause instanceof Error ? cause.message : t('pages.dialogs:move.failed'));
+            setError(message(cause, t('pages.dialogs:move.failed')));
         } finally {
             setBusy(false);
         }

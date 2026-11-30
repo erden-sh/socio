@@ -132,7 +132,7 @@ it('searches every live Space for members and admins, or one Space', async () =>
     for (const space of [finance.id, 'nope']) {
         const response = await bob(`/spaces/search?q=travel&space=${space}`);
         expect(response.status).toBe(404);
-        expect(await response.json()).toEqual({ error: 'Space not found.' });
+        expect(await response.json()).toEqual({ error: 'Space not found.', code: 'pages.space_not_found' });
     }
     // Limits and offsets.
     for (const query of ['limit=0', 'limit=21', 'offset=-1', 'offset=181']) {

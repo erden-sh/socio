@@ -5,6 +5,7 @@ import { useTranslation } from '@socio/i18n/react';
 import type { GrantAccess, GrantView } from '@socio/shared/data-types';
 import type { Dot } from '@socio/shared/types';
 
+import { useErrorText } from '../../i18n/error-text';
 import { onDemand } from '../../i18n/on-demand';
 
 import { dotFolderId, fieldClass, listGrants, revokeGrant, saveGrant } from './media-api';
@@ -12,8 +13,6 @@ import { dotFolderId, fieldClass, listGrants, revokeGrant, saveGrant } from './m
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Skeleton } from '@/components/ui/skeleton';
-
-const failed = (e: unknown, fallback: string) => toast.error(e instanceof Error ? e.message : fallback);
 
 /**
  * "Dot access" for a folder: the data space's folder grants on it (and on
@@ -25,15 +24,20 @@ export const FolderAccess = onDemand(
     ['media.dialogs'],
     function FolderAccess({ folder, dots, onClose }: { folder: string; dots: readonly Dot[]; onClose: () => void }) {
         const { t } = useTranslation(['media.dialogs']);
-        // The latest t, for callbacks and effects that shouldn't run again when the language changes.
+        const message = useErrorText();
+        // The latest t and wording, for callbacks and effects that shouldn't run again when the language changes.
         const latestT = useRef(t);
         latestT.current = t;
+        const latestMessage = useRef(message);
+        latestMessage.current = message;
         const [grants, setGrants] = useState<GrantView[]>();
         const load = useCallback(
             () =>
                 listGrants()
                     .then(setGrants)
-                    .catch((e) => failed(e, latestT.current('media.dialogs:access.load-failed'))),
+                    .catch((e) =>
+                        toast.error(latestMessage.current(e, latestT.current('media.dialogs:access.load-failed'))),
+                    ),
             [],
         );
         useEffect(() => void load(), [load]);
@@ -47,7 +51,7 @@ export const FolderAccess = onDemand(
                 await saveGrant(dotId, folder, access);
                 await load();
             } catch (e) {
-                failed(e, latestT.current('media.dialogs:access.save-failed'));
+                toast.error(message(e, latestT.current('media.dialogs:access.save-failed')));
             }
         };
         const revoke = async (id: string) => {
@@ -55,7 +59,7 @@ export const FolderAccess = onDemand(
                 await revokeGrant(id);
                 await load();
             } catch (e) {
-                failed(e, latestT.current('media.dialogs:access.remove-failed'));
+                toast.error(message(e, latestT.current('media.dialogs:access.remove-failed')));
             }
         };
         return (

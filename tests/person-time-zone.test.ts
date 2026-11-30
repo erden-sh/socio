@@ -500,6 +500,7 @@ it('lets the person see and change their zone: checked, detected until they chan
     expect(refused.status).toBe(400);
     expect(await refused.json()).toEqual({
         error: 'Time zone must be a time zone name, like Europe/Madrid or America/New_York.',
+        code: 'memory.invalid_time_zone',
     });
     expect((await f.profileOf('alice'))?.fields.timezone).toBe('Europe/Madrid');
     // Changed by the person: theirs now, spelled as the database spells it.

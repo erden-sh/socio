@@ -100,7 +100,7 @@ export function pageTitlesView(source: PageViewSources, viewer: string): PageTit
 export function pageSearchView(source: PageViewSources, viewer: string, query: PageSearchQuery): PageSearchResult {
     const spaces = source.spaceAccess.readable({ userId: viewer }).map((space) => space.id);
     if (query.space !== undefined && !spaces.includes(query.space)) {
-        throw new PageError('Space not found.', 404);
+        throw new PageError('Space not found.', 404, 'pages.space_not_found');
     }
     return source.pages.search({
         query: query.q,

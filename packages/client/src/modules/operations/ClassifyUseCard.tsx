@@ -13,6 +13,7 @@ import {
 } from '@socio/shared/classify';
 import { formatNumber, numberFormat } from '@socio/shared/locale';
 
+import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 import { SettingsCard } from '../settings/AccountSettings';
 
@@ -71,6 +72,7 @@ export function ClassifyUseCard({
     extra,
 }: ClassifyUseCardProps) {
     const { t } = useTranslation(['operations.labeling']);
+    const message = useErrorText();
     const PATH = `/classify/uses/${use}`;
     const { timeZone } = useOpsSettings();
     const [view, setView] = useState<ClassifyUseView>();
@@ -103,7 +105,7 @@ export function ClassifyUseCard({
                 })
                 .catch((e: unknown) => {
                     if (!controller.signal.aborted) {
-                        setError(e instanceof Error ? e.message : t('operations.labeling:load-failed'));
+                        setError(message(e, t('operations.labeling:load-failed')));
                     }
                 });
         void load();
@@ -114,7 +116,7 @@ export function ClassifyUseCard({
                 clearInterval(timer);
             }
         };
-    }, [loaded, evaluating, PATH, t]);
+    }, [loaded, evaluating, PATH, t, message]);
 
     const percent = Number(threshold);
     const cap = Number(perDay);
@@ -133,7 +135,7 @@ export function ClassifyUseCard({
             loaded(await api<ClassifyUseView>(path, method, body));
             return true;
         } catch (e) {
-            setError(e instanceof Error ? e.message : t('operations.labeling:save-failed'));
+            setError(message(e, t('operations.labeling:save-failed')));
             return false;
         } finally {
             setBusy(false);
