@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 
+import { withErrorParams } from '@socio/foundation/http/error-body';
 import {
     CODE_GROUP_NAME,
     permissionStatements,
@@ -46,12 +47,16 @@ export function splitMemberRole(role: string | null | undefined): { base: string
 
 const joinRole = (base: string, groups: readonly string[]) => [base, ...groups].join(',');
 
+/** A group change refused, with its status and code (docs/I18N.md, "Error codes"); `params` stay out of logs. */
 export class GroupError extends Error {
     constructor(
         message: string,
         readonly status: 400 | 404 | 409,
+        readonly code: 'auth.group_not_found' | 'auth.group_name_taken' | 'auth.account_not_found',
+        params?: { name: string },
     ) {
         super(message);
+        withErrorParams(this, params);
     }
 }
 
@@ -197,7 +202,7 @@ export class WorkspaceGroups {
     private requireGroup(id: string) {
         const row = this.roleRow(id);
         if (!row) {
-            throw new GroupError('Group not found.', 404);
+            throw new GroupError('Group not found.', 404, 'auth.group_not_found');
         }
         return row;
     }
@@ -207,7 +212,7 @@ export class WorkspaceGroups {
             (row) => row.role !== except && (row.label ?? row.role).toLowerCase() === name.toLowerCase(),
         );
         if (taken) {
-            throw new GroupError(`There is already a group called “${name}”.`, 409);
+            throw new GroupError(`There is already a group called “${name}”.`, 409, 'auth.group_name_taken', { name });
         }
     }
 
@@ -246,7 +251,7 @@ export class WorkspaceGroups {
     get(id: string): Group {
         const group = this.list().find((entry) => entry.id === id);
         if (!group) {
-            throw new GroupError('Group not found.', 404);
+            throw new GroupError('Group not found.', 404, 'auth.group_not_found');
         }
         return group;
     }
@@ -326,7 +331,7 @@ export class WorkspaceGroups {
                 | { role: string | null }
                 | undefined;
             if (!account) {
-                throw new GroupError('Account not found.', 404);
+                throw new GroupError('Account not found.', 404, 'auth.account_not_found');
             }
             if (this.memberRole(accountId) === undefined) {
                 this.addMember(accountId, account.role);

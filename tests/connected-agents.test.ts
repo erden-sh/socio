@@ -679,6 +679,8 @@ it('refuses a token for another resource, and a request for another resource', a
     expect(answer.status).toBe(400);
     expect(await answer.json()).toEqual({
         error: `The agent must ask for this workspace's MCP endpoint, ${MCP}. Connect it to that address.`,
+        code: 'auth.consent_wrong_resource',
+        params: { resource: MCP },
     });
     expect(b.platform.agentGrants.listAll()).toHaveLength(1);
 });
