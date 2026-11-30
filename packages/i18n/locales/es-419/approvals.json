@@ -1,0 +1,8 @@
+{
+    "audit": {
+        "capability": "Capacidad",
+        "events": {
+            "executed": "Completado"
+        }
+    }
+}
