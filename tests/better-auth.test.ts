@@ -35,17 +35,21 @@ import { ASSIGNEE_DEACTIVATED } from '../src/server/issues/store.js';
 import { schemas } from '../src/server/modules/index.js';
 import type { Claim } from '../src/server/schedules/contract.js';
 import { scheduledTaskExecutor } from '../src/server/schedules/scheduled.js';
-import { TelegramChannel, UNLINKED_REPLY } from '../src/server/telegram/telegram-channel.js';
+import { TelegramChannel } from '../src/server/telegram/telegram-channel.js';
 import { telegramSignInLinks } from '../src/server/telegram/telegram-sign-in.js';
 
 import { FakeOidc } from './fixtures/fake-oidc.js';
 import { fakeTelegram } from './fixtures/fake-telegram.js';
 import { SoftAuthenticator } from './fixtures/soft-authenticator.js';
 import { LocalAgentRunner } from './helpers/runners.js';
+import { botEnglish } from './helpers/server-text.js';
 import { Store, WorkspaceStore } from './helpers/stores.js';
 import { telegramServices } from './helpers/telegram-channel.js';
 import { testDatabase } from './helpers/test-database.js';
 import { makeTestRuntime } from './helpers/test-runtime.js';
+
+/** The bot's words in en-US, as each test reads them. */
+const UNLINKED_REPLY = botEnglish('telegram.bot:link.how');
 
 const SECRET = 'test-session-secret-0123456789';
 const ORIGIN = 'http://localhost:4310';
@@ -1474,7 +1478,15 @@ async function withTelegram(env: Record<string, string> = {}) {
     });
     b.platform.useTelegram(channel);
     await channel.start();
-    b.provider.useSignInLinks([telegramSignInLinks(b.platform)]);
+    b.provider.useSignInLinks([
+        telegramSignInLinks({
+            get telegram() {
+                return b.platform.telegram;
+            },
+            workspace: b.platform.workspace,
+            text: channel.text,
+        }),
+    ]);
     cleanups.push(
         () => bot.close(),
         () => runner.close(),
@@ -1496,7 +1508,13 @@ async function withTelegram(env: Record<string, string> = {}) {
     });
     await b.workspace.telegram.redeem((await b.workspace.telegram.createCode('bob')).code, '4242');
     // CB-352: who a code reaches, so a relink to another Telegram kills it.
-    const sender = telegramSignInLinks(b.platform);
+    const sender = telegramSignInLinks({
+        get telegram() {
+            return b.platform.telegram;
+        },
+        workspace: b.platform.workspace,
+        text: channel.text,
+    });
     expect(await sender.recipient('bob')).toBe('4242');
     expect(await sender.recipient('alice')).toBeNull();
     const dms = () => bot.calls.filter((call) => call.method === 'sendMessage' && call.body.chat_id === 4242);

@@ -79,22 +79,32 @@ export const approvalButtons = (id: string): CallbackKeyboard => ({
     ],
 });
 
-/** Keep and Turn down, under a proposed memory. */
-export const memoryButtons = (id: string): CallbackKeyboard => ({
+/** Keep and Turn down, under a proposed memory; `labels` in the reader's words. */
+export const memoryButtons = (
+    id: string,
+    labels: { keep: string; turnDown: string } = { keep: 'Keep', turnDown: 'Turn down' },
+): CallbackKeyboard => ({
     inline_keyboard: [
-        [button('Keep', { kind: 'memory', keep: true, id }), button('Turn down', { kind: 'memory', keep: false, id })],
+        [
+            button(labels.keep, { kind: 'memory', keep: true, id }),
+            button(labels.turnDown, { kind: 'memory', keep: false, id }),
+        ],
     ],
 });
 
-/** One socio per row, the current one checked. */
+/**
+ * One socio per row, the current one checked; `yours` names a personal
+ * socio ("Mingo (yours)"), in the reader's words.
+ */
 export const socioButtons = (
     dots: ReadonlyArray<{ id: string; name: string; personal: boolean }>,
     current: string | undefined,
+    yours: (name: string) => string = (name) => `${name} (yours)`,
 ): CallbackKeyboard => ({
     inline_keyboard: dots
         .filter((dot) => ID.test(dot.id))
         .map((dot) => [
-            button(`${dot.id === current ? '✓ ' : ''}${dot.name}${dot.personal ? ' (yours)' : ''}`, {
+            button(`${dot.id === current ? '✓ ' : ''}${dot.personal ? yours(dot.name) : dot.name}`, {
                 kind: 'socio',
                 dotId: dot.id,
             }),

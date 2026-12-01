@@ -6,17 +6,20 @@ import type { MessageReactionUpdated, ReactionType } from 'grammy/types';
 import type { ChatSkill } from '@socio/foundation/skills/chat-skill';
 import { memoryButtons, parseButton, socioButtons, type TelegramButton } from '@socio/foundation/telegram/buttons';
 import type { ReactionKind } from '@socio/shared/chat/reactions';
+import { cutText } from '@socio/shared/graphemes';
 import { compareText, lowerText } from '@socio/shared/locale';
 import type { MemoryItem } from '@socio/shared/memory';
 import { TELEGRAM_DM_COMMAND_NAMES, TELEGRAM_DM_COMMANDS, type TelegramCommand } from '@socio/shared/telegram-commands';
 
 import { ApprovalError, type ApprovalsShape } from '../approvals/contract.js';
+import type { ServerT, ServerTextShape } from '../i18n/contract.js';
 import type { TopicsShape } from '../rooms/contract.js';
 import type { JobsShape, LongRunsShape } from '../schedules/contract.js';
 import type { RunnerShape } from '../turns/contract.js';
 
 import type { TelegramStore, TelegramTurnServices, TelegramWorkspace } from './slices.js';
 import { jobsReply } from './telegram-jobs.js';
+import { botTFor } from './telegram-text.js';
 
 /**
  * A direct message with the bot as a full client of the workspace's
@@ -57,8 +60,8 @@ export interface TelegramDirectDeps {
     skills: () => Promise<readonly ChatSkill[]>;
     /** The bot's @username, once known. */
     botUsername: () => string | undefined;
-    /** What an unlinked sender is told. */
-    unlinked: string;
+    /** The bot's words, in each reader's language (`telegram.bot`). */
+    text: ServerTextShape;
 }
 
 /** A DM conversation's binding key, as `ChannelTurnAgent.threadFor` makes it. */
@@ -67,11 +70,10 @@ export const dmBindingKey = (chatId: string, userId: string) => `tg:${chatId}:dm
 /** No link preview: Telegram would fetch the link. */
 const QUIET = { link_preview_options: { is_disabled: true } } as const;
 
-export const BUSY_SWITCH_REPLY = 'An answer is in progress. Send /stop first, or wait for it to finish.';
-export const NOTHING_RUNNING_REPLY = 'Nothing is running here.';
-export const STOPPING_REPLY = 'Stopping the answer in progress.';
-export const ALREADY_NEW_REPLY = 'This conversation is new already: just write your message.';
-export const NO_PROPOSALS_REPLY = 'No proposed memories wait for you.';
+/** A socio's switch refused while its answer runs: the buttons stay, for once it is done. */
+class Busy {
+    constructor(readonly text: string) {}
+}
 
 /** The proposals `/memories` shows at once; the rest are in the app. */
 const PROPOSALS_SHOWN = 10;
@@ -196,59 +198,62 @@ export class TelegramDirect {
         }
         const userId = await this.deps.userFor(String(from.id));
         if (!userId) {
-            await ctx.reply(this.deps.unlinked);
+            await ctx.reply(botTFor(this.deps.text, { languageCode: from.language_code })('telegram.bot:link.how'));
             return;
         }
         const chatId = String(ctx.chat.id);
+        const t = botTFor(this.deps.text, { userId });
         const reply = (text: string, extra: object = {}) => ctx.reply(text, { ...QUIET, ...extra });
         switch (command.name) {
             case 'new':
-                await reply(await this.startNew(chatId, userId));
+                await reply(await this.startNew(chatId, userId, t));
                 return;
             case 'stop':
-                await reply(await this.stop(chatId, userId));
+                await reply(await this.stop(chatId, userId, t));
                 return;
             case 'socio':
                 if (command.rest) {
-                    await reply(await this.chooseByName(chatId, userId, command.rest));
+                    await reply(said(await this.chooseByName(chatId, userId, command.rest, t)));
                     return;
                 }
-                await this.offerSocios(chatId, userId, reply);
+                await this.offerSocios(chatId, userId, reply, t);
                 return;
             case 'memories':
-                await this.offerProposals(userId, reply);
+                await this.offerProposals(userId, reply, t);
                 return;
             case 'jobs':
-                await reply(await jobsReply(this.deps.services(), userId));
+                await reply(await jobsReply(this.deps.services(), userId, t));
                 return;
         }
     }
 
     /** `/new`: a new conversation with the socio of the current one. */
-    private async startNew(chatId: string, userId: string) {
+    private async startNew(chatId: string, userId: string, t: ServerT) {
         const { workspace, runner } = this.deps;
         const threadId = await this.thread(chatId, userId);
         if (threadId && runner.activeRunId(threadId)) {
-            return BUSY_SWITCH_REPLY;
+            return t('telegram.bot:direct.busy');
         }
         const current = threadId ? workspace.thread(threadId) : undefined;
         const dotId = current && workspace.canUseDot(userId, current.dotId) ? current.dotId : this.deps.dotId();
         // Nothing said yet: the next message starts it anyway.
         if (!current || (current.dotId === dotId && !runner.hasHistory(current.id))) {
-            return ALREADY_NEW_REPLY;
+            return t('telegram.bot:direct.new');
         }
         await this.startConversation(chatId, userId, dotId);
-        return `New conversation with ${workspace.dot(dotId)!.name}. Your earlier ones stay in Socio.`;
+        return t('telegram.bot:direct.started', { socio: workspace.dot(dotId)!.name });
     }
 
     /** `/stop`: stops the turn running in this conversation, as Stop does. */
-    private async stop(chatId: string, userId: string) {
+    private async stop(chatId: string, userId: string, t: ServerT) {
         const threadId = await this.thread(chatId, userId);
         const runId = threadId && this.deps.runner.activeRunId(threadId);
         if (!threadId || !runId) {
-            return NOTHING_RUNNING_REPLY;
+            return t('telegram.bot:direct.nothing');
         }
-        return (await this.deps.runner.stop({ threadId, runId })) ? STOPPING_REPLY : 'It is stopping already.';
+        return (await this.deps.runner.stop({ threadId, runId }))
+            ? t('telegram.bot:direct.stopping')
+            : t('telegram.bot:direct.stopping', { context: 'already' });
     }
 
     /** The socio of this person's DM conversation, if it is still usable. */
@@ -262,24 +267,27 @@ export class TelegramDirect {
         chatId: string,
         userId: string,
         reply: (text: string, extra?: object) => Promise<unknown>,
+        t: ServerT,
     ) {
         const dots = this.deps.workspace.dotsFor(userId).slice(0, SOCIOS_SHOWN);
         const current = await this.currentDot(chatId, userId);
-        const name = this.deps.workspace.dot(current)?.name ?? 'a socio';
+        const socio = this.deps.workspace.dot(current)?.name;
+        const named = socio === undefined ? { context: 'unknown' } : { socio };
         if (dots.length < 2) {
-            await reply(`You are talking to ${name}, the only socio you can use.`);
+            await reply(t('telegram.bot:direct.only', named));
             return;
         }
-        await reply(`You are talking to ${name}. Choose a socio:`, {
+        await reply(t('telegram.bot:direct.choose', named), {
             reply_markup: socioButtons(
                 dots.map((dot) => ({ ...dot, personal: !!dot.ownerId })),
                 current,
+                (name) => t('telegram.bot:direct.yours', { socio: name }),
             ),
         });
     }
 
     /** `/socio <name>`: that socio, by its name or the start of it. */
-    private async chooseByName(chatId: string, userId: string, name: string) {
+    private async chooseByName(chatId: string, userId: string, name: string, t: ServerT) {
         const wanted = lowerText(name);
         const dots = this.deps.workspace.dotsFor(userId);
         const exact = dots.filter((dot) => lowerText(dot.name) === wanted);
@@ -287,31 +295,31 @@ export class TelegramDirect {
         const found = exact.length === 1 ? exact : started;
         if (found.length !== 1) {
             return found.length
-                ? `More than one socio’s name starts with “${name}”: ${found
-                      .map((dot) => dot.name)
-                      .sort(compareText)
-                      .join(', ')}. Send /socio to choose one.`
-                : `No socio you can use is called “${name}”. Send /socio to choose one.`;
+                ? t('telegram.bot:direct.ambiguous', {
+                      name,
+                      names: found.map((dot) => dot.name).sort(compareText),
+                  })
+                : t('telegram.bot:direct.unknown', { name });
         }
-        return this.switchTo(chatId, userId, found[0].id);
+        return this.switchTo(chatId, userId, found[0].id, t);
     }
 
     /** A new conversation with another socio; the earlier one stays. */
-    private async switchTo(chatId: string, userId: string, dotId: string) {
+    private async switchTo(chatId: string, userId: string, dotId: string, t: ServerT): Promise<string | Busy> {
         const { workspace, runner } = this.deps;
         const dot = workspace.dot(dotId);
         if (!dot || !workspace.canUseDot(userId, dotId)) {
-            return 'That socio is not available to you.';
+            return t('telegram.bot:direct.unavailable');
         }
         const threadId = await this.thread(chatId, userId);
         if (threadId && runner.activeRunId(threadId)) {
-            return BUSY_SWITCH_REPLY;
+            return new Busy(t('telegram.bot:direct.busy'));
         }
         if ((await this.currentDot(chatId, userId)) === dotId) {
-            return `You are talking to ${dot.name} already.`;
+            return t('telegram.bot:direct.already', { socio: dot.name });
         }
         await this.startConversation(chatId, userId, dotId);
-        return `Now talking to ${dot.name}, in a new conversation. Your earlier ones stay in Socio.`;
+        return t('telegram.bot:direct.switched', { socio: dot.name });
     }
 
     /**
@@ -335,32 +343,37 @@ export class TelegramDirect {
     }
 
     /** `/memories`: each proposal waiting for the person, with its buttons. */
-    private async offerProposals(userId: string, reply: (text: string, extra?: object) => Promise<unknown>) {
+    private async offerProposals(
+        userId: string,
+        reply: (text: string, extra?: object) => Promise<unknown>,
+        t: ServerT,
+    ) {
         const proposals = (await this.deps.store.memoryItems.list(userId)).filter(
             (memory) => memory.status === 'proposed',
         );
         if (!proposals.length) {
-            await reply(NO_PROPOSALS_REPLY);
+            await reply(t('telegram.bot:memories.none'));
             return;
         }
-        await reply(
-            proposals.length === 1
-                ? 'A proposed memory waits for you:'
-                : `${proposals.length} proposed memories wait for you:`,
-        );
+        await reply(t('telegram.bot:memories.waiting', { count: proposals.length }));
         for (const memory of proposals.slice(0, PROPOSALS_SHOWN)) {
-            await reply(proposalText(memory), {
-                reply_markup: memoryButtons(memory.id),
+            await reply(proposalText(memory, t), {
+                reply_markup: proposalButtons(memory.id, t),
             });
         }
         if (proposals.length > PROPOSALS_SHOWN) {
-            await reply(`And ${proposals.length - PROPOSALS_SHOWN} more in ${this.memoriesLink()}.`);
+            await reply(
+                t('telegram.bot:memories.more', {
+                    count: proposals.length - PROPOSALS_SHOWN,
+                    where: this.memoriesLink(t),
+                }),
+            );
         }
     }
 
-    private memoriesLink() {
+    private memoriesLink(t: ServerT) {
         const origin = this.deps.services().appOrigin;
-        return origin ? `${origin.replace(/\/$/, '')}/memories` : 'Memories in Socio';
+        return origin ? `${origin.replace(/\/$/, '')}/memories` : t('telegram.bot:memories.where');
     }
 
     /**
@@ -375,14 +388,15 @@ export class TelegramDirect {
                 memory.createdAt >= since &&
                 !this.offered.has(memory.id),
         );
+        const t = botTFor(this.deps.text, { userId });
         for (const memory of proposals.slice(0, PROPOSALS_SHOWN)) {
             this.offered.add(memory.id);
             if (this.offered.size > 2000) {
                 this.offered.delete(this.offered.values().next().value!);
             }
-            await api.sendMessage(Number(chatId), proposalText(memory), {
+            await api.sendMessage(Number(chatId), proposalText(memory, t), {
                 ...QUIET,
-                reply_markup: memoryButtons(memory.id),
+                reply_markup: proposalButtons(memory.id, t),
             });
         }
     }
@@ -400,9 +414,10 @@ export class TelegramDirect {
         const action = parseButton(query.data);
         const userId = query.from.is_bot || !action ? undefined : await this.deps.userFor(String(query.from.id));
         if (!action || !userId) {
+            const t = botTFor(this.deps.text, { languageCode: query.from.language_code });
             await ctx
                 .answerCallbackQuery({
-                    text: action ? this.deps.unlinked : 'This button no longer works.',
+                    text: cutText(t(action ? 'telegram.bot:link.how' : 'telegram.bot:buttons.stale'), NOTICE_MAX),
                     show_alert: !!action,
                 })
                 .catch(() => {});
@@ -412,8 +427,8 @@ export class TelegramDirect {
         const chat = query.message?.chat;
         const chatId =
             chat?.type === 'private' && String(chat.id) === String(query.from.id) ? String(chat.id) : undefined;
-        const { notice, outcome } = await this.act(action, userId, chatId);
-        await ctx.answerCallbackQuery({ text: notice }).catch(() => {});
+        const { notice, outcome } = await this.act(action, userId, chatId, botTFor(this.deps.text, { userId }));
+        await ctx.answerCallbackQuery({ text: cutText(notice, NOTICE_MAX) }).catch(() => {});
         const text = query.message && 'text' in query.message ? query.message.text : undefined;
         if (outcome !== undefined && text) {
             await ctx.editMessageText(`${text}\n\n${outcome}`, QUIET).catch(() => {});
@@ -424,17 +439,18 @@ export class TelegramDirect {
         action: TelegramButton,
         userId: string,
         chatId: string | undefined,
+        t: ServerT,
     ): Promise<{ notice: string; outcome?: string }> {
         switch (action.kind) {
             case 'approval': {
                 const approvals = this.deps.services().approvals;
                 if (!approvals) {
-                    return { notice: 'Approvals are not available here.' };
+                    return { notice: t('telegram.bot:approval.unavailable') };
                 }
                 try {
                     // From a message: a carded request is refused.
                     await approvals.decide(action.id, userId, action.approve, 'message');
-                    const done = action.approve ? 'Approved.' : 'Denied.';
+                    const done = t(action.approve ? 'telegram.bot:approval.approved' : 'telegram.bot:approval.denied');
                     return { notice: done, outcome: done };
                 } catch (error) {
                     if (!(error instanceof ApprovalError)) {
@@ -445,9 +461,12 @@ export class TelegramDirect {
                         error.status === 404
                             ? undefined
                             : await approvals.get(action.id, userId).catch(() => undefined);
+                    // The approvals' own English: their codes' words are the web's (`errors`).
                     return {
                         notice: error.message,
-                        ...(view && view.status !== 'pending' ? { outcome: `Already ${view.status}.` } : {}),
+                        ...(view && view.status !== 'pending'
+                            ? { outcome: t('telegram.bot:approval.already', { context: view.status }) }
+                            : {}),
                     };
                 }
             }
@@ -455,19 +474,22 @@ export class TelegramDirect {
                 const memories = this.deps.store.memoryItems;
                 const memory = await memories.get(action.id, userId);
                 if (!memory) {
-                    return { notice: 'That memory is gone.', outcome: 'Gone.' };
+                    return {
+                        notice: t('telegram.bot:memories.gone'),
+                        outcome: t('telegram.bot:memories.gone_outcome'),
+                    };
                 }
                 if (memory.status !== 'proposed') {
                     return {
-                        notice: 'You already kept it.',
-                        outcome: 'Kept: it is in use.',
+                        notice: t('telegram.bot:memories.kept_already'),
+                        outcome: t('telegram.bot:memories.kept_already_outcome'),
                     };
                 }
                 if (action.keep) {
                     await memories.approve(action.id, userId);
                     return {
-                        notice: 'Kept.',
-                        outcome: 'Kept: it is in use from now on.',
+                        notice: t('telegram.bot:memories.kept'),
+                        outcome: t('telegram.bot:memories.kept_outcome'),
                     };
                 }
                 await memories.forget(action.id, userId);
@@ -478,15 +500,16 @@ export class TelegramDirect {
                     targetKind: 'memory',
                     targetId: action.id,
                 });
-                return { notice: 'Turned down.', outcome: 'Turned down.' };
+                const turned = t('telegram.bot:memories.turned_down');
+                return { notice: turned, outcome: turned };
             }
             case 'socio': {
                 if (!chatId) {
-                    return { notice: 'Choose a socio in a direct message.' };
+                    return { notice: t('telegram.bot:direct.in_direct') };
                 }
-                const text = await this.switchTo(chatId, userId, action.dotId);
+                const text = await this.switchTo(chatId, userId, action.dotId, t);
                 // Busy: the buttons stay, for once the answer is done.
-                return text === BUSY_SWITCH_REPLY ? { notice: text } : { notice: text.slice(0, 200), outcome: text };
+                return text instanceof Busy ? { notice: text.text } : { notice: text, outcome: text };
             }
         }
     }
@@ -532,4 +555,15 @@ export class TelegramDirect {
 }
 
 /** A proposed memory, as the person decides on it. */
-const proposalText = (memory: Pick<MemoryItem, 'text'>) => `Remember this about you?\n“${memory.text}”`;
+const proposalText = (memory: Pick<MemoryItem, 'text'>, t: ServerT) =>
+    t('telegram.bot:memories.proposal', { memory: memory.text });
+
+/** Keep and Turn down, in the person's words. */
+const proposalButtons = (id: string, t: ServerT) =>
+    memoryButtons(id, { keep: t('telegram.bot:memories.keep'), turnDown: t('telegram.bot:memories.turn_down') });
+
+/** A switch's answer as a reply: a refused one says why all the same. */
+const said = (answer: string | Busy) => (answer instanceof Busy ? answer.text : answer);
+
+/** The most a button's notice (`answerCallbackQuery`) shows: Telegram's 200 characters. */
+const NOTICE_MAX = 200;

@@ -53,18 +53,18 @@ import { Bot, InputFile, type Context } from 'grammy';
 import type { InlineKeyboardMarkup } from 'grammy/types';
 import { concatMap, defer, map, of, switchMap, tap, type Observable, type OperatorFunction } from 'rxjs';
 
-import { TURN_FAILURE_MESSAGES, reportFailure, safeFailure } from '@socio/foundation/observability/failures';
+import { reportFailure, safeFailure } from '@socio/foundation/observability/failures';
 import { topicKey } from '@socio/foundation/rooms/topic-keys';
 import { isOwnButton } from '@socio/foundation/telegram/buttons';
 import { teamOwner } from '@socio/foundation/telegram/team-owner';
 import { senderOf as senderNamed, withSender } from '@socio/foundation/workspace/client-messages';
 import { threadRunning } from '@socio/shared/chat/thread-running';
 
+import type { ServerT, ServerTextShape } from '../i18n/contract.js';
 import type { TelegramConversationKind } from '../integrations/contract.js';
-import { DRAINING_MESSAGE } from '../runtime/contract.js';
 import type { RunnerShape } from '../turns/contract.js';
 
-import { NO_TEXT_REPLY, type ChannelShape, type TelegramSettings } from './contract.js';
+import type { ChannelShape, TelegramSettings } from './contract.js';
 import type { TelegramStore, TelegramTurnServices, TelegramWorkspace } from './slices.js';
 import { routeFileDownloads } from './telegram-files.js';
 import {
@@ -83,10 +83,8 @@ import { TELEGRAM_INGRESS_METADATA, type TelegramStatus } from '@socio/shared/ty
 
 import type { TopicRoute } from '../rooms/contract.js';
 
+import { botTFor, failureText, plainPost, plainPostText, silentText, type BotReader } from './telegram-text.js';
 import {
-    BIND_HOW_REPLY,
-    BIND_IN_TOPIC_REPLY,
-    BIND_NOT_LINKED_REPLY,
     TOPIC_NOTICES,
     addressesBot,
     bindCommandOf,
@@ -125,17 +123,12 @@ export function telegramFromEnv(env: Record<string, string | undefined>): Telegr
     };
 }
 
-export const UNLINKED_REPLY =
-    'Link your Socio account first: in the app, choose Telegram in the sidebar, then Link Telegram.';
-export const PAUSED_REPLY = 'Socio is paused. An admin can resume it in the app.';
-export const FAILED_REPLY = TURN_FAILURE_MESSAGES.failed;
-export const DRAINING_REPLY = DRAINING_MESSAGE;
-export const BUSY_REPLY = 'This conversation is already answering in the app. Try again when it finishes.';
 /** The most arrival times kept for one conversation's waiting messages. */
 const MAX_ARRIVALS = 200;
 const INBOUND_DEDUP_TTL_MS = TELEGRAM_INGRESS_TTL_MS;
 const MAX_INBOUND_DEDUP = 2000;
-export const QUEUED_REPLY = 'Queued. I’ll reply after the current answer.';
+/** The most Telegram accounts whose language code is kept (`languages`). */
+const MAX_LANGUAGES = 2000;
 /** How often the command menu is checked for changed skills (CB-145). */
 const MENU_REFRESH_MS = 60_000;
 type QueueReceipt = {
@@ -195,7 +188,7 @@ interface TurnDeps {
     /** Whether a group chat is a forum (has topics). */
     isForum?: (chatId: string) => boolean;
     /** A turn in this conversation ended with a RUN_ERROR carrying `message`. */
-    onFailed?: (conversationKey: string, message: string) => void;
+    onFailed?: (conversationKey: string, message: string, code?: string) => void;
     /** The runner accepted a turn after its newly captured messages were consumed. */
     onRunning?: (conversationKey: string) => void;
     signIngress?: (threadId: string, messageId: string, ingress: TelegramIngress) => string | undefined;
@@ -238,14 +231,6 @@ export class TopicRefusedError extends Error {
         super('This topic’s room does not take this message.');
         this.name = 'TopicRefusedError';
     }
-}
-
-/**
- * What a turn that showed no text says instead, naming the tools it called.
- */
-export function silentReply(tools: string[]) {
-    const names = [...new Set(tools)].slice(0, 5);
-    return names.length ? `${NO_TEXT_REPLY} Tools used: ${names.join(', ')}.` : NO_TEXT_REPLY;
 }
 
 /**
@@ -585,7 +570,7 @@ export class ChannelTurnAgent extends AbstractAgent {
                     if (event.type !== EventType.RUN_ERROR) {
                         return event;
                     }
-                    this.deps.onFailed?.(key, (event as RunErrorEvent).message);
+                    this.deps.onFailed?.(key, (event as RunErrorEvent).message, (event as RunErrorEvent).code);
                     return {
                         type: EventType.RUN_FINISHED,
                         threadId,
@@ -652,6 +637,11 @@ export interface TelegramChannelOptions extends TelegramTurnServices {
      * starts: they count as present there (`platform.notifications.presence`).
      */
     presence?: (userId: string, threadId: string) => void;
+    /**
+     * The bot's own words (`telegram.bot`), in the language of whoever it
+     * writes to: a linked person's own, else their Telegram app's.
+     */
+    text: ServerTextShape;
 }
 
 export class TelegramChannel implements ChannelShape {
@@ -666,10 +656,15 @@ export class TelegramChannel implements ChannelShape {
     private ignored = new Set<number>();
     /** Group chats seen with topics enabled. */
     private forums = new Set<string>();
-    /** Failure message of the turn in progress, by conversation key. */
-    private failed = new Map<string, string>();
-    /** What to say for a turn in progress that showed no text, by key. */
-    private silent = new Map<string, string>();
+    /** Failure message (and its kind) of the turn in progress, by conversation key. */
+    private failed = new Map<string, { message: string; code?: string }>();
+    /** The tools a turn in progress that showed no text used, by key. */
+    private silent = new Map<string, string[]>();
+    /**
+     * Telegram's `language_code` of the accounts that wrote lately, by
+     * Telegram ID: the language to answer someone no one linked in.
+     */
+    private languages = new Map<string, string>();
     private draining = false;
     /** Exact Telegram deliveries are suppressed before the adapter inserts them. */
     private inboundSeen = new Map<string, number>();
@@ -699,6 +694,23 @@ export class TelegramChannel implements ChannelShape {
      */
     useServices(services: TelegramServices) {
         this.services = services;
+    }
+
+    /** The bot's words (`telegram.bot`), for its job progress and sign-in messages. */
+    get text() {
+        return this.options.text;
+    }
+
+    /** `t` for a Telegram sender: their linked person's language, else their Telegram app's. */
+    private async senderT(from: Context['from']): Promise<ServerT> {
+        const userId = from && !from.is_bot ? await this.userFor(String(from.id)) : undefined;
+        return botTFor(this.options.text, { userId, languageCode: from?.language_code });
+    }
+
+    /** `t` for a reader known by their person, else by their Telegram ID's last language code. */
+    private readerT(userId: string | undefined, telegramId: string | undefined) {
+        const reader: BotReader = { userId, languageCode: telegramId ? this.languages.get(telegramId) : undefined };
+        return botTFor(this.options.text, reader);
     }
 
     private async acceptInbound(ctx: Context, next: () => Promise<void>) {
@@ -800,7 +812,8 @@ export class TelegramChannel implements ChannelShape {
             }
             entry.notified = true;
             void (async () => {
-                if (!(await this.userFor(entry.actorId))) {
+                const userId = await this.userFor(entry.actorId);
+                if (!userId) {
                     return;
                 }
                 if (
@@ -819,7 +832,7 @@ export class TelegramChannel implements ChannelShape {
                 entry.receiptAbort = new AbortController();
                 await api.sendMessage(
                     entry.target.chatId,
-                    QUEUED_REPLY,
+                    botTFor(this.options.text, { userId })('telegram.bot:turn.queued'),
                     {
                         ...(entry.target.messageThreadId === undefined
                             ? {}
@@ -981,6 +994,16 @@ export class TelegramChannel implements ChannelShape {
             return;
         }
         commandAsText(ctx, this.adapter?.botUsername);
+        // Who wrote, in what language, for a refusal sent from the turn's queue.
+        const sender = ctx.from;
+        if (sender && !sender.is_bot && sender.language_code) {
+            const id = String(sender.id);
+            this.languages.delete(id);
+            this.languages.set(id, sender.language_code);
+            if (this.languages.size > MAX_LANGUAGES) {
+                this.languages.delete(this.languages.keys().next().value!);
+            }
+        }
         if (chat.type !== 'private') {
             if (!this.options.settings.allowedChatIds.includes(String(chat.id))) {
                 // Setup aid: the ID (never the title or content) of an ignored chat.
@@ -1015,7 +1038,7 @@ export class TelegramChannel implements ChannelShape {
         // A topic's code belongs in the topic (CB-214), never in a socio's
         // conversation.
         if (/^\/bind(?:@\w+)?(?:\s|$)/i.test(text.trim())) {
-            await ctx.reply(BIND_IN_TOPIC_REPLY);
+            await ctx.reply((await this.senderT(ctx.from))('telegram.bot:bind.in_topic'));
             return;
         }
         const start = text.match(/^\/start(?:@\w+)?(?:\s+(\S+))?\s*$/);
@@ -1025,7 +1048,7 @@ export class TelegramChannel implements ChannelShape {
         }
         const code = start[1];
         if (!code) {
-            await ctx.reply(UNLINKED_REPLY);
+            await ctx.reply((await this.senderT(ctx.from))('telegram.bot:link.how'));
             return;
         }
         const from = ctx.from;
@@ -1033,12 +1056,16 @@ export class TelegramChannel implements ChannelShape {
             return;
         }
         const result = await this.options.workspace.telegram.redeem(code, String(from.id), from.username ?? null);
+        // Linked: in the language of the person it is linked to now.
+        const t = result.ok ? botTFor(this.options.text, { userId: result.userId }) : await this.senderT(from);
         await ctx.reply(
-            result.ok
-                ? 'Linked. You can message me here, or mention me in your team’s group.'
-                : result.reason === 'expired'
-                  ? 'That link expired. Create a new one in Socio.'
-                  : 'That link is not valid. Create a new one in Socio.',
+            t(
+                result.ok
+                    ? 'telegram.bot:link.done'
+                    : result.reason === 'expired'
+                      ? 'telegram.bot:link.expired'
+                      : 'telegram.bot:link.invalid',
+            ),
         );
     };
 
@@ -1096,8 +1123,9 @@ export class TelegramChannel implements ChannelShape {
                 username: from.username ?? null,
             }))
         ) {
+            const t = botTFor(this.options.text, { userId, languageCode: from.language_code });
             await ctx
-                .reply(TOPIC_NOTICES[reason], {
+                .reply(t(TOPIC_NOTICES[reason]), {
                     reply_parameters: { message_id: message.message_id },
                     link_preview_options: { is_disabled: true },
                 })
@@ -1145,17 +1173,18 @@ export class TelegramChannel implements ChannelShape {
                     link_preview_options: { is_disabled: true },
                 })
                 .catch(() => console.warn('Telegram: could not answer /bind.'));
+        const t = botTFor(this.options.text, { userId, languageCode: ctx.from?.language_code });
         const topics = this.services.topics;
         if (!topics) {
-            await reply(bindReply({ ok: false, reason: 'rooms_off' }));
+            await reply(bindReply({ ok: false, reason: 'rooms_off' }, t));
             return;
         }
         if (!code) {
-            await reply(BIND_HOW_REPLY);
+            await reply(t('telegram.bot:bind.how'));
             return;
         }
         if (!userId) {
-            await reply(BIND_NOT_LINKED_REPLY);
+            await reply(t('telegram.bot:bind.not_linked'));
             return;
         }
         const chatId = String(ctx.chat!.id);
@@ -1173,7 +1202,7 @@ export class TelegramChannel implements ChannelShape {
             topicId,
             groupAdmin,
         });
-        await reply(bindReply(result));
+        await reply(bindReply(result, t));
     }
 
     async start() {
@@ -1198,8 +1227,23 @@ export class TelegramChannel implements ChannelShape {
             dotId: () => this.dotId(),
             skills: () => this.options.skills.list(),
             botUsername: () => this.adapter?.botUsername,
-            unlinked: UNLINKED_REPLY,
+            text: this.options.text,
         });
+        // The channel's own words in a turn's conversation (`plainPost`): sent
+        // as plain text, where the adapter would render Markdown as HTML.
+        const adapterPost = adapter.post.bind(adapter);
+        adapter.post = async (target, ir) => {
+            const text = plainPostText(ir);
+            if (text === undefined) {
+                return adapterPost(target, ir);
+            }
+            const to = target as ReplyTarget;
+            const sent = await adapter.bot.api.sendMessage(to.chatId, text, {
+                ...(to.messageThreadId === undefined ? {} : { message_thread_id: to.messageThreadId }),
+                ...(to.replyToMessageId === undefined ? {} : { reply_parameters: { message_id: to.replyToMessageId } }),
+            });
+            return { id: `${sent.chat.id}:${sent.message_id}`, chatId: sent.chat.id, messageId: sent.message_id };
+        };
         // The messages that show a turn's reply in a direct message: what the
         // adapter's renderer sends there while the turn runs. The channel's
         // own messages (receipts, notices, buttons) carry a reply, a link
@@ -1291,8 +1335,8 @@ export class TelegramChannel implements ChannelShape {
                 userFor: this.userFor,
                 isForum: (chatId) => this.forums.has(chatId),
                 agentFor: this.options.agentFor,
-                onFailed: (key, message) => this.failed.set(key, message),
-                onSilent: (key, tools) => this.silent.set(key, silentReply(tools)),
+                onFailed: (key, message, code) => this.failed.set(key, { message, code }),
+                onSilent: (key, tools) => this.silent.set(key, tools),
                 onTurn: this.options.presence,
                 onThread: (key, turn) => this.turnThreads.set(key, turn),
                 receivedAt: (key, count) => this.received(key, count),
@@ -1319,21 +1363,23 @@ export class TelegramChannel implements ChannelShape {
                 entry.processing = true;
                 entry.receiptAbort?.abort();
             }
+            // In the sender's words: their person's language, else their Telegram app's.
+            const t = this.readerT(message.user?.id, message.actor.id);
             // Refused, the message stays queued for the conversation's next turn.
             const refuse = (reply: string) => {
                 this.refused(thread.conversationKey, message.operation?.logicalMessageId);
-                return thread.post(reply);
+                return thread.post(plainPost(reply));
             };
             if (this.draining) {
-                await refuse(DRAINING_REPLY);
+                await refuse(t('telegram.bot:turn.draining'));
                 return;
             }
             if (!message.user) {
-                await refuse(UNLINKED_REPLY);
+                await refuse(t('telegram.bot:link.how'));
                 return;
             }
             if (store.settings().paused) {
-                await refuse(PAUSED_REPLY);
+                await refuse(t('telegram.bot:turn.paused'));
                 return;
             }
             // Turns of one conversation run one at a time ('serial').
@@ -1346,10 +1392,15 @@ export class TelegramChannel implements ChannelShape {
                 this.shown.set(dm, []);
             }
             let reply: string | undefined;
+            const failure = () => {
+                const failed = this.failed.get(key);
+                return failed && failureText(t, failed.message, failed.code);
+            };
             try {
                 await thread.runAgent();
                 // A failure replaces whatever the turn showed; silence gets a note.
-                reply = this.failed.get(key) ?? this.silent.get(key);
+                const silent = this.silent.get(key);
+                reply = failure() ?? (silent && silentText(t, silent));
             } catch (error) {
                 const busy = threadRunning(error);
                 // A bound topic's room no longer takes this sender's message
@@ -1358,7 +1409,11 @@ export class TelegramChannel implements ChannelShape {
                 if (!busy && !topic) {
                     reportFailure('Telegram turn failed', [safeFailure(error)]);
                 }
-                reply = topic ? TOPIC_NOTICES[topic] : busy ? BUSY_REPLY : (this.failed.get(key) ?? FAILED_REPLY);
+                reply = topic
+                    ? t(TOPIC_NOTICES[topic])
+                    : busy
+                      ? t('telegram.bot:turn.busy')
+                      : (failure() ?? t('telegram.bot:failure.failed'));
             } finally {
                 this.activeReplies.delete(key);
                 this.failed.delete(key);
@@ -1370,7 +1425,7 @@ export class TelegramChannel implements ChannelShape {
                 );
             }
             if (reply) {
-                await thread.post(reply).catch(() => {});
+                await thread.post(plainPost(reply)).catch(() => {});
             }
         });
         this.channel = channel;
@@ -1540,7 +1595,8 @@ export class TelegramChannel implements ChannelShape {
     /**
      * Draining for a restart: stops polling, so Telegram keeps new messages
      * for the next process. Turns in progress finish; messages already
-     * received but not yet answered get DRAINING_REPLY.
+     * received but not yet answered are told to send them again
+     * (`telegram.bot:turn.draining`).
      */
     async drain() {
         this.draining = true;

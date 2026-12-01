@@ -4,6 +4,7 @@ import type { Message as TelegramMessage } from 'grammy/types';
 import type { ChatSkill } from '@socio/foundation/skills/chat-skill';
 import { ROOM_TOPIC_COMMAND, ROOM_TOPIC_COMMAND_DESCRIPTION } from '@socio/shared/rooms/room-telegram';
 
+import type { ServerKey, ServerT } from '../i18n/contract.js';
 import type { TopicRedeemResult } from '../rooms/contract.js';
 
 import { telegramMenu } from './telegram-direct.js';
@@ -18,62 +19,48 @@ import { telegramMenu } from './telegram-direct.js';
  * exactly as before.
  */
 
-/** Told once to someone not linked who addresses the bot in a bound topic. */
-export const TOPIC_UNLINKED_REPLY =
-    'This topic is a Socio room: only its members can talk to the socio here. Link your Socio account (in the app, choose Telegram in the sidebar), then ask a room admin to invite you.';
-/** Told once to a linked person who is not in the topic's room. */
-export const TOPIC_NOT_MEMBER_REPLY =
-    'This topic is a Socio room: only its members can talk to the socio here. Ask a room admin to invite you. Until then the socio doesn’t read your messages.';
-/** Told once while the topic's room takes no work (archived, unlinked, Rooms off). */
-export const TOPIC_CLOSED_REPLY =
-    'This topic’s Socio room isn’t taking messages now: it was archived or unlinked, or Rooms are turned off. The socio doesn’t read messages here until a room admin links the topic again.';
-
+/**
+ * What someone who addresses the bot in a bound topic is told, once, by
+ * why the socio won't read them: not linked, not in the topic's room, or
+ * the room takes no work (archived, unlinked, Rooms off).
+ */
 export const TOPIC_NOTICES = {
-    unlinked: TOPIC_UNLINKED_REPLY,
-    not_member: TOPIC_NOT_MEMBER_REPLY,
-    closed: TOPIC_CLOSED_REPLY,
-} as const;
+    unlinked: 'telegram.bot:topic.unlinked',
+    not_member: 'telegram.bot:topic.not_member',
+    closed: 'telegram.bot:topic.closed',
+} as const satisfies Record<string, ServerKey>;
 
-/** What `/bind` with no code says. */
-export const BIND_HOW_REPLY =
-    'Send the code from the room: a room admin gets it in Socio, from the room’s ⋯ menu, Telegram topic.';
-/** What `/bind` in a direct message says: the code goes in the topic. */
-export const BIND_IN_TOPIC_REPLY =
-    'Send the code in the forum topic you want to link, as an admin of that group, not here.';
-export const BIND_NOT_LINKED_REPLY =
-    'Link your Socio account first (in the app, choose Telegram in the sidebar), then send the code again.';
-
-/** What the bot answers a code posted in a topic. */
-export function bindReply(result: TopicRedeemResult): string {
+/** What the bot answers a code posted in a topic, in the reader's words (`t`). */
+export function bindReply(result: TopicRedeemResult, t: ServerT): string {
     if (result.ok) {
-        return result.converted
-            ? `This topic is now the Socio room “${result.title}”, and you are its admin. Its earlier messages stay where they were, read-only in Socio for the people who could read them. Room members talk to the socio here by mentioning me or replying to me; I answer no one else. Invite people from the room in Socio.`
-            : `Linked: this topic is the Socio room “${result.title}”. Room members talk to the socio here by mentioning me or replying to me; I answer no one else. Invite people from the room in Socio.`;
+        return t(result.converted ? 'telegram.bot:bind.converted' : 'telegram.bot:bind.linked', {
+            room: result.title,
+        });
     }
     switch (result.reason) {
         case 'expired':
-            return 'That code expired. Get a new one from the room in Socio.';
+            return t('telegram.bot:bind.expired');
         case 'used':
-            return 'That code was used already. Get a new one from the room in Socio.';
+            return t('telegram.bot:bind.used');
         case 'not_topic':
-            return 'Rooms link to forum topics: turn on Topics for this group, then send the code in the topic.';
+            return t('telegram.bot:bind.not_topic');
         case 'not_group_admin':
-            return 'Only an admin of this Telegram group can link a topic to a room.';
+            return t('telegram.bot:bind.not_group_admin');
         case 'wrong_topic':
-            return 'That code is for another topic: send it in the topic you chose to make a room.';
+            return t('telegram.bot:bind.wrong_topic');
         case 'conflict':
-            return 'This topic is linked to a room already. That room’s admins can unlink it in Socio first.';
+            return t('telegram.bot:bind.conflict');
         case 'room_bound':
-            return 'That room is linked to another topic already. Unlink it in Socio first.';
+            return t('telegram.bot:bind.room_bound');
         case 'rooms_off':
-            return 'Rooms are turned off in Socio, so a topic can’t be linked now.';
+            return t('telegram.bot:bind.rooms_off');
         case 'archived':
-            return 'That room is archived. Unarchive it in Socio first.';
+            return t('telegram.bot:bind.archived');
         case 'not_allowed':
-            return 'You can’t link this topic to that room. Check in Socio that you are still allowed to.';
+            return t('telegram.bot:bind.not_allowed');
         case 'invalid':
         default:
-            return 'That code is not valid. Get a new one from the room in Socio.';
+            return t('telegram.bot:bind.invalid');
     }
 }
 

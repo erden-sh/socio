@@ -19,29 +19,33 @@ import { MockAuthProvider } from '../src/server/auth/mock.js';
 import { SqliteStateStore } from '../src/server/telegram/channel-state.js';
 import {
     ChannelTurnAgent,
-    DRAINING_REPLY,
-    FAILED_REPLY,
-    PAUSED_REPLY,
-    QUEUED_REPLY,
     TelegramChannel,
-    UNLINKED_REPLY,
     commandAsText,
     conversationOf,
-    silentReply,
     telegramFromEnv,
 } from '../src/server/telegram/telegram-channel.js';
 import { routeFileDownloads } from '../src/server/telegram/telegram-files.js';
 import { TELEGRAM_INGRESS_PRIMED_AT_KEY, bootstrapTelegramIngress } from '../src/server/telegram/telegram-ingress';
+import { silentText } from '../src/server/telegram/telegram-text.js';
 
 import { fakeTelegram, type FakeTelegram } from './fixtures/fake-telegram.js';
 import { pngOf } from './fixtures/media.js';
 import { completion } from './fixtures/model-stream.js';
 import { ScriptAgent } from './fixtures/script-agent.js';
 import { LocalAgentRunner } from './helpers/runners.js';
+import { botEnglish } from './helpers/server-text.js';
 import { Store, WorkspaceStore } from './helpers/stores.js';
 import { telegramServices } from './helpers/telegram-channel.js';
 import { testDatabase, testDatabaseFile } from './helpers/test-database.js';
 import { makeTestRuntime } from './helpers/test-runtime.js';
+
+/** The bot's words in en-US, as each test reads them. */
+const UNLINKED_REPLY = botEnglish('telegram.bot:link.how');
+const QUEUED_REPLY = botEnglish('telegram.bot:turn.queued');
+const PAUSED_REPLY = botEnglish('telegram.bot:turn.paused');
+const DRAINING_REPLY = botEnglish('telegram.bot:turn.draining');
+const FAILED_REPLY = botEnglish('telegram.bot:failure.failed');
+const silentReply = (tools: string[]) => silentText(botEnglish, tools);
 
 const TOKEN = '123456:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef012';
 const GROUP = {
