@@ -2,17 +2,23 @@
 # sends the translation app the strings as main has them, so contributors
 # translate the current source.
 #
-# Hourly, and by hand: it builds the body (en-US, the translations, the
-# glossary and context notes in packages/i18n/, and the state of the i18n/
-# pull requests; scripts/i18n-sync.mjs) and POSTs it to
-# `${TRANSLATE_BASE_URL}/sync/import` with the import service token. When the
-# body's hash is the last import's, it skips: each import sent leaves its hash
-# in an actions/cache entry on main (pull requests can't write those), and the
-# next run restores the newest one.
+# On a push to main that changes what the import is built from, hourly as a
+# backstop (GitHub runs a schedule late, often hours late), and by hand: it
+# builds the body (en-US, the translations, the glossary and context notes in
+# packages/i18n/, and the state of the i18n/ pull requests;
+# scripts/i18n-sync.mjs) and POSTs it to `${TRANSLATE_BASE_URL}/sync/import`
+# with the import service token. When the body's hash is the last import's,
+# it skips: each import sent leaves its hash in an actions/cache entry on main
+# (pull requests can't write those), and the next run restores the newest one.
+#
+# Imports queue (one concurrency group, never canceled midway): a run waits
+# for the one in progress, and a newer push replaces a run still waiting, since
+# it sends main as it is then.
 #
 # Security:
-# - only `schedule` and `workflow_dispatch`, on main: never on a push or a
-#   pull request, so a branch's code never runs with the token;
+# - only a push to main, `schedule` and `workflow_dispatch`: never on a pull
+#   request or from a fork, so a branch's code never runs with the token;
+# - the job runs only on main of erden-sh/socio;
 # - the service token is in the `i18n-sync` environment, which only main
 #   may deploy to (a setting on the environment);
 # - nothing is installed: Node and the repository's own script, then curl;
@@ -22,6 +28,18 @@
 name: i18n import
 
 on:
+  # What scripts/i18n-sync.mjs builds the import from.
+  push:
+    branches: [main]
+    paths:
+      - packages/i18n/locales/**
+      - packages/i18n/glossary/**
+      - packages/i18n/notes/**
+      - packages/i18n/moves.json
+      - packages/i18n/namespaces.json
+      - packages/i18n/src/registry.ts
+      - scripts/i18n-sync.mjs
+      - scripts/lib/i18n-namespaces.mjs
   schedule:
     - cron: '23 * * * *'
   workflow_dispatch:
@@ -35,13 +53,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: i18n-import
+  group: i18n-import-prod
   cancel-in-progress: false
 
 jobs:
   import:
     name: i18n import
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && github.repository == 'erden-sh/socio'
     runs-on: blacksmith-4vcpu-ubuntu-2604
     environment: i18n-sync
     timeout-minutes: 15
@@ -156,7 +174,7 @@ jobs:
           echo "::error::The import failed: the app was busy or unreachable after 6 tries."
           exit 1
 
-      # Only a sent import is remembered: a failed one is tried again next hour.
+      # Only a sent import is remembered: a failed one is tried again on the next push or hour.
       - name: Write the import's hash
         if: steps.config.outputs.enabled == 'true' && steps.sent.outputs.unchanged == 'false'
         env:
