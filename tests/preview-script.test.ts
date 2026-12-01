@@ -1,11 +1,28 @@
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import {
+    chmodSync,
+    existsSync,
+    mkdirSync,
+    mkdtempSync,
+    readdirSync,
+    readFileSync,
+    rmSync,
+    statSync,
+    writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
 import {
+    activePreviews,
     buildImageFrom,
+    buildMounts,
+    dockerEnvFile,
+    pnpmSpec,
+    removalOutcome,
+    toolsKey,
     formatAge,
     loadSettings,
     makeRecord,
@@ -32,8 +49,9 @@ import {
 } from '../scripts/preview/lib.mjs';
 
 // `pnpm preview` (scripts/preview/preview.mjs): the parts that need no
-// Docker, git or network. The command itself was tried by hand on Linux;
-// CI doesn't run Docker for it.
+// Docker, git or network, and the command itself against a stand-in
+// `docker` on PATH. The real thing was tried by hand on Linux; CI doesn't
+// run Docker for it.
 
 const HOUR = 3_600_000;
 
@@ -216,7 +234,7 @@ describe('URLs', () => {
         expect(publicUrlFor(undefined, 'pr-77')).toBeUndefined();
     });
 
-    it('puts the public URL first in APP_ORIGIN and keeps the local one', () => {
+    it('makes the public URL, when there is one, the only APP_ORIGIN', () => {
         expect(previewOrigins({ host: 'localhost', port: 47100 })).toEqual({
             url: 'http://localhost:47100',
             local: 'http://localhost:47100',
@@ -226,7 +244,7 @@ describe('URLs', () => {
             {
                 url: 'https://preview-pr-7.example.com',
                 local: 'http://devbox:47101',
-                appOrigin: 'https://preview-pr-7.example.com,http://devbox:47101',
+                appOrigin: 'https://preview-pr-7.example.com',
             },
         );
     });
@@ -325,5 +343,252 @@ describe('selectPrunable', () => {
         const chosen = selectPrunable(records, { now, ttlMs: 72 * HOUR });
         expect(chosen.map(({ record }) => record.name)).toEqual(['pr-3', 'feat-old']);
         expect(selectPrunable(records, { now, ttlMs: 0.5 * HOUR })).toHaveLength(records.length);
+    });
+});
+
+describe('build isolation', () => {
+    const mounts = buildMounts({
+        src: '/w/pr-7/build-1/src',
+        app: '/w/pr-7/build-1/app',
+        tmp: '/w/pr-7/build-1/tmp',
+        store: '/w/pr-7/pnpm-store',
+        tools: '/w/tools/abc',
+        script: '/repo/scripts/preview/build-in-container.sh',
+    });
+    const volumes = mounts.filter((_, index) => mounts[index - 1] === '-v');
+
+    it('mounts the tools, the source and the script read-only', () => {
+        expect(volumes).toContain('/w/tools/abc:/work/tools:ro');
+        expect(volumes).toContain('/w/pr-7/build-1/src:/work/src:ro');
+        expect(volumes).toContain('/repo/scripts/preview/build-in-container.sh:/work/build.sh:ro');
+    });
+
+    it('writes only to the preview’s own folders', () => {
+        const writable = volumes.filter((volume) => !volume.endsWith(':ro'));
+        expect(writable).toEqual([
+            '/w/pr-7/build-1/app:/work/app',
+            '/w/pr-7/build-1/tmp:/work/tmp',
+            '/w/pr-7/pnpm-store:/work/store',
+        ]);
+        expect(writable.every((volume) => volume.startsWith('/w/pr-7/'))).toBe(true);
+    });
+
+    it('runs no install of build tools inside the build, and uses no shared cache', () => {
+        const script = readFileSync(
+            join(import.meta.dirname, '..', 'scripts', 'preview', 'build-in-container.sh'),
+            'utf8',
+        );
+        const code = script
+            .split('\n')
+            .filter((line) => !line.trim().startsWith('#'))
+            .join('\n');
+        expect(code).not.toMatch(/npm install -g|corepack (enable|install)|\/work\/cache/);
+        expect(code).toMatch(/--store-dir \/work\/store/);
+        expect(code).toMatch(/PATH="\/work\/tools\/bin:/);
+    });
+
+    it('takes pnpm from packageManager, strictly', () => {
+        const spec = `pnpm@10.15.0+sha512.${'a1'.repeat(64)}`;
+        expect(pnpmSpec(JSON.stringify({ packageManager: spec }))).toEqual({ spec, version: '10.15.0' });
+        expect(pnpmSpec(JSON.stringify({ packageManager: 'pnpm@9.1.0' })).version).toBe('9.1.0');
+        for (const bad of [
+            'npm@10.0.0',
+            'pnpm@latest',
+            'pnpm@10.0.0; rm -rf /',
+            'pnpm@10.0.0+sha512.$(id)',
+            undefined,
+        ]) {
+            expect(() => pnpmSpec(JSON.stringify({ packageManager: bad }))).toThrow(/packageManager/);
+        }
+        expect(() => pnpmSpec('{')).toThrow(/isn't JSON/);
+    });
+
+    it('keeps tools apart per Node image and pnpm version', () => {
+        const key = toolsKey('node:26@sha256:1', 'pnpm@10.15.0');
+        expect(key).toMatch(/^[0-9a-f]{20}$/);
+        expect(toolsKey('node:26@sha256:1', 'pnpm@10.15.0')).toBe(key);
+        expect(toolsKey('node:26@sha256:2', 'pnpm@10.15.0')).not.toBe(key);
+        expect(toolsKey('node:26@sha256:1', 'pnpm@10.16.0')).not.toBe(key);
+    });
+});
+
+describe('cleanup outcomes and the cap', () => {
+    it('counts only success or a confirmed absence as removed', () => {
+        expect(removalOutcome(0, '')).toBe('removed');
+        expect(removalOutcome(1, 'Error response from daemon: No such container: socio-preview-pr-7')).toBe('absent');
+        expect(removalOutcome(1, 'Error response from daemon: No such volume: socio-preview-pr-7-data')).toBe('absent');
+        expect(
+            removalOutcome(
+                1,
+                'Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?',
+            ),
+        ).toBe('failed');
+        expect(removalOutcome(1, 'Error response from daemon: remove socio-preview-pr-7-data: volume is in use')).toBe(
+            'failed',
+        );
+        expect(removalOutcome(-1, 'spawn docker ENOENT')).toBe('failed');
+    });
+
+    it('counts containers left without a record against the cap', () => {
+        expect(activePreviews(['pr-1', 'pr-2'], ['pr-2', 'pr-9', ''])).toEqual(['pr-1', 'pr-2', 'pr-9']);
+        expect(activePreviews([], [])).toEqual([]);
+    });
+});
+
+describe('model env files for Docker', () => {
+    it('rewrites checked values in the literal format Docker reads', () => {
+        const values = parseEnvFile(
+            '# model\nexport OPENAI_API_KEY="sk-test-123"\nOPENAI_MODEL=\'gpt-test\'\nOPENAI_BASE_URL=https://api.example.com/v1\n',
+        );
+        expect(dockerEnvFile(values)).toBe(
+            'OPENAI_API_KEY=sk-test-123\nOPENAI_MODEL=gpt-test\nOPENAI_BASE_URL=https://api.example.com/v1\n',
+        );
+    });
+
+    it('refuses values Docker can’t carry, naming only the key', () => {
+        expect(() => dockerEnvFile({ OPENAI_API_KEY: 'a\nb' })).toThrow(/^OPENAI_API_KEY's value has a line break/);
+        expect(() => dockerEnvFile({ 'BAD-KEY': 'x' })).toThrow(UsageError);
+    });
+});
+
+/**
+ * The command itself, with a stand-in `docker` first on PATH that logs its
+ * arguments, keeps copies of the env files `docker run` gets, and fails the
+ * way FAKE_MODE says.
+ */
+describe('the preview command with a stand-in docker', () => {
+    let root = '';
+    afterEach(() => {
+        if (root) {
+            rmSync(root, { recursive: true, force: true });
+            root = '';
+        }
+    });
+
+    const setup = (mode: string, labels = '') => {
+        root = mkdtempSync(join(tmpdir(), 'preview-cli-'));
+        const bin = join(root, 'bin');
+        const state = join(root, 'state');
+        mkdirSync(bin);
+        mkdirSync(join(root, 'captured'));
+        writeFileSync(
+            join(bin, 'docker'),
+            `#!/bin/sh
+echo "$*" >> "$FAKE_ROOT/docker.log"
+case "$FAKE_MODE:$1" in
+daemon-down:version) exit 1 ;;
+daemon-down:*) echo "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?" >&2; exit 1 ;;
+absent:rm) echo "Error response from daemon: No such container: $3" >&2; exit 1 ;;
+absent:volume) echo "Error response from daemon: No such volume: $4" >&2; exit 1 ;;
+esac
+case "$1" in
+version) echo 27.0.0 ;;
+ps) for name in $FAKE_LABELS; do echo "$name"; done ;;
+inspect) echo false ;;
+run)
+    n=0
+    while [ $# -gt 0 ]; do
+        if [ "$1" = --env-file ]; then n=$((n + 1)); cp "$2" "$FAKE_ROOT/captured/env-$n"; fi
+        shift
+    done ;;
+esac
+exit 0
+`,
+        );
+        chmodSync(join(bin, 'docker'), 0o755);
+        const env = {
+            ...process.env,
+            PATH: `${bin}:${process.env.PATH}`,
+            FAKE_ROOT: root,
+            FAKE_MODE: mode,
+            FAKE_LABELS: labels,
+            SOCIO_PREVIEW_STATE: state,
+            SOCIO_PREVIEW_WORK: join(root, 'work'),
+            SOCIO_PREVIEW_CONFIG: join(root, 'no-config.env'),
+        };
+        const cli = (...args: string[]) =>
+            spawnSync(
+                process.execPath,
+                [join(import.meta.dirname, '..', 'scripts', 'preview', 'preview.mjs'), ...args],
+                {
+                    env,
+                    encoding: 'utf8',
+                    timeout: 30_000,
+                },
+            );
+        return { state, cli };
+    };
+    const record = (fields: Partial<PreviewRecord> = {}) =>
+        makeRecord({
+            name: 'pr-7',
+            ref: 'feat/x',
+            sha: 'c'.repeat(40),
+            port: 47100,
+            url: 'http://localhost:47100',
+            created: new Date().toISOString(),
+            pr: 7,
+            image: 'node:test',
+            ...fields,
+        });
+
+    it('keeps the record and files and exits nonzero when Docker can’t remove the preview', () => {
+        const { state, cli } = setup('daemon-down');
+        writeRecord(state, record());
+        mkdirSync(join(state, 'credentials'), { recursive: true });
+        writeFileSync(join(state, 'credentials', 'pr-7.json'), '{}');
+        const result = cli('down', '7');
+        expect(result.status).toBe(1);
+        expect(result.stderr).toMatch(/Could not remove preview pr-7; its record and files are kept/);
+        expect(result.stdout).not.toMatch(/Removed/);
+        expect(readRecord(state, 'pr-7')).toBeDefined();
+        expect(existsSync(join(state, 'credentials', 'pr-7.json'))).toBe(true);
+    });
+
+    it('treats “no such container” and “no such volume” as removed', () => {
+        const { state, cli } = setup('absent');
+        writeRecord(state, record());
+        const result = cli('down', '7');
+        expect(result.status).toBe(0);
+        expect(result.stdout).toMatch(/Removed preview pr-7/);
+        expect(readRecord(state, 'pr-7')).toBeUndefined();
+    });
+
+    it('prune exits nonzero and keeps what it couldn’t remove', () => {
+        const { state, cli } = setup('daemon-down');
+        writeRecord(state, record({ created: new Date(Date.now() - 100 * HOUR).toISOString() }));
+        const result = cli('prune', '--no-gh');
+        expect(result.status).toBe(1);
+        expect(readRecord(state, 'pr-7')).toBeDefined();
+    });
+
+    it('refuses a new preview when labeled containers without records fill the cap', () => {
+        const { cli } = setup('ok', 'pr-1 pr-2 pr-3 pr-4');
+        const result = cli('up', '--pr', '5');
+        expect(result.status).toBe(2);
+        expect(result.stderr).toMatch(/4 previews are on this machine \(pr-1, pr-2, pr-3, pr-4\)/);
+    });
+
+    it('gives the container the checked model values in Docker’s format, in a private file', () => {
+        const { state, cli } = setup('ok');
+        const source = join(root, 'model.env');
+        writeFileSync(source, 'export OPENAI_API_KEY="sk-test-123"\nOPENAI_MODEL=\'gpt-test\'\n', { mode: 0o600 });
+        writeRecord(state, record({ modelEnv: source }));
+        mkdirSync(join(root, 'work', 'pr-7', 'app'), { recursive: true });
+        const result = cli('reset', '7', '--no-seed');
+        // The stand-in container never becomes healthy; the env files were captured at `docker run`.
+        expect(result.status).toBe(1);
+        const captured = readdirSync(join(root, 'captured')).filter((file) => file.startsWith('env-'));
+        expect(captured).toHaveLength(2);
+        expect(readFileSync(join(root, 'captured', 'env-2'), 'utf8')).toBe(
+            'OPENAI_API_KEY=sk-test-123\nOPENAI_MODEL=gpt-test\n',
+        );
+        expect(statSync(join(state, 'secrets', 'pr-7.model.env')).mode & 0o777).toBe(0o600);
+        expect(readFileSync(join(root, 'captured', 'env-1'), 'utf8')).toMatch(
+            /^SESSION_SECRET=.+\nDATA_ENCRYPTION_KEY=.+\n$/,
+        );
+        expect(result.stdout + result.stderr).not.toContain('sk-test-123');
+        const log = readFileSync(join(root, 'docker.log'), 'utf8');
+        expect(log).not.toContain('sk-test-123');
+        expect(log).toMatch(/--env-file \S+\/secrets\/pr-7\.model\.env/);
     });
 });

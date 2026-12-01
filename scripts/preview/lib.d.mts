@@ -79,3 +79,17 @@ export function volumeName(name: string): string;
 export function buildContainerName(name: string): string;
 export function buildImageFrom(dockerfile: string): string;
 export function modelEnvProblems(values: Record<string, string>): string[];
+export const COREPACK_VERSION: string;
+export function pnpmSpec(packageJson: string): { spec: string; version: string };
+export function toolsKey(image: string, spec: string): string;
+export function buildMounts(paths: {
+    src: string;
+    app: string;
+    tmp: string;
+    store: string;
+    tools: string;
+    script: string;
+}): string[];
+export function removalOutcome(status: number | null, stderr?: string): 'removed' | 'absent' | 'failed';
+export function activePreviews(recordNames: string[], labelNames: string[]): string[];
+export function dockerEnvFile(values: Record<string, string>): string;

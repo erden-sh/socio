@@ -1,7 +1,7 @@
 // The parts of `pnpm preview` (scripts/preview/preview.mjs) that don't touch
 // Docker, git or the network: arguments, settings, names, ports, records and
 // what `prune` removes. tests/preview-script.test.ts covers them.
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -310,14 +310,15 @@ export function publicUrlFor(pattern, name) {
 }
 
 /**
- * The preview's URL and its APP_ORIGIN: the public URL first when there is
- * one (links in messages use the first), then the local one, so the seed
- * (and anyone on the local network) can still sign in there.
+ * The preview's URL, which is its APP_ORIGIN: the public URL when there is
+ * one, else the local one. Better Auth takes exactly one origin, so with a
+ * public URL people sign in there only (the seed sends it as its Origin
+ * while it calls the port on loopback, which the server always allows).
  */
 export function previewOrigins({ host, port, publicUrl }) {
     const local = new URL(`http://${host}:${port}`).origin;
     const url = publicUrl ? new URL(publicUrl).origin : local;
-    return { url, local, appOrigin: [...new Set([url, local])].join(',') };
+    return { url, local, appOrigin: url };
 }
 
 /** A random secret: 32 bytes, base64url. */
@@ -490,4 +491,86 @@ export function modelEnvProblems(values) {
         problems.push('The file sets nothing.');
     }
     return problems;
+}
+
+/** The corepack release that prepares pnpm for builds. */
+export const COREPACK_VERSION = '0.36.0';
+
+const PNPM_SPEC = /^pnpm@(\d+\.\d+\.\d+)(\+sha(?:1|224|256|512)\.[0-9a-f]{40,128})?$/;
+
+/**
+ * The pnpm a tree asks for, from package.json's packageManager: `{ spec,
+ * version }`. Checked strictly, since the spec comes from the branch being
+ * built and goes to the step that prepares the build's tools.
+ */
+export function pnpmSpec(packageJson) {
+    let manager;
+    try {
+        manager = JSON.parse(packageJson).packageManager;
+    } catch {
+        throw new Error("The tree's package.json isn't JSON.");
+    }
+    const match = typeof manager === 'string' ? PNPM_SPEC.exec(manager) : null;
+    if (!match) {
+        throw new Error('package.json must name pnpm in packageManager, like pnpm@10.15.0+sha512.<hash>.');
+    }
+    return { spec: manager, version: match[1] };
+}
+
+/** The folder name of the prepared tools for a Node image and a pnpm spec. */
+export const toolsKey = (image, spec) =>
+    createHash('sha256').update(`${image}\n${spec}\ncorepack@${COREPACK_VERSION}`).digest('hex').slice(0, 20);
+
+/**
+ * The build container's mounts. Only the preview's own folders are
+ * writable; the tools and the build script are read-only, and nothing is
+ * shared with another preview's build except those read-only tools.
+ */
+export function buildMounts({ src, app, tmp, store, tools, script }) {
+    return [
+        ['-v', `${src}:/work/src:ro`],
+        ['-v', `${app}:/work/app`],
+        ['-v', `${tmp}:/work/tmp`],
+        ['-v', `${store}:/work/store`],
+        ['-v', `${tools}:/work/tools:ro`],
+        ['-v', `${script}:/work/build.sh:ro`],
+    ].flat();
+}
+
+/**
+ * What a `docker rm -f` or `docker volume rm -f` came to: `removed`, `absent`
+ * (Docker said there is no such thing, which is what removing wanted) or
+ * `failed` (anything else: Docker down, a permission error, a volume in use).
+ */
+export function removalOutcome(status, stderr = '') {
+    if (status === 0) {
+        return 'removed';
+    }
+    return /no such (container|volume)/i.test(stderr) ? 'absent' : 'failed';
+}
+
+/**
+ * The previews that count against the cap: those with a record, and any
+ * container carrying the preview label whose record is gone.
+ */
+export const activePreviews = (recordNames, labelNames) =>
+    [...new Set([...recordNames, ...labelNames.filter(Boolean)])].sort();
+
+/**
+ * Values as Docker's --env-file reads them: KEY=VALUE per line, taken
+ * literally (no quotes, no `export`). A value Docker can't carry (a line
+ * break or a NUL) is refused, by key name only.
+ */
+export function dockerEnvFile(values) {
+    const lines = [];
+    for (const [key, value] of Object.entries(values)) {
+        if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
+            throw new UsageError(`${key} isn't a variable name.`);
+        }
+        if (/[\r\n\0]/.test(value)) {
+            throw new UsageError(`${key}'s value has a line break, which an env file can't carry.`);
+        }
+        lines.push(`${key}=${value}`);
+    }
+    return `${lines.join('\n')}\n`;
 }

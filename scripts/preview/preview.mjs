@@ -32,8 +32,12 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
+    activePreviews,
     buildContainerName,
     buildImageFrom,
+    buildMounts,
+    COREPACK_VERSION,
+    dockerEnvFile,
     containerName,
     formatAge,
     LABEL,
@@ -45,14 +49,17 @@ import {
     parseEnvFile,
     pickPort,
     previewName,
+    pnpmSpec,
     previewOrigins,
     publicUrlFor,
+    removalOutcome,
     readRecord,
     readRecords,
     removeRecord,
     secret,
     selectPrunable,
     stateDir,
+    toolsKey,
     USAGE,
     UsageError,
     volumeName,
@@ -119,6 +126,10 @@ const paths = (ctx, name) => ({
     dir: join(ctx.work, name),
     app: join(ctx.work, name, 'app'),
     buildLog: join(ctx.work, name, 'build.log'),
+    // This preview's own pnpm store (kept across update, gone with down):
+    // never shared with another preview, whose build could write into it.
+    store: join(ctx.work, name, 'pnpm-store'),
+    modelEnv: join(ctx.state, 'secrets', `${name}.model.env`),
     secrets: join(ctx.state, 'secrets', `${name}.env`),
     credentials: join(ctx.state, 'credentials', `${name}.json`),
 });
@@ -298,9 +309,80 @@ function exportSource(source, dir) {
 }
 
 /**
+ * The build's pnpm, prepared once per Node image and pnpm version in
+ * `<work>/tools/<key>` and mounted read-only into builds. The step that
+ * prepares it runs none of the tree's code: it installs a pinned corepack
+ * with npm's install scripts off, and corepack fetches the pnpm the tree's
+ * packageManager names (checking its hash when the spec has one). Builds
+ * can't write here, so one preview's build can't plant a tool another runs.
+ */
+async function prepareTools(ctx, image, pnpm) {
+    const dir = join(ctx.work, 'tools', toolsKey(image, pnpm.spec));
+    if (existsSync(join(dir, '.ready'))) {
+        return dir;
+    }
+    const staging = `${dir}.staging-${process.pid}`;
+    rmSync(staging, { recursive: true, force: true });
+    mkdirSync(join(staging, 'tmp'), { recursive: true });
+    log(`Preparing pnpm ${pnpm.version} for builds (once per version)…`);
+    const uid = process.getuid?.() ?? 1000;
+    const gid = process.getgid?.() ?? 1000;
+    docker([
+        'run',
+        '--rm',
+        '--user',
+        `${uid}:${gid}`,
+        '--cap-drop',
+        'ALL',
+        '--security-opt',
+        'no-new-privileges',
+        '--cpus',
+        '1',
+        '--memory',
+        '1g',
+        '-e',
+        'HOME=/tools/tmp',
+        '-e',
+        'npm_config_cache=/tools/tmp/npm-cache',
+        '-e',
+        'npm_config_update_notifier=false',
+        '-e',
+        'COREPACK_HOME=/tools/corepack',
+        '-e',
+        'COREPACK_ENABLE_DOWNLOAD_PROMPT=0',
+        '-e',
+        `PNPM_SPEC=${pnpm.spec}`,
+        '-v',
+        `${staging}:/tools`,
+        image,
+        'sh',
+        '-c',
+        `npm install -g --prefix /tools/tmp/npm-global --no-fund --no-audit --ignore-scripts corepack@${COREPACK_VERSION} >/dev/null && /tools/tmp/npm-global/bin/corepack install -g "$PNPM_SPEC"`,
+    ]);
+    const cli = `corepack/v1/pnpm/${pnpm.version}/bin`;
+    if (!existsSync(join(staging, cli, 'pnpm.cjs'))) {
+        rmSync(staging, { recursive: true, force: true });
+        throw new Error(`Preparing pnpm ${pnpm.version} left no ${cli}/pnpm.cjs.`);
+    }
+    rmSync(join(staging, 'tmp'), { recursive: true, force: true });
+    mkdirSync(join(staging, 'bin'));
+    for (const tool of ['pnpm', 'pnpx']) {
+        writeFileSync(join(staging, 'bin', tool), `#!/bin/sh\nexec node /work/tools/${cli}/${tool}.cjs "$@"\n`, {
+            mode: 0o755,
+        });
+    }
+    writeFileSync(join(staging, '.ready'), `${pnpm.spec}\n${image}\ncorepack@${COREPACK_VERSION}\n`);
+    mkdirSync(dirname(dir), { recursive: true });
+    rmSync(dir, { recursive: true, force: true });
+    renameSync(staging, dir);
+    return dir;
+}
+
+/**
  * Builds the source in a scratch folder and returns it with the image it
  * was built in. The build container gets the source read-only, a folder to
- * build in, the shared cache, and nothing else of this machine.
+ * build in, this preview's own pnpm store, the prepared tools read-only, and
+ * nothing else of this machine.
  */
 async function build(ctx, name, source) {
     const p = paths(ctx, name);
@@ -308,14 +390,15 @@ async function build(ctx, name, source) {
     const src = join(scratch, 'src');
     const app = join(scratch, 'app');
     const tmp = join(scratch, 'tmp');
-    const cache = join(ctx.work, 'cache');
-    for (const dir of [app, tmp, cache]) {
+    for (const dir of [app, tmp, p.store]) {
         mkdirSync(dir, { recursive: true });
     }
     log(`Copying ${source.kind === 'local' ? 'the working tree' : `${source.ref} (${source.sha.slice(0, 9)})`}…`);
     exportSource(source, src);
     const image = buildImageFrom(readFileSync(join(src, 'Dockerfile'), 'utf8'));
+    const pnpm = pnpmSpec(readFileSync(join(src, 'package.json'), 'utf8'));
     await waitForLoad(ctx.settings);
+    const tools = await prepareTools(ctx, image, pnpm);
     log(`Installing and building in ${image.split('@')[0]} (log: ${p.buildLog})…`);
     const uid = process.getuid?.() ?? 1000;
     const gid = process.getgid?.() ?? 1000;
@@ -344,16 +427,14 @@ async function build(ctx, name, source) {
                 ctx.settings.buildMemory,
                 '-e',
                 `APP_COMMIT=${source.sha.slice(0, 9)}`,
-                '-v',
-                `${src}:/work/src:ro`,
-                '-v',
-                `${app}:/work/app`,
-                '-v',
-                `${tmp}:/work/tmp`,
-                '-v',
-                `${cache}:/work/cache`,
-                '-v',
-                `${join(here, 'build-in-container.sh')}:/work/build.sh:ro`,
+                ...buildMounts({
+                    src,
+                    app,
+                    tmp,
+                    store: p.store,
+                    tools,
+                    script: join(here, 'build-in-container.sh'),
+                }),
                 image,
                 'sh',
                 '/work/build.sh',
@@ -396,7 +477,7 @@ function writeSecrets(ctx, name) {
     chmodSync(file, 0o600);
 }
 
-/** Reads and checks a model env file; returns its absolute path. */
+/** Reads and checks a model env file; returns its absolute path and values. */
 function checkModelEnv(file) {
     const path = resolve(file);
     let values;
@@ -412,7 +493,21 @@ function checkModelEnv(file) {
     if (process.platform !== 'win32' && (statSync(path).mode & 0o077) !== 0) {
         log(`Note: ${path} can be read by others; it holds a key, so chmod 600 it.`);
     }
-    return path;
+    return { path, values };
+}
+
+/**
+ * Docker reads --env-file literally (no quotes, no `export`), unlike the
+ * parser that checked the file. So the container gets the checked values,
+ * rewritten in Docker's format to a mode-600 file of the preview's own,
+ * read again from the source at every start.
+ */
+function writeModelEnv(ctx, name, source) {
+    const { values } = checkModelEnv(source);
+    const file = paths(ctx, name).modelEnv;
+    writeFileSync(file, dockerEnvFile(values), { mode: 0o600 });
+    chmodSync(file, 0o600);
+    return file;
 }
 
 /** Starts the preview's container on its build, data volume and port. */
@@ -468,7 +563,7 @@ function startContainer(ctx, record) {
         '/app',
         '--env-file',
         p.secrets,
-        ...(record.modelEnv ? ['--env-file', record.modelEnv] : []),
+        ...(record.modelEnv ? ['--env-file', writeModelEnv(ctx, record.name, record.modelEnv)] : []),
         ...Object.entries(env).flatMap(([key, value]) => ['--env', `${key}=${value}`]),
         record.image,
         'node',
@@ -499,8 +594,20 @@ async function waitHealthy(ctx, record, timeoutMs = 180_000) {
         }
         await sleep(2000);
     }
-    const tail = docker(['logs', '--tail', '20', containerName(record.name)], { allowFail: true }) ?? '';
-    throw new Error(`The preview didn't become healthy. Its last log lines:\n${tail.trim()}`);
+    // The app logs to stderr too, which `docker logs` replays on its stderr.
+    const logs = spawnSync('docker', ['logs', '--tail', '20', containerName(record.name)], { encoding: 'utf8' });
+    const tail = `${logs.stdout ?? ''}${logs.stderr ?? ''}`;
+    const state =
+        docker(
+            [
+                'inspect',
+                '--format',
+                '{{.State.Status}}, exit code {{.State.ExitCode}}, out of memory {{.State.OOMKilled}} {{.State.Error}}',
+                containerName(record.name),
+            ],
+            { allowFail: true },
+        )?.trim() ?? 'no container';
+    throw new Error(`The preview didn't become healthy (${state}). Its last log lines:\n${tail.trim()}`);
 }
 
 /** Creates the owner (an admin) with a new password, saved to the mode-600 credentials file. */
@@ -537,21 +644,50 @@ function createOwner(ctx, record) {
 }
 
 async function seedPreview(ctx, record, owner) {
-    const { local } = previewOrigins({ host: ctx.settings.host, port: record.port, publicUrl: record.publicUrl });
-    const call = await signIn(localBase(ctx, record.port), local, owner);
+    const { appOrigin } = previewOrigins({ host: ctx.settings.host, port: record.port, publicUrl: record.publicUrl });
+    const call = await signIn(localBase(ctx, record.port), appOrigin, owner);
     const made = await seed(call, log);
     log(`Seeded ${made.spaces} Spaces, ${made.pages} pages${made.room ? ` and the room "${made.room}"` : ''}.`);
 }
 
+/**
+ * Removes a preview: its containers and volume first, then its files and
+ * record. Docker saying a container or volume doesn't exist counts as
+ * removed; any other failure (Docker down, a volume in use) keeps the
+ * record and files, so `down` can try again, and throws.
+ */
 function removeEverything(ctx, name) {
     const p = paths(ctx, name);
-    docker(['rm', '-f', buildContainerName(name)], { allowFail: true });
-    docker(['rm', '-f', containerName(name)], { allowFail: true });
-    docker(['volume', 'rm', '-f', volumeName(name)], { allowFail: true });
+    const failures = [];
+    for (const args of [
+        ['rm', '-f', buildContainerName(name)],
+        ['rm', '-f', containerName(name)],
+        ['volume', 'rm', '-f', volumeName(name)],
+    ]) {
+        const result = spawnSync('docker', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+        const stderr = result.error ? result.error.message : (result.stderr ?? '');
+        if (removalOutcome(result.error ? -1 : result.status, stderr) === 'failed') {
+            failures.push(`docker ${args.join(' ')}: ${stderr.trim().split('\n').at(-1) || `exit ${result.status}`}`);
+        }
+    }
+    if (failures.length) {
+        throw new Error(
+            `Could not remove preview ${name}; its record and files are kept, so \`pnpm preview down ${name}\` can try again:\n- ${failures.join('\n- ')}`,
+        );
+    }
     rmSync(p.dir, { recursive: true, force: true });
     rmSync(p.secrets, { force: true });
+    rmSync(p.modelEnv, { force: true });
     rmSync(p.credentials, { force: true });
     removeRecord(ctx.state, name);
+}
+
+/** The names on containers carrying the preview label; throws when Docker can't list them. */
+function labeledPreviews() {
+    return docker(['ps', '-a', '--filter', `label=${LABEL}`, '--format', `{{.Label "${LABEL}"}}`])
+        .trim()
+        .split('\n')
+        .filter(Boolean);
 }
 
 function requireDocker() {
@@ -572,7 +708,7 @@ function printReady(ctx, record) {
     log('');
     log(`Preview ${record.name} is up: ${record.url}`);
     if (record.publicUrl) {
-        log(`  on this network: ${previewOrigins({ host: ctx.settings.host, port: record.port }).local}`);
+        log(`  (sign-in works only there; port ${record.port} serves it on this machine)`);
     }
     log(`  sign-in: ${paths(ctx, record.name).credentials} (mode 600)`);
 }
@@ -581,15 +717,20 @@ async function up(ctx, target, options) {
     requireDocker();
     const branch = target.local ? git(['rev-parse', '--abbrev-ref', 'HEAD']).trim() : undefined;
     const name = previewName(target, { name: options.name, branch });
-    const modelEnv = options['model-env'] ? checkModelEnv(options['model-env']) : undefined;
+    const modelEnv = options['model-env'] ? checkModelEnv(options['model-env']).path : undefined;
     await withLock(ctx, `up ${name}`, async () => {
         if (readRecord(ctx.state, name)) {
             throw new UsageError(`Preview ${name} exists: update, reset or down it.`);
         }
         const records = readRecords(ctx.state, log);
-        if (records.length >= ctx.settings.max) {
+        // Leftover containers whose record is gone count too.
+        const active = activePreviews(
+            records.map((record) => record.name),
+            labeledPreviews(),
+        );
+        if (active.length >= ctx.settings.max) {
             throw new UsageError(
-                `${records.length} previews are up, the most this machine runs (SOCIO_PREVIEW_MAX): down or prune one first.`,
+                `${active.length} previews are on this machine (${active.join(', ')}), the most it runs (SOCIO_PREVIEW_MAX): down or prune one first.`,
             );
         }
         const source = resolveSource(ctx, target);
@@ -634,8 +775,18 @@ async function up(ctx, target, options) {
             }
             printReady(ctx, record);
         } catch (error) {
+            if (process.env.SOCIO_PREVIEW_KEEP_FAILED === '1') {
+                log(
+                    `Kept the half-made preview ${name} (SOCIO_PREVIEW_KEEP_FAILED=1): \`pnpm preview down ${name}\` removes it.`,
+                );
+                throw error;
+            }
             log(`Removing the half-made preview ${name}…`);
-            removeEverything(ctx, name);
+            try {
+                removeEverything(ctx, name);
+            } catch (cleanup) {
+                throw new Error(`${error.message}\n\nThen cleaning up failed too: ${cleanup.message}`);
+            }
             throw error;
         }
     });
@@ -719,6 +870,11 @@ function ls(ctx, options) {
     const records = readRecords(ctx.state, log);
     const running = states();
     const rows = records.map((record) => ({ ...record, state: running.get(record.name) ?? 'missing' }));
+    const orphans = [...running.keys()].filter((name) => !records.some((record) => record.name === name));
+    if (orphans.length) {
+        // On stderr, so `ls --json` stays JSON. They count against SOCIO_PREVIEW_MAX.
+        console.error(`Containers without a record (\`pnpm preview down <name>\` removes them): ${orphans.join(', ')}`);
+    }
     if (options.json) {
         log(JSON.stringify(rows, null, 2));
         return;
@@ -791,8 +947,13 @@ async function prune(ctx, options) {
             log(`Would remove ${record.name}: ${reason}.`);
             continue;
         }
-        await withLock(ctx, `prune ${record.name}`, async () => removeEverything(ctx, record.name));
-        log(`Removed ${record.name}: ${reason}.`);
+        try {
+            await withLock(ctx, `prune ${record.name}`, async () => removeEverything(ctx, record.name));
+            log(`Removed ${record.name}: ${reason}.`);
+        } catch (error) {
+            console.error(error.message);
+            process.exitCode = 1;
+        }
     }
 }
 
