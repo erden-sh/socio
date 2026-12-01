@@ -10,6 +10,7 @@ import type { createApp } from '../src/server/app.js';
 import type { BetterAuthProvider } from '../src/server/auth/better-auth.js';
 import type { Mailer } from '../src/server/auth/mailer.js';
 import { authFromEnv } from '../src/server/composition/auth.js';
+import { serverText } from '../src/server/composition/i18n.js';
 import { schemas } from '../src/server/modules/index.js';
 
 import { makeTestRuntime } from './helpers/test-runtime.js';
@@ -157,18 +158,26 @@ describe('account email sent after the answer', () => {
         });
     }
 
-    it('a password reset starts nothing of its email before the answer is out', async () => {
-        // Nothing the existing account's branch awaits beyond the missing
-        // one's (Better Auth's token): the send, and the lookup of the
-        // language that comes with writing it, start after the response.
-        mode = 'ok';
-        const before = started.length;
-        const response = await call('/api/auth/request-password-reset', {
-            email: KNOWN,
-            redirectTo: '/reset-password',
+    for (const route of routes) {
+        it(`${route.name}: nothing of its email, the language's lookup included, starts before the answer`, async () => {
+            // Nothing the existing account's branch awaits beyond the missing
+            // one's: the send, and the lookup of the language that comes with
+            // writing it, start once Better Auth's handler has answered (the
+            // address check's 500 ms floor included).
+            mode = 'ok';
+            const lookups: string[] = [];
+            provider.useServerText(
+                serverText((userId) => {
+                    lookups.push(userId);
+                    return null;
+                }),
+            );
+            const before = sendsTo(route.known);
+            const response = await call(route.path, route.body(route.known));
+            expect({ sends: sendsTo(route.known) - before, lookups: lookups.length }).toEqual({ sends: 0, lookups: 0 });
+            expect(response.status).toBe(200);
+            await vi.waitFor(() => expect(sendsTo(route.known)).toBe(before + 1));
+            expect(lookups.length).toBe(1);
         });
-        expect(started.length).toBe(before);
-        expect(response.status).toBe(200);
-        await vi.waitFor(() => expect(started.length).toBe(before + 1));
-    });
+    }
 });
