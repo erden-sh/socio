@@ -188,7 +188,15 @@ A root native stack, with a native stack per tab, in `src/navigation/`:
   workspace's Settings, then Remove from this device (destructive), also the row's accessibility
   actions. Remove always asks (`removeWorkspaceQuestion`, `screens/remove-workspace.ts`; Cancel the
   default, the unsent items it loses), then runs the sign-out (below) on that workspace. Settings has
-  the open workspace's Remove from this device too ("On this device"), so it is there without the gesture. Home's
+  the open workspace's Remove from this device too ("On this device"), so it is there without the gesture.
+  The order is the person's (CB-590; `switcherOrder` in `src/shell/account.ts`, the registry's `position`):
+  with two or more workspaces the long-press menu has Reorder workspaces, an edit mode with Done in
+  Close's place, no footer, and a handle on each row's trailing side that drags it (long-press then
+  drag would fight the context menu). The drag runs on the UI thread (`screens/workspace-reorder-gesture.ts`,
+  worklets made outside the React Compiler as the drawer's are); only the order a release lands on goes
+  back to React, which shows it and keeps it (`reorderWorkspaces`, the registry's `setOrder`). Each row's
+  Move up and Move down are its accessibility actions there. Switching never moves a row, a new
+  workspace goes at the end, and closing the drawer ends the edit mode. Maestro's `reorder-workspaces.yaml`. Home's
   workspace button opens it (through `drawer-context.ts`), and on iOS a swipe from the left edge while
   Home shows (`drawerPanEnabled`: Android's gesture navigation takes the edge as back). The pan runs on
   the UI thread: its callbacks are worklets made in `drawer-gesture.ts`, a plain function the
@@ -312,7 +320,9 @@ file system, secure storage, SHA-256 and random bytes:
   (`settings().appearance`: Light, Dark or System, System by default, migration 9; a value the build
   doesn't know reads as System), and what each workspace's manifest said at sign-in, its id and lease
   days (`serverWorkspaceId`, `leaseDays`, `wipeDays`, `setManifest`, migration 10; null on a server with
-  none). Its schema grows only by additive migrations in `REGISTRY_MIGRATIONS`. Removing a row
+  none), and the drawer's order (`position`, `setOrder`, migration 11, CB-590: seeded as the drawer
+  showed the rows, the open one then the most recent; a new row goes at the end; a row an older build
+  adds has none and goes after the rest). Its schema grows only by additive migrations in `REGISTRY_MIGRATIONS`. Removing a row
   truncates the write-ahead log, so no copy of it is left there.
 - **Wipe with `wipe()`** (`wipe.ts`): mark, revoke push, close, delete the directory, the keys and jar
   (then check both are gone), then the row and index entries, then verify. Revoking push (every

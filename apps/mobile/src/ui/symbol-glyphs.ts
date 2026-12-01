@@ -67,6 +67,7 @@ import Gauge from 'lucide-react-native/icons/gauge';
 import GitPullRequest from 'lucide-react-native/icons/git-pull-request';
 import GlobeIcon from 'lucide-react-native/icons/globe';
 import GraduationCap from 'lucide-react-native/icons/graduation-cap';
+import GripVertical from 'lucide-react-native/icons/grip-vertical';
 import Heading1 from 'lucide-react-native/icons/heading-1';
 import Heading2 from 'lucide-react-native/icons/heading-2';
 import Heading3 from 'lucide-react-native/icons/heading-3';
@@ -232,6 +233,7 @@ export const GLYPHS: Readonly<Record<SymbolName, LucideIcon>> = {
     'git-pull-request': GitPullRequest,
     globe: GlobeIcon,
     'graduation-cap': GraduationCap,
+    'grip-vertical': GripVertical,
     'heading-1': Heading1,
     'heading-2': Heading2,
     'heading-3': Heading3,

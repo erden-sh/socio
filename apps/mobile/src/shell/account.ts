@@ -113,16 +113,40 @@ type SwitcherSource = Pick<
     | 'leaseLockedAt'
     | 'unread'
     | 'waiting'
+    | 'position'
 >;
 
 /**
- * The switcher's rows: every ready workspace on the phone (a pending sign-in
- * or a wipe isn't one), the open one first, then the most recently used.
+ * The switcher's order (CB-590): the person's, the registry's `position`
+ * (0 first), which `setOrder` keeps and a new workspace joins at the end, so
+ * the open workspace stays where the person put it. A row with none (one an
+ * older build added) goes after those with one: the open one first, then the
+ * most recently used, as before there was an order.
  */
+export function switcherOrder(
+    a: Pick<SwitcherSource, 'id' | 'lastUsed' | 'position'>,
+    b: Pick<SwitcherSource, 'id' | 'lastUsed' | 'position'>,
+    openId: string | null,
+): number {
+    const pa = a.position ?? null;
+    const pb = b.position ?? null;
+    if (pa !== null && pb !== null && pa !== pb) {
+        return pa - pb;
+    }
+    if ((pa === null) !== (pb === null)) {
+        return pa === null ? 1 : -1;
+    }
+    if ((a.id === openId) !== (b.id === openId)) {
+        return a.id === openId ? -1 : 1;
+    }
+    return b.lastUsed - a.lastUsed || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+}
+
 /**
- * The switcher's rows: `openId` is the workspace the app shows, first. With
- * `failed`, its scope didn't open (src/screens/workspace-failed.tsx), and its
- * badge says so.
+ * The switcher's rows: every ready workspace on the phone (a pending sign-in
+ * or a wipe isn't one), in the person's order (`switcherOrder`). `openId` is
+ * the workspace the app shows. With `failed`, its scope didn't open
+ * (src/screens/workspace-failed.tsx), and its badge says so.
  */
 export function switcherRows(
     rows: readonly SwitcherSource[],
@@ -131,12 +155,7 @@ export function switcherRows(
 ): SwitcherRow[] {
     return rows
         .filter((row) => row.state === 'ready')
-        .sort((a, b) => {
-            if ((a.id === openId) !== (b.id === openId)) {
-                return a.id === openId ? -1 : 1;
-            }
-            return b.lastUsed - a.lastUsed || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
-        })
+        .sort((a, b) => switcherOrder(a, b, openId))
         .map((row) => {
             const open = row.id === openId;
             const badge: WorkspaceBadge =

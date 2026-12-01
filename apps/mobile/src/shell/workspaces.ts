@@ -8,8 +8,7 @@ import type { WorkspaceRow } from '../data/registry';
 import { HELP_HREF, type SignOutQuestion, switcherRows } from './account';
 
 // The workspace drawer's rows (Slack's): every ready workspace on
-// the phone, in the switcher's order (the open one first, then the most
-// recently used; account.ts), each with its logo (the staged file the registry
+// the phone, in the person's order (account.ts `switcherOrder`; CB-590), each with its logo (the staged file the registry
 // names, else the bundled mascot), name, host, unread and whether it is the
 // open one; a state the person must know (signed out, locked, didn't open), or
 // its queue waiting to send while another workspace is open, is said under the
@@ -24,6 +23,16 @@ import { HELP_HREF, type SignOutQuestion, switcherRows } from './account';
 // does (platform/sign-out.ts). The same actions are the row's accessibility
 // actions. Settings has the open workspace's Remove from this device too, so
 // it is there without the gesture.
+//
+// The order is the person's (CB-590, the owner: "Allow the user to reorder
+// server items in the sidebar list"). The long-press menu's Reorder
+// workspaces turns the list into an edit mode, as iOS's own lists (Mail's
+// mailboxes, Reminders' lists) and Android's (Material's drag handle) do: each
+// row gets a handle on its trailing side that drags it to its new place,
+// and Done ends it. Long-press then drag would fight the context menu, which
+// owns the long-press on both platforms. The new order is kept in the registry
+// as each drag lands (`setOrder`); a workspace added later goes at the end. A
+// screen reader moves a row with its Move up and Move down actions.
 
 export interface DrawerWorkspace {
     readonly id: string;
@@ -56,6 +65,7 @@ type Source = Pick<
     | 'leaseLockedAt'
     | 'unread'
     | 'waiting'
+    | 'position'
 >;
 
 /** Where workspace `id`'s logo is on the phone, or null for the bundled mascot (none, or a name that isn't one). */
@@ -105,9 +115,62 @@ export const REMOVE_WORKSPACE: MenuAction = {
     destructive: true,
 };
 
-/** A row's long-press menu: Settings for the open workspace, then Remove from this device. */
-export function workspaceMenu(row: Pick<DrawerWorkspace, 'active'>): MenuAction[] {
-    return row.active ? [WORKSPACE_SETTINGS, REMOVE_WORKSPACE] : [REMOVE_WORKSPACE];
+/** Turns the list into its edit mode, each row with a handle to drag (CB-590). */
+export const REORDER_WORKSPACES: MenuAction = { name: 'reorder-workspaces', label: 'Reorder workspaces' };
+
+/**
+ * A row's long-press menu: Settings for the open workspace, Reorder
+ * workspaces while there are two or more (`count`), then Remove from this device.
+ */
+export function workspaceMenu(row: Pick<DrawerWorkspace, 'active'>, count = 1): MenuAction[] {
+    return [...(row.active ? [WORKSPACE_SETTINGS] : []), ...(count > 1 ? [REORDER_WORKSPACES] : []), REMOVE_WORKSPACE];
+}
+
+/** The edit mode's way out, in the header where Close was. */
+export const REORDER_DONE = 'Done';
+
+/** A screen reader's way to move a row in the edit mode, one place at a time. */
+export const MOVE_UP: MenuAction = { name: 'move-up', label: 'Move up' };
+export const MOVE_DOWN: MenuAction = { name: 'move-down', label: 'Move down' };
+
+/** The edit mode's actions for the row at `index` of `count`: none past either end. */
+export function reorderActions(index: number, count: number): MenuAction[] {
+    return [...(index > 0 ? [MOVE_UP] : []), ...(index < count - 1 ? [MOVE_DOWN] : [])];
+}
+
+/** What a screen reader says for a row in the edit mode: its name, host and place. */
+export const reorderRowLabel = (row: Pick<DrawerWorkspace, 'name' | 'host'>, index: number, count: number) =>
+    `${row.name}, ${row.host}, ${index + 1} of ${count}`;
+
+/** What a screen reader says for a row's handle in the edit mode. */
+export const reorderHandleLabel = (row: Pick<DrawerWorkspace, 'name'>) => `Reorder ${row.name}`;
+
+/** `ids` with the one at `from` moved to `to` (each clamped to the list), the others in their order. */
+export function moveWorkspace(ids: readonly string[], from: number, to: number): string[] {
+    'worklet';
+    const last = ids.length - 1;
+    const source = Math.min(last, Math.max(0, from));
+    const target = Math.min(last, Math.max(0, to));
+    const next = ids.slice();
+    if (source === target || last < 0) {
+        return next;
+    }
+    const [moved] = next.splice(source, 1);
+    next.splice(target, 0, moved as string);
+    return next;
+}
+
+/**
+ * Where a row dragged from slot `start` by `translationY` points lands: the
+ * slot its middle is over, `rowHeight` points a slot, never past either end.
+ */
+export function dragSlot(start: number, translationY: number, rowHeight: number, count: number): number {
+    'worklet';
+    if (count <= 0) {
+        return 0;
+    }
+    const moved = rowHeight > 0 ? Math.round(translationY / rowHeight) : 0;
+    return Math.min(count - 1, Math.max(0, start + moved));
 }
 
 /**

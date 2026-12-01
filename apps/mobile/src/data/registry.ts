@@ -16,7 +16,9 @@ import type { Migration } from './schema';
 // with the device's push settings (migration 7), and when the person last said
 // Not now to the notification ask and when its system prompt showed (migration
 // 8), and what each workspace's manifest said at sign-in: its id and its lease
-// policy (migration 10). The root gate reads it before the first frame.
+// policy (migration 10), and each workspace's place in the drawer's order,
+// which the person sets (migration 11, CB-590). The root gate reads it before
+// the first frame.
 //
 // It is SQLCipher with a key of its own (`socio.registry`, keys.ts), opened
 // fail-closed by open.ts, with `secure_delete = ON`, so a deleted row's bytes
@@ -110,6 +112,12 @@ export interface WorkspaceRow {
      * one an older wipe left: the scope sends the header only with this set.
      */
     readonly installSetAt?: number | null;
+    /**
+     * Its place in the drawer's order (migration 11, CB-590): 0 first. A new
+     * row goes after every other; the person moves rows with `setOrder`. Null
+     * on a row an older build added, which goes after those with one.
+     */
+    readonly position?: number | null;
 }
 
 /** What a workspace's manifest gave the registry (migration 10): its id and its lease policy. */
@@ -339,12 +347,29 @@ export const REGISTRY_MIGRATIONS: readonly Migration[] = [
             'ALTER TABLE workspaces ADD COLUMN installSetAt INTEGER',
         ],
     },
+    {
+        version: 11,
+        // The drawer's order, which the person sets (CB-590). The rows there already get the order
+        // the drawer showed them in before: the open workspace first, then the most recently used.
+        statements: [
+            'ALTER TABLE workspaces ADD COLUMN position INTEGER',
+            `UPDATE workspaces SET position = (
+                SELECT ranked.n FROM (
+                    SELECT id, ROW_NUMBER() OVER (
+                        ORDER BY id IN (SELECT id FROM active) DESC, lastUsed DESC, id
+                    ) - 1 AS n FROM workspaces
+                ) AS ranked WHERE ranked.id = workspaces.id
+            )`,
+        ],
+    },
 ];
 
 /** The migration that adds Appearance's column. */
 const APPEARANCE_VERSION = 9;
 /** The migration that adds the manifest's columns. */
 const MANIFEST_VERSION = 10;
+/** The migration that adds the drawer's order. */
+const ORDER_VERSION = 11;
 
 /** The registry couldn't be used: a pragma didn't take, or a migration failed. */
 export class RegistryError extends Error {
@@ -457,6 +482,13 @@ export interface Registry {
     setManifest(id: string, manifest: WorkspaceManifestRow): Promise<void>;
     /** Records when the commit wrote the row's install id (migration 10); null clears it (a rollback). */
     setInstallSet(id: string, at: number | null): Promise<void>;
+    /**
+     * The drawer's order (migration 11, CB-590), in one transaction: the
+     * workspaces `ids` names take its order, first to last, and every other
+     * row (one being added meanwhile, or an id it doesn't name) keeps its
+     * order after them. An id with no row is skipped.
+     */
+    setOrder(ids: readonly string[]): Promise<void>;
     close(): Promise<void>;
 }
 
@@ -486,6 +518,9 @@ const BASE_COLUMNS =
 const MANIFEST_COLUMNS = 'serverWorkspaceId, leaseDays, wipeDays, installSetAt';
 /** A file still before migration 10 (a test's older build) has no manifest columns: they read as null. */
 const NO_MANIFEST_COLUMNS = 'NULL AS serverWorkspaceId, NULL AS leaseDays, NULL AS wipeDays, NULL AS installSetAt';
+/** A file still before migration 11 has no order: every row reads as null, the order they were added in. */
+const ORDER_COLUMNS = 'position';
+const NO_ORDER_COLUMNS = 'NULL AS position';
 const VERSION_COLUMNS = 'serverVersion, lowerVersion, lowerSince, lastVersion, versionGate, versionGateVote';
 
 /**
@@ -566,7 +601,9 @@ function registryOn(db: SqlConnection, version: number, now: () => number): Regi
                     : "SELECT advanced, haptics, 'system' AS appearance FROM settings",
             ),
         );
-    const COLUMNS = `${BASE_COLUMNS}, ${version >= MANIFEST_VERSION ? MANIFEST_COLUMNS : NO_MANIFEST_COLUMNS}`;
+    const COLUMNS =
+        `${BASE_COLUMNS}, ${version >= MANIFEST_VERSION ? MANIFEST_COLUMNS : NO_MANIFEST_COLUMNS}, ` +
+        (version >= ORDER_VERSION ? ORDER_COLUMNS : NO_ORDER_COLUMNS);
     const get = (id: string) => db.get<WorkspaceRow>(`SELECT ${COLUMNS} FROM workspaces WHERE id = ?`, [id]);
     return {
         version,
@@ -582,9 +619,15 @@ function registryOn(db: SqlConnection, version: number, now: () => number): Regi
             }
             const at = now();
             const { manifest } = workspace;
+            // A new row goes at the end of the drawer's order (CB-590).
+            const ordered = version >= ORDER_VERSION;
             await db.run(
-                `INSERT INTO workspaces (id, origin, appUserId, state, name, logo, personName, personEmail, createdAt, lastUsed)
-                 VALUES (?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)`,
+                `INSERT INTO workspaces (id, origin, appUserId, state, name, logo, personName, personEmail, createdAt, lastUsed${
+                    ordered ? ', position' : ''
+                })
+                 VALUES (?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?${
+                     ordered ? ', (SELECT coalesce(max(position), -1) + 1 FROM workspaces)' : ''
+                 })`,
                 [
                     workspace.id,
                     workspace.origin,
@@ -821,6 +864,26 @@ function registryOn(db: SqlConnection, version: number, now: () => number): Regi
         setManifest: (id, manifest) => writeManifest(db, id, manifest),
         setInstallSet: async (id, at) => {
             await db.run('UPDATE workspaces SET installSetAt = ? WHERE id = ?', [at, id]);
+        },
+        setOrder: async (ids) => {
+            if (version < ORDER_VERSION) {
+                throw new RegistryError('the file has no order yet (migration 11).');
+            }
+            await db.transaction(async (tx) => {
+                const rows = await tx.all<{ id: string; position: unknown }>(
+                    'SELECT id, position FROM workspaces ORDER BY position IS NULL, position, createdAt, rowid',
+                );
+                const known = new Set(rows.map((row) => row.id));
+                const named = new Set(ids.filter((id) => known.has(id)));
+                const order = [...named, ...rows.map((row) => row.id).filter((id) => !named.has(id))];
+                const was = new Map(rows.map((row) => [row.id, row.position]));
+                for (const [position, id] of order.entries()) {
+                    const stored = was.get(id);
+                    if (stored === null || stored === undefined || Number(stored) !== position) {
+                        await tx.run('UPDATE workspaces SET position = ? WHERE id = ?', [position, id]);
+                    }
+                }
+            });
         },
         close: () => db.close(),
     };

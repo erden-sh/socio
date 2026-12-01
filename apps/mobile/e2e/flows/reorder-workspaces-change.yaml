@@ -1,0 +1,53 @@
+# After reorder-workspaces.yaml (B, C, A, B open; CB-590): C removed from the
+# drawer's long-press menu leaves B, A in that order with B still open; C
+# added again goes at the end: B, A, C, with C open.
+appId: ${APP_ID}
+name: reorder-workspaces-change
+---
+- runFlow: common/open.yaml
+- extendedWaitUntil:
+    visible:
+      id: home-screen
+    timeout: 180000
+- tapOn:
+    id: open-workspaces
+- longPressOn:
+    id: drawer-workspace-${HOST_C}
+- tapOn: 'Remove from this device'
+- tapOn: '(?i)remove'
+- extendedWaitUntil:
+    visible:
+      id: home-screen
+    timeout: 60000
+- runFlow:
+    file: common/only.yaml
+    env: { SHOWN: '${CHAT_B}', HIDDEN_1: '${CHAT_A}', HIDDEN_2: '${CHAT_C}' }
+- tapOn:
+    id: open-workspaces
+- assertNotVisible:
+    id: drawer-workspace-${HOST_C}
+- assertVisible:
+    id: drawer-workspace-${HOST_A}
+    below:
+      id: drawer-workspace-${HOST_B}
+- takeScreenshot: reorder-workspaces-removed
+- tapOn:
+    id: close-drawer
+- runFlow:
+    file: common/add-another.yaml
+    env:
+      ORIGIN: ${ORIGIN_C}
+- runFlow:
+    file: common/only.yaml
+    env: { SHOWN: '${CHAT_C}', HIDDEN_1: '${CHAT_A}', HIDDEN_2: '${CHAT_B}' }
+- tapOn:
+    id: open-workspaces
+- assertVisible:
+    id: drawer-workspace-${HOST_A}
+    below:
+      id: drawer-workspace-${HOST_B}
+- assertVisible:
+    id: drawer-workspace-${HOST_C}
+    below:
+      id: drawer-workspace-${HOST_A}
+- takeScreenshot: reorder-workspaces-added

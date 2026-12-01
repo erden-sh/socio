@@ -23,6 +23,10 @@ Chats
 
 - On Android, tap a link to a page in a socio's reply (for example a page in one of your Spaces): it now opens the page in the app, as it does on iPhone. A link to another website still opens in the browser, and pressing and holding a reply still shows its menu.
 
+Workspaces
+
+- With two or more workspaces, open the Workspaces list, press and hold one, and choose Reorder workspaces. Drag a workspace by the handle on its right to a new place, then tap Done. The order stays after you switch workspaces and after you close and reopen the app, and a workspace you add later goes at the end.
+
 ## 0.2.10 (build 4033, 2026-11-28)
 
 Your two notes on 0.2.9: remove a workspace from this phone, and workspace logos that follow the web; plus reply reports and a full-screen Update Socio.
