@@ -158,3 +158,6 @@ export function cappedWriter(write: (chunk: Buffer) => void, max: number, note?:
 export function toolsContainerName(key: string): string;
 export const TOOLS_LABEL: string;
 export function previewStates(text: string): Map<string, string>;
+export const PREVIEW_HOME: string;
+export function previewEnv(appOrigin: string): Record<string, string>;
+export function makeReadable(root: string): void;

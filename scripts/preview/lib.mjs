@@ -5,6 +5,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import {
     closeSync,
     constants,
+    fchmodSync,
     fstatSync,
     lstatSync,
     mkdirSync,
@@ -973,4 +974,80 @@ export function previewStates(text) {
             [run, ...[...new Set(busy)].map((kind) => `busy (${kind})`)].filter(Boolean).join(', '),
         ]),
     );
+}
+
+/** Where a preview writes: its data volume. The app at /app is read-only. */
+export const PREVIEW_HOME = '/home/node';
+
+/**
+ * The preview container's environment. Every place the server writes gets a
+ * path on the data volume: the server's own defaults for some (BACKUP_DIR's
+ * `data/backups`) are relative to /app, which is mounted read-only, and a
+ * migration's pre-update backup would fail there. A test checks every
+ * relative *_DIR or *_PATH default the server reads is set here.
+ */
+export function previewEnv(appOrigin) {
+    const at = (path) => `${PREVIEW_HOME}/${path}`;
+    return {
+        NODE_ENV: 'production',
+        HOST: '0.0.0.0',
+        PORT: '4310',
+        HOME: PREVIEW_HOME,
+        TMPDIR: at('tmp'),
+        DATABASE_PATH: at('socio.sqlite'),
+        BACKUP_DIR: at('backups'),
+        USER_DATA_DIR: at('userdata'),
+        OPS_ANALYTICS_DIR: at('analytics'),
+        REPORT_DIR: at('reports'),
+        AUTH_PROVIDER: 'betterauth',
+        APP_ORIGIN: appOrigin,
+        ROOMS_ENABLED: 'true',
+        UPDATES_CHECK_HOURS: '0',
+        DO_NOT_TRACK: '1',
+        SCARF_ANALYTICS: 'false',
+        COPILOTKIT_TELEMETRY_DISABLED: 'true',
+        COPILOTKIT_TELEMETRY_SAMPLE_RATE: '0',
+    };
+}
+
+/**
+ * Makes a tree a container built readable and traversable by everyone (the
+ * preview runs as uid 1000, the build as the caller, whose umask may be 077):
+ * folders get a+rx, files a+r (and a+x when the owner may run them). Links
+ * are never followed: each entry is opened with O_NOFOLLOW and changed
+ * through its descriptor.
+ */
+export function makeReadable(root) {
+    const fix = (path, isDir) => {
+        let fd;
+        try {
+            fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | (isDir ? constants.O_DIRECTORY : 0));
+        } catch (error) {
+            if (error.code === 'ELOOP') {
+                return; // a link: leave it and what it points to alone
+            }
+            throw error;
+        }
+        try {
+            const { mode } = fstatSync(fd);
+            const wanted = isDir ? mode | 0o555 : mode | 0o444 | (mode & 0o100 ? 0o111 : 0);
+            if ((wanted & 0o7777) !== (mode & 0o7777)) {
+                fchmodSync(fd, wanted & 0o7777);
+            }
+        } finally {
+            closeSync(fd);
+        }
+    };
+    const walk = (dir) => {
+        fix(dir, true);
+        for (const entry of readdirSync(dir, { withFileTypes: true })) {
+            const path = join(dir, entry.name);
+            if (entry.isDirectory()) {
+                walk(path);
+            } else if (entry.isFile()) {
+                fix(path, false);
+            }
+        }
+    };
+    walk(root);
 }

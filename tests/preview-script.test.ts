@@ -19,6 +19,9 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
     activePreviews,
     buildArgs,
+    makeReadable,
+    previewEnv,
+    PREVIEW_HOME,
     previewStates,
     buildContainerName,
     cappedWriter,
@@ -537,6 +540,10 @@ inspect)
     *)
         if [ -f "$objects/$last" ]; then cat "$objects/$last"; else echo "Error: No such object: $last" >&2; exit 1; fi ;;
     esac ;;
+logs)
+    # The branch's app may print anything: an OSC 52 clipboard write, a screen clear, a bell.
+    printf 'out \\033]52;c;SGVsbG8=\\007hello\\033[2J\\n'
+    printf 'err \\033]0;title\\007world\\n' >&2 ;;
 rm)
     case "$FAKE_MODE:$last" in
     build-stuck:socio-preview-build-*)
@@ -794,6 +801,24 @@ exit 0
         }
         expect(test()).toBe(true);
     };
+
+    it('logs strips escape sequences from both streams, following too', async () => {
+        const { cli, start } = setup('ok');
+        const once = cli('logs', '7', '--tail', '5');
+        expect(once.status).toBe(0);
+        for (const text of [once.stdout, once.stderr]) {
+            // oxlint-disable-next-line no-control-regex -- control characters are what this checks for
+            expect(text).not.toMatch(/[\u0000-\u0008\u000b-\u001f\u007f]/);
+        }
+        expect(once.stdout).toBe('out ]52;c;SGVsbG8=hello[2J\n');
+        expect(once.stderr).toBe('err ]0;titleworld\n');
+        const following = start(/./, 'logs', '7', '-f');
+        const result = await following.exited;
+        expect(result.status).toBe(0);
+        // oxlint-disable-next-line no-control-regex -- escape and bell are what this checks for
+        expect(result.stdout + result.stderr).not.toMatch(/\u001b|\u0007/);
+        expect(result.stdout).toMatch(/hello/);
+    }, 20_000);
 
     it('SOCIO_PREVIEW_KEEP_FAILED keeps the started preview container, and nothing else', async () => {
         const { start, dockerLog } = setup('build-ok');
@@ -1486,5 +1511,69 @@ describe('ls states', () => {
         });
         expect(tools).toContain('sh.socio.preview=pr-7');
         expect(tools).toContain('sh.socio.preview.tools=k1');
+    });
+});
+
+describe('the preview’s writable paths and readable build', () => {
+    it('puts every path the preview writes on its data volume', () => {
+        const env = previewEnv('https://preview-x.example.com');
+        for (const [key, value] of Object.entries(env)) {
+            if (/(_DIR|_PATH|^HOME|^TMPDIR)$/.test(key)) {
+                expect(value.startsWith(`${PREVIEW_HOME}/`) || value === PREVIEW_HOME, key).toBe(true);
+            }
+        }
+        expect(env.BACKUP_DIR).toBe('/home/node/backups');
+    });
+
+    it('sets every *_DIR or *_PATH whose server default is relative to the read-only /app', () => {
+        const env = previewEnv('https://preview-x.example.com');
+        const relative = new Set<string>();
+        const walk = (dir: string) => {
+            for (const entry of readdirSync(dir, { withFileTypes: true })) {
+                const path = join(dir, entry.name);
+                if (entry.isDirectory()) {
+                    walk(path);
+                } else if (entry.name.endsWith('.ts')) {
+                    const text = readFileSync(path, 'utf8');
+                    const found = text.matchAll(
+                        /env\.([A-Z][A-Z0-9_]*(?:_DIR|_PATH))(?:\?\.trim\(\))?\s*(?:\?\?|\|\|)\s*'([^'/][^']*)'/g,
+                    );
+                    for (const [, key] of found) {
+                        relative.add(key);
+                    }
+                }
+            }
+        };
+        walk(join(import.meta.dirname, '..', 'src', 'server'));
+        expect([...relative].sort()).toContain('BACKUP_DIR');
+        // Folders the build made, which the server only reads: right where they are, in /app.
+        const builtReadOnly = new Set(['I18N_BUILD_DIR', 'WEB_BUILD_DIR']);
+        for (const key of relative) {
+            if (!builtReadOnly.has(key)) {
+                expect(env[key], `${key} has a relative default under /app`).toBeDefined();
+            }
+        }
+    });
+
+    it('makes a build readable by the preview’s uid without following links', () => {
+        const dir = mkdtempSync(join(tmpdir(), 'preview-readable-'));
+        try {
+            const app = join(dir, 'app');
+            mkdirSync(join(app, 'dist'), { recursive: true, mode: 0o700 });
+            chmodSync(app, 0o700);
+            writeFileSync(join(app, 'dist', 'index.js'), 'x', { mode: 0o600 });
+            writeFileSync(join(app, 'run.sh'), 'x', { mode: 0o700 });
+            writeFileSync(join(dir, 'outside'), 'secret', { mode: 0o600 });
+            symlinkSync(join(dir, 'outside'), join(app, 'link'));
+            makeReadable(app);
+            const mode = (path: string) => statSync(path).mode & 0o777;
+            expect(mode(app)).toBe(0o755);
+            expect(mode(join(app, 'dist'))).toBe(0o755);
+            expect(mode(join(app, 'dist', 'index.js'))).toBe(0o644);
+            expect(mode(join(app, 'run.sh'))).toBe(0o755);
+            expect(mode(join(dir, 'outside'))).toBe(0o600);
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
     });
 });

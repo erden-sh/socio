@@ -31,6 +31,7 @@ import {
 import { createServer } from 'node:net';
 import { availableParallelism, loadavg } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
 import { fileURLToPath } from 'node:url';
 
 import {
@@ -49,6 +50,7 @@ import {
     formatAge,
     LABEL,
     loadSettings,
+    makeReadable,
     makeRecord,
     modelEnvProblems,
     parseArgs,
@@ -58,6 +60,7 @@ import {
     previewName,
     ownership,
     pnpmSpec,
+    previewEnv,
     previewStates,
     printable,
     previewOrigins,
@@ -628,6 +631,8 @@ async function build(ctx, name, source) {
         const tail = printable(readFileSync(p.buildLog, 'utf8').trim().split('\n').slice(-15).join('\n'));
         throw new Error(`The build failed (exit ${code}). The end of ${p.buildLog}:\n${tail}`);
     }
+    // The build ran as this user, whose umask may hide it from the preview's uid 1000.
+    makeReadable(app);
     log(`Built in ${Math.round((Date.now() - started) / 1000)} s.`);
     return { app, image, scratch };
 }
@@ -688,23 +693,7 @@ function writeModelEnv(ctx, name, source) {
 async function startContainer(ctx, record) {
     const p = paths(ctx, record.name);
     const { appOrigin } = previewOrigins({ host: ctx.settings.host, port: record.port, publicUrl: record.publicUrl });
-    const env = {
-        NODE_ENV: 'production',
-        HOST: '0.0.0.0',
-        PORT: '4310',
-        HOME: '/home/node',
-        TMPDIR: '/home/node/tmp',
-        DATABASE_PATH: '/home/node/socio.sqlite',
-        REPORT_DIR: '/home/node/reports',
-        AUTH_PROVIDER: 'betterauth',
-        APP_ORIGIN: appOrigin,
-        ROOMS_ENABLED: 'true',
-        UPDATES_CHECK_HOURS: '0',
-        DO_NOT_TRACK: '1',
-        SCARF_ANALYTICS: 'false',
-        COPILOTKIT_TELEMETRY_DISABLED: 'true',
-        COPILOTKIT_TELEMETRY_SAMPLE_RATE: '0',
-    };
+    const env = previewEnv(appOrigin);
     requireFree(record.name, 'run');
     let output = '';
     const envFiles = [p.secrets, ...(record.modelEnv ? [writeModelEnv(ctx, record.name, record.modelEnv)] : [])];
@@ -1365,15 +1354,35 @@ function ls(ctx, options) {
     }
 }
 
-function logs(name, options) {
+/**
+ * The container's output, through printable() (the preview runs the
+ * branch's code, which may print escape sequences, OSC 52 clipboard writes
+ * included), in follow mode too, within a time limit (a day when following).
+ */
+async function logs(name, options) {
     requireDocker();
-    const args = ['logs', ...(options.follow ? ['--follow'] : []), ...(options.tail ? ['--tail', options.tail] : [])];
-    // Following has a limit too, a long one: a day.
-    const result = exec('docker', [...args, containerName(name)], {
-        stdio: 'inherit',
-        timeoutMs: options.follow ? 24 * 3_600_000 : 5 * 60_000,
+    const args = [
+        'logs',
+        ...(options.follow ? ['--follow'] : []),
+        ...(options.tail ? ['--tail', options.tail] : []),
+        containerName(name),
+    ];
+    const child = spawn('docker', args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    for (const [from, to] of [
+        [child.stdout, process.stdout],
+        [child.stderr, process.stderr],
+    ]) {
+        const decoder = new StringDecoder('utf8');
+        from.on('data', (chunk) => to.write(printable(decoder.write(chunk))));
+        from.on('end', () => to.write(printable(decoder.end())));
+    }
+    const timer = setTimeout(() => child.kill('SIGKILL'), options.follow ? 24 * 3_600_000 : 5 * 60_000);
+    const status = await new Promise((done) => {
+        child.on('error', () => done(1));
+        child.on('close', (code) => done(code ?? 1));
     });
-    process.exitCode = result.status === 0 ? 0 : 1;
+    clearTimeout(timer);
+    process.exitCode = status === 0 ? 0 : 1;
 }
 
 /** GitHub's state of each PR (OPEN, MERGED, CLOSED); PRs gh can't read are left out. */
