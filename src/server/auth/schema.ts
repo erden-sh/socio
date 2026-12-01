@@ -358,5 +358,19 @@ ALTER TABLE auth_social_pending_link ADD COLUMN device TEXT;
 ALTER TABLE auth_social_pending_link ADD COLUMN next TEXT;
 CREATE INDEX auth_social_pending_link_challenge_idx ON auth_social_pending_link(challengeHash);`,
         },
+        {
+            // A website sign-in's flow remembers what it redeemed and what it
+            // made: the SHA-256 of the result it took, and of the session it
+            // signed the browser in with. A second complete of the same return
+            // from that signed-in browser is sent on to the flow's `next`
+            // instead of being refused. Only adds nullable columns: the
+            // previous release reads neither.
+            version: 21,
+            name: 'website sign-in flows remember their result and session',
+            phase: 'expand',
+            up: `ALTER TABLE auth_social_web_nonce ADD COLUMN resultHash TEXT;
+ALTER TABLE auth_social_web_nonce ADD COLUMN sessionHash TEXT;
+CREATE INDEX auth_social_web_nonce_sessionHash_idx ON auth_social_web_nonce(sessionHash);`,
+        },
     ],
 };

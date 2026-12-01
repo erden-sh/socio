@@ -10,7 +10,7 @@ import { DatabaseSync, StatementSync } from 'node:sqlite';
 import { Context } from 'effect';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { readsWithoutWaiting, withBusyTimeout } from '@socio/data/lock-probe';
+import { readsWithoutWaiting, untilWritable, withBusyTimeout, writableNow } from '@socio/data/lock-probe';
 
 import { HEALTH_REFRESH_MS, HEALTH_STALE_MS, HealthSnapshot } from '../src/server/composition/app/health-snapshot.js';
 import { AppStatus } from '../src/server/composition/app/status.js';
@@ -209,6 +209,61 @@ describe('withBusyTimeout', () => {
         expect(await withBusyTimeout(db, 0, async () => db.prepare('SELECT count(*) AS n FROM t').get())).toEqual({
             n: 0,
         });
+    });
+});
+
+describe('untilWritable', () => {
+    /** Two WAL connections to one file, the waiting one with the app's 5 s busy timeout. */
+    const pair = () => {
+        const path = join(tempDir(), 'wal.db');
+        const db = new DatabaseSync(path);
+        const holder = new DatabaseSync(path);
+        cleanups.push(
+            () => holder.close(),
+            () => db.close(),
+        );
+        db.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; CREATE TABLE t (x)');
+        return { db, holder };
+    };
+
+    it('waits off the thread while a unit in this process holds the lock across an await, then writes', async () => {
+        const { db, holder } = pair();
+        holder.exec('BEGIN IMMEDIATE; INSERT INTO t VALUES (1)');
+        // The holder commits from a timer: it can only run while the thread is free.
+        const committed = new Promise<void>((resolve) =>
+            setTimeout(() => {
+                holder.exec('COMMIT');
+                resolve();
+            }, 50),
+        );
+        expect(writableNow(db)).toBe(false);
+        expect(await untilWritable(db)).toBe(true);
+        await committed;
+        db.prepare('INSERT INTO t VALUES (2)').run();
+        expect(db.prepare('SELECT count(*) AS n FROM t').get()).toEqual({ n: 2 });
+        // The probe took nothing, and put the connection's wait back.
+        expect(db.isTransaction).toBe(false);
+        expect(db.prepare('PRAGMA busy_timeout').get()).toEqual({ timeout: 5000 });
+    });
+
+    it('gives up after its wait, with the connection as it was', async () => {
+        const { db, holder } = pair();
+        holder.exec('BEGIN IMMEDIATE');
+        let now = 0;
+        const waited = untilWritable(db, { withinMs: 100, now: () => (now += 40) });
+        expect(await waited).toBe(false);
+        expect(db.isTransaction).toBe(false);
+        expect(db.prepare('PRAGMA busy_timeout').get()).toEqual({ timeout: 5000 });
+        holder.exec('ROLLBACK');
+        expect(await untilWritable(db)).toBe(true);
+    });
+
+    it('answers at once inside a transaction of its own connection', async () => {
+        const { db, holder } = pair();
+        db.exec('BEGIN IMMEDIATE');
+        expect(writableNow(db)).toBe(true);
+        expect(writableNow(holder)).toBe(false);
+        db.exec('ROLLBACK');
     });
 });
 

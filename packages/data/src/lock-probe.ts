@@ -50,3 +50,61 @@ export async function withBusyTimeout<T>(db: DatabaseSync, ms: number, work: () 
         }
     }
 }
+
+/** SQLite's busy and locked result codes, as `node:sqlite` reports them. */
+const SQLITE_BUSY = 5;
+const SQLITE_LOCKED = 6;
+
+/**
+ * Whether `db` could take the write lock this moment: `BEGIN IMMEDIATE`
+ * with no busy timeout, rolled back at once. True inside a transaction
+ * (its lock, or its own wait, is the caller's), and for any error but
+ * busy or locked (the write itself then reports it).
+ */
+export function writableNow(db: DatabaseSync): boolean {
+    if (db.isTransaction) {
+        return true;
+    }
+    const previous = (db.prepare('PRAGMA busy_timeout').get() as BusyTimeoutRow | undefined)?.timeout ?? 0;
+    db.exec('PRAGMA busy_timeout=0');
+    try {
+        db.exec('BEGIN IMMEDIATE');
+        db.exec('ROLLBACK');
+        return true;
+    } catch (error) {
+        const code = (error as { errcode?: number }).errcode;
+        return code !== SQLITE_BUSY && code !== SQLITE_LOCKED;
+    } finally {
+        db.exec(`PRAGMA busy_timeout=${Math.max(0, Math.floor(previous))}`);
+    }
+}
+
+/**
+ * Waits, off the thread, until `db` could take the write lock, for at most
+ * `withinMs`; true when it could. For a request's synchronous writes on a
+ * connection with the usual 5 s `busy_timeout`: without it, a write that
+ * meets another connection's lock waits on the main thread. When that
+ * holder is a unit of work in this same process, open across an `await`
+ * (packages/data/src/uow.ts), it can't finish while the thread waits, so the
+ * write blocks the whole process for the full timeout and then fails.
+ *
+ * Call it right before the writes and run them in the same turn: nothing
+ * in this process can take the lock in between. Another process still can,
+ * and the write then waits as it would have. On false (the lock stayed
+ * taken for `withinMs`), the caller writes anyway, with the usual wait.
+ */
+export async function untilWritable(
+    db: DatabaseSync,
+    { withinMs = 5_000, now = () => Date.now() }: { withinMs?: number; now?: () => number } = {},
+): Promise<boolean> {
+    const deadline = now() + withinMs;
+    for (let pause = 2; ; pause = Math.min(pause * 2, 50)) {
+        if (writableNow(db)) {
+            return true;
+        }
+        if (now() >= deadline) {
+            return false;
+        }
+        await new Promise((resolve) => setTimeout(resolve, pause));
+    }
+}
