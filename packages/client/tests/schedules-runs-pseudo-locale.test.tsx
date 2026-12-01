@@ -64,8 +64,9 @@ const inlined = new Set(
 // doesn't stays missing, and its keys show.
 const ON_DEMAND = ['runs.trace', 'schedules.dialogs', 'schedules.job', 'schedules.plans'];
 // Also served: the shell's on-demand words (the header's connection badge,
-// the sidebar's role), so they never show keys whenever they come.
-const SERVED = [...ON_DEMAND, 'chat.trace', 'shell.status', 'roles'];
+// the sidebar's role) and the shared delete confirmation's (a job's
+// Delete), so they never show keys whenever they come.
+const SERVED = [...ON_DEMAND, 'chat.trace', 'shell.status', 'roles', 'confirm'];
 const manifest = {
     release: '1.0.0',
     locales: {

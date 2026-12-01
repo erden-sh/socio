@@ -83,8 +83,11 @@ export function Layout({ children }: { children: ReactNode }) {
                 {/* The favicon comes from <Meta /> (root or the active route), so a
             workspace brand can override the built-in in the initial HTML
             (CB-300). Installable as an app (CB-113); scripts/locals/app-icon.mjs
-            renders the favicon and the icons from a Local (Sebas). */}
-                <link rel="manifest" href="/manifest.webmanifest" />
+            renders the favicon and the icons from a Local (Sebas). The
+            browser fetches the manifest without cookies unless told to, and
+            an auth proxy in front of Socio (Cloudflare Access) then sends it
+            to its sign-in page. */}
+                <link rel="manifest" href="/manifest.webmanifest" crossOrigin="use-credentials" />
                 <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
                 {/* resizes-content: Android's keyboard shrinks the page as an
             iPhone's does with useVisibleHeight (CB-102). */}

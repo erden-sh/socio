@@ -13,7 +13,7 @@ import {
 } from '@socio/shared/memory';
 import { ianaTimeZone } from '@socio/shared/time-zone';
 
-import { useOnDemand } from '../../i18n/on-demand';
+import { onDemand, useOnDemand } from '../../i18n/on-demand';
 
 import { PermissionRow } from '@/components/form-fields';
 import { Button } from '@/components/ui/button';
@@ -127,7 +127,7 @@ export function MemoryDialog({
 }
 
 /** Add a memory, or edit one (a proposal too, before approving it). */
-export function MemoryEditor({
+function WordedMemoryEditor({
     memory,
     onClose,
     onSave,
@@ -199,7 +199,7 @@ function TimeZoneField({ detected, ...props }: Parameters<typeof Input>[0] & { d
 }
 
 /** The person's profile: how socios address them and work with them. */
-export function ProfileEditor({
+function WordedProfileEditor({
     profile,
     onClose,
     onSave,
@@ -263,3 +263,10 @@ export function ProfileEditor({
         </MemoryDialog>
     );
 }
+
+/**
+ * The editors, once `memories.dialogs` is in (on demand): their title,
+ * fields and notes are its words, read as they render.
+ */
+export const MemoryEditor = onDemand(['memories.dialogs'], WordedMemoryEditor);
+export const ProfileEditor = onDemand(['memories.dialogs'], WordedProfileEditor);

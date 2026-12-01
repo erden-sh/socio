@@ -135,8 +135,9 @@ export const CommandPalette = onDemand(
         }, [open]);
         const commands = useMemo<PaletteCommand[]>(() => {
             // A row's search words in the person's language and en-US's, so English finds it everywhere (searchWords).
+            // Where en-US's file isn't in (another language's page), its words are left out, never the key.
             const words = (key: 'shell.palette:keywords.new-chat' | 'shell.palette:keywords.theme') => [
-                ...new Set([t(key), t(key, { lng: SOURCE_LOCALE })]),
+                ...new Set([t(key), t(key, { lng: SOURCE_LOCALE, defaultValue: '' })].filter(Boolean)),
             ];
             return [
                 ...(context.configured

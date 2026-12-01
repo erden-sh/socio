@@ -22,8 +22,12 @@ declare global {
     var IS_REACT_ACT_ENVIRONMENT: boolean;
 }
 
-/** es-419 for the test only: placeholders marked as such, never the dictionary's. */
-const PLACEHOLDER = (key: string) => `[es-419 placeholder] ${key}`;
+/**
+ * es-419 for the test only: placeholders marked as such, never the
+ * dictionary's. The key's dots turn to slashes, so the page shows a
+ * placeholder, not what looks like a raw key (tests/setup/raw-key-guard.ts).
+ */
+const PLACEHOLDER = (key: string) => `[es-419 placeholder] ${key.replaceAll('.', '/')}`;
 const placeholders = (keys: Iterable<string>) => {
     const tree: Record<string, unknown> = {};
     for (const key of keys) {

@@ -17,6 +17,7 @@ import {
 import type { SignInView } from '@socio/shared/web/web';
 
 import { useErrorText } from '../i18n/error-text';
+import { useInlinedOrOnDemand } from '../i18n/on-demand';
 import { useRoleLabel } from '../i18n/roles';
 import { api, ApiError } from '../lib/api';
 import { useBrandingDocument } from '../lib/branding-meta';
@@ -82,7 +83,9 @@ export function SignIn({
     /** Leaves the link's address (the app navigates to `/`). */
     onPasswordSet?: () => void;
 }) {
-    const { t, ready } = useTranslation(['shell.sign-in']);
+    const { t } = useTranslation(['shell.sign-in']);
+    // Inlined, or loaded with its words (a failed load keeps the mascot, never keys).
+    const ready = useInlinedOrOnDemand(['shell.sign-in']);
     const [brand, setBrand] = useState(session?.branding ?? DEFAULT_BRANDING);
     useBrandingDocument(brand);
     const [fetched, setFetched] = useState<SignInMethods | null>();
