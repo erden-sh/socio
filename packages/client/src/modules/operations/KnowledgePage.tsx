@@ -346,7 +346,7 @@ function AccessCard({ view }: { view: OpsKnowledgeView | undefined }) {
                                 </Badge>
                             ))}
                             {access.chats > 0 && (
-                                <Badge variant="outline" data-slot="ops-access-chats">
+                                <Badge variant="outline" data-part="ops-access-chats">
                                     {t('operations.knowledge:access.chats', { count: access.chats })}
                                 </Badge>
                             )}

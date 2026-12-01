@@ -128,7 +128,7 @@ function ReportDialogBody({
                     <AlertDialogCancel>{REPORT_CONFIRMATION.cancel}</AlertDialogCancel>
                     <Button
                         variant="destructive"
-                        data-slot="report-confirm"
+                        data-part="report-confirm"
                         disabled={!reason || over}
                         onClick={() => reason && onConfirm(trimmed ? { reason, note: trimmed } : { reason })}
                     >
@@ -166,7 +166,7 @@ function RemoveSharedDialogBody({
                 </AlertDialogHeader>
                 <AlertDialogFooter>
                     <AlertDialogCancel>{t('chat.report:remove.cancel')}</AlertDialogCancel>
-                    <Button data-slot="remove-shared-confirm" onClick={onConfirm}>
+                    <Button data-part="remove-shared-confirm" onClick={onConfirm}>
                         {action === 'switch-up' ? t('chat.report:remove.switch-up') : t('chat.report:remove.confirm')}
                     </Button>
                 </AlertDialogFooter>

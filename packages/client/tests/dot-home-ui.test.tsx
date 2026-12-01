@@ -290,11 +290,11 @@ it('opens the Dot’s home page from the sidebar, whatever chats it has', async 
     expect(crumb()).toBe('Dot');
     // A company socio (no owner) is the unmarked default: CB-269 labels
     // private socios with a "Personal" badge, not company ones.
-    expect(home()!.querySelector('[data-slot="dot-visibility-badge"]')).toBeNull();
+    expect(home()!.querySelector('[data-part="dot-visibility-badge"]')).toBeNull();
     expect(sidebarDot('Dot')?.title).toContain('everyone can see and use it');
     // The Dot is the active row; New chat starts one under it.
     expect(sidebarDot('Dot')?.getAttribute('aria-current')).toBe('page');
-    const newChat = host.querySelector<HTMLAnchorElement>('[data-slot="dot-home-new-chat"]');
+    const newChat = host.querySelector<HTMLAnchorElement>('[data-part="dot-home-new-chat"]');
     expect(newChat?.getAttribute('href')).toBe('/dots/d1/new');
     click(newChat);
     await until(() => crumb() === 'New chat', 'a new chat');
@@ -357,7 +357,7 @@ it('folds the panels into one line while every one is empty, leading with its av
     expect(panel('approvals')).not.toBeNull();
     // The page leads with the avatar, its state word and New chat.
     expect(home()!.querySelector('[data-slot="dot-state"]')?.textContent).toBe('Idle');
-    expect(host.querySelector('[data-slot="dot-home-new-chat"]')?.getAttribute('href')).toBe('/dots/d4/new');
+    expect(host.querySelector('[data-part="dot-home-new-chat"]')?.getAttribute('href')).toBe('/dots/d4/new');
 });
 
 it('keeps the panels when anything is in them, and says Working while a turn runs (CB-308)', async () => {
@@ -372,15 +372,15 @@ it('shows an archived Dot read-only, with Unarchive for its owner', async () => 
     await open('/dots/d3');
     await until(() => !!home(), 'the home page');
     const banner = host.querySelector<HTMLElement>('[data-slot="dot-archived"]');
-    expect(home()!.querySelector('[data-slot="dot-visibility-badge"]')?.textContent).toBe('Personal');
+    expect(home()!.querySelector('[data-part="dot-visibility-badge"]')?.textContent).toBe('Personal');
     expect(banner?.textContent).toContain('This socio is archived.');
     // No New chat or settings, but its chats are listed.
-    expect(host.querySelector('[data-slot="dot-home-new-chat"]')).toBeNull();
+    expect(host.querySelector('[data-part="dot-home-new-chat"]')).toBeNull();
     expect(home()!.textContent).not.toContain('Settings');
     expect(rows(panel('active-chats'))).toEqual([expect.stringContaining('Retired chat')]);
     const unarchive = [...banner!.querySelectorAll('button')].find((button) => button.textContent === 'Unarchive');
     click(unarchive);
-    await until(() => !!host.querySelector('[data-slot="dot-home-new-chat"]'), 'the Dot back');
+    await until(() => !!host.querySelector('[data-part="dot-home-new-chat"]'), 'the Dot back');
     expect(asked).toContain('POST /api/dots/d3/unarchive');
 });
 
@@ -411,11 +411,11 @@ it('labels a personal socio with a "Personal" badge in its sidebar row and crumb
     // rows do not.
     const personalRow = host.querySelector<HTMLElement>('[data-dot-row="d4"]')!;
     const companyRow = host.querySelector<HTMLElement>('[data-dot-row="d1"]')!;
-    expect(personalRow.querySelector('[data-slot="dot-visibility-badge"]')?.textContent).toBe('Personal');
-    expect(companyRow.querySelector('[data-slot="dot-visibility-badge"]')).toBeNull();
+    expect(personalRow.querySelector('[data-part="dot-visibility-badge"]')?.textContent).toBe('Personal');
+    expect(companyRow.querySelector('[data-part="dot-visibility-badge"]')).toBeNull();
     // The Dot crumb over the chat labels the personal socio too.
     const trigger = host.querySelector<HTMLElement>('[data-slot="dot-crumb"]')!;
-    expect(trigger.querySelector('[data-slot="dot-visibility-badge"]')?.textContent).toBe('Personal');
+    expect(trigger.querySelector('[data-part="dot-visibility-badge"]')?.textContent).toBe('Personal');
     expect(router.state.location.pathname).toBe('/chats/c4');
 });
 

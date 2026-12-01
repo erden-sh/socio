@@ -972,9 +972,9 @@ it('says a table has no rows, and a dataset no tables, in en-XA', async () => {
 
 it('opens a dataset’s dialogs in en-XA, their words loaded on demand', async () => {
     await open('/data/datasets/ds1');
-    await until(() => !!document.querySelector('[data-slot="table-history-toggle"]'), 'the page');
+    await until(() => !!document.querySelector('[data-part="table-history-toggle"]'), 'the page');
     // Turn row history off.
-    await click($('[data-slot="table-history-toggle"]'));
+    await click($('[data-part="table-history-toggle"]'));
     await until(() => !!document.querySelector('[role="alertdialog"]'), 'the row history dialog');
     expect(fetched).toContain('dataspace.dialogs');
     dialogsRead();
@@ -1027,7 +1027,7 @@ it('renders the Media page in en-XA: grid, list, crumbs and menus', async () => 
     await until(() => !!document.querySelector('[data-slot="media-grid"]'), 'the grid');
     expect(untranslated(readable($('[data-slot="app-header"]'), HEADER_SKIP))).toEqual([]);
     expect(untranslated(readable($('[data-slot="media-page"]')))).toEqual([]);
-    await openMenu($('[data-slot="media-item-menu"]'));
+    await openMenu($('[data-part="media-item-menu"]'));
     menusRead();
     await escape();
     await act(async () => router.navigate('/media?view=list'));
@@ -1037,9 +1037,9 @@ it('renders the Media page in en-XA: grid, list, crumbs and menus', async () => 
     // Deep in a folder: the crumbs collapse, the folder has its menu.
     await act(async () => router.navigate('/media?folder=zeta/eta/theta/iota/'));
     await settle();
-    await until(() => !!document.querySelector('[data-slot="media-crumbs-more"]'), 'the crumbs');
+    await until(() => !!document.querySelector('[data-part="media-crumbs-more"]'), 'the crumbs');
     expect(untranslated(readable($('[data-slot="media-page"]')))).toEqual([]);
-    await openMenu($('[data-slot="media-crumbs-more"]'));
+    await openMenu($('[data-part="media-crumbs-more"]'));
     menusRead();
     await escape();
     const crumbs = $('[data-slot="media-crumbs"]');
@@ -1112,8 +1112,8 @@ it('opens Media’s dialogs in en-XA, their words loaded on demand', async () =>
 
 it('asks before moving and deleting a file in en-XA', async () => {
     await open('/media');
-    await until(() => !!document.querySelector('[data-slot="media-item-menu"]'), 'the grid');
-    const menus = () => [...document.querySelectorAll('[data-slot="media-item-menu"]')];
+    await until(() => !!document.querySelector('[data-part="media-item-menu"]'), 'the grid');
+    const menus = () => [...document.querySelectorAll('[data-part="media-item-menu"]')];
     const items = () => [...document.querySelectorAll('[role="menuitem"]')] as HTMLElement[];
     // A folder card's menu (Move to…), then a file's: Move to… and Delete.
     for (const [menu, item, slot] of [

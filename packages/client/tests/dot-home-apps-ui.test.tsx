@@ -197,7 +197,7 @@ it('lists its apps with their stage, each opening without starting it', async ()
     expect(order.indexOf('dot-apps')).toBeLessThan(order.indexOf('dot-chats'));
     // Published or in development, as the server said; details per row.
     expect(
-        items().map((item) => [item.dataset.status, item.querySelector('[data-slot="dot-app-stage"]')?.textContent]),
+        items().map((item) => [item.dataset.status, item.querySelector('[data-part="dot-app-stage"]')?.textContent]),
     ).toEqual([
         ['promoted', 'Published'],
         ['ephemeral', 'In development'],

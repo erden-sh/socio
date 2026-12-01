@@ -459,7 +459,7 @@ it('lists the user’s schedules with next and last runs, and pauses and resumes
         'paused',
     );
     await until(
-        () => host.querySelector('[data-schedule="sc1"] [data-slot="schedule-status"]')?.textContent === 'Paused',
+        () => host.querySelector('[data-schedule="sc1"] [data-part="schedule-status"]')?.textContent === 'Paused',
         'the status badge',
     );
     await openScheduleMenu(host.querySelector('[data-schedule="sc1"]')!, 'Morning digest');
@@ -541,10 +541,10 @@ it('cancels the schedule its row names, not a different one, after typing its ti
     // Only sc2 was cancelled; sc1 is untouched.
     expect(calls.some((call) => call.path === '/api/schedules/sc1/actions')).toBe(false);
     await until(
-        () => host.querySelector('[data-schedule="sc2"] [data-slot="schedule-status"]')?.textContent === 'Canceled',
+        () => host.querySelector('[data-schedule="sc2"] [data-part="schedule-status"]')?.textContent === 'Canceled',
         'sc2 canceled badge',
     );
-    expect(host.querySelector('[data-schedule="sc1"] [data-slot="schedule-status"]')?.textContent).toBe('Active');
+    expect(host.querySelector('[data-schedule="sc1"] [data-part="schedule-status"]')?.textContent).toBe('Active');
 });
 
 it('shows a job’s versions, runs and logs, and runs it now', async () => {

@@ -141,7 +141,7 @@ async function open(path: string) {
     await until(() => !!host.querySelector('[data-slot="app-header"]'), 'shell');
 }
 const header = () => host.querySelector<HTMLElement>('[data-slot="app-header"]')!;
-const more = () => header().querySelector<HTMLButtonElement>('[data-slot="header-overflow-button"]')!;
+const more = () => header().querySelector<HTMLButtonElement>('[data-part="header-overflow-button"]')!;
 const menu = () => document.querySelector<HTMLElement>('[data-slot="header-overflow-menu"]');
 const key = (target: Element, name: string) =>
     act(() => {
@@ -217,12 +217,12 @@ it('holds every header control, with the chat’s menu and Help’s, under one l
 
 it('shows one status indicator: the connection, while online too', async () => {
     await open('/chats/c1');
-    await until(() => !!header().querySelector('[data-slot="connection-indicator"]'), 'the indicator');
-    const indicator = header().querySelector<HTMLElement>('[data-slot="connection-indicator"]')!;
+    await until(() => !!header().querySelector('[data-part="connection-indicator"]'), 'the indicator');
+    const indicator = header().querySelector<HTMLElement>('[data-part="connection-indicator"]')!;
     expect(indicator.dataset.stateConnection).toBe('online');
     expect(indicator.getAttribute('aria-label')).toMatch(/^Connection: Online/);
     // The desktop header still shows nothing while all is well.
-    expect(header().querySelector('[data-slot="connection-badge"]')).toBeNull();
+    expect(header().querySelector('[data-part="connection-badge"]')).toBeNull();
 });
 
 it('pauses and resumes all socios, and shows the computer, with the header buttons’ handlers', async () => {

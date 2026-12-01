@@ -63,7 +63,7 @@ afterEach(() => {
 });
 
 const settle = () => act(async () => void (await Promise.resolve()));
-const badge = () => host.querySelector<HTMLButtonElement>('[data-slot="connection-badge"]');
+const badge = () => host.querySelector<HTMLButtonElement>('[data-part="connection-badge"]');
 // The account row's dot (CB-308).
 const dot = () => host.querySelector<HTMLButtonElement>('[data-slot="connection-dot"]')!;
 const announcement = () => host.querySelector('[data-slot="connection-announcement"]')!;

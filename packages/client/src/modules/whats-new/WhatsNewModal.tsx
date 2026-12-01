@@ -124,7 +124,7 @@ const WordedModal = onDemand(
                     <DialogFooter>
                         <Button
                             variant="outline"
-                            data-slot="whats-new-modal-more"
+                            data-part="whats-new-modal-more"
                             onClick={() => {
                                 dismiss();
                                 // After the dialog's own focus handling, as the Help menu's items do.
@@ -133,7 +133,7 @@ const WordedModal = onDemand(
                         >
                             {t('whats-new:modal.see')}
                         </Button>
-                        <Button data-slot="whats-new-modal-close" onClick={dismiss}>
+                        <Button data-part="whats-new-modal-close" onClick={dismiss}>
                             {t('whats-new:modal.close')}
                         </Button>
                     </DialogFooter>

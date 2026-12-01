@@ -189,6 +189,7 @@ function mount(
 }
 
 const slot = (name: string) => document.querySelector<HTMLElement>(`[data-slot="${name}"]`);
+const part = (name: string) => document.querySelector<HTMLElement>(`[data-part="${name}"]`);
 
 it('shows an embedded plugin under the header alone: no second bar with its name', async () => {
     mount(entry());
@@ -205,7 +206,7 @@ it('shows an embedded plugin under the header alone: no second bar with its name
     // The header's crumb carries the name and the action, labeled.
     const header = slot('test-header')!;
     expect(header.textContent).toBe('Events');
-    const action = slot('plugin-open-tab')!;
+    const action = part('plugin-open-tab')!;
     expect(action.getAttribute('aria-label')).toBe('Open in a new tab');
     expect(action.getAttribute('title')).toBe('Open in a new tab');
     // On phones it is in the header's ⋯ menu.
@@ -221,7 +222,7 @@ it('offers no header action for a plugin that is not in a frame', async () => {
     mount(entry({ display: 'tab' }));
     await settled();
     expect(slot('test-header')!.textContent).toBe('Events');
-    expect(slot('plugin-open-tab')).toBeNull();
+    expect(part('plugin-open-tab')).toBeNull();
     expect(slot('test-menu')!.dataset.hasItems).toBe('no');
 });
 

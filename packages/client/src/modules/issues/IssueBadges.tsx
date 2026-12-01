@@ -109,7 +109,7 @@ export function DemandBadge({ demand }: { demand?: number }) {
     return (
         <Badge
             variant="outline"
-            data-slot="issue-demand"
+            data-part="issue-demand"
             title={t('issues:badge.demand-hint', { count: demand })}
             className={cn(
                 chip,
@@ -139,7 +139,7 @@ export function BlockedBadge({
     return (
         <Badge
             variant="outline"
-            data-slot="issue-blocked"
+            data-part="issue-blocked"
             title={t('issues:badge.blocked-hint', { count: open })}
             className={cn(
                 chip,

@@ -130,7 +130,7 @@ function AppItem({ app }: { app: DotAppEntry }) {
             <span className="grid min-w-0 flex-1 grid-cols-1 gap-1">
                 <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                     <span className="min-w-0 truncate font-medium">{app.name}</span>
-                    <Badge variant={stage.variant} className="py-0 leading-5" data-slot="dot-app-stage">
+                    <Badge variant={stage.variant} className="py-0 leading-5" data-part="dot-app-stage">
                         {t(`apps.dot:stage.${stage.id}`)}
                     </Badge>
                     {!unpublished && (
@@ -171,7 +171,7 @@ function AppItem({ app }: { app: DotAppEntry }) {
                 className="absolute right-1.5 bottom-1.5 size-7 text-muted-foreground"
                 aria-label={t('apps.dot:report-label', { name: app.name })}
                 title={t('apps.dot:report')}
-                data-slot="dot-app-report-issue"
+                data-part="dot-app-report-issue"
                 onClick={(event) => openReport({ components: [`app:${app.id}`] }, { returnFocus: event.currentTarget })}
             >
                 <Bug className="size-3.5" />

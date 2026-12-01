@@ -4600,7 +4600,7 @@ try {
                 await title.waitFor({ timeout: 15_000 });
                 const header = tab.locator('[data-slot="app-header"]');
                 const status = header.locator(
-                    '[data-slot="connection-indicator"]:visible, [data-slot="connection-badge"]:visible',
+                    '[data-part="connection-indicator"]:visible, [data-part="connection-badge"]:visible',
                 );
                 if ((await status.count()) !== 1) {
                     throw new Error(`The header shows ${await status.count()} status indicators at 360 px`);

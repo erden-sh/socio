@@ -493,7 +493,7 @@ it('renders an open issue in en-XA: fields, triage, links, requesters, comments 
 it('opens the component picker in en-XA, the wildcards in the reader’s words', async () => {
     await open('/issues/CB-1');
     await settle(12);
-    const add = $('[data-slot="issue-components-add"]') as HTMLButtonElement;
+    const add = $('[data-part="issue-components-add"]') as HTMLButtonElement;
     await act(async () => add.click());
     await settle();
     const picker = $('[data-slot="issue-components-picker"]');

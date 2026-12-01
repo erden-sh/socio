@@ -48,7 +48,7 @@ export function ItemMenu({
                     size="icon"
                     className={cn('size-7', className)}
                     aria-label={t('media:item.more', { name: label })}
-                    data-slot="media-item-menu"
+                    data-part="media-item-menu"
                 >
                     <MoreHorizontal />
                 </Button>

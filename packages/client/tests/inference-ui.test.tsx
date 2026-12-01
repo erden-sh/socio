@@ -549,7 +549,7 @@ it('in development, shows the badge and stops all running work after a confirmat
     };
     render(<OperatorPage />);
     await until(() => text().includes('Running work'), 'running work');
-    expect(document.body.querySelector('[data-slot="environment-badge"]')?.textContent).toBe('Development');
+    expect(document.body.querySelector('[data-part="environment-badge"]')?.textContent).toBe('Development');
     expect(text()).toContain('2 running turns');
     click(button('Stop all running work'));
     await until(() => text().includes('Stop all running work?'), 'confirm');
@@ -586,7 +586,7 @@ it('in production, shows neither the badge nor the force stop', async () => {
     render(<OperatorPage />);
     await until(() => calls.some((call) => call.path === '/api/operator/work'), 'work');
     await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
-    expect(document.body.querySelector('[data-slot="environment-badge"]')).toBeNull();
+    expect(document.body.querySelector('[data-part="environment-badge"]')).toBeNull();
     expect(text()).not.toContain('Running work');
     expect(button('Stop all running work')).toBeUndefined();
 });

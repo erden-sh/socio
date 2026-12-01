@@ -57,7 +57,7 @@ export function VoteButton({
             type="button"
             variant={shown.voted ? 'secondary' : 'ghost'}
             size="xs"
-            data-slot="issue-vote"
+            data-part="issue-vote"
             aria-pressed={shown.voted}
             aria-label={t(shown.voted ? 'issues:votes.withdraw' : 'issues:votes.vote', {
                 key,
@@ -86,7 +86,7 @@ export function SortByVotes({ on, setOn }: { on: boolean; setOn: (on: boolean) =
             variant={on ? 'secondary' : 'outline'}
             size="sm"
             className="h-8 gap-1.5 font-normal text-muted-foreground aria-pressed:text-foreground"
-            data-slot="issue-sort-votes"
+            data-part="issue-sort-votes"
             aria-pressed={on}
             title={t('issues:votes.sort-hint')}
             onClick={() => setOn(!on)}

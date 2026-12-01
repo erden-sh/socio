@@ -247,7 +247,7 @@ function PluginBackupsSection({ id, enabled }: { id: string; enabled: boolean })
                     type="button"
                     variant="outline"
                     size="sm"
-                    data-slot="plugin-backup-now"
+                    data-part="plugin-backup-now"
                     disabled={!enabled || running || starting}
                     onClick={() => void backUpNow()}
                 >
@@ -425,7 +425,7 @@ export function PluginManagePage({ id }: { id: string }) {
                             type="button"
                             variant="outline"
                             size="sm"
-                            data-slot="plugin-update"
+                            data-part="plugin-update"
                             onClick={() => setReviewing(true)}
                         >
                             {t('plugins:update-to', { version: plugin.update.version })}
@@ -435,7 +435,7 @@ export function PluginManagePage({ id }: { id: string }) {
                         type="button"
                         variant="outline"
                         size="sm"
-                        data-slot="plugin-report-issue"
+                        data-part="plugin-report-issue"
                         onClick={(event) =>
                             openReport({ components: [`plugin:${plugin.id}`] }, { returnFocus: event.currentTarget })
                         }

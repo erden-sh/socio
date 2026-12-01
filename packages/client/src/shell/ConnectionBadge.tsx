@@ -235,7 +235,7 @@ export function ConnectionBadge() {
                         <Button
                             variant="ghost"
                             size="icon"
-                            data-slot="connection-indicator"
+                            data-part="connection-indicator"
                             data-state-connection={state}
                             aria-label={label}
                             title={label}
@@ -260,7 +260,7 @@ export function ConnectionBadge() {
                         <Button
                             variant="ghost"
                             size="sm"
-                            data-slot="connection-badge"
+                            data-part="connection-badge"
                             data-state-connection={state}
                             aria-label={label}
                             className={cn(

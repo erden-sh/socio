@@ -24,7 +24,7 @@ export const useFlag = (key: FlagKey) => !!useFlags()?.on.includes(key);
 export function EarlyAccessBadge({ className }: { className?: string }) {
     const { t } = useTranslation(['shell']);
     return (
-        <Badge variant="outline" data-slot="early-access-badge" className={cn('gap-1 text-[11px]', className)}>
+        <Badge variant="outline" data-part="early-access-badge" className={cn('gap-1 text-[11px]', className)}>
             <Sparkles aria-hidden />
             {t('shell:early-access')}
         </Badge>

@@ -233,7 +233,7 @@ async function openHome() {
     await settle();
 }
 // What's new is in the header's Help menu (CB-308).
-const button = () => document.querySelector<HTMLButtonElement>('[data-slot="help-menu-button"]')!;
+const button = () => document.querySelector<HTMLButtonElement>('[data-part="help-menu-button"]')!;
 const openWhatsNew = async () => {
     await act(async () => button().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
     const item = document.querySelector<HTMLElement>('[data-slot="whats-new-button"]')!;

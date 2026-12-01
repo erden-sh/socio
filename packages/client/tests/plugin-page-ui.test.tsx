@@ -197,6 +197,7 @@ function open(entry: string) {
 }
 
 const slot = (name: string, scope: ParentNode = document) => scope.querySelector<HTMLElement>(`[data-slot="${name}"]`);
+const part = (name: string, scope: ParentNode = document) => scope.querySelector<HTMLElement>(`[data-part="${name}"]`);
 const button = (label: string, scope: ParentNode = document) =>
     [...scope.querySelectorAll('button')].find((b) => b.textContent === label || b.ariaLabel === label);
 const type = (input: HTMLInputElement, value: string) =>
@@ -915,7 +916,7 @@ it('warns before install about a plugin’s own storage, and flags an installed 
     open('/plugins?tab=installed');
     await until(() => !!slot('plugin-installed'), 'the overview');
     const rows = [...document.querySelectorAll('[data-slot="plugin-row"]')];
-    expect(rows.map((row) => row.querySelector('[data-slot="plugin-not-backed-up"]')?.textContent ?? null)).toEqual([
+    expect(rows.map((row) => row.querySelector('[data-part="plugin-not-backed-up"]')?.textContent ?? null)).toEqual([
         'Not backed up',
         'Not backed up',
         null,
@@ -926,7 +927,7 @@ it('warns before install about a plugin’s own storage, and flags an installed 
     open('/settings/plugins/events');
     await until(() => !!slot('plugin-overview'), 'the plugin page');
     const overview = slot('plugin-overview')!;
-    expect(slot('plugin-not-backed-up', overview)?.textContent).toBe('Not backed up');
+    expect(part('plugin-not-backed-up', overview)?.textContent).toBe('Not backed up');
     expect(slot('plugin-backup', overview)?.textContent).toContain('the installed version doesn’t declare backups');
     expect(slot('plugin-backup', overview)?.className).toContain('text-destructive');
     act(() => root.unmount());
@@ -935,7 +936,7 @@ it('warns before install about a plugin’s own storage, and flags an installed 
     open('/settings/plugins/typed');
     await until(() => !!slot('plugin-overview'), 'the plugin page');
     expect(slot('plugin-backup')).toBeNull();
-    expect(slot('plugin-not-backed-up')).toBeNull();
+    expect(part('plugin-not-backed-up')).toBeNull();
 });
 
 it('shows a plugin’s backups, starts Back up now, and lists what the workspace keeps (CB-458 step 5)', async () => {
@@ -986,10 +987,10 @@ it('shows a plugin’s backups, starts Back up now, and lists what the workspace
     expect(rows[0]!.textContent).toContain('Asked for by the plugin: Imported 1,200 notes · 3.1 MB · version 1.2.0');
     expect(rows[1]!.textContent).toContain('Scheduled · 2 kB');
     // Healthy: no badge in the overview.
-    expect(slot('plugin-not-backed-up')).toBeNull();
-    expect(slot('plugin-backup-failing')).toBeNull();
+    expect(part('plugin-not-backed-up')).toBeNull();
+    expect(part('plugin-backup-failing')).toBeNull();
 
-    const button = slot('plugin-backup-now', section) as HTMLButtonElement;
+    const button = part('plugin-backup-now', section) as HTMLButtonElement;
     expect(button.disabled).toBe(false);
     await act(async () => button.click());
     await until(
@@ -997,7 +998,7 @@ it('shows a plugin’s backups, starts Back up now, and lists what the workspace
         'the start',
     );
     await until(() => slot('plugin-backup-status')!.textContent!.startsWith('Backing up now…'), 'running');
-    expect((slot('plugin-backup-now') as HTMLButtonElement).disabled).toBe(true);
+    expect((part('plugin-backup-now') as HTMLButtonElement).disabled).toBe(true);
 });
 
 it('shows a failing plugin backup in red, with a badge, and no Back up now while disabled', async () => {
@@ -1012,13 +1013,13 @@ it('shows a failing plugin backup in red, with a badge, and no Back up now while
     backups = { backup, history: [] };
     open('/settings/plugins/events');
     await until(() => !!slot('plugin-backup-history-empty'), 'the backups');
-    expect(slot('plugin-backup-failing', slot('plugin-overview')!)?.textContent).toBe('Backup failing');
+    expect(part('plugin-backup-failing', slot('plugin-overview')!)?.textContent).toBe('Backup failing');
     const status = slot('plugin-backup-status')!;
     expect(status.textContent).toContain('Its last backup failed');
     expect(status.textContent).toContain('The snapshot ran out of time.');
     expect(status.textContent).toContain('It has no good backup yet.');
     expect(status.className).toContain('text-destructive');
-    expect((slot('plugin-backup-now') as HTMLButtonElement).disabled).toBe(true);
+    expect((part('plugin-backup-now') as HTMLButtonElement).disabled).toBe(true);
 });
 
 it('has no Backups section for a plugin that declares no backup', async () => {
@@ -1049,8 +1050,8 @@ const REVIEW = {
 it('reviews what an update adds, in plain words, before adopting it with an acknowledgment of exactly that', async () => {
     list = { catalog: [], installed: [planner({ update: REVIEW })] };
     open('/settings/plugins/events');
-    await until(() => !!slot('plugin-update'), 'the update button');
-    act(() => slot('plugin-update')!.click());
+    await until(() => !!part('plugin-update'), 'the update button');
+    act(() => part('plugin-update')!.click());
     await until(() => !!slot('plugin-update-review'), 'the review');
     const review = slot('plugin-update-review')!;
     expect(review.textContent).toContain('Update Events to 2.0.0?');
@@ -1065,9 +1066,9 @@ it('reviews what an update adds, in plain words, before adopting it with an ackn
     await until(() => !slot('plugin-update-review'), 'the review to close');
     expect(requests.some((r) => r.path.endsWith('/update'))).toBe(false);
     // Update adopts it.
-    act(() => slot('plugin-update')!.click());
+    act(() => part('plugin-update')!.click());
     await until(() => !!slot('plugin-update-review'), 'the review');
-    await act(async () => slot('plugin-update-confirm')!.click());
+    await act(async () => part('plugin-update-confirm')!.click());
     await until(() => !slot('plugin-update-review'), 'the review to close');
     // The acknowledgment names the review's revisions and every addition it listed.
     expect(requests.filter((r) => r.path.endsWith('/update'))).toEqual([
@@ -1102,12 +1103,12 @@ it('confirms an update that adds nothing without an acknowledgment', async () =>
         ],
     };
     open('/settings/plugins/events');
-    await until(() => !!slot('plugin-update'), 'the update button');
-    act(() => slot('plugin-update')!.click());
+    await until(() => !!part('plugin-update'), 'the update button');
+    act(() => part('plugin-update')!.click());
     await until(() => !!slot('plugin-update-review'), 'the review');
     expect(slot('plugin-update-review')!.textContent).toContain('adds no access');
     expect(slot('plugin-update-additions')).toBeNull();
-    await act(async () => slot('plugin-update-confirm')!.click());
+    await act(async () => part('plugin-update-confirm')!.click());
     await until(() => requests.some((r) => r.path.endsWith('/update')), 'the update');
     expect(requests.find((r) => r.path.endsWith('/update'))).toEqual({
         path: '/api/plugins/events/update',

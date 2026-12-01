@@ -407,6 +407,7 @@ async function open(user: User = admin, entry = '/settings/people/cleo', wait = 
 }
 
 const slot = (name: string, scope: ParentNode = document) => scope.querySelector<HTMLElement>(`[data-slot="${name}"]`);
+const part = (name: string, scope: ParentNode = document) => scope.querySelector<HTMLElement>(`[data-part="${name}"]`);
 const all = (name: string, scope: ParentNode = document) => [
     ...scope.querySelectorAll<HTMLElement>(`[data-slot="${name}"]`),
 ];
@@ -650,8 +651,11 @@ it('transfers first, then deactivates, from the deactivate dialog', async () => 
     await until(() => !!slot('impact-owned'), 'what stays theirs');
     expect(slot('impact-owned')!.textContent).toContain('1 app they own');
     expect(slot('impact-owned')!.textContent).toContain('2 schedules they own');
-    const combined = () => document.querySelector<HTMLButtonElement>('[data-slot="transfer-and-deactivate"]')!;
+    const combined = () => document.querySelector<HTMLButtonElement>('[data-part="transfer-and-deactivate"]')!;
     expect(combined().disabled).toBe(true);
+    // A destructive Button keeps its slot, which the palettes' destructive colors match.
+    expect(combined().dataset.slot).toBe('button');
+    expect(combined().dataset.variant).toBe('destructive');
     await until(
         () => document.querySelectorAll('select[aria-label="Hand everything to"] option').length > 1,
         'the people',
@@ -679,7 +683,7 @@ it('deactivates nothing when the transfer fails', async () => {
         'the people',
     );
     pick(document.querySelector<HTMLSelectElement>('select[aria-label="Hand everything to"]')!, 'dana');
-    await act(async () => document.querySelector<HTMLButtonElement>('[data-slot="transfer-and-deactivate"]')!.click());
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-part="transfer-and-deactivate"]')!.click());
     await until(() => !!slot('deactivate-action-error'), 'the error');
     expect(slot('deactivate-action-error')!.textContent).toBe(
         'The transfer failed, so Cleo was not deactivated and nothing moved: A file changed meanwhile: try again.',
@@ -689,7 +693,7 @@ it('deactivates nothing when the transfer fails', async () => {
     expect(slot('impact-owned')).not.toBeNull();
     transferFails = false;
     pick(document.querySelector<HTMLSelectElement>('select[aria-label="Hand everything to"]')!, 'ben');
-    await act(async () => document.querySelector<HTMLButtonElement>('[data-slot="transfer-and-deactivate"]')!.click());
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-part="transfer-and-deactivate"]')!.click());
     await until(() => requests.some((r) => r.path.endsWith('/deactivate')), 'the deactivation');
     expect(requests.filter((r) => r.path.endsWith('/transfer')).map((r) => r.body)).toEqual([
         { to: 'dana' },
@@ -973,7 +977,7 @@ it('says a transfer whose answer was lost may have finished, and loads what they
     const impacts = () => requests.filter((r) => r.path.endsWith('/deactivation-impact')).length;
     const before = impacts();
     pick(document.querySelector<HTMLSelectElement>('select[aria-label="Hand everything to"]')!, 'dana');
-    await act(async () => document.querySelector<HTMLButtonElement>('[data-slot="transfer-and-deactivate"]')!.click());
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-part="transfer-and-deactivate"]')!.click());
     await until(() => !!slot('deactivate-action-error'), 'the error');
     expect(slot('deactivate-action-error')!.textContent).toContain('Couldn’t confirm the transfer finished');
     expect(slot('deactivate-action-error')!.textContent).not.toContain('nothing moved');
@@ -1037,7 +1041,7 @@ const anaPerson = (): RosterPerson => ({
 it('shows the workspace owner to another admin with an Owner badge and the owner-only actions off', async () => {
     detail = detailOf(anaPerson());
     await open(admin, '/settings/people/ana');
-    expect(slot('owner-badge', slot('person-header')!)!.textContent).toBe('Owner');
+    expect(part('owner-badge', slot('person-header')!)!.textContent).toBe('Owner');
     const role = document.querySelector<HTMLSelectElement>('select[aria-label="Role of Ana Ops"]')!;
     expect(role.disabled).toBe(true);
     expect(role.title).toContain('only the owner can change it');

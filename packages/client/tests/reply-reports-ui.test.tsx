@@ -173,7 +173,7 @@ const down = () => document.querySelector<HTMLButtonElement>('[data-message-id="
 const up = () => document.querySelector<HTMLButtonElement>('[data-message-id="a1"] [data-reaction="up"]')!;
 const dialog = () => document.querySelector<HTMLElement>('[data-slot="report-dialog"]');
 const writes = () => calls.filter((call) => call.method !== 'GET');
-const reportConfirm = () => document.querySelector<HTMLButtonElement>('[data-slot="report-confirm"]')!;
+const reportConfirm = () => document.querySelector<HTMLButtonElement>('[data-part="report-confirm"]')!;
 const buttonNamed = (name: string) =>
     [...document.querySelectorAll('button')].find((element) => element.textContent?.trim() === name);
 async function click(element: HTMLElement | null | undefined) {
@@ -455,7 +455,7 @@ it('warns before removing a shared report’s thumbs-down, and goes on only on c
     expect(writes()).toEqual([]);
     expect(down().getAttribute('aria-pressed')).toBe('true');
     await click(down());
-    await click(document.querySelector<HTMLElement>('[data-slot="remove-shared-confirm"]'));
+    await click(document.querySelector<HTMLElement>('[data-part="remove-shared-confirm"]'));
     await until(() => writes().length === 1, 'the DELETE');
     expect(writes()).toEqual([{ method: 'DELETE', path: '/api/conversations/c1/messages/a1/reactions/down' }]);
     expect(down().getAttribute('aria-pressed')).toBe('false');
@@ -485,7 +485,7 @@ it('removes, never restores, when the thumbs-down went on another device while t
     await click(down());
     await otherDevice({ shared: true, messages: {} });
     expect(down().getAttribute('aria-pressed')).toBe('false');
-    await click(document.querySelector<HTMLElement>('[data-slot="remove-shared-confirm"]'));
+    await click(document.querySelector<HTMLElement>('[data-part="remove-shared-confirm"]'));
     await until(() => writes().length === 1, 'the DELETE');
     expect(writes()).toEqual([{ method: 'DELETE', path: '/api/conversations/c1/messages/a1/reactions/down' }]);
     expect(down().getAttribute('aria-pressed')).toBe('false');
@@ -569,7 +569,7 @@ it('asks to confirm what leaves before turning sharing on', async () => {
     expect(writes()).toEqual([]);
     expect(toggle().getAttribute('aria-checked')).toBe('false');
     await click(toggle());
-    await click(document.querySelector<HTMLElement>('[data-slot="reply-reports-turn-on"]'));
+    await click(document.querySelector<HTMLElement>('[data-part="reply-reports-turn-on"]'));
     await until(() => toggle().getAttribute('aria-checked') === 'true', 'sharing on');
     expect(writes()).toEqual([{ method: 'PUT', path: '/api/cloud/reply-reports', body: { sharing: true } }]);
     // Who and when; the shell reads the workspace's state again.

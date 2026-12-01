@@ -348,7 +348,7 @@ export function ComponentPicker({
                                     type="button"
                                     variant="outline"
                                     size="sm"
-                                    data-slot="issue-components-add"
+                                    data-part="issue-components-add"
                                     className="h-7 w-fit font-normal text-muted-foreground"
                                     disabled={!options?.length}
                                 >

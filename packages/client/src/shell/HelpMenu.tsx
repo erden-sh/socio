@@ -260,7 +260,7 @@ export function HelpMenu({ overflow }: { overflow?: ReactNode }) {
                                     variant="ghost"
                                     size="icon"
                                     className={cn('relative', overflow !== undefined && 'max-md:hidden')}
-                                    data-slot="help-menu-button"
+                                    data-part="help-menu-button"
                                     aria-label={label}
                                     title={label}
                                 >
@@ -305,7 +305,7 @@ export function HelpMenu({ overflow }: { overflow?: ReactNode }) {
                                         variant="ghost"
                                         size="icon"
                                         className="relative md:hidden"
-                                        data-slot="header-overflow-button"
+                                        data-part="header-overflow-button"
                                         aria-label={moreLabel}
                                         title={moreLabel}
                                     >

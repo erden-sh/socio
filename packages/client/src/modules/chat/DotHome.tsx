@@ -149,7 +149,7 @@ export function DotHome() {
                     <div className="flex flex-wrap gap-2">
                         {/* Anyone who uses it may read its Soul (CB-179). */}
                         <Button variant="outline" asChild>
-                            <Link to={`${dotPath(dot)}/soul`} data-slot="dot-home-soul">
+                            <Link to={`${dotPath(dot)}/soul`} data-part="dot-home-soul">
                                 <Sparkles />
                                 {t('chat.dot-home:soul')}
                             </Link>
@@ -165,7 +165,7 @@ export function DotHome() {
                         )}
                         {!dot.archivedAt && (
                             <Button asChild>
-                                <Link to={newChatPath(dot)} data-slot="dot-home-new-chat">
+                                <Link to={newChatPath(dot)} data-part="dot-home-new-chat">
                                     <Plus />
                                     {t('chat.dot-home:new-chat')}
                                 </Link>
