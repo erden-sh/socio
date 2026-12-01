@@ -18,7 +18,10 @@ import { scheduleDetailView, type ScheduleViewSources } from '../src/server/sche
 
 const ENGLISH = JSON.parse(readFileSync('packages/i18n/locales/en-US/schedules.cadence.json', 'utf8')) as Dictionary;
 
-/** Latin American Spanish, without `cron.raw`: it falls back to en-US. Its clock is the locale's own. */
+/**
+ * Latin American Spanish, without `cron.raw`, `phrase.days`, `phrase.hours-at`, `cron.hourly`
+ * and `cron.every-days`: they fall back to en-US. Its clock is the locale's own.
+ */
 const SPANISH = {
     clock: '{{at, datetime(timeStyle: short)}}',
     list: { two: '{{first}} y {{second}}', more: '{{first}}, {{rest}}' },
@@ -29,31 +32,30 @@ const SPANISH = {
         hours_one: 'Cada hora',
         hours_many: 'Cada {{count}} horas',
         hours_other: 'Cada {{count}} horas',
-        hours_past_one: 'Cada hora a los :{{minute}}',
-        hours_past_many: 'Cada {{count}} horas a los :{{minute}}',
-        hours_past_other: 'Cada {{count}} horas a los :{{minute}}',
-        days_at_one: 'Todos los días a las {{time}}',
-        days_at_many: 'Cada {{count}} días a las {{time}}',
-        days_at_other: 'Cada {{count}} días a las {{time}}',
+        'hours-past_one': 'Cada hora a los :{{minute}}',
+        'hours-past_many': 'Cada {{count}} horas a los :{{minute}}',
+        'hours-past_other': 'Cada {{count}} horas a los :{{minute}}',
+        'days-at_one': 'Todos los días a las {{time}}',
+        'days-at_many': 'Cada {{count}} días a las {{time}}',
+        'days-at_other': 'Cada {{count}} días a las {{time}}',
         weeks_one: 'Cada semana',
         weeks_many: 'Cada {{count}} semanas',
         weeks_other: 'Cada {{count}} semanas',
-        'weeks_on-at_one': 'Cada semana el {{day}} a las {{time}}',
-        'weeks_on-at_many': 'Cada {{count}} semanas el {{day}} a las {{time}}',
-        'weeks_on-at_other': 'Cada {{count}} semanas el {{day}} a las {{time}}',
+        'weeks-on-at_one': 'Cada semana el {{day}} a las {{time}}',
+        'weeks-on-at_many': 'Cada {{count}} semanas el {{day}} a las {{time}}',
+        'weeks-on-at_other': 'Cada {{count}} semanas el {{day}} a las {{time}}',
     },
     cron: {
         at: '{{days}} a las {{times}}',
-        at_months: '{{days}} a las {{times}} en {{months}}',
+        'at-months': '{{days}} a las {{times}} en {{months}}',
         every: '{{times}}',
-        every_days: '{{times}} {{days}}',
         step_one: 'cada minuto',
         step_many: 'cada {{count}} minutos',
         step_other: 'cada {{count}} minutos',
         'every-day': 'todos los días',
         weekdays: 'de lunes a viernes',
-        weekdays_at: 'de lunes a viernes',
-        named_at: 'cada {{days}}',
+        'weekdays-at': 'de lunes a viernes',
+        'named-at': 'cada {{days}}',
         'month-days': 'el día {{days}} del mes',
     },
 };
@@ -65,14 +67,14 @@ const PORTUGUESE = {
         weeks_one: 'Toda semana',
         weeks_many: 'A cada {{count}} semanas',
         weeks_other: 'A cada {{count}} semanas',
-        weeks_on_one: 'Toda semana na {{day}}',
-        weeks_on_many: 'A cada {{count}} semanas na {{day}}',
-        weeks_on_other: 'A cada {{count}} semanas na {{day}}',
+        'weeks-on_one': 'Toda semana na {{day}}',
+        'weeks-on_many': 'A cada {{count}} semanas na {{day}}',
+        'weeks-on_other': 'A cada {{count}} semanas na {{day}}',
     },
     cron: {
         at: '{{days}} às {{times}}',
-        at_months: '{{days}} às {{times}} em {{months}}',
-        named_at: 'toda {{days}}',
+        'at-months': '{{days}} às {{times}} em {{months}}',
+        'named-at': 'toda {{days}}',
         'every-day': 'todos os dias',
     },
 };
@@ -216,7 +218,6 @@ describe('es-419', () => {
         expect(spanish('0 8,17 * * *')).toBe('Todos los días a las 8:00 a.m. y 5:00 p.m.');
         expect(spanish('0 9 * 1,7 *')).toBe('Todos los días a las 9:00 a.m. en enero y julio');
         expect(spanish('@monthly')).toBe('El día 1 del mes a las 12:00 a.m.');
-        expect(spanish('*/30 * * * 1-5')).toBe('Cada 30 minutos de lunes a viernes');
     });
 
     it('falls back to en-US, key by key, for what it lacks', () => {
@@ -227,6 +228,19 @@ describe('es-419', () => {
         for (const text of CASES) {
             expect(spanish(text), text).not.toMatch(/schedules\.cadence|phrase\.|cron\.[a-z]/);
         }
+    });
+
+    it('falls back to en-US’s variant, never its own plain form, when a variant is missing', () => {
+        // Spanish has `phrase.hours` and `cron.every` but not `phrase.hours-at`
+        // or `cron.every-days`: the time and the days stay, through en-US's
+        // variant (an i18next context would have fallen to the plain form).
+        expect(spanish('every 3 hours at 09:15')).toBe('Every 3 hours at 9:15 a.m.');
+        expect(spanish('every 6 hours')).toBe('Cada 6 horas');
+        expect(spanish('*/30 * * * 1-5')).toBe('Cada 30 minutos de lunes a viernes');
+        expect(spanish('*/15 * * * *')).toBe('Cada 15 minutos');
+        // Portuguese has `phrase.weeks` and `phrase.weeks-on` but not `phrase.weeks-on-at`.
+        const portuguese = renderer('pt-BR', { 'pt-BR': PORTUGUESE });
+        expect(portuguese('every 2 weeks on friday at 17:00')).toBe('Every 2 weeks on sexta-feira at 17:00');
     });
 
     it('falls back to en-US for a locale with none of it, with Intl’s names and the en-US clock', () => {

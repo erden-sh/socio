@@ -51,26 +51,45 @@ export type CadenceWords =
     /** A cadence that no longer parses, shown as written. */
     | { kind: 'text'; text: string };
 
-/** The keys `cadenceSentence` reads, all in the `schedules.cadence` namespace. */
-export type CadenceKey =
-    | 'schedules.cadence:clock'
-    | 'schedules.cadence:list.two'
-    | 'schedules.cadence:list.more'
-    | 'schedules.cadence:phrase.minutes'
-    | 'schedules.cadence:phrase.hours'
-    | 'schedules.cadence:phrase.days'
-    | 'schedules.cadence:phrase.weeks'
-    | 'schedules.cadence:cron.at'
-    | 'schedules.cadence:cron.every'
-    | 'schedules.cadence:cron.hourly'
-    | 'schedules.cadence:cron.step'
-    | 'schedules.cadence:cron.every-day'
-    | 'schedules.cadence:cron.weekdays'
-    | 'schedules.cadence:cron.named'
-    | 'schedules.cadence:cron.month-days'
-    | 'schedules.cadence:cron.month-days-or-weekdays'
-    | 'schedules.cadence:cron.month-days-or-named'
-    | 'schedules.cadence:cron.raw';
+/**
+ * The keys `cadenceSentence` reads, all in the `schedules.cadence`
+ * namespace. Each variant (with a time, on a weekday, in some months) is
+ * a key of its own rather than an i18next context: a locale that has the
+ * plain form but not a variant then falls back to en-US's variant, never
+ * to its own plain form, which would drop the time or the days.
+ */
+export type CadenceKey = `schedules.cadence:${
+    | 'clock'
+    | 'list.two'
+    | 'list.more'
+    | 'phrase.minutes'
+    | 'phrase.hours'
+    | 'phrase.hours-at'
+    | 'phrase.hours-past'
+    | 'phrase.days'
+    | 'phrase.days-at'
+    | 'phrase.weeks'
+    | 'phrase.weeks-at'
+    | 'phrase.weeks-on'
+    | 'phrase.weeks-on-at'
+    | 'cron.at'
+    | 'cron.at-months'
+    | 'cron.every'
+    | 'cron.every-days'
+    | 'cron.every-months'
+    | 'cron.every-days-months'
+    | 'cron.hourly'
+    | 'cron.hourly-past'
+    | 'cron.step'
+    | 'cron.every-day'
+    | 'cron.weekdays'
+    | 'cron.weekdays-at'
+    | 'cron.named'
+    | 'cron.named-at'
+    | 'cron.month-days'
+    | 'cron.month-days-or-weekdays'
+    | 'cron.month-days-or-named'
+    | 'cron.raw'}`;
 
 /** A translate function for the `schedules.cadence` namespace (the client's `t`, or i18next's). */
 export type CadenceT = (key: CadenceKey, values?: Record<string, unknown>) => string;
@@ -116,42 +135,38 @@ export function cadenceSentence(words: CadenceWords, t: CadenceT, locale: string
         case 'minutes':
             return t('schedules.cadence:phrase.minutes', { count: words.every });
         case 'hours':
-            return t('schedules.cadence:phrase.hours', {
-                count: words.every,
-                ...(words.pastHour !== undefined
-                    ? { context: 'past', minute: pad(words.pastHour) }
-                    : words.at
-                      ? { context: 'at', time: clock(words.at) }
-                      : {}),
-            });
+            return words.pastHour !== undefined
+                ? t('schedules.cadence:phrase.hours-past', { count: words.every, minute: pad(words.pastHour) })
+                : words.at
+                  ? t('schedules.cadence:phrase.hours-at', { count: words.every, time: clock(words.at) })
+                  : t('schedules.cadence:phrase.hours', { count: words.every });
         case 'days':
-            return t('schedules.cadence:phrase.days', {
-                count: words.every,
-                ...(words.at ? { context: 'at', time: clock(words.at) } : {}),
-            });
+            return words.at
+                ? t('schedules.cadence:phrase.days-at', { count: words.every, time: clock(words.at) })
+                : t('schedules.cadence:phrase.days', { count: words.every });
         case 'weeks': {
+            const count = words.every;
             const day = words.weekday === undefined ? undefined : weekdayName(words.weekday, locale);
-            const context = day ? (words.at ? 'on-at' : 'on') : words.at ? 'at' : undefined;
-            return t('schedules.cadence:phrase.weeks', {
-                count: words.every,
-                ...(context ? { context } : {}),
-                ...(day ? { day } : {}),
-                ...(words.at ? { time: clock(words.at) } : {}),
-            });
+            const time = words.at && clock(words.at);
+            return day
+                ? time
+                    ? t('schedules.cadence:phrase.weeks-on-at', { count, day, time })
+                    : t('schedules.cadence:phrase.weeks-on', { count, day })
+                : time
+                  ? t('schedules.cadence:phrase.weeks-at', { count, time })
+                  : t('schedules.cadence:phrase.weeks', { count });
         }
         case 'cron':
             break;
     }
     const at = words.times.kind === 'at';
-    const sentence = at ? 'at' : undefined;
     const times =
         words.times.kind === 'at'
             ? list(words.times.times.map(clock))
             : words.times.kind === 'hourly'
-              ? t(
-                    'schedules.cadence:cron.hourly',
-                    words.times.minute ? { context: 'past', minute: pad(words.times.minute) } : {},
-                )
+              ? words.times.minute
+                  ? t('schedules.cadence:cron.hourly-past', { minute: pad(words.times.minute) })
+                  : t('schedules.cadence:cron.hourly')
               : t('schedules.cadence:cron.step', { count: words.times.minutes });
     const workweek = words.weekdays?.join() === '1,2,3,4,5';
     const named = words.weekdays && !workweek ? list(words.weekdays.map((day) => weekdayName(day, locale))) : '';
@@ -164,19 +179,22 @@ export function cadenceSentence(words: CadenceWords, t: CadenceT, locale: string
             : t('schedules.cadence:cron.month-days', { days: monthDays })
         : words.weekdays
           ? workweek
-              ? t('schedules.cadence:cron.weekdays', sentence ? { context: sentence } : {})
-              : t('schedules.cadence:cron.named', { days: named, ...(sentence ? { context: sentence } : {}) })
+              ? t(at ? 'schedules.cadence:cron.weekdays-at' : 'schedules.cadence:cron.weekdays')
+              : t(at ? 'schedules.cadence:cron.named-at' : 'schedules.cadence:cron.named', { days: named })
           : at
             ? t('schedules.cadence:cron.every-day')
             : '';
     const months = words.months?.length ? list(words.months.map((month) => monthName(month, locale))) : '';
     const said = at
-        ? t('schedules.cadence:cron.at', { days, times, ...(months ? { context: 'months', months } : {}) })
-        : t('schedules.cadence:cron.every', {
-              times,
-              ...(days ? { days } : {}),
-              ...(months ? { months } : {}),
-              ...(days || months ? { context: days && months ? 'days-months' : days ? 'days' : 'months' } : {}),
-          });
+        ? months
+            ? t('schedules.cadence:cron.at-months', { days, times, months })
+            : t('schedules.cadence:cron.at', { days, times })
+        : days && months
+          ? t('schedules.cadence:cron.every-days-months', { times, days, months })
+          : days
+            ? t('schedules.cadence:cron.every-days', { times, days })
+            : months
+              ? t('schedules.cadence:cron.every-months', { times, months })
+              : t('schedules.cadence:cron.every', { times });
     return upperFirst(said, locale);
 }
