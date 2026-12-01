@@ -16,10 +16,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import {
     chmodSync,
     closeSync,
-    constants as fsConstants,
     existsSync,
-    fstatSync,
-    linkSync,
     lstatSync,
     mkdirSync,
     mkdtempSync,
@@ -33,7 +30,7 @@ import {
 } from 'node:fs';
 import { createServer } from 'node:net';
 import { availableParallelism, loadavg } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
@@ -77,51 +74,69 @@ import {
     selectPrunable,
     stateDir,
     toolsArgs,
+    toolsContainerName,
     toolsKey,
+    TOOLS_LABEL,
     USAGE,
     UsageError,
     volumeName,
     writeNew,
     writeRecord,
 } from './lib.mjs';
+import { acquireLock } from './lock.mjs';
 import { seed, signIn } from './seed.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const repoRoot = resolve(here, '..', '..');
+// The checkout previews are built from: this one, or SOCIO_PREVIEW_REPO (another clone of the repo).
+const repoRoot = process.env.SOCIO_PREVIEW_REPO ? resolve(process.env.SOCIO_PREVIEW_REPO) : resolve(here, '..', '..');
 const OWNER_EMAIL = 'owner@preview.example.com';
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const log = (line) => console.log(line);
 
-/** Runs a command; returns its stdout, or throws with its stderr's last lines. */
-function run(command, args, { input, cwd = repoRoot, quiet = false, allowFail = false, timeoutMs = 15 * 60_000 } = {}) {
-    // Nothing waits for ever: a hung git, gh or Docker call fails instead of holding the lock.
+/**
+ * Every external command goes through here, and always with a time limit
+ * (SIGKILL when it runs out): a hung git, gh, Docker or tar fails instead of
+ * holding the lock. Returns `{ status, stdout, stderr, timedOut }`, never
+ * throws; `status` is -1 when the command couldn't run or was killed.
+ */
+function exec(command, args, { input, cwd = repoRoot, timeoutMs = 15 * 60_000, stdio = 'pipe' } = {}) {
     const result = spawnSync(command, args, {
         cwd,
         input,
-        timeout: timeoutMs,
-        killSignal: 'SIGKILL',
         encoding: 'utf8',
         maxBuffer: 64 * 1024 * 1024,
-        stdio: ['pipe', 'pipe', 'pipe'],
+        stdio: stdio === 'inherit' ? 'inherit' : ['pipe', 'pipe', 'pipe'],
+        timeout: timeoutMs,
+        killSignal: 'SIGKILL',
     });
-    if (result.error) {
-        if (allowFail) {
-            return undefined;
-        }
-        throw new Error(`${command} could not run: ${result.error.message}`);
-    }
+    const timedOut = result.error?.code === 'ETIMEDOUT' || (result.signal === 'SIGKILL' && !result.error);
+    return {
+        status: result.error || result.status === null ? -1 : result.status,
+        stdout: result.stdout ?? '',
+        stderr: result.error
+            ? `${command} ${timedOut ? `took over ${Math.round(timeoutMs / 1000)} s` : `could not run: ${result.error.message}`}`
+            : (result.stderr ?? ''),
+        timedOut,
+    };
+}
+
+/** Runs a command; returns its stdout, or throws with its stderr's last lines (or undefined with allowFail). */
+function run(command, args, { input, cwd, quiet = false, allowFail = false, timeoutMs } = {}) {
+    const result = exec(command, args, { input, cwd, timeoutMs });
     if (result.status !== 0) {
         if (allowFail) {
             return undefined;
         }
         const tail = (result.stderr || result.stdout || '').trim().split('\n').slice(-8).join('\n');
-        throw new Error(`${command} ${args[0]} failed (exit ${result.status})${quiet ? '' : `:\n${tail}`}`);
+        throw new Error(
+            `${command} ${args[0]} failed (${result.timedOut ? 'timed out' : `exit ${result.status}`})${quiet ? '' : `:\n${tail}`}`,
+        );
     }
     return result.stdout;
 }
 const docker = (args, options) => run('docker', args, options);
 const git = (args, options) => run('git', args, options);
-const has = (command) => spawnSync(command, ['--version'], { stdio: 'ignore' }).status === 0;
+const has = (command) => exec(command, ['--version'], { timeoutMs: 30_000 }).status === 0;
 
 function context() {
     const state = stateDir();
@@ -163,123 +178,126 @@ const paths = (ctx, name) => ({
 });
 
 /**
- * One build or change at a time per machine: a lock file with the holder's
- * pid. A holder that died leaves a stale file, which is taken over.
+ * Runs a container that ends by itself (tool preparation, a build) without
+ * blocking, so a signal can stop it: it is in `active` while it runs. Past
+ * `timeoutMs` it is removed (and checked gone) and its docker client killed.
+ * Resolves with `{ code, timedOut, removal }`, `removal` saying why the
+ * container couldn't be confirmed gone.
+ */
+function runContainer({ kind, name, args, timeoutMs, write = () => {} }) {
+    return new Promise((done) => {
+        const child = spawn('docker', args, { stdio: ['ignore', 'pipe', 'pipe'] });
+        const key = `${kind}:${name}`;
+        active.set(key, { kind, name, child });
+        child.stdout.on('data', write);
+        child.stderr.on('data', write);
+        let timedOut = false;
+        let removal;
+        const timer = setTimeout(() => {
+            timedOut = true;
+            child.kill('SIGKILL');
+            removal = removeConfirmed(name, kind);
+        }, timeoutMs);
+        let settled = false;
+        const finish = (code) => {
+            if (settled) {
+                return;
+            }
+            settled = true;
+            clearTimeout(timer);
+            active.delete(key);
+            done({ code, timedOut, removal });
+        };
+        child.on('error', () => finish(1));
+        child.on('close', (status) => finish(status ?? 1));
+    });
+}
+
+/** A pause that blocks (for the signal path, which can't await). */
+const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+/**
+ * Removes one of the preview's objects and checks it is gone, twice, a
+ * second apart: a docker client killed just before may still have had it
+ * created. Returns undefined when gone, else why not.
+ */
+function removeConfirmed(name, kind) {
+    for (let round = 0; round < 2; round++) {
+        if (round) {
+            pause(1000);
+        }
+        const failure = removeOwned(name, kind);
+        if (failure) {
+            return failure;
+        }
+        const { who } = owner(name, kind);
+        if (who !== 'absent') {
+            return `${KINDS[kind].object(name)} is still there (${who})`;
+        }
+    }
+    return undefined;
+}
+
+/**
+ * One change at a time per machine: a kernel lock (scripts/preview/lock.mjs)
+ * the OS drops when this process ends, however it ends. If the lock's helper
+ * dies while we hold it, the lock is gone, so the command stops at once,
+ * cleaning up the containers it started.
  */
 async function withLock(ctx, what, work) {
-    const file = join(ctx.state, 'lock');
-    // The lock appears whole: written to a file of our own first, then hard
-    // linked into place (link fails if a lock exists), so no one ever reads
-    // a half-written one. The token tells our lock from a later holder's.
-    const token = `${process.pid} ${secret(9)} ${what.replace(/\s+/g, ' ')}\n`;
-    const mine = join(ctx.state, `lock.${process.pid}.${secret(6)}`);
-    writeNew(mine, token, 0o600);
-    const started = Date.now();
-    let said = false;
-    try {
-        for (;;) {
-            try {
-                linkSync(mine, file);
-                break;
-            } catch (error) {
-                if (error.code !== 'EEXIST') {
-                    throw error;
-                }
-            }
-            const held = readLock(file);
-            if (!held) {
-                continue; // released meanwhile
-            }
-            if (!alive(held.pid)) {
-                breakStaleLock(file, held);
-                continue;
-            }
-            if (Date.now() - started > 60 * 60_000) {
-                throw new Error(`Another preview command (pid ${held.pid}) has held ${file} for an hour.`);
-            }
-            if (!said) {
-                log(`Waiting for another preview command (pid ${held.pid}) to finish…`);
-                said = true;
-            }
-            await sleep(2000);
+    const lock = await acquireLock(join(ctx.state, 'lock'), {
+        onWait: () => log('Waiting for another preview command to finish…'),
+    });
+    let done = false;
+    void lock.lost.then(() => {
+        if (!done) {
+            console.error('Lost the preview lock (its helper exited): stopping.');
+            cancel('SIGTERM');
         }
-    } finally {
-        rmSync(mine, { force: true });
-    }
-    // Only ever remove our own lock.
-    const release = () => {
-        if (readLock(file)?.text === token) {
-            rmSync(file, { force: true });
-        }
-    };
-    const onSignal = () => {
-        release();
-        process.exit(130);
-    };
-    process.once('SIGINT', onSignal);
-    process.once('SIGTERM', onSignal);
+    });
     try {
         return await work();
     } finally {
-        process.off('SIGINT', onSignal);
-        process.off('SIGTERM', onSignal);
-        release();
-    }
-}
-
-/** The lock's holder: `{ pid, text, ino }`, or undefined when there is none. */
-function readLock(file) {
-    let fd;
-    try {
-        fd = openSync(file, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
-    } catch {
-        return undefined;
-    }
-    try {
-        const text = readFileSync(fd, 'utf8');
-        return { pid: Number.parseInt(text, 10), text, ino: fstatSync(fd).ino };
-    } finally {
-        closeSync(fd);
+        done = true;
+        // The command is done with what it started (a failed one cleaned up already).
+        active.clear();
+        await lock.release();
     }
 }
 
 /**
- * Takes away a lock whose holder died. The lock is renamed aside (atomic),
- * then checked to be the one found dead; if another process had already
- * replaced it with a live one, that one is put back.
+ * The containers this command started and hasn't finished with: a build in
+ * progress, or a preview's container until the command that started it is
+ * done. On SIGINT or SIGTERM (or a lost lock) they are removed, and checked
+ * gone, before the command exits; the kernel lock then goes with the process.
  */
-function breakStaleLock(file, held) {
-    const aside = `${file}.stale.${process.pid}.${secret(6)}`;
-    try {
-        renameSync(file, aside);
-    } catch {
-        return; // someone else moved it first
+const active = new Map(); // `${kind}:${name}` -> { kind, name, child? }
+let cancelling = false;
+
+function cancel(signal) {
+    if (cancelling) {
+        return;
     }
-    try {
-        if (lstatSync(aside).ino !== held.ino) {
-            try {
-                linkSync(aside, file);
-            } catch {
-                // A third command took the lock in that instant. Two commands may then run at
-                // once; it takes three starting together just as a holder dies, and each still
-                // removes only its own lock.
-            }
+    cancelling = true;
+    let failed = false;
+    for (const { kind, name, child } of active.values()) {
+        child?.kill('SIGKILL');
+        const failure = removeConfirmed(name, kind);
+        if (!failure) {
+            console.error(`Stopped and removed ${KINDS[kind].object(name)}.`);
+        } else {
+            failed = true;
+            console.error(`Could not confirm ${KINDS[kind].object(name)} is gone: ${failure}.`);
         }
-    } finally {
-        rmSync(aside, { force: true });
     }
+    if (active.size) {
+        console.error('`pnpm preview ls` shows what is left; `pnpm preview down <name>` removes a half-made preview.');
+    }
+    process.exit(failed ? 1 : { SIGINT: 130, SIGHUP: 129 }[signal] ?? 143);
 }
-function alive(pid) {
-    if (!Number.isInteger(pid) || pid <= 0) {
-        return false;
-    }
-    try {
-        process.kill(pid, 0);
-        return true;
-    } catch (error) {
-        return error.code === 'EPERM';
-    }
-}
+process.on('SIGINT', () => cancel('SIGINT'));
+process.on('SIGTERM', () => cancel('SIGTERM'));
+process.on('SIGHUP', () => cancel('SIGHUP'));
 
 /** Waits until the 5-minute load average is under the limit (SOCIO_PREVIEW_MAX_LOAD). */
 async function waitForLoad({ maxLoad, loadWaitMs }) {
@@ -422,7 +440,21 @@ async function prepareTools(ctx, image, pnpm) {
     log(`Preparing pnpm ${pnpm.version} for builds (once per version)…`);
     const uid = process.getuid?.() ?? 1000;
     const gid = process.getgid?.() ?? 1000;
-    docker(toolsArgs({ user: `${uid}:${gid}`, image, staging, spec: pnpm.spec }), { timeoutMs: 10 * 60_000 });
+    const key = basename(dir);
+    let output = '';
+    const prepared = await runContainer({
+        kind: 'tools',
+        name: key,
+        args: toolsArgs({ key, user: `${uid}:${gid}`, image, staging, spec: pnpm.spec }),
+        timeoutMs: 10 * 60_000,
+        write: (chunk) => (output = `${output}${chunk}`.slice(-4000)),
+    });
+    if (prepared.code !== 0) {
+        rmSync(staging, { recursive: true, force: true });
+        throw new Error(
+            `Preparing pnpm ${pnpm.version} failed (${prepared.timedOut ? `stopped after 10 minutes${prepared.removal ? `; ${prepared.removal}` : ''}` : `exit ${prepared.code}`}):\n${printable(output.trim())}`,
+        );
+    }
     const cli = `corepack/v1/pnpm/${pnpm.version}/bin`;
     try {
         // rm removes links themselves, never what they point to.
@@ -500,41 +532,29 @@ async function build(ctx, name, source) {
     const started = Date.now();
     // The branch's scripts run in here: its output is kept up to 64 MB, and a
     // build that runs past SOCIO_PREVIEW_BUILD_TIMEOUT is stopped.
-    const code = await new Promise((done) => {
-        const out = openSync(p.buildLog, 'w');
-        const write = cappedWriter((chunk) => writeSync(out, chunk), 64 * 1024 * 1024);
-        const child = spawn(
-            'docker',
-            buildArgs({
-                name,
-                user: `${uid}:${gid}`,
-                image,
-                settings: ctx.settings,
-                commit: source.sha.slice(0, 9),
-                mounts: buildMounts({
-                    src,
-                    app,
-                    tmp,
-                    store: p.store,
-                    tools,
-                    script: join(here, 'build-in-container.sh'),
-                }),
-            }),
-            { stdio: ['ignore', 'pipe', 'pipe'] },
-        );
-        child.stdout.on('data', write);
-        child.stderr.on('data', write);
-        const timer = setTimeout(() => {
-            write(Buffer.from(`\n[preview: stopped after ${formatAge(ctx.settings.buildTimeoutMs)}]\n`));
-            removeOwned(name, 'build');
-        }, ctx.settings.buildTimeoutMs);
-        child.on('error', () => done(1));
-        child.on('close', (status) => {
-            clearTimeout(timer);
-            closeSync(out);
-            done(status ?? 1);
-        });
+    const out = openSync(p.buildLog, 'w');
+    const built = await runContainer({
+        kind: 'build',
+        name,
+        args: buildArgs({
+            name,
+            user: `${uid}:${gid}`,
+            image,
+            settings: ctx.settings,
+            commit: source.sha.slice(0, 9),
+            mounts: buildMounts({ src, app, tmp, store: p.store, tools, script: join(here, 'build-in-container.sh') }),
+        }),
+        timeoutMs: ctx.settings.buildTimeoutMs,
+        write: cappedWriter((chunk) => writeSync(out, chunk), 64 * 1024 * 1024),
     });
+    closeSync(out);
+    const code = built.code;
+    if (built.timedOut) {
+        rmSync(scratch, { recursive: true, force: true });
+        throw new Error(
+            `The build ran past ${formatAge(ctx.settings.buildTimeoutMs)} (SOCIO_PREVIEW_BUILD_TIMEOUT) and was stopped${built.removal ? `, but ${built.removal}` : ''}. Its log: ${p.buildLog}`,
+        );
+    }
     rmSync(src, { recursive: true, force: true });
     rmSync(tmp, { recursive: true, force: true });
     if (code !== 0) {
@@ -631,6 +651,7 @@ function startContainer(ctx, record) {
             env,
         }),
     );
+    active.set(`run:${record.name}`, { kind: 'run', name: record.name });
 }
 
 const localBase = (ctx, port) =>
@@ -657,7 +678,7 @@ async function waitHealthy(ctx, record, timeoutMs = 180_000) {
         await sleep(2000);
     }
     // The app logs to stderr too, which `docker logs` replays on its stderr.
-    const logs = spawnSync('docker', ['logs', '--tail', '20', containerName(record.name)], { encoding: 'utf8' });
+    const logs = exec('docker', ['logs', '--tail', '20', containerName(record.name)], { timeoutMs: 60_000 });
     const tail = `${logs.stdout ?? ''}${logs.stderr ?? ''}`;
     const state =
         docker(
@@ -718,15 +739,8 @@ async function seedPreview(ctx, record, account) {
     );
 }
 
-/** A Docker command's result, never thrown. */
-function dockerRaw(args) {
-    const result = spawnSync('docker', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-    return {
-        status: result.error ? -1 : result.status,
-        stdout: result.stdout ?? '',
-        stderr: result.error ? result.error.message : (result.stderr ?? ''),
-    };
-}
+/** A Docker command's result, never thrown, within two minutes. */
+const dockerRaw = (args) => exec('docker', args, { timeoutMs: 2 * 60_000 });
 const lastLine = (text, status) => text.trim().split('\n').at(-1) || `exit ${status}`;
 
 /**
@@ -735,6 +749,19 @@ const lastLine = (text, status) => text.trim().split('\n').at(-1) || `exit ${sta
  * preview's label.
  */
 const KINDS = {
+    tools: {
+        object: toolsContainerName,
+        label: TOOLS_LABEL,
+        inspect: (object) => [
+            'inspect',
+            '--type',
+            'container',
+            '--format',
+            `{{index .Config.Labels "${TOOLS_LABEL}"}}`,
+            object,
+        ],
+        remove: (object) => ['rm', '-f', object],
+    },
     run: {
         object: containerName,
         label: LABEL,
@@ -1132,8 +1159,12 @@ function ls(ctx, options) {
 function logs(name, options) {
     requireDocker();
     const args = ['logs', ...(options.follow ? ['--follow'] : []), ...(options.tail ? ['--tail', options.tail] : [])];
-    const result = spawnSync('docker', [...args, containerName(name)], { stdio: 'inherit' });
-    process.exitCode = result.status ?? 1;
+    // Following has a limit too, a long one: a day.
+    const result = exec('docker', [...args, containerName(name)], {
+        stdio: 'inherit',
+        timeoutMs: options.follow ? 24 * 3_600_000 : 5 * 60_000,
+    });
+    process.exitCode = result.status === 0 ? 0 : 1;
 }
 
 /** GitHub's state of each PR (OPEN, MERGED, CLOSED); PRs gh can't read are left out. */

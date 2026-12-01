@@ -124,6 +124,7 @@ export function hardening(limits: {
     pids: string | number;
 }): string[];
 export function toolsArgs(options: {
+    key: string;
     user: string;
     image: string;
     staging: string;
@@ -153,3 +154,5 @@ export function recheckPrunable(
     options: { now: number; ttlMs: number; prStates?: Map<number, string> },
 ): { reason: string; skip?: undefined } | { skip: string; reason?: undefined };
 export function cappedWriter(write: (chunk: Buffer) => void, max: number, note?: string): (chunk: Buffer) => void;
+export function toolsContainerName(key: string): string;
+export const TOOLS_LABEL: string;

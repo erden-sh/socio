@@ -67,6 +67,7 @@ import {
     writeRecord,
     type PreviewRecord,
 } from '../scripts/preview/lib.mjs';
+import { acquireLock, LOCK_HELPERS } from '../scripts/preview/lock.mjs';
 import { readJson } from '../scripts/preview/seed.mjs';
 
 // `pnpm preview` (scripts/preview/preview.mjs): the parts that need no
@@ -510,7 +511,7 @@ version) echo 27.0.0 ;;
 ps) for name in $FAKE_LABELS; do echo "$name"; done ;;
 inspect)
     case "$*" in
-    *State.Running*) echo false ;;
+    *State.Running*) if [ "$FAKE_MODE" = hang ]; then echo true; else echo false; fi ;;
     *State.Status*) echo "exited, exit code 1, out of memory false" ;;
     *)
         if [ -f "$objects/$last" ]; then cat "$objects/$last"; else echo "Error: No such object: $last" >&2; exit 1; fi ;;
@@ -532,15 +533,29 @@ run)
     n=0
     name=""
     label=""
+    tools=""
     while [ $# -gt 0 ]; do
         case "$1" in
         --env-file) n=$((n + 1)); cp "$2" "$FAKE_ROOT/captured/env-$n" ;;
         --name) name=$2 ;;
         --label) label=\${2#*=} ;;
+        -v) case "$2" in *:/tools) tools=\${2%:/tools} ;; esac ;;
         esac
         shift
     done
-    echo "$label" > "$objects/$name" ;;
+    echo "$label" > "$objects/$name"
+    case "$name" in
+    socio-preview-tools-*)
+        # What corepack would leave: pnpm's CLI for the version the tests' package.json names.
+        mkdir -p "$tools/corepack/v1/pnpm/10.15.0/bin"
+        echo "// pnpm" > "$tools/corepack/v1/pnpm/10.15.0/bin/pnpm.cjs"
+        rm -f "$objects/$name" ;;
+    socio-preview-build-*)
+        # A build that runs until it is stopped.
+        echo started > "$FAKE_ROOT/build-started"
+        sleep 60
+        rm -f "$objects/$name" ;;
+    esac ;;
 esac
 exit 0
 `,
@@ -555,6 +570,7 @@ exit 0
             SOCIO_PREVIEW_STATE: state,
             SOCIO_PREVIEW_WORK: join(root, 'work'),
             SOCIO_PREVIEW_CONFIG: join(root, 'no-config.env'),
+            SOCIO_PREVIEW_MAX_LOAD: '100000',
         };
         const cli = (...args: string[]) =>
             spawnSync(
@@ -573,12 +589,14 @@ exit 0
         const dockerLog = () =>
             existsSync(join(root, 'docker.log')) ? readFileSync(join(root, 'docker.log'), 'utf8') : '';
         /** Starts the command without waiting; resolves once its output matches `ready`. */
-        const start = (ready: RegExp, ...args: string[]) => {
+        const start = (ready: RegExp, ...rest: (string | Record<string, string>)[]) => {
+            const extra = rest.find((item): item is Record<string, string> => typeof item === 'object') ?? {};
+            const args = rest.filter((item): item is string => typeof item === 'string');
             const child = spawn(
                 process.execPath,
                 [join(import.meta.dirname, '..', 'scripts', 'preview', 'preview.mjs'), ...args],
                 {
-                    env,
+                    env: { ...env, ...extra },
                 },
             );
             let stdout = '';
@@ -600,7 +618,9 @@ exit 0
                     reject(new Error(`exited before ${ready}: ${stdout}${stderr}`));
                 });
             });
-            return { waiting, exited };
+            // Tests that don't wait on `waiting` shouldn't see it reject when the command exits.
+            waiting.catch(() => {});
+            return { waiting, exited, child };
         };
         return { state, cli, object, dockerLog, start };
     };
@@ -714,19 +734,81 @@ exit 0
         expect(dockerLog()).not.toMatch(/^(rm|volume rm|run|volume create) /m);
     });
 
+    /** Polls until `test` is true, for at most 20 s. */
+    const until = async (test: () => boolean) => {
+        for (let i = 0; i < 400 && !test(); i++) {
+            await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+        expect(test()).toBe(true);
+    };
+
+    it('SIGTERM while a preview starts removes its container, confirms it, and frees the lock', async () => {
+        const { state, start, object, dockerLog, cli } = setup('hang');
+        object('socio-preview-run-pr-7', 'pr-7');
+        object('socio-preview-data-pr-7', 'pr-7');
+        writeRecord(state, record());
+        mkdirSync(join(root, 'work', 'previews', 'pr-7', 'app'), { recursive: true });
+        const resetting = start(/./, 'reset', '7', '--no-seed');
+        // Started: the preview's container exists and the command waits for it to be healthy.
+        await until(() => /^run --detach --name socio-preview-run-pr-7/m.test(dockerLog()));
+        await until(() => /State\.Running/.test(dockerLog()));
+        resetting.child.kill('SIGTERM');
+        const result = await resetting.exited;
+        expect(result.status).toBe(143);
+        expect(result.stderr).toMatch(/Stopped and removed socio-preview-run-pr-7/);
+        expect(existsSync(join(root, 'objects', 'socio-preview-run-pr-7'))).toBe(false);
+        const after = dockerLog().split(/^run --detach/m)[1];
+        expect(after).toMatch(/^rm -f socio-preview-run-pr-7$/m);
+        // The lock went with the process: the next command doesn't wait.
+        const next = cli('ls');
+        expect(next.stdout).not.toMatch(/Waiting/);
+    }, 30_000);
+
+    it('SIGTERM during a build stops and removes the build container before exiting', async () => {
+        const { start, dockerLog } = setup('ok');
+        // A branch to build: a repository of its own, which is also its remote.
+        const repo = join(root, 'repo');
+        mkdirSync(repo);
+        writeFileSync(join(repo, 'Dockerfile'), `FROM ${NODE_IMAGE} AS build\n`);
+        writeFileSync(
+            join(repo, 'package.json'),
+            JSON.stringify({ name: 'x', packageManager: `pnpm@10.15.0+sha512.${'ab'.repeat(64)}` }),
+        );
+        const git = (...args: string[]) =>
+            spawnSync('git', ['-C', repo, '-c', 'user.name=Ada', '-c', 'user.email=ada@example.com', ...args], {
+                encoding: 'utf8',
+            });
+        git('init', '-q', '-b', 'main');
+        git('add', '.');
+        git('commit', '-q', '-m', 'branch');
+        const building = start(/./, 'up', '--ref', 'main', '--no-seed', {
+            SOCIO_PREVIEW_REPO: repo,
+            SOCIO_PREVIEW_REMOTE: repo,
+        });
+        await until(() => existsSync(join(root, 'build-started')));
+        building.child.kill('SIGTERM');
+        const result = await building.exited;
+        expect(result.status, result.stderr).toBe(143);
+        expect(result.stderr).toMatch(/Stopped and removed socio-preview-build-main/);
+        expect(dockerLog()).toMatch(/^rm -f socio-preview-build-main$/m);
+        expect(existsSync(join(root, 'objects', 'socio-preview-build-main'))).toBe(false);
+        // The tool preparation ran in its own named container, which was gone already.
+        expect(dockerLog()).toMatch(/--name socio-preview-tools-[0-9a-f]{20}/);
+    }, 30_000);
+
     it('prune keeps a preview that was replaced while it waited for the lock', async () => {
         const { state, start, dockerLog } = setup('ok');
         writeRecord(state, record({ name: 'pr-7', created: new Date(Date.now() - 100 * HOUR).toISOString() }));
-        // Another command holds the lock: this test process, which is alive.
+        // Another command holds the lock: this test.
         mkdirSync(state, { recursive: true });
-        writeFileSync(join(state, 'lock'), `${process.pid} test\n`);
+        const held = await acquireLock(join(state, 'lock'));
         const pruning = start(/Waiting for another preview command/, 'prune', '--no-gh');
         await pruning.waiting;
         // Meanwhile pr-7 becomes an external record, then the lock is released.
         const file = join(recordsDir(state), 'pr-7.json');
         const external = JSON.stringify({ name: 'pr-7', port: 47100, url: 'https://preview-pr-7.example.com' });
         writeFileSync(file, external);
-        rmSync(join(state, 'lock'));
+        await held.release();
         const result = await pruning.exited;
         expect(result.status).toBe(0);
         expect(result.stdout).toMatch(/Kept pr-7: its record is gone or is no longer one this command made/);
@@ -738,11 +820,11 @@ exit 0
         const { state, start, dockerLog } = setup('ok');
         writeRecord(state, record({ name: 'pr-7', created: new Date(Date.now() - 100 * HOUR).toISOString() }));
         mkdirSync(state, { recursive: true });
-        writeFileSync(join(state, 'lock'), `${process.pid} test\n`);
+        const held = await acquireLock(join(state, 'lock'));
         const pruning = start(/Waiting for another preview command/, 'prune', '--no-gh');
         await pruning.waiting;
         writeRecord(state, record({ name: 'pr-7' })); // a new preview: new id, made now
-        rmSync(join(state, 'lock'));
+        await held.release();
         const result = await pruning.exited;
         expect(result.status).toBe(0);
         expect(result.stdout).toMatch(/Kept pr-7: it was replaced by another preview of the same name/);
@@ -750,15 +832,16 @@ exit 0
         expect(dockerLog()).not.toMatch(/^(rm|volume rm) /m);
     }, 20_000);
 
-    it('takes over a lock whose holder died, and leaves no lock behind', () => {
+    it('isn’t blocked by the lock file a killed command left behind', () => {
         const { state, cli } = setup('absent');
         writeRecord(state, record());
         mkdirSync(state, { recursive: true });
-        // A pid that can't be running: above the kernel's pid_max.
-        writeFileSync(join(state, 'lock'), '4194399 dead\n');
+        // The file stays; only a live holder's kernel lock on it blocks.
+        writeFileSync(join(state, 'lock'), '4194399 old holder\n');
         const result = cli('down', '7');
         expect(result.status).toBe(0);
-        expect(readdirSync(state).filter((file) => file.startsWith('lock'))).toEqual([]);
+        expect(result.stdout).not.toMatch(/Waiting/);
+        expect(readdirSync(state).filter((file) => file.startsWith('lock'))).toEqual(['lock']);
     });
 
     it('ls says states are unknown, and fails, when Docker doesn’t answer', () => {
@@ -980,6 +1063,7 @@ describe('limits on every container', () => {
     const settings = loadSettings({}, {}, 8);
     const kinds = {
         tools: toolsArgs({
+            key: 'abc123',
             user: '1000:1000',
             image: NODE_IMAGE,
             staging: '/w/tools/.staging-x',
@@ -1094,5 +1178,74 @@ describe('output and answers from the branch', () => {
         expect(await readJson(new Response('{"ok":true}'))).toEqual({ ok: true });
         expect(await readJson(new Response('x'.repeat(100)), 10)).toEqual({});
         expect(await readJson(new Response('not json'))).toEqual({});
+    });
+});
+
+describe('the kernel lock', () => {
+    let dir = '';
+    afterEach(() => {
+        if (dir) {
+            rmSync(dir, { recursive: true, force: true });
+            dir = '';
+        }
+    });
+
+    it('is never held twice at once', async () => {
+        dir = mkdtempSync(join(tmpdir(), 'preview-lock-'));
+        const file = join(dir, 'lock');
+        let holders = 0;
+        let most = 0;
+        let waits = 0;
+        const one = async () => {
+            const lock = await acquireLock(file, { onWait: () => waits++ });
+            holders++;
+            most = Math.max(most, holders);
+            await new Promise((resolve) => setTimeout(resolve, 30));
+            holders--;
+            await lock.release();
+        };
+        await Promise.all(Array.from({ length: 6 }, one));
+        expect(most).toBe(1);
+        expect(waits).toBeGreaterThan(0);
+    }, 20_000);
+
+    it('goes to a waiting command when its holder is killed with -9', async () => {
+        dir = mkdtempSync(join(tmpdir(), 'preview-lock-'));
+        const file = join(dir, 'lock');
+        const lockModule = join(import.meta.dirname, '..', 'scripts', 'preview', 'lock.mjs');
+        const holder = spawn(process.execPath, [
+            '--input-type=module',
+            '-e',
+            `const { acquireLock } = await import(${JSON.stringify(lockModule)}); await acquireLock(${JSON.stringify(file)}); console.log('held'); setInterval(() => {}, 1000);`,
+        ]);
+        await new Promise<void>((resolve) =>
+            holder.stdout.on('data', (chunk) => String(chunk).includes('held') && resolve()),
+        );
+        let waited = false;
+        let got = false;
+        const taking = acquireLock(file, { onWait: () => (waited = true) }).then((lock) => {
+            got = true;
+            return lock;
+        });
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        expect(waited).toBe(true);
+        expect(got).toBe(false);
+        holder.kill('SIGKILL');
+        const lock = await taking;
+        expect(got).toBe(true);
+        await lock.release();
+    }, 20_000);
+
+    it('falls back to python3 when perl isn’t there, and gives up when neither is', async () => {
+        dir = mkdtempSync(join(tmpdir(), 'preview-lock-'));
+        const file = join(dir, 'lock');
+        const [, python] = LOCK_HELPERS;
+        if (spawnSync('python3', ['--version']).status === 0) {
+            const lock = await acquireLock(file, { helpers: [['no-such-perl-here', ['-e', '']], python] });
+            await lock.release();
+        }
+        await expect(acquireLock(file, { helpers: [['no-such-perl-here', []]] })).rejects.toThrow(
+            /needs perl or python3/,
+        );
     });
 });

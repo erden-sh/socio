@@ -539,6 +539,9 @@ export function formatAge(ms) {
 export const containerName = (name) => `socio-preview-run-${name}`;
 export const volumeName = (name) => `socio-preview-data-${name}`;
 export const buildContainerName = (name) => `socio-preview-build-${name}`;
+/** The tool-preparation container, named by its tools key (hex), so a cancelled command can find it. */
+export const toolsContainerName = (key) => `socio-preview-tools-${key}`;
+export const TOOLS_LABEL = 'sh.socio.preview.tools';
 /** The label a preview's container and volume carry, with the preview's name. */
 export const LABEL = 'sh.socio.preview';
 /** The label a preview's build container carries, with the preview's name. */
@@ -818,10 +821,14 @@ export function hardening({ user, cpus, memory, pids }) {
 }
 
 /** The tool-preparation container: the trusted image, pnpm's spec, the staging folder; nothing else. */
-export function toolsArgs({ user, image, staging, spec, corepack = COREPACK_VERSION }) {
+export function toolsArgs({ key, user, image, staging, spec, corepack = COREPACK_VERSION }) {
     return [
         'run',
         '--rm',
+        '--name',
+        toolsContainerName(key),
+        '--label',
+        `${TOOLS_LABEL}=${key}`,
         ...hardening({ user, cpus: '1', memory: '1g', pids: 512 }),
         '-e',
         'HOME=/tools/tmp',
