@@ -30,6 +30,7 @@ export interface Settings {
     buildCpus: string;
     buildMemory: string;
     workDir: string | undefined;
+    images: string[];
 }
 
 export const COMMANDS: string[];
@@ -93,3 +94,21 @@ export function buildMounts(paths: {
 export function removalOutcome(status: number | null, stderr?: string): 'removed' | 'absent' | 'failed';
 export function activePreviews(recordNames: string[], labelNames: string[]): string[];
 export function dockerEnvFile(values: Record<string, string>): string;
+export const BUILD_LABEL: string;
+export const NODE_IMAGE: string;
+export function ownership(
+    status: number | null,
+    stderr: string | undefined,
+    label: string | undefined,
+    name: string,
+): 'absent' | 'ours' | 'foreign' | 'failed';
+export function chooseImage(
+    asked: string | undefined,
+    extra?: string[],
+): { image: string; asked: string | undefined; allowed: boolean };
+export function printable(text: string): string;
+export function writeNew(path: string, data: string, mode?: number): void;
+export function checkTree(root: string): void;
+export function readTreeFile(root: string, name: string, max?: number): string;
+export function isExternal(value: unknown): boolean;
+export function readExternal(state: string): { name: string; port: number; url: string }[];

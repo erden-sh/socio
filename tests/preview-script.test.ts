@@ -8,6 +8,7 @@ import {
     readFileSync,
     rmSync,
     statSync,
+    symlinkSync,
     writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -17,7 +18,18 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import {
     activePreviews,
+    buildContainerName,
+    isExternal,
     buildImageFrom,
+    checkTree,
+    chooseImage,
+    containerName,
+    NODE_IMAGE,
+    ownership,
+    printable,
+    readTreeFile,
+    volumeName,
+    writeNew,
     buildMounts,
     dockerEnvFile,
     pnpmSpec,
@@ -474,23 +486,52 @@ describe('the preview command with a stand-in docker', () => {
         writeFileSync(
             join(bin, 'docker'),
             `#!/bin/sh
+# Objects are files in $FAKE_ROOT/objects named after the container or
+# volume, holding the value of its preview label.
 echo "$*" >> "$FAKE_ROOT/docker.log"
-case "$FAKE_MODE:$1" in
-daemon-down:version) exit 1 ;;
-daemon-down:*) echo "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?" >&2; exit 1 ;;
-absent:rm) echo "Error response from daemon: No such container: $3" >&2; exit 1 ;;
-absent:volume) echo "Error response from daemon: No such volume: $4" >&2; exit 1 ;;
-esac
+objects="$FAKE_ROOT/objects"
+mkdir -p "$objects"
+if [ "$FAKE_MODE" = daemon-down ]; then
+    echo "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?" >&2
+    exit 1
+fi
+for last; do :; done
 case "$1" in
 version) echo 27.0.0 ;;
 ps) for name in $FAKE_LABELS; do echo "$name"; done ;;
-inspect) echo false ;;
+inspect)
+    case "$*" in
+    *State.Running*) echo false ;;
+    *State.Status*) echo "exited, exit code 1, out of memory false" ;;
+    *)
+        if [ -f "$objects/$last" ]; then cat "$objects/$last"; else echo "Error: No such object: $last" >&2; exit 1; fi ;;
+    esac ;;
+rm) rm -f "$objects/$last" ;;
+logs) ;;
+volume)
+    case "$2" in
+    inspect)
+        if [ -f "$objects/$last" ]; then cat "$objects/$last"; else echo "Error response from daemon: volume $last not found" >&2; exit 1; fi ;;
+    rm)
+        if [ "$FAKE_MODE" = volume-in-use ] && [ -f "$objects/$last" ]; then
+            echo "Error response from daemon: remove $last: volume is in use - [abc]" >&2; exit 1
+        fi
+        rm -f "$objects/$last" ;;
+    create) echo "\${4#*=}" > "$objects/$last" ;;
+    esac ;;
 run)
     n=0
+    name=""
+    label=""
     while [ $# -gt 0 ]; do
-        if [ "$1" = --env-file ]; then n=$((n + 1)); cp "$2" "$FAKE_ROOT/captured/env-$n"; fi
+        case "$1" in
+        --env-file) n=$((n + 1)); cp "$2" "$FAKE_ROOT/captured/env-$n" ;;
+        --name) name=$2 ;;
+        --label) label=\${2#*=} ;;
+        esac
         shift
-    done ;;
+    done
+    echo "$label" > "$objects/$name" ;;
 esac
 exit 0
 `,
@@ -516,7 +557,13 @@ exit 0
                     timeout: 30_000,
                 },
             );
-        return { state, cli };
+        const object = (name: string, label: string) => {
+            mkdirSync(join(root, 'objects'), { recursive: true });
+            writeFileSync(join(root, 'objects', name), `${label}\n`);
+        };
+        const dockerLog = () =>
+            existsSync(join(root, 'docker.log')) ? readFileSync(join(root, 'docker.log'), 'utf8') : '';
+        return { state, cli, object, dockerLog };
     };
     const record = (fields: Partial<PreviewRecord> = {}) =>
         makeRecord({
@@ -544,7 +591,7 @@ exit 0
         expect(existsSync(join(state, 'credentials', 'pr-7.json'))).toBe(true);
     });
 
-    it('treats “no such container” and “no such volume” as removed', () => {
+    it('treats containers and volumes that don’t exist as removed', () => {
         const { state, cli } = setup('absent');
         writeRecord(state, record());
         const result = cli('down', '7');
@@ -569,7 +616,9 @@ exit 0
     });
 
     it('gives the container the checked model values in Docker’s format, in a private file', () => {
-        const { state, cli } = setup('ok');
+        const { state, cli, object } = setup('ok');
+        object('socio-preview-run-pr-7', 'pr-7');
+        object('socio-preview-data-pr-7', 'pr-7');
         const source = join(root, 'model.env');
         writeFileSync(source, 'export OPENAI_API_KEY="sk-test-123"\nOPENAI_MODEL=\'gpt-test\'\n', { mode: 0o600 });
         writeRecord(state, record({ modelEnv: source }));
@@ -590,5 +639,197 @@ exit 0
         const log = readFileSync(join(root, 'docker.log'), 'utf8');
         expect(log).not.toContain('sk-test-123');
         expect(log).toMatch(/--env-file \S+\/secrets\/pr-7\.model\.env/);
+    });
+
+    const secretsFile = (state: string) => {
+        mkdirSync(join(state, 'secrets'), { recursive: true });
+        const file = join(state, 'secrets', 'pr-7.env');
+        writeFileSync(file, 'SESSION_SECRET=old-session\nDATA_ENCRYPTION_KEY=old-key\n', { mode: 0o600 });
+        return file;
+    };
+
+    it('reset keeps the keys and starts nothing when the volume can’t be removed', () => {
+        const { state, cli, object, dockerLog } = setup('volume-in-use');
+        object('socio-preview-run-pr-7', 'pr-7');
+        object('socio-preview-data-pr-7', 'pr-7');
+        writeRecord(state, record());
+        const file = secretsFile(state);
+        const result = cli('reset', '7', '--no-seed');
+        expect(result.status).toBe(1);
+        expect(result.stderr).toMatch(/volume is in use/);
+        expect(result.stderr).toMatch(/Its data and keys are kept/);
+        expect(readFileSync(file, 'utf8')).toBe('SESSION_SECRET=old-session\nDATA_ENCRYPTION_KEY=old-key\n');
+        expect(dockerLog()).not.toMatch(/^(run|volume create) /m);
+    });
+
+    it('reset changes nothing when the volume of that name isn’t the preview’s', () => {
+        const { state, cli, object, dockerLog } = setup('ok');
+        object('socio-preview-run-pr-7', 'pr-7');
+        object('socio-preview-data-pr-7', 'someone-else');
+        writeRecord(state, record());
+        const file = secretsFile(state);
+        const result = cli('reset', '7');
+        expect(result.status).toBe(1);
+        expect(result.stderr).toMatch(/Nothing was changed/);
+        expect(readFileSync(file, 'utf8')).toMatch(/old-key/);
+        expect(dockerLog()).not.toMatch(/^(rm|volume rm|run|volume create) /m);
+    });
+
+    it('lists an external record and never changes, prunes or reuses it', () => {
+        const { state, cli, dockerLog } = setup('ok');
+        mkdirSync(recordsDir(state), { recursive: true });
+        const file = join(recordsDir(state), 'erden-ui.json');
+        const text = JSON.stringify({ name: 'erden-ui', port: 47077, url: 'https://preview-erden-ui.example.com' });
+        writeFileSync(file, text);
+        const listed = cli('ls');
+        expect(listed.status).toBe(0);
+        expect(listed.stdout).toMatch(/erden-ui\s+-\s+-\s+external\s+-\s+https:\/\/preview-erden-ui\.example\.com/);
+        expect(listed.stdout + listed.stderr).not.toMatch(/Skipped/);
+        for (const args of [
+            ['down', 'erden-ui'],
+            ['reset', 'erden-ui'],
+            ['update', 'erden-ui'],
+            ['up', '--name', 'erden-ui'],
+        ]) {
+            const result = cli(...args);
+            expect(result.status, args.join(' ')).toBe(2);
+            expect(result.stderr).toMatch(/isn't managed by pnpm preview/);
+        }
+        expect(cli('prune', '--ttl', '1m', '--no-gh').stdout).toMatch(/Nothing to prune/);
+        expect(readFileSync(file, 'utf8')).toBe(text);
+        expect(dockerLog()).not.toMatch(/^(rm|volume rm|run) /m);
+    });
+
+    it('down leaves alone a container of the preview’s name without its label, and keeps the record', () => {
+        const { state, cli, object, dockerLog } = setup('ok');
+        object('socio-preview-run-feature', 'feature-build');
+        writeRecord(state, record({ name: 'feature', pr: null }));
+        const result = cli('down', 'feature');
+        expect(result.status).toBe(1);
+        expect(result.stderr).toMatch(/socio-preview-run-feature exists without the label sh\.socio\.preview=feature/);
+        expect(dockerLog()).not.toMatch(/^rm -f socio-preview-run-feature$/m);
+        expect(readRecord(state, 'feature')).toBeDefined();
+    });
+});
+
+describe('names, ownership and trusted inputs', () => {
+    it('keeps run, build and data names apart, whatever the preview names', () => {
+        const names = [
+            'feature',
+            'feature-build',
+            'build-feature',
+            'run-feature',
+            'data-feature',
+            'feature-data',
+            'pr-7',
+        ];
+        const all = names.flatMap((name) => [containerName(name), buildContainerName(name), volumeName(name)]);
+        expect(new Set(all).size).toBe(all.length);
+        expect(buildContainerName('feature')).not.toBe(containerName('feature-build'));
+        expect(containerName('feature')).toBe('socio-preview-run-feature');
+        expect(buildContainerName('feature')).toBe('socio-preview-build-feature');
+        expect(volumeName('feature')).toBe('socio-preview-data-feature');
+    });
+
+    it('owns an object only when its label names the preview', () => {
+        expect(ownership(0, '', 'pr-7\n', 'pr-7')).toBe('ours');
+        expect(ownership(0, '', 'pr-70', 'pr-7')).toBe('foreign');
+        expect(ownership(0, '', '<no value>', 'pr-7')).toBe('foreign');
+        expect(ownership(1, 'Error: No such object: socio-preview-run-pr-7', '', 'pr-7')).toBe('absent');
+        expect(ownership(1, 'Error response from daemon: get x: no such volume', '', 'pr-7')).toBe('absent');
+        // What Docker 27 says for a missing volume.
+        expect(ownership(1, 'Error response from daemon: volume socio-preview-data-pr-7 not found', '', 'pr-7')).toBe(
+            'absent',
+        );
+        expect(removalOutcome(1, 'Error response from daemon: volume socio-preview-data-pr-7 not found')).toBe(
+            'absent',
+        );
+        expect(ownership(1, 'Cannot connect to the Docker daemon', '', 'pr-7')).toBe('failed');
+    });
+
+    it('builds only in the pinned Node image or one the machine allows', () => {
+        const dockerfile = readFileSync(join(import.meta.dirname, '..', 'Dockerfile'), 'utf8');
+        // Bump NODE_IMAGE with the Dockerfile.
+        expect(buildImageFrom(dockerfile)).toBe(NODE_IMAGE);
+        expect(chooseImage(NODE_IMAGE)).toEqual({ image: NODE_IMAGE, asked: NODE_IMAGE, allowed: true });
+        const other = `node:27-slim@sha256:${'e'.repeat(64)}`;
+        expect(chooseImage(other).image).toBe(NODE_IMAGE);
+        expect(chooseImage(other, [other]).image).toBe(other);
+        expect(chooseImage('attacker/node:latest', ['attacker/node:latest']).image).toBe(NODE_IMAGE);
+        expect(chooseImage(undefined).image).toBe(NODE_IMAGE);
+        expect(loadSettings({ SOCIO_PREVIEW_NODE_IMAGES: ` ${other} , ` }).images).toEqual([other]);
+    });
+
+    describe('files a container or a branch wrote', () => {
+        let dir = '';
+        afterEach(() => {
+            if (dir) {
+                rmSync(dir, { recursive: true, force: true });
+                dir = '';
+            }
+        });
+
+        it('refuses links out of a tree and accepts links inside it', () => {
+            dir = mkdtempSync(join(tmpdir(), 'preview-tree-'));
+            const tree = join(dir, 'tools');
+            mkdirSync(join(tree, 'a', 'b'), { recursive: true });
+            writeFileSync(join(tree, 'a', 'b', 'file'), 'x');
+            symlinkSync('b/file', join(tree, 'a', 'inside'));
+            expect(() => checkTree(tree)).not.toThrow();
+            symlinkSync(join(dir, 'victim'), join(tree, '.ready'));
+            expect(() => checkTree(tree)).toThrow(/\.ready is a link out of/);
+            rmSync(join(tree, '.ready'));
+            symlinkSync('../../../victim', join(tree, 'a', 'up'));
+            expect(() => checkTree(tree)).toThrow(/a\/up is a link out of/);
+        });
+
+        it('never writes through a link', () => {
+            dir = mkdtempSync(join(tmpdir(), 'preview-tree-'));
+            const victim = join(dir, 'victim');
+            writeFileSync(victim, 'keep me');
+            symlinkSync(victim, join(dir, '.ready'));
+            expect(() => writeNew(join(dir, '.ready'), 'overwritten')).toThrow();
+            expect(readFileSync(victim, 'utf8')).toBe('keep me');
+            writeNew(join(dir, 'fresh'), 'ok', 0o600);
+            expect(statSync(join(dir, 'fresh')).mode & 0o777).toBe(0o600);
+            expect(() => writeNew(join(dir, 'fresh'), 'again')).toThrow();
+        });
+
+        it('reads a branch’s files only when they are files', () => {
+            dir = mkdtempSync(join(tmpdir(), 'preview-tree-'));
+            writeFileSync(join(dir, 'secret'), 'host secret');
+            mkdirSync(join(dir, 'src'));
+            symlinkSync(join(dir, 'secret'), join(dir, 'src', 'Dockerfile'));
+            writeFileSync(join(dir, 'src', 'package.json'), '{}');
+            expect(() => readTreeFile(join(dir, 'src'), 'Dockerfile')).toThrow(/is a link/);
+            expect(readTreeFile(join(dir, 'src'), 'package.json')).toBe('{}');
+            expect(() => readTreeFile(join(dir, 'src'), 'package.json', 1)).toThrow(/at most 1 bytes/);
+            expect(() => readTreeFile(join(dir, 'src'), 'missing')).toThrow(/missing from the tree/);
+        });
+    });
+
+    it('prints branch text without escape sequences', () => {
+        expect(printable('ok\u001b]0;title\u0007 \u001b[2Jdone\n\tline\r')).toBe('ok]0;title [2Jdone\n\tline');
+    });
+});
+
+describe('external records', () => {
+    it('tells external records from preview records and broken files', () => {
+        expect(isExternal({ name: 'erden-ui', port: 47077, url: 'https://x.example.com', note: 'hand-made' })).toBe(
+            true,
+        );
+        expect(isExternal({ name: 'erden-ui', port: '47077' })).toBe(false);
+        expect(isExternal({ name: 'Bad Name', port: 47077 })).toBe(false);
+        expect(
+            isExternal({
+                name: 'pr-7',
+                ref: 'x',
+                sha: 'a'.repeat(40),
+                port: 47100,
+                url: 'http://localhost:47100',
+                created: '2026-12-01T00:00:00Z',
+                pr: 7,
+            }),
+        ).toBe(false);
     });
 });

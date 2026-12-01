@@ -2,9 +2,22 @@
 // Docker, git or the network: arguments, settings, names, ports, records and
 // what `prune` removes. tests/preview-script.test.ts covers them.
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import {
+    closeSync,
+    constants,
+    fstatSync,
+    lstatSync,
+    mkdirSync,
+    openSync,
+    readdirSync,
+    readFileSync,
+    readlinkSync,
+    renameSync,
+    rmSync,
+    writeFileSync,
+} from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 
 export const COMMANDS = ['up', 'ls', 'update', 'reset', 'down', 'logs', 'prune', 'help'];
 
@@ -297,6 +310,11 @@ export function loadSettings(env, fileValues = {}, cpus = 4) {
         buildCpus: get('SOCIO_PREVIEW_BUILD_CPUS') || '4',
         buildMemory: get('SOCIO_PREVIEW_BUILD_MEMORY') || '8g',
         workDir: get('SOCIO_PREVIEW_WORK') || undefined,
+        // More Node images (name@sha256:digest, comma-separated) a branch's Dockerfile may pick.
+        images: (get('SOCIO_PREVIEW_NODE_IMAGES') || '')
+            .split(',')
+            .map((image) => image.trim())
+            .filter(Boolean),
     };
 }
 
@@ -376,12 +394,57 @@ export function readRecords(state, warn = () => {}) {
                 records.push(record);
                 continue;
             }
+            if (isExternal(record) && `${record.name}.json` === file) {
+                continue; // someone else's preview: readExternal lists it
+            }
         } catch {
             // reported below
         }
         warn(`Skipped ${join(dir, file)}: not a preview record.`);
     }
     return records;
+}
+
+/**
+ * Whether a record is an external one: a preview this command didn't make
+ * (a hand-made container) that a router should still serve. It needs only
+ * a valid name and a port (and usually a url); it has no sha or created.
+ * The command lists it, keeps its port and name free, and never changes,
+ * prunes or removes it.
+ */
+export const isExternal = (value) =>
+    !!value &&
+    typeof value === 'object' &&
+    typeof value.name === 'string' &&
+    !nameError(value.name, false) &&
+    Number.isInteger(value.port) &&
+    !isRecord(value);
+
+/** The external records (see isExternal), by name. */
+export function readExternal(state) {
+    const dir = recordsDir(state);
+    let files;
+    try {
+        files = readdirSync(dir).filter((file) => file.endsWith('.json'));
+    } catch {
+        return [];
+    }
+    const found = [];
+    for (const file of files.sort()) {
+        try {
+            const record = JSON.parse(readFileSync(join(dir, file), 'utf8'));
+            if (isExternal(record) && `${record.name}.json` === file) {
+                found.push({
+                    name: record.name,
+                    port: record.port,
+                    url: typeof record.url === 'string' ? record.url : '',
+                });
+            }
+        } catch {
+            // readRecords reports it
+        }
+    }
+    return found;
 }
 
 export function readRecord(state, name) {
@@ -441,12 +504,58 @@ export function formatAge(ms) {
     return `${minutes}m`;
 }
 
-/** The container, data volume and build container a preview uses. */
-export const containerName = (name) => `socio-preview-${name}`;
-export const volumeName = (name) => `socio-preview-${name}-data`;
-export const buildContainerName = (name) => `socio-preview-${name}-build`;
-/** The label every preview container carries, with the preview's name. */
+/**
+ * The container, data volume and build container a preview uses. Each kind
+ * has its own fixed prefix ahead of the name, so no preview name (whatever
+ * branch it came from) makes one kind's name equal another's or another
+ * preview's.
+ */
+export const containerName = (name) => `socio-preview-run-${name}`;
+export const volumeName = (name) => `socio-preview-data-${name}`;
+export const buildContainerName = (name) => `socio-preview-build-${name}`;
+/** The label a preview's container and volume carry, with the preview's name. */
 export const LABEL = 'sh.socio.preview';
+/** The label a preview's build container carries, with the preview's name. */
+export const BUILD_LABEL = 'sh.socio.preview.build';
+
+/**
+ * Whether a Docker object is this preview's, from `docker inspect` of its
+ * label: `absent` (Docker says there's no such object), `ours` (the label
+ * names this preview), `foreign` (it exists without that label: never
+ * removed) or `failed` (Docker couldn't say).
+ */
+export function ownership(status, stderr, label, name) {
+    if (status !== 0) {
+        return NOT_FOUND.test(stderr ?? '') ? 'absent' : 'failed';
+    }
+    return String(label ?? '').trim() === name ? 'ours' : 'foreign';
+}
+
+/**
+ * The Node images builds and previews may run in: the one this tooling
+ * pins (the Dockerfile's build stage when this was written; a test keeps
+ * them equal), and any more digests the machine's settings allow. A
+ * branch's Dockerfile can pick one of these, never anything else.
+ */
+export const NODE_IMAGE =
+    'node:26.13.0-bookworm-slim@sha256:bc0a2afd3b74ce12222fc8bab99271e66257f021078f5f4a5d687a77d280c1d9';
+
+/**
+ * The image to use for a tree: what its Dockerfile asks for when that is
+ * allowed (pinned by digest and on the list), else the tooling's own.
+ * Returns `{ image, asked, allowed }` so the caller can say what it did.
+ */
+export function chooseImage(asked, extra = []) {
+    const allowed = new Set([NODE_IMAGE, ...extra]);
+    const pinned = typeof asked === 'string' && /^[\w./:-]+@sha256:[0-9a-f]{64}$/.test(asked);
+    return pinned && allowed.has(asked)
+        ? { image: asked, asked, allowed: true }
+        : { image: NODE_IMAGE, asked, allowed: false };
+}
+
+/** Text from a branch's build or app, safe to print: no escape or control characters but tabs and line breaks. */
+// oxlint-disable-next-line no-control-regex -- stripping control characters is the point
+export const printable = (text) => String(text).replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '');
 
 /**
  * The Node image the Dockerfile's build stage uses (pinned by digest), so a
@@ -537,6 +646,9 @@ export function buildMounts({ src, app, tmp, store, tools, script }) {
     ].flat();
 }
 
+/** Docker's ways of saying an object doesn't exist ("No such container: x", "volume x not found"). */
+const NOT_FOUND = /no such (object|container|volume)|\bvolume \S+ not found/i;
+
 /**
  * What a `docker rm -f` or `docker volume rm -f` came to: `removed`, `absent`
  * (Docker said there is no such thing, which is what removing wanted) or
@@ -546,7 +658,7 @@ export function removalOutcome(status, stderr = '') {
     if (status === 0) {
         return 'removed';
     }
-    return /no such (container|volume)/i.test(stderr) ? 'absent' : 'failed';
+    return NOT_FOUND.test(stderr) ? 'absent' : 'failed';
 }
 
 /**
@@ -573,4 +685,74 @@ export function dockerEnvFile(values) {
         lines.push(`${key}=${value}`);
     }
     return `${lines.join('\n')}\n`;
+}
+
+/**
+ * Creates a file that must not exist yet, never through a symlink
+ * (O_EXCL and O_NOFOLLOW): for files the host writes into folders a
+ * container wrote to.
+ */
+export function writeNew(path, data, mode = 0o644) {
+    const fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, mode);
+    try {
+        writeFileSync(fd, data);
+    } finally {
+        closeSync(fd);
+    }
+}
+
+/**
+ * Checks a tree a container wrote before the host uses it: only folders,
+ * regular files and symlinks that resolve inside the tree (their targets
+ * read as text, never followed). Throws naming the first offending path.
+ */
+export function checkTree(root) {
+    const top = resolve(root);
+    const walk = (dir) => {
+        for (const entry of readdirSync(dir)) {
+            const path = join(dir, entry);
+            const stat = lstatSync(path);
+            if (stat.isDirectory()) {
+                walk(path);
+            } else if (stat.isSymbolicLink()) {
+                const target = readlinkSync(path);
+                const lands = isAbsolute(target) ? target : resolve(dirname(path), target);
+                const inside = relative(top, lands);
+                if (isAbsolute(target) || inside.startsWith('..') || isAbsolute(inside)) {
+                    throw new Error(`${relative(top, path)} is a link out of ${top}.`);
+                }
+            } else if (!stat.isFile()) {
+                throw new Error(`${relative(top, path)} isn't a file or folder.`);
+            }
+        }
+    };
+    walk(top);
+}
+
+/**
+ * A file from a branch's tree, read as text only when it is a regular file
+ * (a symlink in the branch could point anywhere on this machine) and not
+ * larger than `max` bytes.
+ */
+export function readTreeFile(root, name, max = 1024 * 1024) {
+    const path = join(root, name);
+    let fd;
+    try {
+        fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    } catch (error) {
+        throw new Error(
+            error.code === 'ELOOP'
+                ? `${name} in the tree is a link; it must be a file.`
+                : `${name} is missing from the tree.`,
+        );
+    }
+    try {
+        const stat = fstatSync(fd);
+        if (!stat.isFile() || stat.size > max) {
+            throw new Error(`${name} in the tree isn't a file of at most ${max} bytes.`);
+        }
+        return readFileSync(fd, 'utf8');
+    } finally {
+        closeSync(fd);
+    }
 }

@@ -19,6 +19,7 @@ import {
     existsSync,
     lstatSync,
     mkdirSync,
+    mkdtempSync,
     openSync,
     readFileSync,
     renameSync,
@@ -36,6 +37,9 @@ import {
     buildContainerName,
     buildImageFrom,
     buildMounts,
+    BUILD_LABEL,
+    checkTree,
+    chooseImage,
     COREPACK_VERSION,
     dockerEnvFile,
     containerName,
@@ -49,12 +53,17 @@ import {
     parseEnvFile,
     pickPort,
     previewName,
+    ownership,
     pnpmSpec,
+    printable,
     previewOrigins,
     publicUrlFor,
     removalOutcome,
     readRecord,
+    readExternal,
     readRecords,
+    readTreeFile,
+    recordsDir,
     removeRecord,
     secret,
     selectPrunable,
@@ -63,6 +72,7 @@ import {
     USAGE,
     UsageError,
     volumeName,
+    writeNew,
     writeRecord,
 } from './lib.mjs';
 import { seed, signIn } from './seed.mjs';
@@ -311,19 +321,23 @@ function exportSource(source, dir) {
 /**
  * The build's pnpm, prepared once per Node image and pnpm version in
  * `<work>/tools/<key>` and mounted read-only into builds. The step that
- * prepares it runs none of the tree's code: it installs a pinned corepack
- * with npm's install scripts off, and corepack fetches the pnpm the tree's
- * packageManager names (checking its hash when the spec has one). Builds
- * can't write here, so one preview's build can't plant a tool another runs.
+ * prepares it runs none of the tree's code, in an image this tooling allows
+ * (never one a branch names on its own): it installs a pinned corepack with
+ * npm's install scripts off, and corepack fetches the pnpm the tree's
+ * packageManager names (checking its hash when the spec has one). It writes
+ * to a new, empty folder; the host checks that folder holds no links out of
+ * it or special files, writes its own files without following links, and
+ * only then moves it into place. Builds can't write here, so one preview's
+ * build can't plant a tool another runs.
  */
 async function prepareTools(ctx, image, pnpm) {
     const dir = join(ctx.work, 'tools', toolsKey(image, pnpm.spec));
-    if (existsSync(join(dir, '.ready'))) {
+    if (isReady(dir)) {
         return dir;
     }
-    const staging = `${dir}.staging-${process.pid}`;
-    rmSync(staging, { recursive: true, force: true });
-    mkdirSync(join(staging, 'tmp'), { recursive: true });
+    mkdirSync(dirname(dir), { recursive: true });
+    const staging = mkdtempSync(join(dirname(dir), '.staging-'));
+    mkdirSync(join(staging, 'tmp'));
     log(`Preparing pnpm ${pnpm.version} for builds (once per version)…`);
     const uid = process.getuid?.() ?? 1000;
     const gid = process.getgid?.() ?? 1000;
@@ -360,22 +374,35 @@ async function prepareTools(ctx, image, pnpm) {
         `npm install -g --prefix /tools/tmp/npm-global --no-fund --no-audit --ignore-scripts corepack@${COREPACK_VERSION} >/dev/null && /tools/tmp/npm-global/bin/corepack install -g "$PNPM_SPEC"`,
     ]);
     const cli = `corepack/v1/pnpm/${pnpm.version}/bin`;
-    if (!existsSync(join(staging, cli, 'pnpm.cjs'))) {
+    try {
+        // rm removes links themselves, never what they point to.
+        rmSync(join(staging, 'tmp'), { recursive: true, force: true });
+        checkTree(staging);
+        if (!lstatSync(join(staging, cli, 'pnpm.cjs')).isFile()) {
+            throw new Error(`${cli}/pnpm.cjs isn't a file.`);
+        }
+        // mkdir fails on anything already there, a link included.
+        mkdirSync(join(staging, 'bin'));
+        for (const tool of ['pnpm', 'pnpx']) {
+            writeNew(join(staging, 'bin', tool), `#!/bin/sh\nexec node /work/tools/${cli}/${tool}.cjs "$@"\n`, 0o755);
+        }
+        writeNew(join(staging, '.ready'), `${pnpm.spec}\n${image}\ncorepack@${COREPACK_VERSION}\n`);
+    } catch (error) {
         rmSync(staging, { recursive: true, force: true });
-        throw new Error(`Preparing pnpm ${pnpm.version} left no ${cli}/pnpm.cjs.`);
+        throw new Error(`Preparing pnpm ${pnpm.version} failed: ${error.message}`);
     }
-    rmSync(join(staging, 'tmp'), { recursive: true, force: true });
-    mkdirSync(join(staging, 'bin'));
-    for (const tool of ['pnpm', 'pnpx']) {
-        writeFileSync(join(staging, 'bin', tool), `#!/bin/sh\nexec node /work/tools/${cli}/${tool}.cjs "$@"\n`, {
-            mode: 0o755,
-        });
-    }
-    writeFileSync(join(staging, '.ready'), `${pnpm.spec}\n${image}\ncorepack@${COREPACK_VERSION}\n`);
-    mkdirSync(dirname(dir), { recursive: true });
     rmSync(dir, { recursive: true, force: true });
     renameSync(staging, dir);
     return dir;
+}
+
+/** Whether a tools folder was finished by prepareTools: its `.ready` is a file, not a link. */
+function isReady(dir) {
+    try {
+        return lstatSync(join(dir, '.ready')).isFile();
+    } catch {
+        return false;
+    }
 }
 
 /**
@@ -393,16 +420,33 @@ async function build(ctx, name, source) {
     for (const dir of [app, tmp, p.store]) {
         mkdirSync(dir, { recursive: true });
     }
-    log(`Copying ${source.kind === 'local' ? 'the working tree' : `${source.ref} (${source.sha.slice(0, 9)})`}…`);
+    log(
+        printable(
+            `Copying ${source.kind === 'local' ? 'the working tree' : `${source.ref} (${source.sha.slice(0, 9)})`}…`,
+        ),
+    );
     exportSource(source, src);
-    const image = buildImageFrom(readFileSync(join(src, 'Dockerfile'), 'utf8'));
-    const pnpm = pnpmSpec(readFileSync(join(src, 'package.json'), 'utf8'));
+    // The tree is the branch's: its Dockerfile may only pick an allowed image,
+    // and its files are read only when they are files, not links.
+    let asked;
+    try {
+        asked = buildImageFrom(readTreeFile(src, 'Dockerfile'));
+    } catch {
+        asked = undefined;
+    }
+    const { image, allowed } = chooseImage(asked, ctx.settings.images);
+    if (!allowed) {
+        log(
+            `The tree's Dockerfile asks for ${asked ? printable(asked) : 'no usable image'}, which this machine doesn't allow (SOCIO_PREVIEW_NODE_IMAGES): building in ${image}.`,
+        );
+    }
+    const pnpm = pnpmSpec(readTreeFile(src, 'package.json'));
     await waitForLoad(ctx.settings);
     const tools = await prepareTools(ctx, image, pnpm);
     log(`Installing and building in ${image.split('@')[0]} (log: ${p.buildLog})…`);
     const uid = process.getuid?.() ?? 1000;
     const gid = process.getgid?.() ?? 1000;
-    docker(['rm', '-f', buildContainerName(name)], { allowFail: true });
+    removeOrThrow(name, 'build');
     const started = Date.now();
     const code = await new Promise((done) => {
         const out = openSync(p.buildLog, 'w');
@@ -414,7 +458,7 @@ async function build(ctx, name, source) {
                 '--name',
                 buildContainerName(name),
                 '--label',
-                `${LABEL}.build=${name}`,
+                `${BUILD_LABEL}=${name}`,
                 '--user',
                 `${uid}:${gid}`,
                 '--cap-drop',
@@ -451,7 +495,7 @@ async function build(ctx, name, source) {
     rmSync(tmp, { recursive: true, force: true });
     if (code !== 0) {
         rmSync(scratch, { recursive: true, force: true });
-        const tail = readFileSync(p.buildLog, 'utf8').trim().split('\n').slice(-15).join('\n');
+        const tail = printable(readFileSync(p.buildLog, 'utf8').trim().split('\n').slice(-15).join('\n'));
         throw new Error(`The build failed (exit ${code}). The end of ${p.buildLog}:\n${tail}`);
     }
     log(`Built in ${Math.round((Date.now() - started) / 1000)} s.`);
@@ -531,7 +575,7 @@ function startContainer(ctx, record) {
         COPILOTKIT_TELEMETRY_DISABLED: 'true',
         COPILOTKIT_TELEMETRY_SAMPLE_RATE: '0',
     };
-    docker(['rm', '-f', containerName(record.name)], { allowFail: true });
+    removeOrThrow(record.name, 'run');
     docker([
         'run',
         '--detach',
@@ -607,7 +651,9 @@ async function waitHealthy(ctx, record, timeoutMs = 180_000) {
             ],
             { allowFail: true },
         )?.trim() ?? 'no container';
-    throw new Error(`The preview didn't become healthy (${state}). Its last log lines:\n${tail.trim()}`);
+    throw new Error(
+        `The preview didn't become healthy (${printable(state)}). Its last log lines:\n${printable(tail.trim())}`,
+    );
 }
 
 /** Creates the owner (an admin) with a new password, saved to the mode-600 credentials file. */
@@ -643,33 +689,145 @@ function createOwner(ctx, record) {
     return { email: OWNER_EMAIL, password };
 }
 
-async function seedPreview(ctx, record, owner) {
+async function seedPreview(ctx, record, account) {
     const { appOrigin } = previewOrigins({ host: ctx.settings.host, port: record.port, publicUrl: record.publicUrl });
-    const call = await signIn(localBase(ctx, record.port), appOrigin, owner);
-    const made = await seed(call, log);
-    log(`Seeded ${made.spaces} Spaces, ${made.pages} pages${made.room ? ` and the room "${made.room}"` : ''}.`);
+    const call = await signIn(localBase(ctx, record.port), appOrigin, account);
+    const made = await seed(call, (line) => log(printable(line)));
+    log(
+        printable(
+            `Seeded ${made.spaces} Spaces, ${made.pages} pages${made.room ? ` and the room "${made.room}"` : ''}.`,
+        ),
+    );
+}
+
+/** A Docker command's result, never thrown. */
+function dockerRaw(args) {
+    const result = spawnSync('docker', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    return {
+        status: result.error ? -1 : result.status,
+        stdout: result.stdout ?? '',
+        stderr: result.error ? result.error.message : (result.stderr ?? ''),
+    };
+}
+const lastLine = (text, status) => text.trim().split('\n').at(-1) || `exit ${status}`;
+
+/**
+ * A preview's Docker objects: its run container, its build container and its
+ * data volume, each found by name and owned only when it carries the
+ * preview's label.
+ */
+const KINDS = {
+    run: {
+        object: containerName,
+        label: LABEL,
+        inspect: (object) => [
+            'inspect',
+            '--type',
+            'container',
+            '--format',
+            `{{index .Config.Labels "${LABEL}"}}`,
+            object,
+        ],
+        remove: (object) => ['rm', '-f', object],
+    },
+    build: {
+        object: buildContainerName,
+        label: BUILD_LABEL,
+        inspect: (object) => [
+            'inspect',
+            '--type',
+            'container',
+            '--format',
+            `{{index .Config.Labels "${BUILD_LABEL}"}}`,
+            object,
+        ],
+        remove: (object) => ['rm', '-f', object],
+    },
+    data: {
+        object: volumeName,
+        label: LABEL,
+        inspect: (object) => ['volume', 'inspect', '--format', `{{index .Labels "${LABEL}"}}`, object],
+        remove: (object) => ['volume', 'rm', '-f', object],
+    },
+};
+
+/** Whose a preview's container or volume is: absent, ours, foreign or failed (see ownership). */
+function owner(name, kind) {
+    const result = dockerRaw(KINDS[kind].inspect(KINDS[kind].object(name)));
+    return { who: ownership(result.status, result.stderr, result.stdout, name), result };
+}
+
+/**
+ * Removes one of the preview's objects when it is the preview's. Returns
+ * undefined when it is gone (or never was), else why it couldn't: Docker
+ * failed, or something of that name isn't this preview's and is left alone.
+ */
+function removeOwned(name, kind) {
+    const { object, label, remove } = { ...KINDS[kind], object: KINDS[kind].object(name) };
+    const { who, result } = owner(name, kind);
+    if (who === 'absent') {
+        return undefined;
+    }
+    if (who === 'foreign') {
+        return `${object} exists without the label ${label}=${name}, so it isn't this preview's: not touched`;
+    }
+    if (who === 'failed') {
+        return `docker could not inspect ${object}: ${lastLine(result.stderr, result.status)}`;
+    }
+    const removed = dockerRaw(remove(object));
+    return removalOutcome(removed.status, removed.stderr) === 'failed'
+        ? `docker ${remove(object).join(' ')}: ${lastLine(removed.stderr, removed.status)}`
+        : undefined;
+}
+
+/** Removes the preview's objects of these kinds, in order, stopping at the first failure. */
+function removeOrThrow(name, ...kinds) {
+    for (const kind of kinds) {
+        const failure = removeOwned(name, kind);
+        if (failure) {
+            throw new Error(
+                `Could not remove preview ${name}'s ${kind === 'data' ? 'data volume' : `${kind} container`}: ${failure}.`,
+            );
+        }
+    }
+}
+
+/**
+ * New keys, written only while the preview has no data volume: a volume
+ * that still exists holds data encrypted with the current key, which must
+ * never be replaced under it.
+ */
+function rotateSecrets(ctx, name) {
+    const { who, result } = owner(name, 'data');
+    if (who !== 'absent') {
+        throw new Error(
+            who === 'failed'
+                ? `Could not check ${volumeName(name)} (${lastLine(result.stderr, result.status)}); its keys are kept.`
+                : `${volumeName(name)} still exists, so its keys are kept: \`pnpm preview down ${name}\` first.`,
+        );
+    }
+    writeSecrets(ctx, name);
+}
+
+/** Creates the preview's data volume, labeled as its own; it must not exist yet. */
+function createVolume(name) {
+    const { who } = owner(name, 'data');
+    if (who !== 'absent') {
+        throw new Error(`${volumeName(name)} already exists (${who}); not reusing it.`);
+    }
+    docker(['volume', 'create', '--label', `${LABEL}=${name}`, volumeName(name)]);
 }
 
 /**
  * Removes a preview: its containers and volume first, then its files and
- * record. Docker saying a container or volume doesn't exist counts as
- * removed; any other failure (Docker down, a volume in use) keeps the
- * record and files, so `down` can try again, and throws.
+ * record. Only what carries the preview's label is removed, and Docker
+ * saying something doesn't exist counts as removed. Any other failure
+ * (Docker down, a volume in use, an object of that name that isn't the
+ * preview's) keeps the record and files, so `down` can try again, and throws.
  */
 function removeEverything(ctx, name) {
     const p = paths(ctx, name);
-    const failures = [];
-    for (const args of [
-        ['rm', '-f', buildContainerName(name)],
-        ['rm', '-f', containerName(name)],
-        ['volume', 'rm', '-f', volumeName(name)],
-    ]) {
-        const result = spawnSync('docker', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-        const stderr = result.error ? result.error.message : (result.stderr ?? '');
-        if (removalOutcome(result.error ? -1 : result.status, stderr) === 'failed') {
-            failures.push(`docker ${args.join(' ')}: ${stderr.trim().split('\n').at(-1) || `exit ${result.status}`}`);
-        }
-    }
+    const failures = ['build', 'run', 'data'].map((kind) => removeOwned(name, kind)).filter(Boolean);
     if (failures.length) {
         throw new Error(
             `Could not remove preview ${name}; its record and files are kept, so \`pnpm preview down ${name}\` can try again:\n- ${failures.join('\n- ')}`,
@@ -696,7 +854,15 @@ function requireDocker() {
     }
 }
 
+/** Refuses a name an external record (a preview this command didn't make) holds. */
+function refuseExternal(ctx, name) {
+    if (readExternal(ctx.state).some((entry) => entry.name === name)) {
+        throw new UsageError(`${name} isn't managed by pnpm preview (its record has no sha or created): left alone.`);
+    }
+}
+
 function requireRecord(ctx, name) {
+    refuseExternal(ctx, name);
     const record = readRecord(ctx.state, name);
     if (!record) {
         throw new UsageError(`No preview "${name}" here: \`pnpm preview ls\` lists them.`);
@@ -719,7 +885,8 @@ async function up(ctx, target, options) {
     const name = previewName(target, { name: options.name, branch });
     const modelEnv = options['model-env'] ? checkModelEnv(options['model-env']).path : undefined;
     await withLock(ctx, `up ${name}`, async () => {
-        if (readRecord(ctx.state, name)) {
+        refuseExternal(ctx, name);
+        if (existsSync(join(recordsDir(ctx.state), `${name}.json`))) {
             throw new UsageError(`Preview ${name} exists: update, reset or down it.`);
         }
         const records = readRecords(ctx.state, log);
@@ -736,7 +903,7 @@ async function up(ctx, target, options) {
         const source = resolveSource(ctx, target);
         const port = await pickPort(
             ctx.settings.ports,
-            records.map((record) => record.port),
+            [...records, ...readExternal(ctx.state)].map((record) => record.port),
             portFree(ctx.settings.bind),
         );
         if (!port) {
@@ -748,7 +915,8 @@ async function up(ctx, target, options) {
         const built = await build(ctx, name, source);
         try {
             swapApp(ctx, name, built);
-            writeSecrets(ctx, name);
+            rotateSecrets(ctx, name);
+            createVolume(name);
             const now = new Date().toISOString();
             const record = makeRecord({
                 name,
@@ -769,9 +937,9 @@ async function up(ctx, target, options) {
             log(`Starting ${containerName(name)} on port ${port}…`);
             startContainer(ctx, record);
             await waitHealthy(ctx, record);
-            const owner = createOwner(ctx, record);
+            const account = createOwner(ctx, record);
             if (!options['no-seed']) {
-                await seedPreview(ctx, record, owner);
+                await seedPreview(ctx, record, account);
             }
             printReady(ctx, record);
         } catch (error) {
@@ -803,7 +971,7 @@ async function update(ctx, name) {
             log(`${name} is already on ${source.sha.slice(0, 9)}: rebuilding anyway.`);
         }
         const built = await build(ctx, name, source);
-        docker(['rm', '-f', containerName(name)], { allowFail: true });
+        removeOrThrow(name, 'run');
         swapApp(ctx, name, built);
         const next = makeRecord({
             ...record,
@@ -823,16 +991,33 @@ async function reset(ctx, name, options) {
     requireDocker();
     await withLock(ctx, `reset ${name}`, async () => {
         const record = requireRecord(ctx, name);
-        docker(['rm', '-f', containerName(name)], { allowFail: true });
-        docker(['volume', 'rm', '-f', volumeName(name)], { allowFail: true });
-        writeSecrets(ctx, name);
+        // Check both before changing anything: a volume that isn't this
+        // preview's, or that Docker can't inspect, stops the reset here.
+        for (const kind of ['run', 'data']) {
+            const { who, result } = owner(name, kind);
+            if (who === 'foreign' || who === 'failed') {
+                throw new Error(
+                    `Not resetting ${name}: ${KINDS[kind].object(name)} is ${who === 'foreign' ? "not this preview's" : `unreadable (${lastLine(result.stderr, result.status)})`}. Nothing was changed.`,
+                );
+            }
+        }
+        removeOrThrow(name, 'run');
+        try {
+            removeOrThrow(name, 'data');
+        } catch (error) {
+            throw new Error(
+                `${error.message}\nIts data and keys are kept; \`pnpm preview update ${name}\` starts it again on them.`,
+            );
+        }
+        rotateSecrets(ctx, name);
+        createVolume(name);
         const next = makeRecord({ ...record, updated: new Date().toISOString() });
         writeRecord(ctx.state, next);
         startContainer(ctx, next);
         await waitHealthy(ctx, next);
-        const owner = createOwner(ctx, next);
+        const account = createOwner(ctx, next);
         if (!options['no-seed']) {
-            await seedPreview(ctx, next, owner);
+            await seedPreview(ctx, next, account);
         }
         printReady(ctx, next);
     });
@@ -840,11 +1025,13 @@ async function reset(ctx, name, options) {
 
 async function down(ctx, name) {
     await withLock(ctx, `down ${name}`, async () => {
+        refuseExternal(ctx, name);
         const known = !!readRecord(ctx.state, name);
-        const container = docker(['ps', '-aq', '--filter', `name=^${containerName(name)}$`], {
-            allowFail: true,
-        })?.trim();
-        if (!known && !container) {
+        const p = paths(ctx, name);
+        const leftovers =
+            [p.dir, p.secrets, p.credentials].some((path) => existsSync(path)) ||
+            ['run', 'build', 'data'].some((kind) => owner(name, kind).who !== 'absent');
+        if (!known && !leftovers) {
             throw new UsageError(`No preview "${name}" here: \`pnpm preview ls\` lists them.`);
         }
         removeEverything(ctx, name);
@@ -873,13 +1060,17 @@ function ls(ctx, options) {
     const orphans = [...running.keys()].filter((name) => !records.some((record) => record.name === name));
     if (orphans.length) {
         // On stderr, so `ls --json` stays JSON. They count against SOCIO_PREVIEW_MAX.
-        console.error(`Containers without a record (\`pnpm preview down <name>\` removes them): ${orphans.join(', ')}`);
+        console.error(
+            `Containers without a record (\`pnpm preview down <name>\` removes them): ${printable(orphans.join(', '))}`,
+        );
     }
+    // Previews this command didn't make: listed, never counted, changed or removed.
+    const external = readExternal(ctx.state);
     if (options.json) {
-        log(JSON.stringify(rows, null, 2));
+        log(JSON.stringify([...rows, ...external.map((entry) => ({ ...entry, state: 'external' }))], null, 2));
         return;
     }
-    if (!rows.length) {
+    if (!rows.length && !external.length) {
         log('No previews. `pnpm preview up --pr N` makes one.');
         return;
     }
@@ -894,6 +1085,7 @@ function ls(ctx, options) {
             formatAge(now - Date.parse(row.created)),
             row.url,
         ]),
+        ...external.map((entry) => [entry.name, '-', '-', 'external', '-', printable(entry.url)]),
     ];
     const widths = table[0].map((_, column) => Math.max(...table.map((row) => row[column].length)));
     for (const row of table) {
@@ -951,7 +1143,7 @@ async function prune(ctx, options) {
             await withLock(ctx, `prune ${record.name}`, async () => removeEverything(ctx, record.name));
             log(`Removed ${record.name}: ${reason}.`);
         } catch (error) {
-            console.error(error.message);
+            console.error(printable(error.message));
             process.exitCode = 1;
         }
     }
@@ -983,8 +1175,8 @@ async function main() {
 }
 
 main().catch((error) => {
-    console.error(
-        error instanceof UsageError ? `${error.message}\n(pnpm preview help shows the commands.)` : error.message,
-    );
+    // Messages can carry text from the branch's app or build: printed without control characters.
+    const message = printable(error.message);
+    console.error(error instanceof UsageError ? `${message}\n(pnpm preview help shows the commands.)` : message);
     process.exit(error instanceof UsageError ? 2 : 1);
 });
