@@ -193,7 +193,7 @@ const paths = (ctx, name) => ({
  * connection); settleContainers does the same for everything left before
  * the lock goes, on success, failure and signals alike.
  */
-const active = new Map(); // `${kind}:${name}` -> { kind, name, child?, persist? }
+const active = new Map(); // `${kind}:${name}` -> { kind, name, child?, persist?, kept? }
 let cancelling = false;
 
 /**
@@ -280,7 +280,7 @@ function removeConfirmed(name, kind, { settle = false } = {}) {
 function settleContainers({ succeeded, say = () => {} }) {
     const left = [];
     for (const [key, entry] of active) {
-        if (succeeded && entry.persist) {
+        if ((succeeded && entry.persist) || (entry.kept && !cancelling)) {
             active.delete(key);
             continue;
         }
@@ -1137,13 +1137,13 @@ async function up(ctx, target, options) {
         }
         const records = readRecords(ctx.state, log);
         // Leftover containers whose record is gone count too.
-        const active = activePreviews(
+        const onMachine = activePreviews(
             records.map((record) => record.name),
             labeledPreviews(),
         );
-        if (active.length >= ctx.settings.max) {
+        if (onMachine.length >= ctx.settings.max) {
             throw new UsageError(
-                `${active.length} previews are on this machine (${active.join(', ')}), the most it runs (SOCIO_PREVIEW_MAX): down or prune one first.`,
+                `${onMachine.length} previews are on this machine (${onMachine.join(', ')}), the most it runs (SOCIO_PREVIEW_MAX): down or prune one first.`,
             );
         }
         const source = resolveSource(ctx, target);
@@ -1190,6 +1190,11 @@ async function up(ctx, target, options) {
             printReady(ctx, record);
         } catch (error) {
             if (process.env.SOCIO_PREVIEW_KEEP_FAILED === '1') {
+                // Its started container stays, to look at; build and tool containers still go, and a signal still removes it.
+                const run = active.get(`run:${name}`);
+                if (run?.persist) {
+                    run.kept = true;
+                }
                 log(
                     `Kept the half-made preview ${name} (SOCIO_PREVIEW_KEEP_FAILED=1): \`pnpm preview down ${name}\` removes it.`,
                 );

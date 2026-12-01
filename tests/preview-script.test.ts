@@ -532,7 +532,7 @@ ps)
     esac ;;
 inspect)
     case "$*" in
-    *State.Running*) if [ "$FAKE_MODE" = hang ]; then echo true; else echo false; fi ;;
+    *State.Running*) case "$FAKE_MODE" in hang|build-ok-hang) echo true ;; *) echo false ;; esac ;;
     *State.Status*) echo "exited, exit code 1, out of memory false" ;;
     *)
         if [ -f "$objects/$last" ]; then cat "$objects/$last"; else echo "Error: No such object: $last" >&2; exit 1; fi ;;
@@ -592,6 +592,11 @@ run)
             sleep 60
         fi ;;
     socio-preview-build-*)
+        case "$FAKE_MODE" in build-ok|build-ok-hang)
+            # A build that succeeds; --rm takes its container away.
+            rm -f "$objects/$name"
+            exit 0 ;;
+        esac
         if [ "$FAKE_MODE" = build-client-dies ] || [ "$FAKE_MODE" = build-stuck ]; then
             # The client fails while the container keeps running.
             exit 1
@@ -789,6 +794,35 @@ exit 0
         }
         expect(test()).toBe(true);
     };
+
+    it('SOCIO_PREVIEW_KEEP_FAILED keeps the started preview container, and nothing else', async () => {
+        const { start, dockerLog } = setup('build-ok');
+        const upping = start(/./, 'up', '--ref', 'main', '--no-seed', {
+            ...branchRepo(),
+            SOCIO_PREVIEW_KEEP_FAILED: '1',
+        });
+        const result = await upping.exited;
+        expect(result.status, result.stderr).toBe(1);
+        expect(result.stdout, result.stderr).toMatch(/Kept the half-made preview main/);
+        expect(existsSync(join(root, 'objects', 'socio-preview-run-main'))).toBe(true);
+        expect(dockerLog()).not.toMatch(/^rm -f socio-preview-run-main$/m);
+        // The build's container went as usual.
+        expect(existsSync(join(root, 'objects', 'socio-preview-build-main'))).toBe(false);
+    }, 30_000);
+
+    it('SOCIO_PREVIEW_KEEP_FAILED still removes everything on a signal', async () => {
+        const { start } = setup('build-ok-hang');
+        const upping = start(/./, 'up', '--ref', 'main', '--no-seed', {
+            ...branchRepo(),
+            SOCIO_PREVIEW_KEEP_FAILED: '1',
+        });
+        await until(() => existsSync(join(root, 'objects', 'socio-preview-run-main')));
+        upping.child.kill('SIGTERM');
+        const result = await upping.exited;
+        expect(result.status, result.stderr).toBe(143);
+        expect(result.stderr).toMatch(/Stopped and removed socio-preview-run-main/);
+        expect(existsSync(join(root, 'objects', 'socio-preview-run-main'))).toBe(false);
+    }, 30_000);
 
     it('SIGTERM while a preview starts removes its container, confirms it, and frees the lock', async () => {
         const { state, start, object, dockerLog, cli } = setup('hang');
