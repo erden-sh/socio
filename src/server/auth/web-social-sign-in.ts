@@ -4,6 +4,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { BetterAuthPlugin } from 'better-auth';
 import { z } from 'zod';
 
+import { whenWritable } from '@socio/data/lock-probe';
 import { sessionAllowed, type SavedAccessPolicy } from '@socio/shared/access-policy';
 import type { SocialLink, SocialProvider } from '@socio/shared/device-sign-in';
 import {
@@ -58,6 +59,10 @@ interface Row {
     expiresAt: number;
     redeemStartedAt: number | null;
     usedAt: number | null;
+    /** The SHA-256 of the result this flow took (version 21). */
+    resultHash: string | null;
+    /** The SHA-256 of the session id this flow signed the browser in with. */
+    sessionHash: string | null;
 }
 
 const sha256 = (value: string) => createHash('sha256').update(value).digest('base64url');
@@ -108,6 +113,9 @@ export const WEB_SOCIAL_COMPLETE_PATH = '/api/auth/web/social/complete';
 
 const escapeHtml = (text: string) => text.replace(/[&"'<>]/g, (char) => `&#${char.charCodeAt(0)};`);
 
+/** How long the landing page waits before it offers its link, in seconds. */
+export const WEB_SOCIAL_LATER_S = 10;
+
 /**
  * The landing page's look: the sign-in page's canvas, ink and outlined
  * button (packages/client: globals.css, style.css, views/unlock.ts), light
@@ -124,12 +132,18 @@ const LANDING_STYLE = [
     'h1{margin:0 0 6px;font-size:18px;font-weight:600}p{margin:0 0 18px;font-size:12px;color:var(--muted)}',
     'a{display:flex;align-items:center;justify-content:center;height:40px;width:100%;border:1px solid var(--line);border-radius:9px;background:var(--button);color:inherit;text-decoration:none;font-weight:500}',
     'a:hover{background:var(--hover)}a:focus-visible{outline:3px solid #b8c4fa;outline-offset:3px}',
+    // The fallback link: hidden (from screen readers and the tab order too)
+    // until the refresh had its time. A click while the refresh's complete is
+    // still on its way sends a second one, which finds the flow taken, and
+    // the browser drops the first one's answer with its session cookie.
+    `.later{visibility:hidden;animation:later 0s ${WEB_SOCIAL_LATER_S}s forwards}@keyframes later{to{visibility:visible}}`,
 ].join('');
 
 /**
  * The page the browser lands on back from Socio's sign-in page. It goes on
  * to `action` with the same query at once by a meta refresh, without
- * JavaScript, and offers a link in case nothing happens. Both are
+ * JavaScript, and offers a link only after `WEB_SOCIAL_LATER_S`, for a
+ * browser that ignores the refresh. Both are
  * navigations from this origin, so the session cookie (SameSite=Strict)
  * comes along, which the cross-site return itself can't carry.
  */
@@ -138,7 +152,7 @@ export function webSocialLanding(action: string, fields: Record<string, string |
         Object.entries(fields).filter((entry): entry is [string, string] => entry[1] !== undefined),
     ).toString();
     const to = escapeHtml(query ? `${action}?${query}` : action);
-    return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><meta name="referrer" content="no-referrer"><meta http-equiv="refresh" content="0;url=${to}"><title>Signing in</title><style>${LANDING_STYLE}</style></head><body><main><div class="spin" aria-hidden="true"></div><h1 role="status">Finishing signing in…</h1><p>This takes a moment.</p><a href="${to}">Continue</a></main></body></html>`;
+    return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><meta name="referrer" content="no-referrer"><meta http-equiv="refresh" content="0;url=${to}"><title>Signing in</title><style>${LANDING_STYLE}</style></head><body><main><div class="spin" aria-hidden="true"></div><h1 role="status">Finishing signing in…</h1><p>This takes a moment.</p><a class="later" href="${to}">Continue signing in</a></main></body></html>`;
 }
 
 export type WebSocialStarted = { ok: true; url: string; binding: string; maxAgeS: number };
@@ -146,7 +160,18 @@ export type WebSocialStartRefusal = SocialRefusal & { retryAfterS?: number };
 
 /** How a callback ended: a sign-in's account, a link made, or why not, with where to go. */
 export type WebSocialFinish =
-    | { ok: true; purpose: 'signin'; accountId: string; provider: SocialProvider; sub: string; next: string }
+    | {
+          ok: true;
+          purpose: 'signin';
+          accountId: string;
+          provider: SocialProvider;
+          sub: string;
+          next: string;
+          /** The flow's key: `issued` records the session made for it. */
+          flow: string;
+      }
+    /** The same return again, from the browser this flow signed in: nothing to do but go on. */
+    | { ok: true; purpose: 'again'; next: string }
     | {
           ok: true;
           purpose: 'link';
@@ -164,18 +189,18 @@ export type WebSocialFinish =
 /** What the provider's page may send back as `?error=`: a closed list, anything else is a failure. */
 const RETURNED_ERRORS = new Set(['canceled', 'provider_unavailable', 'expired']);
 
+interface WebSocialSignInDeps {
+    db: () => DatabaseSync;
+    saved: () => SavedAccessPolicy;
+    verifier: () => SocialVerifier | undefined;
+    social: SocialSignIn;
+    origin: string;
+    log: (line: string) => void;
+    now?: () => number;
+}
+
 export class WebSocialSignIn {
-    constructor(
-        private readonly deps: {
-            db: () => DatabaseSync;
-            saved: () => SavedAccessPolicy;
-            verifier: () => SocialVerifier | undefined;
-            social: SocialSignIn;
-            origin: string;
-            log: (line: string) => void;
-            now?: () => number;
-        },
-    ) {}
+    constructor(private readonly deps: WebSocialSignInDeps) {}
 
     private get db() {
         return this.deps.db();
@@ -314,6 +339,11 @@ export class WebSocialSignIn {
             next,
         });
         if (!row || row.usedAt !== null || row.redeemStartedAt !== null || row.expiresAt <= now) {
+            const again = this.again(row, input.binding !== undefined, input.result, session, now);
+            if (again) {
+                this.deps.log('Social sign-in: a website return came again from the browser it signed in; sent on.');
+                return { ok: true, purpose: 'again', next: again.next };
+            }
             this.deps.log('Social sign-in: a website return was refused (no live flow for this browser).');
             return fail('nonce_invalid');
         }
@@ -328,43 +358,84 @@ export class WebSocialSignIn {
             this.db
                 .prepare('UPDATE auth_social_web_nonce SET usedAt = ? WHERE nonceHash = ? AND usedAt IS NULL')
                 .run(this.now(), row.nonceHash);
-        // One attempt per flow, taken before anything goes out: of two returns
-        // with one binding, one goes on; a refused redeem isn't tried again.
-        const taken = !!this.db
-            .prepare(
-                'UPDATE auth_social_web_nonce SET redeemStartedAt = ? WHERE nonceHash = ? AND redeemStartedAt IS NULL AND usedAt IS NULL AND expiresAt > ? RETURNING nonceHash',
-            )
-            .get(this.now(), row.nonceHash, this.now());
-        if (!taken) {
-            this.deps.log('Social sign-in: a website return was refused (its flow was taken already).');
-            return fail('nonce_invalid');
-        }
-        if (input.error !== undefined || !input.result) {
-            // The provider's page came back without a result: the flow is over.
-            claim();
-            const code = input.error && RETURNED_ERRORS.has(input.error) ? input.error : 'failed';
-            return fail(code as 'canceled' | 'provider_unavailable' | 'expired' | 'failed');
-        }
-        if (purpose === 'link' && (!session || session.sessionId !== row.sessionId)) {
-            spend();
-            this.deps.log('Social sign-in: a website link was refused (another session).');
-            return failLink('not_authorized');
-        }
-        if (!sessionAllowed(row.provider, this.deps.saved())) {
-            claim();
-            return fail('method_off');
-        }
-        const verifier = this.deps.verifier();
-        if (!verifier?.redeemWeb) {
-            spend();
-            return fail('provider_unavailable');
+        // Each run of synchronous writes below waits for the write lock off
+        // the thread first, and runs in the same stretch as the check that
+        // found it free (`whenWritable`).
+        let verifier: ReturnType<WebSocialSignInDeps['verifier']>;
+        const refused = await whenWritable(this.db, (): WebSocialFinish | null => {
+            // One attempt per flow, taken before anything goes out: of two returns
+            // with one binding, one goes on; a refused redeem isn't tried again.
+            const taken = !!this.db
+                .prepare(
+                    'UPDATE auth_social_web_nonce SET redeemStartedAt = ?, resultHash = ? WHERE nonceHash = ? AND redeemStartedAt IS NULL AND usedAt IS NULL AND expiresAt > ? RETURNING nonceHash',
+                )
+                .get(this.now(), input.result ? sha256(input.result) : null, row.nonceHash, this.now());
+            if (!taken) {
+                this.deps.log('Social sign-in: a website return was refused (its flow was taken already).');
+                return fail('nonce_invalid');
+            }
+            if (input.error !== undefined || !input.result) {
+                // The provider's page came back without a result: the flow is over.
+                claim();
+                const code = input.error && RETURNED_ERRORS.has(input.error) ? input.error : 'failed';
+                return fail(code as 'canceled' | 'provider_unavailable' | 'expired' | 'failed');
+            }
+            if (purpose === 'link' && (!session || session.sessionId !== row.sessionId)) {
+                spend();
+                this.deps.log('Social sign-in: a website link was refused (another session).');
+                return failLink('not_authorized');
+            }
+            if (!sessionAllowed(row.provider, this.deps.saved())) {
+                claim();
+                return fail('method_off');
+            }
+            verifier = this.deps.verifier();
+            if (!verifier?.redeemWeb) {
+                spend();
+                return fail('provider_unavailable');
+            }
+            return null;
+        });
+        if (refused) {
+            return refused;
         }
         let verdict: Awaited<ReturnType<NonNullable<SocialVerifier['redeemWeb']>>>;
         try {
-            verdict = await verifier.redeemWeb({ provider: row.provider, result: input.result });
+            verdict = await verifier!.redeemWeb!({ provider: row.provider, result: input.result! });
         } catch {
             verdict = { ok: false, code: 'provider_unavailable' };
         }
+        // Every path of `settle` writes before its first await (the sign-in's
+        // unit runs before the sign-in's own first await).
+        return whenWritable(this.db, () =>
+            this.settle({ row, verdict, purpose, session, next, address: input.address, claim, spend, fail, failLink }),
+        );
+    }
+
+    /** What a redeem's verdict ends in: the flow's link or sign-in, or why not. */
+    private async settle({
+        row,
+        verdict,
+        purpose,
+        session,
+        next,
+        address,
+        claim,
+        spend,
+        fail,
+        failLink,
+    }: {
+        row: Row;
+        verdict: Awaited<ReturnType<NonNullable<SocialVerifier['redeemWeb']>>>;
+        purpose: 'signin' | 'link';
+        session: { sessionId: string; accountId: string } | null;
+        next: string;
+        address: string | undefined;
+        claim: () => boolean;
+        spend: () => unknown;
+        fail: (code: WebSocialSignInError & Exclude<WebSocialLinkResult, 'linked'>) => WebSocialFinish;
+        failLink: (code: Exclude<WebSocialLinkResult, 'linked'>) => WebSocialFinish;
+    }): Promise<WebSocialFinish> {
         if (!verdict.ok) {
             spend();
             return fail(verdict.code === 'invalid_token' ? 'failed' : verdict.code);
@@ -404,7 +475,7 @@ export class WebSocialSignIn {
             row.provider,
             { sub: verdict.sub, ...statedEmail(verdict) },
             claim,
-            { via: 'web', bind: codeBinding, next, address: input.address ?? 'ip:unknown' },
+            { via: 'web', bind: codeBinding, next, address: address ?? 'ip:unknown' },
         );
         if (!found.ok) {
             const code = found.body.code;
@@ -425,7 +496,61 @@ export class WebSocialSignIn {
             provider: row.provider,
             sub: verdict.sub,
             next,
+            flow: row.nonceHash,
         };
+    }
+
+    /**
+     * Records the session a sign-in's flow made (only its SHA-256), for
+     * `again`. Called once the session cookie is set.
+     */
+    async issued(flow: string, sessionId: string) {
+        await whenWritable(this.db, () =>
+            this.db
+                .prepare(
+                    "UPDATE auth_social_web_nonce SET sessionHash = ? WHERE nonceHash = ? AND purpose = 'web-signin' AND usedAt IS NOT NULL AND sessionHash IS NULL",
+                )
+                .run(sha256(sessionId), flow),
+        );
+    }
+
+    /**
+     * A spent sign-in flow that this request repeats from the browser it
+     * signed in (a reload, Back, or a second click on the landing page once
+     * the first answer arrived), else undefined. All must hold: the request
+     * carries a live session, which is the very session the flow made
+     * (`issued`), and the same result the flow redeemed; the flow is a
+     * sign-in's and hasn't expired. The binding cookie, which the first
+     * answer cleared, is not needed; one that is there must name this flow
+     * (one that names another flow, or none, rules it out). Nothing is redeemed or made: the browser is sent to the
+     * flow's own `next`, checked when the flow started. Another browser, or
+     * this one without that session, is refused as before.
+     */
+    private again(
+        row: Row | undefined,
+        /** Whether the request carried a binding cookie at all. */
+        bindingGiven: boolean,
+        result: string | undefined,
+        session: { sessionId: string } | null,
+        now: number,
+    ): Row | undefined {
+        if (!session || !result || (bindingGiven && !row)) {
+            return undefined;
+        }
+        const sessionHash = sha256(session.sessionId);
+        const flow =
+            row ??
+            (this.db
+                .prepare('SELECT * FROM auth_social_web_nonce WHERE sessionHash = ? AND resultHash = ?')
+                .get(sessionHash, sha256(result)) as Row | undefined);
+        return flow &&
+            flow.purpose === PURPOSE.signin &&
+            flow.usedAt !== null &&
+            flow.expiresAt > now &&
+            flow.sessionHash === sessionHash &&
+            flow.resultHash === sha256(result)
+            ? flow
+            : undefined;
     }
 }
 
@@ -489,6 +614,12 @@ export function webSocialPlugin(
         social: () => SocialSignIn;
         saved: () => SavedAccessPolicy;
         isBanned: (accountId: string) => boolean;
+        /**
+         * Resolves once the auth database's write lock is free, or after its
+         * wait (`whenWritable`). Only narrows the gap before Better Auth's
+         * insert, which runs after awaits of its own.
+         */
+        writable: () => Promise<unknown>;
     },
 ) {
     type Ctx = Parameters<typeof setSessionCookie>[0];
@@ -500,6 +631,8 @@ export function webSocialPlugin(
     const webSession = async (
         ctx: Ctx,
         done: { accountId: string; provider: SocialProvider; sub: string },
+        /** Told the session's id once its cookie is set. */
+        onMade?: (sessionId: string) => Promise<void>,
     ): Promise<WebSocialSignInError | null> => {
         const standing = (): WebSocialSignInError | null =>
             deps.isBanned(done.accountId)
@@ -515,6 +648,10 @@ export function webSocialPlugin(
         }
         const internal = ctx.context.internalAdapter;
         let made: Awaited<ReturnType<typeof internal.createSession>> | null = null;
+        // The session's insert is a synchronous write too. Better Auth makes it
+        // after awaits of its own, so a unit of work queued meanwhile can still
+        // take the lock first: this narrows that gap, it doesn't close it.
+        await deps.writable();
         try {
             made = await internal.createSession(done.accountId, false, { signInMethod: done.provider }, true);
         } catch {
@@ -531,6 +668,11 @@ export function webSocialPlugin(
             return after;
         }
         await setSessionCookie(ctx, { session: made, user });
+        try {
+            await onMade?.(made.id);
+        } catch {
+            // Only a repeat of this return needs it: the sign-in stands.
+        }
         return null;
     };
     return {
@@ -560,6 +702,10 @@ export function webSocialPlugin(
                     if (!done.ok || done.purpose === 'code') {
                         return ctx.json<WebSocialFinished>(done);
                     }
+                    if (done.purpose === 'again') {
+                        // Signed in already, by this flow: no new session.
+                        return ctx.json<WebSocialFinished>({ ok: true, purpose: 'signin', next: done.next });
+                    }
                     if (done.purpose === 'link') {
                         return ctx.json<WebSocialFinished>({
                             ok: true,
@@ -571,7 +717,7 @@ export function webSocialPlugin(
                             provider: done.link.provider,
                         });
                     }
-                    const refused = await webSession(ctx, done);
+                    const refused = await webSession(ctx, done, (sessionId) => deps.web().issued(done.flow, sessionId));
                     if (refused) {
                         return ctx.json<WebSocialFinished>({
                             ok: false,

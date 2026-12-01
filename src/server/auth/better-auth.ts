@@ -6,6 +6,7 @@ import type { BetterAuthPlugin } from 'better-auth';
 import type { Context, Hono } from 'hono';
 import { z } from 'zod';
 
+import { whenWritable } from '@socio/data/lock-probe';
 import { applyConnectionPragmas } from '@socio/data/sqlite-pragmas';
 import { clientHost, isLocalRedirect } from '@socio/foundation/agents/clients';
 import {
@@ -1103,6 +1104,7 @@ export class BetterAuthProvider implements AuthProvider {
                     social: () => this.socialSignIn(),
                     saved: () => readStoredPolicy(this.database()).saved,
                     isBanned: (accountId) => this.isBanned(accountId),
+                    writable: () => whenWritable(this.database(), () => undefined),
                 }),
                 // Groups (CB-376): the one workspace organization, its runtime
                 // roles. Its endpoints are never served (`routes`); groups

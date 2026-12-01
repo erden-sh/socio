@@ -10,7 +10,7 @@ import { DatabaseSync, StatementSync } from 'node:sqlite';
 import { Context } from 'effect';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { readsWithoutWaiting, withBusyTimeout } from '@socio/data/lock-probe';
+import { readsWithoutWaiting, whenWritable, withBusyTimeout, writableNow } from '@socio/data/lock-probe';
 
 import { HEALTH_REFRESH_MS, HEALTH_STALE_MS, HealthSnapshot } from '../src/server/composition/app/health-snapshot.js';
 import { AppStatus } from '../src/server/composition/app/status.js';
@@ -209,6 +209,84 @@ describe('withBusyTimeout', () => {
         expect(await withBusyTimeout(db, 0, async () => db.prepare('SELECT count(*) AS n FROM t').get())).toEqual({
             n: 0,
         });
+    });
+});
+
+describe('whenWritable', () => {
+    /** Two WAL connections to one file, the waiting one with the app's 5 s busy timeout. */
+    const pair = () => {
+        const path = join(tempDir(), 'wal.db');
+        const db = new DatabaseSync(path);
+        const holder = new DatabaseSync(path);
+        cleanups.push(
+            () => holder.close(),
+            () => db.close(),
+        );
+        db.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; CREATE TABLE t (x)');
+        return { db, holder };
+    };
+    const insert = (db: DatabaseSync, x: number) => db.prepare('INSERT INTO t VALUES (?)').run(x).changes;
+
+    it('waits off the thread while a unit in this process holds the lock across an await, then writes', async () => {
+        const { db, holder } = pair();
+        holder.exec('BEGIN IMMEDIATE; INSERT INTO t VALUES (1)');
+        // The holder commits from a timer: it can only run while the thread is free.
+        let committed = false;
+        setTimeout(() => {
+            holder.exec('COMMIT');
+            committed = true;
+        }, 50);
+        expect(writableNow(db)).toBe(false);
+        expect(await whenWritable(db, () => insert(db, 2))).toBe(1);
+        expect(committed).toBe(true);
+        expect(db.prepare('SELECT count(*) AS n FROM t').get()).toEqual({ n: 2 });
+        // The probe took nothing, and put the connection's wait back.
+        expect(db.isTransaction).toBe(false);
+        expect(db.prepare('PRAGMA busy_timeout').get()).toEqual({ timeout: 5000 });
+    });
+
+    it('writes before a unit queued meanwhile can take the lock', async () => {
+        const { db, holder } = pair();
+        // A unit of work queued as a microtask, as one waiting on its mutex is:
+        // it takes the lock and keeps it across an await until a timer.
+        let unitBegan = false;
+        const unit = Promise.resolve().then(() => {
+            holder.exec('BEGIN IMMEDIATE');
+            unitBegan = true;
+            return new Promise<void>((resolve) =>
+                setTimeout(() => {
+                    holder.exec('COMMIT');
+                    resolve();
+                }, 50),
+            );
+        });
+        const started = performance.now();
+        expect(await whenWritable(db, () => (unitBegan ? -1 : insert(db, 1)))).toBe(1);
+        expect(performance.now() - started).toBeLessThan(1000);
+        await unit;
+        expect(db.prepare('SELECT count(*) AS n FROM t').get()).toEqual({ n: 1 });
+    });
+
+    it('runs the work anyway after its wait, with the connection as it was', async () => {
+        const { db, holder } = pair();
+        holder.exec('BEGIN IMMEDIATE');
+        let now = 0;
+        db.exec('PRAGMA busy_timeout=0');
+        await expect(whenWritable(db, () => insert(db, 1), { withinMs: 100, now: () => (now += 40) })).rejects.toThrow(
+            /locked|busy/i,
+        );
+        expect(db.isTransaction).toBe(false);
+        expect(db.prepare('PRAGMA busy_timeout').get()).toEqual({ timeout: 0 });
+        holder.exec('ROLLBACK');
+        expect(await whenWritable(db, () => insert(db, 2))).toBe(1);
+    });
+
+    it('answers at once inside a transaction of its own connection', () => {
+        const { db, holder } = pair();
+        db.exec('BEGIN IMMEDIATE');
+        expect(writableNow(db)).toBe(true);
+        expect(writableNow(holder)).toBe(false);
+        db.exec('ROLLBACK');
     });
 });
 

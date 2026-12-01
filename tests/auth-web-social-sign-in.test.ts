@@ -582,6 +582,32 @@ describe('sign-in', () => {
         expect(b.db.prepare('SELECT count(*) AS n FROM auth_session').get()).toEqual({ n: 0 });
     });
 
+    it('waits off the thread for a write that another unit in this process holds across an await', async () => {
+        const b = await brain();
+        await adaLinked(b);
+        const jar = new Jar();
+        const { body } = await b.start(jar, 'google', 'signin', '/after');
+        const r = b.issuer.completeWeb(body.url!, 'google-sub-ada');
+        const page = await b.landing(jar, `r=${r}`);
+        const to = refreshTarget(await page.text());
+        // Another connection to the file (as the app's unit of work) takes the
+        // write lock and commits from a timer, which runs only while the thread
+        // is free. Waiting on the thread instead held it for the whole 5 s
+        // busy timeout, and then failed the sign-in.
+        b.db.exec('BEGIN IMMEDIATE');
+        b.db.prepare("UPDATE auth_user SET name = name WHERE email = 'ada@example.com'").run();
+        let committedAt = 0;
+        setTimeout(() => {
+            b.db.exec('COMMIT');
+            committedAt = performance.now();
+        }, 100);
+        const response = await b.call(jar, `${to.pathname}${to.search}`, { headers: { 'sec-fetch-mode': 'navigate' } });
+        expect(committedAt).toBeGreaterThan(0);
+        expect(location(response).pathname).toBe('/after');
+        expect(location(response).searchParams.get('error')).toBeNull();
+        expect(await b.signedIn(jar)).not.toBeNull();
+    });
+
     it('can’t be finished through Better Auth’s own handler', async () => {
         const b = await brain();
         const response = await b.call(new Jar(), '/api/auth/web/social/finish', {
@@ -618,9 +644,15 @@ describe('the return from Socio’s sign-in page', () => {
         expect(page.headers.get('content-security-policy')).toBe(
             "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
         );
-        // If nothing happens, a link to the same place.
-        const link = /<a href="([^"]+)">Continue<\/a>/.exec(html)?.[1];
+        // If nothing happens, a link to the same place, but only after 10 s
+        // (hidden until then, from screen readers too): a click while the
+        // refresh's complete is on its way would send a second one.
+        const link = /<a class="later" href="([^"]+)">Continue signing in<\/a>/.exec(html)?.[1];
         expect(unescapeHtml(link!)).toBe(`${to.pathname}${to.search}`);
+        expect(html).toContain(
+            '.later{visibility:hidden;animation:later 0s 10s forwards}@keyframes later{to{visibility:visible}}',
+        );
+        expect(html.match(/<a /g)).toHaveLength(1);
         // Nothing redeemed, the binding kept, nothing linked yet.
         expect(b.issuer.requests.some((request) => request.path === '/v1/social/web/redeem')).toBe(false);
         expect(web.cookies.has(BINDING)).toBe(true);
@@ -748,6 +780,115 @@ describe('one redeem per flow', () => {
         const done = await complete(b, binding, `r=${r}`, '10.7.7.8');
         expect(location(done).searchParams.get('error')).toBeNull();
         expect(redeems(b)).toBe(1);
+    });
+});
+
+describe('the same return completed twice', () => {
+    const redeems = (b: Brain) =>
+        b.issuer.requests.filter((request) => request.path === '/v1/social/web/redeem').length;
+    const sessions = (b: Brain) => (b.db.prepare('SELECT count(*) AS n FROM auth_session').get() as { n: number }).n;
+    /** Where a complete with this jar and query goes. */
+    const target = async (b: Brain, jar: Jar, query: string) => {
+        const response = await b.call(jar, `${COMPLETE}?${query}`, { headers: { 'sec-fetch-mode': 'navigate' } });
+        expect(response.status).toBe(302);
+        return response.headers.get('location');
+    };
+
+    it('sends the browser the flow signed in on to next, with no second redeem or session', async () => {
+        const b = await brain();
+        await adaLinked(b);
+        const jar = new Jar();
+        const { r, response } = await b.flow(jar, 'google', 'google-sub-ada', { next: '/spaces/1?tab=pages' });
+        expect(location(response).searchParams.get('error')).toBeNull();
+        expect(jar.cookies.has(BINDING)).toBe(false);
+        // Back, a reload, or the link once the first answer arrived: the same return again.
+        const again = await b.back(jar, `r=${r}`);
+        expect(again.status).toBe(302);
+        expect(location(again).pathname + location(again).search).toBe('/spaces/1?tab=pages');
+        expect(await b.signedIn(jar)).not.toBeNull();
+        expect(redeems(b)).toBe(1);
+        expect(sessions(b)).toBe(1);
+        expect(logs.join('\n')).toContain('came again from the browser it signed in');
+        // The flow keeps hashes only: neither the result nor the session's id.
+        const row = b.db.prepare('SELECT * FROM auth_social_web_nonce').get() as Record<string, unknown>;
+        const session = b.db.prepare('SELECT id, token FROM auth_session').get() as { id: string; token: string };
+        expect(row.resultHash).toEqual(expect.any(String));
+        expect(row.sessionHash).toEqual(expect.any(String));
+        for (const secret of [r, session.id, session.token]) {
+            expect(JSON.stringify(row)).not.toContain(secret);
+        }
+    });
+
+    it('refuses it from another browser, or this one without its session, as it refuses any spent flow', async () => {
+        const b = await brain();
+        await adaLinked(b);
+        const jar = new Jar();
+        const { body } = await b.start(jar, 'google', 'signin', '/later');
+        const binding = jar.cookies.get(BINDING)!;
+        const r = b.issuer.completeWeb(body.url!, 'google-sub-ada');
+        expect(location(await b.back(jar, `r=${r}`)).searchParams.get('error')).toBeNull();
+        // This browser without its session (signed out meanwhile, or the cookie lost).
+        const bare = new Jar();
+        expect(await target(b, bare, `r=${r}`)).toBe(await target(b, new Jar(), 'r=x'));
+        expect(location(await b.call(bare, `${COMPLETE}?r=${r}`)).searchParams.get('error')).toBe(
+            'social_nonce_invalid',
+        );
+        // With the flow's binding cookie but no session: refused as a spent flow.
+        const kept = new Jar();
+        kept.cookies.set(BINDING, binding);
+        const keptTo = new URL((await target(b, kept, `r=${r}`))!);
+        expect(keptTo.pathname).toBe('/later');
+        expect(keptTo.searchParams.get('error')).toBe('social_nonce_invalid');
+        // Another browser of the same person, signed in by password: its session isn't the flow's.
+        const other = await b.signIn('ada@example.com');
+        expect(await target(b, other, `r=${r}`)).toBe(await target(b, other, 'r=x'));
+        other.cookies.set(BINDING, binding);
+        const otherTo = new URL((await target(b, other, `r=${r}`))!);
+        expect(otherTo.pathname).toBe('/later');
+        expect(otherTo.searchParams.get('error')).toBe('social_nonce_invalid');
+        // The browser the flow signed in, with a binding cookie that names no
+        // flow (well-formed or not): a cookie that is there must name this flow.
+        for (const stray of ['A'.repeat(43), 'not-a-binding']) {
+            jar.cookies.set(BINDING, stray);
+            const strayTo = new URL((await target(b, jar, `r=${r}`))!);
+            expect(strayTo.searchParams.get('social_link')).toBe('nonce_invalid');
+            jar.cookies.delete(BINDING);
+        }
+        // The browser the flow signed in, with another result: not this return.
+        expect(await target(b, jar, 'r=x')).toBe(await target(b, other, 'r=x'));
+        expect(redeems(b)).toBe(1);
+        expect(sessions(b)).toBe(2);
+        expect(logs.join('\n')).not.toContain('came again');
+    });
+
+    it('refuses it once the flow expired', async () => {
+        const b = await brain();
+        await adaLinked(b);
+        const jar = new Jar();
+        const { r } = await b.flow(jar, 'google', 'google-sub-ada', { next: '/later' });
+        b.db.prepare('UPDATE auth_social_web_nonce SET expiresAt = ?').run(Date.now() - 1);
+        const again = await b.back(jar, `r=${r}`);
+        expect(again.headers.get('location')).toBe(await target(b, jar, 'r=x'));
+        expect(location(again).searchParams.get('social_link') ?? location(again).searchParams.get('error')).toBe(
+            'nonce_invalid',
+        );
+        expect(logs.join('\n')).not.toContain('came again');
+    });
+
+    it('never sends on a link’s flow, nor a sign-in that made no session', async () => {
+        const b = await brain();
+        await b.account('ada@example.com', 'Ada');
+        // A sign-in with no linked account: refused, no session to repeat.
+        const stranger = new Jar();
+        const { r } = await b.flow(stranger, 'google', 'google-sub-stranger');
+        expect(location(await b.back(stranger, `r=${r}`)).searchParams.get('error')).toBe('social_nonce_invalid');
+        // A link from Settings, then the same return again from that session.
+        const web = await b.signIn('ada@example.com');
+        const linked = await b.flow(web, 'google', 'google-sub-ada', { purpose: 'link' });
+        expect(location(linked.response).searchParams.get('social_link')).toBe('linked');
+        const again = await b.back(web, `r=${linked.r}`);
+        expect(location(again).searchParams.get('social_link')).toBe('nonce_invalid');
+        expect(logs.join('\n')).not.toContain('came again');
     });
 });
 
@@ -1143,6 +1284,28 @@ describe('the automatic link by verified email', () => {
             expect(b.links()).toEqual([]);
             expect(b.sessions(ada.id)).toEqual({ n: 0 });
         }
+    });
+
+    it('waits off the thread for a write lock another unit took while the notice was out', async () => {
+        const b = await auto({ mailer: 'held' });
+        const ada = await b.account('ada@gmail.com', 'Ada');
+        const first = b.signInAs('google', 'google-sub-ada', vouched);
+        await b.mailAsked;
+        // Another connection takes the write lock while the email is out and
+        // commits from a timer, which runs only while the thread is free.
+        b.db.exec('BEGIN IMMEDIATE');
+        b.db.prepare('UPDATE auth_user SET name = name WHERE id = ?').run(ada.id);
+        let committed = false;
+        setTimeout(() => {
+            b.db.exec('COMMIT');
+            committed = true;
+        }, 50);
+        b.release(true);
+        const done = await first;
+        expect(committed).toBe(true);
+        expect(done.error).toBeNull();
+        expect(await b.signedIn(done.jar)).not.toBeNull();
+        expect(b.links()).toEqual([{ userId: ada.id, providerId: 'google-native', accountId: 'google-sub-ada' }]);
     });
 
     it('makes no link when the notice takes too long, nor when it is sent after', async () => {

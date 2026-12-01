@@ -35,6 +35,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ### Fixed
 
+- **Signing in with Google or Apple on the website no longer sends you back to the sign-in page.** The "Finishing signing in" page no longer shows a Continue button right away. Clicking it while the page was still working started a second attempt, which was turned away. The button now appears only after 10 seconds, for browsers that don't move on by themselves. If the same sign-in finishes twice in a browser it already signed in, for example after Back or a reload, you go on to where you were headed. Finishing a sign-in also no longer stalls the server for 5 seconds and fails while other work is saving to the database.
 - **The app no longer offers a redundant Continue button.** A workspace's manifest offers the web sign-in window only when the web has a way in the app lacks (passkeys or a sign-in provider), so where passwords are the only way in, the app shows just its own form.
 
 ### Upgrading
