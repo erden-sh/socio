@@ -852,7 +852,9 @@ exit 0
         expect(kept).toHaveLength(1);
         expect(existsSync(join(root, 'objects', 'socio-preview-build-main'))).toBe(true);
         const listed = cli('ls');
-        expect(listed.stderr).toMatch(/Containers without a record .*main/);
+        expect(listed.stderr).toMatch(
+            /Containers without a record.*main \[running, busy \(build\)\]|main \[busy \(build\)\]/,
+        );
         expect(listed.stdout + listed.stderr).not.toMatch(/Waiting/);
     }, 30_000);
 

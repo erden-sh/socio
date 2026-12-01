@@ -1201,7 +1201,7 @@ function ls(ctx, options) {
     if (orphans.length) {
         // On stderr, so `ls --json` stays JSON. They count against SOCIO_PREVIEW_MAX.
         console.error(
-            `Containers without a record (\`pnpm preview down <name>\` removes them): ${printable(orphans.join(', '))}`,
+            `Containers without a record, a preview being made or one left behind (\`pnpm preview down <name>\` removes leftovers): ${printable(orphans.map((name) => `${name} [${running.get(name)}]`).join(', '))}`,
         );
     }
     // Previews this command didn't make: listed, never counted, changed or removed.
