@@ -1,0 +1,493 @@
+// The parts of `pnpm preview` (scripts/preview/preview.mjs) that don't touch
+// Docker, git or the network: arguments, settings, names, ports, records and
+// what `prune` removes. tests/preview-script.test.ts covers them.
+import { randomBytes } from 'node:crypto';
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+
+export const COMMANDS = ['up', 'ls', 'update', 'reset', 'down', 'logs', 'prune', 'help'];
+
+/** Options each command takes: `true` for a flag, `'value'` for one with a value. */
+const OPTIONS = {
+    up: { pr: 'value', ref: 'value', name: 'value', 'model-env': 'value', 'public-url': 'value', 'no-seed': true },
+    ls: { json: true },
+    update: {},
+    reset: { 'no-seed': true },
+    down: {},
+    logs: { follow: true, tail: 'value' },
+    prune: { ttl: 'value', 'dry-run': true, 'no-gh': true },
+    help: {},
+};
+const SHORT = { f: 'follow', n: 'tail' };
+
+export class UsageError extends Error {}
+
+export const USAGE = `Usage: pnpm preview <command> [options]
+
+  up [--pr N | --ref R | .] [--name NAME] [--model-env FILE] [--public-url URL] [--no-seed]
+                        build a preview and start it; prints its URL and credentials file
+  ls [--json]           the previews on this machine
+  update <name|PR>      rebuild on the ref's newest commit (a PR's head), keeping the data
+  reset <name|PR>       fresh data: a new owner and new demo content [--no-seed]
+  down <name|PR>        remove the container, its data and its files
+  logs <name|PR> [-f] [--tail N]
+                        the container's output
+  prune [--ttl 72h] [--dry-run] [--no-gh]
+                        remove previews older than the TTL, and those whose PR is merged or closed
+
+Settings come from the environment or from the settings file (SOCIO_PREVIEW_CONFIG,
+default <state>/config.env); see docs/SETUP.md, "Preview environments".`;
+
+/**
+ * `pnpm preview <command> ...` as `{ command, target, options }`. `up`'s
+ * target is `{ pr }`, `{ ref }` or `{ local: true }` (`.`, also the default);
+ * the others take a preview's name or a PR number.
+ */
+export function parseArgs(argv) {
+    const [command = 'help', ...rest] = argv;
+    if (command === '--help' || command === '-h') {
+        return { command: 'help', target: undefined, options: {} };
+    }
+    if (!COMMANDS.includes(command)) {
+        throw new UsageError(`Unknown command "${command}".`);
+    }
+    const allowed = OPTIONS[command];
+    const options = {};
+    const positional = [];
+    for (let index = 0; index < rest.length; index++) {
+        const arg = rest[index];
+        if (arg === '--') {
+            continue;
+        }
+        if (arg === '-h' || arg === '--help') {
+            return { command: 'help', target: undefined, options: {} };
+        }
+        if (!arg.startsWith('-') || arg === '.') {
+            positional.push(arg);
+            continue;
+        }
+        let key;
+        let value;
+        if (arg.startsWith('--')) {
+            [key, value] = arg.slice(2).split(/=(.*)/s, 2);
+        } else {
+            key = SHORT[arg.slice(1)];
+        }
+        if (!key || !(key in allowed)) {
+            throw new UsageError(`${command} has no option ${arg}.`);
+        }
+        if (allowed[key] === true) {
+            if (value !== undefined) {
+                throw new UsageError(`--${key} takes no value.`);
+            }
+            options[key] = true;
+            continue;
+        }
+        if (value === undefined) {
+            value = rest[++index];
+        }
+        if (value === undefined || value === '') {
+            throw new UsageError(`--${key} needs a value.`);
+        }
+        options[key] = value;
+    }
+    if (command === 'up') {
+        return { command, target: upTarget(options, positional), options };
+    }
+    if (['update', 'reset', 'down', 'logs'].includes(command)) {
+        if (positional.length !== 1) {
+            throw new UsageError(`${command} takes one preview: its name or a PR number.`);
+        }
+        if (options.tail !== undefined && !/^\d+$/.test(options.tail)) {
+            throw new UsageError('--tail takes a number of lines.');
+        }
+        return { command, target: targetName(positional[0]), options };
+    }
+    if (positional.length) {
+        throw new UsageError(`${command} takes no preview name.`);
+    }
+    if (options.ttl !== undefined) {
+        parseDuration(options.ttl);
+    }
+    return { command, target: undefined, options };
+}
+
+function upTarget(options, positional) {
+    const chosen = [options.pr !== undefined, options.ref !== undefined, positional.length > 0].filter(Boolean);
+    if (chosen.length > 1 || positional.length > 1) {
+        throw new UsageError('up builds one thing: --pr N, --ref R or . (the working tree).');
+    }
+    if (positional.length && positional[0] !== '.') {
+        throw new UsageError(`up takes --pr N, --ref R or ., not "${positional[0]}".`);
+    }
+    if (options.pr !== undefined) {
+        if (!/^[1-9]\d{0,6}$/.test(options.pr)) {
+            throw new UsageError('--pr takes a pull request number.');
+        }
+        return { pr: Number(options.pr) };
+    }
+    if (options.ref !== undefined) {
+        if (options.ref.startsWith('-') || /[\s~^:?*[\\]|\.\.|@\{/.test(options.ref)) {
+            throw new UsageError(`"${options.ref}" isn't a git ref.`);
+        }
+        return { ref: options.ref };
+    }
+    if (options.name !== undefined) {
+        nameError(options.name);
+    }
+    return { local: true };
+}
+
+/** A command's preview: a bare number is that PR's preview. */
+export function targetName(arg) {
+    if (/^\d+$/.test(arg)) {
+        return `pr-${Number(arg)}`;
+    }
+    const problem = nameError(arg, false);
+    if (problem) {
+        throw new UsageError(problem);
+    }
+    return arg;
+}
+
+const NAME = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
+
+/** Why `name` can't name a preview, or undefined. Names go into container and host names. */
+export function nameError(name, raise = true) {
+    const problem = NAME.test(name)
+        ? undefined
+        : `"${name}" can't name a preview: use 1 to 40 lowercase letters, digits and dashes, not starting or ending with a dash.`;
+    if (problem && raise) {
+        throw new UsageError(problem);
+    }
+    return problem;
+}
+
+/** Text as a name: lowercase, dashes for the rest, at most 40 characters. */
+export function slug(text) {
+    const cut = text
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 40)
+        .replace(/-+$/, '');
+    return cut || 'preview';
+}
+
+/** The preview's name: `--name`, else `pr-N`, the ref's slug, or `local-<branch>`. */
+export function previewName(target, { name, branch } = {}) {
+    if (name) {
+        nameError(name);
+        return name;
+    }
+    if (target.pr !== undefined) {
+        return `pr-${target.pr}`;
+    }
+    if (target.ref !== undefined) {
+        return slug(target.ref.replace(/^(refs\/)?(heads\/|tags\/|remotes\/)?(origin\/)?/, ''));
+    }
+    return slug(`local-${branch || 'tree'}`);
+}
+
+/** `72h`, `3d`, `90m`, `45s` (or bare hours) in milliseconds. */
+export function parseDuration(text) {
+    const match = /^(\d+(?:\.\d+)?)\s*([smhd]?)$/.exec(String(text).trim());
+    if (!match || Number(match[1]) <= 0) {
+        throw new UsageError(`"${text}" isn't a duration: use 72h, 3d or 90m.`);
+    }
+    const unit = { s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000, '': 3_600_000 }[match[2]];
+    return Math.round(Number(match[1]) * unit);
+}
+
+/** `47100-47199` (or one port) as `[first, last]`. */
+export function parsePortRange(text) {
+    const match = /^(\d+)(?:\s*-\s*(\d+))?$/.exec(String(text).trim());
+    const first = Number(match?.[1]);
+    const last = Number(match?.[2] ?? match?.[1]);
+    if (!match || first < 1024 || last > 65535 || first > last) {
+        throw new UsageError(`"${text}" isn't a port range: use two ports from 1024 to 65535, like 47100-47199.`);
+    }
+    return [first, last];
+}
+
+/**
+ * The first port in the range that no preview holds and `isFree` (a probe
+ * of the host) allows, or undefined when the range is full.
+ */
+export async function pickPort([first, last], used, isFree = async () => true) {
+    const taken = new Set(used);
+    for (let port = first; port <= last; port++) {
+        if (!taken.has(port) && (await isFree(port))) {
+            return port;
+        }
+    }
+    return undefined;
+}
+
+/**
+ * KEY=VALUE lines (comments, blank lines and `export ` allowed; one pair
+ * of matching quotes around a value is removed). Throws on anything else,
+ * naming the line number but never its text, which may be a secret.
+ */
+export function parseEnvFile(text) {
+    const values = {};
+    for (const [index, raw] of text.split(/\r?\n/).entries()) {
+        const line = raw.trim();
+        if (!line || line.startsWith('#')) {
+            continue;
+        }
+        const match = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(line);
+        if (!match) {
+            throw new UsageError(`Line ${index + 1} isn't KEY=VALUE.`);
+        }
+        let value = match[2].trim();
+        if (value.length >= 2 && (value[0] === '"' || value[0] === "'") && value.at(-1) === value[0]) {
+            value = value.slice(1, -1);
+        }
+        values[match[1]] = value;
+    }
+    return values;
+}
+
+/** Where previews keep their state: SOCIO_PREVIEW_STATE, else $XDG_STATE_HOME/socio-previews or ~/.local/state/socio-previews. */
+export function stateDir(env = process.env, home = homedir()) {
+    if (env.SOCIO_PREVIEW_STATE) {
+        return env.SOCIO_PREVIEW_STATE;
+    }
+    return join(env.XDG_STATE_HOME || join(home, '.local', 'state'), 'socio-previews');
+}
+
+/**
+ * The settings: the environment wins over the settings file, which wins
+ * over the defaults. Host-specific values (the host name in URLs, the
+ * public URL pattern, the bind address) live here, never in the repo.
+ */
+export function loadSettings(env, fileValues = {}, cpus = 4) {
+    const get = (key) => env[key] ?? fileValues[key];
+    const number = (key, fallback, min = 1) => {
+        const raw = get(key);
+        if (raw === undefined || raw === '') {
+            return fallback;
+        }
+        const value = Number(raw);
+        if (!Number.isFinite(value) || value < min) {
+            throw new UsageError(`${key} must be a number of at least ${min}.`);
+        }
+        return value;
+    };
+    const publicUrl = get('SOCIO_PREVIEW_PUBLIC_URL') || undefined;
+    if (publicUrl && !publicUrl.includes('{name}')) {
+        throw new UsageError(
+            'SOCIO_PREVIEW_PUBLIC_URL is a pattern with {name}, like https://preview-{name}.example.com.',
+        );
+    }
+    return {
+        ports: parsePortRange(get('SOCIO_PREVIEW_PORTS') || '47100-47199'),
+        max: number('SOCIO_PREVIEW_MAX', 4),
+        ttlMs: parseDuration(get('SOCIO_PREVIEW_TTL') || '72h'),
+        maxLoad: number('SOCIO_PREVIEW_MAX_LOAD', cpus, 0.1),
+        loadWaitMs: parseDuration(get('SOCIO_PREVIEW_LOAD_WAIT') || '30m'),
+        bind: get('SOCIO_PREVIEW_BIND') || '127.0.0.1',
+        host: get('SOCIO_PREVIEW_HOST') || 'localhost',
+        publicUrl,
+        remote: get('SOCIO_PREVIEW_REMOTE') || 'origin',
+        cpus: get('SOCIO_PREVIEW_CPUS') || '4',
+        memory: get('SOCIO_PREVIEW_MEMORY') || '4g',
+        buildCpus: get('SOCIO_PREVIEW_BUILD_CPUS') || '4',
+        buildMemory: get('SOCIO_PREVIEW_BUILD_MEMORY') || '8g',
+        workDir: get('SOCIO_PREVIEW_WORK') || undefined,
+    };
+}
+
+/** The pattern's URL for a preview, or undefined without one. */
+export function publicUrlFor(pattern, name) {
+    if (!pattern) {
+        return undefined;
+    }
+    const url = new URL(pattern.replaceAll('{name}', name));
+    return url.origin;
+}
+
+/**
+ * The preview's URL and its APP_ORIGIN: the public URL first when there is
+ * one (links in messages use the first), then the local one, so the seed
+ * (and anyone on the local network) can still sign in there.
+ */
+export function previewOrigins({ host, port, publicUrl }) {
+    const local = new URL(`http://${host}:${port}`).origin;
+    const url = publicUrl ? new URL(publicUrl).origin : local;
+    return { url, local, appOrigin: [...new Set([url, local])].join(',') };
+}
+
+/** A random secret: 32 bytes, base64url. */
+export const secret = (bytes = 32) => randomBytes(bytes).toString('base64url');
+
+const RECORD_KEYS = ['name', 'ref', 'sha', 'port', 'url', 'created', 'pr'];
+
+/** Whether `value` is a preview record this version can use. */
+export function isRecord(value) {
+    return (
+        !!value &&
+        typeof value === 'object' &&
+        typeof value.name === 'string' &&
+        !nameError(value.name, false) &&
+        Number.isInteger(value.port) &&
+        typeof value.url === 'string' &&
+        typeof value.sha === 'string' &&
+        typeof value.created === 'string' &&
+        !Number.isNaN(Date.parse(value.created)) &&
+        (value.pr === null || Number.isInteger(value.pr))
+    );
+}
+
+/**
+ * The record a router reads: name, ref, sha, port, url, created, pr (null
+ * when the preview isn't a PR's), then the rest. No secrets go in it.
+ */
+export function makeRecord(fields) {
+    const record = { ...fields, pr: fields.pr ?? null };
+    const ordered = Object.fromEntries(RECORD_KEYS.map((key) => [key, record[key]]));
+    const rest = Object.fromEntries(Object.entries(record).filter(([key]) => !RECORD_KEYS.includes(key)));
+    const result = { ...ordered, ...rest };
+    if (!isRecord(result)) {
+        throw new Error(`Not a valid preview record for "${fields.name}".`);
+    }
+    return result;
+}
+
+export const recordsDir = (state) => join(state, 'previews');
+
+/** Every readable record in the state folder, by name; broken files are skipped and reported. */
+export function readRecords(state, warn = () => {}) {
+    const dir = recordsDir(state);
+    let files;
+    try {
+        files = readdirSync(dir).filter((file) => file.endsWith('.json'));
+    } catch {
+        return [];
+    }
+    const records = [];
+    for (const file of files.sort()) {
+        try {
+            const record = JSON.parse(readFileSync(join(dir, file), 'utf8'));
+            if (isRecord(record) && `${record.name}.json` === file) {
+                records.push(record);
+                continue;
+            }
+        } catch {
+            // reported below
+        }
+        warn(`Skipped ${join(dir, file)}: not a preview record.`);
+    }
+    return records;
+}
+
+export function readRecord(state, name) {
+    try {
+        const record = JSON.parse(readFileSync(join(recordsDir(state), `${name}.json`), 'utf8'));
+        return isRecord(record) && record.name === name ? record : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+/** Writes a record whole (a temporary file renamed over it), so a reader never sees half of one. */
+export function writeRecord(state, record) {
+    const dir = recordsDir(state);
+    mkdirSync(dir, { recursive: true });
+    const path = join(dir, `${record.name}.json`);
+    const temporary = `${path}.${process.pid}.tmp`;
+    writeFileSync(temporary, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o644 });
+    renameSync(temporary, path);
+    return path;
+}
+
+export function removeRecord(state, name) {
+    rmSync(join(recordsDir(state), `${name}.json`), { force: true });
+}
+
+/**
+ * The previews `prune` removes, with why: older than the TTL (from when
+ * they were made), or their PR merged or closed (`prStates`: PR number to
+ * GitHub's state, OPEN, MERGED or CLOSED; a PR missing from it is kept).
+ */
+export function selectPrunable(records, { now, ttlMs, prStates = new Map() }) {
+    const chosen = [];
+    for (const record of records) {
+        const age = now - Date.parse(record.created);
+        const state = record.pr === null ? undefined : prStates.get(record.pr);
+        if (state === 'MERGED' || state === 'CLOSED') {
+            chosen.push({ record, reason: `PR #${record.pr} is ${state.toLowerCase()}` });
+        } else if (age > ttlMs) {
+            chosen.push({ record, reason: `older than ${formatAge(ttlMs)}` });
+        }
+    }
+    return chosen;
+}
+
+/** `3d 4h`, `5h 12m`, `7m`. */
+export function formatAge(ms) {
+    const minutes = Math.max(0, Math.floor(ms / 60_000));
+    const days = Math.floor(minutes / 1440);
+    const hours = Math.floor((minutes % 1440) / 60);
+    if (days) {
+        return hours ? `${days}d ${hours}h` : `${days}d`;
+    }
+    if (hours) {
+        return `${hours}h ${minutes % 60}m`;
+    }
+    return `${minutes}m`;
+}
+
+/** The container, data volume and build container a preview uses. */
+export const containerName = (name) => `socio-preview-${name}`;
+export const volumeName = (name) => `socio-preview-${name}-data`;
+export const buildContainerName = (name) => `socio-preview-${name}-build`;
+/** The label every preview container carries, with the preview's name. */
+export const LABEL = 'sh.socio.preview';
+
+/**
+ * The Node image the Dockerfile's build stage uses (pinned by digest), so a
+ * preview builds and runs on the Node its branch asks for.
+ */
+export function buildImageFrom(dockerfile) {
+    const match = /^FROM\s+(\S+)\s+AS\s+build\s*$/im.exec(dockerfile);
+    if (!match) {
+        throw new Error('The Dockerfile has no `FROM <image> AS build` line to take the Node image from.');
+    }
+    return match[1];
+}
+
+/**
+ * What the preview sets itself and a model env file may not change: the
+ * sign-in, the data, the origin, the port and the telemetry switches.
+ */
+const RESERVED = new Set([
+    'APP_ORIGIN',
+    'AUTH_PROVIDER',
+    'DATABASE_PATH',
+    'DATA_ENCRYPTION_KEY',
+    'DO_NOT_TRACK',
+    'HOME',
+    'HOST',
+    'NODE_ENV',
+    'PATH',
+    'PORT',
+    'SESSION_SECRET',
+    'TMPDIR',
+]);
+
+/** Why the model env file's keys can't be used, or [] (names only, never values). */
+export function modelEnvProblems(values) {
+    const problems = [];
+    for (const key of Object.keys(values)) {
+        if (RESERVED.has(key) || key.endsWith('_FILE') || key.startsWith('COPILOTKIT_TELEMETRY')) {
+            problems.push(`${key} is set by the preview itself (or names a file the container can't see).`);
+        }
+    }
+    if (!Object.keys(values).length) {
+        problems.push('The file sets nothing.');
+    }
+    return problems;
+}

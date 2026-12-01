@@ -17,6 +17,7 @@ For a feature, describe the workflow you want before proposing an implementation
 - Run `pnpm run check`, `pnpm test` and `pnpm run build`, and see them pass.
 - Add regression tests for changes to durable jobs, permissions, cancellation or API behavior.
 - Try changed UI yourself, including narrow screens and keyboard access.
+- To let others try a change, `pnpm preview up --pr <N>` (or `.` for your working tree) runs a throwaway copy with demo content on your machine ([docs/SETUP.md](docs/SETUP.md#preview-environments)).
 - Update [docs/SETUP.md](docs/SETUP.md) and [.env.example](.env.example) when configuration or dependencies change.
 - Keep credentials, local databases, generated reports and personal data out of commits.
 - Keep the app free of vendor telemetry, and don't add a control that looks like it connects a service when nothing behind it does.

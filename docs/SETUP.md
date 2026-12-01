@@ -742,6 +742,49 @@ For remote hosting, configure an HTTPS reverse proxy and the matching `APP_ORIGI
 
 With `SHUTDOWN_FORCE=true` (development only) SIGTERM skips the drain too and stops running work the same way, except worker runs, which keep running as on any restart. It is off by default.
 
+## Preview environments
+
+`pnpm preview` runs a throwaway Socio for a pull request, a branch or your working tree, so people can click through a change before it merges. It needs Docker (Linux, or macOS with Docker Desktop; amd64 or arm64), git, and optionally the GitHub CLI (`gh`).
+
+```sh
+pnpm preview up --pr 77            # a PR's head commit (forks too); or --ref feat/x, or . for the working tree
+pnpm preview ls                    # name, PR, commit, state, age, URL
+pnpm preview update 77             # rebuild on the newest commit, keeping the data
+pnpm preview reset 77              # fresh data: a new owner and new demo content
+pnpm preview logs 77 -f            # the container's output
+pnpm preview down 77               # remove the container, its data and its files
+pnpm preview prune                 # remove previews older than the TTL, and those whose PR is merged or closed
+```
+
+`up` prints the URL and the path of a mode-600 credentials file with the owner's email and password; the password is never printed. A PR's preview is named `pr-<N>`; a ref's is its name in lowercase with dashes; the working tree's is `local-<branch>`; `--name` picks another. The other commands take the name, or a PR number.
+
+**How it works.** The ref's files are copied out with `git archive` (for `.`, the working tree's tracked and untracked files, not ignored ones), then installed and built in the Node image the Dockerfile's build stage pins, as your own user, with a shared pnpm store so later installs are quick. No image is built and nothing is pushed. The preview runs in that same image as uid 1000 with the built tree mounted read-only, its own data volume, generated `SESSION_SECRET` and `DATA_ENCRYPTION_KEY`, Better Auth, Rooms on, update checks and telemetry off, all capabilities dropped, `no-new-privileges`, and CPU, memory and process limits. It gets no Docker socket and no folder of yours, and no email, Socio Cloud or model unless you pass one. Then `up` creates the owner (an admin) with the auth CLI and seeds two Spaces with a few pages and a room through the API; none of that needs a model (`--no-seed` skips it).
+
+**Limits.** Builds run one at a time at low priority, after the 5-minute load average drops below `SOCIO_PREVIEW_MAX_LOAD`. `up` refuses a preview past `SOCIO_PREVIEW_MAX`. Nothing starts on its own: previews exist only when someone runs `up`.
+
+**A model.** `--model-env <file>` passes a KEY=VALUE file to the container with `--env-file`, for example `OPENAI_BASE_URL`, `OPENAI_MODEL` and `OPENAI_API_KEY`. The key stays out of the command line and the output, but like any container environment it shows in `docker inspect` to whoever can use Docker on the machine. Keep the file mode 600. The file can't set what the preview sets itself (`APP_ORIGIN`, the secrets, the database, …). The first boot stores the model as the workspace's backend, so a changed file takes effect after `reset`, not `update`.
+
+**Behind a tunnel or proxy.** `--public-url <url>`, or `SOCIO_PREVIEW_PUBLIC_URL=https://preview-{name}.example.com` for every preview, makes that URL the preview's `APP_ORIGIN` (first, so links use it; the local URL stays in the list). Each preview has a JSON record in `<state>/previews/<name>.json` with `name`, `ref`, `sha`, `port`, `url`, `created` and `pr`, and no secrets, so a router can map host names to ports from those files.
+
+**Settings.** From the environment, else from `SOCIO_PREVIEW_CONFIG` (default `<state>/config.env`, KEY=VALUE lines). The state folder is `SOCIO_PREVIEW_STATE`, default `$XDG_STATE_HOME/socio-previews` or `~/.local/state/socio-previews`.
+
+| Setting                                                  | Default        |                                                                |
+| -------------------------------------------------------- | -------------- | -------------------------------------------------------------- |
+| `SOCIO_PREVIEW_PORTS`                                    | `47100-47199`  | ports previews take, the first free one each                   |
+| `SOCIO_PREVIEW_BIND`                                     | `127.0.0.1`    | the address ports publish on (`0.0.0.0` for the local network) |
+| `SOCIO_PREVIEW_HOST`                                     | `localhost`    | the host name in local URLs                                    |
+| `SOCIO_PREVIEW_PUBLIC_URL`                               | none           | a URL pattern with `{name}`                                    |
+| `SOCIO_PREVIEW_MAX`                                      | `4`            | previews at once                                               |
+| `SOCIO_PREVIEW_TTL`                                      | `72h`          | the age `prune` removes                                        |
+| `SOCIO_PREVIEW_MAX_LOAD`                                 | the CPU count  | a build waits until the load is below this                     |
+| `SOCIO_PREVIEW_LOAD_WAIT`                                | `30m`          | how long it waits                                              |
+| `SOCIO_PREVIEW_CPUS`, `SOCIO_PREVIEW_MEMORY`             | `4`, `4g`      | each preview's limits                                          |
+| `SOCIO_PREVIEW_BUILD_CPUS`, `SOCIO_PREVIEW_BUILD_MEMORY` | `4`, `8g`      | the build's limits                                             |
+| `SOCIO_PREVIEW_WORK`                                     | `<state>/work` | where builds and the shared cache go (several GB)              |
+| `SOCIO_PREVIEW_REMOTE`                                   | `origin`       | the remote PRs and refs come from                              |
+
+**What a preview doesn't have.** Computers, mini app runtimes and the coding host need the Docker socket, which a preview never gets; email, sign-in providers, Socio Cloud and off-site backups aren't set up. A preview is for looking at a change, and for browser tests against its URL; `pnpm run check` and `pnpm test` stay the pass/fail checks.
+
 ## Production checklist
 
 Before the team uses a deployment:

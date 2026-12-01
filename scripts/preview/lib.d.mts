@@ -1,0 +1,81 @@
+export type UpTarget = { pr: number } | { ref: string } | { local: true };
+export type Parsed =
+    | { command: 'up'; target: UpTarget; options: Record<string, string | true> }
+    | { command: 'update' | 'reset' | 'down' | 'logs'; target: string; options: Record<string, string | true> }
+    | { command: 'ls' | 'prune' | 'help'; target: undefined; options: Record<string, string | true> };
+
+export interface PreviewRecord {
+    name: string;
+    ref: string;
+    sha: string;
+    port: number;
+    url: string;
+    created: string;
+    pr: number | null;
+    [key: string]: unknown;
+}
+
+export interface Settings {
+    ports: [number, number];
+    max: number;
+    ttlMs: number;
+    maxLoad: number;
+    loadWaitMs: number;
+    bind: string;
+    host: string;
+    publicUrl: string | undefined;
+    remote: string;
+    cpus: string;
+    memory: string;
+    buildCpus: string;
+    buildMemory: string;
+    workDir: string | undefined;
+}
+
+export const COMMANDS: string[];
+export const USAGE: string;
+export const LABEL: string;
+export class UsageError extends Error {}
+export function parseArgs(argv: string[]): Parsed;
+export function targetName(arg: string): string;
+export function nameError(name: string, raise?: boolean): string | undefined;
+export function slug(text: string): string;
+export function previewName(target: UpTarget, options?: { name?: string; branch?: string }): string;
+export function parseDuration(text: string): number;
+export function parsePortRange(text: string): [number, number];
+export function pickPort(
+    range: [number, number],
+    used: Iterable<number>,
+    isFree?: (port: number) => Promise<boolean>,
+): Promise<number | undefined>;
+export function parseEnvFile(text: string): Record<string, string>;
+export function stateDir(env?: Record<string, string | undefined>, home?: string): string;
+export function loadSettings(
+    env: Record<string, string | undefined>,
+    fileValues?: Record<string, string>,
+    cpus?: number,
+): Settings;
+export function publicUrlFor(pattern: string | undefined, name: string): string | undefined;
+export function previewOrigins(options: { host: string; port: number; publicUrl?: string }): {
+    url: string;
+    local: string;
+    appOrigin: string;
+};
+export function secret(bytes?: number): string;
+export function isRecord(value: unknown): value is PreviewRecord;
+export function makeRecord(fields: Omit<PreviewRecord, 'pr'> & { pr?: number | null }): PreviewRecord;
+export function recordsDir(state: string): string;
+export function readRecords(state: string, warn?: (line: string) => void): PreviewRecord[];
+export function readRecord(state: string, name: string): PreviewRecord | undefined;
+export function writeRecord(state: string, record: PreviewRecord): string;
+export function removeRecord(state: string, name: string): void;
+export function selectPrunable(
+    records: PreviewRecord[],
+    options: { now: number; ttlMs: number; prStates?: Map<number, string> },
+): { record: PreviewRecord; reason: string }[];
+export function formatAge(ms: number): string;
+export function containerName(name: string): string;
+export function volumeName(name: string): string;
+export function buildContainerName(name: string): string;
+export function buildImageFrom(dockerfile: string): string;
+export function modelEnvProblems(values: Record<string, string>): string[];
