@@ -5,7 +5,7 @@ import type { BackendModule, ReadCallback } from 'i18next';
 // with the server's params where the reader's locale translates the code, the
 // server's own English otherwise: when the namespace failed to load, when it
 // lacks the key, and in en-US, which loads no error words at all.
-import { act } from 'react';
+import { act, StrictMode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 
@@ -198,7 +198,12 @@ const flush = async () => {
     }
 };
 
-function render(i18n: ReturnType<typeof instance>, error: unknown, features: Parameters<typeof useErrorText>[0] = []) {
+function render(
+    i18n: ReturnType<typeof instance>,
+    error: unknown,
+    features: Parameters<typeof useErrorText>[0] = [],
+    strict = false,
+) {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
     const container = document.body.appendChild(document.createElement('div'));
     const seen: unknown[] = [];
@@ -208,13 +213,12 @@ function render(i18n: ReturnType<typeof instance>, error: unknown, features: Par
         return <p>{message(error, 'Could not save.')}</p>;
     }
     root = createRoot(container);
-    act(() =>
-        root!.render(
-            <I18nextProvider i18n={i18n}>
-                <Shown />
-            </I18nextProvider>,
-        ),
+    const tree = (
+        <I18nextProvider i18n={i18n}>
+            <Shown />
+        </I18nextProvider>
     );
+    act(() => root!.render(strict ? <StrictMode>{tree}</StrictMode> : tree));
     return { container, seen };
 }
 
@@ -229,6 +233,16 @@ it('loads only the namespaces asked for, in the reader’s language, and transla
     expect(asked).toEqual(['es-419/errors.issues']);
     // The same function on every render.
     expect(new Set(seen).size).toBe(1);
+});
+
+it('translates once the namespace is in under StrictMode, whose replayed effect waits for the same load', async () => {
+    const asked: string[] = [];
+    const i18n = browserInstance('es-419', { 'es-419/errors.issues': resources['es-419']['errors.issues'] }, asked);
+    const { container } = render(i18n, missing, ['issues'], true);
+    expect(container.textContent).toBe('There is no CB-12.');
+    await flush();
+    expect(asked).toEqual(['es-419/errors.issues']);
+    expect(container.textContent).toBe('No existe CB-12.');
 });
 
 it('loads nothing for an en-US reader, and shows the server’s words', async () => {

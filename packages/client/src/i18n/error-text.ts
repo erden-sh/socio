@@ -80,15 +80,20 @@ const translatedLanguages = (languages: readonly string[] | undefined) => {
     return (end === -1 ? (languages ?? []) : languages!.slice(0, end)).filter((lng) => lng !== 'cimode');
 };
 
-/** What each page instance was asked to load, by `<language>|<namespace>`: each is asked for once. */
-const requested = new WeakMap<I18n, Set<string>>();
+/** Each page instance's loads, by `<language>|<namespace>`: each is asked for once, and every caller waits on it. */
+const requested = new WeakMap<I18n, Map<string, Promise<void>>>();
+/** The loads that have finished, by the same keys. */
+const finished = new WeakMap<I18n, Set<string>>();
 
 /**
  * Loads error namespaces in the reader's translated languages only, never
  * en-US's (its words are the server's) and nothing for an en-US reader.
- * Resolves once they're in or have failed, never rejects, and asks for each
- * language's namespace once a page: a failed one stays out, and its English
- * shows. In the browser only; the server's instance has no backend.
+ * Asks for each language's namespace once a page, and every caller waits
+ * for the same load, a second one too (a remounted component, StrictMode's
+ * replayed effect). Resolves true once they're in or have failed, never
+ * rejects: a failed one stays out, and its English shows. False at once
+ * when every one had already finished: nothing new will arrive. In the browser only; the server's instance has no
+ * backend.
  */
 export function loadErrorNamespaces(i18n: I18n, namespaces: readonly string[]): Promise<boolean> {
     const languages = translatedLanguages(i18n.languages);
@@ -97,27 +102,39 @@ export function loadErrorNamespaces(i18n: I18n, namespaces: readonly string[]): 
             | { backendConnector?: { backend?: unknown; load?: (l: string[], n: string[], done: () => void) => void } }
             | undefined
     )?.backendConnector;
-    if (typeof document === 'undefined' || !languages.length || !backend?.backend || !backend.load) {
+    if (
+        typeof document === 'undefined' ||
+        !languages.length ||
+        !namespaces.length ||
+        !backend?.backend ||
+        !backend.load
+    ) {
         return Promise.resolve(false);
     }
-    const asked = requested.get(i18n) ?? new Set<string>();
-    requested.set(i18n, asked);
-    const wanted = namespaces.filter((ns) => languages.some((lng) => !asked.has(`${lng}|${ns}`)));
-    if (!wanted.length) {
+    const loads = requested.get(i18n) ?? new Map<string, Promise<void>>();
+    requested.set(i18n, loads);
+    const done = finished.get(i18n) ?? new Set<string>();
+    finished.set(i18n, done);
+    const keys = languages.flatMap((lng) => namespaces.map((ns) => `${lng}|${ns}`));
+    if (keys.every((key) => done.has(key))) {
         return Promise.resolve(false);
     }
-    for (const lng of languages) {
-        for (const ns of wanted) {
-            asked.add(`${lng}|${ns}`);
+    const wanted = namespaces.filter((ns) => languages.some((lng) => !loads.has(`${lng}|${ns}`)));
+    if (wanted.length) {
+        const load = new Promise<void>((resolve) => {
+            try {
+                backend.load!([...languages], wanted, () => resolve());
+            } catch {
+                resolve();
+            }
+        });
+        const started = languages.flatMap((lng) => wanted.map((ns) => `${lng}|${ns}`));
+        for (const key of started) {
+            loads.set(key, load);
         }
+        void load.then(() => started.forEach((key) => done.add(key)));
     }
-    return new Promise((resolve) => {
-        try {
-            backend.load!([...languages], wanted, () => resolve(true));
-        } catch {
-            resolve(true);
-        }
-    });
+    return Promise.all(keys.map((key) => loads.get(key)!)).then(() => true);
 }
 
 /**
