@@ -19,6 +19,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
     activePreviews,
     buildContainerName,
+    chosenNameError,
+    reservedName,
     isExternal,
     buildImageFrom,
     checkTree,
@@ -675,6 +677,25 @@ exit 0
         expect(dockerLog()).not.toMatch(/^(rm|volume rm|run|volume create) /m);
     });
 
+    it('never takes the shared tools for a preview named tools', () => {
+        const { state, cli, dockerLog } = setup('ok');
+        const tools = join(root, 'work', 'tools', 'abc');
+        mkdirSync(tools, { recursive: true });
+        writeFileSync(join(tools, '.ready'), 'pnpm');
+        const missing = cli('down', 'tools');
+        expect(missing.status).toBe(2);
+        expect(missing.stderr).toMatch(/No preview "tools" here/);
+        expect(existsSync(join(tools, '.ready'))).toBe(true);
+        // A real preview named tools keeps its files under previews/tools, and down removes only those.
+        writeRecord(state, record({ name: 'tools', pr: null }));
+        mkdirSync(join(root, 'work', 'previews', 'tools', 'app'), { recursive: true });
+        const removed = cli('down', 'tools');
+        expect(removed.status).toBe(0);
+        expect(existsSync(join(root, 'work', 'previews', 'tools'))).toBe(false);
+        expect(existsSync(join(tools, '.ready'))).toBe(true);
+        expect(dockerLog()).not.toMatch(/work\/tools/);
+    });
+
     it('lists an external record and never changes, prunes or reuses it', () => {
         const { state, cli, dockerLog } = setup('ok');
         mkdirSync(recordsDir(state), { recursive: true });
@@ -831,5 +852,33 @@ describe('external records', () => {
                 pr: 7,
             }),
         ).toBe(false);
+    });
+});
+
+describe('one reading of a bare number', () => {
+    it('refuses chosen names a PR’s preview uses', () => {
+        for (const name of ['123', '0', 'pr-123', 'pr-1']) {
+            expect(() => parseArgs(['up', '--ref', 'main', '--name', name]), name).toThrow(/PR's preview name/);
+            expect(chosenNameError(name, false)).toBeDefined();
+        }
+        expect(parseArgs(['up', '.', '--name', 'ref-123']).options.name).toBe('ref-123');
+        expect(chosenNameError('pr-x', false)).toBeUndefined();
+        expect(chosenNameError('demo', false)).toBeUndefined();
+    });
+
+    it('prefixes refs named like a PR’s preview', () => {
+        expect(previewName({ ref: '123' })).toBe('ref-123');
+        expect(previewName({ ref: 'origin/77' })).toBe('ref-77');
+        expect(previewName({ ref: 'pr-12' })).toBe('ref-pr-12');
+        expect(previewName({ ref: 'PR_12' })).toBe('ref-pr-12');
+        expect(previewName({ ref: 'pr-12-fix' })).toBe('pr-12-fix');
+        expect(previewName({ local: true }, { branch: '123' })).toBe('local-123');
+        expect(reservedName(previewName({ ref: '4'.repeat(60) }))).toBe(false);
+    });
+
+    it('reads a bare number as a PR and nothing else', () => {
+        expect(targetName('123')).toBe('pr-123');
+        expect(parseArgs(['reset', '123']).target).toBe('pr-123');
+        expect(parseArgs(['down', 'ref-123']).target).toBe('ref-123');
     });
 });

@@ -112,3 +112,5 @@ export function checkTree(root: string): void;
 export function readTreeFile(root: string, name: string, max?: number): string;
 export function isExternal(value: unknown): boolean;
 export function readExternal(state: string): { name: string; port: number; url: string }[];
+export function reservedName(name: string): boolean;
+export function chosenNameError(name: string, raise?: boolean): string | undefined;

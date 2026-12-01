@@ -132,13 +132,19 @@ function context() {
     return { state, settings, work };
 }
 
+/**
+ * Where a preview's files live. Every name-derived path has a fixed folder
+ * or suffix around the name, apart from the command's own (`<work>/tools`,
+ * `<state>/lock`), and names are only lowercase letters, digits and dashes,
+ * so no name reaches another preview's files or the shared ones.
+ */
 const paths = (ctx, name) => ({
-    dir: join(ctx.work, name),
-    app: join(ctx.work, name, 'app'),
-    buildLog: join(ctx.work, name, 'build.log'),
+    dir: join(ctx.work, 'previews', name),
+    app: join(ctx.work, 'previews', name, 'app'),
+    buildLog: join(ctx.work, 'previews', name, 'build.log'),
     // This preview's own pnpm store (kept across update, gone with down):
     // never shared with another preview, whose build could write into it.
-    store: join(ctx.work, name, 'pnpm-store'),
+    store: join(ctx.work, 'previews', name, 'pnpm-store'),
     modelEnv: join(ctx.state, 'secrets', `${name}.model.env`),
     secrets: join(ctx.state, 'secrets', `${name}.env`),
     credentials: join(ctx.state, 'credentials', `${name}.json`),

@@ -106,6 +106,9 @@ export function parseArgs(argv) {
         options[key] = value;
     }
     if (command === 'up') {
+        if (options.name !== undefined) {
+            chosenNameError(options.name);
+        }
         return { command, target: upTarget(options, positional), options };
     }
     if (['update', 'reset', 'down', 'logs'].includes(command)) {
@@ -145,9 +148,6 @@ function upTarget(options, positional) {
             throw new UsageError(`"${options.ref}" isn't a git ref.`);
         }
         return { ref: options.ref };
-    }
-    if (options.name !== undefined) {
-        nameError(options.name);
     }
     return { local: true };
 }
@@ -191,16 +191,38 @@ export function slug(text) {
 /** The preview's name: `--name`, else `pr-N`, the ref's slug, or `local-<branch>`. */
 export function previewName(target, { name, branch } = {}) {
     if (name) {
-        nameError(name);
+        chosenNameError(name);
         return name;
     }
     if (target.pr !== undefined) {
         return `pr-${target.pr}`;
     }
     if (target.ref !== undefined) {
-        return slug(target.ref.replace(/^(refs\/)?(heads\/|tags\/|remotes\/)?(origin\/)?/, ''));
+        const base = slug(target.ref.replace(/^(refs\/)?(heads\/|tags\/|remotes\/)?(origin\/)?/, ''));
+        // A ref named like a PR's preview (`123`, `pr-123`) gets a prefix.
+        return reservedName(base) ? slug(`ref-${base}`) : base;
     }
     return slug(`local-${branch || 'tree'}`);
+}
+
+/**
+ * Names only `--pr N` makes: a bare number (which commands read as PR N)
+ * and `pr-<number>`. Reading a bare number as a PR is the only reading, so
+ * no other preview may be named either way.
+ */
+export const reservedName = (name) => /^(pr-)?\d+$/.test(name);
+
+/** Why a name a person chose (`--name`) can't be used, or undefined; throws by default. */
+export function chosenNameError(name, raise = true) {
+    const problem =
+        nameError(name, false) ??
+        (reservedName(name)
+            ? `"${name}" is a PR's preview name (a bare number means PR N): pick a name with a letter, other than pr-<number>.`
+            : undefined);
+    if (problem && raise) {
+        throw new UsageError(problem);
+    }
+    return problem;
 }
 
 /** `72h`, `3d`, `90m`, `45s` (or bare hours) in milliseconds. */
