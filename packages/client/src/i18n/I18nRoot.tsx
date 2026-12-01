@@ -4,6 +4,7 @@ import { useLocation, useMatches } from 'react-router';
 
 import { I18nextProvider } from '@socio/i18n/react';
 
+import { retryFailedErrorNamespaces } from './error-text';
 import { retryFailedNamespaces } from './on-demand';
 import { EN_US_PAGE, i18nOf } from './page-i18n';
 import { addPageResources, applyLocale, pageInstance } from './page-instance';
@@ -44,10 +45,12 @@ export function I18nRoot({ children }: { children: ReactNode }) {
             void applyLocale(instance, page.locale);
         }
     }, [instance, page.locale]);
-    // Each new page tries again what failed to load (on-demand.tsx).
+    // Each new page tries again what failed to load (on-demand.tsx), and the
+    // error messages that did (error-text.ts, never en-US's).
     const { key } = useLocation();
     useEffect(() => {
         retryFailedNamespaces(instance);
+        retryFailedErrorNamespaces(instance);
     }, [instance, key]);
     return (
         <PageInstance.Provider value={instance}>

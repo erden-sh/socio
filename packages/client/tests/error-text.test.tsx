@@ -11,8 +11,14 @@ import { afterEach, expect, it, vi } from 'vitest';
 
 import { createReactI18n, I18nextProvider } from '@socio/i18n/react';
 
-import { errorText, errorTranslator, loadErrorNamespaces, useErrorText } from '../src/i18n/error-text';
-import { RETRY_AFTER_MS } from '../src/i18n/on-demand';
+import {
+    errorText,
+    errorTranslator,
+    loadErrorNamespaces,
+    retryFailedErrorNamespaces,
+    useErrorText,
+} from '../src/i18n/error-text';
+import { RETRY_AFTER_MS, retryFailedNamespaces, trackLoadFailures } from '../src/i18n/on-demand';
 import { api, ApiError } from '../src/lib/api';
 
 declare global {
@@ -305,4 +311,46 @@ it('tries a failed error namespace again only after RETRY_AFTER_MS, and words th
     expect(await loadErrorNamespaces(i18n, ['errors.issues'])).toBe(true);
     expect(asked).toEqual(['es-419/errors.issues', 'es-419/errors.issues']);
     expect(errorText(missing, 'Could not save.', errorTranslator(i18n, i18n.t))).toBe('No existe CB-12.');
+});
+
+/** A proxy of the instance, as each `useTranslation()` caller gets one. */
+const proxyOf = (i18n: ReturnType<typeof instance>) =>
+    new Proxy(i18n, { get: (target, name) => (name === '__original' ? target : Reflect.get(target, name)) });
+
+it('remembers a failure per page instance, whichever proxy of it asked', async () => {
+    const asked: string[] = [];
+    const served: Record<string, object> = {};
+    const i18n = browserInstance('es-419', served, asked);
+    let now = 1_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    expect(await loadErrorNamespaces(proxyOf(i18n), ['errors.issues'])).toBe(true);
+    // Another component (a reopened dialog) asks through its own proxy: no new request yet.
+    expect(await loadErrorNamespaces(proxyOf(i18n), ['errors.issues'])).toBe(false);
+    served['es-419/errors.issues'] = resources['es-419']['errors.issues'];
+    now += RETRY_AFTER_MS;
+    expect(await loadErrorNamespaces(proxyOf(i18n), ['errors.issues'])).toBe(true);
+    expect(asked).toEqual(['es-419/errors.issues', 'es-419/errors.issues']);
+    expect(i18n.getResource('es-419', 'errors.issues', 'blocker_not_found')).toBe('No existe {{issue}}.');
+});
+
+it('words an error shown already when the next page’s retry brings its namespace, never fetching en-US’s', async () => {
+    const asked: string[] = [];
+    const served: Record<string, object> = {};
+    const i18n = browserInstance('es-419', served, asked);
+    trackLoadFailures(i18n);
+    let now = 1_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    const { container } = render(i18n, missing, ['issues']);
+    await flush();
+    expect(container.textContent).toBe('There is no CB-12.');
+    served['es-419/errors.issues'] = resources['es-419']['errors.issues'];
+    now += RETRY_AFTER_MS;
+    // What I18nRoot does on each page: the general retry leaves error namespaces alone.
+    act(() => {
+        retryFailedNamespaces(i18n);
+        retryFailedErrorNamespaces(i18n);
+    });
+    await flush();
+    expect(container.textContent).toBe('No existe CB-12.');
+    expect(asked).toEqual(['es-419/errors.issues', 'es-419/errors.issues']);
 });

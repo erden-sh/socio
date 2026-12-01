@@ -9,7 +9,7 @@ import { errorEntry, errorKey, type ErrorParams } from '@socio/shared/api-error'
 import { ApiError } from '../lib/api';
 
 import { betterAuthErrorKey } from './better-auth-errors';
-import { RETRY_AFTER_MS, trackLoadFailures } from './on-demand';
+import { RETRY_AFTER_MS } from './on-demand';
 import { browserPageInstance } from './page-instance';
 
 /** A feature with error messages of its own: `auth` for `errors.auth`, `common` for the codes from before. */
@@ -91,7 +91,13 @@ interface ErrorLoad {
 }
 
 /** Each page instance's loads, by `<language>|<namespace>`. */
-const errorLoads = new WeakMap<I18n, Map<string, ErrorLoad>>();
+const errorLoads = new WeakMap<object, Map<string, ErrorLoad>>();
+
+/** The page instance itself: each `useTranslation()` caller gets its own proxy of it. */
+const instanceOf = (i18n: I18n): object => (i18n as { __original?: object }).__original ?? i18n;
+
+/** Whether `ns` holds error messages, which load in translated languages only. */
+export const isErrorNamespace = (ns: string) => ns.startsWith('errors.');
 
 type Connector = {
     backend?: unknown;
@@ -104,9 +110,10 @@ type Connector = {
  * en-US's (its words are the server's) and nothing for an en-US reader.
  * Each language's namespace loads once a page, and every caller waits for
  * the same load (a remounted component, StrictMode's replayed effect). A
- * load that fails is recorded with the page's other failed loads
- * (on-demand.tsx), which the next page tries again, and a caller after
- * RETRY_AFTER_MS tries it again too; until then its English shows.
+ * load that fails is tried again by a caller after RETRY_AFTER_MS, and by
+ * the next page (`retryFailedErrorNamespaces`, beside on-demand.tsx's
+ * retries, which leave error namespaces to this, so en-US's are never
+ * fetched); until then its English shows.
  * Resolves true once what it started or waited for has ended, never
  * rejects; false at once when there was nothing to wait for. In the
  * browser only; the server's instance has no backend.
@@ -117,9 +124,8 @@ export function loadErrorNamespaces(i18n: I18n, namespaces: readonly string[]): 
     if (typeof document === 'undefined' || !languages.length || !namespaces.length || !connector?.backend) {
         return Promise.resolve(false);
     }
-    trackLoadFailures(i18n);
-    const loads = errorLoads.get(i18n) ?? new Map<string, ErrorLoad>();
-    errorLoads.set(i18n, loads);
+    const loads = errorLoads.get(instanceOf(i18n)) ?? new Map<string, ErrorLoad>();
+    errorLoads.set(instanceOf(i18n), loads);
     const now = Date.now();
     const waits: Promise<void>[] = [];
     const fresh: string[] = [];
@@ -165,6 +171,21 @@ export function loadErrorNamespaces(i18n: I18n, namespaces: readonly string[]): 
     start(fresh, 'load');
     start(again, 'reload');
     return waits.length ? Promise.all(waits).then(() => true) : Promise.resolve(false);
+}
+
+/**
+ * On each page: tries again the error namespaces whose load failed, at
+ * most every RETRY_AFTER_MS each, in the reader's translated languages
+ * only (nothing for an en-US reader). The components showing their errors
+ * render again when the words arrive (`useErrorText`).
+ */
+export function retryFailedErrorNamespaces(i18n: I18n) {
+    const failed = [...(errorLoads.get(instanceOf(i18n)) ?? new Map<string, ErrorLoad>()).entries()]
+        .filter(([, load]) => load.failed)
+        .map(([key]) => key.slice(key.indexOf('|') + 1));
+    if (failed.length) {
+        void loadErrorNamespaces(i18n, [...new Set(failed)]);
+    }
 }
 
 /**
@@ -220,6 +241,18 @@ export function useErrorText(features: readonly ErrorFeature[] = []) {
             live = false;
         };
     }, [i18n, language, wanted]);
+    // Error words that arrive from a load this hook didn't start (the next
+    // page's retry, another component's) render it again too.
+    useEffect(() => {
+        const arrived = (loaded: Record<string, Record<string, unknown> | readonly string[]>) => {
+            const names = Object.values(loaded ?? {}).flatMap((one) => (Array.isArray(one) ? one : Object.keys(one)));
+            if (names.some((ns) => typeof ns === 'string' && isErrorNamespace(ns))) {
+                setLoads((n) => n + 1);
+            }
+        };
+        i18n.on('loaded', arrived);
+        return () => i18n.off('loaded', arrived);
+    }, [i18n]);
     return useCallback((error: unknown, fallback: string) => {
         const { t, i18n } = latest.current;
         return errorText(
