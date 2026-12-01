@@ -1,0 +1,50 @@
+{
+    "clock": "{{at, datetime(hour: 2-digit; minute: 2-digit; hour12: false)}}",
+    "list": {
+        "two": "{{first}} and {{second}}",
+        "more": "{{first}}, {{rest}}"
+    },
+    "phrase": {
+        "minutes_one": "Every {{count}} minute",
+        "minutes_other": "Every {{count}} minutes",
+        "hours_one": "Every hour",
+        "hours_other": "Every {{count}} hours",
+        "hours_at_one": "Every hour at {{time}}",
+        "hours_at_other": "Every {{count}} hours at {{time}}",
+        "hours_past_one": "Every hour at :{{minute}}",
+        "hours_past_other": "Every {{count}} hours at :{{minute}}",
+        "days_one": "Every day",
+        "days_other": "Every {{count}} days",
+        "days_at_one": "Every day at {{time}}",
+        "days_at_other": "Every {{count}} days at {{time}}",
+        "weeks_one": "Every week",
+        "weeks_other": "Every {{count}} weeks",
+        "weeks_at_one": "Every week at {{time}}",
+        "weeks_at_other": "Every {{count}} weeks at {{time}}",
+        "weeks_on_one": "Every week on {{day}}",
+        "weeks_on_other": "Every {{count}} weeks on {{day}}",
+        "weeks_on-at_one": "Every week on {{day}} at {{time}}",
+        "weeks_on-at_other": "Every {{count}} weeks on {{day}} at {{time}}"
+    },
+    "cron": {
+        "at": "{{days}} at {{times}}",
+        "at_months": "{{days}} at {{times}} in {{months}}",
+        "every": "{{times}}",
+        "every_days": "{{times}} {{days}}",
+        "every_months": "{{times}} in {{months}}",
+        "every_days-months": "{{times}} {{days}} in {{months}}",
+        "hourly": "every hour",
+        "hourly_past": "every hour at :{{minute}}",
+        "step_one": "every minute",
+        "step_other": "every {{count}} minutes",
+        "every-day": "every day",
+        "weekdays": "on weekdays",
+        "weekdays_at": "every weekday",
+        "named": "on {{days}}",
+        "named_at": "every {{days}}",
+        "month-days": "on day {{days}} of the month",
+        "month-days-or-weekdays": "on day {{days}} of the month or on weekdays",
+        "month-days-or-named": "on day {{days}} of the month or on {{weekdays}}",
+        "raw": "Cron: {{cron}}"
+    }
+}

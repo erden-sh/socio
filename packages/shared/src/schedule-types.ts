@@ -5,6 +5,7 @@
  * computer, without the model.
  */
 import type { ApprovalPolicy } from './approvals.js';
+import type { CadenceWords } from './schedules/cadence-words.js';
 import type { Status } from './types.js';
 
 export const JOB_ENTRIES = ['main.ts', 'main.sh'] as const;
@@ -324,8 +325,18 @@ export const SCHEDULE_RUNS_PAGE = 10;
 /** `GET /api/schedules/:id`: one of the person's schedules, in full (CB-88). */
 export interface ScheduleDetail {
     schedule: ScheduleView;
-    /** The cadence in words (`Every weekday at 09:00`); null without one. */
+    /**
+     * The cadence in English words (`Every weekday at 09:00`); null without
+     * one. Kept as it was for clients that don't read `cadenceWords` (the
+     * native app, an older web build) and as the web's fallback.
+     */
     cadenceText: string | null;
+    /**
+     * The same cadence as structured words, which the web renders in the
+     * reader's language (`cadenceSentence`); null without a cadence. Optional:
+     * a server from before it doesn't send it.
+     */
+    cadenceWords?: CadenceWords | null;
     /** The next runs, soonest first (none while paused or done). */
     upcoming: number[];
     /**

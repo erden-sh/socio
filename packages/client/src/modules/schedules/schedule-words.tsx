@@ -1,6 +1,7 @@
 import { useTranslation } from '@socio/i18n/react';
 import { dateTimeFormat } from '@socio/shared/locale';
-import type { GoalStatus } from '@socio/shared/schedule-types';
+import type { GoalStatus, ScheduleDetail } from '@socio/shared/schedule-types';
+import { cadenceSentence, type CadenceT } from '@socio/shared/schedules/cadence-words';
 import type { Status } from '@socio/shared/types';
 
 import { LocalTime } from '../../lib/local-time';
@@ -77,4 +78,16 @@ export function RunBadge({ status }: { status: string }) {
             {words.runStatus(status)}
         </Badge>
     );
+}
+
+/**
+ * A schedule's cadence in the reader's words (`schedules.cadence`), from
+ * the structured words the server sends; the server's English when it
+ * sends none (a server from before them) or no cadence at all (null).
+ */
+export function useCadenceText() {
+    const { t, i18n } = useTranslation(['schedules.cadence']);
+    const translate = t as unknown as CadenceT;
+    return (detail: Pick<ScheduleDetail, 'cadenceText' | 'cadenceWords'>) =>
+        detail.cadenceWords ? cadenceSentence(detail.cadenceWords, translate, i18n.language) : detail.cadenceText;
 }

@@ -1,0 +1,20 @@
+{
+    "clock": "A time of day in a schedule's wording, in the schedule's own time zone (not the reader's). {{at}} is the time; keep the formatter and change only its options to your locale's usual clock: en-US shows 24-hour 09:00 as the product always has; a locale that reads 9:00 a.m. can use datetime(timeStyle: short).",
+    "list.two": "Joins two items of a list in a schedule's wording: two times (09:00 and 17:00), weekdays (Monday and Thursday), months or days of the month. {{first}} and {{second}} are the items.",
+    "list.more": "Joins the first item of a longer list to the rest, which is already joined: {{first}} is one item, {{rest}} the others (\"Tuesday and Friday\"), giving \"Monday, Tuesday and Friday\".",
+    "phrase.minutes": "How often a schedule runs, shown under Runs on a schedule's page: every {{count}} minutes, all day. Starts the sentence.",
+    "phrase.hours": "How often a schedule runs: every {{count}} hours. The variant with {{time}} anchors the runs to a time of day (Every 2 hours at 09:15); the one with {{minute}} runs at that many minutes past the hour, written as two digits (Every hour at :30).",
+    "phrase.days": "How often a schedule runs: every {{count}} days, on the schedule's wall clock; the variant with {{time}} gives the time of day.",
+    "phrase.weeks": "How often a schedule runs: every {{count}} weeks. {{day}} is a weekday's name (from the browser's language data, as your language writes it mid-sentence) and {{time}} the time of day.",
+    "cron.at": "A whole sentence for a schedule that runs at set times: {{days}} is which days (\"every day\", \"every weekday\", \"every Monday and Thursday\", \"on day 1 of the month\"), {{times}} one or more times of day, {{months}} which months when not all (\"January and July\"). The app capitalizes the first letter.",
+    "cron.every": "A whole sentence for a schedule that runs through the day: {{times}} is how often (\"every 15 minutes\", \"every hour\"), {{days}} which days when not every day (\"on weekdays\", \"on Monday\"), {{months}} which months when not all. The app capitalizes the first letter.",
+    "cron.hourly": "Part of a schedule's wording: once an hour, on the hour; the variant runs {{minute}} minutes past the hour, written as two digits (every hour at :30).",
+    "cron.step": "Part of a schedule's wording: every {{count}} minutes, all day.",
+    "cron.every-day": "Part of a schedule's wording, before the times it runs at: every day (Every day at 09:00).",
+    "cron.weekdays": "Part of a schedule's wording: Monday to Friday. The plain form follows how often it runs (Every 30 minutes on weekdays); the \"at\" form comes before the times (Every weekday at 09:00).",
+    "cron.named": "Part of a schedule's wording: {{days}} is one or more weekday names, already joined. The plain form follows how often it runs (Every hour on Monday); the \"at\" form comes before the times (Every Monday and Thursday at 09:00).",
+    "cron.month-days": "Part of a schedule's wording: {{days}} is one or more days of the month as numbers, already joined (1, 15 and 28).",
+    "cron.month-days-or-weekdays": "Part of a schedule's wording: it runs on these days of the month ({{days}}, numbers already joined) and also on every weekday, Monday to Friday.",
+    "cron.month-days-or-named": "Part of a schedule's wording: it runs on these days of the month ({{days}}, numbers already joined) and also on these weekdays ({{weekdays}}, names already joined).",
+    "cron.raw": "Shown for a schedule written in cron notation that the app can't put in words. {{cron}} is the notation itself (for example */15 9-17 * * 1-5); keep the word Cron."
+}

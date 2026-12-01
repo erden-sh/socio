@@ -475,6 +475,10 @@
         "label": "Schedules · Statuses, repeats and shared buttons",
         "where": "Words shared by the schedule screens and a socio's home page panels: schedule, run and goal status badges, how often a task repeats, the Run now, Pause and Resume buttons, and the comments on a goal."
     },
+    "schedules.cadence": {
+        "label": "Schedules · How often a schedule runs",
+        "where": "The sentence that says when a schedule runs (Every weekday at 09:00, Every 2 weeks on Friday), shown under Runs in the What it does card of a schedule's page."
+    },
     "schedules.detail": {
         "label": "Schedules · Schedule page",
         "where": "The page of one schedule, opened from the Schedules page: its purpose, its goal's progress and comments, the What it does card (socio, cadence, next runs, time zone, approvals, status) and the list of its past runs."
