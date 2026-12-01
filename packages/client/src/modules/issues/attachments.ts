@@ -76,7 +76,7 @@ export async function uploadAll(number: number, files: readonly File[], commentI
 /** Each failed upload as a line: "photo.png: <the reason>". */
 export function useUploadProblems() {
     const { t } = useTranslation(['issues.form']);
-    const reasonOf = useErrorText();
+    const reasonOf = useErrorText(['issues']);
     return (failed: readonly UploadFailure[]) =>
         failed.map((file) =>
             file.error

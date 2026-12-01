@@ -1,0 +1,265 @@
+{
+    "$comment": "Keys that moved to another namespace, for the translation app's import (docs/I18N.md, \"Translations from contributors\"): each rule moves the keys of the namespace `to` that were `prefix` + key in `from`, so a candidate for an unchanged string follows its key instead of being superseded. The errors namespace split into errors.<feature> and errors.common in 2026-12. scripts/i18n-sync.mjs sends them, key by key; a rule may go once every import since has sent it.",
+    "moves": [
+        {
+            "from": "errors",
+            "prefix": "access.",
+            "to": "errors.access"
+        },
+        {
+            "from": "errors",
+            "prefix": "actors.",
+            "to": "errors.actors"
+        },
+        {
+            "from": "errors",
+            "prefix": "agents.",
+            "to": "errors.agents"
+        },
+        {
+            "from": "errors",
+            "prefix": "api.",
+            "to": "errors.api"
+        },
+        {
+            "from": "errors",
+            "prefix": "approvals.",
+            "to": "errors.approvals"
+        },
+        {
+            "from": "errors",
+            "prefix": "apps.",
+            "to": "errors.apps"
+        },
+        {
+            "from": "errors",
+            "prefix": "ask.",
+            "to": "errors.ask"
+        },
+        {
+            "from": "errors",
+            "prefix": "auth.",
+            "to": "errors.auth"
+        },
+        {
+            "from": "errors",
+            "prefix": "backup.",
+            "to": "errors.backup"
+        },
+        {
+            "from": "errors",
+            "prefix": "bundle.",
+            "to": "errors.bundle"
+        },
+        {
+            "from": "errors",
+            "prefix": "chat-name-suggestions.",
+            "to": "errors.chat-name-suggestions"
+        },
+        {
+            "from": "errors",
+            "prefix": "classify.",
+            "to": "errors.classify"
+        },
+        {
+            "from": "errors",
+            "prefix": "cloud.",
+            "to": "errors.cloud"
+        },
+        {
+            "from": "errors",
+            "prefix": "coding.",
+            "to": "errors.coding"
+        },
+        {
+            "from": "errors",
+            "prefix": "",
+            "to": "errors.common"
+        },
+        {
+            "from": "errors",
+            "prefix": "computers.",
+            "to": "errors.computers"
+        },
+        {
+            "from": "errors",
+            "prefix": "context.",
+            "to": "errors.context"
+        },
+        {
+            "from": "errors",
+            "prefix": "dataspace.",
+            "to": "errors.dataspace"
+        },
+        {
+            "from": "errors",
+            "prefix": "docs.",
+            "to": "errors.docs"
+        },
+        {
+            "from": "errors",
+            "prefix": "domains.",
+            "to": "errors.domains"
+        },
+        {
+            "from": "errors",
+            "prefix": "dots.",
+            "to": "errors.dots"
+        },
+        {
+            "from": "errors",
+            "prefix": "flags.",
+            "to": "errors.flags"
+        },
+        {
+            "from": "errors",
+            "prefix": "gateway.",
+            "to": "errors.gateway"
+        },
+        {
+            "from": "errors",
+            "prefix": "github.",
+            "to": "errors.github"
+        },
+        {
+            "from": "errors",
+            "prefix": "http.",
+            "to": "errors.http"
+        },
+        {
+            "from": "errors",
+            "prefix": "i18n.",
+            "to": "errors.i18n"
+        },
+        {
+            "from": "errors",
+            "prefix": "inference.",
+            "to": "errors.inference"
+        },
+        {
+            "from": "errors",
+            "prefix": "issues.",
+            "to": "errors.issues"
+        },
+        {
+            "from": "errors",
+            "prefix": "learning.",
+            "to": "errors.learning"
+        },
+        {
+            "from": "errors",
+            "prefix": "mcp.",
+            "to": "errors.mcp"
+        },
+        {
+            "from": "errors",
+            "prefix": "media.",
+            "to": "errors.media"
+        },
+        {
+            "from": "errors",
+            "prefix": "memory.",
+            "to": "errors.memory"
+        },
+        {
+            "from": "errors",
+            "prefix": "notifications.",
+            "to": "errors.notifications"
+        },
+        {
+            "from": "errors",
+            "prefix": "operations.",
+            "to": "errors.operations"
+        },
+        {
+            "from": "errors",
+            "prefix": "operator.",
+            "to": "errors.operator"
+        },
+        {
+            "from": "errors",
+            "prefix": "pages.",
+            "to": "errors.pages"
+        },
+        {
+            "from": "errors",
+            "prefix": "plugins.",
+            "to": "errors.plugins"
+        },
+        {
+            "from": "errors",
+            "prefix": "rooms.",
+            "to": "errors.rooms"
+        },
+        {
+            "from": "errors",
+            "prefix": "runs.",
+            "to": "errors.runs"
+        },
+        {
+            "from": "errors",
+            "prefix": "schedules.",
+            "to": "errors.schedules"
+        },
+        {
+            "from": "errors",
+            "prefix": "service-accounts.",
+            "to": "errors.service-accounts"
+        },
+        {
+            "from": "errors",
+            "prefix": "settings.",
+            "to": "errors.settings"
+        },
+        {
+            "from": "errors",
+            "prefix": "skills.",
+            "to": "errors.skills"
+        },
+        {
+            "from": "errors",
+            "prefix": "souls.",
+            "to": "errors.souls"
+        },
+        {
+            "from": "errors",
+            "prefix": "spaces.",
+            "to": "errors.spaces"
+        },
+        {
+            "from": "errors",
+            "prefix": "tasks.",
+            "to": "errors.tasks"
+        },
+        {
+            "from": "errors",
+            "prefix": "telegram.",
+            "to": "errors.telegram"
+        },
+        {
+            "from": "errors",
+            "prefix": "turns.",
+            "to": "errors.turns"
+        },
+        {
+            "from": "errors",
+            "prefix": "updates.",
+            "to": "errors.updates"
+        },
+        {
+            "from": "errors",
+            "prefix": "web.",
+            "to": "errors.web"
+        },
+        {
+            "from": "errors",
+            "prefix": "workspace.",
+            "to": "errors.workspace"
+        },
+        {
+            "from": "errors",
+            "prefix": "workspace-secrets.",
+            "to": "errors.workspace-secrets"
+        }
+    ]
+}

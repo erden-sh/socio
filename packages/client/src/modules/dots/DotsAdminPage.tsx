@@ -19,7 +19,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 
 /** `toast.error` of a failed request, in the reader's language (`useErrorText`). */
 function useFailed() {
-    const errorText = useErrorText();
+    const errorText = useErrorText(['dots', 'workspace']);
     return useCallback((error: unknown, fallback: string) => toast.error(errorText(error, fallback)), [errorText]);
 }
 // The lists load in the browser, so these read the reader's locale and time zone.

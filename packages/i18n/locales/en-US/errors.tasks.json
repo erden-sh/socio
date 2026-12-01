@@ -1,0 +1,9 @@
+{
+    "input_invalid": "Enter a request between 3 and 4,000 characters; repeat intervals must be at least 60 seconds.",
+    "research_off": "Research is disabled in Settings.",
+    "conversation_required": "Select a conversation for this scheduled task.",
+    "conversation_not_owned": "Conversation is not owned by this workspace.",
+    "not_found": "Task not found.",
+    "action_unknown": "Unknown task action.",
+    "interval_invalid": "Repeat interval must be 60 seconds to one year, or null."
+}

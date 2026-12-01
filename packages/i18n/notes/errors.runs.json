@@ -1,0 +1,5 @@
+{
+    "unknown_status": "The Runs page asked for runs by a status the server doesn't know; rarely seen.",
+    "limit_range": "The Runs page asked for too many or too few runs at once; rarely seen. {{max}} is the most runs a page holds.",
+    "not_found": "The run (a socio's turn) doesn't exist, isn't the person's, or its chat was deleted. Shown when opening a run's trace from the Runs page or a chat."
+}

@@ -40,7 +40,7 @@ export const FailureLabelPanel = onDemand(['operations.failure-label', 'operatio
 
 function LabelPanel({ runId, level, timeZone }: { runId: string; level: 'turn' | 'tool'; timeZone: string }) {
     const { t } = useTranslation(['operations.failure-label', 'operations.reliability']);
-    const message = useErrorText();
+    const message = useErrorText(['operations']);
     const [view, setView] = useState<FailureLabelView>();
     const [choice, setChoice] = useState<FailureLabel | ''>('');
     const [busy, setBusy] = useState(false);

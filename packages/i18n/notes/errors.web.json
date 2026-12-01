@@ -1,0 +1,4 @@
+{
+    "identity_invalid": "A Socio's settings: the web identity (how the Socio appears to websites) was saved with a value other than the choices offered. Keep agent, browser and null as they are: they are the values sent.",
+    "socio_not_found": "A Socio's settings: the web identity (how the Socio appears to websites) of a Socio that doesn't exist or that the person can't use."
+}

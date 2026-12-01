@@ -104,7 +104,7 @@ export function DomainsCard() {
     const ready = useOnDemand(['operator.domains']);
     const words = useDomainWords();
     // A refusal in the reader's words (`useErrorText`), else the server's English.
-    const errorText = useErrorText();
+    const errorText = useErrorText(['domains', 'common']);
     const [status, setStatus] = useState<DomainsStatus>();
     const [failedLoad, setFailedLoad] = useState<string | typeof NO_REASON>('');
     const [hostname, setHostname] = useState('');

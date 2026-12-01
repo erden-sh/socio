@@ -60,7 +60,7 @@ export const PLATFORM_ON_DEMAND = [
  * (`useErrorText`, docs/I18N.md "Error codes"), else `fallback`.
  */
 function useFailed() {
-    const message = useErrorText();
+    const message = useErrorText(['operator', 'bundle', 'backup']);
     return (e: unknown, fallback: string) => toast.error(message(e, fallback));
 }
 // Native selects; `data-slot` keeps the legacy element styles off them.

@@ -1,0 +1,22 @@
+{
+    "unknown_capability": "Someone chose an approval policy for a kind of action Socio doesn't know, on the Approvals page.",
+    "policy_choice": "Someone saved an approval policy that isn't one of the three, on the Approvals page. Manual, auto and bypass are the policy names shown there.",
+    "always_manual": "Someone tried to stop approving each call of a kind of action that always needs approval, on the Approvals page.",
+    "never_auto": "Someone chose auto review for a kind of action that is never reviewed automatically, on the Approvals page.",
+    "guidance_length": "The guidance for auto review is too long, on the Approvals page. {{max}} is the most characters it may have.",
+    "limit_reached": "A socio or an app asked for another approval while too many of the same kind wait. Shown where the request was made, such as an app or a chat.",
+    "no_longer_standing": "An approved action can't run any more, for example because the person left the room or the room was archived. Shown on the request's card.",
+    "not_found": "The approval request doesn't exist or isn't the person's. Shown on the Approvals page or a request's card.",
+    "decide_in_socio": "This request can only be decided on its card in Socio, not from where the person tried. Shown on a request's card or in a message.",
+    "expired": "The approval request waited too long and expired before it was decided. Shown on a request's card.",
+    "open_details": "The person must read the request's full details before approving it. Shown on a request's card.",
+    "already_decided": "Someone approved or denied a request that was already decided, perhaps on another device. Shown on a request's card.",
+    "undo_auto_only": "Someone tried to undo an action that a person approved, in the recent decisions on the Approvals page.",
+    "undo_unsupported": "Someone tried to undo an action that has no undo, in the recent decisions on the Approvals page.",
+    "already_undone": "Someone tried to undo an action that was undone already, in the recent decisions on the Approvals page.",
+    "undo_failed": "Undoing an automatically approved action failed, in the recent decisions on the Approvals page. The English names why.",
+    "no_details": "Someone opened the full details of a request that has none. Shown on a request's card or page.",
+    "policy_input": "The approval policy someone saved is incomplete, on the Approvals page. Manual, auto and bypass are the policy names shown there.",
+    "socio_not_found": "The socio someone set an approval policy for doesn't exist or isn't theirs to use, on the Approvals page.",
+    "decision_input": "A decision on a request was neither approve nor deny. Shown on a request's card; rarely seen."
+}

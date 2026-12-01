@@ -176,7 +176,7 @@ export function SkillChip({ name, className }: { name: string; className?: strin
  */
 export function useActiveSkill(threadId: string, running: boolean) {
     const { t } = useTranslation(['chat.composer']);
-    const errorText = useErrorText();
+    const errorText = useErrorText(['skills']);
     const [active, setActive] = useState<ActiveChatSkill | null>(null);
     const path = `/chat-skills/threads/${encodeURIComponent(threadId)}`;
     useEffect(() => {

@@ -65,7 +65,7 @@ export const AnalyticalRetentionControl = onDemand(
         saved: () => unknown;
     }) {
         const { t } = useTranslation(['dataspace.retention']);
-        const message = useErrorText();
+        const message = useErrorText(['dataspace', 'common']);
         const keeps = (days: number | null) =>
             days ? t('dataspace.retention:days', { count: days }) : t('dataspace.retention:every');
         const [value, setValue] = useState(String(retention.days ?? ''));

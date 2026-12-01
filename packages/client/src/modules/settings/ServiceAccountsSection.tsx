@@ -43,7 +43,7 @@ import { cn } from '@/lib/utils';
 
 /** `toast.error` of a failed request, in the reader's language (`useErrorText`). */
 function useFailed() {
-    const errorText = useErrorText();
+    const errorText = useErrorText(['service-accounts']);
     return useCallback((error: unknown, fallback: string) => toast.error(errorText(error, fallback)), [errorText]);
 }
 /** Each scope's description (the scope itself is an identifier, shown as is). */

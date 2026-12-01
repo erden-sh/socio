@@ -1,0 +1,12 @@
+{
+    "scope_denied": "Conversation scope denied.",
+    "route_not_enabled": "This runtime route is not enabled in Socio.",
+    "conversation_not_owned": "Conversation does not belong to this socio and owner.",
+    "forged_note": "This conversation holds a note Socio did not write.",
+    "no_question_waiting": "This conversation has no question waiting for an answer.",
+    "message_too_long": "This message is too long to send.",
+    "message_not_text": "A message must be text.",
+    "attachments_outdated": "This version of Socio is out of date. Update it to send attachments.",
+    "attach_with_button": "Attach files with the attach button.",
+    "attachments_max": "A message can carry at most {{max, number}} attachments."
+}

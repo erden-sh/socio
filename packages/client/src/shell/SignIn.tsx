@@ -57,8 +57,8 @@ import { cn } from '@/lib/utils';
 const message = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
 /**
  * What a form shows under it: our own words, or a failed request, which
- * `useErrorText` words at render, so its translation shows once the
- * `errors` namespace is in.
+ * `useErrorText` words at render, so its translation shows once its
+ * namespace (`errors.auth` or `errors.common`, which the screen loads) is in.
  */
 type Failure = { words: string } | { error: unknown };
 
@@ -234,7 +234,7 @@ function AccountSignIn({
 }) {
     const { t } = useTranslation(['shell.sign-in']);
     const signInError = useSignInError();
-    const errorText = useErrorText();
+    const errorText = useErrorText(['auth', 'common']);
     const location = useLocation();
     const navigate = useNavigate();
     const query = new URLSearchParams(location.search);
@@ -693,7 +693,7 @@ function SignInWithLink({ token }: { token: string }) {
 /** `/reset-password?token=…`: choose a password, then sign in with it. */
 function SetPassword({ token, onDone }: { token: string; onDone: () => void }) {
     const { t } = useTranslation(['shell.sign-in']);
-    const errorText = useErrorText();
+    const errorText = useErrorText(['auth', 'common']);
     const [password, setPassword] = useState('');
     const [repeat, setRepeat] = useState('');
     // Our words when the two differ, else the failed request, worded at render.

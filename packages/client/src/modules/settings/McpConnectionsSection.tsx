@@ -25,7 +25,7 @@ function ConnectionCard({
 }) {
     const { t } = useTranslation(['settings.mcp']);
     // A failure, in the reader's language (`useErrorText`).
-    const message = useErrorText();
+    const message = useErrorText(['mcp']);
     const [busy, setBusy] = useState(false),
         [error, setError] = useState(''),
         [discovery, setDiscovery] = useState<McpDiscoveryView>(),
@@ -311,7 +311,7 @@ function ConnectionCard({
 export function McpConnectionsSection() {
     const { t } = useTranslation(['settings.mcp']);
     const failed = t('settings.mcp:failed');
-    const message = useErrorText();
+    const message = useErrorText(['mcp']);
     const [state, setState] = useState<McpConnectionsState>(),
         [error, setError] = useState(''),
         [busy, setBusy] = useState(false),

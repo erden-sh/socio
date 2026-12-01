@@ -1,0 +1,12 @@
+{
+    "before_invalid": "Release notes: the app asked for the releases before one that doesn't exist. Seen by developers; keep \"before\" as it is, it names a request field.",
+    "limit_invalid": "Release notes: the app asked for a number of releases that isn't a whole number. Seen by developers; keep \"limit\" as it is, it names a request field.",
+    "person_not_found": "Settings › People: an admin opened the releases a person has seen, for someone not in this workspace (perhaps removed meanwhile).",
+    "release_not_found": "Release notes: a person opened the notes of a release this server doesn't know (an old or mistyped link).",
+    "seen_invalid": "What's new: the app recorded a release as seen with a request in the wrong shape. Seen by developers; keep the braces, \"version\" and \"0.7.0\" as they are.",
+    "settings_invalid": "Platform › Updates: an operator saved the update settings (release feed, check interval, automatic updates) in the wrong shape.",
+    "tag_required": "Platform › Updates: an operator asked to update without saying which release (its tag, like v0.7.0).",
+    "views_invalid": "What's new: the app recorded which release cards a person saw with a request in the wrong shape. Seen by developers; keep the braces, brackets, \"versions\" and \"0.7.0\" as they are. {{max}}: the most versions one request may carry.",
+    "whats_new_seen_invalid": "What's new: the app recorded which releases a person saw with a request in the wrong shape. Seen by developers; keep everything in braces as it is (only \"plugin id\" may be translated). {{max}}: the most plugins one request may name.",
+    "whats_new_sign_in": "A service key or data token asked for What's new (the release notes a person has seen); only a signed-in person may. Seen by integrations rather than people."
+}

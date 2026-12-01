@@ -85,7 +85,7 @@ export function PageDocument({
     onCreateDot: () => void;
 }) {
     const { t } = useTranslation(['pages']);
-    const message = useErrorText();
+    const message = useErrorText(['pages']);
     // The editor's words load on demand (the page's clientLoader starts them): its loading line until they're in.
     const editorWords = useOnDemand(['pages.editor']);
     const { controller, state } = usePageAutosave(page, onSaved);

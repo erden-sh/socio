@@ -34,7 +34,7 @@ const STEPS = ['review', 'data', 'promote'] as const;
  */
 function PromoteWizard({ appId, onClose, onDone }: { appId: string; onClose: () => void; onDone: () => void }) {
     const { t } = useTranslation(['apps.promote']);
-    const message = useErrorText();
+    const message = useErrorText(['apps']);
     const shell = useShell();
     const [plan, setPlan] = useState<PromotionPlan>();
     // Put in words at render, in the reader's language.

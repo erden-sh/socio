@@ -1,0 +1,18 @@
+{
+    "socio_not_found": "Socio not found.",
+    "owner_only": "Only its owner can change a personal socio’s Soul.",
+    "admin_only": "Only an admin can change a company socio’s Soul.",
+    "archived": "This socio is archived: unarchive it first.",
+    "body_invalid": "Send the Soul’s parts and its version.",
+    "version_missing": "Say which version to restore.",
+    "socio_refused": "A socio can’t change its Soul.",
+    "instructions_missing": "Write the socio’s role and standing instructions.",
+    "instructions_too_long": "Role and standing instructions can be at most {{max, number}} characters.",
+    "voice_too_long": "Voice can be at most {{max, number}} characters.",
+    "values_too_long": "Values can be at most {{max, number}} characters.",
+    "style_too_long": "Working style can be at most {{max, number}} characters.",
+    "version_not_found": "That version doesn’t exist.",
+    "edit_own_only": "A socio can edit only its own Soul.",
+    "restore_own_only": "A socio can restore only its own Soul.",
+    "changed": "Someone changed this Soul since you opened it. Reload to see their version."
+}

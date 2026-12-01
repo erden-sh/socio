@@ -25,7 +25,7 @@ export interface VoiceOptions {
 }
 export function useVoice(threadId: string, onSaved: () => void, anchorMessageId?: string, options: VoiceOptions = {}) {
     const { t } = useTranslation(['voice']);
-    const errorText = useErrorText();
+    const errorText = useErrorText(['workspace']);
     // The latest t, for the call's callbacks: a language change mid-call
     // neither restarts nor ends anything. The transcript's "You:" and
     // "Socio:" stay English: they are for the socio, not for people.

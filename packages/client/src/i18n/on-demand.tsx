@@ -51,7 +51,13 @@ const failuresOf = (i18n: I18n) => {
         // Every failed load, whether or not a component is waiting for it
         // (it may have unmounted while the file was on its way): the next
         // page retries it.
-        i18n.on('failedLoading', (_lng: string, ns: string) => created.set(ns, Date.now()));
+        // Error messages (errors.<feature>) aren't: error-text.ts retries
+        // them itself, in the reader's translated languages only.
+        i18n.on('failedLoading', (_lng: string, ns: string) => {
+            if (!ns.startsWith('errors.')) {
+                created.set(ns, Date.now());
+            }
+        });
     }
     return found;
 };

@@ -179,7 +179,7 @@ const PERMISSIONS = {
  * (`useErrorText`). The function stays the same across renders.
  */
 export function useFailed() {
-    const errorText = useErrorText();
+    const errorText = useErrorText(['plugins']);
     return useCallback((error: unknown, fallback: string) => toast.error(errorText(error, fallback)), [errorText]);
 }
 

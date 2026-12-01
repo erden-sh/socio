@@ -41,6 +41,8 @@ export {
     namespaceUrl,
     narrowManifest,
     offeredLocales,
+    isEssentialNamespace,
+    passesGate,
     COVERAGE_GATE,
     MANIFEST_PATH,
     type I18nManifest,

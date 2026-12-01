@@ -70,7 +70,7 @@ export function CodingSandboxList({ dotId, active }: { dotId: string; active: bo
     const ready = useOnDemand(LIST_NAMESPACES);
     const ageText = useAgeText();
     // A failure in the reader's words: stable, so `load` keeps its identity.
-    const message = useErrorText();
+    const message = useErrorText(['coding', 'github']);
     const sandboxStatus = useSandboxStatus();
     const [list, setList] = useState<SandboxList>();
     const [error, setError] = useState<string | typeof NO_REASON>('');

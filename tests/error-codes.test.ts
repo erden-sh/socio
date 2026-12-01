@@ -1,6 +1,7 @@
 // API error codes (docs/I18N.md, "Error codes"): the ratchet that makes new
 // error answers carry a code (scripts/check-error-codes.mjs), the inventory of
-// the codes from before, the `errors` dictionary they and the new ones need,
+// the codes from before, the error messages they and the new ones need (one
+// namespace per feature, `errors.<feature>`, and `errors.common`),
 // and params kept out of anything that prints an error.
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -12,7 +13,14 @@ import { API } from 'typescript/sync';
 import { afterAll, describe, expect, it } from 'vitest';
 
 import { errorBody, errorParamsOf, withErrorParams } from '@socio/foundation/http/error-body';
-import { ERROR_CODE, errorKey, PLURAL_SUFFIX, readApiErrorBody } from '@socio/shared/api-error';
+import {
+    COMMON_ERRORS,
+    ERROR_CODE,
+    errorEntry,
+    errorKey,
+    PLURAL_SUFFIX,
+    readApiErrorBody,
+} from '@socio/shared/api-error';
 import { EXISTING_ERROR_CODES } from '@socio/shared/api-error-codes';
 
 import { problemsOf, scan, uncodedAnswers } from '../scripts/check-error-codes.mjs';
@@ -209,9 +217,33 @@ describe('the codes from before', () => {
     });
 });
 
-describe('the errors namespace', () => {
-    const english = keysOf(read('packages/i18n/locales/en-US/errors.json'));
-    const notes = Object.keys(read('packages/i18n/notes/errors.json'));
+/** The error namespaces' files in a folder, by namespace. */
+const errorNamespaces = (dir: string) =>
+    readdirSync(join(root, dir))
+        .filter((name) => name.startsWith('errors.') && name.endsWith('.json'))
+        .map((name) => name.slice(0, -'.json'.length));
+
+/** A namespace's key as the full error key: `consent_expired` in `errors.auth` is `auth.consent_expired`. */
+const fullKey = (ns: string, key: string) => (ns === COMMON_ERRORS ? key : `${ns.slice('errors.'.length)}.${key}`);
+
+describe('the error messages, one namespace per feature', () => {
+    const namespaces = errorNamespaces('packages/i18n/locales/en-US');
+    const english = namespaces.flatMap((ns) =>
+        keysOf(read(`packages/i18n/locales/en-US/${ns}.json`)).map((key) => fullKey(ns, key)),
+    );
+    const notes = errorNamespaces('packages/i18n/notes').flatMap((ns) =>
+        Object.keys(read(`packages/i18n/notes/${ns}.json`)).map((key) => fullKey(ns, key)),
+    );
+
+    it('has no errors namespace left whole, and each key where errorEntry looks for it', () => {
+        expect(() => statSync(join(root, 'packages/i18n/locales/en-US/errors.json'))).toThrow();
+        expect(namespaces).toContain(COMMON_ERRORS);
+        for (const ns of namespaces) {
+            for (const key of keysOf(read(`packages/i18n/locales/en-US/${ns}.json`))) {
+                expect(errorEntry(fullKey(ns, key)), `${ns}:${key}`).toEqual({ ns, key });
+            }
+        }
+    });
 
     it('has a key for every code from before, by its id or its listed exception', () => {
         expect(EXISTING_ERROR_CODES.map(errorKey).filter((key) => !english.includes(key))).toEqual([]);

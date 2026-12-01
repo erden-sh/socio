@@ -1,0 +1,10 @@
+{
+    "grant_refused": "The connected agent change was refused.",
+    "domains_missing": "Give a list of domains, or none to allow any.",
+    "grant_not_found": "Connected agent not found.",
+    "domains_invalid": "Enter domains such as claude.ai.",
+    "request_too_large": "Request is too large: at most 8 MB, about 6 MB of attachments. Send large files in separate comments.",
+    "not_set_up": "Connected agents are not set up.",
+    "rate_limited": "Too many requests for this connection. Try again in a minute.",
+    "method_not_allowed": "Use POST."
+}

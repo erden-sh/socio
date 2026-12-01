@@ -18,7 +18,7 @@ import { Button } from '@/components/ui/button';
 
 /** `toast.error` of a failed request, in the reader's language (`useErrorText`). */
 function useFailed() {
-    const errorText = useErrorText();
+    const errorText = useErrorText(['actors']);
     return useCallback((error: unknown, fallback: string) => toast.error(errorText(error, fallback)), [errorText]);
 }
 

@@ -79,7 +79,7 @@ async function archive() {
 
 it('words a coded refusal in the reader’s language', async () => {
     const i18n = getI18n();
-    i18n.addResource('es-419', 'errors', 'workspace.last_company_socio', 'Es el último socio de la empresa.');
+    i18n.addResource('es-419', 'errors.workspace', 'last_company_socio', 'Es el último socio de la empresa.');
     await act(async () => void (await i18n.changeLanguage('es-419')));
     await archive();
     expect(toast.error).toHaveBeenCalledWith('Es el último socio de la empresa.');

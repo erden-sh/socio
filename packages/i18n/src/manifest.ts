@@ -15,6 +15,12 @@ export interface NamespaceEntry {
 export interface LocaleEntry {
     /** The share of en-US's strings this locale translates, through its fallback chain: 0 to 1. */
     readonly coverage: number;
+    /**
+     * How many strings of the essential namespaces (`isEssentialNamespace`)
+     * it doesn't translate, through its fallback chain. Absent in a manifest
+     * from before the rule, which the gate reads as none.
+     */
+    readonly missingEssential?: number;
     readonly ns: Readonly<Record<string, NamespaceEntry>>;
 }
 
@@ -24,8 +30,22 @@ export interface I18nManifest {
     readonly locales: Readonly<Record<string, LocaleEntry>>;
 }
 
-/** A locale is offered in Settings › Language once it translates this share of en-US. */
+/**
+ * A locale is offered in Settings › Language once it translates this share
+ * of en-US, and every string of the essential namespaces.
+ */
 export const COVERAGE_GATE = 0.95;
+
+/**
+ * The namespaces a locale translates in full before it is offered: the
+ * shared words (`common`), the shell's (`shell`), notifications and every
+ * feature's error messages (`errors.<feature>`, all of them together).
+ */
+export const isEssentialNamespace = (ns: string) =>
+    ns === 'common' || ns === 'shell' || ns === 'notifications' || ns.startsWith('errors.');
+
+/** Whether a locale's entry passes the gate: the share, and nothing essential left untranslated. */
+export const passesGate = (entry: LocaleEntry) => entry.coverage >= COVERAGE_GATE && !entry.missingEssential;
 
 /** The path of one namespace file. */
 export const namespacePath = (locale: string, ns: string, hash: string) => `/i18n/${locale}/${ns}.${hash}.json`;
@@ -74,8 +94,8 @@ export function acceptsServerNamespace(server: NamespaceEntry | undefined, bundl
 }
 
 /**
- * The locales Settings › Language offers: registered, not pseudo, and at or
- * over the coverage gate in this manifest. en-US always.
+ * The locales Settings › Language offers: registered, not pseudo, and
+ * through the coverage gate in this manifest (`passesGate`). en-US always.
  */
 export function offeredLocales(manifest: I18nManifest | undefined): string[] {
     const offered = Object.entries(manifest?.locales ?? {})
@@ -84,7 +104,7 @@ export function offeredLocales(manifest: I18nManifest | undefined): string[] {
                 return false;
             }
             const info = LOCALES[locale];
-            return !('pseudo' in info) && entry.coverage >= COVERAGE_GATE;
+            return !('pseudo' in info) && passesGate(entry);
         })
         .map(([locale]) => locale);
     return offered.includes(SOURCE_LOCALE) ? offered : [SOURCE_LOCALE, ...offered];

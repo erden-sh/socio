@@ -1,0 +1,19 @@
+{
+    "no_use": "Operations settings asked for a classifier use (failures, intent, themes, learning) the server doesn't have; rarely seen. Shown to an admin in Operations.",
+    "no_failure": "The failed turn an admin opened to label is gone, or still running. Shown in Operations → Reliability.",
+    "no_session": "The session an admin opened to label is gone, or still running. Shown in Operations → Themes.",
+    "settings_invalid": "A classifier's settings were saved with a value out of range; the words name the request's fields (enabled, provider, threshold, perDay, labels, null), keep those as they are. Shown to an admin in Operations.",
+    "labels_intent_only": "Labels were sent for a classifier use other than intent; rarely seen. Shown to an admin in Operations.",
+    "eval_running": "An admin pressed Evaluate while an evaluation of that classifier was still running. Shown in Operations.",
+    "eval_refused": "An admin's Evaluate of a classifier was refused for a reason with no words of its own. Shown in Operations.",
+    "provider_not_set_up": "An admin pressed Evaluate on a classifier, but the workspace has no default shared AI model to run it. Shown in Operations.",
+    "golden_small_failures": "An admin pressed Evaluate on the failures classifier before labeling enough examples. {{count}} is how many labels there are, {{min}} how many are needed. \"Unclassified\" and \"Reliability\" are names in the app.",
+    "golden_small_learning": "An admin pressed Evaluate on the Learning classifier before labeling enough examples. {{count}} is how many labels there are, {{min}} how many are needed. \"Learning\" is a name in the app.",
+    "golden_small_sessions": "An admin pressed Evaluate on the intent or themes classifier before reviewing enough sessions. {{count}} is how many labels there are, {{min}} how many are needed. \"Operations → Themes\" names a screen in the app.",
+    "level_invalid": "A failure's labels were asked for with a wrong level; rarely seen, the words name the request's fields. Shown in Operations → Reliability.",
+    "failure_label_invalid": "A failure was labeled with a value the server doesn't know; rarely seen. {{labels}} lists the allowed labels, comma-separated, as they are. Shown in Operations → Reliability.",
+    "failure_sorted": "An admin tried to label a failure the built-in rules already put in a category. \"Unclassified\" is a category's name in the app. Shown in Operations → Reliability.",
+    "sessions_query_invalid": "The list of labeled sessions was asked for with a wrong filter or page; rarely seen, the words name the request's fields. {{max}} is the largest page size. Shown in Operations → Themes.",
+    "intent_invalid": "An admin set a session's intent to a value not on the workspace's list. {{values}} lists the allowed intents, comma-separated, as they are. Shown in Operations → Themes.",
+    "themes_invalid": "An admin saved a session's themes with too many or too long topics, or an unknown outcome. {{max}} is the most topics, {{chars}} the longest topic in characters, {{outcomes}} the allowed outcomes, comma-separated, as they are. Shown in Operations → Themes."
+}

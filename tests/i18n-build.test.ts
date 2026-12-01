@@ -131,8 +131,10 @@ describe('scripts/i18n-build.mjs', () => {
         const manifest = JSON.parse(readFileSync(join(dir, 'out/manifest.json'), 'utf8'));
         expect(manifest.release).toBe(JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version);
         expect(Object.keys(manifest.locales)).toEqual(['en-US', 'es-419', 'es-US', 'pt-BR', 'en-XA']);
-        // es-US has no file, so falls through to es-419: 2 of en-US's 82 strings.
-        expect(manifest.locales['es-US']).toEqual({ coverage: 0.0244, ns: {} });
+        // es-US has no file, so falls through to es-419: 2 of en-US's 82 strings, and all of common's.
+        expect(manifest.locales['es-US']).toEqual({ coverage: 0.0244, missingEssential: 0, ns: {} });
+        // pt-BR has nothing: common's 2 strings are what the gate's essential namespaces lack.
+        expect(manifest.locales['pt-BR'].missingEssential).toBe(2);
         // Every file is a namespace the manifest names, or its compressed copy.
         const expected = new Set(['manifest.json']);
         for (const [locale, entry] of Object.entries<{ ns: Record<string, { hash: string }> }>(manifest.locales)) {

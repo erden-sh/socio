@@ -1,0 +1,7 @@
+{
+    "sign_in": "Sign in to the app for notifications.",
+    "push_subscription_invalid": "That is not a push subscription.",
+    "push_service_refused": "This browser’s push service is not one Socio sends to.",
+    "push_subscription_not_found": "Not found.",
+    "notices_invalid": "Invalid notices."
+}

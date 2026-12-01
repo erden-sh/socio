@@ -27,7 +27,7 @@ const date = (value: number) => dateTimeFormat().format(value);
 /** An approval request's state, with approve and deny. */
 export function useApproval(id: string, initial?: ApprovalView) {
     const { t } = useTranslation(['approvals.card']);
-    const errorText = useErrorText();
+    const errorText = useErrorText(['approvals', 'actors']);
     const [view, setView] = useState<ApprovalView | undefined>(initial);
     const [error, setError] = useState('');
     const [busy, setBusy] = useState(false);

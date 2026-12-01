@@ -21,7 +21,7 @@ import { Button } from '@/components/ui/button';
  */
 export function DeletedSpacesSection() {
     const { t } = useTranslation(['settings.deleted-spaces']);
-    const errorText = useErrorText();
+    const errorText = useErrorText(['spaces']);
     /** "Oct 12, 2026, 3:04 PM", in the reader's words once hydrated. */
     const when = (at: number) => t('settings.deleted-spaces:item.when', { at: new Date(at) });
     const shell = useShell();

@@ -60,7 +60,7 @@ function DeletePageConfirm({
     onDeleted: (ids: string[]) => void;
 }) {
     const { t } = useTranslation(['pages.dialogs', 'spaces.nav']);
-    const message = useErrorText();
+    const message = useErrorText(['pages']);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
     const subpages = subpagesOf(page, pages);

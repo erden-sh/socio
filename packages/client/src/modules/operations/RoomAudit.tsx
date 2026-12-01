@@ -103,7 +103,7 @@ export function RoomAudit({ roomId, via }: { roomId: string; via: string }) {
 
 function Events({ roomId, via }: { roomId: string; via: string }) {
     const { t } = useTranslation(['operations.room-audit', 'operations']);
-    const message = useErrorText();
+    const message = useErrorText(['operations']);
     const ready = useOnDemand(['operations.room-audit']);
     const { timeZone } = useOpsSettings();
     const [answer, setAnswer] = useState<OpsRoomAudit>();

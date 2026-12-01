@@ -119,7 +119,7 @@ export function DataPage({
     initial?: DataSpaceState;
 } = {}) {
     const { t } = useTranslation(['dataspace', 'dataspace.page']);
-    const message = useErrorText();
+    const message = useErrorText(['dataspace', 'common']);
     // The latest t and wording, for callbacks and effects that shouldn't run again when the language changes.
     const latestT = useRef(t);
     latestT.current = t;
@@ -209,7 +209,7 @@ export function DataPage({
 
 function Datasets({ state, reload }: { state: DataSpaceState; reload: () => void }) {
     const { t } = useTranslation(['dataspace', 'dataspace.page']);
-    const message = useErrorText();
+    const message = useErrorText(['dataspace', 'common']);
     const latestT = useRef(t);
     latestT.current = t;
     const [name, setName] = useState('');
@@ -331,7 +331,7 @@ function Files({ count }: { count: number }) {
 
 function DotAccess({ state, dots, reload }: { state: DataSpaceState; dots: Dot[]; reload: () => void }) {
     const { t } = useTranslation(['dataspace', 'dataspace.page']);
-    const message = useErrorText();
+    const message = useErrorText(['dataspace', 'common']);
     const latestT = useRef(t);
     latestT.current = t;
     const own = state.datasets.filter((dataset) => dataset.access === 'owner');

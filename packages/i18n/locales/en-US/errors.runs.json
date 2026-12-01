@@ -1,0 +1,5 @@
+{
+    "unknown_status": "Unknown run status.",
+    "limit_range": "Ask for 1 to {{max, number}} runs.",
+    "not_found": "Run not found."
+}

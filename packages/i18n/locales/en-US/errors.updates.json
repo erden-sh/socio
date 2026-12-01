@@ -1,0 +1,12 @@
+{
+    "settings_invalid": "Invalid settings.",
+    "tag_required": "Give the release tag to update to.",
+    "whats_new_sign_in": "Sign in to the app for What’s new.",
+    "seen_invalid": "Send { \"version\" } with a release version, like \"0.7.0\".",
+    "views_invalid": "Send { \"versions\" } with 1 to {{max, number}} versions of releases, like [\"0.7.0\"].",
+    "person_not_found": "No such person.",
+    "whats_new_seen_invalid": "Send { \"workspace\"?: \"0.7.0\", \"plugins\"?: { \"<plugin id>\": \"1.2.0\" } } with at most {{max, number}} plugins.",
+    "limit_invalid": "limit must be a whole number, 0 or more.",
+    "before_invalid": "before must be the tag of a release.",
+    "release_not_found": "No such release."
+}

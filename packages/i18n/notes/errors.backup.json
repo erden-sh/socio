@@ -1,0 +1,8 @@
+{
+    "continuous_copy_off": "Settings › Service setup: an admin started a restore drill or a recovery key check on a server without the continuous copy of its database (a server setting).",
+    "data_keys_unavailable": "Settings › Service setup: an admin asked to re-seal the stored secrets under the data key on a server that doesn't manage data keys.",
+    "reseal_not_started": "Settings › Service setup: re-sealing the stored secrets under the data key couldn't start, usually because the server has no data key (DATA_ENCRYPTION_KEY) set. In English the server's own reason shows.",
+    "recovery_key_required": "Settings › Service setup: an admin checked a recovery key without entering one.",
+    "recovery_key_invalid": "Settings › Service setup: the recovery key an admin entered isn't in the right format. Keep \"hex\", \"base64\" and the command as they are.",
+    "key_check_not_started": "Settings › Service setup: checking a recovery key couldn't start (for example, the continuous copy isn't set up). In English the server's own reason shows."
+}

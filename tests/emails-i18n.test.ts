@@ -100,7 +100,10 @@ function fixtureCatalog() {
     const offered = {
         ...manifest,
         locales: Object.fromEntries(
-            Object.entries(manifest.locales).map(([tag, entry]) => [tag, { ...entry, coverage: 1 }]),
+            Object.entries(manifest.locales).map(([tag, entry]) => [
+                tag,
+                { ...entry, coverage: 1, missingEssential: 0 },
+            ]),
         ),
     };
     return { manifest: () => offered, file: loaded.file };

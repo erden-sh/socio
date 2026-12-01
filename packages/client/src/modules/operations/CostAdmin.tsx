@@ -55,7 +55,7 @@ function ErrorLine({ error }: { error: string }) {
 /** Runs a change, tells how it went, and reads the prices again. */
 function useChange(reload: Reload) {
     const { t } = useTranslation(['operations.cost-admin']);
-    const message = useErrorText();
+    const message = useErrorText(['operations']);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
     const run = async (work: () => Promise<unknown>, done: string) => {

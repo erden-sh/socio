@@ -1,0 +1,3 @@
+{
+    "not_found": "Generic: the app asked the server for an address it doesn't have, such as an older or newer app during an update, or a development-only control on a live server. Rarely seen; shown as a toast or an inline error."
+}

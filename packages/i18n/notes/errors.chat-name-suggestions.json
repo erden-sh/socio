@@ -1,0 +1,5 @@
+{
+    "conversation_not_found": "The chat whose suggested name the person reviewed is gone, or they may not rename it. Shown on the suggested-name card in a chat.",
+    "no_pending": "The suggested name for a chat was already accepted, rejected or replaced meanwhile. Shown on the suggested-name card in a chat.",
+    "name_length": "The person typed an empty or too long name of their own on a chat's suggested-name card. {{max}} is the longest name allowed, in characters."
+}

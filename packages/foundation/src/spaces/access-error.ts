@@ -28,5 +28,5 @@ export class SpaceAccessError extends Error {
     }
 }
 
-/** A Spaces error code: `spaces.<reason>`, with its words in `errors:spaces.<reason>`. */
+/** A Spaces error code: `spaces.<reason>`, with its words in `errors.spaces:<reason>`. */
 export type SpaceErrorCode = `spaces.${string}`;

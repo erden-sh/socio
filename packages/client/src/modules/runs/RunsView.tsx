@@ -68,7 +68,7 @@ export function RunsView({
     initial?: RunList;
 }) {
     const { t } = useTranslation(['runs']);
-    const errorText = useErrorText();
+    const errorText = useErrorText(['runs']);
     // Other modules' per-run actions (Issues' "File issue").
     const runActions = useSlot('run.actions');
     const [filter, setFilter] = useState<AgentRunStatus | ''>('');

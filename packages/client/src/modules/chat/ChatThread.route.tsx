@@ -1,5 +1,6 @@
 import type { ClientLoaderFunctionArgs, LoaderFunctionArgs } from 'react-router';
 
+import { preloadErrors } from '../../i18n/error-text';
 import { ROUTE_NAMESPACES, routeI18n } from '../../i18n/page-i18n';
 import { preloadNamespaces } from '../../i18n/page-instance';
 import { revalidateOn } from '../../lib/page-loader';
@@ -26,15 +27,20 @@ const ON_DEMAND = [...CHAT_NAMESPACES, 'chat.report', ...APPROVAL_CARD_NAMESPACE
     (ns) => !ROUTE_NAMESPACES['chat:thread']!.includes(ns),
 );
 
+/** The error messages the chat words a failed request with: sending, its menus, skills, reactions and queued messages. */
+const CHAT_ERRORS = ['turns', 'workspace', 'context', 'skills', 'common'] as const;
+
 /**
  * A navigation in the browser: the route's data, and at the same time what
- * the page loads on demand (`ON_DEMAND`), so nothing waits for its words
+ * the page loads on demand (`ON_DEMAND`, and `CHAT_ERRORS` for a reader whose
+ * language translates them), so nothing waits for its words
  * after the data comes. The navigation doesn't wait for them either: the
  * chat shows its loading state until they're in. The first page load uses
  * the server's data.
  */
 export function clientLoader({ serverLoader }: ClientLoaderFunctionArgs) {
     void preloadNamespaces(ON_DEMAND);
+    void preloadErrors(CHAT_ERRORS);
     return serverLoader<typeof loader>();
 }
 export const shouldRevalidate = revalidateOn({ search: false });

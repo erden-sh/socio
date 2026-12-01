@@ -148,7 +148,7 @@ export function TranscriptPage({
     via: string | null;
 }) {
     const { t } = useTranslation(['operations.transcript', 'operations']);
-    const message = useErrorText();
+    const message = useErrorText(['operations']);
     const about = useAbout();
     const { timeZone } = useOpsSettings();
     const via = asked && ACCESS_VIA.test(asked) ? asked : 'link';

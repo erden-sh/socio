@@ -1,0 +1,10 @@
+{
+    "grant_refused": "Account › Connected agents, and Admin › Connected agents: a generic refusal for a grant error without a code of its own; the server’s English says what was refused.",
+    "domains_missing": "Admin › Connected agents › allowed domains: what was saved isn’t a list of domains (or nothing, to allow any agent).",
+    "grant_not_found": "Account › Connected agents, and Admin › Connected agents: the connected agent a person tried to revoke doesn’t exist or isn’t theirs.",
+    "domains_invalid": "Admin › Connected agents › allowed domains: a domain has characters a domain can’t have. Keep \"claude.ai\" as it is.",
+    "request_too_large": "Seen by integrations/developers rather than people: an AI agent’s MCP client (a connected agent) called this workspace’s MCP endpoint and sent more than it accepts. Keep \"MB\" as it is.",
+    "not_set_up": "Seen by integrations/developers rather than people: an AI agent’s MCP client (a connected agent) called this workspace’s MCP endpoint and this server has no way to check agents’ tokens yet.",
+    "rate_limited": "Seen by integrations/developers rather than people: an AI agent’s MCP client (a connected agent) called this workspace’s MCP endpoint and sent more requests in a minute than one connection may.",
+    "method_not_allowed": "Seen by integrations/developers rather than people: an AI agent’s MCP client (a connected agent) called this workspace’s MCP endpoint and used another HTTP method than POST. Keep \"POST\" as it is."
+}

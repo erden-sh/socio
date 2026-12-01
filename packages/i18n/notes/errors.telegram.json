@@ -1,0 +1,3 @@
+{
+    "not_connected": "Someone tried to link Telegram, to themselves in Settings or to a room, while the server's Telegram bot is off or offline."
+}

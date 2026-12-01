@@ -1,0 +1,13 @@
+{
+    "connection_failed": "Account › Inference (the person’s own subscriptions, like a ChatGPT plan or an Anthropic API key), or Operator › Platform › Inference backends (connections to model providers) › settings: the server couldn’t finish the request; no detail is shown, for safety.",
+    "backend_invalid": "Operator › Platform › Inference backends (connections to model providers) › add or edit a backend: a field is missing or invalid. Keep \"http(s)\" and \"URL\" as they are.",
+    "backend_not_found": "Operator › Platform › Inference backends (connections to model providers): the backend edited, tested, removed or chosen as the default doesn’t exist (someone may have removed it).",
+    "settings_invalid": "Operator › Platform › Inference backends (connections to model providers) › settings (the default backend, the allowed subscriptions, their models): the app sent settings the server couldn’t read. Mostly seen by developers.",
+    "kind_not_found": "Account › Inference (the person’s own subscriptions, like a ChatGPT plan or an Anthropic API key): the kind of subscription asked for isn’t one this workspace offers.",
+    "not_connected": "Account › Inference (the person’s own subscriptions, like a ChatGPT plan or an Anthropic API key) › Disconnect: the person has no connection of that kind to remove.",
+    "api_key_missing": "Account › Inference (the person’s own subscriptions, like a ChatGPT plan or an Anthropic API key) › Claude API key › Connect: the person didn’t enter an API key. Keep \"Anthropic\" and \"API\" as they are.",
+    "kind_unknown": "Operator › Platform › Inference backends (connections to model providers) › settings: the app named a kind of subscription this server doesn’t have. Mostly seen by developers. {{kind}}: the kind’s id, or several joined by commas; don’t translate it.",
+    "model_unknown": "Operator › Platform › Inference backends (connections to model providers) › settings: the model chosen for a kind of subscription isn’t one it offers. {{kind}}: the subscription kind’s name (for example ChatGPT); {{model}}: the model id as sent. Don’t translate either.",
+    "kind_not_allowed": "Account › Inference (the person’s own subscriptions, like a ChatGPT plan or an Anthropic API key) › Connect: the operator doesn’t allow this kind of subscription (any more).",
+    "chatgpt_sign_in_failed": "Account › Inference › ChatGPT plan: signing in to ChatGPT to connect the person’s plan failed (refused, timed out or rate limited by OpenAI). Translate as a generic failure sentence. The en-US text here is only what translations replace: in English the app shows the provider’s own message from the server, which varies and has no variables."
+}

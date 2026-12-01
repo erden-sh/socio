@@ -30,7 +30,7 @@ export function IssueTriage({
     refresh: () => Promise<void>;
 }) {
     const { t } = useTranslation(['issues.detail']);
-    const message = useErrorText();
+    const message = useErrorText(['issues']);
     const terms = useIssueTerms();
     const componentText = useComponentText();
     const proposal = detail.triage;

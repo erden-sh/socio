@@ -1,0 +1,4 @@
+{
+    "socio_not_found": "Socio not found.",
+    "identity_invalid": "Identity must be agent, browser, or null for the default."
+}

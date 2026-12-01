@@ -28,7 +28,7 @@ const STATUS_CONTEXT = {
  */
 export function TelegramLink() {
     const { t } = useTranslation(['telegram']);
-    const errorText = useErrorText();
+    const errorText = useErrorText(['telegram']);
     // The latest t, for the link's requests, which a language change doesn't repeat.
     const latestT = useRef(t);
     latestT.current = t;

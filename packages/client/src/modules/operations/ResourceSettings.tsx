@@ -16,7 +16,7 @@ import { Input } from '@/components/ui/input';
 
 export function ResourceSettings() {
     const { t } = useTranslation(['operations.settings', 'operations']);
-    const message = useErrorText();
+    const message = useErrorText(['operations']);
     const [view, setView] = useState<ResourcePolicyView>();
     const [values, setValues] = useState<Record<string, string>>({});
     const [busy, setBusy] = useState(false);

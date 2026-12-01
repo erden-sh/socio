@@ -26,7 +26,7 @@ export function ActivityPage() {
     const { state } = shell;
     const [search, setSearch] = useState('');
     const [detail, setDetail] = useState<Detail>();
-    const message = useErrorText();
+    const message = useErrorText(['schedules', 'tasks']);
     // Reloads the open task after a change, as the old App-level mutate did.
     const mutate = async (path: string, method: string, body?: unknown) => {
         const done = await shell.mutate(path, method, body);

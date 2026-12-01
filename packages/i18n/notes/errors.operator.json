@@ -1,0 +1,3 @@
+{
+    "force_stop_invalid": "Platform (development servers only): a developer asked to stop all running work at once with a request in the wrong shape."
+}

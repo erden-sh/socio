@@ -49,7 +49,7 @@ export function PageConversation({
     onSeedConsumed?: () => void;
 }) {
     const { t } = useTranslation(['pages']);
-    const message = useErrorText();
+    const message = useErrorText(['pages']);
     const dots = workspace.dots.filter((dot) => !dot.archivedAt && dot.spaceIds.includes(page.spaceId));
     const [dotId, setDotId] = useState('');
     const dot = dots.find((dot) => dot.id === dotId) ?? dots[0];

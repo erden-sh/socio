@@ -90,7 +90,7 @@ export function useUnarchiveDot(dot: Dot) {
     const { t } = useTranslation(['chat.menu']);
     const shell = useShell();
     const { workspace, admin } = shell;
-    const errorText = useErrorText();
+    const errorText = useErrorText(['turns', 'workspace']);
     const [busy, setBusy] = useState(false);
     const mine = !!dot.ownerId && dot.ownerId === workspace.user.id;
     const unarchive = async () => {

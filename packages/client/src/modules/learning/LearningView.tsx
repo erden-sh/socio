@@ -240,7 +240,7 @@ function FieldLabel(props: ComponentProps<'label'>) {
 /** Scope creation and edits reuse each socio's Learning assignment. */
 export function ScopeSettings({ onSaved }: { onSaved: () => void | Promise<void> }) {
     const { t } = useTranslation(['learning', 'learning.review']);
-    const message = useErrorText();
+    const message = useErrorText(['learning']);
     // The form's words load on demand (`learning.review`), with the scopes.
     const worded = useOnDemand(['learning.review']);
     const [dots, setDots] = useState<LearningSocioSettings[]>();
@@ -400,7 +400,7 @@ function PublishedSkillList({ initial }: { initial?: PublishedSkills }) {
 
 function ProposalReview({ id, onDone }: { id: string; onDone: () => void }) {
     const { t } = useTranslation(['learning', 'learning.review']);
-    const message = useErrorText();
+    const message = useErrorText(['learning']);
     // Its words load on demand (`learning.review`), with the proposal.
     const worded = useOnDemand(['learning.review']);
     const triageLine = useTriageLine();
@@ -580,7 +580,7 @@ function ErrorNote({ children }: { children: ReactNode }) {
 
 function ContainerPanel({ id, initial }: { id: string; initial?: ContainerDetail }) {
     const { t } = useTranslation(['learning']);
-    const message = useErrorText();
+    const message = useErrorText(['learning']);
     // The latest wording, for the poll, which shouldn't restart when the language changes.
     const latestMessage = useRef(message);
     latestMessage.current = message;
@@ -847,7 +847,7 @@ function ContainerPanel({ id, initial }: { id: string; initial?: ContainerDetail
  */
 function TriagePanel({ triage, onLabelled }: { triage: LearningSeamView; onLabelled: () => void }) {
     const { t } = useTranslation(['learning']);
-    const message = useErrorText();
+    const message = useErrorText(['learning']);
     const triageLine = useTriageLine();
     const labelName = useLabelName();
     const [busy, setBusy] = useState<string>();

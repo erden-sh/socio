@@ -1,0 +1,3 @@
+{
+    "file_not_found": "The app asked the server for a translation file it doesn’t have (a language or a part of the app this server doesn’t ship). Rarely seen by people: the app falls back to English."
+}

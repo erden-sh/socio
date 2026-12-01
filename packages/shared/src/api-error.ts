@@ -8,8 +8,9 @@
  * - `error` is the server's English, always a plain string. A client that
  *   knows no code (an older build, an installed app) shows it as it is.
  * - `code` names what went wrong: `<feature>.<reason>` for new codes. The
- *   web translates it as `errors:<code>` with `params` as the values, and
- *   falls back to `error` when its dictionary has no such key. The codes the
+ *   web translates it from the feature's namespace (`errors.<feature>:<reason>`,
+ *   `errorEntry`) with `params` as the values, and falls back to `error` when
+ *   its dictionary has no such key. The codes the
  *   server sent before (`client_update_required`, `draining`, `not_found`…)
  *   keep their exact ids: installed apps compare them.
  * - `params` hold the values the English names (an issue key, a limit, a
@@ -47,8 +48,35 @@ export const ERROR_KEY_EXCEPTIONS: Readonly<Record<string, string>> = {
 /** A key ending in a CLDR plural form, which i18next would read as a plural. */
 export const PLURAL_SUFFIX = /_(?:zero|one|two|few|many|other)$/;
 
-/** The `errors` namespace's key for `code`: the code itself, but for ERROR_KEY_EXCEPTIONS. */
+/** The error key for `code`: the code itself, but for ERROR_KEY_EXCEPTIONS. Its words are at `errorEntry(key)`. */
 export const errorKey = (code: string) => ERROR_KEY_EXCEPTIONS[code] ?? code;
+
+/** Where the codes from before, which name no feature, have their words. */
+export const COMMON_ERRORS = 'errors.common';
+
+/** A feature's part of an error key: what a namespace's name allows. */
+const ERROR_FEATURE = /^[a-z][a-z0-9-]*$/;
+
+/**
+ * Where an error key's words are (docs/I18N.md, "Error codes"): one
+ * namespace per feature, named by the key's first part, holding the rest of
+ * the key. `auth.consent_expired` is `consent_expired` in `errors.auth`, and
+ * `auth.ba.invalid_token` is `ba.invalid_token` there; a key with no feature,
+ * a code from before (`not_found`, `BANNED_USER`), is itself in
+ * `errors.common`. Undefined for a key no namespace could hold (a feature
+ * part in another shape, from a newer server): its English shows.
+ */
+export function errorEntry(key: string): { readonly ns: string; readonly key: string } | undefined {
+    const dot = key.indexOf('.');
+    if (dot === -1) {
+        return key ? { ns: COMMON_ERRORS, key } : undefined;
+    }
+    const feature = key.slice(0, dot);
+    const rest = key.slice(dot + 1);
+    return ERROR_FEATURE.test(feature) && feature !== 'common' && rest
+        ? { ns: `errors.${feature}`, key: rest }
+        : undefined;
+}
 
 /** At most this many params, each a name of up to 40 characters and a value of up to 500. */
 const PARAMS_MAX = 8;

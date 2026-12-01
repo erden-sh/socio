@@ -592,7 +592,7 @@ function RoomComposer({
     const [stopping, setStopping] = useState(false);
     const [problem, setProblem] = useState('');
     // The queue's refusal (steering), in the reader's language (`useErrorText`).
-    const errorText = useErrorText();
+    const errorText = useErrorText(['workspace', 'common']);
     // The room's active socios as @mention candidates too (CB-284): a socio
     // pick inserts @Name and routes by the text the server parses.
     const socioCandidates = mentionableSocios(socios);

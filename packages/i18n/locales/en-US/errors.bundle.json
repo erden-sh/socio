@@ -1,0 +1,4 @@
+{
+    "name_invalid": "Name a bundle under BACKUP_DIR/bundles/ (letters, digits, . _ -).",
+    "import_running": "An import is running. Wait for it to end."
+}

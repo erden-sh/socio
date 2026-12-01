@@ -1,0 +1,8 @@
+{
+    "continuous_copy_off": "The continuous copy isn’t set up here.",
+    "data_keys_unavailable": "Not available here.",
+    "reseal_not_started": "The re-seal couldn’t start.",
+    "recovery_key_required": "Enter the recovery key.",
+    "recovery_key_invalid": "The recovery key must be 32 random bytes as 64 hex characters or base64 (openssl rand -hex 32).",
+    "key_check_not_started": "The check couldn’t start."
+}

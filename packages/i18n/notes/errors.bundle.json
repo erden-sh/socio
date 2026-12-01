@@ -1,0 +1,4 @@
+{
+    "import_running": "Platform › Bundles: an operator started an import while another one is still running.",
+    "name_invalid": "Platform › Bundles: an operator started an import without a valid bundle folder name. Keep BACKUP_DIR/bundles/ and the characters as they are: they are a server setting and a folder path."
+}

@@ -1,0 +1,11 @@
+{
+    "conversation_not_found": "Conversation not found.",
+    "message_not_found": "Message not found.",
+    "reaction_invalid": "React with up, down, retry or needs-work.",
+    "body_not_json": "The body must be JSON.",
+    "report_invalid": "A report has a reason ({{reasons}}), an optional note of at most {{max, number}} characters, and the consent it was confirmed under; nothing else.",
+    "report_not_down": "Only a thumbs-down carries a report.",
+    "message_invalid": "Write a message of at most {{max, number}} characters.",
+    "attachment_gone": "One of the attachments is no longer there. Remove it and attach the file again.",
+    "telegram_only": "Send messages for this conversation in Telegram."
+}

@@ -1,0 +1,5 @@
+{
+    "conversation_not_found": "Conversation not found.",
+    "no_pending": "No pending suggestion.",
+    "name_length": "Enter a name of 1 to {{max, number}} characters."
+}

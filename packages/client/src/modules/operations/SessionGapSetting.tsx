@@ -22,7 +22,7 @@ import { Input } from '@/components/ui/input';
  */
 export function SessionGapSetting() {
     const { t } = useTranslation(['operations.settings', 'operations']);
-    const message = useErrorText();
+    const message = useErrorText(['operations']);
     const { settings, saved } = useOpsSettings();
     const [minutes, setMinutes] = useState('');
     const [busy, setBusy] = useState(false);

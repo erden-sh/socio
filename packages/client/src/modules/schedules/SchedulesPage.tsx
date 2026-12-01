@@ -34,7 +34,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 
 /** `toast.error` of a failed request, in the reader's language (`useErrorText`). */
 function useFailed() {
-    const errorText = useErrorText();
+    const errorText = useErrorText(['schedules']);
     return useCallback((error: unknown, fallback: string) => toast.error(errorText(error, fallback)), [errorText]);
 }
 

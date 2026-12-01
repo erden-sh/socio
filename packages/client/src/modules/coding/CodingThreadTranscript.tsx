@@ -141,7 +141,7 @@ export function CodingThreadTranscript({
     const latestT = useRef(t);
     latestT.current = t;
     const eventLabel = useEventLabel();
-    const message = useErrorText();
+    const message = useErrorText(['coding', 'github']);
     const [events, setEvents] = useState<CodingThreadEventView[]>([]);
     const [error, setError] = useState<string | null>(null);
     const [after, setAfter] = useState(0);

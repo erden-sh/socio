@@ -61,7 +61,7 @@ function GitHubAppSettingBody() {
     const { t } = useTranslation(['settings.workspace-github']);
     const appLine = useAppLine();
     // A failure, in the reader's language (`useErrorText`); the same function every render.
-    const message = useErrorText();
+    const message = useErrorText(['github']);
     const [view, setView] = useState<GitHubAppView>();
     const [busy, setBusy] = useState(false);
     const returned = useRef(false);

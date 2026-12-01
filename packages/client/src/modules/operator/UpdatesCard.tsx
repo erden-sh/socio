@@ -43,7 +43,7 @@ const dateTime = (value: number) => when.format(value);
  * (`useErrorText`, docs/I18N.md "Error codes"), else `fallback`.
  */
 function useFailed() {
-    const message = useErrorText();
+    const message = useErrorText(['updates', 'common']);
     return (e: unknown, fallback: string) => toast.error(message(e, fallback));
 }
 // 16 px below md, so iOS doesn't zoom in on focus (CB-96).
@@ -79,7 +79,7 @@ export function UpdatesCard() {
     const latestT = useRef(t);
     latestT.current = t;
     const ready = useOnDemand(['operator.updates']);
-    const message = useErrorText();
+    const message = useErrorText(['updates', 'common']);
     // The latest failure toast, as latestT.
     const failed = useFailed();
     const latestFailed = useRef(failed);

@@ -1,0 +1,18 @@
+{
+    "not_found": "The Space doesn't exist, was deleted, or the person can't see it. Shown in the sidebar's Space menu, a Space's People and memory panels, or Settings › Deleted Spaces; also to a socio that tried.",
+    "name_taken": "A socio tried to rename a Space to the name of another one. Shown to the socio. {{name}} is that other Space's name.",
+    "create_admins_only": "An admin let only admins create Spaces, and someone else tried. Shown in the New Space dialog, or to a socio.",
+    "open_admins_only": "Someone who isn't an admin tried to make or open a Space for the whole workspace. Shown in the New Space dialog or a Space's People panel.",
+    "editors_only": "A member of a Space tried something only its editors may do. Shown in the sidebar's Space menu, a Space's People and memory panels, or Settings › Deleted Spaces; also to a socio that tried.",
+    "person_not_in_workspace": "Someone tried to add a person to a Space who isn't in the workspace. Shown in a Space's People panel.",
+    "person_not_in_space": "Someone tried to change or remove a person who isn't in the Space. Shown in a Space's People panel.",
+    "updating_private": "Making a Space private waits until the update finishes. Shown in a Space's People panel.",
+    "delete_admins_only": "Someone who isn't an admin tried to delete a Space open to the whole workspace. Shown in the sidebar's Space menu.",
+    "updating_delete": "Deleting a Space waits until the update finishes. Shown in the sidebar's Space menu.",
+    "name_invalid": "A Space's name is empty or too long. Shown in the New Space and Rename dialogs. {{max}} is the most characters.",
+    "only_space": "Someone tried to delete the workspace's last Space. Shown in the sidebar's Space menu.",
+    "default_space": "Someone tried to delete a Space that socios save new pages to by default. Shown in the sidebar's Space menu. {{socios}} lists those socios' names (and how many others), {{count}} is how many there are.",
+    "memory_text_length": "A Space memory entry is empty or too long. Shown in a Space's memory panel. {{max}} is the most characters.",
+    "role_choice": "A Space role was neither editor nor member. Shown in a Space's People panel; rarely seen.",
+    "members_only_input": "Changing who may see a Space sent no choice. Shown in a Space's People panel; rarely seen."
+}

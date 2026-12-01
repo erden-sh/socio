@@ -362,7 +362,7 @@ it('says when permission is refused, or the server refuses the push service', as
     // A coded refusal reads in the reader's language (docs/I18N.md, "Error codes").
     const i18n = getI18n();
     const before = i18n.language;
-    i18n.addResource('es-419', 'errors', 'notifications.push_service_refused', 'Socio no envía a este servicio.');
+    i18n.addResource('es-419', 'errors.notifications', 'push_service_refused', 'Socio no envía a este servicio.');
     await act(async () => void (await i18n.changeLanguage('es-419')));
     try {
         subscription = null;

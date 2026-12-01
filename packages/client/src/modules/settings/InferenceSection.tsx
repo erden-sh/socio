@@ -28,7 +28,7 @@ const STATE_KEYS = {
 export function InferenceSection() {
     const { t } = useTranslation(['settings.inference']);
     // A failure in the reader's words (`useErrorText`): stable across renders.
-    const message = useErrorText();
+    const message = useErrorText(['inference']);
     const failed = useCallback((e: unknown, fallback: string) => toast.error(message(e, fallback)), [message]);
     const [state, setState] = useState<UserInferenceState>();
     const [step, setStep] = useState<{ kind: string } & ByoConnectStep>();

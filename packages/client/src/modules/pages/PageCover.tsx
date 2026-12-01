@@ -74,7 +74,7 @@ export function PageCoverArea({
     onChange: (cover: PageCover | null, page?: Page) => void;
 }) {
     const { t } = useTranslation(['pages']);
-    const message = useErrorText();
+    const message = useErrorText(['pages']);
     const [picking, setPicking] = useState(false);
     const [removing, setRemoving] = useState(false);
     // The image failed to load (its file deleted since the page was read).
@@ -204,7 +204,7 @@ const overImage =
  */
 function CoverPickerBody({ spaceId, onPick }: { spaceId: string; onPick: (choice: CoverChoice) => Promise<void> }) {
     const { t } = useTranslation(['pages.cover']);
-    const message = useErrorText();
+    const message = useErrorText(['pages']);
     const input = useRef<HTMLInputElement>(null);
     const hint = useId();
     const [images, setImages] = useState<CoverImage[]>();

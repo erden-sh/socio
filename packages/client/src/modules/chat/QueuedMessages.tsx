@@ -87,7 +87,7 @@ function Queued({
     const had = message.attachments ?? [];
     const [busy, setBusy] = useState(false);
     const [problem, setProblem] = useState('');
-    const errorText = useErrorText();
+    const errorText = useErrorText(['context', 'common']);
     // An edit saved or put back (Keep as it was, Escape): focus goes back to
     // its Edit, not to the page (CB-219).
     const editButton = useRef<HTMLButtonElement>(null);
@@ -304,7 +304,7 @@ function OthersQueued({
     const [confirming, setConfirming] = useState(false);
     const [busy, setBusy] = useState(false);
     const [problem, setProblem] = useState('');
-    const errorText = useErrorText();
+    const errorText = useErrorText(['context', 'common']);
     const name = message.author.name;
     // Kept after all (Keep it, Escape): focus goes back to its Cancel.
     const cancelButton = useRef<HTMLButtonElement>(null);

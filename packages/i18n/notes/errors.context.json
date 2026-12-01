@@ -1,0 +1,11 @@
+{
+    "conversation_not_found": "Chat › reactions and queued messages: the chat doesn’t exist or the person can’t read it.",
+    "message_not_found": "Chat › reactions (thumbs up, thumbs down, retry, needs work on a socio’s reply): the reply reacted to doesn’t exist or isn’t a socio’s reply.",
+    "reaction_invalid": "Chat › reactions (thumbs up, thumbs down, retry, needs work on a socio’s reply): the reaction isn’t one of the four kinds. Seen by developers mostly; keep \"up\", \"down\", \"retry\" and \"needs-work\" as they are (the kinds’ ids).",
+    "body_not_json": "Chat › reactions (thumbs up, thumbs down, retry, needs work on a socio’s reply): the report sent with a reaction couldn’t be read. Seen by developers mostly; keep \"JSON\" as it is.",
+    "report_invalid": "Chat › reactions (thumbs up, thumbs down, retry, needs work on a socio’s reply): a report on a reply (with a thumbs-down) lacked its reason or consent, or its note was too long. {{reasons}}: the reasons’ ids, separated by commas, kept as they are; {{max}}: the longest note, in characters.",
+    "report_not_down": "Chat › reactions (thumbs up, thumbs down, retry, needs work on a socio’s reply): a report was sent with another reaction than a thumbs-down.",
+    "message_invalid": "Chat › queued messages (messages that wait for the socio while it works): the message to queue (or its edit) is empty or too long. {{max}}: the longest message, in characters.",
+    "attachment_gone": "Chat › queued messages (messages that wait for the socio while it works): a file attached to the queued message was deleted, or isn’t the person’s.",
+    "telegram_only": "Chat › queued messages (messages that wait for the socio while it works): the chat is linked to Telegram, so its messages are sent there. Keep \"Telegram\" as it is."
+}

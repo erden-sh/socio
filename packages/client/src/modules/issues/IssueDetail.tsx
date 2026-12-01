@@ -146,7 +146,7 @@ function IssueDetailBody({
     reread?: () => Promise<readonly IssueSummary[] | undefined>;
 }) {
     const { t } = useTranslation(['issues', 'issues.detail', 'issues.terms']);
-    const message = useErrorText();
+    const message = useErrorText(['issues']);
     const terms = useIssueTerms();
     const uploadProblems = useUploadProblems();
     const [detail, setDetail] = useState<IssueDetail | undefined>(initial);
@@ -788,7 +788,7 @@ function ReadOnlyFields({ detail }: { detail: IssueDetail }) {
 
 function DeleteIssue({ number, onDeleted }: { number: number; onDeleted: () => void }) {
     const { t } = useTranslation(['issues.detail']);
-    const message = useErrorText();
+    const message = useErrorText(['issues']);
     const [confirming, setConfirming] = useState(false);
     const [busy, setBusy] = useState(false);
     const key = issueKey(number);

@@ -1,0 +1,3 @@
+{
+    "hostname_missing": "Operator › Platform › Domains: adding a host was sent without a hostname (a domain name such as help.example.com). Shown as a toast."
+}

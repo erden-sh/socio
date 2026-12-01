@@ -104,7 +104,7 @@ function PromoteFinding({
     onAskGoal: (prompt: string, dotId: string) => void;
 }) {
     const { t } = useTranslation(['spaces.promote']);
-    const message = useErrorText();
+    const message = useErrorText(['spaces']);
     const navigate = useNavigate();
     const citation = pageCitation(page);
     const excerpt = pageExcerpt(page.content);

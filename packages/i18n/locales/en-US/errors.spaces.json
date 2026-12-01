@@ -1,0 +1,18 @@
+{
+    "not_found": "Space not found.",
+    "name_taken": "Another Space is named “{{name}}”. Choose another name.",
+    "create_admins_only": "Only workspace admins can create Spaces in this workspace.",
+    "open_admins_only": "Only workspace admins make a Space for the whole workspace. Make it private to the people you choose.",
+    "editors_only": "Only this Space’s editors can do that.",
+    "person_not_in_workspace": "That person is not in the workspace.",
+    "person_not_in_space": "That person is not in this Space.",
+    "updating_private": "Socio is being updated: try making the Space private again in a few minutes.",
+    "delete_admins_only": "Only workspace admins delete a Space for the whole workspace.",
+    "updating_delete": "Socio is being updated: try deleting the Space again in a few minutes.",
+    "name_invalid": "Enter a Space name (up to {{max, number}} characters).",
+    "only_space": "This is the workspace’s only Space. Make another one before deleting it.",
+    "default_space": "Socios save new pages to this Space by default ({{socios}}). Choose another default Space in their settings first.",
+    "memory_text_length": "An entry is between 1 and {{max, number}} characters.",
+    "role_choice": "Choose editor or member.",
+    "members_only_input": "Say whether it is members only."
+}

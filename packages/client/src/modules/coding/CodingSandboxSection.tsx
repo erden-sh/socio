@@ -73,7 +73,7 @@ function SandboxForm({
     onChange: (view: CodingSandboxSettingsView) => void;
 }) {
     const { t } = useTranslation(['coding.sandbox']);
-    const message = useErrorText();
+    const message = useErrorText(['coding', 'github']);
     const auto = useAutosave(
         {
             registries: lines(view.registries),

@@ -55,7 +55,7 @@ export function PageReviewBody({
     onSaved: () => void;
 }) {
     const { t } = useTranslation(['pages.review']);
-    const message = useErrorText();
+    const message = useErrorText(['pages']);
     const draft = parsePageReviewArgs(args);
     // In progress: the Dot is still writing the draft, or it waits for an
     // earlier review in the same turn. After that the arguments are final, so

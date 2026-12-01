@@ -1,0 +1,18 @@
+{
+    "settings_not_json": "Settings › Coding › Sandboxes: the app sent the settings in a form the server couldn’t read. Mostly seen by developers; keep \"JSON\" as it is.",
+    "setting_unknown": "Settings › Coding › Sandboxes: the app sent a setting the server doesn’t know. Mostly seen by developers. {{setting}}: the setting’s name as sent, a field name; don’t translate it.",
+    "registries_invalid": "Settings › Coding › Sandboxes: an admin entered the package registries sandboxes may reach in a form that isn’t a list of name=host entries (a short name, an equals sign, a host name). Keep \"name=host\" as the pattern it shows.",
+    "registries_rejected": "Settings › Coding › Sandboxes: an admin’s list of package registries was refused (too many, an entry that isn’t name=host with a public host name, or a name or host listed twice). The server’s English names the exact problem; this is the general text other languages show. Keep \"name=host\" as the pattern it shows.",
+    "registries_empty": "Settings › Coding › Sandboxes: an admin saved an empty list of package registries; sandboxes need at least one, or the default list.",
+    "retention_out_of_range": "Settings › Coding › Sandboxes: an admin entered how many days a coding session’s workspace is kept, outside what is allowed. {{min}} and {{max}}: the fewest and most days allowed.",
+    "socio_missing": "A socio’s Computer panel › Coding: the list of coding sandboxes was asked for without a valid socio (an AI agent of the workspace). Mostly seen by developers; \"socio\" is a product noun (lowercase here), keep it.",
+    "session_not_found": "A coding session (in a chat’s session card, its transcript and exchange log, or a socio’s Computer panel): the session doesn’t exist, or belongs to someone else.",
+    "control_unknown": "A coding session’s transcript: the app sent a control (interrupt, steer, roll back, fork) the server doesn’t know. Mostly seen by developers.",
+    "access_ended": "A coding session’s transcript controls: the session’s access (its grant to the repository) ended, so the session was stopped and the control refused.",
+    "host_not_running": "A coding session’s transcript controls (interrupt, steer, roll back, fork): the program that runs the coding agent in the sandbox isn’t running now.",
+    "steer_message_missing": "A coding session’s transcript › Steer: the person sent no text to steer the running turn with.",
+    "rollback_turn_missing": "A coding session’s transcript › Roll back: no turn was chosen to roll the session back to.",
+    "fork_turn_missing": "A coding session’s transcript › Fork: no turn was chosen to fork a new session from.",
+    "session_ended": "A coding session’s transcript controls (interrupt, steer, roll back, fork): the person used one on a session that had just ended. {{reason}}: why it ended, as the server's internal word (stopped, revoked, admin_stopped, budget, sandbox_lost…), shown as it is: don't translate it.",
+    "control_refused": "A coding session’s transcript controls (interrupt, steer, roll back, fork): one was refused for a reason with no words of its own; the server's English names it, and this is the generic text other languages show."
+}

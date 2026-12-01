@@ -118,7 +118,7 @@ export function PluginSettingsForm({
     // The latest t, for callbacks and effects that shouldn't run again when the language changes.
     const latestT = useRef(t);
     latestT.current = t;
-    const errorText = useErrorText();
+    const errorText = useErrorText(['plugins']);
     const fields = plugin.configFields ?? {};
     const initial = plugin.config ?? {};
     const [values, setValues] = useState<Config>(initial);
