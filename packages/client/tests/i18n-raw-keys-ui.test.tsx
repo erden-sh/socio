@@ -3,15 +3,15 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import type { i18n as I18n } from 'i18next';
-import { act } from 'react';
+import { act, StrictMode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { I18nextProvider } from '@socio/i18n/react';
+import { I18nextProvider, useTranslation } from '@socio/i18n/react';
 import ROUTES from '@socio/i18n/route-namespaces.json';
 import type { PageI18n } from '@socio/shared/web/web';
 
-import { RETRY_AFTER_MS, RETRY_DELAY_MS } from '../src/i18n/on-demand';
+import { onDemand, retryFailedNamespaces, RETRY_AFTER_MS } from '../src/i18n/on-demand';
 import { applyLocale, I18N_CREDENTIALS, pageInstance } from '../src/i18n/page-instance';
 
 import { OnboardingFixture } from './fixtures/onboarding-app';
@@ -148,9 +148,16 @@ for (const [name, serve] of failures) {
         expect(rawKeysIn(host)).toEqual([]);
         expect(host.textContent).not.toMatch(/offer\./);
 
-        // One retry, a little later: it fails again, still nothing.
+        // The next page, too soon: no new request, still nothing.
         const before = requests.length;
-        await act(async () => vi.advanceTimersByTime(RETRY_DELAY_MS + 10));
+        act(() => retryFailedNamespaces(i18n));
+        await settle(i18n);
+        expect(requests.length).toBe(before);
+        expect(offer()).toBeNull();
+
+        // A page a while later tries again: it fails again, still nothing.
+        await act(async () => vi.advanceTimersByTime(RETRY_AFTER_MS + 10));
+        act(() => retryFailedNamespaces(i18n));
         await settle(i18n);
         expect(requests.length).toBe(before + 1);
         expect(offer()).toBeNull();
@@ -166,6 +173,80 @@ for (const [name, serve] of failures) {
         expect(rawKeysIn(host)).toEqual([]);
     });
 }
+
+// The retries are the instance's, not a component's: nothing a component
+// leaves behind (it unmounted, or StrictMode ran its effects twice) stops
+// the next page from trying again for the ones still waiting.
+const Title = onDemand(['onboarding'], function Title({ slot }: { slot: string }) {
+    const { t } = useTranslation(['onboarding']);
+    return <p data-slot={slot}>{t('onboarding:offer.title')}</p>;
+});
+
+function failingThenServing() {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], shouldAdvanceTime: true });
+    const state = { ok: false };
+    stubFetch(() =>
+        state.ok
+            ? Promise.resolve(Response.json(dictionary('onboarding')))
+            : Promise.reject(new TypeError('Failed to fetch')),
+    );
+    return state;
+}
+
+/** The next page, RETRY_AFTER_MS on, with the file served: one request, and the words show. */
+async function nextPage(i18n: I18n, state: { ok: boolean }) {
+    state.ok = true;
+    const before = requests.length;
+    await act(async () => vi.advanceTimersByTime(RETRY_AFTER_MS + 10));
+    act(() => retryFailedNamespaces(i18n));
+    await settle(i18n);
+    expect(requests.length).toBe(before + 1);
+}
+
+it('tries again on the next page after the component that met the failure went away', async () => {
+    const state = failingThenServing();
+    const i18n = instance();
+    const render = (both: boolean) =>
+        act(() =>
+            root.render(
+                <I18nextProvider i18n={i18n}>
+                    {both && <Title key="first" slot="first" />}
+                    <Title key="second" slot="second" />
+                </I18nextProvider>,
+            ),
+        );
+    render(true);
+    await settle(i18n);
+    expect(host.querySelector('[data-slot]')).toBeNull();
+    render(false);
+    await nextPage(i18n, state);
+    expect(host.querySelector('[data-slot="second"]')?.textContent).toBe('Find your way around Socio');
+    expect(rawKeysIn(host)).toEqual([]);
+});
+
+it('tries again on the next page under StrictMode, mounting after the load already failed', async () => {
+    const state = failingThenServing();
+    const i18n = instance();
+    // A route's clientLoader asked for it, and the load failed, before anything that shows it mounted.
+    await act(async () => {
+        await i18n.loadNamespaces(['onboarding']);
+    });
+    // StrictMode runs the effect, its cleanup, and the effect again.
+    act(() =>
+        root.render(
+            <I18nextProvider i18n={i18n}>
+                <StrictMode>
+                    <Title slot="strict" />
+                </StrictMode>
+            </I18nextProvider>,
+        ),
+    );
+    await settle(i18n);
+    expect(host.querySelector('[data-slot]')).toBeNull();
+    await nextPage(i18n, state);
+    expect(host.querySelector('[data-slot="strict"]')?.textContent).toBe('Find your way around Socio');
+    expect(rawKeysIn(host)).toEqual([]);
+});
 
 it('falls back to en-US where a locale’s file fails and en-US is in', async () => {
     stubFetch(async (url) =>

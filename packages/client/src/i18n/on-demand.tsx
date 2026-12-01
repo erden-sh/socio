@@ -21,52 +21,59 @@ export function hasWords(i18n: I18n, ns: string): boolean {
     });
 }
 
-/** How long after a failed load a component that mounts (the next page) tries again. */
+/** How long a namespace whose load failed waits before the next page, or a component mounting, tries it again. */
 export const RETRY_AFTER_MS = 15_000;
-/** The one retry a failed load gets by itself, this long after it failed. */
-export const RETRY_DELAY_MS = 5_000;
 
-/** When each instance last failed or retried each namespace. */
-const attempts = new WeakMap<object, Map<string, number>>();
+/**
+ * Each instance's namespaces whose load failed, and when each was last
+ * tried. They belong to the instance, not to a component, and nothing
+ * waits on a timer: a retry starts on the next page (`retryFailedNamespaces`,
+ * from I18nRoot) or when a component that needs one mounts, so one that
+ * unmounts (or StrictMode's second effect run) can't cancel it.
+ */
+const failures = new WeakMap<object, Map<string, number>>();
 
-/** Loads `namespaces` again; resolves once that has ended, whatever its result. */
-function reload(i18n: I18n, namespaces: readonly string[]): Promise<void> {
-    return new Promise((resolve) => {
-        try {
-            void Promise.resolve(i18n.reloadResources([...(i18n.languages ?? [])], [...namespaces])).then(
-                () => resolve(),
-                () => resolve(),
-            );
-        } catch {
-            resolve();
-        }
-    });
+const failuresOf = (i18n: I18n) => {
+    const key = (i18n as { __original?: object }).__original ?? i18n;
+    const found = failures.get(key) ?? new Map<string, number>();
+    failures.set(key, found);
+    return found;
+};
+
+/** Loads `ns` again, in the page's language and its fallbacks; never throws. */
+function reload(i18n: I18n, ns: string) {
+    try {
+        void Promise.resolve(i18n.reloadResources([...(i18n.languages ?? [])], [ns])).catch(() => undefined);
+    } catch {
+        // A load that can't start counts as failed; the next page tries again.
+    }
+}
+
+/** Tries `ns` again if its last try is RETRY_AFTER_MS old; records a first failure. */
+function retryIfDue(i18n: I18n, ns: string, failed: Map<string, number>, now: number) {
+    const last = failed.get(ns);
+    if (last === undefined) {
+        failed.set(ns, now);
+    } else if (now - last >= RETRY_AFTER_MS) {
+        failed.set(ns, now);
+        reload(i18n, ns);
+    }
 }
 
 /**
- * What to do about `missing` (namespaces whose load failed): a first
- * failure waits RETRY_DELAY_MS for its one retry ('later'); a later mount
- * (the next page) retries at once when the last try is RETRY_AFTER_MS
- * old ('now'); otherwise nothing yet.
+ * On each page: tries again the namespaces whose load failed (at most
+ * every RETRY_AFTER_MS each), and forgets those that have their words now.
  */
-function retryPlan(i18n: I18n, missing: readonly string[]): 'later' | 'now' | undefined {
-    const key = (i18n as { __original?: object }).__original ?? i18n;
-    const times = attempts.get(key) ?? new Map<string, number>();
-    attempts.set(key, times);
+export function retryFailedNamespaces(i18n: I18n) {
+    const failed = failuresOf(i18n);
     const now = Date.now();
-    if (missing.some((ns) => !times.has(ns))) {
-        for (const ns of missing) {
-            times.set(ns, now);
+    for (const ns of [...failed.keys()]) {
+        if (hasWords(i18n, ns)) {
+            failed.delete(ns);
+        } else {
+            retryIfDue(i18n, ns, failed, now);
         }
-        return 'later';
     }
-    if (missing.some((ns) => now - times.get(ns)! >= RETRY_AFTER_MS)) {
-        for (const ns of missing) {
-            times.set(ns, now);
-        }
-        return 'now';
-    }
-    return undefined;
 }
 
 /**
@@ -76,8 +83,8 @@ function retryPlan(i18n: I18n, missing: readonly string[]): 'later' | 'now' | un
  * instance has no backend, so it would call a missing namespace ready and
  * render its keys, which the browser (still loading it) wouldn't match.
  * A load that failed (an auth proxy's redirect, the network) keeps it
- * false, never keys: it is retried once a little later, and again when
- * the next page mounts a component that needs it (`RETRY_AFTER_MS`).
+ * false, never keys: the next page, or a component that needs it
+ * mounting, tries it again (at most every `RETRY_AFTER_MS`).
  * For a component that shows something else meanwhile (a loading state);
  * `onDemand` renders nothing instead.
  */
@@ -92,25 +99,19 @@ export function useOnDemand(namespaces: Namespaces): boolean {
     const failed = hydrated && missing.length > 0;
     const missingKey = missing.join(' ');
     useEffect(() => {
-        if (!failed) {
-            return;
+        if (failed) {
+            const failures = failuresOf(i18n);
+            const now = Date.now();
+            for (const ns of missingKey.split(' ')) {
+                retryIfDue(i18n, ns, failures, now);
+            }
         }
-        let alive = true;
-        const missing = missingKey.split(' ');
-        const again = () => void reload(i18n, missing).then(() => alive && setAttempt((n) => n + 1));
-        const plan = retryPlan(i18n, missing);
-        if (plan === 'now') {
-            again();
-        }
-        const timer = plan === 'later' ? setTimeout(again, RETRY_DELAY_MS) : undefined;
-        return () => {
-            alive = false;
-            clearTimeout(timer);
-        };
     }, [failed, i18n, missingKey]);
-    // A retry another component started ends here too.
+    const worded = hydrated && ready && !failed;
+    // Until its words are in, any load ending (a retry another component
+    // started too) renders it again.
     useEffect(() => {
-        if (!failed) {
+        if (worded || !hydrated) {
             return;
         }
         const update = () => setAttempt((n) => n + 1);
@@ -120,8 +121,8 @@ export function useOnDemand(namespaces: Namespaces): boolean {
             i18n.off('loaded', update);
             i18n.off('failedLoading', update);
         };
-    }, [failed, i18n]);
-    return hydrated && ready && !failed;
+    }, [worded, hydrated, i18n]);
+    return worded;
 }
 
 /**
