@@ -19,6 +19,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
     activePreviews,
     buildArgs,
+    githubRepo,
+    prKey,
     makeReadable,
     previewEnv,
     PREVIEW_HOME,
@@ -351,10 +353,10 @@ describe('selectPrunable', () => {
 
     it('picks previews past the TTL and those whose PR is merged or closed', () => {
         const prStates = new Map([
-            [1, 'MERGED'],
-            [2, 'OPEN'],
-            [3, 'OPEN'],
-            [4, 'CLOSED'],
+            ['#1', 'MERGED'],
+            ['#2', 'OPEN'],
+            ['#3', 'OPEN'],
+            ['#4', 'CLOSED'],
         ]);
         const chosen = selectPrunable(records, { now, ttlMs: 72 * HOUR, prStates });
         expect(chosen.map(({ record, reason }) => [record.name, reason])).toEqual([
@@ -682,7 +684,7 @@ exit 0
             waiting.catch(() => {});
             return { waiting, exited, child };
         };
-        return { state, cli, object, dockerLog, start };
+        return { state, env, cli, object, dockerLog, start };
     };
     const record = (fields: Partial<PreviewRecord> = {}) =>
         makeRecord({
@@ -819,6 +821,29 @@ exit 0
         expect(result.stdout + result.stderr).not.toMatch(/\u001b|\u0007/);
         expect(result.stdout).toMatch(/hello/);
     }, 20_000);
+
+    it('prune asks gh about the recorded repository only, never GH_REPO', () => {
+        const { state, env } = setup('ok');
+        const bin = join(root, 'bin');
+        writeFileSync(
+            join(bin, 'gh'),
+            '#!/bin/sh\nif [ "$1" = --version ]; then echo gh 2; exit 0; fi\necho "$* GH_REPO=${GH_REPO:-unset}" >> "$FAKE_ROOT/gh.log"\necho MERGED\n',
+        );
+        chmodSync(join(bin, 'gh'), 0o755);
+        writeRecord(state, record({ name: 'pr-7', pr: 7, repo: 'example-org/app' }));
+        writeRecord(state, record({ name: 'pr-8', pr: 8, port: 47101 })); // made before records had a repository
+        const result = spawnSync(
+            process.execPath,
+            [join(import.meta.dirname, '..', 'scripts', 'preview', 'preview.mjs'), 'prune'],
+            { env: { ...env, GH_REPO: 'attacker/other' }, encoding: 'utf8', timeout: 30_000 },
+        );
+        expect(result.status, result.stderr).toBe(0);
+        const asked = readFileSync(join(root, 'gh.log'), 'utf8');
+        expect(asked).toBe('pr view 7 --json state --jq .state --repo example-org/app GH_REPO=unset\n');
+        expect(result.stdout).toMatch(/Removed pr-7: PR #7 is merged/);
+        expect(result.stdout).toMatch(/No repository recorded for pr-8: pruned by age only/);
+        expect(readRecord(state, 'pr-8')).toBeDefined();
+    });
 
     it('SOCIO_PREVIEW_KEEP_FAILED keeps the started preview container, and nothing else', async () => {
         const { start, dockerLog } = setup('build-ok');
@@ -1192,18 +1217,23 @@ describe('names, ownership and trusted inputs', () => {
             }
         });
 
-        it('refuses links out of a tree and accepts links inside it', () => {
+        it('refuses every link in the tools folder, the alias-then-dot-dot escape included', () => {
             dir = mkdtempSync(join(tmpdir(), 'preview-tree-'));
             const tree = join(dir, 'tools');
             mkdirSync(join(tree, 'a', 'b'), { recursive: true });
             writeFileSync(join(tree, 'a', 'b', 'file'), 'x');
-            symlinkSync('b/file', join(tree, 'a', 'inside'));
+            writeFileSync(join(dir, 'outside'), 'secret');
             expect(() => checkTree(tree)).not.toThrow();
-            symlinkSync(join(dir, 'victim'), join(tree, '.ready'));
-            expect(() => checkTree(tree)).toThrow(/\.ready is a link out of/);
-            rmSync(join(tree, '.ready'));
-            symlinkSync('../../../victim', join(tree, 'a', 'up'));
-            expect(() => checkTree(tree)).toThrow(/a\/up is a link out of/);
+            // `alias -> .` and `escape -> alias/../outside`: read as text, the second stays inside; resolved, it doesn't.
+            symlinkSync('.', join(tree, 'alias'));
+            symlinkSync('alias/../outside', join(tree, 'escape'));
+            expect(readFileSync(join(tree, 'escape'), 'utf8')).toBe('secret');
+            expect(() => checkTree(tree)).toThrow(/is a link; the tools folder may hold none/);
+            rmSync(join(tree, 'alias'));
+            rmSync(join(tree, 'escape'));
+            // Even a link that stays inside is refused: the tools layout has none.
+            symlinkSync('b/file', join(tree, 'a', 'inside'));
+            expect(() => checkTree(tree)).toThrow(/a\/inside is a link/);
         });
 
         it('never writes through a link', () => {
@@ -1378,7 +1408,7 @@ describe('prune, again under the lock', () => {
         const merged = recheckPrunable(
             old,
             { ...old },
-            { now, ttlMs: 1000 * HOUR, prStates: new Map([[7, 'MERGED']]) },
+            { now, ttlMs: 1000 * HOUR, prStates: new Map([['#7', 'MERGED']]) },
         );
         expect(merged).toEqual({ reason: 'PR #7 is merged' });
         expect(recheckPrunable(old, { ...old }, { now, ttlMs: 1000 * HOUR }).skip).toMatch(/no longer due/);
@@ -1575,5 +1605,23 @@ describe('the preview’s writable paths and readable build', () => {
         } finally {
             rmSync(dir, { recursive: true, force: true });
         }
+    });
+});
+
+describe('GitHub repositories', () => {
+    it('reads owner/name from a remote URL, and nothing else', () => {
+        expect(githubRepo('https://github.com/erden-sh/socio.git')).toBe('erden-sh/socio');
+        expect(githubRepo('https://github.com/erden-sh/socio')).toBe('erden-sh/socio');
+        expect(githubRepo('git@github.com:erden-sh/socio.git')).toBe('erden-sh/socio');
+        expect(githubRepo('ssh://git@github.com/erden-sh/socio.git')).toBe('erden-sh/socio');
+        expect(githubRepo('https://gitlab.example.com/a/b.git')).toBeUndefined();
+        expect(githubRepo('https://github.com/a/b/c')).toBeUndefined();
+        expect(githubRepo('https://github.com/../b')).toBeUndefined();
+        expect(githubRepo('/srv/repo')).toBeUndefined();
+    });
+
+    it('keys PR states by repository and number', () => {
+        expect(prKey({ repo: 'a/b', pr: 7 })).toBe('a/b#7');
+        expect(prKey({ pr: 7 })).toBe('#7');
     });
 });

@@ -60,6 +60,8 @@ import {
     previewName,
     ownership,
     pnpmSpec,
+    githubRepo,
+    prKey,
     previewEnv,
     previewStates,
     printable,
@@ -103,9 +105,14 @@ const log = (line) => console.log(line);
  * holding the lock. Returns `{ status, stdout, stderr, timedOut }`, never
  * throws; `status` is -1 when the command couldn't run or was killed.
  */
-function exec(command, args, { input, cwd = repoRoot, timeoutMs = 15 * 60_000, stdio = 'pipe' } = {}) {
+function exec(
+    command,
+    args,
+    { input, cwd = repoRoot, timeoutMs = 15 * 60_000, stdio = 'pipe', env = process.env } = {},
+) {
     const result = spawnSync(command, args, {
         cwd,
+        env,
         input,
         encoding: 'utf8',
         maxBuffer: 64 * 1024 * 1024,
@@ -125,8 +132,8 @@ function exec(command, args, { input, cwd = repoRoot, timeoutMs = 15 * 60_000, s
 }
 
 /** Runs a command; returns its stdout, or throws with its stderr's last lines (or undefined with allowFail). */
-function run(command, args, { input, cwd, quiet = false, allowFail = false, timeoutMs } = {}) {
-    const result = exec(command, args, { input, cwd, timeoutMs });
+function run(command, args, { input, cwd, quiet = false, allowFail = false, timeoutMs, env } = {}) {
+    const result = exec(command, args, { input, cwd, timeoutMs, env });
     if (result.status !== 0) {
         if (allowFail) {
             return undefined;
@@ -140,6 +147,22 @@ function run(command, args, { input, cwd, quiet = false, allowFail = false, time
 }
 const docker = (args, options) => run('docker', args, options);
 const git = (args, options) => run('git', args, options);
+
+/**
+ * gh, always told the repository (`--repo owner/name`) and never reading
+ * GH_REPO or the current checkout's remotes for it. Undefined when there is
+ * no repository or gh can't answer.
+ */
+function gh(repo, args) {
+    if (!repo || !has('gh')) {
+        return undefined;
+    }
+    const { GH_REPO: _ignored, ...env } = process.env;
+    return run('gh', [...args, '--repo', repo], { allowFail: true, timeoutMs: 60_000, env });
+}
+
+/** The GitHub repository the configured remote points at (`owner/name`), or undefined. */
+const remoteRepo = (ctx) => githubRepo(git(['remote', 'get-url', ctx.settings.remote], { allowFail: true }) ?? '');
 const has = (command) => exec(command, ['--version'], { timeoutMs: 30_000 }).status === 0;
 
 function context() {
@@ -403,14 +426,15 @@ function remoteSha(remote, ref) {
  */
 function resolveSource(ctx, target) {
     const { remote } = ctx.settings;
+    const repo = remoteRepo(ctx);
     if (target.pr !== undefined) {
         let ref = `pull/${target.pr}/head`;
-        if (has('gh')) {
-            const view = run('gh', ['pr', 'view', String(target.pr), '--json', 'headRefName,state'], {
-                allowFail: true,
-            });
-            if (view) {
+        const view = gh(repo, ['pr', 'view', String(target.pr), '--json', 'headRefName,state']);
+        if (view) {
+            try {
                 ref = JSON.parse(view).headRefName || ref;
+            } catch {
+                // keep pull/N/head
             }
         }
         const sha = remoteSha(remote, `refs/pull/${target.pr}/head`);
@@ -418,7 +442,7 @@ function resolveSource(ctx, target) {
             throw new UsageError(`${remote} has no pull request #${target.pr}.`);
         }
         git(['fetch', '--quiet', '--no-write-fetch-head', remote, `refs/pull/${target.pr}/head`]);
-        return { kind: 'pr', ref, sha, pr: target.pr };
+        return { kind: 'pr', ref, sha, pr: target.pr, repo };
     }
     if (target.ref !== undefined) {
         const sha = remoteSha(remote, target.ref);
@@ -1162,6 +1186,8 @@ async function up(ctx, target, options) {
                 created: now,
                 pr: source.pr,
                 kind: source.kind,
+                // The PR's repository, so prune asks gh about this repository's PR #N and no other.
+                ...(source.repo ? { repo: source.repo } : {}),
                 updated: now,
                 image: built.image,
                 container: containerName(name),
@@ -1385,13 +1411,21 @@ async function logs(name, options) {
     process.exitCode = status === 0 ? 0 : 1;
 }
 
-/** GitHub's state of each PR (OPEN, MERGED, CLOSED); PRs gh can't read are left out. */
-function prStates(numbers) {
+/**
+ * GitHub's state of each PR preview's PR (OPEN, MERGED, CLOSED), by prKey,
+ * asked of the repository stored in its record. A record without one (made
+ * before records had it, or from a remote that isn't GitHub) is left out,
+ * and so pruned by age only.
+ */
+function prStates(records) {
     const result = new Map();
-    for (const pr of new Set(numbers)) {
-        const out = run('gh', ['pr', 'view', String(pr), '--json', 'state', '--jq', '.state'], { allowFail: true });
-        if (out?.trim()) {
-            result.set(pr, out.trim());
+    for (const record of records) {
+        if (record.pr === null || typeof record.repo !== 'string') {
+            continue;
+        }
+        const out = gh(record.repo, ['pr', 'view', String(record.pr), '--json', 'state', '--jq', '.state'])?.trim();
+        if (out && /^(OPEN|MERGED|CLOSED)$/.test(out)) {
+            result.set(prKey(record), out);
         }
     }
     return result;
@@ -1400,11 +1434,17 @@ function prStates(numbers) {
 async function prune(ctx, options) {
     const ttlMs = options.ttl ? parseDuration(options.ttl) : ctx.settings.ttlMs;
     const records = readRecords(ctx.state, log);
-    const prs = records.filter((record) => record.pr !== null).map((record) => record.pr);
+    const prPreviews = records.filter((record) => record.pr !== null);
     let states = new Map();
-    if (prs.length && !options['no-gh']) {
+    if (prPreviews.length && !options['no-gh']) {
         if (has('gh')) {
-            states = prStates(prs);
+            states = prStates(prPreviews);
+            const unknown = prPreviews.filter((record) => typeof record.repo !== 'string');
+            if (unknown.length) {
+                log(
+                    `No repository recorded for ${unknown.map((record) => record.name).join(', ')}: pruned by age only.`,
+                );
+            }
         } else {
             log('gh is not installed: PR previews are pruned by age only.');
         }

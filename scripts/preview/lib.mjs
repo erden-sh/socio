@@ -12,13 +12,12 @@ import {
     openSync,
     readdirSync,
     readFileSync,
-    readlinkSync,
     renameSync,
     rmSync,
     writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 
 export const COMMANDS = ['up', 'ls', 'update', 'reset', 'down', 'logs', 'prune', 'help'];
 
@@ -382,7 +381,9 @@ export function isRecord(value) {
         typeof value.sha === 'string' &&
         typeof value.created === 'string' &&
         !Number.isNaN(Date.parse(value.created)) &&
-        (value.pr === null || Number.isInteger(value.pr))
+        (value.pr === null || Number.isInteger(value.pr)) &&
+        (value.repo === undefined ||
+            (typeof value.repo === 'string' && githubRepo(`https://github.com/${value.repo}`) === value.repo))
     );
 }
 
@@ -504,10 +505,11 @@ export function removeRecord(state, name) {
  * GitHub's state, OPEN, MERGED or CLOSED; a PR missing from it is kept).
  */
 export function selectPrunable(records, { now, ttlMs, prStates = new Map() }) {
+    // prStates: by prKey (the PR's repository and number).
     const chosen = [];
     for (const record of records) {
         const age = now - Date.parse(record.created);
-        const state = record.pr === null ? undefined : prStates.get(record.pr);
+        const state = record.pr === null ? undefined : prStates.get(prKey(record));
         if (state === 'MERGED' || state === 'CLOSED') {
             chosen.push({ record, reason: `PR #${record.pr} is ${state.toLowerCase()}` });
         } else if (age > ttlMs) {
@@ -732,9 +734,10 @@ export function writeNew(path, data, mode = 0o644) {
 }
 
 /**
- * Checks a tree a container wrote before the host uses it: only folders,
- * regular files and symlinks that resolve inside the tree (their targets
- * read as text, never followed). Throws naming the first offending path.
+ * Checks a tree a container wrote before the host uses it: only folders and
+ * regular files. Links are refused outright, whatever they point at (the
+ * tools layout has none), so no target is ever interpreted. Throws naming
+ * the first offending path.
  */
 export function checkTree(root) {
     const top = resolve(root);
@@ -745,12 +748,7 @@ export function checkTree(root) {
             if (stat.isDirectory()) {
                 walk(path);
             } else if (stat.isSymbolicLink()) {
-                const target = readlinkSync(path);
-                const lands = isAbsolute(target) ? target : resolve(dirname(path), target);
-                const inside = relative(top, lands);
-                if (isAbsolute(target) || inside.startsWith('..') || isAbsolute(inside)) {
-                    throw new Error(`${relative(top, path)} is a link out of ${top}.`);
-                }
+                throw new Error(`${relative(top, path)} is a link; the tools folder may hold none.`);
             } else if (!stat.isFile()) {
                 throw new Error(`${relative(top, path)} isn't a file or folder.`);
             }
@@ -1050,4 +1048,22 @@ export function makeReadable(root) {
         }
     };
     walk(root);
+}
+
+/** A PR preview's key in prune's PR states: its repository and number (`owner/name#7`, or `#7` without one). */
+export const prKey = (record) => `${record.repo ?? ''}#${record.pr}`;
+
+/**
+ * The GitHub repository (`owner/name`) a git remote URL points at, or
+ * undefined when it isn't a GitHub URL. Stored in each record, so gh is
+ * always told which repository (never GH_REPO or the current checkout).
+ */
+export function githubRepo(url) {
+    const match =
+        /^(?:https:\/\/(?:[^@/]+@)?github\.com\/|ssh:\/\/git@github\.com\/|git@github\.com:)([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/.exec(
+            String(url).trim(),
+        );
+    return match && !['.', '..'].includes(match[1]) && !['.', '..'].includes(match[2])
+        ? `${match[1]}/${match[2]}`
+        : undefined;
 }

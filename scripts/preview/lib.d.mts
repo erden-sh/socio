@@ -12,6 +12,8 @@ export interface PreviewRecord {
     url: string;
     created: string;
     pr: number | null;
+    /** The PR's GitHub repository (`owner/name`), for PR previews from a GitHub remote. */
+    repo?: string;
     [key: string]: unknown;
 }
 
@@ -75,7 +77,7 @@ export function writeRecord(state: string, record: PreviewRecord): string;
 export function removeRecord(state: string, name: string): void;
 export function selectPrunable(
     records: PreviewRecord[],
-    options: { now: number; ttlMs: number; prStates?: Map<number, string> },
+    options: { now: number; ttlMs: number; prStates?: Map<string, string> },
 ): { record: PreviewRecord; reason: string }[];
 export function formatAge(ms: number): string;
 export function containerName(name: string): string;
@@ -152,7 +154,7 @@ export function runArgs(options: {
 export function recheckPrunable(
     chosen: PreviewRecord,
     current: unknown,
-    options: { now: number; ttlMs: number; prStates?: Map<number, string> },
+    options: { now: number; ttlMs: number; prStates?: Map<string, string> },
 ): { reason: string; skip?: undefined } | { skip: string; reason?: undefined };
 export function cappedWriter(write: (chunk: Buffer) => void, max: number, note?: string): (chunk: Buffer) => void;
 export function toolsContainerName(key: string): string;
@@ -161,3 +163,5 @@ export function previewStates(text: string): Map<string, string>;
 export const PREVIEW_HOME: string;
 export function previewEnv(appOrigin: string): Record<string, string>;
 export function makeReadable(root: string): void;
+export function prKey(record: { repo?: unknown; pr: number | null }): string;
+export function githubRepo(url: string): string | undefined;
