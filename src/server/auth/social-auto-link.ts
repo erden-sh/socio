@@ -148,32 +148,3 @@ function serviceAccount(db: DatabaseSync, appUserId: string) {
     const table = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'service_accounts'").get();
     return !!table && !!db.prepare('SELECT 1 FROM service_accounts WHERE userId = ?').get(appUserId);
 }
-
-const NAMES: Record<SocialProvider, string> = { google: 'Google', apple: 'Apple' };
-
-/** The email the person gets after an automatic link: what happened, where to undo it, whom to tell. */
-export function autoLinkNotice(provider: SocialProvider, origin: string) {
-    const name = NAMES[provider];
-    return {
-        subject: `${name} sign-in was added to your Socio account`,
-        text: [
-            `${name} sign-in was added to your Socio account at ${origin}.`,
-            `Someone signed in with a ${name} account that uses this email address, and ${name} confirmed the address, so it was linked to your account.`,
-            `You can remove it under Settings → Account: ${origin}/settings/account#sign-in-methods`,
-            `If this wasn't you, contact an admin of your workspace.`,
-        ].join('\n\n'),
-    };
-}
-
-/** The email with a code to add the provider to the account: it is the notice too. */
-export function autoLinkCodeEmail(provider: SocialProvider, origin: string, code: string, minutes: number) {
-    const name = NAMES[provider];
-    return {
-        subject: `Your code to add ${name} sign-in to Socio`,
-        text: [
-            `Enter this code to add ${name} sign-in to your Socio account at ${origin}:`,
-            `${code.slice(0, 3)} ${code.slice(3)}`,
-            `It works for ${minutes} minutes. If this wasn't you, ignore this email.`,
-        ].join('\n\n'),
-    };
-}

@@ -18,16 +18,10 @@ import {
     type SocialProvider,
 } from '@socio/shared/device-sign-in';
 
+import type { AccountMail, RenderedMail } from './account-mail.js';
 import type { SocialVerifier } from './contract.js';
 import type { Mailer } from './mailer.js';
-import {
-    autoLinkAccount,
-    autoLinkCodeEmail,
-    autoLinkNotice,
-    redactedEmail,
-    statedAddress,
-    type StatedEmail,
-} from './social-auto-link.js';
+import { autoLinkAccount, redactedEmail, statedAddress, type StatedEmail } from './social-auto-link.js';
 
 /**
  * The Socio app's native Google and Apple sign-in (CB-570). The app asks
@@ -255,6 +249,8 @@ export class SocialSignIn {
             log: (line: string) => void;
             /** The account mailer: without one, no link is made automatically (its notice couldn't go). */
             mailer?: () => Mailer | undefined;
+            /** An email to this address in its account's language, looked up as it goes out. */
+            render: (to: string, mail: AccountMail) => RenderedMail;
             /** This server's origin, for the notice. */
             origin?: string;
         },
@@ -629,13 +625,20 @@ export class SocialSignIn {
             return found;
         }
         const { accountId, pendingId, to } = found;
-        const notice = autoLinkNotice(provider, this.deps.origin!);
         let timer: ReturnType<typeof setTimeout> | undefined;
         const sent = await Promise.race([
-            mailer!.send({ to, ...notice }).then(
-                () => true,
-                () => false,
-            ),
+            // Written as it goes: a failure to write it is a failure to send it.
+            Promise.resolve()
+                .then(() =>
+                    mailer!.send({
+                        to,
+                        ...this.deps.render(to, { kind: 'socialLinked', provider, origin: this.deps.origin! }),
+                    }),
+                )
+                .then(
+                    () => true,
+                    () => false,
+                ),
             new Promise<false>((resolve) => {
                 timer = setTimeout(() => resolve(false), this.noticeMs);
             }),
@@ -686,10 +689,23 @@ export class SocialSignIn {
         }
         let timer: ReturnType<typeof setTimeout> | undefined;
         const sent = await Promise.race([
-            mailer.send({ to, ...autoLinkCodeEmail(provider, this.deps.origin, code, PENDING_LINK_MS / 60_000) }).then(
-                () => true,
-                () => false,
-            ),
+            Promise.resolve()
+                .then(() =>
+                    mailer.send({
+                        to,
+                        ...this.deps.render(to, {
+                            kind: 'socialCode',
+                            provider,
+                            origin: this.deps.origin!,
+                            code,
+                            minutes: PENDING_LINK_MS / 60_000,
+                        }),
+                    }),
+                )
+                .then(
+                    () => true,
+                    () => false,
+                ),
             new Promise<false>((resolve) => {
                 timer = setTimeout(() => resolve(false), this.noticeMs);
             }),

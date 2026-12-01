@@ -25,6 +25,7 @@ import { catalogsFromEnv, pluginOAuthScopes } from '../plugins/catalog.js';
 
 import { LegacyConfig } from './base.js';
 import type { PlatformConfig } from './config.js';
+import { serverText } from './i18n.js';
 
 /**
  * Connected agents' side of Better Auth (CB-90), from agents/: the OAuth
@@ -58,6 +59,9 @@ export function authFromEnv(
         ...rest,
         agents: agentAuthorization(cimd),
         pluginScopes: (vars) => pluginOAuthScopes(catalogsFromEnv(vars)),
+        // Account email before the workspace is open (`mountSignIn` adds the
+        // people's saved languages): the request's language, else en-US.
+        text: serverText(() => null),
     });
 }
 

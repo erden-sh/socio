@@ -2,7 +2,7 @@ import type { i18n, Resource } from 'i18next';
 
 import { createI18n } from '@socio/i18n';
 import { eligibleLocales, explicitLocales, namespaceEntry, type I18nManifest } from '@socio/i18n/manifest';
-import { negotiateLocale } from '@socio/i18n/negotiate';
+import { negotiateLocale, resolveRequestLocale, type LocaleSources } from '@socio/i18n/negotiate';
 import { SOURCE_LOCALE, isSupportedLocale, resolutionChain } from '@socio/i18n/registry';
 
 import type {
@@ -15,7 +15,7 @@ import type {
 } from './contract.js';
 
 /** What the server writes from, and `common` for the nested product name (`$t(common:product)`). */
-const NAMESPACES: readonly (ServerNamespace | 'common')[] = ['notifications', 'telegram.bot', 'common'];
+const NAMESPACES: readonly (ServerNamespace | 'common')[] = ['notifications', 'telegram.bot', 'emails', 'common'];
 
 export interface ServerTextOptions {
     /** The dictionaries: the process's catalog (`processI18nCatalog`), over the build's dist/i18n. */
@@ -95,6 +95,13 @@ export function createServerText(options: ServerTextOptions): ServerTextShape {
         return translate(key, { ...values, interpolation: { escapeValue: format === 'html' } });
     };
 
+    const localeForRequest = (sources: Omit<LocaleSources, 'preference'>, userId?: string | null) =>
+        resolveRequestLocale(
+            { ...sources, preference: userId ? options.preference(userId) : null },
+            eligibleLocales(read()),
+            choosable(),
+        );
+
     return {
         localeFor,
         // Never the pseudo-locale: only a preference names it, as on the web.
@@ -103,6 +110,7 @@ export function createServerText(options: ServerTextOptions): ServerTextShape {
                 tags.filter((tag): tag is string => !!tag),
                 eligibleLocales(read()),
             ),
+        localeForRequest,
         t,
         tFor: (userId, format = 'html') => {
             const locale = localeFor(userId);
