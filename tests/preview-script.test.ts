@@ -492,6 +492,7 @@ describe('the preview command with a stand-in docker', () => {
         const bin = join(root, 'bin');
         const state = join(root, 'state');
         mkdirSync(bin);
+        mkdirSync(join(root, 'no-git'));
         mkdirSync(join(root, 'captured'));
         writeFileSync(
             join(bin, 'docker'),
@@ -550,6 +551,12 @@ run)
         mkdir -p "$tools/corepack/v1/pnpm/10.15.0/bin"
         echo "// pnpm" > "$tools/corepack/v1/pnpm/10.15.0/bin/pnpm.cjs"
         rm -f "$objects/$name" ;;
+    socio-preview-run-*)
+        if [ "$FAKE_MODE" = slow-launch ]; then
+            # Docker has made the container but \`docker run\` hasn't returned yet.
+            echo launching > "$FAKE_ROOT/launching"
+            sleep 60
+        fi ;;
     socio-preview-build-*)
         # A build that runs until it is stopped.
         echo started > "$FAKE_ROOT/build-started"
@@ -571,6 +578,9 @@ exit 0
             SOCIO_PREVIEW_WORK: join(root, 'work'),
             SOCIO_PREVIEW_CONFIG: join(root, 'no-config.env'),
             SOCIO_PREVIEW_MAX_LOAD: '100000',
+            // As in CI, where the tests run on a copy without .git: no command may need this checkout's git.
+            SOCIO_PREVIEW_REPO: join(root, 'no-git'),
+            GIT_CEILING_DIRECTORIES: root,
         };
         const cli = (...args: string[]) =>
             spawnSync(
@@ -762,6 +772,22 @@ exit 0
         // The lock went with the process: the next command doesn't wait.
         const next = cli('ls');
         expect(next.stdout).not.toMatch(/Waiting/);
+    }, 30_000);
+
+    it('SIGTERM while `docker run` is still launching the preview removes the container it made', async () => {
+        const { state, start, object, dockerLog } = setup('slow-launch');
+        object('socio-preview-run-pr-7', 'pr-7');
+        object('socio-preview-data-pr-7', 'pr-7');
+        writeRecord(state, record());
+        mkdirSync(join(root, 'work', 'previews', 'pr-7', 'app'), { recursive: true });
+        const resetting = start(/./, 'reset', '7', '--no-seed');
+        await until(() => existsSync(join(root, 'launching')));
+        resetting.child.kill('SIGTERM');
+        const result = await resetting.exited;
+        expect(result.status, result.stderr).toBe(143);
+        expect(result.stderr).toMatch(/Stopped and removed socio-preview-run-pr-7/);
+        expect(existsSync(join(root, 'objects', 'socio-preview-run-pr-7'))).toBe(false);
+        expect(dockerLog().split(/^run --detach/m)[1]).toMatch(/^rm -f socio-preview-run-pr-7$/m);
     }, 30_000);
 
     it('SIGTERM during a build stops and removes the build container before exiting', async () => {

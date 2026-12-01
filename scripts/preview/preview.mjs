@@ -184,11 +184,14 @@ const paths = (ctx, name) => ({
  * Resolves with `{ code, timedOut, removal }`, `removal` saying why the
  * container couldn't be confirmed gone.
  */
-function runContainer({ kind, name, args, timeoutMs, write = () => {} }) {
+function runContainer({ kind, name, args, timeoutMs, write = () => {}, keep = false }) {
     return new Promise((done) => {
-        const child = spawn('docker', args, { stdio: ['ignore', 'pipe', 'pipe'] });
+        // Registered before it is launched: a signal from here on removes it by name and label.
         const key = `${kind}:${name}`;
-        active.set(key, { kind, name, child });
+        const entry = { kind, name };
+        active.set(key, entry);
+        const child = spawn('docker', args, { stdio: ['ignore', 'pipe', 'pipe'] });
+        entry.child = child;
         child.stdout.on('data', write);
         child.stderr.on('data', write);
         let timedOut = false;
@@ -205,7 +208,12 @@ function runContainer({ kind, name, args, timeoutMs, write = () => {} }) {
             }
             settled = true;
             clearTimeout(timer);
-            active.delete(key);
+            if (keep) {
+                // A detached container outlives its `docker run`: still ours to clean up on a signal.
+                active.set(key, { kind, name });
+            } else {
+                active.delete(key);
+            }
             done({ code, timedOut, removal });
         };
         child.on('error', () => finish(1));
@@ -217,12 +225,12 @@ function runContainer({ kind, name, args, timeoutMs, write = () => {} }) {
 const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
 /**
- * Removes one of the preview's objects and checks it is gone, twice, a
+ * Removes one of the preview's objects and checks it is gone, three times a
  * second apart: a docker client killed just before may still have had it
  * created. Returns undefined when gone, else why not.
  */
 function removeConfirmed(name, kind) {
-    for (let round = 0; round < 2; round++) {
+    for (let round = 0; round < 3; round++) {
         if (round) {
             pause(1000);
         }
@@ -619,7 +627,7 @@ function writeModelEnv(ctx, name, source) {
 }
 
 /** Starts the preview's container on its build, data volume and port. */
-function startContainer(ctx, record) {
+async function startContainer(ctx, record) {
     const p = paths(ctx, record.name);
     const { appOrigin } = previewOrigins({ host: ctx.settings.host, port: record.port, publicUrl: record.publicUrl });
     const env = {
@@ -640,18 +648,32 @@ function startContainer(ctx, record) {
         COPILOTKIT_TELEMETRY_SAMPLE_RATE: '0',
     };
     removeOrThrow(record.name, 'run');
-    docker(
-        runArgs({
+    let output = '';
+    const envFiles = [p.secrets, ...(record.modelEnv ? [writeModelEnv(ctx, record.name, record.modelEnv)] : [])];
+    // Tracked before it is launched, and launched without blocking: a signal
+    // at any point, even before `docker run` returns, finds it by name and
+    // label and removes it. It stays tracked until this command is done.
+    const launched = await runContainer({
+        kind: 'run',
+        name: record.name,
+        args: runArgs({
             name: record.name,
             image: record.image,
             settings: ctx.settings,
             port: record.port,
             app: p.app,
-            envFiles: [p.secrets, ...(record.modelEnv ? [writeModelEnv(ctx, record.name, record.modelEnv)] : [])],
+            envFiles,
             env,
         }),
-    );
-    active.set(`run:${record.name}`, { kind: 'run', name: record.name });
+        timeoutMs: 2 * 60_000,
+        keep: true,
+        write: (chunk) => (output = `${output}${chunk}`.slice(-2000)),
+    });
+    if (launched.code !== 0) {
+        throw new Error(
+            `Starting ${containerName(record.name)} failed (${launched.timedOut ? 'timed out' : `exit ${launched.code}`}): ${printable(output.trim())}`,
+        );
+    }
 }
 
 const localBase = (ctx, port) =>
@@ -926,7 +948,8 @@ function printReady(ctx, record) {
 
 async function up(ctx, target, options) {
     requireDocker();
-    const branch = target.local ? git(['rev-parse', '--abbrev-ref', 'HEAD']).trim() : undefined;
+    // The branch only names a working-tree preview without --name.
+    const branch = target.local && !options.name ? git(['rev-parse', '--abbrev-ref', 'HEAD']).trim() : undefined;
     const name = previewName(target, { name: options.name, branch });
     const modelEnv = options['model-env'] ? checkModelEnv(options['model-env']).path : undefined;
     await withLock(ctx, `up ${name}`, async () => {
@@ -980,7 +1003,7 @@ async function up(ctx, target, options) {
             });
             writeRecord(ctx.state, record);
             log(`Starting ${containerName(name)} on port ${port}…`);
-            startContainer(ctx, record);
+            await startContainer(ctx, record);
             await waitHealthy(ctx, record);
             const account = createOwner(ctx, record);
             if (!options['no-seed']) {
@@ -1026,7 +1049,7 @@ async function update(ctx, name) {
             updated: new Date().toISOString(),
         });
         writeRecord(ctx.state, next);
-        startContainer(ctx, next);
+        await startContainer(ctx, next);
         await waitHealthy(ctx, next);
         log(`Preview ${name} is on ${source.sha.slice(0, 9)}, with its data: ${next.url}`);
     });
@@ -1058,7 +1081,7 @@ async function reset(ctx, name, options) {
         createVolume(name);
         const next = makeRecord({ ...record, updated: new Date().toISOString() });
         writeRecord(ctx.state, next);
-        startContainer(ctx, next);
+        await startContainer(ctx, next);
         await waitHealthy(ctx, next);
         const account = createOwner(ctx, next);
         if (!options['no-seed']) {
