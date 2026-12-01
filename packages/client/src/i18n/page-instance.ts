@@ -8,6 +8,8 @@ import { createReactI18n } from '@socio/i18n/react';
 import { localeDir } from '@socio/i18n/registry';
 import type { PageI18n } from '@socio/shared/web/web';
 
+import { trackLoadFailures } from './on-demand';
+
 /**
  * The page's i18next instance. On the server, one per render, from what
  * the loaders inlined. In the browser, one for the page (`I18nRoot` keeps
@@ -75,6 +77,7 @@ export function pageInstance(page: PageI18n): I18n {
     const instance = create(page, inBrowser);
     if (inBrowser) {
         logMissingKeys();
+        trackLoadFailures(instance);
         browserInstance = instance;
     }
     return instance;

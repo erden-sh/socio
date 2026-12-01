@@ -248,6 +248,57 @@ it('tries again on the next page under StrictMode, mounting after the load alrea
     expect(rawKeysIn(host)).toEqual([]);
 });
 
+it('tries again on the next page after a load that failed with nothing mounted to see it', async () => {
+    const state = failingThenServing();
+    let fail!: () => void;
+    const failing = new Promise<void>((resolve) => (fail = resolve));
+    const fetchNow = globalThis.fetch;
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+        if (!state.ok) {
+            await failing;
+        }
+        return fetchNow(url, init);
+    });
+    const i18n = instance();
+    const show = (shown: boolean) =>
+        act(() => root.render(<I18nextProvider i18n={i18n}>{shown && <Title slot="late" />}</I18nextProvider>));
+    show(true);
+    await settle(i18n);
+    // Away before the file answers; then it fails.
+    show(false);
+    fail();
+    await settle(i18n);
+    await nextPage(i18n, state);
+    show(true);
+    await settle(i18n);
+    expect(host.querySelector('[data-slot="late"]')?.textContent).toBe('Find your way around Socio');
+    expect(rawKeysIn(host)).toEqual([]);
+});
+
+it('shows nothing where a locale’s file is sparse and en-US’s failed to load, never the missing keys', async () => {
+    stubFetch(async (url) =>
+        url.includes('/es-US/')
+            ? Response.json({ offer: { label: 'Primeros pasos' } })
+            : Promise.reject(new TypeError('Failed to fetch')),
+    );
+    const i18n = pageInstance(structuredClone({ ...page, locale: 'es-US' }));
+    (i18n.services.backendConnector as unknown as { maxRetries: number }).maxRetries = 0;
+    act(() =>
+        root.render(
+            <I18nextProvider i18n={i18n}>
+                <Title slot="sparse" />
+            </I18nextProvider>,
+        ),
+    );
+    await settle(i18n);
+    expect(requests.map((r) => r.url)).toEqual(
+        expect.arrayContaining(['/i18n/es-US/onboarding.h2.json', '/i18n/en-US/onboarding.h1.json']),
+    );
+    expect(i18n.getResourceBundle('es-US', 'onboarding')).toEqual({ offer: { label: 'Primeros pasos' } });
+    expect(host.querySelector('[data-slot]')).toBeNull();
+    expect(rawKeysIn(host)).toEqual([]);
+});
+
 it('falls back to en-US where a locale’s file fails and en-US is in', async () => {
     stubFetch(async (url) =>
         url.includes('/en-US/')

@@ -2,23 +2,35 @@ import type { i18n as I18n } from 'i18next';
 import { useEffect, useState, type ComponentType } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
+import { SOURCE_LOCALE } from '@socio/i18n/registry';
 
 import { useHydrated } from '../lib/client-only';
 
 type Namespaces = Parameters<typeof useTranslation>[0];
 
+const nonEmpty = (bundle: unknown) => typeof bundle === 'object' && bundle !== null && Object.keys(bundle).length > 0;
+
 /**
- * Whether `ns` has words in this instance: a non-empty dictionary in the
- * page's language or one of its fallbacks (en-US last), which `t` reads
- * through. i18next calls a namespace ready once its load has *ended*, and
- * a failed load ends too (a proxy's sign-in redirect, a 404, bad JSON),
- * so its `ready` alone would let a component print its keys.
+ * Whether `ns` has words in this instance, for every key `t` may ask for.
+ * en-US is the complete dictionary every language falls back to: its
+ * words are enough. Without them, the page's language (or a fallback
+ * before en-US) is enough only while en-US's own load didn't fail: a
+ * locale's file may be sparse, and its missing keys would show as keys.
+ * i18next calls a namespace ready once its load has *ended*, and a failed
+ * load ends too (a proxy's sign-in redirect, a 404, bad JSON), so its
+ * `ready` alone would let a component print its keys.
  */
 export function hasWords(i18n: I18n, ns: string): boolean {
-    return (i18n.languages ?? []).some((lng) => {
-        const bundle: unknown = i18n.getResourceBundle(lng, ns);
-        return typeof bundle === 'object' && bundle !== null && Object.keys(bundle).length > 0;
-    });
+    if (nonEmpty(i18n.getResourceBundle(SOURCE_LOCALE, ns))) {
+        return true;
+    }
+    const state = (i18n.services?.backendConnector as { state?: Record<string, number> } | undefined)?.state;
+    // -1: failed for good; 0: failed after the backend's retries (a network error).
+    const source = state?.[`${SOURCE_LOCALE}|${ns}`];
+    if (source === -1 || source === 0) {
+        return false;
+    }
+    return (i18n.languages ?? []).some((lng) => nonEmpty(i18n.getResourceBundle(lng, ns)));
 }
 
 /** How long a namespace whose load failed waits before the next page, or a component mounting, tries it again. */
@@ -35,10 +47,23 @@ const failures = new WeakMap<object, Map<string, number>>();
 
 const failuresOf = (i18n: I18n) => {
     const key = (i18n as { __original?: object }).__original ?? i18n;
-    const found = failures.get(key) ?? new Map<string, number>();
-    failures.set(key, found);
+    let found = failures.get(key);
+    if (!found) {
+        const created = new Map<string, number>();
+        found = created;
+        failures.set(key, created);
+        // Every failed load, whether or not a component is waiting for it
+        // (it may have unmounted while the file was on its way): the next
+        // page retries it.
+        i18n.on('failedLoading', (_lng: string, ns: string) => created.set(ns, Date.now()));
+    }
     return found;
 };
+
+/** Starts recording `i18n`'s failed loads (the page's instance, as it's made). */
+export function trackLoadFailures(i18n: I18n) {
+    failuresOf(i18n);
+}
 
 /** Loads `ns` again, in the page's language and its fallbacks; never throws. */
 function reload(i18n: I18n, ns: string) {
