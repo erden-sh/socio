@@ -1,51 +1,51 @@
-# Plan de desarrollo 3 · Shell y People Desk
+# Development plan 3 · Shell and People Desk
 
-**Resultado.** Navegación global con el lenguaje de Socio y People Desk integrado como directorio piloto.
+**Outcome.** Global navigation in Socio's language, and People Desk integrated as the pilot directory.
 
-**Arquitectura.** El shell conserva su registro y los slots existentes. People compone DataGrid, QuickActions y AccessReview sobre los datos y permisos que ya usan sus pestañas. Los flujos de gestión se abren desde sus handlers actuales.
+**Architecture.** The shell keeps its registry and the existing slots. People composes DataGrid, QuickActions and AccessReview on the data and permissions its tabs already use. Management flows open from their current handlers.
 
-**Stack.** React Router, TypeScript, Tailwind, Radix, Vitest y Playwright.
+**Stack.** React Router, TypeScript, Tailwind, Radix, Vitest and Playwright.
 
-[PRD del piloto](../03-shell-people.md) · [Plan de componentes](02-componentes.md)
+[Pilot PRD](../03-shell-people.md) · [Components plan](02-componentes.md)
 
-## Condiciones comunes
+## Shared conditions
 
-Revisar la galería aprobada y el prototipo People Desk. Conservar URL, atajos, roles y datos. Usar fixtures y aplicar cada lote en un commit con su verificación. Separar las pruebas del shell y de People porque requieren sesiones distintas.
+Review the approved gallery and the People Desk prototype. Keep URLs, shortcuts, roles and data. Use fixtures and land each batch in one commit with its verification. Keep the shell and People tests separate because they need different sessions.
 
-Revisar cambio de tamaño con menú abierto (3.1), tab o entidad de un enlace que ya no existe (3.2), cobertura incompleta de Access review (3.3), vínculo de una llave sin credencial visible (3.3 y 3.4), y foco tras Atrás o una confirmación (3.4).
+Review resizing with a menu open (3.1), a tab or entity from a link that no longer exists (3.2), incomplete Access review coverage (3.3), linking a key without a visible credential (3.3 and 3.4), and focus after Back or a confirmation (3.4).
 
-## 3.1 · Navegación global · PI-01
+## 3.1 · Global navigation · PI-01
 
-**Archivos.** Modificar `packages/client/src/shell/{AppShell,AppHeader,CommandPalette}.tsx` y `packages/client/src/components/{app-sidebar,nav-user,nav-spaces,sidebar-nav}.tsx`. Extender el escenario `shell` de `scripts/ui-smoke.mjs`.
+**Files.** Modify `packages/client/src/shell/{AppShell,AppHeader,CommandPalette}.tsx` and `packages/client/src/components/{app-sidebar,nav-user,nav-spaces,sidebar-nav}.tsx`. Extend the `shell` scenario in `scripts/ui-smoke.mjs`.
 
-- [ ] Registrar antes del cambio el caso de sidebar expandida y colapsada, búsqueda global, resultado vacío, menú móvil y encabezado con acciones inyectadas. Agregar una comprobación de menú abierto al pasar de móvil a escritorio.
-- [ ] Aplicar tokens y variantes de base. Preservar registro, atajos Ctrl/⌘+K y Ctrl/⌘+B según plataformas soportadas, breadcrumb y slots de acciones. Erden Glass vive en las superficies de navegación y apertura.
-- [ ] Ejecutar `node scripts/ui-smoke.mjs --base http://127.0.0.1:4398 --scenario shell`. Comparar miembro y administrador. Verificar 390 px con teclado y tacto.
+- [ ] Before the change, record the expanded and collapsed sidebar, global search, an empty result, the mobile menu and a header with injected actions. Add a check for an open menu when going from mobile to desktop.
+- [ ] Apply the base tokens and variants. Preserve the registry, the Ctrl/⌘+K and Ctrl/⌘+B shortcuts on the supported platforms, the breadcrumb and the action slots. Erden Glass lives on the navigation and opening surfaces.
+- [ ] Run `node scripts/ui-smoke.mjs --base http://127.0.0.1:4398 --scenario shell`. Compare member and administrator. Verify 390 px with keyboard and touch.
 
-## 3.2 · Estructura del directorio · PI-02, PI-05
+## 3.2 · Directory structure · PI-02, PI-05
 
-**Archivos.** Modificar `packages/client/src/modules/settings/people/{PeopleSection,PeopleList,PersonPage.route}.tsx`, `packages/client/src/modules/settings/SettingsLayout.tsx` donde lo necesite, y `packages/client/tests/people-ui.test.tsx`.
+**Files.** Modify `packages/client/src/modules/settings/people/{PeopleSection,PeopleList,PersonPage.route}.tsx`, `packages/client/src/modules/settings/SettingsLayout.tsx` where needed, and `packages/client/tests/people-ui.test.tsx`.
 
-- [ ] Probar carga directa de cada pestaña, filtro, vista móvil, perfil canónico y cuenta inexistente. Probar que `?tab=service-accounts&account=<id>` sigue abriendo el contexto cuando vuelve el navegador.
-- [ ] Componer el directorio con DataGrid y la estructura compartida. Respetar nombres, roles, estados, orden, filtros, acción de fila y enlaces. Conservar `/settings/people/:id` y sus pestañas `access`, `sign-in`, `owns` y `activity`.
-- [ ] Ejecutar `pnpm test --project client packages/client/tests/people-ui.test.tsx`. Comprobar sin Better Auth que la navegación de las pestañas conserve los límites actuales.
+- [ ] Test direct loading of each tab, a filter, the mobile view, the canonical profile and a nonexistent account. Test that `?tab=service-accounts&account=<id>` still opens the context when the browser goes back.
+- [ ] Compose the directory with DataGrid and the shared structure. Respect names, roles, states, sorting, filters, the row action and links. Keep `/settings/people/:id` and its `access`, `sign-in`, `owns` and `activity` tabs.
+- [ ] Run `pnpm test --project client packages/client/tests/people-ui.test.tsx`. Check without Better Auth that tab navigation keeps the current limits.
 
-## 3.3 · Quick actions y Access review · PI-03, PI-04
+## 3.3 · Quick actions and Access review · PI-03, PI-04
 
-**Archivos.** Modificar `packages/client/src/modules/settings/people/{PeopleSection,PeopleList,GroupsPanel}.tsx`, `packages/client/src/modules/settings/ServiceAccountsSection.tsx` y `packages/client/tests/people-ui.test.tsx`.
+**Files.** Modify `packages/client/src/modules/settings/people/{PeopleSection,PeopleList,GroupsPanel}.tsx`, `packages/client/src/modules/settings/ServiceAccountsSection.tsx` and `packages/client/tests/people-ui.test.tsx`.
 
-**Contrato.** `QuickActions` recibe botones o enlaces de la vista. `AccessReview` recibe `loading|ready|partial|error` y contenido. Reutilizar `stateOf(person)` para invitaciones y la regla de creador ausente de `ServiceAccountsSection` para claves vivas. Usar modelos ya leídos por el directorio.
+**Contract.** `QuickActions` receives buttons or links from the view. `AccessReview` receives `loading|ready|partial|error` and content. Reuse `stateOf(person)` for invitations and the missing-creator rule in `ServiceAccountsSection` for live keys. Use models the directory has already read.
 
-- [ ] Probar que cada acción abre o enfoca el flujo existente una vez, que los casos sin Better Auth muestran solo acciones habilitadas y que se puede cerrar con teclado.
-- [ ] Probar una invitación vencida junto con una vigente, una clave viva con creador desactivado junto con otra vencida y un fallo de la carga de cuentas. Un dato sin cargar queda reportado como parcial o error, según qué fuente esté disponible.
-- [ ] Usar InviteDialog, el diálogo de Groups y el formulario de Service accounts. Cuando la acción navega a otra pestaña, enfocar su destino al montar. Usar una sola lectura compartida de Service accounts si se necesita su información tanto para review como para la pestaña. Conservar las mutaciones y su recarga.
-- [ ] Enlazar cada advertencia a su acción existente o contexto canónico. Mantener el detalle de una cuenta acotado a los campos que la vista ya muestra. Ejecutar `pnpm test --project client packages/client/tests/people-ui.test.tsx`.
+- [ ] Test that each action opens or focuses the existing flow once, that the cases without Better Auth show only enabled actions, and that it can be closed with the keyboard.
+- [ ] Test an expired invitation next to a valid one, a live key with a deactivated creator next to an expired one, and a failed load of accounts. Data that didn't load is reported as partial or error, depending on which source is available.
+- [ ] Use InviteDialog, the Groups dialog and the Service accounts form. When the action navigates to another tab, focus its target on mount. Use a single shared read of Service accounts if its information is needed both for review and for the tab. Keep the mutations and their reload.
+- [ ] Link each warning to its existing action or canonical context. Keep an account's detail limited to the fields the view already shows. Run `pnpm test --project client packages/client/tests/people-ui.test.tsx`.
 
-## 3.4 · Detalle contextual y pase de administración · PI-05, PI-06
+## 3.4 · Contextual detail and administration pass · PI-05, PI-06
 
-**Archivos.** Revisar `packages/client/src/modules/settings/people/{PersonPage.route,DeactivateDialog,InviteDialog}.tsx`, `packages/client/src/modules/settings/ServiceAccountsSection.tsx`, `packages/client/tests/people-ui.test.tsx`, `tests/people-detail.test.ts` y `scripts/ui-smoke.mjs`.
+**Files.** Review `packages/client/src/modules/settings/people/{PersonPage.route,DeactivateDialog,InviteDialog}.tsx`, `packages/client/src/modules/settings/ServiceAccountsSection.tsx`, `packages/client/tests/people-ui.test.tsx`, `tests/people-detail.test.ts` and `scripts/ui-smoke.mjs`.
 
-- [ ] Añadir casos de regreso del foco al cerrar detalle, ausencia de la fila que lo abrió, confirmación de cambio de rol, impacto de desactivación y preservación de creador de llave. Probar que Atrás cierra o vuelve al contexto determinable por URL.
-- [ ] Componer panel contextual con Sheet o región lateral según ancho. Enlazar a la ruta completa de la persona o pestaña de la cuenta. Los detalles y acciones siguen los permisos del servidor y el mínimo de información ofrecido por cada respuesta existente.
-- [ ] Ejecutar `pnpm test --project client packages/client/tests/people-ui.test.tsx` y `pnpm test --project server tests/people-detail.test.ts`. Correr los escenarios `people` con un fixture Better Auth y `shell` con las credenciales del fixture, de acuerdo con el encabezado de `scripts/ui-smoke.mjs`. Usar solamente un entorno de prueba porque el escenario desactiva y reactiva una cuenta.
-- [ ] Registrar revisión comparada con el prototipo, incluido 390 px y los cuatro estados Erden Glass/Socio por esquema. Ejecutar `pnpm run check:cached`, `pnpm run test:cached` y `pnpm run build`.
+- [ ] Add cases for focus returning when the detail closes, the row that opened it being gone, role change confirmation, deactivation impact and preserving a key's creator. Test that Back closes or returns to the context the URL determines.
+- [ ] Compose the contextual panel with a Sheet or a side region depending on width. Link to the person's full route or the account's tab. Details and actions follow the server's permissions and the minimum information each existing response provides.
+- [ ] Run `pnpm test --project client packages/client/tests/people-ui.test.tsx` and `pnpm test --project server tests/people-detail.test.ts`. Run the `people` scenarios with a Better Auth fixture and `shell` with the fixture's credentials, as the header of `scripts/ui-smoke.mjs` describes. Use only a test environment, because the scenario deactivates and reactivates an account.
+- [ ] Record a review compared with the prototype, including 390 px and the four Erden Glass/Socio states per scheme. Run `pnpm run check:cached`, `pnpm run test:cached` and `pnpm run build`.

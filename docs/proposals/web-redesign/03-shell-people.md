@@ -1,29 +1,29 @@
-# PRD 3 · Shell y People Desk
+# PRD 3 · Shell and People Desk
 
-Propuesta para revisión · [Programa](../WEB-REDESIGN.md) · [Plan](plans/03-shell-people.md)
+Proposal for review · [Program](../WEB-REDESIGN.md) · [Plan](plans/03-shell-people.md)
 
-## Resultado
+## Outcome
 
-El shell da una estructura consistente a la aplicación. People Desk demuestra ese lenguaje en una vista con datos densos y acciones que requieren atención. El rediseño incorpora el prototipo elegido, las siete paletas y los flujos existentes de administración.
+The shell gives the app a consistent structure. People Desk demonstrates that language in a view with dense data and actions that need attention. The redesign brings in the chosen prototype, the seven palettes and the existing administration flows.
 
-## Requisitos del shell y del piloto
+## Shell and pilot requirements
 
-| ID    | Requisito                                                                                                                                                                                                                                                                                      |
-| ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| PI-01 | Sidebar, encabezado, breadcrumb, buscador global y menú de cuenta usan la base visual. Se mantienen enlaces, atajos de búsqueda y colapso, estado de conexión, avisos, acciones del encabezado y acceso según rol.                                                                             |
-| PI-02 | `/settings/people` mantiene el directorio, Groups y Service accounts, incluidos enlaces con parámetros y el detalle de persona. El directorio mantiene búsqueda, orden y filtros, con tabla en escritorio y cards en móvil.                                                                    |
-| PI-03 | **Quick actions** muestra Invite people, Create group y Create service account cuando están habilitadas en el producto. Enlaza a los formularios existentes. Las acciones por fila y la búsqueda global siguen disponibles en su contexto.                                                     |
-| PI-04 | **Access review** muestra invitaciones vencidas y advertencias verificables de cuentas de servicio cuyo creador ya no puede iniciar sesión, usando los datos ya disponibles. Lleva a la vista o acción existente. El estado distingue revisión completa, información parcial y fallo de carga. |
-| PI-05 | El detalle contextual enlaza al perfil canónico de la persona o a la cuenta de servicio. El historial del navegador puede restaurar la pestaña o la entidad correspondiente. Cerrar el detalle devuelve el foco al control que lo abrió si sigue visible.                                      |
-| PI-06 | Invitar, cambiar rol, desactivar, reactivar y gestionar grupos o llaves conserva confirmaciones, manejo de errores, restricciones de Better Auth y controles del servidor. Las llaves y los enlaces de acceso se muestran únicamente en los flujos existentes que los entregan.                |
+| ID    | Requirement                                                                                                                                                                                                                                                                                 |
+| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| PI-01 | The sidebar, header, breadcrumb, global search and account menu use the visual base. Links, search and collapse shortcuts, connection status, notices, header actions and role-based access stay.                                                                                           |
+| PI-02 | `/settings/people` keeps the directory, Groups and Service accounts, including links with parameters and the person detail. The directory keeps search, sorting and filters, with a table on desktop and cards on mobile.                                                                   |
+| PI-03 | **Quick actions** shows Invite people, Create group and Create service account when they are enabled in the product. It links to the existing forms. Per-row actions and global search stay available in their context.                                                                     |
+| PI-04 | **Access review** shows expired invitations and verifiable warnings for service accounts whose creator can no longer sign in, using the data already available. It leads to the existing view or action. The state distinguishes a complete review, partial information and a load failure. |
+| PI-05 | The contextual detail links to the person's canonical profile or to the service account. Browser history can restore the corresponding tab or entity. Closing the detail returns focus to the control that opened it if it is still visible.                                                |
+| PI-06 | Inviting, changing a role, deactivating, reactivating and managing groups or keys keep their confirmations, error handling, Better Auth restrictions and server checks. Keys and access links are shown only in the existing flows that hand them out.                                      |
 
-**Ejemplo.** El administrador abre People y filtra invitaciones. Access review muestra cuáles han vencido. Al elegir una, la app lo lleva a la fila o al detalle correspondiente. Desde allí puede usar la acción de emitir un enlace nuevo disponible en ese contexto. Una advertencia de cuenta de servicio lleva a su pestaña y a su contexto de gestión.
+**Example.** The administrator opens People and filters invitations. Access review shows which ones have expired. Choosing one takes them to the corresponding row or detail. From there they can use the action to issue a new link available in that context. A service account warning leads to its tab and its management context.
 
-El contenido de review empieza con hechos ya presentes en People y Service accounts. Los puntajes de riesgo, nuevas políticas, procesamiento masivo y cambios de autorización requieren su propia definición de producto. [Flujos de People](../PEOPLE-MANAGEMENT.md), [propuesta del shell](../WORKSPACE-SHELL.md)
+Review content starts with facts already present in People and Service accounts. Risk scores, new policies, bulk processing and authorization changes need their own product definition. [People flows](../PEOPLE-MANAGEMENT.md), [shell proposal](../WORKSPACE-SHELL.md)
 
-## Aceptación
+## Acceptance
 
-- Un administrador usa las tres pestañas y los enlaces directos a personas y cuentas. Un miembro sigue las restricciones vigentes. Sin Better Auth, se conservan las restricciones y Service accounts sigue disponible como hoy.
-- Cada acción primaria abre el flujo existente una sola vez. Al fallar una petición, el panel permite reintento o deriva a la vista que sí se cargó. Sin datos suficientes, Access review deja visible la cobertura conocida.
-- La desactivación muestra impacto y pide confirmación. El cierre de sesión de una cuenta afectada y la reactivación siguen pasando las pruebas existentes.
-- Comparación visual con People Desk en Erden Glass y Socio en claro y oscuro, con una comprobación básica de las cinco paletas restantes. Teclado, 390 px, escritorio, cadenas largas y navegación Atrás/Adelante forman parte del pase.
+- An administrator uses the three tabs and the direct links to people and accounts. A member follows the current restrictions. Without Better Auth, the restrictions stay and Service accounts remains available as it is today.
+- Each primary action opens the existing flow exactly once. When a request fails, the panel allows a retry or points to the view that did load. Without enough data, Access review keeps the known coverage visible.
+- Deactivation shows its impact and asks for confirmation. Signing out an affected account and reactivation still pass the existing tests.
+- Visual comparison with People Desk in Erden Glass and Socio in light and dark, with a basic check of the remaining five palettes. Keyboard, 390 px, desktop, long strings and Back/Forward navigation are part of the pass.

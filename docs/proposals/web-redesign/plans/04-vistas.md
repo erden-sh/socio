@@ -1,71 +1,71 @@
-# Plan de desarrollo 4 · Adopción en todas las vistas web
+# Development plan 4 · Adoption across all web views
 
-**Resultado.** Cada familia adopta la base común y queda inventariada con evidencia por flujo.
+**Outcome.** Each family adopts the shared base and is inventoried with evidence per flow.
 
-**Arquitectura.** Trabajar por lotes de módulos manteniendo rutas, contratos de datos y permisos. Reusar la galería, el shell y los patrones validados en People. Conservar estilos especializados dentro del módulo que los necesita.
+**Architecture.** Work in batches of modules while keeping routes, data contracts and permissions. Reuse the gallery, the shell and the patterns validated in People. Keep specialized styles inside the module that needs them.
 
-**Stack.** React Router SSR, Tailwind, shadcn/Radix, Vitest y Playwright.
+**Stack.** React Router SSR, Tailwind, shadcn/Radix, Vitest and Playwright.
 
-[PRD de adopción](../04-vistas.md) · [Plan del piloto](03-shell-people.md)
+[Adoption PRD](../04-vistas.md) · [Pilot plan](03-shell-people.md)
 
-## Condiciones comunes
+## Shared conditions
 
-Empezar tras la entrega de la base y el piloto. Cada lote produce un cambio revisable en el producto. Si una vista solicitada requiere una composición nueva, preparar primero las tres opciones HTML. Usar datos ficticios. Las pruebas de rutas para cliente y servidor van en `tests/integration/`.
+Start after the base and the pilot are delivered. Each batch produces a reviewable change in the product. If a requested view needs a new composition, prepare the three HTML options first. Use fictitious data. Route tests for client and server go in `tests/integration/`.
 
-Revisar enlace público y retorno a sesión (4.1), borrador con streaming o reconexión (4.2), cambios sin guardar y permiso de lectura (4.3), iframe recargado y arrastre por teclado (4.4) y filtros o acciones de administración (4.5). Usar el conjunto de comprobaciones común al acabar cada lote.
+Review a public link and returning to a session (4.1), a draft with streaming or a reconnect (4.2), unsaved changes and read permission (4.3), a reloaded iframe and keyboard dragging (4.4), and administration filters or actions (4.5). Use the shared set of checks at the end of each batch.
 
-## 4.0 · Línea de base y registro de cobertura · VI-06
+## 4.0 · Baseline and coverage record · VI-06
 
-**Archivos.** Evaluar `packages/client/src/routes.ts` y `packages/client/src/modules/routes.ts`. Revisar `artifacts/web-redesign/catalogo.md`. Crear `docs/proposals/web-redesign/cobertura.md` al ejecutar este plan.
+**Files.** Evaluate `packages/client/src/routes.ts` and `packages/client/src/modules/routes.ts`. Review `artifacts/web-redesign/catalogo.md`. Create `docs/proposals/web-redesign/cobertura.md` when carrying out this plan.
 
-- [ ] Actualizar el catálogo desde HEAD y clasificar rutas, pestañas, paneles y errores por las cinco familias. People y el shell se registran con la evidencia del plan 3.
-- [ ] Tomar capturas de línea de base para una muestra por familia en claro y oscuro y en 390 px y escritorio. Usar fixtures con los casos extremos de cada lote.
-- [ ] Guardar por superficie punto de entrada, rol, estado, evidencia, prueba y excepción si aplica. Vincular sus issues y commits conforme a la regla del repo.
+- [ ] Update the catalog from HEAD and classify routes, tabs, panels and errors into the five families. People and the shell are recorded with the evidence from plan 3.
+- [ ] Take baseline screenshots for one sample per family in light and dark, at 390 px and on desktop. Use fixtures with each batch's edge cases.
+- [ ] For each surface, store the entry point, role, state, evidence, test and exception if any. Link its issues and commits following the repository's rule.
 
-## 4.1 · Entrada y soporte · VI-01
+## 4.1 · Entry and support · VI-01
 
-**Archivos.** `packages/client/src/shell/{Home,SignIn,HelpMenu}.tsx`, `packages/client/src/modules/{onboarding,docs,whats-new}/`, `packages/client/src/views/` para conexión, recuperación, dispositivos, releases y error.
+**Files.** `packages/client/src/shell/{Home,SignIn,HelpMenu}.tsx`, `packages/client/src/modules/{onboarding,docs,whats-new}/`, `packages/client/src/views/` for connection, recovery, devices, releases and error.
 
-- [ ] Probar enlaces directos con sesión y sin ella, recuperación, consentimientos, primer uso y 404 en el fixture. Añadir una muestra de Docs público y otra con sesión.
-- [ ] Aplicar navegación, formularios, avisos, versiones y layout de lectura de la base. Mantener borde entre Docs y shell y conservar controles en el orden de foco.
-- [ ] Ejecutar los escenarios `routes`, `releases`, `whats-new` y los casos de Docs y acceso de `tests/integration/ssr-document.test.ts` con `pnpm test --project mixed`. Registrar capturas y enlaces.
+- [ ] Test direct links with and without a session, recovery, consents, first use and 404 in the fixture. Add one sample of public Docs and another with a session.
+- [ ] Apply the base's navigation, forms, notices, versions and reading layout. Keep the boundary between Docs and the shell, and keep controls in focus order.
+- [ ] Run the `routes`, `releases` and `whats-new` scenarios and the Docs and access cases of `tests/integration/ssr-document.test.ts` with `pnpm test --project mixed`. Record screenshots and links.
 
-## 4.2 · Conversación y ejecución · VI-02
+## 4.2 · Conversation and execution · VI-02
 
-**Archivos.** `packages/client/src/modules/{chat,rooms,ask,voice,computers,coding,runs,approvals,activity}/`, `packages/client/src/shell/DotPanel.tsx` y `packages/client/src/views/ChatViews.tsx`.
+**Files.** `packages/client/src/modules/{chat,rooms,ask,voice,computers,coding,runs,approvals,activity}/`, `packages/client/src/shell/DotPanel.tsx` and `packages/client/src/views/ChatViews.tsx`.
 
-- [ ] Registrar borrador, streaming largo, aprobación pendiente, pérdida de conexión, resultados de herramientas, sala y modo llamada. Mantener fixture de modelo de prueba para streaming.
-- [ ] Rediseñar primero transcript y composer. Después aplicar los patrones de formulario, detalle y estados en vivo a paneles, sesiones de código, Runs, Activity y Approvals. Mantener controles de streaming y scroll disponibles durante el cambio de apariencia.
-- [ ] Ejecutar los escenarios `chat`, `tabs`, `routes` y `mobile-fit` de `scripts/ui-smoke.mjs`. Registrar pruebas manuales para llamada, panel remoto y errores que el fixture no produzca.
+- [ ] Record a draft, long streaming, a pending approval, a lost connection, tool results, a room and call mode. Keep the test model fixture for streaming.
+- [ ] Redesign the transcript and composer first. Then apply the form, detail and live-state patterns to panels, coding sessions, Runs, Activity and Approvals. Keep the streaming and scroll controls available during the appearance change.
+- [ ] Run the `chat`, `tabs`, `routes` and `mobile-fit` scenarios in `scripts/ui-smoke.mjs`. Record manual tests for calls, the remote panel and errors the fixture doesn't produce.
 
-## 4.3 · Contenido y datos · VI-03
+## 4.3 · Content and data · VI-03
 
-**Archivos.** `packages/client/src/modules/{spaces,pages,dataspace,media,learning,memories}/`, `packages/client/src/views/DatasetViewDisplay.tsx` y CSS del editor.
+**Files.** `packages/client/src/modules/{spaces,pages,dataspace,media,learning,memories}/`, `packages/client/src/views/DatasetViewDisplay.tsx` and the editor CSS.
 
-- [ ] Probar biblioteca/lector/editor, enlaces de página, estado sin guardar, un dataset con tabla ancha, Media sin elementos, un Space de acceso restringido y cobertura del editor en móvil.
-- [ ] Aplicar encabezados, colecciones y detalle a Spaces, Datasets y Media. Revisar portadas, barras del editor y bloques embebidos con contenido realista. Adoptar estados de lista y lectura en Learning y Memories.
-- [ ] Ejecutar escenarios `covers`, `links`, `search`, `views`, `data`, `media` y `learning`. Verificar guardado y retorno por enlace antes de cerrar.
+- [ ] Test library/reader/editor, page links, the unsaved state, a dataset with a wide table, Media with no items, a restricted-access Space and editor coverage on mobile.
+- [ ] Apply headers, collections and detail to Spaces, Datasets and Media. Review covers, editor toolbars and embedded blocks with realistic content. Adopt list and reading states in Learning and Memories.
+- [ ] Run the `covers`, `links`, `search`, `views`, `data`, `media` and `learning` scenarios. Verify saving and returning by link before closing.
 
-## 4.4 · Gestión de trabajo · VI-04
+## 4.4 · Work management · VI-04
 
-**Archivos.** `packages/client/src/modules/{issues,schedules,apps,plugins}/`, `packages/client/src/plugins/{calendar,planner}/` y `packages/plugin-ui/src/` para superficies propias.
+**Files.** `packages/client/src/modules/{issues,schedules,apps,plugins}/`, `packages/client/src/plugins/{calendar,planner}/` and `packages/plugin-ui/src/` for its own surfaces.
 
-- [ ] Probar tablero y detalle, actualización de un schedule, menú táctil, acceso a App por rol y plugin abierto por deep link. Verificar reenvío de esquema tras recarga.
-- [ ] Adaptar Issues y Schedules a grilla y detalle compartidos. Adoptar shell y controles en Apps, Plugins, Calendar y Planner. Registrar el límite de estilo con el documento alojado.
-- [ ] Ejecutar escenarios `issues`, `schedules`, `routes` y `mobile-fit`. Correr `pnpm test --project client packages/client/tests/plugin-ui-bridge.test.ts`. Verificar a mano la interacción de tablero con teclado y scroll móvil.
+- [ ] Test the board and detail, updating a schedule, a touch menu, App access by role and a plugin opened from a deep link. Verify that the scheme is sent again after a reload.
+- [ ] Adapt Issues and Schedules to the shared grid and detail. Adopt the shell and controls in Apps, Plugins, Calendar and Planner. Record the style boundary with the hosted document.
+- [ ] Run the `issues`, `schedules`, `routes` and `mobile-fit` scenarios. Run `pnpm test --project client packages/client/tests/plugin-ui-bridge.test.ts`. Verify board interaction with the keyboard and mobile scrolling by hand.
 
-## 4.5 · Administración · VI-05
+## 4.5 · Administration · VI-05
 
-**Archivos.** `packages/client/src/modules/{settings,dots,agents,operator,operations}/` y `packages/client/src/components/charts/`.
+**Files.** `packages/client/src/modules/{settings,dots,agents,operator,operations}/` and `packages/client/src/components/charts/`.
 
-- [ ] Probar formulario con cambios sin guardar, estado bloqueado por rol, valores largos, filtros de Operations y detalle de un gráfico en ambas paletas. Registrar navegación de vuelta conservando filtros.
-- [ ] Aplicar formularios, indicadores, tabla y detalle compartidos. Usar Quick actions y Access review donde haya acciones o hechos ya disponibles. Mantener controles sensibles en el flujo existente.
-- [ ] Ejecutar escenarios `operator`, `operations`, `operations-access`, `ops-activity` y `ops-knowledge`. Probar rutas de Settings con miembro y administrador y registrar los casos condicionados por flags.
+- [ ] Test a form with unsaved changes, a state locked by role, long values, Operations filters and a chart's detail in both palettes. Record back navigation that keeps the filters.
+- [ ] Apply the shared forms, indicators, table and detail. Use Quick actions and Access review where actions or facts are already available. Keep sensitive controls in the existing flow.
+- [ ] Run the `operator`, `operations`, `operations-access`, `ops-activity` and `ops-knowledge` scenarios. Test Settings routes with a member and an administrator, and record the cases gated by flags.
 
-## 4.6 · Cierre de cobertura y CSS · VI-06
+## 4.6 · Coverage and CSS close-out · VI-06
 
-**Archivos.** Revisar `packages/client/src/{globals.css,style.css,styles/legacy-dark.css,styles/legacy-reset.css}`, hojas de estilo de módulos y `docs/proposals/web-redesign/cobertura.md`.
+**Files.** Review `packages/client/src/{globals.css,style.css,styles/legacy-dark.css,styles/legacy-reset.css}`, module stylesheets and `docs/proposals/web-redesign/cobertura.md`.
 
-- [ ] Comparar cobertura con las rutas y puntos de entrada vigentes. Resolver pendientes de estados, permisos y puntos de acceso que salgan en la comparación.
-- [ ] Retirar reglas heredadas cuando se verifique que ya no tienen consumidores. Si se edita `style.css`, regenerar el archivo oscuro con `pnpm test --project mixed tests/integration/legacy-dark.test.ts -u` y revisar el resultado.
-- [ ] Repetir comprobación de galería, contraste, navegación y SSR, más `node apps/mobile/scripts/generate-theme.mts --check`. Cerrar con `pnpm run check:cached`, `pnpm run test:cached` y `pnpm run build` y adjuntar resultados al registro de cobertura.
+- [ ] Compare coverage with the current routes and entry points. Resolve open items in states, permissions and access points that come up in the comparison.
+- [ ] Retire inherited rules once it is verified they have no consumers left. If `style.css` is edited, regenerate the dark file with `pnpm test --project mixed tests/integration/legacy-dark.test.ts -u` and review the result.
+- [ ] Repeat the gallery, contrast, navigation and SSR checks, plus `node apps/mobile/scripts/generate-theme.mts --check`. Close with `pnpm run check:cached`, `pnpm run test:cached` and `pnpm run build` and attach the results to the coverage record.

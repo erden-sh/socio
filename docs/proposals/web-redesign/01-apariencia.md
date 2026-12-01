@@ -1,36 +1,36 @@
-# PRD 1 · Apariencia y temas
+# PRD 1 · Appearance and themes
 
-Propuesta para revisión · [Programa](../WEB-REDESIGN.md) · [Plan](plans/01-apariencia.md)
+Proposal for review · [Program](../WEB-REDESIGN.md) · [Plan](plans/01-apariencia.md)
 
-## Resultado
+## Outcome
 
-Una persona puede usar la apariencia de su compañía o elegir la suya y encontrarla al volver a entrar. Un administrador puede definir la apariencia que hereda su compañía. El producto arranca con **Erden Glass** y sigue inicialmente el modo de color del sistema.
+A person can use their company's appearance or choose their own and find it again when they sign back in. An administrator can set the appearance their company inherits. The product starts with **Erden Glass** and initially follows the system color mode.
 
-El cambio se puede mostrar desde una galería HTML local antes de integrar nuevas piezas al producto. La galería compara los mismos controles en distintos temas y es el lugar para ajustar las paletas.
+The change can be shown from a local HTML gallery before new pieces are integrated into the product. The gallery compares the same controls across themes and is the place to tune the palettes.
 
-## Comportamiento
+## Behavior
 
-| ID    | Requisito                                                                                                                                                                                                                                                                                                                       |
-| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| AP-01 | Siete temas con ID estable: Socio (`socio`), People desk · Indigo (`indigo`), Erden (`erden`), Erden Glass (`erden-glass`), Cobalt & Ice (`cobalt`), Plum & Smoke (`plum`) y Clay & Graphite (`clay`). Cada uno cubre claro y oscuro.                                                                                           |
-| AP-02 | El tema efectivo se resuelve en orden personal, compañía y producto. El selector personal presenta **Usar tema de la compañía** e indica cuál se hereda. El ajuste de compañía presenta **Usar tema predeterminado de Socio**. La apariencia compartida se ajusta por workspace.                                                |
-| AP-03 | Claro, oscuro y sistema son una preferencia personal independiente. Cambiar la paleta conserva ese valor. La elección con sesión persiste en servidor entre navegadores. El modo guardado históricamente en el navegador sigue disponible fuera de la sesión. En sesión, una cuenta sin modo guardado comienza en sistema.      |
-| AP-04 | Un cambio personal o de compañía se refleja al guardarse. Los clientes que ya están abiertos lo reciben mediante las vistas sincronizadas del workspace. Los cambios de compañía afectan a quienes heredan. Un error de guardado se ve en el control, conserva el último valor confirmado y permite reintentar.                 |
-| AP-05 | El primer render usa el tema efectivo y resuelve el modo antes de pintar. Abrir un enlace, recargar, cerrar sesión o cambiar de cuenta mantiene la apariencia que corresponde al contexto. Las páginas públicas de esa instalación pueden heredar la paleta de compañía usando solo su ID público.                              |
-| AP-06 | Los temas comparten roles de color y estados. La variante Erden Glass usa translucidez para navegación y controles flotantes cuando el fondo lo permite. El texto principal, las grillas y las revisiones usan superficies sólidas. Transparencia reducida, blur no disponible y colores forzados tienen alternativas legibles. |
-| AP-07 | Móvil nativo conserva su salida generada. El iframe de plugin sigue recibiendo claro u oscuro, también al recargar. Calendar integrado, Docs y los portales de overlays se revisan con el tema del documento que los hospeda.                                                                                                   |
+| ID    | Requirement                                                                                                                                                                                                                                                                                                        |
+| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| AP-01 | Seven themes with a stable ID: Socio (`socio`), People desk · Indigo (`indigo`), Erden (`erden`), Erden Glass (`erden-glass`), Cobalt & Ice (`cobalt`), Plum & Smoke (`plum`) and Clay & Graphite (`clay`). Each one covers light and dark.                                                                        |
+| AP-02 | The effective theme resolves in the order personal, company, product. The personal picker offers **Use company theme** and shows which one is inherited. The company setting offers **Use Socio default theme**. The shared appearance is set per workspace.                                                       |
+| AP-03 | Light, dark and system are an independent personal preference. Changing the palette keeps that value. The choice made with a session persists on the server across browsers. The mode saved in the browser before stays available outside a session. In a session, an account with no saved mode starts at system. |
+| AP-04 | A personal or company change shows up when it is saved. Clients that are already open receive it through the workspace's synced views. Company changes affect those who inherit. A save error shows in the control, keeps the last confirmed value and allows a retry.                                             |
+| AP-05 | The first render uses the effective theme and resolves the mode before painting. Opening a link, reloading, signing out or switching accounts keeps the appearance that fits the context. Public pages of that installation can inherit the company palette using only its public ID.                              |
+| AP-06 | Themes share color roles and states. The Erden Glass variant uses translucency for navigation and floating controls when the background allows it. Body text, grids and reviews use solid surfaces. Reduced transparency, unavailable blur and forced colors have readable fallbacks.                              |
+| AP-07 | Native mobile keeps its generated output. The plugin iframe still receives light or dark, also on reload. Embedded Calendar, Docs and overlay portals are checked with the theme of the document hosting them.                                                                                                     |
 
-El catálogo inicial es un conjunto curado. La edición libre de colores, el bloqueo del tema personal por el administrador y las paletas para el cliente móvil quedan fuera de esta entrega. [Prototipo local de referencia](../WEB-REDESIGN.md#decisiones-propuestas-para-revisión)
+The initial catalog is a curated set. Free color editing, an administrator locking the personal theme and palettes for the mobile client are out of scope for this deliverable. [Local reference prototype](../WEB-REDESIGN.md#decisions-proposed-for-review)
 
-## Opciones de implementación
+## Implementation options
 
-**Archivos CSS por tema y un paquete crítico compartido.** Una paleta contiene pares semánticos y propiedades de material. Tailwind expone un solo conjunto de clases y el documento determina qué valores se aplican. Esta es la opción propuesta para siete paletas de valores pequeños y cambio sin espera. Registrar el delta de CSS comprimido y verificar que cambiar entre paletas no descargue CSS o JavaScript adicional.
+**CSS files per theme and a shared critical bundle.** A palette holds semantic pairs and material properties. Tailwind exposes a single set of classes, and the document decides which values apply. This is the proposed option for seven palettes of small values and switching without waiting. Record the compressed CSS delta and verify that switching between palettes downloads no extra CSS or JavaScript.
 
-**Archivo activo servido por separado.** El HTML SSR enlaza únicamente el CSS del tema seleccionado. El cambio necesita descargar el siguiente archivo y conservar el anterior hasta que esté disponible. Vale la pena evaluar esta opción para assets grandes o si la medición inicial muestra un costo relevante. [Temas de shadcn/ui](https://ui.shadcn.com/docs/theming), [variables de Tailwind](https://tailwindcss.com/docs/theme#referencing-other-variables), [división de CSS en Vite](https://vite.dev/guide/features.html#css-code-splitting)
+**Active file served separately.** The SSR HTML links only the CSS for the selected theme. Switching requires downloading the next file and keeping the previous one until it is available. This option is worth evaluating for large assets or if the initial measurement shows a meaningful cost. [shadcn/ui themes](https://ui.shadcn.com/docs/theming), [Tailwind variables](https://tailwindcss.com/docs/theme#referencing-other-variables), [CSS splitting in Vite](https://vite.dev/guide/features.html#css-code-splitting)
 
-## Aceptación
+## Acceptance
 
-- Matriz de siete temas por dos modos con pares de texto, acción primaria, foco, estado y lienzo legibles. El material se comprueba sobre fondos reales. [WCAG 2.2](https://www.w3.org/TR/WCAG22/), [Materiales de Apple](https://developer.apple.com/design/human-interface-guidelines/materials)
-- Cuenta nueva, cuenta antigua, dos cuentas en una pestaña, administrador y miembro. Verificar selección, restauración, rechazo de ID inválido, requisitos de acceso, error al guardar y actualización simultánea de otras preferencias.
-- Primer HTML y primera pintura comprobados. La paleta de otra cuenta queda fuera del HTML. Una edición abierta conserva entrada, panel y foco al cambiar el tema.
-- Generador móvil y CSP pasan sus pruebas. Probar que un iframe abierto en modo oscuro vuelve a recibir el esquema tras su segundo `ready`. [Fallo existente CB-419](https://brain.ingenioventures.com/issues/CB-419)
+- A seven-theme by two-mode matrix with readable text, primary action, focus, status and canvas pairs. Material is checked over real backgrounds. [WCAG 2.2](https://www.w3.org/TR/WCAG22/), [Apple materials](https://developer.apple.com/design/human-interface-guidelines/materials)
+- New account, existing account, two accounts in one tab, administrator and member. Verify selection, restoring, rejection of an invalid ID, access requirements, save errors and concurrent updates to other preferences.
+- First HTML and first paint verified. Another account's palette stays out of the HTML. An open edit keeps its input, panel and focus when the theme changes.
+- The mobile generator and CSP pass their tests. Test that an iframe opened in dark mode receives the scheme again after its second `ready`. [Existing failure CB-419](https://brain.ingenioventures.com/issues/CB-419)
