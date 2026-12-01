@@ -836,6 +836,8 @@ it('emails password links when SMTP is configured', async () => {
         body: { email: 'ada@example.com', redirectTo: '/reset-password' },
     });
     expect(request.status).toBe(200);
+    // The email goes once the answer is out.
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
     const token = /reset-password\?token=([\w-]+)/.exec(sent[1].text)![1];
     const reset = await b.call(new Jar(), '/api/auth/reset-password', {
         body: { token, newPassword: 'a-brand-new-password' },
@@ -1939,6 +1941,7 @@ it('refuses a deactivated person the email confirmation that would sign them in'
         body: { email: 'eve@example.com', password: PASSWORD, name: 'Eve' },
     });
     expect(joined.status).toBe(200);
+    await vi.waitFor(() => expect(sent.some((message) => message.to === 'eve@example.com')).toBe(true));
     const confirm = sent.find((message) => message.to === 'eve@example.com')!;
     const url = new URL(/https?:\/\/\S+/.exec(confirm.text)![0]);
     const eve = b.provider.accounts().find((a) => a.email === 'eve@example.com')!;

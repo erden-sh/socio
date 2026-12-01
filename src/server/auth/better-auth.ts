@@ -786,11 +786,11 @@ export class BetterAuthProvider implements AuthProvider {
                 ...(this.hasher ? { password: this.hasher } : {}),
                 ...(mailer
                     ? {
-                          // Better Auth calls this for an existing account only,
-                          // after it has decided its answer (the same either way):
-                          // the language is looked up here, as the email goes out.
+                          // Better Auth calls this for an existing account only:
+                          // the email (its language too) goes once the answer is
+                          // out, so that answer takes as long for a missing one.
                           sendResetPassword: async ({ user, token }, request) => {
-                              await mailer.send({
+                              this.sendAfterAnswer('A password reset email failed', mailer, () => ({
                                   to: user.email,
                                   ...this.accountMail(
                                       { userId: appUserIdOf(user), request },
@@ -799,7 +799,7 @@ export class BetterAuthProvider implements AuthProvider {
                                           url: `${settings.origin}${PASSWORD_LINK_PATH}?token=${token}`,
                                       },
                                   ),
-                              });
+                              }));
                           },
                       }
                     : {}),
@@ -810,13 +810,13 @@ export class BetterAuthProvider implements AuthProvider {
                           sendOnSignUp: true,
                           autoSignInAfterVerification: true,
                           sendVerificationEmail: async ({ user, url }, request) => {
-                              await mailer.send({
+                              this.sendAfterAnswer('An email confirmation failed', mailer, () => ({
                                   to: user.email,
                                   ...this.accountMail(
                                       { userId: appUserIdOf(user), request },
                                       { kind: 'verifyEmail', url },
                                   ),
-                              });
+                              }));
                           },
                       },
                   }
@@ -4713,6 +4713,21 @@ export class BetterAuthProvider implements AuthProvider {
      */
     useServerText(text: ServerTextShape) {
         this.text = text;
+    }
+
+    /**
+     * Sends an email once the answer is out, as the app's sign-in codes do
+     * (`setImmediate` runs after this request's response): Better Auth calls
+     * the password reset's and the address check's senders for an existing
+     * account only, and would otherwise wait for them, the language's lookup
+     * and SMTP included, before it answers. A failure is logged, never thrown.
+     */
+    private sendAfterAnswer(failure: string, mailer: Mailer, message: () => Parameters<Mailer['send']>[0]) {
+        setImmediate(() => {
+            Promise.resolve()
+                .then(() => mailer.send(message()))
+                .catch((error: unknown) => reportFailure(failure, [safeFailure(error)]));
+        });
     }
 
     /**
