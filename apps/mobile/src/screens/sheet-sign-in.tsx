@@ -13,9 +13,9 @@ import { WorkspaceHost } from './workspace-host';
 // from its link (root-navigation.ts opens this screen over the gate). It redeems the code and
 // commits as the password form does: the same words for each outcome, the same another-person
 // question. Once it commits, the root gate shows the workspace. Back on a problem goes to where
-// the person started (SignIn, or Add workspace after a kill), where Continue starts again.
+// the person started (SignIn, or Add workspace after a kill), to start again.
 
-const NOTHING_WAITING = 'This sign-in has already finished or expired. Go back and choose Continue to start again.';
+const NOTHING_WAITING = 'This sign-in has already finished or expired. Go back and try again.';
 
 /** The host to show from the workspace's origin. */
 const hostOf = (origin: string) => {

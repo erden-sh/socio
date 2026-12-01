@@ -1,6 +1,7 @@
 # Getting in through the system sign-in sheet: the workspace QR code's `w`
-# link, then SignIn's Continue opens the workspace's own sign-in in the sheet (Android: Chrome's Auth
-# Tab or Custom Tab; iOS: ASWebAuthenticationSession, which asks first). Ada's password there, then
+# link, then SignIn's sheet button ("Sign in with a passkey", or "Sign in with SSO") opens the
+# workspace's own sign-in in the sheet (Android: Chrome's Auth Tab or Custom Tab; iOS:
+# ASWebAuthenticationSession, which asks first). Ada's password there, then
 # the Continue page ("As Ada (ada@example.test)") approves, the https callback on the link host comes
 # back to this build (a verified App Link or universal link), and the app lands on A's marker chat.
 appId: ${APP_ID}
@@ -20,10 +21,10 @@ env:
     id: confirm-workspace-continue
 - extendedWaitUntil:
     visible:
-      id: sign-in-continue
+      id: sign-in-sheet
     timeout: 20000
 - tapOn:
-    id: sign-in-continue
+    id: sign-in-sheet
 # iOS: "“Socio Dev” Wants to Use “localhost” to Sign In".
 - runFlow:
     when:

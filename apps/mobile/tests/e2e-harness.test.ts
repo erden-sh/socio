@@ -86,6 +86,13 @@ describe('servers.mjs', () => {
             seedPlan({ ports: [4351], modelPort: 4550, dir: '/tmp/x', devLinks })[0].env.AUTH_APP_DEV_LINKS;
         expect(plan(false)).toBeUndefined();
         expect(plan(true)).toBe('true');
+        // --no-passkey (CB-589): passkeys off, so SignIn has no sheet button; on by default.
+        expect(parseServerArgs([]).passkey).toBe(true);
+        expect(parseServerArgs(['--no-passkey']).passkey).toBe(false);
+        const passkeys = (passkey: boolean) =>
+            seedPlan({ ports: [4351], modelPort: 4550, dir: '/tmp/x', passkey })[0].env.AUTH_PASSKEY;
+        expect(passkeys(true)).toBeUndefined();
+        expect(passkeys(false)).toBe('false');
         expect(parseServerArgs(['--control', '4600']).control).toBe(4600);
         expect(() => parseServerArgs(['--control', '4351'])).toThrow(/different/);
         expect(parseServerArgs([]).capture).toBeUndefined();

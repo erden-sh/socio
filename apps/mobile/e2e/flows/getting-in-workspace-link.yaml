@@ -24,10 +24,10 @@ env:
     visible:
       id: sign-in-screen
     timeout: 20000
-# The manifest's ways: the sheet's Continue, the code by this workspace's channel, the password.
+# The manifest's ways: the sheet's button, the code by this workspace's channel, the password.
 - extendedWaitUntil:
     visible:
-      id: sign-in-continue
+      id: sign-in-sheet
     timeout: 20000
 - assertVisible:
     id: sign-in-code

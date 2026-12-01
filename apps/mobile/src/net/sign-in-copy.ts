@@ -34,6 +34,20 @@ export function welcomeLine(name: string): string {
     return `Sign in to ${name}.`;
 }
 
+/** The sheet's button when the workspace has passkeys on: the web's own words (shell.sign-in's `passkey`). */
+export const SHEET_PASSKEY_LABEL = 'Sign in with a passkey';
+/** The sheet's button when only a sign-in provider (SSO, OIDC) opens it: the manifest carries no provider name. */
+export const SHEET_SSO_LABEL = 'Sign in with SSO';
+
+/**
+ * The words on the sheet's button (CB-589), the web's way of naming it: a passkey when the
+ * workspace has passkeys on, else its sign-in provider. The sheet opens the web's sign-in, which
+ * offers both when both are on, so one button says the first, as the web lists it first.
+ */
+export function sheetButtonLabel(methods: { readonly passkey: boolean } | null | undefined): string {
+    return methods?.passkey === true ? SHEET_PASSKEY_LABEL : SHEET_SSO_LABEL;
+}
+
 /**
  * INVALID_EMAIL_OR_PASSWORD. The server gives the same
  * answer for a wrong password, an unknown email, an email that isn't invited
@@ -92,22 +106,22 @@ export const WORKSPACE_CHANGED =
  * The sheet's code wasn't taken: unknown or used (`code_invalid`), or its 5 minutes
  * passed (`code_expired`). Either way the person starts the sheet again.
  */
-export const SHEET_CODE_DEAD = "That sign-in didn't go through in time. Choose Continue to try again.";
+export const SHEET_CODE_DEAD = "That sign-in didn't go through in time. Go back and try again.";
 
 /** `wrong_variant`: another of Socio's builds on this device started the sign-in (a test build beside the store's). */
 export const SHEET_WRONG_APP =
-    'That sign-in was meant for another Socio app on this device. Choose Continue in this one to try again.';
+    'That sign-in was meant for another Socio app on this device. Go back and try again in this one.';
 
 /** `not_authorized`: the browser that approved the sign-in signed out before the app finished. */
 export const SHEET_APPROVER_GONE =
-    'The browser signed out before Socio finished signing you in. Choose Continue to try again.';
+    'The browser signed out before Socio finished signing you in. Go back and try again.';
 
 /** `denied`: the sign-in was refused on the web before the app finished it. */
-export const SHEET_DENIED = 'That sign-in was refused in the browser. Choose Continue to try again.';
+export const SHEET_DENIED = 'That sign-in was refused in the browser. Go back and try again.';
 
 /** `method_off`: the way the person signed in on the web is turned off for this workspace now. */
 export const SHEET_METHOD_OFF =
-    'The way you signed in on the web is turned off for this workspace. Choose Continue and sign in another way, or ask your admin.';
+    'The way you signed in on the web is turned off for this workspace. Go back and sign in another way, or ask your admin.';
 
 /** A sign-in code's 5 tries are used up (`too_many`): the request is dead. */
 export const CODE_TRIES_USED = 'Too many wrong codes. Ask for a new code and try again.';

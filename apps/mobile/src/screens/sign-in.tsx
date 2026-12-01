@@ -17,6 +17,7 @@ import type { SignInProblem } from '../net/sign-in';
 import { codeButtonLabel, codeChannel } from '../net/sign-in-codes';
 import {
     otherPersonCopy,
+    sheetButtonLabel,
     signInCopy,
     signInFooter,
     UNFINISHED,
@@ -60,10 +61,12 @@ import { WorkspaceHost } from './workspace-host';
 // else's copy of the workspace on the phone asks first (Cancel is the default). A
 // commit refreshes the root gate, which shows the shell.
 //
-// The ways in come from the manifest (`signInWays`): Continue opens the
-// system sign-in sheet (passkeys, SSO, whatever the web offers) when the
-// workspace has it and this build has a sheet, then the password form unless
-// the workspace turned passwords off. A callback the sheet brings back opens
+// The ways in come from the manifest (`signInWays`), laid out as the web's sign-in lays them
+// out (CB-589): the buttons first, full width, then one "or" over the password form unless the
+// workspace turned passwords off. The sheet's button opens the system sign-in sheet (passkeys,
+// SSO, whatever the web offers) when the workspace has it and this build has a sheet, worded as
+// the web's (`sheetButtonLabel`): "Sign in with a passkey" above Google and Apple, as the web
+// lists its passkey first, else "Sign in with SSO" under them, where the web lists its providers. A callback the sheet brings back opens
 // SheetSignIn, which redeems and commits it; Cancel in the sheet changes nothing.
 // With neither, the screen sends the person to the web. A sign-in code by the manifest's
 // channel, "Email me a code" or "Send a code to my Telegram", opens SignInCode.
@@ -84,7 +87,7 @@ export const COMMIT_FAILED = "Couldn't finish signing in on this phone. Try agai
 /** The sheet couldn't open or come back (the sheet's `failed`). */
 export const SHEET_FAILED = "Socio couldn't open the sign-in window. Try again.";
 /** The sheet came back, but its sign-in was no longer waiting (expired, or not this sign-in's). */
-export const SHEET_NOT_FINISHED = "That sign-in didn't finish. Choose Continue to try again.";
+export const SHEET_NOT_FINISHED = "That sign-in didn't finish. Try again.";
 
 /** This build has no sheet after all (a Personal Team build). */
 export const SHEET_UNAVAILABLE =
@@ -367,6 +370,22 @@ export function SignInScreen({ route }: StaticScreenProps<SignInParams>) {
         </>
     );
 
+    // The web's order: a passkey above Google and Apple, a sign-in provider (SSO) under them.
+    const sheetFirst = manifest?.methods.passkey === true;
+    // Buttons over the form get one "or" between them and it, as on the web.
+    const buttonsAbove = sheet || social.length > 0 || channel !== null;
+    const sheetButton = (
+        <View className="self-stretch">
+            <Button
+                label={sheetButtonLabel(manifest?.methods)}
+                icon={sheetFirst ? 'key-round' : undefined}
+                onPress={() => void continueInSheet()}
+                busy={busy && socialBusy === null}
+                testID="sign-in-sheet"
+            />
+        </View>
+    );
+
     return (
         <Screen testID="sign-in-screen" centered edges={['right', 'bottom', 'left']}>
             <View className="items-center gap-2" testID="sign-in-welcome">
@@ -381,12 +400,27 @@ export function SignInScreen({ route }: StaticScreenProps<SignInParams>) {
                 </Text>
             </View>
             <WorkspaceHost host={host} testID="sign-in-host" />
+            {sheet && sheetFirst ? sheetButton : null}
             <SocialButtons
                 providers={social}
                 busy={socialBusy}
                 disabled={busy}
                 onPress={(provider) => void continueWithSocial(provider)}
             />
+            {sheet && !sheetFirst ? sheetButton : null}
+            {channel === null ? null : (
+                <View className="self-stretch">
+                    <Button
+                        variant={password || sheet ? 'secondary' : 'primary'}
+                        label={codeButtonLabel(channel)}
+                        onPress={() =>
+                            navigation.navigate('SignInCode', { origin, host, name, logo, methods, manifest, channel })
+                        }
+                        disabled={busy}
+                        testID="sign-in-code"
+                    />
+                </View>
+            )}
             {shownBySocial ? problemView : null}
             {TEST_ACCOUNTS && showsTestAccount(manifest) ? (
                 // Development builds only: a made-up account stands in for Google and Apple (e2e/fake-cloud.mjs).
@@ -401,39 +435,9 @@ export function SignInScreen({ route }: StaticScreenProps<SignInParams>) {
                     testID="sign-in-test-account"
                 />
             ) : null}
-            {social.length > 0 && ways.length > 0 ? (
-                <Text variant="subheadline" tone="muted" className="text-center" testID="sign-in-social-or">
-                    or
-                </Text>
-            ) : null}
-            {sheet ? (
-                <>
-                    <Button
-                        variant={password ? 'secondary' : 'primary'}
-                        label="Continue"
-                        onPress={() => void continueInSheet()}
-                        busy={busy && socialBusy === null}
-                        testID="sign-in-continue"
-                    />
-                    <Text variant="footnote" tone="muted" className="text-center" testID="sign-in-continue-hint">
-                        {`Opens ${name}'s sign-in in a secure window: a passkey or your company's sign-in.`}
-                    </Text>
-                </>
-            ) : null}
-            {channel === null ? null : (
-                <Button
-                    variant={password || sheet ? 'secondary' : 'primary'}
-                    label={codeButtonLabel(channel)}
-                    onPress={() =>
-                        navigation.navigate('SignInCode', { origin, host, name, logo, methods, manifest, channel })
-                    }
-                    disabled={busy}
-                    testID="sign-in-code"
-                />
-            )}
-            {(sheet || channel !== null) && password ? (
+            {buttonsAbove && password ? (
                 <Text variant="subheadline" tone="muted" className="text-center" testID="sign-in-or">
-                    or sign in with your password
+                    or
                 </Text>
             ) : null}
             {password ? (

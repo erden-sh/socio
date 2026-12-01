@@ -555,7 +555,8 @@ set-app-links --package com.ingenioventures.socio.dev 2 link-staging.socio.sh`. 
 signed ad hoc (`CODE_SIGN_IDENTITY=-`, modules/socio-device's README) opens the host's universal links as
 well. A development client started by a link shows its launcher first; `common/cold-link.yaml` picks the
 Metro it last loaded, and the app then starts with the link. `getting-in-sheet.yaml` drives the
-sheet (SignIn's Continue): the workspace's web sign-in in Chrome's tab on Android (Ada's password, then the
+sheet (SignIn's "Sign in with a passkey": every workspace has passkeys on unless `--no-passkey`, which
+leaves SignIn with no sheet button): the workspace's web sign-in in Chrome's tab on Android (Ada's password, then the
 Continue page), back through the verified callback link to Home.
 
 **Google and Apple** (CB-570): `servers.mjs --social` starts a fake of Socio's cloud services

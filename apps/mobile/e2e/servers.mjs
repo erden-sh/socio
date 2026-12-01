@@ -7,7 +7,7 @@
 //
 //   node apps/mobile/e2e/servers.mjs [--count 1-3 | --ports 4351,4352,4353]
 //       [--model-port 4550] [--control 4549] [--device <serial>] [--no-adb] [--once]
-//       [--capture <dir>] [--no-rooms] [--dev-links] [--codes] [--feature-flags <list>]
+//       [--capture <dir>] [--no-rooms] [--dev-links] [--no-passkey] [--codes] [--feature-flags <list>]
 //       [--social [--social-code]] [--reports] [--cloud-port <port>]
 //
 // Every child gets an environment built from scratch (PATH, plus the
@@ -120,6 +120,7 @@ const USAGE = `Usage: node apps/mobile/e2e/servers.mjs [options]
   --capture <dir>      write the first workspace's room history and transcript, as Ada and as Ben, there
   --no-rooms           Rooms off and no room seeded (chat-tour.yaml: a room can't be archived from the app)
   --dev-links          Add a device links for the development build (AUTH_APP_DEV_LINKS)
+  --no-passkey         passkeys off (AUTH_PASSKEY=false): the manifest offers no sheet, so SignIn has no passkey button
   --feature-flags <l>  FEATURE_FLAGS for every workspace (datasets-in-spaces=on, CB-469)
   --codes              sign-in codes: an SMTP sink and a fake Telegram per workspace, email on A, Telegram elsewhere
   --social             Google and Apple sign-in (CB-570): every workspace enrolls with a fake cloud that verifies test accounts
@@ -156,6 +157,7 @@ export function parseServerArgs(argv, env = {}) {
             capture: { type: 'string' },
             'no-rooms': { type: 'boolean', default: false },
             'dev-links': { type: 'boolean', default: false },
+            'no-passkey': { type: 'boolean', default: false },
             'feature-flags': { type: 'string' },
             codes: { type: 'boolean', default: false },
             social: { type: 'boolean', default: false },
@@ -213,6 +215,7 @@ export function parseServerArgs(argv, env = {}) {
         capture: values.capture ? resolve(values.capture) : undefined,
         rooms: !values['no-rooms'],
         devLinks: values['dev-links'],
+        passkey: !values['no-passkey'],
         featureFlags: values['feature-flags'],
         codes: values.codes,
         social: values.social ? { cloudPort } : null,
@@ -229,7 +232,7 @@ export function parseServerArgs(argv, env = {}) {
  * (--social-code's workspace A), SMTP to the sink alone.
  * With `cloud` (--social, --reports), the fake cloud's issuer and one enrollment token for this server,
  * and with its `reports` the collector's origin (the fake's own).
- * @param {{ port: number, home: string, modelPort: number, path?: string, rooms?: boolean, devLinks?: boolean, featureFlags?: string, channels?: { smtpPort: number, telegramRoot: string }, mail?: { smtpPort: number }, cloud?: { issuer: string, token: string, reports?: boolean } }} options
+ * @param {{ port: number, home: string, modelPort: number, path?: string, rooms?: boolean, devLinks?: boolean, passkey?: boolean, featureFlags?: string, channels?: { smtpPort: number, telegramRoot: string }, mail?: { smtpPort: number }, cloud?: { issuer: string, token: string, reports?: boolean } }} options
  * @returns {Record<string, string>}
  */
 export function serverEnv({
@@ -239,6 +242,7 @@ export function serverEnv({
     path = '',
     rooms = true,
     devLinks = false,
+    passkey = true,
     channels,
     mail,
     featureFlags,
@@ -276,6 +280,8 @@ export function serverEnv({
         ...(rooms ? { ROOMS_ENABLED: 'true' } : {}),
         // --dev-links: a development build can Add a device here (links on link-staging.socio.sh).
         ...(devLinks ? { AUTH_APP_DEV_LINKS: 'true' } : {}),
+        // --no-passkey: passkeys off, so with no sign-in provider the manifest's `sheet` is false (CB-589).
+        ...(passkey ? {} : { AUTH_PASSKEY: 'false' }),
         // --feature-flags: this instance's flag defaults (datasets-in-spaces=on for CB-469's checks).
         // An internal deployment, so flags in development may be on (CB-503).
         ...(featureFlags ? { FEATURE_FLAGS: featureFlags, SOCIO_DEPLOYMENT_KIND: 'internal' } : {}),
@@ -299,7 +305,7 @@ export function serverEnv({
  * letter, so a flow can tell the workspaces apart and see the archived chat
  * left out of the list. With `rooms` false (`--no-rooms`) Rooms stay off and
  * there is no room (`room: null`), so a flow can empty the chat list.
- * @param {{ ports: number[], modelPort: number, dir: string, path?: string, rooms?: boolean, devLinks?: boolean, featureFlags?: string, channels?: Array<{ smtpPort: number, telegramRoot: string }>, mails?: Array<{ smtpPort: number } | undefined>, clouds?: Array<{ issuer: string, token: string, reports?: boolean }> }} options
+ * @param {{ ports: number[], modelPort: number, dir: string, path?: string, rooms?: boolean, devLinks?: boolean, passkey?: boolean, featureFlags?: string, channels?: Array<{ smtpPort: number, telegramRoot: string }>, mails?: Array<{ smtpPort: number } | undefined>, clouds?: Array<{ issuer: string, token: string, reports?: boolean }> }} options
  */
 export function seedPlan({
     ports,
@@ -308,6 +314,7 @@ export function seedPlan({
     path = '',
     rooms = true,
     devLinks = false,
+    passkey = true,
     featureFlags,
     channels,
     mails,
@@ -332,6 +339,7 @@ export function seedPlan({
                 path,
                 rooms,
                 devLinks,
+                passkey,
                 featureFlags,
                 channels: channels?.[index],
                 mail: mails?.[index],
@@ -1382,6 +1390,7 @@ async function main() {
         path,
         rooms: options.rooms,
         devLinks: options.devLinks,
+        passkey: options.passkey,
         featureFlags: options.featureFlags,
         channels: options.codes
             ? channelSet.map(({ sink, telegram }) => ({ smtpPort: sink.port, telegramRoot: telegram.apiRoot }))
