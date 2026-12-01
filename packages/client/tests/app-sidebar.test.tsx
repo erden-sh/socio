@@ -310,8 +310,10 @@ function render(
     act(() =>
         root.render(
             <MemoryRouter initialEntries={[at]}>
-                {/* The Dot menu saves through the shell. */}
-                <ShellContext.Provider value={{ refresh: vi.fn() } as unknown as Shell}>
+                {/* The Dot menu saves through the shell; the account menu's theme reads its preferences. */}
+                <ShellContext.Provider
+                    value={{ refresh: vi.fn(), workspace: space, state: { settings: {} } } as unknown as Shell}
+                >
                     <SignInSetup.Provider value={methods}>
                         <SidebarProvider>
                             <AppSidebar {...props} />
