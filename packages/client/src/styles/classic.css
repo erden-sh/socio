@@ -1,0 +1,87 @@
+/*
+ * The classic Socio look (the default palette, `socio`) for the parts Erden
+ * UI's components draw themselves, where Socio can't pass classes: dialog and
+ * sheet overlays and close buttons, the switch's thumb, scroll areas, the
+ * command palette's search field, the sidebar's own frame, tooltips and the
+ * toasts' spinner. Each rule gives back the classes the old component had
+ * (components/ui/classic.tsx does the same for the parts Socio renders). The
+ * `classic` layer comes after utilities, so these win over Erden UI's
+ * classes; they apply only under the Socio palette.
+ */
+:root:not([data-theme]:not([data-theme='socio'])) {
+    /* Overlays: the default animation speed and curve, also under reduced motion. */
+    :is([data-slot='dialog-overlay'], [data-slot='alert-dialog-overlay'], [data-slot='sheet-overlay']) {
+        --tw-animation-duration: initial;
+        --tw-ease: initial;
+        transition-timing-function: ease;
+        @media (prefers-reduced-motion: reduce) {
+            @apply data-[state=closed]:animate-out data-[state=open]:animate-in;
+        }
+    }
+
+    /* Dialog and sheet close buttons: a ring with an offset on focus, no outline. */
+    button.absolute.top-4.right-4.rounded-xs.opacity-70 {
+        @apply ring-offset-background focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:outline-hidden;
+        @media (prefers-reduced-motion: reduce) {
+            @apply transition-opacity;
+        }
+    }
+
+    /* The sidebar as a sheet on a phone: the old sheet timing. */
+    [data-slot='sidebar'][data-mobile='true'] {
+        @apply transition ease-in-out data-[state=closed]:duration-300 data-[state=open]:duration-500;
+        --tw-animation-duration: initial;
+        @media (prefers-reduced-motion: reduce) {
+            @apply data-[state=closed]:animate-out data-[state=open]:animate-in;
+        }
+    }
+
+    /* The sidebar's frame kept its transitions under reduced motion. */
+    @media (prefers-reduced-motion: reduce) {
+        [data-slot='sidebar-gap'] {
+            @apply transition-[width];
+        }
+        [data-slot='sidebar-container'] {
+            @apply transition-[left,right,width];
+        }
+        :is([data-sidebar='menu-skeleton-icon'], [data-sidebar='menu-skeleton-text']) {
+            @apply animate-pulse;
+        }
+        [data-sonner-toast] svg.animate-spin {
+            @apply animate-spin;
+        }
+    }
+
+    /* Scroll areas: a ring on a focused viewport, a quiet thumb. */
+    [data-slot='scroll-area-viewport'] {
+        @apply transition-[color,box-shadow] focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none;
+    }
+    [data-slot='scroll-area-thumb'] {
+        @apply bg-border hover:bg-border;
+    }
+
+    /* The switch's thumb: the page's background on light, ink on dark. */
+    [data-slot='switch-thumb'] {
+        @apply bg-background data-[state=checked]:bg-background data-[state=unchecked]:bg-background dark:data-[state=checked]:bg-primary-foreground dark:data-[state=unchecked]:bg-foreground;
+        --tw-ease: initial;
+        @media (prefers-reduced-motion: reduce) {
+            @apply transition-transform;
+        }
+    }
+
+    /* The command palette's search field had no focus ring. */
+    [data-slot='command-input-wrapper']:has(:focus-visible) {
+        box-shadow: none;
+    }
+
+    /* Tooltips: the old 8 px slide and 95% zoom, at the default speed. */
+    [data-slot='tooltip-content'] {
+        @apply zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-[state=closed]:zoom-out-95;
+        --tw-animation-duration: initial;
+        --tw-ease: initial;
+        transition-timing-function: ease;
+        @media (prefers-reduced-motion: reduce) {
+            @apply animate-in data-[state=closed]:animate-out;
+        }
+    }
+}

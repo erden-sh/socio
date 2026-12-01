@@ -48,7 +48,7 @@ it('restores the product default independently from personal preferences', async
     try {
         await act(async () => root.render(<WorkspaceAppearance defaultThemeId="erden" mutate={save} />));
         const choice = host.querySelector('select')!;
-        expect(choice.options[0]!.text).toContain('Erden Glass');
+        expect(choice.options[0]!.text).toContain('Socio');
         await act(async () => {
             choice.value = '';
             choice.dispatchEvent(new Event('change', { bubbles: true }));

@@ -3,10 +3,10 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_THEME_ID, THEME_IDS, resolveAppearance } from '@socio/shared/settings/appearance';
 
 describe('workspace appearance', () => {
-    it('registers the seven palettes and uses Erden Glass by default', () => {
+    it('registers the seven palettes and uses the classic Socio look by default', () => {
         expect(THEME_IDS).toEqual(['socio', 'indigo', 'erden', 'erden-glass', 'cobalt', 'plum', 'clay']);
-        expect(DEFAULT_THEME_ID).toBe('erden-glass');
-        expect(resolveAppearance({})).toEqual({ themeId: 'erden-glass', colorMode: 'system' });
+        expect(DEFAULT_THEME_ID).toBe('socio');
+        expect(resolveAppearance({})).toEqual({ themeId: 'socio', colorMode: 'system' });
     });
 
     it('resolves the personal choice before the workspace default and keeps the color mode independent', () => {
@@ -27,7 +27,7 @@ describe('workspace appearance', () => {
             colorMode: 'system',
         });
         expect(resolveAppearance({ defaultThemeId: 'retired', colorMode: 'light' })).toEqual({
-            themeId: 'erden-glass',
+            themeId: 'socio',
             colorMode: 'light',
         });
     });

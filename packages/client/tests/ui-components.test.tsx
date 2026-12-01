@@ -228,13 +228,19 @@ it('merges conflicting Tailwind classes in cn', () => {
 it('keeps the stylesheets free of external URLs and layers the legacy CSS', () => {
     const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', path), 'utf8');
     const globals = read('globals.css');
-    expect(globals).toMatch(/^@layer theme, base, legacy, editor, components, utilities;$/m);
+    expect(globals).toMatch(/^@layer theme, base, legacy, editor, components, utilities, classic;$/m);
     for (const file of ['style.css', 'styles/legacy-reset.css']) {
         expect(globals).toContain(`@import './${file}' layer(legacy);`);
     }
     // A page's prose, on the tokens, above the legacy rules (CB-95).
     expect(globals).toContain(`@import './modules/pages/editor.css' layer(editor);`);
-    for (const file of ['globals.css', 'style.css', 'modules/pages/editor.css', 'styles/legacy-reset.css']) {
+    for (const file of [
+        'globals.css',
+        'style.css',
+        'modules/pages/editor.css',
+        'styles/legacy-reset.css',
+        'styles/classic.css',
+    ]) {
         const css = read(file);
         expect(css).not.toMatch(/url\(\s*['"]?(https?:)?\/\//i);
         expect(css).not.toMatch(/@import\s+(url\()?\s*['"]?(https?:)?\/\//i);

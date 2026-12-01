@@ -26,7 +26,7 @@ Pay special attention to five cases. Retired IDs (1.1), concurrent saves of diff
 
 **Files.** Create `packages/shared/src/settings/appearance.ts`, `packages/client/src/styles/themes/` with one CSS file per ID, and `tests/appearance-resolution.test.ts`. Modify `packages/client/src/globals.css` and `packages/client/tests/theme-contrast.test.ts`.
 
-**Contract.** `THEME_IDS`, `COLOR_MODES`, `ThemeId`, `ColorMode`, `DEFAULT_THEME_ID = 'erden-glass'` and `resolveAppearance(input: { personalThemeId?: unknown; defaultThemeId?: unknown; colorMode?: unknown }): ResolvedAppearance`. `ResolvedAppearance` has `themeId: ThemeId` and `colorMode: ColorMode`. `COLOR_MODES = ['light', 'dark', 'system']`.
+**Contract.** `THEME_IDS`, `COLOR_MODES`, `ThemeId`, `ColorMode`, `DEFAULT_THEME_ID = 'socio'` and `resolveAppearance(input: { personalThemeId?: unknown; defaultThemeId?: unknown; colorMode?: unknown }): ResolvedAppearance`. `ResolvedAppearance` has `themeId: ThemeId` and `colorMode: ColorMode`. `COLOR_MODES = ['light', 'dark', 'system']`.
 
 - [x] Test the full precedence, a null value, an unknown stored ID, an unknown mode and a registry with no duplicate IDs. For the themes, test the text, action and control pairs in each scheme.
 - [x] Run `pnpm test --project server tests/appearance-resolution.test.ts` and `pnpm test --project client packages/client/tests/theme-contrast.test.ts`. The new cases must fail before implementing.

@@ -66,6 +66,7 @@ export function Layout({ children }: { children: ReactNode }) {
     const { lang, dir } = usePageLocale();
     const appearance = useRouteLoaderData<typeof loader>('root')?.appearance ?? DEFAULT_DOCUMENT_APPEARANCE;
     const scheme = appearance.colorMode === 'system' ? undefined : appearance.colorMode;
+    const classic = appearance.themeId === 'socio';
     return (
         <html
             lang={lang}
@@ -92,15 +93,16 @@ export function Layout({ children }: { children: ReactNode }) {
                     name="viewport"
                     content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content"
                 />
+                {/* The browser's bar: Socio's classic colors, or the canvas of another palette. */}
                 <meta
                     name="theme-color"
-                    content="#edf5f7"
+                    content={classic ? '#f8f7f4' : '#edf5f7'}
                     media={scheme ? (scheme === 'light' ? undefined : 'not all') : '(prefers-color-scheme: light)'}
                     suppressHydrationWarning
                 />
                 <meta
                     name="theme-color"
-                    content="#10191e"
+                    content={classic ? '#141415' : '#10191e'}
                     media={scheme ? (scheme === 'dark' ? undefined : 'not all') : '(prefers-color-scheme: dark)'}
                     suppressHydrationWarning
                 />

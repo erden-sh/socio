@@ -1,6 +1,7 @@
 export const THEME_IDS = ['socio', 'indigo', 'erden', 'erden-glass', 'cobalt', 'plum', 'clay'] as const;
 export type ThemeId = (typeof THEME_IDS)[number];
-export const DEFAULT_THEME_ID = 'erden-glass' satisfies ThemeId;
+/** The classic Socio look; the other palettes are opt-in (Settings → Appearance). */
+export const DEFAULT_THEME_ID = 'socio' satisfies ThemeId;
 
 export const THEME_LABELS: Readonly<Record<ThemeId, string>> = {
     socio: 'Socio',

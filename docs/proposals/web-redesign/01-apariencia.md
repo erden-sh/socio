@@ -4,7 +4,7 @@ Proposal for review · [Program](../WEB-REDESIGN.md) · [Plan](plans/01-aparienc
 
 ## Outcome
 
-A person can use their company's appearance or choose their own and find it again when they sign back in. An administrator can set the appearance their company inherits. The product starts with **Erden Glass** and initially follows the system color mode.
+A person can use their company's appearance or choose their own and find it again when they sign back in. An administrator can set the appearance their company inherits. The product starts with **Socio**, the classic look, and initially follows the system color mode. Erden Glass and the other palettes are opt-in.
 
 The change can be shown from a local HTML gallery before new pieces are integrated into the product. The gallery compares the same controls across themes and is the place to tune the palettes.
 

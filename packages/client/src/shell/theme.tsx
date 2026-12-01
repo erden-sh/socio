@@ -30,6 +30,9 @@ export const DEFAULT_DOCUMENT_APPEARANCE: DocumentAppearance = {
     signedIn: false,
 };
 
+/** The browser bar's colors in the Socio palette, as root.tsx renders them. */
+const CLASSIC_THEME_COLORS: Readonly<Record<Scheme, string>> = { light: '#f8f7f4', dark: '#141415' };
+
 const darkQuery = '(prefers-color-scheme: dark)';
 const AppearanceSync = createContext<(value: DocumentAppearance | undefined) => void>(() => {});
 const ThemeContext = createContext<{
@@ -89,7 +92,11 @@ export function ThemeProvider({
         root.classList.toggle('dark', resolved === 'dark');
         root.classList.toggle('light', resolved === 'light');
         root.style.colorScheme = resolved;
-        const canvas = getComputedStyle(root).getPropertyValue('--background').trim();
+        // Socio keeps its classic bar colors (root.tsx); other palettes take their canvas.
+        const canvas =
+            active.themeId === 'socio'
+                ? CLASSIC_THEME_COLORS[resolved]
+                : getComputedStyle(root).getPropertyValue('--background').trim();
         if (canvas) {
             for (const meta of document.querySelectorAll('meta[name="theme-color"]')) {
                 meta.setAttribute('content', canvas);
