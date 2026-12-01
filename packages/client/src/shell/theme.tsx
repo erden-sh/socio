@@ -53,7 +53,15 @@ export function ThemeProvider({
     children: ReactNode;
     appearance?: DocumentAppearance;
 }) {
+    // What the shell last published. It outlives the shell (Help at /docs
+    // unmounts it), so a choice saved there stays; new root loader data
+    // (the revalidation after signing in or out) replaces it.
     const [live, setLive] = useState<DocumentAppearance>();
+    const [loaded, setLoaded] = useState(appearance);
+    if (loaded !== appearance) {
+        setLoaded(appearance);
+        setLive(undefined);
+    }
     const [anonymousChoice, setAnonymousChoice] = useState<ThemeChoice>('system');
     const [system, setSystem] = useState<Scheme>('light');
     const active = live ?? appearance;
@@ -131,7 +139,6 @@ export function useWorkspaceTheme(state: State | undefined, workspace: Workspace
                 : undefined,
         );
     }, [setAppearance, signedIn, signedOut, defaultThemeId, personalThemeId, colorMode]);
-    useLayoutEffect(() => () => setAppearance(undefined), [setAppearance]);
 }
 
 export function useThemeChoice() {
