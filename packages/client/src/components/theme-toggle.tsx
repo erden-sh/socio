@@ -69,13 +69,57 @@ export function ThemeSegments({ label }: { label?: string } = {}) {
     );
 }
 
-/** The account menu's color mode and personal palette controls. */
-export const ThemeSubmenu = onDemand(['shell.help', 'settings.appearance'], function ThemeSubmenu() {
-    const { t } = useTranslation(['shell.help', 'settings.appearance']);
+/** The Theme submenu's color mode and personal palette controls. */
+const AppearanceChoices = onDemand(['shell.help', 'settings.appearance'], function AppearanceChoices() {
+    const { t } = useTranslation(['settings.appearance']);
     const shell = useContext(ShellContext);
     const paletteLabelId = useId();
     const personalTheme = shell?.workspace.preferences?.themeId;
     const workspaceTheme = resolveAppearance({ defaultThemeId: shell?.state.settings.defaultThemeId }).themeId;
+    return (
+        <>
+            <ThemeSegments label={t('settings.appearance:personal.colorMode')} />
+            {shell && (
+                <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuLabel id={paletteLabelId} className="text-xs font-normal text-muted-foreground">
+                        {t('settings.appearance:personal.theme')}
+                    </DropdownMenuLabel>
+                    <DropdownMenuRadioGroup
+                        aria-labelledby={paletteLabelId}
+                        value={personalTheme ?? ''}
+                        onValueChange={(value) => {
+                            if (value === '' || isThemeId(value)) {
+                                void shell.mutate('/preferences', 'PATCH', { themeId: value || null });
+                            }
+                        }}
+                    >
+                        <DropdownMenuRadioItem value="">
+                            {t('settings.appearance:personal.inherit', {
+                                theme: t(`settings.appearance:themes.${workspaceTheme}`),
+                            })}
+                        </DropdownMenuRadioItem>
+                        {THEME_IDS.map((id) => (
+                            <DropdownMenuRadioItem key={id} value={id}>
+                                {t(`settings.appearance:themes.${id}`)}
+                            </DropdownMenuRadioItem>
+                        ))}
+                    </DropdownMenuRadioGroup>
+                </>
+            )}
+        </>
+    );
+});
+
+/**
+ * The account menu's Theme submenu, showing the current choice (once
+ * `shell.help` is in, as before palettes: the menu's first item doesn't
+ * wait for them). Its color mode and personal palette controls come with
+ * `settings.appearance`, which it starts loading.
+ */
+export const ThemeSubmenu = onDemand(['shell.help'], function ThemeSubmenu() {
+    const { t } = useTranslation(['shell.help']);
+    useTranslation(['settings.appearance']);
     const { choice } = useThemeChoice();
     const label = useThemeChoices().find((item) => item.value === choice)!.label;
     const Icon = choice === 'system' ? SunMoon : icons[choice];
@@ -88,38 +132,7 @@ export const ThemeSubmenu = onDemand(['shell.help', 'settings.appearance'], func
             </DropdownMenuSubTrigger>
             <DropdownMenuPortal>
                 <DropdownMenuSubContent className="max-h-(--radix-dropdown-menu-content-available-height) min-w-64 overflow-y-auto">
-                    <ThemeSegments label={t('settings.appearance:personal.colorMode')} />
-                    {shell && (
-                        <>
-                            <DropdownMenuSeparator />
-                            <DropdownMenuLabel
-                                id={paletteLabelId}
-                                className="text-xs font-normal text-muted-foreground"
-                            >
-                                {t('settings.appearance:personal.theme')}
-                            </DropdownMenuLabel>
-                            <DropdownMenuRadioGroup
-                                aria-labelledby={paletteLabelId}
-                                value={personalTheme ?? ''}
-                                onValueChange={(value) => {
-                                    if (value === '' || isThemeId(value)) {
-                                        void shell.mutate('/preferences', 'PATCH', { themeId: value || null });
-                                    }
-                                }}
-                            >
-                                <DropdownMenuRadioItem value="">
-                                    {t('settings.appearance:personal.inherit', {
-                                        theme: t(`settings.appearance:themes.${workspaceTheme}`),
-                                    })}
-                                </DropdownMenuRadioItem>
-                                {THEME_IDS.map((id) => (
-                                    <DropdownMenuRadioItem key={id} value={id}>
-                                        {t(`settings.appearance:themes.${id}`)}
-                                    </DropdownMenuRadioItem>
-                                ))}
-                            </DropdownMenuRadioGroup>
-                        </>
-                    )}
+                    <AppearanceChoices />
                 </DropdownMenuSubContent>
             </DropdownMenuPortal>
         </DropdownMenuSub>

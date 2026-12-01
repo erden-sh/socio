@@ -746,7 +746,7 @@ it('renders the effective workspace appearance before CSS and isolates the perso
     const before = store.settings().defaultThemeId ?? null;
     try {
         const original = await document('/');
-        expect(original.html.match(/<html[^>]*>/)?.[0]).toMatch(/<html[^>]+data-theme="erden-glass"/);
+        expect(original.html.match(/<html[^>]*>/)?.[0]).toMatch(/<html[^>]+data-theme="socio"/);
 
         store.updateSettings({ defaultThemeId: 'erden' });
         workspace.setPreferences('alice', { themeId: 'plum', colorMode: 'dark' });

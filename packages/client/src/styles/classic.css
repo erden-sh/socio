@@ -1,0 +1,59 @@
+/*
+ * The classic Socio look (the default palette, `socio`) for the parts Erden
+ * UI's components draw themselves, where Socio can't pass classes: dialog and
+ * sheet overlays, the phone sidebar's close button, scroll areas, the
+ * command palette's search field, the phone sidebar and tooltips. Each rule
+ * gives back the classes the old component had (components/ui/classic.tsx does the same for the parts Socio renders). The
+ * `classic` layer comes after utilities, so these win over Erden UI's
+ * classes; they apply only under the Socio palette.
+ */
+:root:not([data-theme]:not([data-theme='socio'])) {
+    /* Overlays: the default animation speed and curve. (Under reduced motion style.css turns all motion off.) */
+    :is([data-slot='dialog-overlay'], [data-slot='alert-dialog-overlay'], [data-slot='sheet-overlay']) {
+        --tw-animation-duration: initial;
+        --tw-ease: initial;
+        transition-timing-function: ease;
+    }
+
+    /*
+     * The phone sidebar's close button (Erden UI's sheet): a ring with an
+     * offset on focus, no outline, and the outline values style.css gives an
+     * unmarked button (hidden, as before).
+     */
+    [data-slot='sidebar'][data-mobile='true'] > button.absolute.top-4.right-4 {
+        @apply ring-offset-background focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:outline-hidden;
+        @media not (forced-colors: active) {
+            &:focus-visible {
+                outline: 3px none #b8c4fa;
+                outline-offset: 3px;
+            }
+        }
+    }
+
+    /* The sidebar as a sheet on a phone: the old sheet curve, 200 ms both ways as the old sidebar set it. */
+    [data-slot='sidebar'][data-mobile='true'] {
+        @apply transition ease-in-out data-[state=closed]:duration-200 data-[state=open]:duration-200;
+        --tw-animation-duration: initial;
+    }
+
+    /* Scroll areas: a ring on a focused viewport, a quiet thumb. */
+    [data-slot='scroll-area-viewport'] {
+        @apply transition-[color,box-shadow] focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-1 focus-visible:outline-offset-0 focus-visible:outline-ring/50 focus-visible:[--tw-outline-style:none];
+    }
+    [data-slot='scroll-area-thumb'] {
+        @apply bg-border hover:bg-border;
+    }
+
+    /* The command palette's search field had no focus ring. */
+    [data-slot='command-input-wrapper']:has(:focus-visible) {
+        box-shadow: none;
+    }
+
+    /* Tooltips: the old 8 px slide and 95% zoom, at the default speed. */
+    [data-slot='tooltip-content'] {
+        @apply zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-[state=closed]:zoom-out-95;
+        --tw-animation-duration: initial;
+        --tw-ease: initial;
+        transition-timing-function: ease;
+    }
+}

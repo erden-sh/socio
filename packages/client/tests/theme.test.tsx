@@ -262,7 +262,8 @@ it('keeps a saved appearance when Help unmounts the shell, until signing in or o
         signedIn: true,
     };
     let save!: (preferences: { themeId: ThemeId; colorMode: ColorMode }) => void;
-    const state = { settings: {} } as unknown as State;
+    // The workspace's default, as the root's appearance says.
+    const state = { settings: { defaultThemeId: 'erden-glass' } } as unknown as State;
     function Document() {
         const { appearance } = useLoaderData<{ appearance: DocumentAppearance }>();
         return (

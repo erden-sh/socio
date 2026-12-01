@@ -6,6 +6,8 @@
  *   editor       editor.css: a page's content (its prose) on the tokens,
  *                above the legacy rules and their generated dark copies
  *   components, utilities  shadcn components and Tailwind utilities
+ *   classic      styles/classic.css: the Socio palette's old look for the
+ *                parts Erden UI's components draw themselves
  * Legacy rules beat preflight, and utilities beat legacy, so a shadcn
  * component wins wherever it sets a property. Legacy element selectors are
  * scoped with :where(:not([data-slot])) so they stop at component boundaries,
@@ -13,7 +15,7 @@
  * that preflight removes. The legacy files share one layer so their relative
  * order (and so the cascade between them) is exactly what it was.
  */
-@layer theme, base, legacy, editor, components, utilities;
+@layer theme, base, legacy, editor, components, utilities, classic;
 
 /* Erden UI ships its own utilities and palette values. Keep Socio's generated
  * utilities after them so app classes can extend the shared components. */
@@ -30,8 +32,15 @@
 @import './modules/pages/editor.css' layer(editor);
 /* Dark mode for the legacy rules: generated. */
 @import './styles/legacy-dark.css' layer(legacy);
+@import './styles/classic.css' layer(classic);
 
 @custom-variant dark (&:where(.dark, .dark *));
+/*
+ * The Socio palette (the default, or no palette at all), for class strings
+ * Socio writes itself outside a component (components/form-fields.tsx); the
+ * components take their old classes from components/ui/classic.tsx.
+ */
+@custom-variant classic (&:where(:root:not([data-theme]:not([data-theme='socio'])) *));
 
 @theme inline {
     /* The system stack style.css already uses; no web fonts are loaded. */

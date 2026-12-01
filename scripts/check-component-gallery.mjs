@@ -26,7 +26,7 @@ try {
     const deskToolbar = page.locator('.gallery-desk [data-slot="app-header"]');
     const themes = await theme.locator('option').evaluateAll((options) => options.map((option) => option.value));
     assert.equal(themes.length, 7);
-    assert.equal(await theme.inputValue(), 'erden-glass');
+    assert.equal(await theme.inputValue(), 'socio');
 
     const waitAppearance = (palette, scheme) =>
         page.waitForFunction(
