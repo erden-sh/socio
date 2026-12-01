@@ -38,10 +38,10 @@ export function DotRequestNotices() {
     const worded = useOnDemand(['issues.slots']);
     const { t } = useTranslation(['issues.slots']);
     const noticeText = useNoticeText();
-    // The words as they are when the notices arrive.
-    const words = useRef({ noticeText, view: t('issues.slots:notice.view') });
+    // The words as they are when the notices arrive (read then, once they're in, never before).
+    const words = useRef({ noticeText, t });
     useEffect(() => {
-        words.current = { noticeText, view: t('issues.slots:notice.view') };
+        words.current = { noticeText, t };
     });
     useEffect(() => {
         if (!worded) {
@@ -59,7 +59,7 @@ export function DotRequestNotices() {
                         description,
                         duration: 15_000,
                         action: {
-                            label: words.current.view,
+                            label: words.current.t('issues.slots:notice.view'),
                             onClick: () => void navigate.current(issuePath(notice.number)),
                         },
                     });

@@ -49,8 +49,15 @@ export function visibleModules(modules: readonly ClientModule[], context: Module
 export const moduleTitle = (module: ClientModule, context: ModuleContext) =>
     context.t((!context.admin && module.memberTitle) || module.title);
 
-export const moduleDescription = (module: ClientModule, context: ModuleContext) =>
-    context.t((!context.admin && module.memberDescription) || module.description);
+/**
+ * A module's one line, from `modules.details`: Home inlines it and the
+ * palette waits for it; elsewhere (the sidebar, which never shows it) it
+ * isn't in, and the line is empty rather than a key.
+ */
+export const moduleDescription = (module: ClientModule, context: ModuleContext) => {
+    const key = (!context.admin && module.memberDescription) || module.description;
+    return context.t(key, { defaultValue: key.startsWith('modules.details:') ? '' : key });
+};
 
 /**
  * A palette command's search words: the person's language's and en-US's,
@@ -58,7 +65,12 @@ export const moduleDescription = (module: ClientModule, context: ModuleContext) 
  * (`modules.details:keywords.*`); the palette matches within it.
  */
 export const searchWords = (context: ModuleContext, key: ModuleKeywordsKey) => [
-    ...new Set([context.t(key), context.t(key, { lng: SOURCE_LOCALE })]),
+    // Words only: where a language's file isn't in, nothing (never the key, which would match its own name).
+    ...new Set(
+        [context.t(key, { defaultValue: '' }), context.t(key, { lng: SOURCE_LOCALE, defaultValue: '' })].filter(
+            Boolean,
+        ),
+    ),
 ];
 
 export const moduleTarget = (module: ClientModule, context: ModuleContext): ModuleTarget =>
@@ -114,8 +126,12 @@ export function workspaceAppEntries(context: ModuleContext): ModuleEntry[] {
         description:
             app.description ||
             (!app.owner && app.sharedSpaceName
-                ? context.t('modules.details:workspace-app-shared', { socio: app.dotName, space: app.sharedSpaceName })
-                : context.t('modules.details:workspace-app', { socio: app.dotName })),
+                ? context.t('modules.details:workspace-app-shared', {
+                      socio: app.dotName,
+                      space: app.sharedSpaceName,
+                      defaultValue: '',
+                  })
+                : context.t('modules.details:workspace-app', { socio: app.dotName, defaultValue: '' })),
         icon: AppWindow,
         tone: 'violet',
         opens: { path: `/apps/${encodeURIComponent(app.id)}/open` },

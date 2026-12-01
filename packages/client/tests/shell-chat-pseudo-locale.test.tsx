@@ -94,6 +94,10 @@ const ON_DEMAND = [
     'shell.palette',
     'shell.status',
 ];
+// The header's and Home's own on-demand words (the request notices, Ask a
+// socio, the getting-started offer, the Learning card): served too, so a
+// failed load and its retry don't land in the middle of a test.
+const HEADER_ON_DEMAND = ['issues.slots', 'ask', 'onboarding', 'learning.widget'];
 // The live chat's (client-only, ClientChat), its call's and dictation's
 // (voice) with them: some chat pages inline them, the others load them on
 // demand, as does the Ask panel.
@@ -250,6 +254,7 @@ beforeEach(() => {
         const file = /^\/i18n\/en-XA\/(.+)\.test\.json$/.exec(String(input));
         if (file) {
             return ON_DEMAND.includes(file[1]!) ||
+                HEADER_ON_DEMAND.includes(file[1]!) ||
                 LIVE_CHAT.includes(file[1]!) ||
                 SHARED.includes(file[1]!) ||
                 MODULES_ELSEWHERE.includes(file[1]!)

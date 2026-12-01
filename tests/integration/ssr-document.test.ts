@@ -690,8 +690,10 @@ it('serves the browser modules through Vite on the same server', async () => {
     const theme = await fetch(`${base}/theme-init.js`);
     expect(theme.status).toBe(200);
     expect(await theme.text()).toContain("localStorage.getItem('theme')");
-    // The app's manifest and icons, linked from every page (CB-113).
-    expect(html).toContain('<link rel="manifest" href="/manifest.webmanifest"/>');
+    // The app's manifest and icons, linked from every page (CB-113). The
+    // manifest is fetched with the page's cookies, so an auth proxy in
+    // front of Socio (Cloudflare Access) lets it through.
+    expect(html).toContain('<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials"/>');
     for (const path of ['/manifest.webmanifest', '/icons/icon-192.png', '/icons/apple-touch-icon.png']) {
         expect((await fetch(`${base}${path}`)).status, path).toBe(200);
     }

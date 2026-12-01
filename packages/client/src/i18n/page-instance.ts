@@ -2,10 +2,13 @@ import type { i18n as I18n, Resource } from 'i18next';
 import HttpBackend, { type HttpBackendOptions } from 'i18next-http-backend';
 
 import { hasLocale, MANIFEST_PATH, namespaceUrl, type I18nManifest } from '@socio/i18n/manifest';
+import { setMissingKeyListener } from '@socio/i18n/missing-keys';
 import { LOCALE_COOKIE } from '@socio/i18n/negotiate';
 import { createReactI18n } from '@socio/i18n/react';
 import { localeDir } from '@socio/i18n/registry';
 import type { PageI18n } from '@socio/shared/web/web';
+
+import { trackLoadFailures } from './on-demand';
 
 /**
  * The page's i18next instance. On the server, one per render, from what
@@ -14,6 +17,13 @@ import type { PageI18n } from '@socio/shared/web/web';
  * needs come from this server (`/i18n/<locale>/<ns>.<hash>.json`,
  * immutable), named by the manifest, through i18next-http-backend.
  */
+
+/**
+ * The dictionaries' and the manifest's requests carry the page's cookies
+ * (same origin only): an auth proxy in front of Socio lets them through
+ * with its cookie and redirects them to its sign-in page without it.
+ */
+export const I18N_CREDENTIALS: RequestCredentials = 'same-origin';
 
 /** Each instance's manifest, and how many language changes it has started (the latest one wins). */
 const manifests = new WeakMap<I18n, { manifest: I18nManifest; changes: number }>();
@@ -24,8 +34,11 @@ function create(page: PageI18n, inBrowser: boolean): I18n {
         // One language and one namespace a request (no multiloading): its
         // hashed file, or nothing when the build has none (a sparse locale).
         loadPath: (languages, namespaces) => namespaceUrl(state.manifest, languages[0]!, namespaces[0]!) ?? '',
-        // Same origin, and the files are public: no credentials needed.
-        requestOptions: { mode: 'same-origin', credentials: 'omit', cache: 'default' },
+        // Same origin, with the page's cookies: the files are public to
+        // Socio, but a proxy in front of it (Cloudflare Access,
+        // oauth2-proxy, IAP) needs its own cookie, or it sends every file
+        // to its sign-in page instead.
+        requestOptions: { mode: 'same-origin', credentials: I18N_CREDENTIALS, cache: 'default' },
     };
     const instance = createReactI18n({
         locale: page.locale,
@@ -37,6 +50,24 @@ function create(page: PageI18n, inBrowser: boolean): I18n {
     return instance;
 }
 
+/**
+ * In the development build, a key the page shows without words is an
+ * error in the console: a component reads a namespace its page neither
+ * inlines nor waits for (on-demand.tsx), or a key the dictionary lacks.
+ */
+function logMissingKeys() {
+    if (!import.meta.env?.DEV) {
+        return;
+    }
+    const log = (key: string, { language }: { language: string | undefined }) =>
+        console.error(`i18n: no words for "${key}" (${language ?? 'page language'}); the page shows the key.`);
+    // One already listening (the client's tests' guard) keeps listening.
+    const previous = setMissingKeyListener(log);
+    if (previous) {
+        setMissingKeyListener(previous);
+    }
+}
+
 /** The browser's page instance, once the page has made it (one a page). */
 let browserInstance: I18n | undefined;
 
@@ -45,6 +76,8 @@ export function pageInstance(page: PageI18n): I18n {
     const inBrowser = typeof document !== 'undefined';
     const instance = create(page, inBrowser);
     if (inBrowser) {
+        logMissingKeys();
+        trackLoadFailures(instance);
         browserInstance = instance;
     }
     return instance;
@@ -77,14 +110,18 @@ export function preloadNamespaces(namespaces: readonly string[]): Promise<void> 
     });
 }
 
-/** Adds what a route's loader inlined (only what isn't there yet); safe to call while rendering. */
+/** Adds what a route's loader inlined (only what isn't there yet, or is empty); safe to call while rendering. */
 export function addPageResources(instance: I18n, page: PageI18n | undefined) {
     if (!page) {
         return;
     }
     for (const [locale, namespaces] of Object.entries(page.resources)) {
         for (const [ns, resources] of Object.entries(namespaces)) {
-            if (!instance.hasResourceBundle(locale, ns)) {
+            // An empty one counts as missing: a load that found no file for
+            // the locale leaves {} behind, and the route's words must still
+            // go in, or its components show their keys.
+            const bundle: unknown = instance.getResourceBundle(locale, ns);
+            if (typeof bundle !== 'object' || bundle === null || !Object.keys(bundle).length) {
                 instance.addResourceBundle(locale, ns, resources, true, true);
             }
         }
@@ -124,7 +161,7 @@ export async function applyLocale(instance: I18n, locale: string, chosen?: strin
     const current = () => change === state.changes;
     if (!hasLocale(state.manifest, locale)) {
         const response = await fetch(`${MANIFEST_PATH}?locales=${encodeURIComponent(locale)}`, {
-            credentials: 'omit',
+            credentials: I18N_CREDENTIALS,
         });
         if (response.ok) {
             const fetched = (await response.json()) as I18nManifest;

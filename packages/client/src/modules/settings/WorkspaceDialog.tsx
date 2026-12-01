@@ -8,6 +8,7 @@ import { isAdmin } from '@socio/shared/roles';
 import type { Dot, Memory, State, WorkspaceState } from '@socio/shared/types';
 
 import { useErrorText } from '../../i18n/error-text';
+import { useInlinedOrOnDemand } from '../../i18n/on-demand';
 import { Mascot } from '../../locals/Mascot';
 import { ModelSelect, useModelOptions } from '../chat/ModelSelect';
 import { SoulLink } from '../dots/SoulLink';
@@ -55,7 +56,9 @@ export function WorkspaceDialog({
 }) {
     // Loaded on demand (route-namespaces.json inlines it nowhere): the
     // dialog opens only after a click.
-    const { t, ready } = useTranslation(['settings', 'settings.dialogs', 'chat.model', 'spaces.audience']);
+    const { t } = useTranslation(['settings', 'settings.dialogs', 'chat.model', 'spaces.audience']);
+    // Its words in, never a failed load's keys (on-demand.tsx).
+    const ready = useInlinedOrOnDemand(['settings', 'settings.dialogs', 'chat.model', 'spaces.audience']);
     const message = useErrorText();
     const [name, setName] = useState(dialog.type === 'dot' ? (dialog.dot?.name ?? '') : '');
     const [text, setText] = useState(

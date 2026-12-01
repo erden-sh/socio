@@ -3,6 +3,7 @@ import { createInstance, type i18n, type InitOptions, type Module, type Newable,
 import { setActiveLocale } from '@socio/shared/locale';
 
 import { createFormatter } from './format.js';
+import { parseMissingKey } from './missing-keys.js';
 import { SOURCE_LOCALE, fallbackLanguages } from './registry.js';
 
 /** The namespace a key without `ns:` reads. */
@@ -65,6 +66,8 @@ export function createI18n(options: CreateI18nOptions): i18n {
         returnEmptyString: false,
         returnObjects: false,
         saveMissing: false,
+        // A key with no words is reported (missing-keys.ts) and returned as is.
+        parseMissingKeyHandler: parseMissingKey,
         interpolation: { escapeValue: options.escapeValue ?? true },
         ...(options.react && { react: options.react }),
     });
