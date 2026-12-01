@@ -293,7 +293,7 @@ function cancel(signal) {
     if (active.size) {
         console.error('`pnpm preview ls` shows what is left; `pnpm preview down <name>` removes a half-made preview.');
     }
-    process.exit(failed ? 1 : { SIGINT: 130, SIGHUP: 129 }[signal] ?? 143);
+    process.exit(failed ? 1 : ({ SIGINT: 130, SIGHUP: 129 }[signal] ?? 143));
 }
 process.on('SIGINT', () => cancel('SIGINT'));
 process.on('SIGTERM', () => cancel('SIGTERM'));
