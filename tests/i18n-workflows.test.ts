@@ -330,6 +330,14 @@ describe('i18n-import.yml', () => {
         expect(workflow.concurrency).toEqual({ group: 'i18n-import-prod', 'cancel-in-progress': false });
         expect(job.if).toBe("github.ref == 'refs/heads/main' && github.repository == 'erden-sh/socio'");
     });
+
+    it('sends main as it is when the run starts, so an older run after a newer push sends nothing older', () => {
+        const checkout = job.steps.find((step) => /checkout@/.test(step.uses ?? ''))!;
+        expect(checkout.with).toMatchObject({ ref: 'main', 'persist-credentials': false });
+        const build = job.steps.find((step) => step.name === 'Build the import')!;
+        expect(build.run).toContain('--commit "$(git rev-parse HEAD)"');
+        expect(build.run).not.toContain('GITHUB_SHA');
+    });
 });
 
 describe('i18n-export.yml', () => {

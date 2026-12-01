@@ -88,9 +88,12 @@ jobs:
           echo "target=$(printf '%s' "${BASE_URL%/}" | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
           echo "enabled=true" >> "$GITHUB_OUTPUT"
 
+      # Main as it is when the run starts, not the commit that triggered it: a queued run, or a
+      # rerun of an older push, then never sends older strings than main has.
       - if: steps.config.outputs.enabled == 'true'
         uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1
         with:
+          ref: main
           persist-credentials: false
 
       - if: steps.config.outputs.enabled == 'true'
@@ -106,7 +109,7 @@ jobs:
         run: |
           set -euo pipefail
           gh pr list --repo "$GITHUB_REPOSITORY" --state all --limit 300 --json number,state,headRefName > "$RUNNER_TEMP/i18n-prs.json"
-          hash="$(node scripts/i18n-sync.mjs payload --commit "$GITHUB_SHA" --pull-requests "$RUNNER_TEMP/i18n-prs.json" --out "$RUNNER_TEMP/i18n-import.json")"
+          hash="$(node scripts/i18n-sync.mjs payload --commit "$(git rev-parse HEAD)" --pull-requests "$RUNNER_TEMP/i18n-prs.json" --out "$RUNNER_TEMP/i18n-import.json")"
           [[ "$hash" =~ ^[0-9a-f]{64}$ ]]
           echo "hash=$hash" >> "$GITHUB_OUTPUT"
 
