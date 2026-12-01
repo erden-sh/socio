@@ -16,7 +16,7 @@ import type {
     UserInferenceKind,
     UserInferenceState,
 } from '@socio/shared/inference';
-import { modelChoiceKey } from '@socio/shared/inference';
+import { DEFAULT_WIRE_API, modelChoiceKey, type WireApi } from '@socio/shared/inference';
 import { compareText } from '@socio/shared/locale';
 
 import type {
@@ -95,6 +95,12 @@ export class InferenceService implements InferenceShape {
     private seedFrom?: ModelSettings;
     /** The environment's seed while it is being stored (`seed`). */
     private seeding?: Promise<unknown>;
+    /**
+     * `OPENAI_WIRE_API`: the wire API of backends without an explicit
+     * choice. Unlike the seeded settings it keeps applying, so `chat`
+     * switches every such backend back to Chat Completions.
+     */
+    private defaultWireApi: WireApi = DEFAULT_WIRE_API;
     constructor(db: DatabaseSync, options: InferenceServiceOptions) {
         const data = sqliteData(db);
         const repos = sqliteInferenceRepositories(data);
@@ -135,6 +141,7 @@ export class InferenceService implements InferenceShape {
      * Reads wait for it, so nothing sees the registry before the seed.
      */
     seed(settings: ModelSettings): Promise<'seeded' | 'kept' | 'none'> {
+        this.defaultWireApi = settings.wireApi ?? DEFAULT_WIRE_API;
         const seeding = this.seedOnce(settings);
         const settled = (this.seeding = seeding.catch(() => undefined));
         void settled.then(() => {
@@ -151,6 +158,11 @@ export class InferenceService implements InferenceShape {
      */
     seedOnFirstUse(settings: ModelSettings) {
         this.seedFrom = settings;
+        this.defaultWireApi = settings.wireApi ?? DEFAULT_WIRE_API;
+    }
+    /** A backend's wire API: its own choice, else the deployment's default. */
+    wireApiOf(backend: Pick<BackendRecord, 'config'>): WireApi {
+        return backend.config.wireApi ?? this.defaultWireApi;
     }
     /** Waits for the environment's seed, while one is due or being stored. */
     private async seeded() {
@@ -248,6 +260,7 @@ export class InferenceService implements InferenceShape {
             apiKey: backend.apiKey,
             capabilities: backend.capabilities,
             titleModelOptions: backend.config.titleModelOptions,
+            wireApi: this.wireApiOf(backend),
         });
     }
     /** The default shared backend, when it is enabled and complete. */
@@ -621,6 +634,7 @@ export class InferenceService implements InferenceShape {
             label: backend.label,
             enabled: backend.enabled,
             config: backend.config,
+            wireApi: this.wireApiOf(backend),
             hasApiKey: backend.hasApiKey,
             capabilities: backend.capabilities,
             status: this.backendStatus(backend),
@@ -729,29 +743,34 @@ export class InferenceService implements InferenceShape {
     }) {
         if (settings.defaultBackendId !== undefined) {
             if (settings.defaultBackendId !== null && !(await this.store.backend(settings.defaultBackendId))) {
-                throw new ByoError('Backend not found.', 404);
+                throw new ByoError('Backend not found.', 404, 'inference.backend_not_found');
             }
             await this.store.setDefaultBackendId(settings.defaultBackendId);
         }
         if (settings.allowedByoKinds) {
             const unknown = settings.allowedByoKinds.filter((id) => !this.kinds.has(id));
             if (unknown.length) {
-                throw new ByoError(`Unknown inference kind: ${unknown.join(', ')}.`);
+                throw new ByoError(`Unknown inference kind: ${unknown.join(', ')}.`, 400, 'inference.kind_unknown', {
+                    kind: unknown.join(', '),
+                });
             }
             await this.store.setAllowedByoKinds(settings.allowedByoKinds);
         }
         for (const [id, model] of Object.entries(settings.byoModels ?? {})) {
             const kind = this.kinds.get(id);
             if (!kind?.models) {
-                throw new ByoError(`Unknown inference kind: ${id}.`);
+                throw new ByoError(`Unknown inference kind: ${id}.`, 400, 'inference.kind_unknown', { kind: id });
             }
             if (model !== null && !kind.models.choices.some((c) => c.id === model)) {
-                throw new ByoError(`Unknown model for ${kind.label}: ${model}.`);
+                throw new ByoError(`Unknown model for ${kind.label}: ${model}.`, 400, 'inference.model_unknown', {
+                    kind: kind.label,
+                    model,
+                });
             }
             await this.store.setByoModel(id, model);
         }
     }
-    /** The operator's Test: a local call to the backend's `/models`, recorded. */
+    /** The operator's Test: a local call to the backend's `/models` (and `/responses` on Responses), recorded. */
     async testBackend(id: string) {
         await this.seeded();
         const backend = await this.store.backend(id);
@@ -768,6 +787,7 @@ export class InferenceService implements InferenceShape {
                       baseUrl: backend.config.baseUrl,
                       model: backend.config.model,
                       apiKey: backend.apiKey,
+                      wireApi: this.wireApiOf(backend),
                   },
                   this.fetchImpl,
               );
@@ -836,7 +856,7 @@ export class InferenceService implements InferenceShape {
     async connect(userId: string, kindId: string, body: unknown) {
         const kind = (await this.allowedKinds()).find((entry) => entry.id === kindId);
         if (!kind) {
-            throw new ByoError('This kind of connection is not allowed.', 404);
+            throw new ByoError('This kind of connection is not allowed.', 404, 'inference.kind_not_allowed');
         }
         return kind.connect(this.access(userId, kind), body);
     }

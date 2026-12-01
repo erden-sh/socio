@@ -5,7 +5,8 @@
  * no build. Read once; nothing is fetched from anywhere.
  */
 import { loadI18nCatalog } from '../i18n/catalog.js';
-import type { I18nCatalogShape } from '../i18n/contract.js';
+import type { I18nCatalogShape, ServerTextShape } from '../i18n/contract.js';
+import { createServerText } from '../i18n/server-text.js';
 
 let catalog: I18nCatalogShape | undefined;
 
@@ -18,4 +19,17 @@ export function processI18nCatalog(env: NodeJS.ProcessEnv = process.env): I18nCa
         release: env.npm_package_version ?? 'development',
     });
     return catalog;
+}
+
+/**
+ * Text the server writes to people (notifications), in each person's
+ * language: their saved preference, over the process's catalog. There is
+ * no workspace default locale yet, so a person without a preference gets
+ * en-US.
+ */
+export function serverText(
+    preference: (userId: string) => string | null | undefined,
+    catalog: I18nCatalogShape = processI18nCatalog(),
+): ServerTextShape {
+    return createServerText({ catalog, preference, log: (line) => console.log(line) });
 }

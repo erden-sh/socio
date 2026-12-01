@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { useTranslation } from '@socio/i18n/react';
 import type { VoiceBackend } from '@socio/shared/voice/voice-call';
 
+import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 import { postWrite } from '../../lib/change-channel';
 
@@ -22,6 +24,13 @@ export interface VoiceOptions {
     onTurn?: () => void;
 }
 export function useVoice(threadId: string, onSaved: () => void, anchorMessageId?: string, options: VoiceOptions = {}) {
+    const { t } = useTranslation(['voice']);
+    const errorText = useErrorText();
+    // The latest t, for the call's callbacks: a language change mid-call
+    // neither restarts nor ends anything. The transcript's "You:" and
+    // "Socio:" stay English: they are for the socio, not for people.
+    const latestT = useRef(t);
+    latestT.current = t;
     const [status, setStatus] = useState<'idle' | 'connecting' | 'active' | 'ending'>('idle');
     const generation = useRef(0);
     const connecting = useRef(false);
@@ -119,7 +128,7 @@ export function useVoice(threadId: string, onSaved: () => void, anchorMessageId?
                 }
                 onSaved();
             } catch (e) {
-                setError(e instanceof Error ? e.message : 'Call ended, but its receipt could not be saved.');
+                setError(errorText(e, latestT.current('voice:errors.receipt')));
             } finally {
                 closeMedia();
                 selfHosted.current = undefined;
@@ -153,14 +162,14 @@ export function useVoice(threadId: string, onSaved: () => void, anchorMessageId?
             }
             onSaved();
         } catch (e) {
-            setError(e instanceof Error ? e.message : 'Call ended, but its receipt could not be saved.');
+            setError(errorText(e, latestT.current('voice:errors.receipt')));
         } finally {
             closeMedia();
             session.current = undefined;
             ending.current = false;
             setStatus('idle');
         }
-    }, [closeMedia, onSaved]);
+    }, [closeMedia, onSaved, errorText]);
     useEffect(
         () => () => {
             generation.current++;
@@ -214,7 +223,7 @@ export function useVoice(threadId: string, onSaved: () => void, anchorMessageId?
                         if (current.controlPollFailures < CONTROL_POLL_FAILURE_LIMIT) {
                             return;
                         }
-                        setError('Call control connection was lost.');
+                        setError(latestT.current('voice:errors.control-lost'));
                         void end();
                     });
             }
@@ -274,7 +283,7 @@ export function useVoice(threadId: string, onSaved: () => void, anchorMessageId?
                 audio.srcObject = event.streams[0] ?? new MediaStream([event.track]);
                 void audio.play().catch(() => {
                     if (!current.cancelled) {
-                        setError('Audio playback was blocked. Check your browser audio permissions.');
+                        setError(latestT.current('voice:errors.playback-blocked'));
                     }
                 });
             };
@@ -301,12 +310,12 @@ export function useVoice(threadId: string, onSaved: () => void, anchorMessageId?
                         if (current.cancelled || pc.connectionState !== 'disconnected') {
                             return;
                         }
-                        setError('The voice connection dropped.');
+                        setError(latestT.current('voice:errors.dropped'));
                         void end();
                     }, 5000);
                 }
                 if (pc.connectionState === 'failed') {
-                    setError('The voice connection dropped.');
+                    setError(latestT.current('voice:errors.dropped'));
                     void end();
                 }
             };
@@ -349,7 +358,7 @@ export function useVoice(threadId: string, onSaved: () => void, anchorMessageId?
                     }
                 }
                 if (data.type === 'error') {
-                    setError('The voice provider reported a session error. End the call and retry.');
+                    setError(latestT.current('voice:errors.provider'));
                 }
                 if (
                     data.type !== 'response.function_call_arguments.done' ||
@@ -359,6 +368,7 @@ export function useVoice(threadId: string, onSaved: () => void, anchorMessageId?
                 ) {
                     return;
                 }
+                // The tool's output goes to the voice model, not to people: English.
                 let output: string;
                 setPhase('thinking');
                 try {
@@ -425,7 +435,7 @@ export function useVoice(threadId: string, onSaved: () => void, anchorMessageId?
             closeMedia();
             session.current = undefined;
             setStatus('idle');
-            setError(e instanceof Error ? e.message : 'Could not connect the call.');
+            setError(errorText(e, latestT.current('voice:errors.connect')));
         } finally {
             if (attempt === generation.current) {
                 connecting.current = false;
@@ -461,12 +471,12 @@ export function useVoice(threadId: string, onSaved: () => void, anchorMessageId?
         };
         try {
             if (!selfHostedCallSupported()) {
-                throw new Error('This browser can’t make self-hosted calls. Try a current Safari, Chrome or Firefox.');
+                throw new Error(latestT.current('voice:errors.self-hosted-unsupported'));
             }
             // In the tap: iOS runs only audio started in a gesture.
             local.context = callAudio();
             if (!local.context) {
-                throw new Error('This browser can’t play call audio.');
+                throw new Error(latestT.current('voice:errors.no-audio'));
             }
             local.stream = await navigator.mediaDevices.getUserMedia({
                 audio: {
@@ -532,10 +542,10 @@ export function useVoice(threadId: string, onSaved: () => void, anchorMessageId?
                     }
                     if (!local.connected) {
                         // It never connected: nothing to save but the failure.
-                        fail(reason ?? 'Could not connect the call.');
+                        fail(reason ?? latestT.current('voice:errors.connect'));
                         return;
                     }
-                    setError(reason ?? 'The voice connection dropped.');
+                    setError(reason ?? latestT.current('voice:errors.dropped'));
                     void end();
                 },
             });
@@ -549,7 +559,7 @@ export function useVoice(threadId: string, onSaved: () => void, anchorMessageId?
                 closeMedia();
                 return;
             }
-            fail(e instanceof Error ? e.message : 'Could not connect the call.');
+            fail(errorText(e, latestT.current('voice:errors.connect')));
         } finally {
             if (attempt === generation.current) {
                 connecting.current = false;

@@ -257,7 +257,8 @@ it('lets only admins manage Spaces, company Dots, permissions and global setting
     for (const [method, path, body] of manage) {
         const member = await bob(path, method, body);
         expect(member.status, `member ${method} ${path}`).toBe(403);
-        expect(await member.json()).toEqual({
+        // The socio route answers with its code; the shared admin guard with its English.
+        expect(await member.json()).toMatchObject({
             error: 'Only an admin can change this.',
         });
     }

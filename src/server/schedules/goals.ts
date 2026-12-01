@@ -97,14 +97,14 @@ export class GoalService implements GoalsShape {
     private check(userId: string, dotId: string, input: GoalProposal) {
         const title = input.title.replace(/\s+/g, ' ').trim();
         if (!TITLE.test(title)) {
-            throw new ScheduleError('Name the goal in 3 to 120 characters.');
+            throw new ScheduleError('Name the goal in 3 to 120 characters.', 400, 'schedules.goal_title');
         }
         const detail = (input.detail ?? '').trim();
         if (detail.length > 2000) {
-            throw new ScheduleError('Keep the goal’s details under 2,000 characters.');
+            throw new ScheduleError('Keep the goal’s details under 2,000 characters.', 400, 'schedules.goal_detail');
         }
         if (!this.workspace.canUseDot(userId, dotId)) {
-            throw new ScheduleError('The socio no longer exists.', 404);
+            throw new ScheduleError('The socio no longer exists.', 404, 'schedules.socio_gone');
         }
         return { ...input, title, detail };
     }
@@ -352,10 +352,14 @@ export class GoalService implements GoalsShape {
     ): Promise<GoalView> {
         const goal = await this.get(userId, id, dotId);
         if (!goal) {
-            throw new ScheduleError('Goal not found.', 404);
+            throw new ScheduleError('Goal not found.', 404, 'schedules.goal_not_found');
         }
         if (goal.status === 'done' || goal.status === 'cancelled') {
-            throw new ScheduleError(`This goal is ${goal.status === 'done' ? 'done' : 'cancelled'}.`, 409);
+            throw new ScheduleError(
+                `This goal is ${goal.status === 'done' ? 'done' : 'canceled'}.`,
+                409,
+                goal.status === 'done' ? 'schedules.goal_done' : 'schedules.goal_canceled',
+            );
         }
         const progress = patch.progress?.replace(/\s+/g, ' ').trim().slice(0, 500);
         // One unit of work, queued behind one open on the connection (CB-110).
@@ -406,17 +410,31 @@ export class GoalService implements GoalsShape {
     ): Promise<GoalView> {
         const goal = await this.get(userId, id, dotId);
         if (!goal) {
-            throw new ScheduleError('Goal not found.', 404);
+            throw new ScheduleError('Goal not found.', 404, 'schedules.goal_not_found');
         }
         if (goal.status === 'done' || goal.status === 'cancelled') {
-            throw new ScheduleError(`This goal is ${goal.status === 'done' ? 'done' : 'cancelled'}.`, 409);
+            throw new ScheduleError(
+                `This goal is ${goal.status === 'done' ? 'done' : 'canceled'}.`,
+                409,
+                goal.status === 'done' ? 'schedules.goal_done' : 'schedules.goal_canceled',
+            );
         }
         const text = body.trim();
         if (!text || text.length > GOAL_COMMENT_MAX) {
-            throw new ScheduleError(`Write the comment in 1 to ${GOAL_COMMENT_MAX} characters.`);
+            throw new ScheduleError(
+                `Write the comment in 1 to ${GOAL_COMMENT_MAX} characters.`,
+                400,
+                'schedules.goal_comment_length',
+                { max: GOAL_COMMENT_MAX },
+            );
         }
         if (goal.comments.length >= GOAL_COMMENTS_MAX) {
-            throw new ScheduleError(`This goal has ${GOAL_COMMENTS_MAX} comments, the most it keeps.`, 409);
+            throw new ScheduleError(
+                `This goal has ${GOAL_COMMENTS_MAX} comments, the most it keeps.`,
+                409,
+                'schedules.goal_comments_max',
+                { max: GOAL_COMMENTS_MAX },
+            );
         }
         // Queued behind a unit of work open on the connection (CB-110).
         await this.goals.comment({

@@ -1,0 +1,8 @@
+{
+    "try-again": "Button beside the error when the next part of a long list (recent turns, people, chats…) didn't load; it asks for that part again.",
+    "load-more": "Button at the end of a long list (recent turns, people, chats…) that loads the next part of it. It also loads by itself as the end scrolls into view.",
+    "loading": "Read by screen readers only, while a long list loads its next part.",
+    "shown_all": "Read by screen readers only, once a long list has loaded: {{count}} is how many items it shows, and there are no more.",
+    "shown": "Read by screen readers only, once part of a long list has loaded: {{count}} is how many items it shows so far, and more can still be loaded (Load more).",
+    "failed": "Error beside Try again when the next part of a long list couldn't load and the server gave no reason."
+}

@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
+import { useTranslation } from '@socio/i18n/react';
 import type { CodingOptionsView } from '@socio/shared/coding/coding-gateway';
 
+import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 import { SettingsCard } from '../settings/AccountSettings';
 
@@ -19,6 +21,8 @@ import { Checkbox } from '@/components/ui/checkbox';
  * `coding-sessions` is off for the admin; then nothing shows.
  */
 export function CodingPlansSection() {
+    const { t } = useTranslation(['coding.settings']);
+    const message = useErrorText();
     const [view, setView] = useState<CodingOptionsView>();
     const [busy, setBusy] = useState(false);
     useEffect(() => {
@@ -44,9 +48,9 @@ export function CodingPlansSection() {
                     personalPlans,
                 }),
             );
-            toast.success('Personal plans saved');
+            toast.success(t('coding.settings:plans.saved'));
         } catch (error) {
-            toast.error(error instanceof Error ? error.message : 'Could not save. Retry.');
+            toast.error(message(error, t('coding.settings:plans.save-failed')));
         }
         setBusy(false);
     };
@@ -54,14 +58,8 @@ export function CodingPlansSection() {
         <SettingsCard>
             <section className="grid gap-3" data-slot="coding-plans">
                 <div className="grid gap-1">
-                    <h3 className="font-medium">Personal plans</h3>
-                    <p className="text-muted-foreground">
-                        Let people run their own coding sessions on their own ChatGPT plan, the one they connected under
-                        Account → Inference, instead of a model listed above. The repository’s code then goes to OpenAI
-                        through that person’s plan, for any listed repository they may use; the session’s card says so.
-                        Never in rooms, and never for anyone else’s sessions. Socio holds the person’s sign-in; the
-                        sandbox never sees it.
-                    </p>
+                    <h3 className="font-medium">{t('coding.settings:plans.title')}</h3>
+                    <p className="text-muted-foreground">{t('coding.settings:plans.description')}</p>
                 </div>
                 <label className="flex items-center gap-2" htmlFor="coding-personal-plans">
                     <Checkbox
@@ -70,16 +68,16 @@ export function CodingPlansSection() {
                         disabled={busy}
                         onCheckedChange={(value) => void save(value === true)}
                     />
-                    People may use their own plan for their own coding sessions
+                    {t('coding.settings:plans.toggle')}
                 </label>
                 <p className="text-xs text-muted-foreground">
-                    Server default: {view.personalPlansDefault ? 'on' : 'off'}
-                    {view.personalPlansSaved ? ' · changed here' : ''}
+                    {t('coding.settings:plans.default', { context: view.personalPlansDefault ? 'on' : undefined })}
+                    {view.personalPlansSaved ? ` · ${t('coding.settings:plans.changed')}` : ''}
                 </p>
                 {view.personalPlansSaved && (
                     <div>
                         <Button size="sm" variant="outline" disabled={busy} onClick={() => void save(null)}>
-                            Use the server default
+                            {t('coding.settings:plans.use-default')}
                         </Button>
                     </div>
                 )}

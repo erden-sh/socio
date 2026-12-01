@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 
 import { expect, it } from 'vitest';
 
-import { color, contrast, light, themes } from './helpers/theme-tokens';
+import { color, contrast, light, palette, themes } from './helpers/theme-tokens';
 
 // The theme's tokens meet WCAG AA where text sits on them,
 // in light and in dark: white (or the dark theme's ink) on the primary
@@ -87,21 +87,9 @@ it.each(Object.entries(themes))(
 const workspacePalettes = ['indigo', 'erden', 'erden-glass', 'cobalt', 'plum', 'clay'] as const;
 
 it.each(workspacePalettes)('ships both schemes of %s with usable text, controls and focus', (id) => {
-    const theme = readFileSync(new URL(import.meta.resolve('@socio/ui/theme.css')), 'utf8');
-    expect(theme).toContain(`./themes/${id}.css`);
-    const css = readFileSync(new URL(import.meta.resolve(`@socio/ui/themes/${id}.css`)), 'utf8');
-
     for (const scheme of ['light', 'dark'] as const) {
-        const selector = `:root[data-theme='${id}']${scheme === 'dark' ? '.dark' : ''}`;
-        const start = css.indexOf(`${selector} {`);
-        expect(start, selector).toBeGreaterThanOrEqual(0);
-        const declaration = css.slice(start, css.indexOf('}', start));
-        const tokens = {
-            ...themes[scheme],
-            ...Object.fromEntries(
-                [...declaration.matchAll(/--([\w-]+):\s*([^;]+);/g)].map(([, key, value]) => [key, value]),
-            ),
-        };
+        const selector = `:root[data-theme=${id}]${scheme === 'dark' ? '.dark' : ''}`;
+        const tokens = { ...themes[scheme], ...palette(selector) };
         for (const [ink, surface, ratio] of [
             ['foreground', 'background', 4.5],
             ['card-foreground', 'card', 4.5],

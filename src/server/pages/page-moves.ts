@@ -64,10 +64,14 @@ export class SqlitePageMoves implements PageMovesShape {
                 const page = this.pages.get(spaceId, id);
                 this.pages.requireSpace(to);
                 if (to === spaceId) {
-                    throw new PageError('This page is already in that Space.');
+                    throw new PageError('This page is already in that Space.', 400, 'pages.move_same_space');
                 }
                 if (expectedRevision !== undefined && page.revision !== expectedRevision) {
-                    throw new PageError('This page changed. Reload the latest revision before moving it.', 409);
+                    throw new PageError(
+                        'This page changed. Reload the latest revision before moving it.',
+                        409,
+                        'pages.move_stale_revision',
+                    );
                 }
                 // The parent must be a live page there: never one of these.
                 if (parentId !== null) {
@@ -236,17 +240,18 @@ function checkMover(workspace: PagesWorkspace, by: PageMover, input: PageMoveInp
     // isn't there (CB-181).
     for (const space of [input.spaceId, input.to]) {
         if (!spaceAccess.reads(space, { userId: by.userId })) {
-            throw new PageError(SPACE_NOT_FOUND, 404);
+            throw new PageError(SPACE_NOT_FOUND, 404, 'pages.space_not_found');
         }
     }
     for (const space of [input.spaceId, input.to]) {
         if (!pages.canEdit(by.userId, space)) {
-            throw new PageError('You can’t edit pages in that Space.', 403);
+            throw new PageError('You can’t edit pages in that Space.', 403, 'pages.edit_not_allowed');
         }
         if (by.dotId && !spaceAccess.reads(space, by.reader ?? { dotId: by.dotId, people: [by.userId] })) {
             throw new PageError(
                 'This socio may not use that Space. An admin grants Spaces in the socio’s settings.',
                 403,
+                'pages.socio_space_denied',
             );
         }
     }

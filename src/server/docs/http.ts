@@ -48,7 +48,7 @@ export function mountDocsExports(app: Hono<AppEnv>, options: DocsExportOptions) 
             if (path === '/docs/search') {
                 const query = c.req.query('query') ?? c.req.query('q') ?? '';
                 if (query.length > 128) {
-                    return c.json({ error: 'Query too long.' }, 400);
+                    return c.json({ error: 'Query too long.', code: 'docs.query_too_long' }, 400);
                 }
                 const result = (await services.docsSearch?.(query)) ?? [];
                 for (const [name, value] of headers) {

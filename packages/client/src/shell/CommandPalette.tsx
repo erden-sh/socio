@@ -3,6 +3,7 @@ import { useEffect, useEffectEvent, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 
 import { Trans, useTranslation } from '@socio/i18n/react';
+import { SOURCE_LOCALE } from '@socio/i18n/registry';
 import { foldText, PAGE_SEARCH_MIN_CHARS } from '@socio/shared/pages/page-search';
 import { searchCommands } from '@socio/shared/search/rank';
 
@@ -97,7 +98,8 @@ const knownGroup = (group: string): group is keyof typeof GROUP_HEADINGS => Obje
  * types: below the instant ones, never moving them.
  */
 export const CommandPalette = onDemand(
-    ['shell.palette', 'shell.help'],
+    // The modules' descriptions and commands (modules.details) too: Home inlines them, other pages load them here.
+    ['shell.palette', 'shell.help', 'modules.details'],
     function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
         const { t } = useTranslation(['shell.palette']);
         const heading = (group: string) =>
@@ -131,8 +133,12 @@ export const CommandPalette = onDemand(
             });
             return () => controller.abort();
         }, [open]);
-        const commands = useMemo<PaletteCommand[]>(
-            () => [
+        const commands = useMemo<PaletteCommand[]>(() => {
+            // A row's search words in the person's language and en-US's, so English finds it everywhere (searchWords).
+            const words = (key: 'shell.palette:keywords.new-chat' | 'shell.palette:keywords.theme') => [
+                ...new Set([t(key), t(key, { lng: SOURCE_LOCALE })]),
+            ];
+            return [
                 ...(context.configured
                     ? [
                           {
@@ -140,7 +146,7 @@ export const CommandPalette = onDemand(
                               label: t('shell.palette:new-chat'),
                               group: 'Actions',
                               hint: context.homeDot.name,
-                              keywords: ['conversation', 'message'],
+                              keywords: words('shell.palette:keywords.new-chat'),
                               icon: Plus,
                               run: ({ shell: { newConversation, homeDot } }: PaletteActions) =>
                                   void newConversation(homeDot),
@@ -153,13 +159,12 @@ export const CommandPalette = onDemand(
                     id: `theme:${value}`,
                     label: t('shell.palette:theme', { theme: label }),
                     group: 'Theme',
-                    keywords: ['appearance', 'dark', 'light', 'mode'],
+                    keywords: words('shell.palette:keywords.theme'),
                     icon: themeIcons[value],
                     run: () => setChoice(value),
                 })),
-            ],
-            [modules, context, loaded, setChoice, t, themeChoices],
-        );
+            ];
+        }, [modules, context, loaded, setChoice, t, themeChoices]);
         // Server search: a moment after the last keystroke, for 2+ characters.
         const searchers = visibleModules(modules, context).filter((module) => module.search);
         const [exact, setExact] = useState(false);
@@ -232,7 +237,7 @@ export const CommandPalette = onDemand(
                     <CommandEmpty>
                         {remote.pending
                             ? searchers.length === 1
-                                ? searchers[0]!.search!.waiting
+                                ? searchers[0]!.search!.waiting(context)
                                 : t('shell.palette:searching')
                             : t('shell.palette:nothing')}
                     </CommandEmpty>

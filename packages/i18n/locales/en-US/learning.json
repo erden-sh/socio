@@ -1,0 +1,123 @@
+{
+    "crumb": "Learning",
+    "crumb-member": "Skills",
+    "page": {
+        "title": "What your socios are learning.",
+        "title-member": "Skills.",
+        "description": "Proposals come from the team’s finished conversations. Nothing reaches a socio until you publish it.",
+        "description-member": "Procedures your socios have learned, reviewed by an admin."
+    },
+    "loading": "Loading…",
+    "more-failed": "Could not load more.",
+    "update-failed": "Could not update.",
+    "scopes": "Manage scopes",
+    "skills": {
+        "title": "Published skills",
+        "description": "Reviewed procedures your socios can load. Admins choose what is published.",
+        "empty": "No skills yet."
+    },
+    "containers": {
+        "label": "Learning containers",
+        "summary": "{{pending, number}} to review · {{published, number}} published",
+        "summary-analyzing": "{{pending, number}} to review · {{published, number}} published · analyzing",
+        "empty": "No learning containers. Set one in a socio’s settings to start collecting evidence."
+    },
+    "container": {
+        "label": "Container {{id}}",
+        "new_one": "{{count, number}} new conversation since the last analysis.",
+        "new_other": "{{count, number}} new conversations since the last analysis.",
+        "cancel": "Cancel analysis",
+        "analyze": "Analyze now"
+    },
+    "run": {
+        "line": "Last run: {{status}} ({{trigger}}), {{parts, list(type: unit; style: short)}}.",
+        "status": {
+            "running": "running",
+            "succeeded": "succeeded",
+            "failed": "failed",
+            "cancelled": "canceled"
+        },
+        "trigger": {
+            "threshold": "threshold",
+            "schedule": "schedule",
+            "manual": "manual",
+            "intent": "intent"
+        },
+        "proposals_one": "{{count, number}} proposal",
+        "proposals_other": "{{count, number}} proposals",
+        "dropped": "{{n, number}} dropped",
+        "dropped-why": "{{n, number}} dropped ({{reasons, list(type: unit; style: short)}})",
+        "drop": {
+            "malformed": "{{n, number}} malformed",
+            "no-evidence": "{{n, number}} citing no conversation in the batch",
+            "private-data": "{{n, number}} with private details",
+            "rejected": "{{n, number}} already rejected",
+            "published": "{{n, number}} already published",
+            "model-duplicate": "{{n, number}} judged a repeat by the model",
+            "model-private": "{{n, number}} judged private by the model"
+        },
+        "skipped_one": "{{count, number}} conversation left out by triage",
+        "skipped_other": "{{count, number}} conversations left out by triage",
+        "tokens_one": "{{count, number}} token",
+        "tokens_other": "{{count, number}} tokens",
+        "cost": "{{cost, currency(currency: USD; minimumFractionDigits: 4; maximumFractionDigits: 4)}}"
+    },
+    "readiness": {
+        "unconfigured": "Analysis needs an enabled default shared model. An operator can configure it under Settings → Inference; personal chat subscriptions are not used for Learning.",
+        "no-evidence": "No new finished conversations to analyze. Conversations started after a socio joins this scope become evidence when they finish.",
+        "daily-now": "Analysis runs daily after 02:00 server time, catches up after downtime, or starts now with Analyze now.",
+        "daily": "Analysis runs daily after 02:00 server time and catches up after downtime."
+    },
+    "proposals": {
+        "title": "Proposals",
+        "meta": "{{status}} · {{n, number}} evidence",
+        "status": {
+            "pending": "pending",
+            "published": "published",
+            "rejected": "rejected"
+        },
+        "empty": "No proposals yet. Analysis runs daily after 02:00 or after 15 new conversations.",
+        "empty-now": "No proposals yet. Analysis runs daily after 02:00, after 15 new conversations, or when you press Analyze now.",
+        "more": "Load more"
+    },
+    "published": {
+        "title": "Published",
+        "revision": "revision {{revision, number}}",
+        "revoke": "Revoke",
+        "empty": "Nothing published in this container."
+    },
+    "deliver": {
+        "title": "Deliver",
+        "label": "Delivered revision",
+        "latest": "the latest (revision {{revision, number}})",
+        "pinned": "revision {{revision, number}} (pinned)"
+    },
+    "label": {
+        "repeatable": "Shows a repeatable procedure",
+        "one-off": "One-off"
+    },
+    "triage": {
+        "title": "Triage",
+        "on": "On, with {{model}}.",
+        "on-no-model": "On, with no model: set up a default shared model.",
+        "passed": "Its answers count: conversations it is sure are one-off stay out of the analysis, and it checks proposals for repeats and private details.",
+        "suggestions": "Suggestions only until this version passes an evaluation against admins’ labels ({{golden, number}} of at least {{min, number}}); it still drops proposals it is sure hold private details.",
+        "recurrence_one": "An analysis also starts when one intent recurs in {{count, number}} session.",
+        "recurrence_other": "An analysis also starts when one intent recurs in {{count, number}} sessions.",
+        "off": "Off. With Learning triage on, the workspace’s model reads each new conversation’s title and what people asked, scrubbed of contact details and secrets, and only conversations that show a repeatable procedure go to the analysis.",
+        "usage": "Last 24 hours: {{calls, number}} of {{perDay, number}} calls · {{tokens, number}} tokens · {{cost}}.",
+        "cost": "{{cost, currency(currency: USD; minimumFractionDigits: 4; maximumFractionDigits: 4)}}",
+        "no-cost": "cost not reported",
+        "settings": "Switch, threshold and daily cap: <link>Operations → Settings</link>.",
+        "label-failed": "Could not save the label.",
+        "untitled": "Untitled conversation",
+        "new": "new",
+        "analyzed": "analyzed",
+        "not-triaged": "Not triaged yet.",
+        "label-group": "Label {{title}}",
+        "label-group-untitled": "Label this conversation",
+        "label-admin": "{{label}} (admin)",
+        "score": "model: {{score, number(style: percent; maximumFractionDigits: 0)}} repeatable",
+        "intent": "intent: {{intent}}"
+    }
+}

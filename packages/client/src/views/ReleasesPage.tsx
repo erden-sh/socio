@@ -7,6 +7,7 @@ import { dateTimeFormat } from '@socio/shared/locale';
 import { RELEASE_TAG, type Release, type ReleaseSummary, type ReleasesResponse } from '@socio/shared/updates/releases';
 
 import { useLoadMoreSentinel } from '../components/infinite-list/use-load-more-sentinel';
+import { useErrorText } from '../i18n/error-text';
 import { api, ApiError } from '../lib/api';
 import { IssueMarkdown } from '../modules/issues/IssueMarkdown';
 import { PluginReleaseCards } from '../modules/whats-new/PluginReleaseCard';
@@ -155,6 +156,10 @@ export function ReleasesPage({ tag }: { tag?: string }) {
     const [data, setData] = useState<Listing>();
     const [loading, setLoading] = useState(false);
     const [failed, setFailed] = useState(false);
+    // The server's error in the reader's language; the latest, so the first page doesn't load again.
+    const message = useErrorText();
+    const latestMessage = useRef(message);
+    latestMessage.current = message;
     // A page on its way: a second loadMore before it lands asks nothing.
     const busy = useRef(false);
     // Mounted: a later page that lands after unmount is dropped.
@@ -179,7 +184,11 @@ export function ReleasesPage({ tag }: { tag?: string }) {
                 if (cancelled) {
                     return;
                 }
-                toast.error(error instanceof ApiError ? error.message : 'Could not load the release notes.');
+                toast.error(
+                    error instanceof ApiError
+                        ? latestMessage.current(error, 'Could not load the release notes.')
+                        : 'Could not load the release notes.',
+                );
             });
         return () => {
             cancelled = true;

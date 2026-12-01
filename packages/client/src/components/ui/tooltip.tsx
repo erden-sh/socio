@@ -1,1 +1,1 @@
-export * from '@socio/ui/components/tooltip';
+export * from '@erden-sh/ui/components/tooltip';

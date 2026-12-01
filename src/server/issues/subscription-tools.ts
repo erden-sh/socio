@@ -22,7 +22,7 @@ export function issueSubscriptionTools(service: IssueSubscriptions, turn: DotTur
     const check = () => {
         turn.check();
         if (turn.dot.ownerId && turn.dot.ownerId !== turn.userId) {
-            throw new IssueError('This socio acts only for its owner.', 403);
+            throw new IssueError('This socio acts only for its owner.', 403, 'issues.socio_owner_only');
         }
     };
     return [

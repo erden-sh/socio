@@ -15,6 +15,7 @@
     },
     "devDependencies": {
         "@cloudflare/workers-types": "5.20261125.1",
+        "@erden-sh/ui": "0.1.2",
         "wrangler": "4.168.0"
     },
     "engines": {

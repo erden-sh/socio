@@ -4,9 +4,11 @@ import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import enSignIn from '@socio/i18n/locales/en-US/shell.sign-in.json';
 import type { AuthSession } from '@socio/shared/auth';
 
 import { PASSKEY_CHECK_KEY } from '../src/shell/auth-client';
+import { pickSignInPanelItem, SIGN_IN_PANEL_ITEMS } from '../src/shell/sign-in-panel-items';
 import { SignIn } from '../src/shell/SignIn';
 
 declare global {
@@ -49,7 +51,9 @@ beforeEach(() => {
                     ]
                   : path === '/api/auth/sign-in/social'
                     ? { url: 'https://auth.example.com/oidc/auth?state=s' }
-                    : { ok: true };
+                    : path === '/api/auth/web/social/start'
+                      ? { url: 'https://auth.socio.test/s?t=ticket' }
+                      : { ok: true };
         return new Response(JSON.stringify(body), {
             headers: { 'Content-Type': 'application/json' },
         });
@@ -109,7 +113,8 @@ it('shows the configured methods with Better Auth and signs in by password', asy
     expect(host.textContent).not.toContain('Development sign-in');
     expect(host.textContent).not.toContain('Forgot password?');
     expect(host.textContent).not.toContain('Create an account');
-    expect(host.textContent).toContain('Accounts are by invitation');
+    // No line about invitations under the form.
+    expect(host.textContent).not.toContain('Accounts are by invitation');
     // No channel delivers sign-in links: no button for one.
     expect(host.textContent).not.toContain('sign-in link');
     act(() => fill('Email', 'ada@example.com'));
@@ -146,6 +151,133 @@ it('sends the browser to the provider, and explains a refused sign-in', async ()
         body: { provider: 'logto', callbackURL: '/', errorCallbackURL: '/' },
     });
     expect(assign).toHaveBeenCalledWith('https://auth.example.com/oidc/auth?state=s');
+});
+
+it('shows the brand panel on wide screens only, with the workspace’s name and one item', async () => {
+    session = { ...betterAuth, branding: { name: 'Acme', logo: 'data:image/png;base64,AA==' } };
+    act(() => show());
+    await until(() => !!host.querySelector('[data-slot="sign-in-panel"] blockquote'));
+    const panel = host.querySelector<HTMLElement>('[data-slot="sign-in-panel"]')!;
+    // Hidden below lg (1024 px), a column from there: narrow screens keep the page as it was.
+    expect(panel.classList).toContain('hidden');
+    expect(panel.classList).toContain('lg:flex');
+    expect(panel.getAttribute('aria-label')).toBe('About Socio');
+    // The workspace's branding, not Socio's.
+    expect(panel.textContent).toContain('Acme');
+    expect(panel.querySelector('img')?.getAttribute('src')).toBe('data:image/png;base64,AA==');
+    // One item, in the dictionary's words.
+    expect(panel.querySelectorAll('blockquote')).toHaveLength(1);
+    const words = Object.values(enSignIn.panel.items);
+    expect(words).toContain(panel.querySelector('blockquote')!.textContent);
+    // Quotes and facts alike sign it: "— Name, year" or "— Source, year".
+    expect(panel.querySelector('figcaption')?.textContent).toMatch(/^— .+, \d{4}$/);
+    // The form is still there beside it.
+    expect(button('Sign in with a passkey')).toBeTruthy();
+});
+
+it('has words for every panel item, and picks each', () => {
+    for (const item of SIGN_IN_PANEL_ITEMS) {
+        expect(enSignIn.panel.items[item.text]).toBeTruthy();
+        expect(item.source).toBeTruthy();
+    }
+    expect(Object.keys(enSignIn.panel.items).sort()).toEqual(SIGN_IN_PANEL_ITEMS.map((item) => item.text).sort());
+    expect(pickSignInPanelItem(SIGN_IN_PANEL_ITEMS, 0)).toBe(SIGN_IN_PANEL_ITEMS[0]);
+    expect(pickSignInPanelItem(SIGN_IN_PANEL_ITEMS, 0.999)).toBe(SIGN_IN_PANEL_ITEMS.at(-1));
+    expect(pickSignInPanelItem([], 0.5)).toBeUndefined();
+    // Every item is signed ("Name, year" or "Source, year") and keeps where it was checked.
+    for (const item of SIGN_IN_PANEL_ITEMS) {
+        expect(item.attribution).toMatch(/^.+, \d{4}$/);
+        expect(item.source).toMatch(/^https:\/\//);
+    }
+    expect(SIGN_IN_PANEL_ITEMS.filter((item) => item.kind === 'quote')).toHaveLength(8);
+    expect(SIGN_IN_PANEL_ITEMS.filter((item) => item.kind === 'fact')).toHaveLength(6);
+    expect(enSignIn.panel.attribution).toBe('— {{name}}');
+});
+
+it('offers Google and Apple from the website list, and starts there', async () => {
+    session = { ...betterAuth, methods: { ...betterAuth.methods!, social: ['google', 'apple'] } };
+    window.history.replaceState(null, '', '/connect/agent?x=1');
+    const assign = vi.fn();
+    vi.stubGlobal('location', {
+        pathname: window.location.pathname,
+        search: window.location.search,
+        hash: '',
+        assign,
+    });
+    act(() => show());
+    await until(() => !!host.textContent?.includes('Continue with Google'));
+    expect(button('Continue with Apple')).toBeTruthy();
+    // Buttons like the passkey's (no data-slot: style.css's base rule draws
+    // them), each with its logo hidden from screen readers; then "or", then
+    // the form.
+    const order = [...host.querySelectorAll('main button, main form, main [data-or]')].map((el) =>
+        el.tagName === 'FORM' ? 'form' : el.textContent?.trim(),
+    );
+    expect(order.slice(0, 5)).toEqual([
+        'Sign in with a passkey',
+        'Continue with Google',
+        'Continue with Apple',
+        'Sign in with Logto',
+        'or',
+    ]);
+    expect(order[5]).toBe('form');
+    for (const label of ['Continue with Google', 'Continue with Apple']) {
+        const found = button(label);
+        expect(found.hasAttribute('data-slot')).toBe(false);
+        expect(found.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+    }
+    expect(button('Continue with Google').querySelector('path[fill="#4285F4"]')).toBeTruthy();
+    // One size for every button, content centered; the passkey is outlined
+    // with its key, and only the form's Sign in is filled, in the theme's
+    // primary (no leftover periwinkle).
+    for (const label of ['Sign in with a passkey', 'Continue with Google', 'Continue with Apple', 'Sign in']) {
+        const classes = button(label).classList;
+        expect(classes).toContain('h-10');
+        expect(classes).toContain('justify-center');
+        expect(classes).toContain('text-[14px]');
+        expect(classes.contains('bg-primary')).toBe(label === 'Sign in');
+    }
+    expect(button('Sign in with a passkey').querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+    expect(host.innerHTML).not.toContain('7689d3');
+    expect(button('Continue with Apple').querySelector('svg')?.getAttribute('fill')).toBe('currentColor');
+    await act(async () => button('Continue with Google').click());
+    await until(() => assign.mock.calls.length > 0);
+    expect(requests.at(-1)).toEqual({
+        path: '/api/auth/web/social/start',
+        method: 'POST',
+        body: { provider: 'google', purpose: 'signin', next: '/connect/agent?x=1' },
+    });
+    expect(assign).toHaveBeenCalledWith('https://auth.socio.test/s?t=ticket');
+});
+
+it('offers no website Google or Apple without the list, or in the app’s sign-in sheet', async () => {
+    session = { ...betterAuth, methods: { ...betterAuth.methods!, social: ['apple'] } };
+    window.history.replaceState(null, '', '/device/continue?request=r1&app=1');
+    act(() => show());
+    await until(() => !!host.textContent?.includes('Sign in with Logto'));
+    expect(host.textContent).not.toContain('Continue with');
+    act(() => root.unmount());
+    root = createRoot(host);
+    session = betterAuth;
+    window.history.replaceState(null, '', '/');
+    act(() => show());
+    await until(() => !!host.textContent?.includes('Sign in with Logto'));
+    expect(host.textContent).not.toContain('Continue with');
+});
+
+it.each([
+    ['social_not_linked', 'No account here is linked to that account'],
+    ['social_canceled', 'Sign-in canceled.'],
+    ['social_nonce_invalid', 'started in another browser'],
+    ['social_<b>made-up</b>', 'Sign-in failed. Try again, or sign in another way.'],
+])('explains ?error=%s in words, never echoing it', async (code, words) => {
+    session = { ...betterAuth, methods: { ...betterAuth.methods!, social: ['google'] } };
+    window.history.replaceState(null, '', `/?error=${encodeURIComponent(code)}&error_description=echo-me`);
+    act(() => show());
+    await until(() => !!host.textContent?.includes('Continue with Google'));
+    expect(host.textContent).toContain(words);
+    expect(host.textContent).not.toContain('made-up');
+    expect(host.textContent).not.toContain('echo-me');
 });
 
 it('offers reset and sign-up only when they are on', async () => {

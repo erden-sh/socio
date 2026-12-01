@@ -1,0 +1,32 @@
+{
+    "title": "Dictation",
+    "description": "How the mic in the chat composer turns your speech into text. The text goes into your message for you to edit and send. This follows you on every device; a way that doesn’t work on one isn’t offered there.",
+    "saved": "Dictation saved",
+    "ask": {
+        "label": "Ask me",
+        "note": "The first time you tap the mic where both ways work."
+    },
+    "methods": {
+        "device": {
+            "label": "On this device",
+            "note": "Your browser turns speech into text; nothing goes to our server. On iPhone, Safari may send the audio to Apple."
+        },
+        "server": {
+            "label": "On our server",
+            "note": "Your browser records, and our server has the workspace’s voice provider transcribe it."
+        }
+    },
+    "why": {
+        "admin": "Your admin turned this off.",
+        "no-server": "The server has no transcription server set up.",
+        "browser": "This browser can’t do this."
+    },
+    "unavailable": "Dictation isn’t available in this browser on this server.",
+    "language": {
+        "title": "Dictation language",
+        "help": "Auto detects the language as you speak. Pick one if dictation keeps guessing wrong. Used when our server transcribes, not “$t(voice.dictation:methods.device.label)”.",
+        "auto": "Auto",
+        "saved": "Dictation language: {{language}}",
+        "saved_auto": "Dictation language: Auto"
+    }
+}

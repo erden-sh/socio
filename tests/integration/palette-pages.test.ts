@@ -8,6 +8,7 @@ import type { User, WorkspaceState } from '@socio/shared/types';
 import { spacePath } from '../../packages/client/src/modules/pages/page-navigation.js';
 import { spacesModule } from '../../packages/client/src/modules/spaces/module.js';
 import type { ModuleContext, PaletteCommand } from '../../packages/client/src/modules/types.js';
+import { moduleT } from '../../packages/client/tests/helpers/module-t.js';
 import { MockAuthProvider } from '../../src/server/auth/mock.js';
 import { makeTestRuntime } from '../helpers/test-runtime.js';
 
@@ -139,7 +140,10 @@ it('finds exactly the same pages from titles only as from the full page lists', 
 
     const before = await legacyPageCommands(shell, (path) => bob(path));
     vi.stubGlobal('fetch', (input: string, init: RequestInit = {}) => bob(input.replace(/^\/api/, ''), init.method));
-    const after = await spacesModule.loadCommands!({ workspace: shell } as ModuleContext, new AbortController().signal);
+    const after = await spacesModule.loadCommands!(
+        { workspace: shell, t: moduleT } as ModuleContext,
+        new AbortController().signal,
+    );
     expect(after.length).toBe(16);
     expect(shown(after)).toEqual(shown(before));
     // Each page row now says how fresh it is.

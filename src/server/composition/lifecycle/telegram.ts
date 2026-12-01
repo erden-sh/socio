@@ -22,6 +22,7 @@ import { LeaderWork } from '../app/work.js';
 import { LegacyRunner, LegacyWorkspace } from '../base.js';
 import type { PlatformConfig } from '../config.js';
 import type { CoreStore } from '../core-store.js';
+import { serverText } from '../i18n.js';
 import { LegacyMedia } from '../media.js';
 import { LegacyNotifications } from '../notifications.js';
 import { Ports } from '../ports.js';
@@ -49,6 +50,9 @@ export function startTelegram({
     const { services } = edge;
     const ports = Context.get(services, Ports);
     const telegramSettings = telegramFromEnv(env);
+    // The bot's own words, in each person's language (`telegram.bot`).
+    const people = Context.get(services, LegacyWorkspace);
+    const text = serverText((userId) => people.preferences(userId).locale);
     if (telegramSettings) {
         const media = Context.get(services, LegacyMedia);
         const notifications = Context.get(services, LegacyNotifications);
@@ -66,12 +70,13 @@ export function startTelegram({
                 stateStore: stateStore(),
                 // Testing only: a local fake Bot API instead of api.telegram.org.
                 apiRoot: env.TELEGRAM_API_ROOT?.trim() || undefined,
+                text,
             }),
         );
     }
     // One-time sign-in links go to the account's linked Telegram (Better Auth).
     if (ports.telegram.peek()) {
-        const workspace = Context.get(services, LegacyWorkspace);
+        const workspace = people;
         auth.provider.useSignInLinks?.([
             telegramSignInLinks({
                 // The channel's port (`Ports.telegram`), read at each use.
@@ -79,6 +84,7 @@ export function startTelegram({
                     return ports.telegram.peek();
                 },
                 workspace,
+                text,
             }),
         ]);
     }

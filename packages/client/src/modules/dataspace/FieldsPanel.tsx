@@ -2,6 +2,8 @@ import { Plus, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
+import { Trans, useTranslation } from '@socio/i18n/react';
+import { readApiErrorBody } from '@socio/shared/api-error';
 import {
     viewRoutes,
     type FieldDisplayOption,
@@ -17,8 +19,11 @@ import {
     type FieldSettingsValues,
 } from '@socio/shared/dataset-views/field-settings';
 import { DATASET_VIEWS_SCHEMA } from '@socio/shared/dataset-views/schema';
+import { formatNumber } from '@socio/shared/locale';
 
-import { UNREADABLE_RESPONSE, api } from '../../lib/api';
+import { useErrorText } from '../../i18n/error-text';
+import { onDemand } from '../../i18n/on-demand';
+import { ApiError, UNREADABLE_RESPONSE, api } from '../../lib/api';
 import { postWrite } from '../../lib/change-channel';
 
 import { fieldClass } from './format';
@@ -35,29 +40,40 @@ import {
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 
-/** How each kind reads in the kind menu. */
-const KIND_LABELS: Record<string, string> = {
-    text: 'Text',
-    long_text: 'Long text',
-    number: 'Number',
-    currency: 'Currency',
-    percent: 'Percent',
-    checkbox: 'Checkbox',
-    date: 'Date',
-    datetime: 'Date and time',
-    select: 'Select',
-    multi_select: 'Multi-select',
-    person: 'Person',
-    people: 'People',
-    file: 'File',
-    url: 'URL',
-    email: 'Email',
-    phone: 'Phone',
-    json: 'JSON',
-    id: 'ID',
-    blob: 'Binary',
-};
-const kindLabel = (kind: string) => KIND_LABELS[kind] ?? kind;
+/** The kinds the kind menu names; another (a newer server's) shows as it is called. */
+const KINDS = new Set([
+    'text',
+    'long_text',
+    'number',
+    'currency',
+    'percent',
+    'checkbox',
+    'date',
+    'datetime',
+    'select',
+    'multi_select',
+    'person',
+    'people',
+    'file',
+    'url',
+    'email',
+    'phone',
+    'json',
+    'id',
+    'blob',
+]);
+
+/** How each kind reads in the kind menu, and each option color in its menu. */
+function useFieldWords() {
+    const { t } = useTranslation(['dataspace.fields']);
+    return {
+        kind: (kind: string) => (KINDS.has(kind) ? t(`dataspace.fields:kinds.${kind as 'text'}`) : kind),
+        color: (color: string) =>
+            (OPTION_COLORS as readonly string[]).includes(color)
+                ? t(`dataspace.fields:colors.${color as (typeof OPTION_COLORS)[number]}`)
+                : color,
+    };
+}
 
 /** The view routes' paths as `api()` takes them: it adds `/api` itself. */
 const local = (path: string) => path.replace(/^\/api/, '');
@@ -76,57 +92,66 @@ async function put(path: string, body: unknown) {
     return { status: response.status, data };
 }
 
+/** A refusal's body as the error `api()` would throw for it, for `useErrorText`; none if it has no `error`. */
+function refusal(status: number, data: unknown) {
+    const body = readApiErrorBody(data);
+    return body && new ApiError(body.error, status, body.code, body.params, body.paramsRejected === true);
+}
+
 /**
  * The Fields panel (CB-451): what each column of a
  * table means, for the people who may write the dataset. Each field's
  * kind (only those its column's type takes), label and kind-specific
  * settings, saved with the version it was opened at; a save someone beat
  * reloads the field as it is now, and removing options rows still use
- * asks first. Readers see nothing here: views show them the fields.
+ * asks first. Readers see nothing here: views show them the fields. It
+ * reads its fields in the browser, so its words load on demand
+ * (dataspace.fields), with them.
  */
-export function FieldsPanel({ datasetId, table }: { datasetId: string; table: string }) {
-    const path = local(viewRoutes(datasetId, table).fields);
-    // The answer with the path it was read for: one that comes back after
-    // the table changed is dropped, and never fills another table's editors.
-    const [answer, setAnswer] = useState<{ path: string; fields: FieldSettingsResponse }>();
-    const showing = useRef(path);
-    showing.current = path;
-    const load = useCallback(() => {
-        const asked = path;
-        return api<FieldSettingsResponse>(`${asked}?schema=${DATASET_VIEWS_SCHEMA}`)
-            .then((fields) => showing.current === asked && setAnswer({ path: asked, fields }))
-            .catch(() => showing.current === asked && setAnswer(undefined));
-    }, [path]);
-    useEffect(() => {
-        setAnswer(undefined);
-        void load();
-    }, [load]);
-    if (answer?.path !== path || !answer.fields.canEdit) {
-        return null;
-    }
-    return (
-        <Card data-slot="dataset-fields">
-            <CardHeader>
-                <CardTitle>Fields</CardTitle>
-                <CardDescription>
-                    What each column of {table} means: its kind, label and settings. Views format, filter and edit by
-                    them.
-                </CardDescription>
-            </CardHeader>
-            <CardContent className="grid gap-3">
-                {answer.fields.fields.map((entry) => (
-                    <FieldEditor
-                        key={`${path}:${entry.field}:${entry.version}:${entry.missing ? 'missing' : ''}`}
-                        datasetId={datasetId}
-                        table={table}
-                        entry={entry}
-                        reload={load}
-                    />
-                ))}
-            </CardContent>
-        </Card>
-    );
-}
+export const FieldsPanel = onDemand(
+    ['dataspace.fields'],
+    function FieldsPanel({ datasetId, table }: { datasetId: string; table: string }) {
+        const { t } = useTranslation(['dataspace.fields']);
+        const path = local(viewRoutes(datasetId, table).fields);
+        // The answer with the path it was read for: one that comes back after
+        // the table changed is dropped, and never fills another table's editors.
+        const [answer, setAnswer] = useState<{ path: string; fields: FieldSettingsResponse }>();
+        const showing = useRef(path);
+        showing.current = path;
+        const load = useCallback(() => {
+            const asked = path;
+            return api<FieldSettingsResponse>(`${asked}?schema=${DATASET_VIEWS_SCHEMA}`)
+                .then((fields) => showing.current === asked && setAnswer({ path: asked, fields }))
+                .catch(() => showing.current === asked && setAnswer(undefined));
+        }, [path]);
+        useEffect(() => {
+            setAnswer(undefined);
+            void load();
+        }, [load]);
+        if (answer?.path !== path || !answer.fields.canEdit) {
+            return null;
+        }
+        return (
+            <Card data-slot="dataset-fields">
+                <CardHeader>
+                    <CardTitle>{t('dataspace.fields:title')}</CardTitle>
+                    <CardDescription>{t('dataspace.fields:description', { table })}</CardDescription>
+                </CardHeader>
+                <CardContent className="grid gap-3">
+                    {answer.fields.fields.map((entry) => (
+                        <FieldEditor
+                            key={`${path}:${entry.field}:${entry.version}:${entry.missing ? 'missing' : ''}`}
+                            datasetId={datasetId}
+                            table={table}
+                            entry={entry}
+                            reload={load}
+                        />
+                    ))}
+                </CardContent>
+            </Card>
+        );
+    },
+);
 
 let optionCount = 0;
 /** A new option's id: stable once saved, never derived from its label. */
@@ -143,6 +168,9 @@ function FieldEditor({
     entry: FieldSettingEntry;
     reload: () => unknown;
 }) {
+    const { t } = useTranslation(['dataspace.fields']);
+    const message = useErrorText();
+    const words = useFieldWords();
     const [kind, setKind] = useState(entry.kind);
     const [label, setLabel] = useState(entry.label === entry.field ? '' : entry.label);
     const [settings, setSettings] = useState<FieldSettingsValues>(entry.settings);
@@ -153,8 +181,12 @@ function FieldEditor({
     if (entry.missing) {
         return (
             <div data-slot="dataset-field" className="rounded-md border p-3 text-sm text-muted-foreground">
-                <span className="font-medium text-foreground">{entry.label}</span>: missing column. Its setting (
-                {kindLabel(entry.kind)}) is kept and ignored until a column named {entry.field} is back.
+                <Trans
+                    t={t}
+                    i18nKey="dataspace.fields:missing"
+                    values={{ label: entry.label, kind: words.kind(entry.kind), field: entry.field }}
+                    components={{ name: <span className="font-medium text-foreground" /> }}
+                />
             </div>
         );
     }
@@ -178,20 +210,20 @@ function FieldEditor({
             });
             if (status === 200) {
                 setInUse(undefined);
-                toast.success(`Saved ${label.trim() || entry.field}.`);
+                toast.success(t('dataspace.fields:saved', { name: label.trim() || entry.field }));
                 await reload();
             } else if (status === 409 && data.code === 'options_in_use') {
                 setInUse(data as unknown as OptionsInUse);
             } else if (status === 409) {
-                toast.error(String(data.error ?? 'Someone changed this field.'));
+                toast.error(message(refusal(status, data), t('dataspace.fields:conflict')));
                 await reload();
             } else if (status === 400 && Array.isArray(data.problems)) {
                 setProblems((data.problems as Array<{ message: string }>).map((problem) => problem.message));
             } else {
-                toast.error(String(data.error ?? `Could not save (${status}).`));
+                toast.error(message(refusal(status, data), t('dataspace.fields:save-status', { status })));
             }
         } catch {
-            toast.error('Could not save the field.');
+            toast.error(t('dataspace.fields:save-failed'));
         } finally {
             setBusy(false);
         }
@@ -201,31 +233,35 @@ function FieldEditor({
             <div className="flex flex-wrap items-baseline gap-x-2">
                 <span className="font-medium break-all">{entry.field}</span>
                 <span className="text-xs text-muted-foreground">
-                    {entry.type}
-                    {entry.isKey ? ' · key' : ''}
-                    {entry.declaredBy ? ` · set by ${entry.declaredBy}` : ''}
+                    {[
+                        entry.type,
+                        entry.isKey && t('dataspace.fields:key'),
+                        entry.declaredBy && t('dataspace.fields:set-by', { by: entry.declaredBy }),
+                    ]
+                        .filter(Boolean)
+                        .join(' · ')}
                 </span>
             </div>
             <div className="flex flex-wrap items-end gap-2">
                 <label className="grid gap-1">
-                    Kind
+                    {t('dataspace.fields:kind')}
                     <select
-                        aria-label={`Kind of ${name}`}
+                        aria-label={t('dataspace.fields:kind-of', { name })}
                         className={`${fieldClass} w-44`}
                         value={kind}
                         onChange={(event) => setKind(event.target.value)}
                     >
                         {(entry.kinds.includes(kind) ? entry.kinds : [kind, ...entry.kinds]).map((option) => (
                             <option key={option} value={option}>
-                                {kindLabel(option)}
+                                {words.kind(option)}
                             </option>
                         ))}
                     </select>
                 </label>
                 <label className="grid gap-1">
-                    Label
+                    {t('dataspace.fields:label')}
                     <input
-                        aria-label={`Label of ${name}`}
+                        aria-label={t('dataspace.fields:label-of', { name })}
                         className={`${fieldClass} w-48`}
                         maxLength={100}
                         placeholder={entry.field}
@@ -235,12 +271,12 @@ function FieldEditor({
                 </label>
                 {keys.includes('currency') && (
                     <label className="grid gap-1">
-                        Currency
+                        {t('dataspace.fields:currency')}
                         <input
-                            aria-label={`Currency of ${name}`}
+                            aria-label={t('dataspace.fields:currency-of', { name })}
                             className={`${fieldClass} w-24 uppercase`}
                             maxLength={3}
-                            placeholder="USD"
+                            placeholder={t('dataspace.fields:currency-placeholder')}
                             value={settings.currency ?? ''}
                             onChange={(event) => set({ currency: event.target.value.toUpperCase() || undefined })}
                         />
@@ -248,12 +284,12 @@ function FieldEditor({
                 )}
                 {keys.includes('decimals') && (
                     <label className="grid gap-1">
-                        Decimals
+                        {t('dataspace.fields:decimals')}
                         <input
                             type="number"
                             min={0}
                             max={20}
-                            aria-label={`Decimals of ${name}`}
+                            aria-label={t('dataspace.fields:decimals-of', { name })}
                             className={`${fieldClass} w-20`}
                             value={settings.decimals ?? ''}
                             onChange={(event) =>
@@ -264,9 +300,9 @@ function FieldEditor({
                 )}
                 {keys.includes('unit') && (
                     <label className="grid gap-1">
-                        Unit
+                        {t('dataspace.fields:unit')}
                         <input
-                            aria-label={`Unit of ${name}`}
+                            aria-label={t('dataspace.fields:unit-of', { name })}
                             className={`${fieldClass} w-24`}
                             maxLength={32}
                             value={settings.unit ?? ''}
@@ -276,9 +312,9 @@ function FieldEditor({
                 )}
                 {keys.includes('dateFormat') && (
                     <label className="grid gap-1">
-                        Show as
+                        {t('dataspace.fields:show-as')}
                         <select
-                            aria-label={`Date format of ${name}`}
+                            aria-label={t('dataspace.fields:date-format-of', { name })}
                             className={`${fieldClass} w-36`}
                             value={settings.dateFormat ?? ''}
                             onChange={(event) =>
@@ -287,9 +323,9 @@ function FieldEditor({
                                 })
                             }
                         >
-                            <option value="">As stored</option>
-                            <option value="date">Date</option>
-                            <option value="datetime">Date and time</option>
+                            <option value="">{t('dataspace.fields:as-stored')}</option>
+                            <option value="date">{t('dataspace.fields:date')}</option>
+                            <option value="datetime">{t('dataspace.fields:datetime')}</option>
                         </select>
                     </label>
                 )}
@@ -300,7 +336,7 @@ function FieldEditor({
                             checked={!!settings.minorUnits}
                             onChange={(event) => set({ minorUnits: event.target.checked || undefined })}
                         />
-                        Stored in cents
+                        {t('dataspace.fields:cents')}
                     </label>
                 )}
                 {keys.includes('allowSocios') && (
@@ -310,43 +346,46 @@ function FieldEditor({
                             checked={!!settings.allowSocios}
                             onChange={(event) => set({ allowSocios: event.target.checked || undefined })}
                         />
-                        Socios too
+                        {t('dataspace.fields:socios')}
                     </label>
                 )}
                 <Button size="sm" disabled={busy} onClick={() => void save()}>
-                    Save
+                    {t('dataspace.fields:save')}
                 </Button>
             </div>
             {keys.includes('options') && (
-                <ul className="grid gap-1" aria-label={`Options of ${name}`}>
+                <ul className="grid gap-1" aria-label={t('dataspace.fields:options-of', { name })}>
                     {options.map((option, index) => (
                         <li key={option.id} className="flex flex-wrap items-center gap-2">
                             <input
-                                aria-label={`Option ${index + 1} of ${name}`}
+                                aria-label={t('dataspace.fields:option-of', { n: index + 1, name })}
                                 className={`${fieldClass} w-48`}
                                 maxLength={100}
                                 value={option.label}
                                 onChange={(event) => setOption(index, { label: event.target.value })}
                             />
                             <select
-                                aria-label={`Color of option ${index + 1} of ${name}`}
+                                aria-label={t('dataspace.fields:color-of', { n: index + 1, name })}
                                 className={`${fieldClass} w-28`}
                                 value={option.color}
                                 onChange={(event) => setOption(index, { color: event.target.value })}
                             >
                                 {(OPTION_COLORS as readonly string[]).includes(option.color) ? null : (
-                                    <option value={option.color}>{option.color}</option>
+                                    <option value={option.color}>{words.color(option.color)}</option>
                                 )}
                                 {OPTION_COLORS.map((color) => (
                                     <option key={color} value={color}>
-                                        {color}
+                                        {words.color(color)}
                                     </option>
                                 ))}
                             </select>
                             <Button
                                 variant="outline"
                                 size="sm"
-                                aria-label={`Remove option ${option.label || index + 1} of ${name}`}
+                                aria-label={t('dataspace.fields:remove-option', {
+                                    option: option.label || formatNumber(index + 1),
+                                    name,
+                                })}
                                 onClick={() => set({ options: options.filter((_, i) => i !== index) })}
                             >
                                 <Trash2 />
@@ -370,7 +409,7 @@ function FieldEditor({
                                 })
                             }
                         >
-                            <Plus /> Add option
+                            <Plus /> {t('dataspace.fields:add-option')}
                         </Button>
                     </li>
                 </ul>
@@ -385,20 +424,20 @@ function FieldEditor({
             <AlertDialog open={!!inUse} onOpenChange={(open) => !open && setInUse(undefined)}>
                 <AlertDialogContent>
                     <AlertDialogHeader>
-                        <AlertDialogTitle>Remove options rows still use?</AlertDialogTitle>
+                        <AlertDialogTitle>{t('dataspace.fields:in-use.title')}</AlertDialogTitle>
                         <AlertDialogDescription>{inUse?.error}</AlertDialogDescription>
                     </AlertDialogHeader>
                     <ul className="grid gap-0.5 text-sm">
                         {inUse?.inUse.map((option) => (
                             <li key={option.id}>
-                                {option.label}: {option.rows} {option.rows === 1 ? 'row' : 'rows'}
+                                {t('dataspace.fields:in-use.rows', { label: option.label, count: option.rows })}
                             </li>
                         ))}
                     </ul>
                     <AlertDialogFooter>
-                        <AlertDialogCancel>Keep them</AlertDialogCancel>
+                        <AlertDialogCancel>{t('dataspace.fields:in-use.keep')}</AlertDialogCancel>
                         <Button variant="destructive" disabled={busy} onClick={() => void save(true)}>
-                            Remove anyway
+                            {t('dataspace.fields:in-use.remove')}
                         </Button>
                     </AlertDialogFooter>
                 </AlertDialogContent>

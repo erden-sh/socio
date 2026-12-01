@@ -455,6 +455,8 @@ it('answers a member about an issue they can’t see as about a missing one', as
     }
     expect((await f.bob<{ error: string }>(`/issues/${one}/links/${gone}`, 'DELETE')).body).toEqual({
         error: `There is no CB-${gone}.`,
+        code: 'issues.blocker_not_found',
+        params: { issue: `CB-${gone}` },
     });
     // The issue itself.
     for (const number of [gone, missing]) {

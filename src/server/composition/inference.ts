@@ -31,6 +31,7 @@ export function inferenceConfig(config: PlatformConfig): InferenceConfigShape {
         model: config.model,
         maxCompletionTokens: config.maxCompletionTokens,
         titleModelOptions: config.titleModelOptions,
+        ...(config.wireApi ? { wireApi: config.wireApi } : {}),
         acceptsImages: config.acceptsImages,
         maxImages: config.maxImages,
         contextWindow: config.contextWindow,

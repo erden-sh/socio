@@ -2,6 +2,7 @@ import { MessageCircleQuestion } from 'lucide-react';
 
 import { MODULE_IDS } from '@socio/shared/modules';
 
+import { searchWords } from '../derive';
 import type { ClientModule } from '../types';
 
 import { openAsk } from './ask-context';
@@ -14,8 +15,8 @@ import { AskButton, AskMenuItem } from './AskPanel';
  */
 export const askModule: ClientModule = {
     id: MODULE_IDS.ask,
-    title: 'Ask a socio',
-    description: 'Ask a socio about what is on your screen.',
+    title: 'modules:title.ask',
+    description: 'modules.details:description.ask',
     icon: MessageCircleQuestion,
     tone: 'mint',
     order: 98,
@@ -23,13 +24,13 @@ export const askModule: ClientModule = {
     launcher: false,
     goTo: false,
     slots: { 'header.actions': [AskButton], 'header.menu': [AskMenuItem] },
-    commands: () => [
+    commands: (context) => [
         {
             id: 'ask:open',
-            label: 'Ask a socio about this screen',
+            label: context.t('modules.details:commands.ask'),
             group: 'Actions',
             icon: MessageCircleQuestion,
-            keywords: ['assistant', 'help', 'question', 'panel', 'socio'],
+            keywords: searchWords(context, 'modules.details:keywords.ask'),
             run: () => openAsk(),
         },
     ],

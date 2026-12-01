@@ -21,7 +21,10 @@ export function chatNameRoutes(deps: ChatNameRoutesDeps) {
     const reviewGuard: MiddlewareHandler<AppEnv> = async (c, next) => {
         const id = c.req.param('id')!;
         if (!deps.mayReview(id, user(c))) {
-            return c.json({ error: 'Conversation not found.' }, 404);
+            return c.json(
+                { error: 'Conversation not found.', code: 'chat-name-suggestions.conversation_not_found' },
+                404,
+            );
         }
         await next();
     };
@@ -40,11 +43,14 @@ export function chatNameRoutes(deps: ChatNameRoutesDeps) {
         const id = c.req.param('id');
         const suggestion = deps.repo.pending(id);
         if (!suggestion) {
-            return c.json({ error: 'No pending suggestion.' }, 404);
+            return c.json({ error: 'No pending suggestion.', code: 'chat-name-suggestions.no_pending' }, 404);
         }
         const applied = deps.applyName(id, suggestion.suggestedName, user(c));
         if (!applied) {
-            return c.json({ error: 'Conversation not found.' }, 404);
+            return c.json(
+                { error: 'Conversation not found.', code: 'chat-name-suggestions.conversation_not_found' },
+                404,
+            );
         }
         deps.repo.settle(id, 'accepted', now());
         return c.json({ ok: true, title: applied });
@@ -55,7 +61,7 @@ export function chatNameRoutes(deps: ChatNameRoutesDeps) {
         const id = c.req.param('id');
         const suggestion = deps.repo.pending(id);
         if (!suggestion) {
-            return c.json({ error: 'No pending suggestion.' }, 404);
+            return c.json({ error: 'No pending suggestion.', code: 'chat-name-suggestions.no_pending' }, 404);
         }
         const messages = await deps.messageCount(id);
         deps.repo.settle(id, 'rejected', now(), messages);
@@ -67,18 +73,28 @@ export function chatNameRoutes(deps: ChatNameRoutesDeps) {
         const id = c.req.param('id');
         const suggestion = deps.repo.pending(id);
         if (!suggestion) {
-            return c.json({ error: 'No pending suggestion.' }, 404);
+            return c.json({ error: 'No pending suggestion.', code: 'chat-name-suggestions.no_pending' }, 404);
         }
         const body = z
             .object({ name: customName })
             .strict()
             .safeParse(await c.req.json().catch(() => null));
         if (!body.success) {
-            return c.json({ error: `Enter a name of 1 to ${MAX_CHAT_TITLE} characters.` }, 400);
+            return c.json(
+                {
+                    error: `Enter a name of 1 to ${MAX_CHAT_TITLE} characters.`,
+                    code: 'chat-name-suggestions.name_length',
+                    params: { max: MAX_CHAT_TITLE },
+                },
+                400,
+            );
         }
         const applied = deps.applyName(id, body.data.name, user(c));
         if (!applied) {
-            return c.json({ error: 'Conversation not found.' }, 404);
+            return c.json(
+                { error: 'Conversation not found.', code: 'chat-name-suggestions.conversation_not_found' },
+                404,
+            );
         }
         deps.repo.settle(id, 'customized', now());
         return c.json({ ok: true, title: applied });

@@ -73,8 +73,10 @@ function partsOf(parts: { text: string; xId?: string }[]): ThreadPart[] {
 export function plannerData(db: DatabaseSync) {
     const repo = new SqlitePlanner(sqliteData(db));
     const app = new Hono<AppEnv>();
+    // The schema's own message (zod's words), so a generic code: other
+    // languages show the generic sentence.
     const bad = (c: { json: (body: object, status: 400) => Response }, error: z.ZodError) =>
-        c.json({ error: error.issues[0]?.message ?? 'Invalid request.' }, 400);
+        c.json({ error: error.issues[0]?.message ?? 'Invalid request.', code: 'plugins.planner_request_invalid' }, 400);
 
     app.get('/state', async (c) => {
         const status = c.req.query('status');
@@ -104,7 +106,7 @@ export function plannerData(db: DatabaseSync) {
         }
         const plannedAt = when(parsed.data);
         if (plannedAt === undefined) {
-            return c.json({ error: 'Send a planned time.' }, 400);
+            return c.json({ error: 'Send a planned time.', code: 'plugins.planner_time_missing' }, 400);
         }
         const now = Date.now();
         const id = randomUUID();
@@ -126,7 +128,7 @@ export function plannerData(db: DatabaseSync) {
         const id = c.req.param('postId');
         const current = await repo.post(id);
         if (!current) {
-            return c.json({ error: 'No such post.' }, 404);
+            return c.json({ error: 'No such post.', code: 'plugins.planner_post_not_found' }, 404);
         }
         const parsed = postPatch.safeParse(await c.req.json().catch(() => null));
         if (!parsed.success) {
@@ -170,7 +172,7 @@ export function plannerData(db: DatabaseSync) {
     app.patch('/replies/:replyId', async (c) => {
         const id = c.req.param('replyId');
         if (!(await repo.reply(id))) {
-            return c.json({ error: 'No such reply.' }, 404);
+            return c.json({ error: 'No such reply.', code: 'plugins.planner_reply_not_found' }, 404);
         }
         const parsed = replyPatch.safeParse(await c.req.json().catch(() => null));
         if (!parsed.success) {

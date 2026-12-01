@@ -3,6 +3,7 @@ import type { ClientLoaderFunctionArgs, LoaderFunctionArgs } from 'react-router'
 import { ROUTE_NAMESPACES, routeI18n } from '../../i18n/page-i18n';
 import { preloadNamespaces } from '../../i18n/page-instance';
 import { revalidateOn } from '../../lib/page-loader';
+import { APPROVAL_CARD_NAMESPACES } from '../approvals/card-namespaces';
 
 import { CHAT_NAMESPACES } from './live-namespaces';
 
@@ -18,10 +19,10 @@ export async function loader({ context }: LoaderFunctionArgs) {
  * What the page loads on demand that the route doesn't inline: the live
  * chat's namespaces (chat.composer, chat.model), the reactions' report
  * outcomes (chat.report), the approval cards' and bar's words
- * (approvals.card), and a room's or team chat's words (rooms), as the
+ * (approvals.card, settings.shared), and a room's or team chat's words (rooms), as the
  * route can't tell which the thread is before the workspace says.
  */
-const ON_DEMAND = [...CHAT_NAMESPACES, 'chat.report', 'approvals.card', 'rooms'].filter(
+const ON_DEMAND = [...CHAT_NAMESPACES, 'chat.report', ...APPROVAL_CARD_NAMESPACES, 'rooms'].filter(
     (ns) => !ROUTE_NAMESPACES['chat:thread']!.includes(ns),
 );
 

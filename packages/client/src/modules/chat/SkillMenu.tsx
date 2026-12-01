@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import { useTranslation } from '@socio/i18n/react';
 import { invokedSkill, type ActiveChatSkill, type ChatSkillView } from '@socio/shared/chat/chat-skills';
 
+import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 
 import { matchSkills, skillQuery, useChatSkills } from './chat-skills';
@@ -175,6 +176,7 @@ export function SkillChip({ name, className }: { name: string; className?: strin
  */
 export function useActiveSkill(threadId: string, running: boolean) {
     const { t } = useTranslation(['chat.composer']);
+    const errorText = useErrorText();
     const [active, setActive] = useState<ActiveChatSkill | null>(null);
     const path = `/chat-skills/threads/${encodeURIComponent(threadId)}`;
     useEffect(() => {
@@ -196,9 +198,7 @@ export function useActiveSkill(threadId: string, running: boolean) {
     const end = () =>
         api(`${path}/end`, 'POST')
             .then(() => setActive(null))
-            .catch((error) =>
-                toast.error(error instanceof Error ? error.message : t('chat.composer:skills.end-failed')),
-            );
+            .catch((error) => toast.error(errorText(error, t('chat.composer:skills.end-failed'))));
     return { active, end };
 }
 

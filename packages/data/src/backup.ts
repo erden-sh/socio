@@ -17,14 +17,32 @@ import {
     statSync,
     writeFileSync,
 } from 'node:fs';
-import { dirname, join, relative, sep } from 'node:path';
+import { basename, dirname, join, relative, sep } from 'node:path';
 import { backup, DatabaseSync } from 'node:sqlite';
 import { Worker } from 'node:worker_threads';
 
 import { SqliteRuntimeCopy } from './infra/sqlite/runtime-copy.js';
 import { checkKey, type ListedObject, type ObjectStore } from './object-store.js';
 
-const NAME = /^company-brain-(\d{8}-\d{6})(?:-(\d+))?\.sqlite$/;
+/** A database copy: plaintext (`.sqlite`), or sealed under the data key (`.sqlite.sealed`). */
+const NAME = /^company-brain-(\d{8}-\d{6})(?:-(\d+))?\.sqlite(?:\.sealed)?$/;
+/** What a copy sealed under the data key ends in (the off-site copy's suffix too). */
+export const SEALED_SUFFIX = '.sealed';
+/**
+ * Seals a finished copy for the backup volume: `input`, plaintext, into
+ * `output` (0600), in the off-site copy's format under the data key. The
+ * server makes one (`backup/local-seal.ts`); this package never sees a key.
+ */
+export interface BackupSealer {
+    seal(input: string, output: string): Promise<void>;
+    /** The same, synchronously: the migrations' backup at boot. */
+    sealSync(input: string, output: string): void;
+}
+/** A database copy's run stamp (`YYYYMMDD-HHMMSS`, with a same-second suffix), sealed or not. */
+export function backupStamp(path: string): string | undefined {
+    const match = basename(path).match(NAME);
+    return match ? `${match[1]}${match[2] ? `-${match[2]}` : ''}` : undefined;
+}
 const stamp = (date: Date) => date.toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
 /**
  * An online copy takes every page in one step: node runs the step off the
@@ -37,10 +55,11 @@ const stamp = (date: Date) => date.toISOString().replace(/[-:]/g, '').replace('T
  */
 export const ALL_PAGES = 2_147_483_647;
 
-/** A free `company-brain-…sqlite` path for `now` in `directory`. */
+/** A free `company-brain-…sqlite` path for `now` in `directory`, sealed or not. */
 function databaseTarget(directory: string, now: Date) {
+    const taken = (path: string) => existsFile(path) || existsFile(`${path}${SEALED_SUFFIX}`);
     let target = join(directory, `company-brain-${stamp(now)}.sqlite`);
-    for (let n = 1; existsFile(target); n++) {
+    for (let n = 1; taken(target); n++) {
         target = join(directory, `company-brain-${stamp(now)}-${n}.sqlite`);
     }
     return target;
@@ -76,7 +95,7 @@ function checkIntegrity(path: string) {
 /**
  * Boot: makes the database backups already in `directory` private. Earlier
  * versions wrote the one taken before migrations as 0644. Only the app's own
- * `company-brain-…sqlite` files, and never through a symlink. Returns how
+ * `company-brain-…sqlite[.sealed]` files, and never through a symlink. Returns how
  * many it tightened.
  */
 export function tightenBackups(directory: string) {
@@ -136,7 +155,13 @@ function releaseRuntimes(path: string) {
     }
 }
 
-export function backupDatabase(databasePath: string, directory: string, keep = 14, now = new Date()) {
+export function backupDatabase(
+    databasePath: string,
+    directory: string,
+    keep = 14,
+    now = new Date(),
+    options: { seal?: BackupSealer } = {},
+) {
     checkKeep(keep);
     mkdirSync(directory, { recursive: true });
     const target = databaseTarget(directory, now);
@@ -161,9 +186,61 @@ export function backupDatabase(databasePath: string, directory: string, keep = 1
         rmSync(partial, { force: true });
         throw error;
     }
-    renameSync(partial, target);
-    const removed = prune(directory, NAME, keep, (path) => rmSync(path));
-    return { path: target, removed };
+    let path = target;
+    if (options.seal) {
+        // Checked first, then sealed: the plaintext never gets a backup's name.
+        const seal = options.seal;
+        path = finishSealed(partial, target, (from, to) => seal.sealSync(from, to));
+    } else {
+        renameSync(partial, target);
+    }
+    const removed = prune(directory, NAME, keep, (file) => rmSync(file));
+    return { path, removed };
+}
+
+/**
+ * `partial` (a checked plaintext copy) sealed into `<target>.sealed`, by
+ * way of `<target>.sealed.partial`; the plaintext goes whether or not the
+ * seal worked. Returns the sealed path.
+ */
+function finishSealed(partial: string, target: string, seal: (from: string, to: string) => void): string;
+function finishSealed(
+    partial: string,
+    target: string,
+    seal: (from: string, to: string) => Promise<void>,
+): Promise<string>;
+function finishSealed(
+    partial: string,
+    target: string,
+    seal: (from: string, to: string) => void | Promise<void>,
+): string | Promise<string> {
+    const sealed = `${target}${SEALED_SUFFIX}`;
+    const sealing = `${sealed}.partial`;
+    const done = () => {
+        rmSync(partial, { force: true });
+        renameSync(sealing, sealed);
+        return sealed;
+    };
+    const failed = (error: unknown): never => {
+        rmSync(partial, { force: true });
+        rmSync(sealing, { force: true });
+        throw error;
+    };
+    let result: void | Promise<void>;
+    try {
+        result = seal(partial, sealing);
+    } catch (error) {
+        return failed(error);
+    }
+    return result instanceof Promise ? result.then(done, failed) : done();
+}
+
+/**
+ * Seals a plaintext copy in place (a dataset's, inside a run's `.partial`
+ * directory): `<copy>.sealed`, and the plaintext removed.
+ */
+function sealInPlace(copy: string, seal: BackupSealer) {
+    return finishSealed(copy, copy, (from, to) => seal.seal(from, to));
 }
 
 /**
@@ -177,17 +254,25 @@ export async function backupDatabaseOnline(
     directory: string,
     keep = 14,
     now = new Date(),
-    options: { prune?: boolean } = {},
+    options: {
+        prune?: boolean;
+        /** Seals the checked copy under the data key: `company-brain-….sqlite.sealed`. */
+        seal?: BackupSealer;
+    } = {},
 ) {
     checkKeep(keep);
     mkdirSync(directory, { recursive: true });
     const target = databaseTarget(directory, now);
     // Checked before it gets its name: a damaged copy never counts as a backup.
-    await copyDatabase(databasePath, target, { verify: true });
-    const removed = options.prune === false ? [] : prune(directory, NAME, keep, (path) => rmSync(path));
-    return { path: target, removed };
+    const path = await copyDatabase(databasePath, target, { verify: true, seal: options.seal });
+    const removed = options.prune === false ? [] : prune(directory, NAME, keep, (file) => rmSync(file));
+    return { path, removed };
 }
-async function copyDatabase(from: string, to: string, options: { verify?: boolean } = {}) {
+async function copyDatabase(
+    from: string,
+    to: string,
+    options: { verify?: boolean; seal?: BackupSealer } = {},
+): Promise<string> {
     const partial = `${to}.partial`;
     rmSync(partial, { force: true });
     const db = new DatabaseSync(from, { readOnly: true });
@@ -220,7 +305,12 @@ async function copyDatabase(from: string, to: string, options: { verify?: boolea
             throw error;
         }
     }
+    if (options.seal) {
+        const seal = options.seal;
+        return finishSealed(partial, to, (input, output) => seal.seal(input, output));
+    }
     renameSync(partial, to);
+    return to;
 }
 /** The integrity check, run by a worker. */
 const INTEGRITY_WORKER = `
@@ -261,7 +351,7 @@ function existsFile(path: string) {
 
 const USERDATA = /^userdata-(\d{8}-\d{6})(?:-(\d+))?$/;
 const LEFTOVER =
-    /^(?:company-brain-[\d-]+\.sqlite\.partial(?:-wal|-shm)?|userdata-[\d-]+\.partial|.+\.json\.tmp|offsite\.sealed\.tmp)$/;
+    /^(?:company-brain-[\d-]+\.sqlite(?:\.sealed)?\.partial(?:-wal|-shm)?|userdata-[\d-]+\.partial|.+\.json\.tmp|offsite\.sealed\.tmp|\.seal-local)$/;
 
 /**
  * Removes what a run cut off (a crash, a redeploy) left in `directory`:
@@ -285,7 +375,9 @@ export function removeLeftovers(directory: string) {
  * backups, as `userdata-YYYYMMDD-HHMMSS/`: every dataset with SQLite's
  * backup API (consistent while the server writes) and every file as it is
  * stored, still encrypted. The database backup holds their metadata
- * (datasets, grants, audit); take both. Keeps the newest `keep`.
+ * (datasets, grants, audit); take both. Keeps the newest `keep`. With
+ * `seal`, each dataset copy is sealed under the data key
+ * (`<id>.sqlite.sealed`) once its parts are linked.
  */
 export async function backupUserData(
     userDataDir: string,
@@ -296,6 +388,7 @@ export async function backupUserData(
         prune?: boolean;
         /** Adds to the copy before it gets its name (the objects' snapshot). */
         extra?: (partial: string) => void;
+        seal?: BackupSealer;
     } = {},
 ) {
     const partsMirror = join(directory, PARTS_MIRROR);
@@ -329,6 +422,9 @@ export async function backupUserData(
                 const linked = linkParts(copy, join(datasetDir, file), partsMirror);
                 parts += linked.parts;
                 missingParts += linked.missing;
+                if (options.seal) {
+                    await sealInPlace(copy, options.seal);
+                }
             }
         }
         const fileDir = join(from, 'files');

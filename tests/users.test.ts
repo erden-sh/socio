@@ -69,5 +69,6 @@ it('lets only admins through requireAdmin', async () => {
     expect(member.status).toBe(403);
     expect(await member.json()).toEqual({
         error: 'Only an admin can change this.',
+        code: 'access.admin_only',
     });
 });

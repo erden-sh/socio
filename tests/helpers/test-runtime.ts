@@ -117,7 +117,9 @@ export interface TestRuntime {
 export type TestRuntimeWith<O extends TestRuntimeOptions> = TestRuntime &
     (O extends { app: TestAppOptions } ? { readonly app: Hono<AppEnv> } : unknown);
 
-const DEFAULT_CONFIG: PlatformConfig = { baseUrl: '', voiceName: 'marin', runtimeUrl: '' };
+// Chat Completions: the fake models tests script (`fixtures/model-stream.ts`)
+// speak it. A test of the Responses API (the default) sets `wireApi`.
+const DEFAULT_CONFIG: PlatformConfig = { baseUrl: '', voiceName: 'marin', runtimeUrl: '', wireApi: 'chat' };
 
 /**
  * `openDatabase` (`@socio/data/open`) over `path`, written from the

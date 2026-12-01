@@ -1,5 +1,6 @@
 import { FolderInput, MoreHorizontal, Trash2 } from 'lucide-react';
 
+import { useTranslation } from '@socio/i18n/react';
 import type { MediaItem } from '@socio/shared/media-types';
 
 import type { MediaDnd } from './media-dnd';
@@ -38,6 +39,7 @@ export function ItemMenu({
     onMove: () => void;
     onDelete?: () => void;
 }) {
+    const { t } = useTranslation(['media']);
     return (
         <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -45,7 +47,7 @@ export function ItemMenu({
                     variant="ghost"
                     size="icon"
                     className={cn('size-7', className)}
-                    aria-label={`More actions for ${label}`}
+                    aria-label={t('media:item.more', { name: label })}
                     data-slot="media-item-menu"
                 >
                     <MoreHorizontal />
@@ -53,13 +55,13 @@ export function ItemMenu({
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
                 <DropdownMenuItem onSelect={onMove}>
-                    <FolderInput /> Move to…
+                    <FolderInput /> {t('media:item.move')}
                 </DropdownMenuItem>
                 {onDelete && (
                     <>
                         <DropdownMenuSeparator />
                         <DropdownMenuItem variant="destructive" onSelect={onDelete}>
-                            <Trash2 /> Delete
+                            <Trash2 /> {t('media:item.delete')}
                         </DropdownMenuItem>
                     </>
                 )}

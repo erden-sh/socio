@@ -1,8 +1,7 @@
 'use client';
 
+import { Toaster as LibraryToaster } from '@erden-sh/ui/components/sonner';
 import type { ToasterProps } from 'sonner';
-
-import { Toaster as LibraryToaster } from '@socio/ui/components/sonner';
 
 import { useThemeChoice } from '@/shell/theme';
 

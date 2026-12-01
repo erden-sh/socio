@@ -1,1 +1,1 @@
-export * from '@socio/ui/components/return-focus';
+export * from '@erden-sh/ui/components/return-focus';

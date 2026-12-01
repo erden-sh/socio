@@ -64,8 +64,31 @@ export interface AccessPolicyDependencies {
 export class AccessPolicyError extends Data.TaggedError('AccessPolicyError')<{
     readonly message: string;
     readonly status: 400 | 401 | 403 | 409 | 429;
+    /** The answer's code (docs/I18N.md, "Error codes"), beside the message. */
+    readonly code: string;
     readonly impact?: AccessPolicyImpact;
 }> {}
+
+/**
+ * Why a change is refused for what it would do (`impact.refusal`), by code:
+ * the checks return these words, and a refused save answers with their code.
+ */
+export const POLICY_REFUSALS = {
+    'auth.policy_no_method': 'Keep at least one way to sign in on.',
+    'auth.policy_locks_you_out':
+        'This would leave you without a way to sign in. Keep on a method you have set up, or add one first (Settings → Profile).',
+    'auth.policy_no_confirming_admin':
+        'After this, no admin could confirm a change: keep passwords or passkeys on for an admin who has one.',
+    'auth.policy_locks_owner_out':
+        'This would leave the workspace owner without a way to sign in. Keep on a method they have set up, or ask them to add one first.',
+    'auth.policy_changed_meanwhile': 'Someone saved a change since you opened this page. Reload it, then try again.',
+    'auth.policy_unchanged': 'Nothing to save: this is the policy in force.',
+} as const;
+const POLICY_REFUSAL_CODES = new Map<string, string>(
+    Object.entries(POLICY_REFUSALS).map(([code, words]) => [words, code]),
+);
+/** A refusal's code, by its words. */
+export const policyRefusalCode = (words: string) => POLICY_REFUSAL_CODES.get(words) ?? 'auth.policy_refused';
 
 /** Where the page lives: notices link to it. */
 export const ACCESS_POLICY_PATH = '/settings/access';
@@ -161,17 +184,14 @@ export function assessSignIn(input: {
     const me = actor ? active.find((account) => account.id === actor.accountId) : undefined;
     let refusal: string | null = null;
     if (!anyMethod(after)) {
-        refusal = 'Keep at least one way to sign in on.';
+        refusal = POLICY_REFUSALS['auth.policy_no_method'];
     } else if (me && !hasWayIn(me, after)) {
-        refusal =
-            'This would leave you without a way to sign in. Keep on a method you have set up, or add one first (Settings → Profile).';
+        refusal = POLICY_REFUSALS['auth.policy_locks_you_out'];
     } else if (!active.some((account) => companyAdmin(account, after) && canStepUp(account, after))) {
-        refusal =
-            'After this, no admin could confirm a change: keep passwords or passkeys on for an admin who has one.';
+        refusal = POLICY_REFUSALS['auth.policy_no_confirming_admin'];
     } else if (active.some((account) => account.owner && account.id !== me?.id && !hasWayIn(account, after))) {
         // CB-390: another admin can't take the workspace owner's way in.
-        refusal =
-            'This would leave the workspace owner without a way to sign in. Keep on a method they have set up, or ask them to add one first.';
+        refusal = POLICY_REFUSALS['auth.policy_locks_owner_out'];
     }
     // Only those this change takes the way in from: an invite not yet
     // accepted had none before, and loses nothing.
@@ -248,12 +268,16 @@ export class AccessPolicyService {
     private parse<T extends typeof changeInput | typeof saveInput>(schema: T, body: unknown): z.infer<T> {
         const parsed = schema.safeParse(body);
         if (!parsed.success) {
-            throw new AccessPolicyError({ message: 'That is not an access policy change.', status: 400 });
+            throw new AccessPolicyError({
+                message: 'That is not an access policy change.',
+                status: 400,
+                code: 'auth.policy_invalid',
+            });
         }
         const policy = normalizePolicy(parsed.data.policy);
         const problems = ceilingViolations(policy, this.ceiling());
         if (problems.length) {
-            throw new AccessPolicyError({ message: problems.join(' '), status: 400 });
+            throw new AccessPolicyError({ message: problems.join(' '), status: 400, code: 'auth.policy_over_ceiling' });
         }
         return { ...parsed.data, policy } as z.infer<T>;
     }
@@ -357,9 +381,9 @@ export class AccessPolicyService {
             refusal = signIn.refusal;
         }
         if (stored.version !== version) {
-            refusal = 'Someone saved a change since you opened this page. Reload it, then try again.';
+            refusal = POLICY_REFUSALS['auth.policy_changed_meanwhile'];
         } else if (!stored.unreadable && JSON.stringify(stored.saved) === JSON.stringify(normalizePolicy(policy))) {
-            refusal = 'Nothing to save: this is the policy in force.';
+            refusal = POLICY_REFUSALS['auth.policy_unchanged'];
         }
         const impact: AccessPolicyImpact = {
             changes,
@@ -401,13 +425,18 @@ export class AccessPolicyService {
         const { policy, version } = this.parse(changeInput, body);
         const verifier = this.deps.provider.stepUp;
         if (!verifier) {
-            throw new AccessPolicyError({ message: 'This server has no way to confirm a change.', status: 403 });
+            throw new AccessPolicyError({
+                message: 'This server has no way to confirm a change.',
+                status: 403,
+                code: 'auth.policy_no_step_up',
+            });
         }
         const challenge = await verifier.begin(request, user, changeDigest(policy, version));
         if (!challenge) {
             throw new AccessPolicyError({
                 message: 'Confirming a change needs your own signed-in session.',
                 status: 401,
+                code: 'auth.policy_session_required',
             });
         }
         return challenge;
@@ -423,14 +452,18 @@ export class AccessPolicyService {
         const { policy, version, stepUp } = this.parse(saveInput, body);
         const verifier = this.deps.provider.stepUp;
         if (!verifier) {
-            throw new AccessPolicyError({ message: 'This server has no way to confirm a change.', status: 403 });
+            throw new AccessPolicyError({
+                message: 'This server has no way to confirm a change.',
+                status: 403,
+                code: 'auth.policy_no_step_up',
+            });
         }
         const proof = await verifier.finish(request, user, changeDigest(policy, version), stepUp);
         if (!proof.ok) {
             if (proof.counted) {
                 await this.failedStepUp(user, proof.locked);
             }
-            throw new AccessPolicyError({ message: proof.error, status: proof.status });
+            throw new AccessPolicyError({ message: proof.error, status: proof.status, code: proof.code });
         }
         const reachable = await this.reachable();
         const codeRuns = await this.codeRunsOutside();
@@ -449,7 +482,7 @@ export class AccessPolicyService {
                 return {
                     impact: {
                         ...impact,
-                        refusal: 'Someone saved a change since you opened this page. Reload it, then try again.',
+                        refusal: POLICY_REFUSALS['auth.policy_changed_meanwhile'],
                     },
                     counted,
                     saved: false as const,
@@ -483,6 +516,7 @@ export class AccessPolicyService {
             throw new AccessPolicyError({
                 message: impact.refusal!,
                 status: impact.refusal!.startsWith('Someone saved') ? 409 : 400,
+                code: policyRefusalCode(impact.refusal!),
                 impact,
             });
         }

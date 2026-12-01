@@ -77,7 +77,7 @@ export function reliabilityRoutes(
     app.get('/operations/reliability/breakdown/:by', async (c) => {
         const by = c.req.param('by');
         if (!(RELIABILITY_DIMENSIONS as readonly string[]).includes(by)) {
-            return c.json({ error: 'There is no such breakdown.' }, 404);
+            return c.json({ error: 'There is no such breakdown.', code: 'operations.breakdown_not_found' }, 404);
         }
         const read = await scopeOf(c);
         if (read.refused) {
@@ -107,6 +107,8 @@ export function reliabilityRoutes(
             return c.json(
                 {
                     error: `Send cursor as a list gave it, limit from 1 to ${OPS_PAGE_LIMIT.max}, a failure category and a tool name.`,
+                    code: 'operations.invalid_failures_page',
+                    params: { max: OPS_PAGE_LIMIT.max },
                 },
                 400,
             );

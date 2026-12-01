@@ -8,10 +8,12 @@ import { isAdmin } from '@socio/shared/roles';
 import type { Conversation, Dot, State, WorkspaceState } from '@socio/shared/types';
 
 import { useVisibleHeight } from '../hooks/use-visible-height';
+import { useErrorText } from '../i18n/error-text';
 import { api, ApiError } from '../lib/api';
 import { ClientOnly, useHydrated } from '../lib/client-only';
 import { ResultPane } from '../modules/chat/ResultPane';
 import { useDraftGuard } from '../modules/chat/use-draft-guard';
+import { useModuleT } from '../modules/context';
 import { Onboarding } from '../modules/onboarding/Onboarding';
 import { recordRender } from '../modules/settings/performance/recorder';
 import { SETTINGS_HOME, settingsPath } from '../modules/settings/sections';
@@ -56,6 +58,8 @@ export function AppShell(props: AppShellProps) {
     useEffect(() => recordRender('shell'));
     const { state, workspace, configured, refresh, setNotices } = props;
     const { t } = useTranslation(['shell']);
+    const errorText = useErrorText();
+    const moduleT = useModuleT();
     const hints = useUiHints();
     const hydrated = useHydrated();
     const navigate = useNavigate();
@@ -111,7 +115,7 @@ export function AppShell(props: AppShellProps) {
             if (e instanceof ApiError && e.status === 401) {
                 await refresh();
             }
-            setError(e instanceof Error ? e.message : t('shell:errors.save'));
+            setError(errorText(e, t('shell:errors.save')));
             return false;
         }
     };
@@ -144,7 +148,7 @@ export function AppShell(props: AppShellProps) {
             go(`/chats/${encodeURIComponent(next.id)}`);
             return true;
         } catch (e) {
-            setError(e instanceof Error ? e.message : t('shell:errors.new-chat'));
+            setError(errorText(e, t('shell:errors.new-chat')));
             return false;
         } finally {
             setBusy(false);
@@ -212,7 +216,7 @@ export function AppShell(props: AppShellProps) {
                 className="min-h-(--app-height,100dvh)"
             >
                 <AppSidebar
-                    context={{ admin, workspace, state, configured, homeDot }}
+                    context={{ admin, workspace, state, configured, homeDot, t: moduleT }}
                     activeDotId={handle?.chat ? dot.id : undefined}
                     onNewChat={() => void newConversation(dot)}
                     onEditDot={(item) => setDialog({ type: 'dot', dot: item, spaceId: item.spaceId })}

@@ -5,13 +5,18 @@ import { Trans, useTranslation } from '@socio/i18n/react';
 import type { AgentGrantView } from '@socio/shared/agent-grants';
 
 import { ConfirmDelete } from '../../components/confirm-delete';
+import { useErrorText } from '../../i18n/error-text';
 import { scopeLabel } from '../../lib/agent-scopes';
 import { api } from '../../lib/api';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 
-const failed = (e: unknown, fallback: string) => toast.error(e instanceof Error ? e.message : fallback);
+/** `toast.error` of a failed request, in the reader's language (`useErrorText`). */
+function useFailed() {
+    const errorText = useErrorText();
+    return useCallback((error: unknown, fallback: string) => toast.error(errorText(error, fallback)), [errorText]);
+}
 
 /** Where an agent comes from: its domain, or that it is unverified. */
 export function AgentOrigin({ grant }: { grant: AgentGrantView }) {
@@ -47,12 +52,13 @@ export function ConnectedAgentsSection() {
         at ? t('settings.connected-agents:when', { when: new Date(at) }) : t('settings.connected-agents:never');
     const [grants, setGrants] = useState<AgentGrantView[]>();
     const [revoking, setRevoking] = useState<AgentGrantView>();
+    const failed = useFailed();
     const load = useCallback(
         () =>
             api<{ grants: AgentGrantView[] }>('/agent-grants')
                 .then((answer) => setGrants(answer.grants))
                 .catch((e) => failed(e, t('settings.connected-agents:loadFailed'))),
-        [t],
+        [t, failed],
     );
     useEffect(() => void load(), [load]);
     return (

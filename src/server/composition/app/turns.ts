@@ -14,6 +14,7 @@ import type { InferencePurpose } from '@socio/foundation/turns/inference-purpose
 import { acceptedMessages, openClientCalls, senderOf } from '@socio/foundation/workspace/client-messages';
 import { isApprovalNote } from '@socio/shared/approvals';
 import { THREAD_RUNNING_CODE, THREAD_RUNNING_MESSAGE } from '@socio/shared/chat/thread-running';
+import { MEDIA_LIMITS } from '@socio/shared/media-types';
 import { ContentError, checkNewUserContent } from '@socio/shared/media/refs';
 import { ROOM_DENIAL_MESSAGES, turnContextProblems } from '@socio/shared/rooms/rooms';
 import type { RunActor } from '@socio/shared/runs/run-trace';
@@ -28,14 +29,16 @@ import { DotAgentCore } from '../../dots/dot-agent.js';
 import type { InferenceService } from '../../inference/service.js';
 import type { MediaService } from '../../media/service.js';
 import { rememberBrowserTimeZone } from '../../memory/time-zone.js';
+import { RoomAccessError } from '../../rooms/contract.js';
 import { roomReaderEvents } from '../../rooms/reader-events.js';
 import type { RoomStreams } from '../../rooms/streams.js';
 import { drainingResponse } from '../../runtime/shutdown.js';
 import type { PlatformTurnOptions, RuntimeScope, TurnOutcome } from '../../turns/contract.js';
 import { runThreadTurnOutcome } from '../../turns/headless.js';
 import type { LocalAgentRunner } from '../../turns/local-runner.js';
-import { validateRuntimeScope } from '../../turns/runtime-scope.js';
+import { RUNTIME_ROUTE_DENIED, validateRuntimeScope } from '../../turns/runtime-scope.js';
 import { conversationStream } from '../../workspace/conversation-stream.js';
+import { NOT_OWNED_THREAD } from '../../workspace/conversations.js';
 import { LegacyApprovals } from '../approvals.js';
 import { LegacyConfig, LegacyRunner, LegacyStore, LegacyWorkspace } from '../base.js';
 import type { PlatformConfig } from '../config.js';
@@ -76,6 +79,27 @@ export const NEW_MESSAGE_BYTES = 1_000_000;
  * its client has no readable context, generative UI, shared agent state
  * or interrupts.
  */
+/**
+ * The code for a runtime request `validateRuntimeScope` refused
+ * (docs/I18N.md, "Error codes"): a room's refusal keeps the room rule's own
+ * code (`not_found`, `read_only`…, as the room routes send it); a route the
+ * runtime doesn't serve and a private chat that isn't this person's each have
+ * theirs; anything else is the scope's.
+ */
+function scopeRefusalCode(error: unknown) {
+    if (error instanceof RoomAccessError) {
+        return error.reason;
+    }
+    const message = error instanceof Error ? error.message : '';
+    if (message === RUNTIME_ROUTE_DENIED) {
+        return 'turns.route_not_enabled';
+    }
+    if (message === NOT_OWNED_THREAD) {
+        return 'turns.conversation_not_owned';
+    }
+    return 'turns.scope_denied';
+}
+
 function runRequest(request: Request, body: object, messages: unknown) {
     const { threadId, runId, tools } = body as Record<string, unknown>;
     const headers = new Headers(request.headers);
@@ -203,6 +227,7 @@ export function appTurns(sources: TurnsSources): AppTurnsShape {
             return Response.json(
                 {
                     error: error instanceof Error ? error.message : 'Conversation scope denied.',
+                    code: scopeRefusalCode(error),
                 },
                 { status: 403 },
             );
@@ -244,6 +269,7 @@ export function appTurns(sources: TurnsSources): AppTurnsShape {
             return Response.json(
                 {
                     error: 'This conversation holds a note Socio did not write.',
+                    code: 'turns.forged_note',
                 },
                 { status: 403 },
             );
@@ -253,7 +279,10 @@ export function appTurns(sources: TurnsSources): AppTurnsShape {
         // stored.
         if (run && resumes(body)) {
             return Response.json(
-                { error: 'This conversation has no question waiting for an answer.' },
+                {
+                    error: 'This conversation has no question waiting for an answer.',
+                    code: 'turns.no_question_waiting',
+                },
                 { status: 403 },
             );
         }
@@ -270,7 +299,10 @@ export function appTurns(sources: TurnsSources): AppTurnsShape {
                     const known = runner.knownMessageIds(threadId);
                     // The chat says this one is too long and gives its text back.
                     if (oversizedNewMessage(messages, known)) {
-                        return Response.json({ error: 'This message is too long to send.' }, { status: 413 });
+                        return Response.json(
+                            { error: 'This message is too long to send.', code: 'turns.message_too_long' },
+                            { status: 413 },
+                        );
                     }
                     checkNewUserContent(messages, known);
                     // validateRuntimeScope checked the thread is this user's.
@@ -316,6 +348,7 @@ export function appTurns(sources: TurnsSources): AppTurnsShape {
                             return Response.json(
                                 {
                                     error: 'This conversation holds a note Socio did not write.',
+                                    code: 'turns.forged_note',
                                 },
                                 { status: 403 },
                             );
@@ -326,7 +359,12 @@ export function appTurns(sources: TurnsSources): AppTurnsShape {
                 if (!(error instanceof ContentError)) {
                     throw error;
                 }
-                return Response.json({ error: error.message }, { status: 400 });
+                return Response.json(
+                    error.code === 'turns.attachments_max'
+                        ? { error: error.message, code: error.code, params: { max: MEDIA_LIMITS.perMessage } }
+                        : { error: error.message, code: error.code },
+                    { status: 400 },
+                );
             }
         }
         if (run && body && typeof body === 'object') {

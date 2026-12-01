@@ -153,7 +153,10 @@ A root native stack, with a native stack per tab, in `src/navigation/`:
   no button to hang from (a draft's Keep or Discard): the system's action sheet on iOS, an alert on
   Android. A native bar's button takes a `menu` (`BarMenu`, `bar-items.ts`): a UIMenu bar item on iOS
   (`type: 'menu'`), `ActionMenu` around the Material icon button on Android (the chat's ⋯). MenuView is
-  native: a change to it needs a prebuild.
+  native: a change to it needs a prebuild. On Android upstream's MenuView takes every touch; the root's
+  patch (`patches/@react-native-menu__menu@2.3.4.patch`) leaves a long-press menu's touches to the
+  row, so a link in a reply's text opens on a tap (`tests/native-config.test.ts`,
+  `e2e/flows/chat-page-link.yaml`).
 - **The root gate** (`root-gate.ts`) shows Add workspace with no workspace or while adding another
   (`rootState.setAdding`, the drawer's "Add a workspace"; Cancel or a sign-in ends it), the
   lock screen for a locked copy, and the shell otherwise. Each state opens on the first route of the
@@ -554,7 +557,10 @@ Signing in is `src/net/sign-in.ts` and `sign-in-copy.ts`, then
   and keeps the pending request (request id, verifier, origin, name, email, channel, variant, `sentAt`) as
   `socio.code` through `store.keys` (`src/data/code-flow.ts`) for 15 minutes; a refused Send again keeps
   the last. Its words never say whether the email has an account. The field takes the code with or
-  without its dash, any case (`readCodeField`), and has no Sign in button (the owner, 2026-11-26): it
+  without its dash, any case (`readCodeField`), drawn as 8 boxes, 4 – 4 (`CodeBoxes`, `ui/code-boxes.tsx`, rules in
+  `src/shell/code-boxes.ts`; CB-575, the web's InputOTP: one hidden TextInput behind the boxes, the one
+  element screen readers find, which keeps iOS's `oneTimeCode` and Android's `sms-otp` autofill and a
+  paste; the boxes size to the row and the font scale), and has no Sign in button (the owner, 2026-11-26): it
   submits itself once it holds a whole code, typed to its last symbol, pasted or filled in by the link,
   never the same code twice in a row (`codeToSubmit`); a wrong code clears it and says the tries left
   (`codeWrongLine`, counted from the wrong answers the screen saw). Send again waits 60 s (`sendAgainSeconds`). The code's
@@ -632,6 +638,25 @@ Signing in is `src/net/sign-in.ts` and `sign-in-copy.ts`, then
   unsigned token only `e2e/fake-cloud.mjs` verifies (servers.mjs `--social`, README). The nonce, the ID
   token and the server client id are in no log, problem, outcome, stored byte or navigation param
   (`tests/social-sign-in.test.ts`).
+  **The emailed code** (docs/specs/SOCIAL-SIGN-IN-EMAIL-CODE.md): an unlinked account whose address the
+  provider isn't the authority for gets a 6-digit code by email. The redeem carries `emailCode: true`
+  only when the manifest the sign-in checked against has `methods.socialEmailCode`
+  (`socialEmailCodeOffered`; missing is false, and an older server's strict body refuses the field:
+  `signInAndCommit`'s stage gets that manifest). Its 202 `email_code_sent` (no cookie) is the outcome
+  `email-code` with a `SocialCodePending` (challenge, the redeem's install id, the masked address), held
+  in `src/platform/social-sign-in.ts`'s memory only and let go when the screen leaves; SignIn opens
+  `SocialCode` (`screens/social-code.tsx`, params only the origin and host): "We sent a code to the email
+  on your account, a•••@example.com" (as given), `CodeBoxes` as one group of 6 digits on the number pad,
+  sent on the 6th digit or a paste (`socialCodeToSubmit`), no submit button. `verifySocialEmailCode`
+  (`POST …/social/code/verify {challenge, code, installId}`) goes through `signInAndCommit` with the
+  redeem's install id (`installId`), so the person check and the commit are the redeem's. Refusals
+  (`socialCodeRefusal`): `code_invalid` empties the boxes and says the tries left (5); `code_expired`,
+  `not_linked`, `method_off` and `deactivated` are a dead challenge (Start over, back to SignIn), worded
+  with the social copy; a 429 waits its `Retry-After` (a minute without one). "Send a new code"
+  (`resendSocialEmailCode`, `…/code/resend {challenge, installId}`, no session) waits 30 s after each
+  email (`socialResendSeconds`), 3 emails a challenge (`socialCanResend`); "Sign in another way" goes
+  back. The challenge and the code are in no log or stored byte (`tests/social-email-code.test.ts`).
+  servers.mjs `--social-code` makes workspace A able to send one (README).
 - **Invites, when the app is installed first:** with the admin's "Invites open the Socio app" on, an
   invite or password link is `…/<variant path>/i/<host>#t=<token>` (`readInviteLink` in
   `src/net/invite.ts`, this build's link host and variant only). It is held in memory
@@ -2746,8 +2771,9 @@ first frame with data, from the cache alone:
 The app's colors and radius are the web's, generated rather than copied; its type is each
 platform's own (Type, below):
 
-- `scripts/generate-theme.mts` reads `packages/ui/src/styles/tokens.css`, `shell/tones.ts` and Tailwind's
-  palette in the app's own `tailwindcss/theme.css`. It writes `src/theme/generated/theme.css` (uniwind's
+- `scripts/generate-theme.mts` reads the base palette from `@erden-sh/ui/styles.css`, the radius aliases
+  from the client's `globals.css`, `shell/tones.ts` and the app's own `tailwindcss/theme.css`.
+  It writes `src/theme/generated/theme.css` (uniwind's
   `@variant light` and `@variant dark`) and `theme.json` (the same values, for native views). Never edit
   them: after a change to any of those, run `node apps/mobile/scripts/generate-theme.mts` and commit
   both. `tests/theme/generate.test.ts` runs its `--check`, which fails while they are stale.

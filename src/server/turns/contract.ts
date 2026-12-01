@@ -49,6 +49,7 @@ import type {
 import { Context } from 'effect';
 
 import type { OtlpSettings } from '@socio/foundation/observability/otel-export';
+import type { ToolCallExtrasStore } from '@socio/foundation/turns/tool-call-extras';
 import type { TurnCause } from '@socio/foundation/turns/turn';
 import { THREAD_RUNNING_CODE, THREAD_RUNNING_MESSAGE } from '@socio/shared/chat/thread-running';
 import type { RoomAction, TurnContext } from '@socio/shared/rooms/rooms';
@@ -421,6 +422,8 @@ export interface RunnerShape {
     recentRuns(options?: RecentRunsOptions): StoredRun[];
     /** Where a turn records what grounded it (CB-194). */
     refRecorder(runId: string, threadId: string): RunRefRecorder;
+    /** Where a turn keeps its tool calls' provider data (thought signatures), with its run. */
+    toolCallExtras(runId: string, threadId: string): ToolCallExtrasStore;
     /** One run's trace (CB-128), with its thread for the caller's access check. */
     runTrace(runId: string): RunTraceRow | undefined;
     /** A finished run's stored events, for exporting its content (CB-128). */

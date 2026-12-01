@@ -14,7 +14,7 @@ import {
 
 import { isPublicAddress } from '../../net/public-address.js';
 
-import type { WorkspaceSkillsRepository, WorkspaceSkill } from './contract.js';
+import { SkillImportError, type WorkspaceSkillsRepository, type WorkspaceSkill } from './contract.js';
 
 const SHA = /^[a-f0-9]{40}$/;
 const FILE_MAX = 128 * 1024;
@@ -47,15 +47,19 @@ export function githubSource(input: z.infer<typeof importSourceSchema>) {
         parsed.url,
     );
     if (!repo || ['.', '..'].includes(repo[2])) {
-        throw Error(
+        throw new SkillImportError(
             'Use a public https://github.com/owner/repository URL, without credentials, query, fragment or trailing path.',
+            'skills.import_url_invalid',
         );
     }
     if (
         !/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(parsed.ref) ||
         parsed.ref.split('/').some((part) => !part || part === '.' || part === '..')
     ) {
-        throw Error("Choose a branch, tag or full commit without empty, '.' or '..' path segments.");
+        throw new SkillImportError(
+            "Choose a branch, tag or full commit without empty, '.' or '..' path segments.",
+            'skills.import_ref_invalid',
+        );
     }
     const parts = parsed.path.split('/');
     if (
@@ -63,8 +67,9 @@ export function githubSource(input: z.infer<typeof importSourceSchema>) {
         parts.at(-1) !== 'SKILL.md' ||
         parts.some((part) => !PATH_PART.test(part) || part === '.' || part === '..' || part.trim() !== part)
     ) {
-        throw Error(
+        throw new SkillImportError(
             'Choose a repository-relative SKILL.md path, at most 12 segments, without traversal or encoded separators.',
+            'skills.import_path_invalid',
         );
     }
     return { ...parsed, owner: repo[1], repository: repo[2], parts };
@@ -74,11 +79,17 @@ export function githubSource(input: z.infer<typeof importSourceSchema>) {
  * Complex YAML, aliases and executable tags are rejected, never evaluated. */
 export function parseSkillDocument(text: string) {
     if (text.includes('\0')) {
-        throw Error('The skill must be UTF-8 text without NUL characters.');
+        throw new SkillImportError(
+            'The skill must be UTF-8 text without NUL characters.',
+            'skills.import_text_invalid',
+        );
     }
     const header = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
     if (!header || header[1].length > 8192) {
-        throw Error('The skill needs bounded YAML frontmatter with name and description.');
+        throw new SkillImportError(
+            'The skill needs bounded YAML frontmatter with name and description.',
+            'skills.import_frontmatter_missing',
+        );
     }
     const fields: Record<string, string> = Object.create(null);
     const lines = header[1].split(/\r?\n/);
@@ -89,7 +100,10 @@ export function parseSkillDocument(text: string) {
         }
         const entry = /^([a-zA-Z][a-zA-Z0-9_-]*):[ \t]*(.*)$/.exec(line);
         if (!entry || Object.hasOwn(fields, entry[1])) {
-            throw Error('Frontmatter must contain unique scalar fields; nested YAML and aliases are not supported.');
+            throw new SkillImportError(
+                'Frontmatter must contain unique scalar fields; nested YAML and aliases are not supported.',
+                'skills.import_frontmatter_fields',
+            );
         }
         let value = entry[2];
         if (/^[>|][-+]?$/.test(value)) {
@@ -105,34 +119,52 @@ export function parseSkillDocument(text: string) {
             try {
                 value = JSON.parse(value) as string;
             } catch {
-                throw Error('Use plain, JSON-quoted, single-quoted or block text frontmatter strings.');
+                throw new SkillImportError(
+                    'Use plain, JSON-quoted, single-quoted or block text frontmatter strings.',
+                    'skills.import_frontmatter_string',
+                );
             }
             if (typeof value !== 'string') {
-                throw Error('Frontmatter values must be strings.');
+                throw new SkillImportError('Frontmatter values must be strings.', 'skills.import_frontmatter_value');
             }
         } else if (value.startsWith("'")) {
             if (!/^'(?:[^']|'')*'$/.test(value)) {
-                throw Error('Invalid single-quoted frontmatter string.');
+                throw new SkillImportError(
+                    'Invalid single-quoted frontmatter string.',
+                    'skills.import_frontmatter_quote',
+                );
             }
             value = value.slice(1, -1).replace(/''/g, "'");
         } else {
             if (/^[!&*[{]/.test(value) || /:\s/.test(value)) {
-                throw Error('Complex YAML values, tags and aliases are not supported.');
+                throw new SkillImportError(
+                    'Complex YAML values, tags and aliases are not supported.',
+                    'skills.import_frontmatter_complex',
+                );
             }
             value = value.replace(/\s+#.*$/, '').trim();
         }
         fields[entry[1]] = value;
     }
     if (!CHAT_SKILL_NAME.test(fields.name ?? '') || RESERVED_SKILL_NAMES.includes(fields.name)) {
-        throw Error('The source skill name is invalid or reserved; built-in skills cannot be replaced.');
+        throw new SkillImportError(
+            'The source skill name is invalid or reserved; built-in skills cannot be replaced.',
+            'skills.import_name_invalid',
+        );
     }
     if (!fields.description?.trim() || fields.description.length > IMPORTED_SKILL_DESCRIPTION_MAX) {
-        throw Error(`Imported descriptions must contain 1–${IMPORTED_SKILL_DESCRIPTION_MAX} characters.`);
+        throw new SkillImportError(
+            `Imported descriptions must contain 1–${IMPORTED_SKILL_DESCRIPTION_MAX} characters.`,
+            'skills.import_description_invalid',
+            { max: IMPORTED_SKILL_DESCRIPTION_MAX },
+        );
     }
     const instructions = text.slice(header[0].length);
     if (!instructions.trim() || instructions.length > IMPORTED_SKILL_INSTRUCTIONS_MAX) {
-        throw Error(
+        throw new SkillImportError(
             `Imported instructions must contain 1–${IMPORTED_SKILL_INSTRUCTIONS_MAX} characters; nothing is truncated.`,
+            'skills.import_instructions_invalid',
+            { max: IMPORTED_SKILL_INSTRUCTIONS_MAX },
         );
     }
     return {
@@ -149,7 +181,7 @@ type ReadJson = (url: URL, maxBytes: number, signal: AbortSignal) => Promise<{ v
 /** No tokens, redirects or arbitrary hosts; pin the connection to public DNS. */
 export const readGitHubSkillJson: ReadJson = async (url, maxBytes, signal) => {
     if (url.protocol !== 'https:' || url.hostname !== 'api.github.com' || url.port || url.username || url.password) {
-        throw Error('Only the public GitHub API is allowed.');
+        throw new SkillImportError('Only the public GitHub API is allowed.', 'skills.import_host_refused');
     }
     signal.throwIfAborted();
     const addresses = await new Promise<Array<{ address: string; family: number }>>((resolve, reject) => {
@@ -161,7 +193,10 @@ export const readGitHubSkillJson: ReadJson = async (url, maxBytes, signal) => {
     });
     signal.throwIfAborted();
     if (!addresses.length || addresses.some((item) => !isPublicAddress(item.address))) {
-        throw Error('GitHub must resolve only to public network addresses.');
+        throw new SkillImportError(
+            'GitHub must resolve only to public network addresses.',
+            'skills.import_address_refused',
+        );
     }
     const agent = new https.Agent({ keepAlive: false, rejectUnauthorized: true });
     return new Promise<{ value: unknown; bytes: number }>((resolve, reject) => {
@@ -189,9 +224,16 @@ export const readGitHubSkillJson: ReadJson = async (url, maxBytes, signal) => {
                 ) {
                     response.destroy();
                     reject(
-                        Error(
-                            `GitHub replied ${response.statusCode ?? 'without a status'}; redirects, compressed content and non-JSON responses are not accepted.`,
-                        ),
+                        response.statusCode === undefined
+                            ? new SkillImportError(
+                                  'GitHub replied without a status; redirects, compressed content and non-JSON responses are not accepted.',
+                                  'skills.import_reply_refused',
+                              )
+                            : new SkillImportError(
+                                  `GitHub replied ${response.statusCode}; redirects, compressed content and non-JSON responses are not accepted.`,
+                                  'skills.import_status_refused',
+                                  { status: response.statusCode },
+                              ),
                     );
                     return;
                 }
@@ -200,7 +242,12 @@ export const readGitHubSkillJson: ReadJson = async (url, maxBytes, signal) => {
                 response.on('data', (chunk: Buffer) => {
                     bytes += chunk.length;
                     if (bytes > maxBytes) {
-                        response.destroy(Error('The GitHub response exceeds the import size limit.'));
+                        response.destroy(
+                            new SkillImportError(
+                                'The GitHub response exceeds the import size limit.',
+                                'skills.import_response_too_large',
+                            ),
+                        );
                         return;
                     }
                     chunks.push(chunk);
@@ -213,7 +260,9 @@ export const readGitHubSkillJson: ReadJson = async (url, maxBytes, signal) => {
                             bytes,
                         });
                     } catch {
-                        reject(Error('GitHub did not return valid JSON.'));
+                        reject(
+                            new SkillImportError('GitHub did not return valid JSON.', 'skills.import_response_invalid'),
+                        );
                     }
                 });
             },
@@ -233,15 +282,18 @@ const decodeBlob = (value: unknown, max: number, expectedSha: string) => {
         .parse(value);
     const encoded = blob.content.replace(/\n/g, '');
     if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded)) {
-        throw Error('The GitHub blob is not valid base64.');
+        throw new SkillImportError('The GitHub blob is not valid base64.', 'skills.import_blob_invalid');
     }
     const bytes = Buffer.from(encoded, 'base64');
     if (bytes.length !== blob.size || bytes.length > max) {
-        throw Error('The GitHub blob size does not match its content.');
+        throw new SkillImportError('The GitHub blob size does not match its content.', 'skills.import_blob_size');
     }
     const digest = createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
     if (object(value).sha !== expectedSha || digest !== expectedSha) {
-        throw Error('The downloaded Git blob does not match its pinned tree hash.');
+        throw new SkillImportError(
+            'The downloaded Git blob does not match its pinned tree hash.',
+            'skills.import_blob_hash',
+        );
     }
     return bytes;
 };
@@ -265,7 +317,10 @@ export class GitHubSkillImporter {
     }
     async preview(actor: string, input: z.infer<typeof importSourceSchema>): Promise<SkillImportPreview> {
         if (this.pending >= 2) {
-            throw Error('Two skill imports are already being previewed. Try again shortly.');
+            throw new SkillImportError(
+                'Two skill imports are already being previewed. Try again shortly.',
+                'skills.import_busy',
+            );
         }
         this.pending++;
         try {
@@ -282,10 +337,16 @@ export class GitHubSkillImporter {
         const get = async (path: string) => {
             signal.throwIfAborted();
             if (++calls > 18) {
-                throw Error('The repository path needs too many requests.');
+                throw new SkillImportError(
+                    'The repository path needs too many requests.',
+                    'skills.import_request_budget',
+                );
             }
             if (total >= TOTAL_MAX) {
-                throw Error('The repository response exceeds the bounded import budget.');
+                throw new SkillImportError(
+                    'The repository response exceeds the bounded import budget.',
+                    'skills.import_size_budget',
+                );
             }
             const response = await (this.options.read ?? readGitHubSkillJson)(
                 new URL(`https://api.github.com/repos/${source.owner}/${source.repository}/${path}`),
@@ -294,14 +355,20 @@ export class GitHubSkillImporter {
             );
             total += response.bytes;
             if (response.bytes > RESPONSE_MAX || total > TOTAL_MAX) {
-                throw Error('The repository response exceeds the bounded import budget.');
+                throw new SkillImportError(
+                    'The repository response exceeds the bounded import budget.',
+                    'skills.import_size_budget',
+                );
             }
             return object(response.value);
         };
         const commitInfo = await get(`commits/${encodeURIComponent(source.ref)}`);
         const commit = z.string().regex(SHA).parse(commitInfo.sha);
         if (/^[a-fA-F0-9]{40}$/.test(source.ref) && commit !== source.ref.toLowerCase()) {
-            throw Error('GitHub returned a different commit than the explicitly pinned source.');
+            throw new SkillImportError(
+                'GitHub returned a different commit than the explicitly pinned source.',
+                'skills.import_commit_changed',
+            );
         }
         const rootSha = z
             .string()
@@ -317,10 +384,16 @@ export class GitHubSkillImporter {
         const entries = async (sha: string): Promise<Entry[]> => {
             const tree = await get(`git/trees/${sha}`);
             if (tree.sha !== sha) {
-                throw Error('GitHub returned a different tree than the pinned commit requested.');
+                throw new SkillImportError(
+                    'GitHub returned a different tree than the pinned commit requested.',
+                    'skills.import_tree_changed',
+                );
             }
             if (tree.truncated !== false) {
-                throw Error('The GitHub tree is incomplete; choose a smaller repository.');
+                throw new SkillImportError(
+                    'The GitHub tree is incomplete; choose a smaller repository.',
+                    'skills.import_tree_incomplete',
+                );
             }
             return z
                 .array(
@@ -341,26 +414,38 @@ export class GitHubSkillImporter {
         for (let index = 0; index < source.parts.length; index++) {
             const entry = tree.find((item) => item.path === source.parts[index]);
             if (!entry) {
-                throw Error('The requested SKILL.md path does not exist at that commit.');
+                throw new SkillImportError(
+                    'The requested SKILL.md path does not exist at that commit.',
+                    'skills.import_path_missing',
+                );
             }
             if (index < source.parts.length - 1) {
                 if (entry.type !== 'tree' || entry.mode !== '040000') {
-                    throw Error('Skill paths must use ordinary directories, never symlinks or git submodules.');
+                    throw new SkillImportError(
+                        'Skill paths must use ordinary directories, never symlinks or git submodules.',
+                        'skills.import_directory_invalid',
+                    );
                 }
                 tree = await entries(entry.sha);
             } else {
                 if (entry.type !== 'blob' || entry.mode !== '100644') {
-                    throw Error('SKILL.md must be an ordinary non-executable file, never a symlink or submodule.');
+                    throw new SkillImportError(
+                        'SKILL.md must be an ordinary non-executable file, never a symlink or submodule.',
+                        'skills.import_file_invalid',
+                    );
                 }
                 if (!Number.isInteger(entry.size) || entry.size! > FILE_MAX) {
-                    throw Error('SKILL.md exceeds the import file size limit.');
+                    throw new SkillImportError(
+                        'SKILL.md exceeds the import file size limit.',
+                        'skills.import_file_too_large',
+                    );
                 }
                 file = entry;
             }
         }
         const bytes = decodeBlob(await get(`git/blobs/${file!.sha}`), FILE_MAX, file!.sha);
         if (bytes.length !== file!.size) {
-            throw Error('The downloaded file does not match the tree size.');
+            throw new SkillImportError('The downloaded file does not match the tree size.', 'skills.import_file_size');
         }
         const parsed = parseSkillDocument(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
         const licenseFile = root.find((entry) => /^(LICENSE|LICENCE)(\.md|\.txt)?$/i.test(entry.path));
@@ -372,7 +457,10 @@ export class GitHubSkillImporter {
                 !Number.isInteger(licenseFile.size) ||
                 licenseFile.size! > LICENSE_MAX
             ) {
-                throw Error('The repository license must be a bounded regular text file.');
+                throw new SkillImportError(
+                    'The repository license must be a bounded regular text file.',
+                    'skills.import_license_invalid',
+                );
             }
             licenseText = new TextDecoder('utf-8', { fatal: true }).decode(
                 decodeBlob(await get(`git/blobs/${licenseFile.sha}`), LICENSE_MAX, licenseFile.sha),
@@ -448,7 +536,10 @@ export class GitHubSkillImporter {
             entry.preview.expiresAt <= this.now() ||
             entry.preview.source.sha256 !== sha256
         ) {
-            throw Error('This import preview is unavailable, expired or changed. Preview the source again.');
+            throw new SkillImportError(
+                'This import preview is unavailable, expired or changed. Preview the source again.',
+                'skills.import_preview_expired',
+            );
         }
         const { preview } = entry;
         const result = await this.repository.import(

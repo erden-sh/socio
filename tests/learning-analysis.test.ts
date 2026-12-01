@@ -32,6 +32,8 @@ function fixture(
         baseUrl: 'http://model.test/v1',
         apiKey: 'k',
         model: 'qwen',
+        // The replies below are Chat Completions answers.
+        wireApi: 'chat',
     },
 ) {
     const workspace = new WorkspaceStore(testDatabase());
@@ -182,6 +184,39 @@ it('stores proposals linked to their evidence and advances the cursor', async ()
     expect(f.analysis.running('research')).toBe(false);
 });
 
+it('proposes skills over the Responses API, its tool and tokens read from it', async () => {
+    const f = fixture(
+        () =>
+            Response.json({
+                output: [
+                    { type: 'reasoning', id: 'rs_1', summary: [] },
+                    { type: 'function_call', call_id: 'call_1', ...proposal() },
+                ],
+                usage: { input_tokens: 900, output_tokens: 120, output_tokens_details: { reasoning_tokens: 80 } },
+            }),
+        { baseUrl: 'http://model.test/v1', apiKey: 'k', model: 'qwen' },
+    );
+    f.seed('t1', 'Write this week’s status report');
+    f.seed('t2', 'Weekly report please', 'bob');
+    const { done } = await f.analysis.analyze('research', 'manual', 'alice');
+    await done;
+    expect(String(f.fetchImpl.mock.calls[0][0])).toBe('http://model.test/v1/responses');
+    expect(f.requests[0]).toMatchObject({
+        model: 'qwen',
+        max_output_tokens: 8192,
+        tool_choice: 'auto',
+        tools: [expect.objectContaining({ type: 'function', name: 'propose_skill' })],
+        store: false,
+    });
+    expect(f.analysis.runs('research')[0]).toMatchObject({
+        status: 'succeeded',
+        proposals: 1,
+        inputTokens: 900,
+        outputTokens: 120,
+    });
+    expect(f.analysis.proposals('research')).toEqual([expect.objectContaining({ name: 'weekly-report' })]);
+});
+
 it('drops malformed, unsupported or leaking tool calls without failing the run', async () => {
     const f = fixture(() => [
         { name: 'propose_skill', arguments: '{not json' },
@@ -320,6 +355,7 @@ it('catches up when the model becomes available after 02:00 and survives restart
         baseUrl: 'http://model.test/v1',
         apiKey: 'k',
         model: 'qwen',
+        wireApi: 'chat' as const,
     };
     let available = false;
     const source = async () => (available ? endpoint : undefined);
@@ -360,6 +396,7 @@ it('retries a process-interrupted daily analysis after restart, then deduplicate
         baseUrl: 'http://model.test/v1',
         apiKey: 'k',
         model: 'qwen',
+        wireApi: 'chat' as const,
     };
     const restart = () =>
         f.workspace.openAnalysis(

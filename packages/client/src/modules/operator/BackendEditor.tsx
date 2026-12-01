@@ -2,9 +2,11 @@ import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { toast } from 'sonner';
 
-import type { BackendInput, InferenceBackendView } from '@socio/shared/inference';
+import { useTranslation } from '@socio/i18n/react';
+import { DEFAULT_WIRE_API, type BackendInput, type InferenceBackendView, type WireApi } from '@socio/shared/inference';
 import { formatNumber } from '@socio/shared/locale';
 
+import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 import { groupOf } from '../settings/sections';
 import { SettingsLayout } from '../settings/SettingsLayout';
@@ -22,6 +24,10 @@ export const backendPath = (id?: string) => `${PLATFORM_PATH}/backends/${id ? en
 
 /** What a model's context is taken to be when its backend doesn't say. */
 const DEFAULT_CONTEXT_WINDOW = 32_768;
+/** The fields' examples: an address, a model id and options, the same in every language. */
+const BASE_URL_EXAMPLE = 'http://localhost:8000/v1';
+const MODEL_EXAMPLE = 'qwen38-flash';
+const OPTIONS_EXAMPLE = '{"chat_template_kwargs":{"enable_thinking":false}}';
 
 /** A backend's saved settings, as the form edits them. */
 export const inputOf = (backend: InferenceBackendView): BackendInput => ({
@@ -33,7 +39,14 @@ export const inputOf = (backend: InferenceBackendView): BackendInput => ({
     maxCompletionTokens: backend.capabilities.maxCompletionTokens ?? null,
     contextWindow: backend.capabilities.contextWindow ?? null,
     titleModelOptions: backend.config.titleModelOptions ?? null,
+    // The explicit choice only: a backend without one keeps following the
+    // deployment's default (OPENAI_WIRE_API).
+    wireApi: backend.config.wireApi ?? null,
 });
+
+/** A native select's look, as the Updates card's. 16 px below md, so iOS doesn't zoom in on focus (CB-96). */
+const SELECT =
+    'h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-2 text-base shadow-xs md:text-sm dark:bg-input/30';
 
 const optionalNumber = (value: string) => (value.trim() ? Number(value.trim()) : null);
 
@@ -49,6 +62,8 @@ export function BackendEditor({
     /** The backend to edit; none adds one. */
     backend?: InferenceBackendView;
 }) {
+    const { t } = useTranslation(['operator.backend']);
+    const message = useErrorText();
     const navigate = useNavigate();
     const initial = backend && inputOf(backend);
     const [label, setLabel] = useState(initial?.label ?? '');
@@ -63,6 +78,9 @@ export function BackendEditor({
     const [titleOptions, setTitleOptions] = useState(
         initial?.titleModelOptions ? JSON.stringify(initial.titleModelOptions) : '',
     );
+    // What turns use now: the backend's own choice, else the deployment's default.
+    const shownWireApi = backend?.wireApi ?? DEFAULT_WIRE_API;
+    const [wireApi, setWireApi] = useState<WireApi>(shownWireApi);
     const [saving, setSaving] = useState(false);
     const submit = async (event: FormEvent) => {
         event.preventDefault();
@@ -74,7 +92,7 @@ export function BackendEditor({
                     throw new Error();
                 }
             } catch {
-                toast.error('Title request options must be a JSON object.');
+                toast.error(t('operator.backend:json-error'));
                 return;
             }
         }
@@ -87,6 +105,9 @@ export function BackendEditor({
             maxCompletionTokens: optionalNumber(maxTokens),
             contextWindow: optionalNumber(contextWindow),
             titleModelOptions: options,
+            // A new backend keeps what the form shows; an existing one without a
+            // choice of its own stays without one unless the operator changed it.
+            wireApi: !backend || backend.config.wireApi || wireApi !== shownWireApi ? wireApi : null,
             ...(removeKey ? { apiKey: null } : apiKey.trim() ? { apiKey } : {}),
         };
         setSaving(true);
@@ -99,10 +120,10 @@ export function BackendEditor({
             } else {
                 await api('/inference/backends', 'POST', body);
             }
-            toast.success(backend ? 'Backend saved' : 'Backend added');
+            toast.success(backend ? t('operator.backend:saved') : t('operator.backend:added'));
             void navigate(PLATFORM_PATH);
         } catch (e) {
-            toast.error(e instanceof Error ? e.message : 'Could not save the backend.');
+            toast.error(message(e, t('operator.backend:save-failed')));
         } finally {
             setSaving(false);
         }
@@ -113,46 +134,60 @@ export function BackendEditor({
         <SettingsLayout group={groupOf('operator')}>
             <Card className="max-w-xl">
                 <CardHeader>
-                    <CardTitle>{backend ? `Edit ${backend.label}` : 'Add a backend'}</CardTitle>
-                    <CardDescription>
-                        A self-hosted server that speaks the OpenAI Chat Completions API. Changes apply from the next
-                        turn.
-                    </CardDescription>
+                    <CardTitle>
+                        {backend
+                            ? t('operator.backend:title-edit', { label: backend.label })
+                            : t('operator.backend:title-new')}
+                    </CardTitle>
+                    <CardDescription>{t('operator.backend:description')}</CardDescription>
                 </CardHeader>
                 <CardContent>
                     <form className="grid gap-4" onSubmit={submit}>
                         <label className={field}>
-                            Name
+                            {t('operator.backend:name')}
                             <Input
                                 required
                                 maxLength={80}
                                 value={label}
                                 onChange={(e) => setLabel(e.target.value)}
-                                placeholder="Homelab"
+                                placeholder={t('operator.backend:name-placeholder')}
                             />
                         </label>
                         <label className={field}>
-                            Base URL
+                            {t('operator.backend:base-url')}
                             <Input
                                 required
                                 type="url"
                                 value={baseUrl}
                                 onChange={(e) => setBaseUrl(e.target.value)}
-                                placeholder="http://localhost:8000/v1"
+                                placeholder={BASE_URL_EXAMPLE}
                             />
                         </label>
                         <label className={field}>
-                            Model
+                            {t('operator.backend:model')}
                             <Input
                                 required
                                 maxLength={200}
                                 value={model}
                                 onChange={(e) => setModel(e.target.value)}
-                                placeholder="qwen38-flash"
+                                placeholder={MODEL_EXAMPLE}
                             />
                         </label>
                         <label className={field}>
-                            API key
+                            {t('operator.backend:wire-api')}
+                            <select
+                                data-slot="native-select"
+                                className={SELECT}
+                                value={wireApi}
+                                onChange={(e) => setWireApi(e.target.value as WireApi)}
+                            >
+                                <option value="responses">{t('operator.backend:wire-api-responses')}</option>
+                                <option value="chat">{t('operator.backend:wire-api-chat')}</option>
+                            </select>
+                            <span className={hint}>{t('operator.backend:wire-api-hint')}</span>
+                        </label>
+                        <label className={field}>
+                            {t('operator.backend:api-key')}
                             <Input
                                 type="password"
                                 autoComplete="off"
@@ -161,25 +196,25 @@ export function BackendEditor({
                                 onChange={(e) => setApiKey(e.target.value)}
                                 placeholder={
                                     backend?.hasApiKey
-                                        ? 'Stored; leave blank to keep it'
-                                        : 'Optional; keyless servers need none'
+                                        ? t('operator.backend:key-stored')
+                                        : t('operator.backend:key-optional')
                                 }
                             />
                         </label>
                         {backend?.hasApiKey && (
                             <label className="flex items-center gap-2 text-sm">
                                 <Switch checked={removeKey} onCheckedChange={setRemoveKey} />
-                                Remove the stored key
+                                {t('operator.backend:remove-key')}
                             </label>
                         )}
                         <label className="flex items-center gap-2 text-sm">
                             <Switch checked={images} onCheckedChange={setImages} />
-                            The model takes images
+                            {t('operator.backend:images')}
                         </label>
                         {/* Only with images: a field that can't be used isn't shown. */}
                         {images && (
                             <label className={field}>
-                                Images per request
+                                {t('operator.backend:max-images')}
                                 <Input
                                     type="number"
                                     inputMode="numeric"
@@ -187,52 +222,59 @@ export function BackendEditor({
                                     max={32}
                                     value={maxImages}
                                     onChange={(e) => setMaxImages(e.target.value)}
-                                    placeholder="4"
+                                    placeholder={formatNumber(4)}
                                 />
                             </label>
                         )}
                         <label className={field}>
-                            Completion tokens per turn
+                            {t('operator.backend:max-tokens')}
                             <Input
                                 type="number"
                                 inputMode="numeric"
                                 min={1}
                                 value={maxTokens}
                                 onChange={(e) => setMaxTokens(e.target.value)}
-                                placeholder="2200"
+                                placeholder={formatNumber(2200)}
                             />
                         </label>
                         <label className={field}>
-                            Context window (tokens)
+                            {t('operator.backend:context')}
                             <Input
                                 type="number"
                                 inputMode="numeric"
                                 min={1024}
                                 value={contextWindow}
                                 onChange={(e) => setContextWindow(e.target.value)}
-                                placeholder={`Default: ${formatNumber(DEFAULT_CONTEXT_WINDOW)}`}
+                                placeholder={t('operator.backend:context-placeholder', {
+                                    tokens: DEFAULT_CONTEXT_WINDOW,
+                                })}
                             />
                             <span className={hint}>
-                                {contextWindow.trim()
-                                    ? 'Long chats are tidied to fit about 70% of it.'
-                                    : `Blank uses ${formatNumber(DEFAULT_CONTEXT_WINDOW)} tokens. Long chats are tidied to fit about 70% of it.`}
+                                {t('operator.backend:context-hint', {
+                                    tokens: DEFAULT_CONTEXT_WINDOW,
+                                    context: contextWindow.trim() ? undefined : 'default',
+                                })}
                             </span>
                         </label>
                         <label className={field}>
-                            Title request options (JSON, optional)
+                            {t('operator.backend:title-options')}
                             <Textarea
                                 rows={2}
                                 value={titleOptions}
                                 onChange={(e) => setTitleOptions(e.target.value)}
-                                placeholder='{"chat_template_kwargs":{"enable_thinking":false}}'
+                                placeholder={OPTIONS_EXAMPLE}
                             />
                         </label>
                         <div className="flex flex-wrap justify-end gap-2">
                             <Button type="button" variant="outline" asChild>
-                                <Link to={PLATFORM_PATH}>Cancel</Link>
+                                <Link to={PLATFORM_PATH}>{t('operator.backend:cancel')}</Link>
                             </Button>
                             <Button type="submit" disabled={saving}>
-                                {saving ? 'Saving…' : backend ? 'Save' : 'Add backend'}
+                                {saving
+                                    ? t('operator.backend:saving')
+                                    : backend
+                                      ? t('operator.backend:save')
+                                      : t('operator.backend:add')}
                             </Button>
                         </div>
                     </form>

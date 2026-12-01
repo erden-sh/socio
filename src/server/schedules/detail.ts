@@ -189,7 +189,7 @@ export async function scheduleDetailView(
 ): Promise<ScheduleDetail> {
     const schedule = await sources.schedules.find(userId, id);
     if (!schedule) {
-        throw new ScheduleError('Schedule not found.', 404);
+        throw new ScheduleError('Schedule not found.', 404, 'schedules.not_found');
     }
     const owned = await sources.goals.byTask(id);
     const goal = owned?.userId === userId ? ((await sources.goals.get(userId, owned.id)) ?? null) : null;
@@ -224,7 +224,7 @@ export async function scheduleRunsView(
 ): Promise<ScheduleRunsPage> {
     const schedule = await sources.schedules.find(userId, id);
     if (!schedule) {
-        throw new ScheduleError('Schedule not found.', 404);
+        throw new ScheduleError('Schedule not found.', 404, 'schedules.not_found');
     }
     const goal = await sources.goals.byTask(id);
     const page = await runsPage(
@@ -236,7 +236,7 @@ export async function scheduleRunsView(
         limit,
     );
     if (!page) {
-        throw new ScheduleError('Run not found.', 404);
+        throw new ScheduleError('Run not found.', 404, 'schedules.run_not_found');
     }
     return page;
 }

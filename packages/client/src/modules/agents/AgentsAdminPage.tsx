@@ -1,10 +1,13 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { toast } from 'sonner';
 
+import { useTranslation } from '@socio/i18n/react';
 import type { AgentGrantAdminView, AgentSettingsView } from '@socio/shared/agent-grants';
+import { dateTimeFormat } from '@socio/shared/locale';
 import { MODULE_IDS } from '@socio/shared/modules';
 
 import { ConfirmDelete } from '../../components/confirm-delete';
+import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 import { WorkspacePage } from '../../views/WorkspacePage';
 import { AgentOrigin, AgentScopes } from '../settings/ConnectedAgentsSection';
@@ -15,25 +18,26 @@ import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 
-const failed = (e: unknown, fallback: string) => toast.error(e instanceof Error ? e.message : fallback);
-const when = (t: number | null) =>
-    t
-        ? new Date(t).toLocaleString(undefined, {
-              dateStyle: 'medium',
-              timeStyle: 'short',
-          })
-        : '—';
+/** `toast.error` of a failed request, in the reader's language (`useErrorText`). */
+function useFailed() {
+    const errorText = useErrorText();
+    return useCallback((error: unknown, fallback: string) => toast.error(errorText(error, fallback)), [errorText]);
+}
+// The list loads in the browser, so these read the reader's locale and time zone.
+const dateTime = dateTimeFormat({ dateStyle: 'medium', timeStyle: 'short' });
 
 /** The allowlist of client domains: off (any domain) until an admin sets it. */
 function DomainAllowlist({ settings, onSaved }: { settings: AgentSettingsView; onSaved: () => void }) {
+    const { t } = useTranslation(['agents']);
     const [text, setText] = useState((settings.allowedDomains ?? []).join(', '));
+    const failed = useFailed();
     const save = async (allowedDomains: string[] | null) => {
         try {
             await api('/admin/agent-grants/settings', 'PUT', { allowedDomains });
-            toast.success(allowedDomains ? 'Allowed domains saved' : 'Any domain is allowed');
+            toast.success(allowedDomains ? t('agents:domains.saved') : t('agents:domains.any-saved'));
             onSaved();
         } catch (e) {
-            failed(e, 'Could not save the allowed domains.');
+            failed(e, t('agents:domains.save-failed'));
         }
     };
     const submit = (e: FormEvent) => {
@@ -48,24 +52,25 @@ function DomainAllowlist({ settings, onSaved }: { settings: AgentSettingsView; o
     return (
         <Card data-slot="agent-allowlist">
             <CardHeader>
-                <CardTitle>Allowed client domains</CardTitle>
+                <CardTitle>{t('agents:domains.title')}</CardTitle>
                 <CardDescription>
                     {on
-                        ? `Only agents whose metadata comes from these domains (or their subdomains) can connect or act: ${settings.allowedDomains!.join(', ') || 'none'}.`
-                        : 'Off: an agent from any domain can ask to connect. Each person still approves it.'}{' '}
-                    An unverified local app only claims its domain.
+                        ? settings.allowedDomains!.length
+                            ? t('agents:domains.on', { domains: settings.allowedDomains! })
+                            : t('agents:domains.on-none')
+                        : t('agents:domains.off')}
                 </CardDescription>
             </CardHeader>
             <CardContent>
                 <form className="flex flex-wrap gap-2" onSubmit={submit}>
                     <Input
-                        aria-label="Allowed client domains"
-                        placeholder="claude.ai, cursor.com"
+                        aria-label={t('agents:domains.title')}
+                        placeholder={t('agents:domains.placeholder')}
                         className="max-w-md"
                         value={text}
                         onChange={(e) => setText(e.target.value)}
                     />
-                    <Button type="submit">Save</Button>
+                    <Button type="submit">{t('agents:domains.save')}</Button>
                     {on && (
                         <Button
                             type="button"
@@ -75,7 +80,7 @@ function DomainAllowlist({ settings, onSaved }: { settings: AgentSettingsView; o
                                 void save(null);
                             }}
                         >
-                            Allow any domain
+                            {t('agents:domains.any')}
                         </Button>
                     )}
                 </form>
@@ -89,17 +94,22 @@ function DomainAllowlist({ settings, onSaved }: { settings: AgentSettingsView; o
  * may do and when they were last used. An admin can disconnect any.
  */
 export function AgentsAdminPage() {
+    const { t } = useTranslation(['agents']);
+    const latestT = useRef(t);
+    latestT.current = t;
+    const when = (at: number | null) => (at ? dateTime.format(at) : t('agents:none'));
     const [data, setData] = useState<{
         grants: AgentGrantAdminView[];
         settings: AgentSettingsView;
     }>();
     const [revoking, setRevoking] = useState<AgentGrantAdminView>();
+    const failed = useFailed();
     const load = useCallback(
         () =>
             api<{ grants: AgentGrantAdminView[]; settings: AgentSettingsView }>('/admin/agent-grants')
                 .then(setData)
-                .catch((e) => failed(e, 'Could not load the connected agents.')),
-        [],
+                .catch((e) => failed(e, latestT.current('agents:load-failed'))),
+        [failed],
     );
     useEffect(() => void load(), [load]);
     return (
@@ -107,8 +117,8 @@ export function AgentsAdminPage() {
             slot="admin-agents"
             module={MODULE_IDS.connectedAgents}
             bodyClassName="grid gap-6"
-            title="Connected agents"
-            description="External agents, such as Claude Code, that people connected to act for them. Each acts as its person, with the scopes they approved, and never beyond that person's role. Disconnecting one ends its access at once."
+            title={t('agents:title')}
+            description={t('agents:description')}
         >
             {!data ? (
                 <Skeleton className="h-32" />
@@ -117,12 +127,12 @@ export function AgentsAdminPage() {
                     <Table data-slot="admin-agent-list">
                         <TableHeader>
                             <TableRow>
-                                <TableHead>Person</TableHead>
-                                <TableHead>Agent</TableHead>
-                                <TableHead>From</TableHead>
-                                <TableHead>Scopes</TableHead>
-                                <TableHead>Connected</TableHead>
-                                <TableHead>Last used</TableHead>
+                                <TableHead>{t('agents:list.person')}</TableHead>
+                                <TableHead>{t('agents:list.agent')}</TableHead>
+                                <TableHead>{t('agents:list.from')}</TableHead>
+                                <TableHead>{t('agents:list.scopes')}</TableHead>
+                                <TableHead>{t('agents:list.connected')}</TableHead>
+                                <TableHead>{t('agents:list.last-used')}</TableHead>
                                 <TableHead />
                             </TableRow>
                         </TableHeader>
@@ -144,7 +154,7 @@ export function AgentsAdminPage() {
                                     <TableCell>{when(grant.lastUsedAt)}</TableCell>
                                     <TableCell>
                                         <Button variant="ghost" size="sm" onClick={() => setRevoking(grant)}>
-                                            Disconnect
+                                            {t('agents:disconnect.button')}
                                         </Button>
                                     </TableCell>
                                 </TableRow>
@@ -152,7 +162,7 @@ export function AgentsAdminPage() {
                             {data.grants.length === 0 && (
                                 <TableRow>
                                     <TableCell colSpan={7} className="text-muted-foreground">
-                                        Nobody has connected an agent.
+                                        {t('agents:list.empty')}
                                     </TableCell>
                                 </TableRow>
                             )}
@@ -163,22 +173,22 @@ export function AgentsAdminPage() {
             )}
             {revoking && (
                 <ConfirmDelete
-                    title={`Disconnect ${revoking.label}?`}
-                    action="Disconnect"
+                    title={t('agents:disconnect.title', { agent: revoking.label })}
+                    action={t('agents:disconnect.button')}
                     slot="confirm-disconnect-agent"
                     onClose={() => setRevoking(undefined)}
                     onConfirm={async () => {
                         try {
                             await api(`/admin/agent-grants/${encodeURIComponent(revoking.grantId)}`, 'DELETE');
-                            toast.success(`${revoking.label} disconnected`);
+                            toast.success(t('agents:disconnect.done', { agent: revoking.label }));
                             await load();
                         } catch (e) {
-                            failed(e, 'Could not disconnect the agent.');
+                            failed(e, t('agents:disconnect.failed'));
                         }
                         setRevoking(undefined);
                     }}
                 >
-                    It can&apos;t act for {revoking.personName} any more, from now on. They can connect it again.
+                    {t('agents:disconnect.description', { person: revoking.personName })}
                 </ConfirmDelete>
             )}
         </WorkspacePage>

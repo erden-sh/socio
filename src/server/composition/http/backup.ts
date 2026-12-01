@@ -24,7 +24,7 @@ export function mountBackupRoutes(app: Hono<AppEnv>, edge: AppEdge | undefined) 
     app.post('/api/backups/restore-drill', requireAdmin, (c) => {
         const drill = backups?.peek()?.drill;
         if (!drill) {
-            return c.json({ error: 'The continuous copy isn’t set up here.' }, 404);
+            return c.json({ error: 'The continuous copy isn’t set up here.', code: 'backup.continuous_copy_off' }, 404);
         }
         void drill.run().catch(() => undefined);
         return c.json(drill.status(), 202);
@@ -33,12 +33,18 @@ export function mountBackupRoutes(app: Hono<AppEnv>, edge: AppEdge | undefined) 
     // older key, now, in the background; refused without a data key.
     app.post('/api/data-key/reseal', requireAdmin, async (c) => {
         if (!dataKeys) {
-            return c.json({ error: 'Not available here.' }, 404);
+            return c.json({ error: 'Not available here.', code: 'backup.data_keys_unavailable' }, 404);
         }
         try {
             void dataKeys.resealNow(c.get('user').id);
         } catch (error) {
-            return c.json({ error: error instanceof Error ? error.message : 'The re-seal couldn’t start.' }, 409);
+            return c.json(
+                {
+                    error: error instanceof Error ? error.message : 'The re-seal couldn’t start.',
+                    code: 'backup.reseal_not_started',
+                },
+                409,
+            );
         }
         return c.json(await dataKeys.status(), 202);
     });
@@ -48,25 +54,37 @@ export function mountBackupRoutes(app: Hono<AppEnv>, edge: AppEdge | undefined) 
     app.post('/api/backups/verify-key', requireAdmin, async (c) => {
         const drill = backups?.peek()?.drill;
         if (!dataKeys || !drill) {
-            return c.json({ error: 'The continuous copy isn’t set up here.' }, 404);
+            return c.json({ error: 'The continuous copy isn’t set up here.', code: 'backup.continuous_copy_off' }, 404);
         }
         const body = (await c.req.json().catch(() => undefined)) as { key?: unknown } | undefined;
         if (typeof body?.key !== 'string' || !body.key.trim()) {
-            return c.json({ error: 'Enter the recovery key.' }, 400);
+            return c.json({ error: 'Enter the recovery key.', code: 'backup.recovery_key_required' }, 400);
         }
         let key: Buffer;
         try {
             key = parseDataKey(body.key, 'The recovery key');
         } catch (error) {
             // parseDataKey's message names the format, never the key.
-            return c.json({ error: error instanceof Error ? error.message : 'The key isn’t valid.' }, 400);
+            return c.json(
+                {
+                    error: error instanceof Error ? error.message : 'The key isn’t valid.',
+                    code: 'backup.recovery_key_invalid',
+                },
+                400,
+            );
         } finally {
             body.key = '';
         }
         try {
             void dataKeys.verifyRecoveryKey(key, c.get('user').id).catch(() => undefined);
         } catch (error) {
-            return c.json({ error: error instanceof Error ? error.message : 'The check couldn’t start.' }, 409);
+            return c.json(
+                {
+                    error: error instanceof Error ? error.message : 'The check couldn’t start.',
+                    code: 'backup.key_check_not_started',
+                },
+                409,
+            );
         }
         return c.json(drill.status(), 202);
     });

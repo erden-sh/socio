@@ -9,8 +9,11 @@ export type ViewState =
     | { status: 'incomplete' }
     | { status: 'loading'; result?: ViewQueryResult }
     | { status: 'ready'; result: ViewQueryResult }
-    | { status: 'denied'; message: string }
-    | { status: 'error'; message: string; result?: ViewQueryResult };
+    | { status: 'denied'; error: ApiError }
+    | { status: 'error'; error: unknown; result?: ViewQueryResult };
+
+/** What a failed read says when its error gives no reason (not translated yet). */
+export const VIEW_LOAD_FAILED = 'Could not load the view.';
 
 /**
  * A view's data, read for the signed-in viewer (`POST /data/views/query`).
@@ -57,11 +60,11 @@ export function useDatasetView(
                     return;
                 }
                 if (error instanceof ApiError && error.code === VIEW_NO_ACCESS_CODE) {
-                    setState({ status: 'denied', message: error.message });
+                    setState({ status: 'denied', error });
                 } else {
                     setState((previous) => ({
                         status: 'error',
-                        message: error instanceof Error ? error.message : 'Could not load the view.',
+                        error,
                         result: 'result' in previous ? previous.result : undefined,
                     }));
                 }

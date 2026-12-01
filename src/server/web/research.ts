@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import { z } from 'zod';
 
+import { oneShotReply, postOneShot, wireApiOf } from '@socio/foundation/inference/one-shot';
 import { searches } from '@socio/foundation/search/providers';
 import { configured, type ResearchConfig } from '@socio/foundation/web/research-config';
 import type { Memory, Result } from '@socio/shared/types';
@@ -16,9 +17,7 @@ import type { ResearchShape } from './contract.js';
  * the state view reads it too).
  */
 export type Config = ResearchConfig;
-const modelResponse = z.object({
-    choices: z.array(z.object({ message: z.object({ content: z.string().min(1) }) })).min(1),
-});
+const modelText = z.string().min(1);
 /**
  * One research task. `search` is search's `WebSearch`, which the
  * composition hands in (`search/layer.ts`'s `webSearch`), so web reads
@@ -88,16 +87,13 @@ export async function research(
     );
     progress('Sources captured. Writing a brief grounded in the evidence.');
     signal.throwIfAborted();
-    const completion = await fetch(`${config.baseUrl.replace(/\/$/, '')}/chat/completions`, {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${config.apiKey}`,
-        },
-        signal,
-        body: JSON.stringify({
+    const completion = await postOneShot(
+        config,
+        {
             model: config.model,
-            temperature: 0.3,
+            // On Chat Completions as before; the Responses API leaves sampling to
+            // the model (OpenAI's reasoning models refuse `temperature`).
+            ...(wireApiOf(config) === 'chat' ? { temperature: 0.3 } : {}),
             max_tokens: config.maxCompletionTokens ?? 1800,
             messages: [
                 {
@@ -115,22 +111,21 @@ export async function research(
                     }),
                 },
             ],
-        }),
-    });
+        },
+        { signal },
+    );
     if (!completion.ok) {
         throw new Error(
             `Model provider returned HTTP ${completion.status}. Check the server's model configuration and quota.`,
         );
     }
-    const data = modelResponse.safeParse(await completion.json());
+    const data = modelText.safeParse(oneShotReply(await completion.json(), wireApiOf(config)).text);
     if (!data.success) {
         throw new Error('Model provider returned an invalid or empty completion.');
     }
     return {
         sample: false,
-        text:
-            data.data.choices[0].message.content +
-            (limitations.length ? `\n\nSource limitations\n${[...new Set(limitations)].join('\n')}` : ''),
+        text: data.data + (limitations.length ? `\n\nSource limitations\n${[...new Set(limitations)].join('\n')}` : ''),
         sources: pages.map((page) => ({
             title: page.title,
             url: page.url,

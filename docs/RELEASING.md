@@ -48,6 +48,32 @@ Before it commits, `pnpm run release` runs `tests/release-notes.test.ts` on the 
 
 Each change adds its own bullet under `### New`, `### Changed`, `### Fixed` or `### Upgrading` as it merges; see the comment at the top of docs/RELEASE-NOTES.md.
 
+## Where the images come from
+
+Pushing a release tag runs `.github/workflows/release-images.yml`. It builds the five images (`company-brain`, `company-brain-apps`, `company-brain-coding-git`, `socio-coding`, `company-brain-supervisor`) for linux/amd64 and linux/arm64 and publishes each as one index under the tag on GHCR, `ghcr.io/erden-sh/<image>:vX.Y.Z`. GHCR is the primary and is private: pulling from it needs a GitHub login.
+
+Once the tags are verified, the workflow copies each one to Socio's public registry, `dcr.socio.sh`, byte for byte: same index, same platform images, same attestations, so **the same digest**. Anyone can pull from it with no login, so a server (an AWS host, for example) can pin
+
+```
+image: dcr.socio.sh/erden-sh/<image>:vX.Y.Z@sha256:<index digest>
+```
+
+with the digest the release's GHCR tag has (the workflow's summary lists both). Both registries serve the same bytes for that digest, so switching between them changes nothing that runs.
+
+The copy is `scripts/publish-public-images.sh`, which the workflow calls for each image. To mirror a tag that already exists, or retry one, run it by hand with regctl installed: `scripts/publish-public-images.sh vX.Y.Z [image ...]` (all five without images). It logs in with `GHCR_USERNAME`/`GHCR_TOKEN` and `SOCIO_REGISTRY_USERNAME`/`SOCIO_REGISTRY_PASSWORD` when they are set, otherwise with regctl's own logins. It fails unless the public digest equals GHCR's and the index fetches by digest without a login. The public registry is a Cloudflare Worker with a body limit of about 100 MB, so never push to it with `docker push`, buildx or crane: regctl uploads layers in 50 MB chunks. A `docker login dcr.socio.sh` that succeeds proves nothing, since the registry's `/v2/` answers anonymously.
+
+## Trying the release workflow
+
+**Never push a test tag.** Any tag starting with `v` and a digit runs the release workflow; a test tag once published a public GitHub Release marked Latest. Only a plain `vX.Y.Z` tag (checked against `^v[0-9]+\.[0-9]+\.[0-9]+$` by the workflow's first job, `plan`) creates the GitHub Release or copies images to dcr.socio.sh. Any other `v` tag still builds the images and tags them on GHCR, but publishes nothing, and the run's summary says so.
+
+To try the workflow, run it by hand as a dry run instead:
+
+```sh
+gh workflow run release-images.yml -R erden-sh/socio -f ref=<main or a commit on main>
+```
+
+or **Run workflow** on the workflow's Actions page. `ref` defaults to `main`, `dry_run` to true. A dry run resolves `ref` to one commit (shown in the run summary), so every build uses the same one even if the branch moves, and builds all five images for linux/amd64 and linux/arm64 exactly as a release does, pushing each to GHCR by digest only (no tag, and no build cache written). The merge job then assembles each image's index with `docker buildx imagetools create --dry-run`, which pushes nothing, checks it holds one linux/amd64 and one linux/arm64 image, and lists in the run summary the tag, public copy and GitHub Release a release would have made. `verify`, `release` and `publish-public` are skipped. **`ref` must already be on main:** unlike ci.yml, the build runs the ref's Dockerfiles and build scripts on the runner with open network, so `plan` refuses any commit that isn't an ancestor of `main` (an unreviewed branch, a coding session's for example, could otherwise send what it reads anywhere). To try a change to the workflow itself from a branch, run that branch's workflow on main's code: `gh workflow run release-images.yml -R erden-sh/socio --ref <branch> -f ref=main`. A manual run can never publish: with `dry_run` off it fails before building anything.
+
 ## When images need rebuilding
 
 Build from the tag (`scripts/build-images.mjs`).

@@ -17,7 +17,7 @@ vi.mock('../src/lib/api', () => ({
 import type { CodingSandboxList as SandboxList, CodingSandboxView } from '@socio/shared/coding/coding-sessions';
 
 import { api } from '../src/lib/api';
-import { ageText, CodingSandboxList, sandboxStatus } from '../src/modules/coding/CodingSandboxList';
+import { CodingSandboxList, useAgeText, useSandboxStatus } from '../src/modules/coding/CodingSandboxList';
 
 // CB-239: the Computer panel's coding list. Rows from the server
 // only (own, or everyone's for an admin), names and branches as plain
@@ -64,12 +64,20 @@ const row = (over: Partial<CodingSandboxView> = {}): CodingSandboxView => ({
 const flush = () => act(async () => await new Promise((ok) => setTimeout(ok)));
 
 it('words status, age and disk plainly', () => {
+    let sandboxStatus!: ReturnType<typeof useSandboxStatus>;
+    let ageText!: ReturnType<typeof useAgeText>;
+    function Words() {
+        sandboxStatus = useSandboxStatus();
+        ageText = useAgeText();
+        return null;
+    }
+    act(() => root.render(<Words />));
     expect(sandboxStatus(row())).toBe('Ready');
     expect(sandboxStatus(row({ working: true }))).toBe('Working');
     expect(sandboxStatus(row({ state: 'starting' }))).toBe('Setting up');
     expect(sandboxStatus(row({ state: 'ended', endReason: 'admin_stopped' }))).toBe('Stopped by an admin');
     expect(ageText(NOW - 30_000, NOW)).toBe('just now');
-    expect(ageText(NOW - 125 * 60_000, NOW)).toBe('2 h 5 min ago');
+    expect(ageText(NOW - 125 * 60_000, NOW)).toBe('2 hr, 5 min ago');
     expect(ageText(NOW - 3 * 86_400_000, NOW)).toBe('3 days ago');
 });
 
@@ -106,7 +114,7 @@ it('lists the rows the server gave, with Stop only where allowed, and someone el
     expect(text).toContain('erden-sh/socio');
     expect(text).toContain('Yours');
     expect(text).toContain('For Bob');
-    expect(text).toContain('3 MB on disk');
+    expect(text).toContain('3.1 MB on disk');
     expect(text).toContain('disk not measured yet');
     expect(text).toContain('Stopped');
     expect(text).toContain('workspace kept');

@@ -38,19 +38,20 @@ function sources() {
         turnNote: vi.fn(async () => 'note'),
     };
     const refRecorder = vi.fn();
+    const toolCallExtras = vi.fn();
     const tokens = { revokeDot: vi.fn(), commandTokens: vi.fn(() => ['tok-c']) };
     const data = { computerEnv: vi.fn(() => undefined), tokens };
     const apps = { computerStopped: vi.fn(), secretsFor: vi.fn(() => ['tok-a']) };
     const media = { resolveForModel: vi.fn(async () => []), toolImageSource: vi.fn() };
     const orchestrator = { readsMidTurn: vi.fn(() => true) };
-    return { hooks, refRecorder, tokens, data, apps, media, orchestrator };
+    return { hooks, refRecorder, toolCallExtras, tokens, data, apps, media, orchestrator };
 }
 
 it('builds the extensions from the slices, calling each source as before', async () => {
     const s = sources();
     const extensions = dotExtensions({
         hooks: s.hooks,
-        runner: { refRecorder: s.refRecorder },
+        runner: { refRecorder: s.refRecorder, toolCallExtras: s.toolCallExtras },
         data: s.data as unknown as DataSpaceShape,
         dataApiUrl: 'http://data:8080',
         apps: s.apps,
@@ -59,6 +60,8 @@ it('builds the extensions from the slices, calling each source as before', async
     });
     extensions.runRefs?.('run-1', 't-1');
     expect(s.refRecorder).toHaveBeenCalledWith('run-1', 't-1');
+    extensions.toolCallExtras?.('run-1', 't-1');
+    expect(s.toolCallExtras).toHaveBeenCalledWith('run-1', 't-1');
     expect(extensions.toolsOff?.(turn)).toEqual(new Set(['web_read']));
     expect(await extensions.turnNote?.(turn)).toBe('note');
     extensions.computer?.execEnv?.('dot-1', 'carol', 5000);

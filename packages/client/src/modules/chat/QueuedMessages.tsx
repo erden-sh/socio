@@ -6,6 +6,7 @@ import type { OthersQueuedMessage, QueuedMessage } from '@socio/shared/chat/stee
 import { STEERING_MAX_CHARS } from '@socio/shared/chat/steering';
 import type { AttachmentRef } from '@socio/shared/media-types';
 
+import { useErrorText } from '../../i18n/error-text';
 import { PersonAvatar } from '../rooms/RoomSpeaker';
 
 import { MessageAttachments, type AttachmentPart } from './attachments/MessageAttachments';
@@ -86,6 +87,7 @@ function Queued({
     const had = message.attachments ?? [];
     const [busy, setBusy] = useState(false);
     const [problem, setProblem] = useState('');
+    const errorText = useErrorText();
     // An edit saved or put back (Keep as it was, Escape): focus goes back to
     // its Edit, not to the page (CB-219).
     const editButton = useRef<HTMLButtonElement>(null);
@@ -105,7 +107,7 @@ function Queued({
             await action();
             setEditing(undefined);
         } catch (error) {
-            setProblem(error instanceof Error ? error.message : t('chat:queued.save-failed'));
+            setProblem(errorText(error, t('chat:queued.save-failed')));
         } finally {
             setBusy(false);
         }
@@ -302,6 +304,7 @@ function OthersQueued({
     const [confirming, setConfirming] = useState(false);
     const [busy, setBusy] = useState(false);
     const [problem, setProblem] = useState('');
+    const errorText = useErrorText();
     const name = message.author.name;
     // Kept after all (Keep it, Escape): focus goes back to its Cancel.
     const cancelButton = useRef<HTMLButtonElement>(null);
@@ -324,7 +327,7 @@ function OthersQueued({
             setConfirming(false);
             returnFocus?.()?.focus();
         } catch (error) {
-            setProblem(error instanceof Error ? error.message : t('chat:queued.cancel-failed'));
+            setProblem(errorText(error, t('chat:queued.cancel-failed')));
         } finally {
             setBusy(false);
         }

@@ -126,7 +126,11 @@ const TABLES: Record<string, string> = {
     // CB-570: the app's Google and Apple sign-in. A nonce lives 5 minutes and
     // is used once; a link is the person's own, unlinked or replaced by them.
     auth_social_nonce: 'used or expired single-use sign-in nonces, a day after they expired',
+    auth_social_web_nonce:
+        'the website’s single-use sign-in nonces: a day after they expired, or at once when the cloud made no page for one',
     auth_account: 'a Google or Apple link its person unlinked or replaced; the log says so',
+    auth_social_pending_link:
+        'an automatic link waiting on its notice email: moved to auth_account once sent, else gone (failed, timed out or expired)',
     // CB-376: a group an admin deleted; its members' roles drop it at once.
     auth_organization_role: 'a deleted group (settings); the change is logged',
     agent_settings: 'settings',
@@ -281,6 +285,8 @@ const REMOVALS: Record<string, string> = {
     'packages/data/src/backup.ts': 'backup rotation and partial backups',
     'src/server/backup/backup-service.ts': 'the backup run lock',
     'src/server/backup/backup-offsite.ts': 'the off-site copy’s sealed file once it is sent (CB-378)',
+    'src/server/backup/local-seal.ts':
+        'a plaintext local backup once its sealed copy opened to the same bytes, and the seal’s scratch and partial files',
     'src/server/backup/purge-backups.ts': 'permanent removals’ backups once past their days (CB-391)',
     'src/server/backup/plugin-store.ts':
         'plugin snapshots past their retention, the chunks no kept snapshot lists, failed chunks’ temporary files and the level 1 drill’s scratch copies (CB-458)',

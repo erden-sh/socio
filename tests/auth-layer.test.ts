@@ -178,7 +178,7 @@ it('offers the sign-in view through AuthViews', async () => {
         auth,
     );
     expect(views.signInView).toBe(signInView);
-    expect(views.signInView(auth)).toEqual(signInView(auth));
+    expect(await views.signInView(auth)).toEqual(await signInView(auth));
 });
 
 it('ends what acts for a deactivated person over the other features tags, in order', async () => {
@@ -295,7 +295,7 @@ it('builds AuthConfig from the supplied config, not the environment', async () =
 });
 
 it('answers an access policy failure with its message, status and impact', () => {
-    const error = new AccessPolicyError({ message: 'No.', status: 409 });
+    const error = new AccessPolicyError({ message: 'No.', status: 409, code: 'auth.policy_changed_meanwhile' });
     expect(error).toBeInstanceOf(Error);
     expect(error._tag).toBe('AccessPolicyError');
     expect([error.message, error.status, error.impact]).toEqual(['No.', 409, undefined]);

@@ -98,7 +98,7 @@ export function goalTools(goals: GoalService, turn: DotTurn): ToolDefinition[] {
                 attempt(turn, async () => {
                     const id = goalId ?? (await turnGoal(goals, turn))?.id;
                     if (!id) {
-                        throw new ScheduleError('Name the goal (goalId from goal_list).');
+                        throw new ScheduleError('Name the goal (goalId from goal_list).', 400, 'schedules.goal_id');
                     }
                     const goal = await goals.comment(userId, dotId, id, comment);
                     return {
@@ -121,7 +121,7 @@ export function goalTools(goals: GoalService, turn: DotTurn): ToolDefinition[] {
                 attempt(turn, async () => {
                     const id = goalId ?? (await turnGoal(goals, turn))?.id;
                     if (!id) {
-                        throw new ScheduleError('Name the goal (goalId from goal_list).');
+                        throw new ScheduleError('Name the goal (goalId from goal_list).', 400, 'schedules.goal_id');
                     }
                     return goals.update(userId, dotId, id, { progress, status });
                 }),

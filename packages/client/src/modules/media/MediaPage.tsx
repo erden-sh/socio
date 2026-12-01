@@ -14,11 +14,14 @@ import { useCallback, useEffect, useRef, useState, type ChangeEvent, type DragEv
 import { useSearchParams } from 'react-router';
 import { toast } from 'sonner';
 
+import { useTranslation } from '@socio/i18n/react';
 import type { MediaItem, MediaKind, MediaListing } from '@socio/shared/media-types';
 import { MODULE_IDS } from '@socio/shared/modules';
-import { formatSize } from '@socio/shared/text/format-size';
+import type { Dot } from '@socio/shared/types';
 
 import { useRevalidateOn } from '../../hooks/use-tab-refresh';
+import { useErrorText } from '../../i18n/error-text';
+import { onDemand } from '../../i18n/on-demand';
 import { dragHasFiles, namedFile, pastedFiles } from '../../lib/files';
 import { useLoaderSeed } from '../../lib/page-loader';
 import { useShell } from '../../shell/shell-context';
@@ -32,12 +35,12 @@ import {
     deleteFolder,
     collapseCrumbs,
     deleteItem,
-    folderLabel,
     folderName,
     listMedia,
     moveFolder,
     moveItem,
     parentFolder,
+    useFolderLabel,
 } from './media-api';
 import { dropClass, fileDrag, fileFolder, folderDrag, movableFolder, useMediaDnd, type MediaDrag } from './media-dnd';
 import { MediaGrid } from './MediaGrid';
@@ -58,14 +61,12 @@ import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
 
-const failed = (e: unknown, fallback: string) => toast.error(e instanceof Error ? e.message : fallback);
-
-const KINDS: Array<{ value: MediaKind | ''; label: string }> = [
-    { value: '', label: 'All' },
-    { value: 'image', label: 'Images' },
-    { value: 'text', label: 'Text' },
-    { value: 'pdf', label: 'PDFs' },
-    { value: 'file', label: 'Other' },
+const KINDS: Array<{ value: MediaKind | ''; label: 'all' | MediaKind }> = [
+    { value: '', label: 'all' },
+    { value: 'image', label: 'image' },
+    { value: 'text', label: 'text' },
+    { value: 'pdf', label: 'pdf' },
+    { value: 'file', label: 'file' },
 ];
 
 /** A listing from the page's loader, with what it was asked for. */
@@ -86,22 +87,21 @@ type Dialog =
     | { kind: 'access' };
 
 function UsageBar({ used, max }: { used: number; max: number }) {
+    const { t } = useTranslation(['media']);
     const share = Math.min(100, Math.round((used / Math.max(max, 1)) * 100));
     return (
         <div className="grid max-w-md gap-1" data-slot="media-usage">
             <div
                 className="h-2 overflow-hidden rounded-full bg-muted"
                 role="meter"
-                aria-label="Data space used"
+                aria-label={t('media:usage.label')}
                 aria-valuenow={share}
                 aria-valuemin={0}
                 aria-valuemax={100}
             >
                 <div className="h-full rounded-full bg-primary" style={{ width: `${share}%` }} />
             </div>
-            <small className="text-xs text-muted-foreground">
-                {formatSize(used)} of {formatSize(max)} used ({share}%)
-            </small>
+            <small className="text-xs text-muted-foreground">{t('media:usage.line', { used, max, share })}</small>
         </div>
     );
 }
@@ -119,9 +119,17 @@ export function MediaPage({
     /** The page's loader data: the listing for the address it opened at. */
     initial?: MediaSeed;
 } = {}) {
+    const { t } = useTranslation(['media']);
+    const message = useErrorText();
+    // The latest t and wording, for callbacks and effects that shouldn't run again when the language changes.
+    const latestT = useRef(t);
+    latestT.current = t;
+    const latestMessage = useRef(message);
+    latestMessage.current = message;
     const shell = useShell();
     const dots = shell.workspace.dots;
     const dotName = useCallback((id: string) => dots.find((dot) => dot.id === id)?.name, [dots]);
+    const folderLabel = useFolderLabel(dotName);
     const [params, setParams] = useSearchParams();
     const folder = params.get('folder') ?? '';
     const kind = (params.get('kind') ?? '') as MediaKind | '';
@@ -197,7 +205,7 @@ export function MediaPage({
             return true;
         }
         const file = drag.kind === 'file';
-        const name = file ? drag.name : folderLabel(drag.path, dotName);
+        const name = file ? drag.name : folderLabel(drag.path);
         const target = file ? fileFolder(path) : parentFolder(path);
         const renamed = file
             ? path.slice(target.length) !== drag.path.slice(drag.folder.length)
@@ -210,27 +218,32 @@ export function MediaPage({
                 await moveFolder(drag.path, path);
             }
         } catch (e) {
-            failed(e, `Could not move ${name}.`);
+            toast.error(latestMessage.current(e, latestT.current('media:move-failed', { name })));
             return false;
         }
         reload();
-        const where = folderLabel(target, dotName);
+        const where = folderLabel(target);
+        const words = latestT.current;
         if (renamed) {
-            toast.success(`Moved to ${path}.`);
+            toast.success(words('media:moved-to', { path }));
         } else if (merged) {
-            toast.success(`Moved ${name} into ${where}, together with the ${name} folder already there.`);
+            toast.success(words('media:moved-merged', { name, folder: where }));
         } else {
-            toast.success(`Moved ${name} to ${where}.`, {
+            toast.success(words('media:moved', { name, folder: where }), {
                 duration: 10_000,
                 action: {
-                    label: 'Undo',
+                    label: words('media:undo'),
                     onClick: () =>
                         void (file ? moveItem(drag.id, drag.path) : moveFolder(path, drag.path))
                             .then(() => {
-                                toast.success(`Moved ${name} back.`);
+                                toast.success(latestT.current('media:moved-back', { name }));
                                 reload();
                             })
-                            .catch((e: unknown) => failed(e, `Could not move ${name} back.`)),
+                            .catch((e: unknown) =>
+                                toast.error(
+                                    latestMessage.current(e, latestT.current('media:move-back-failed', { name })),
+                                ),
+                            ),
                 },
             });
         }
@@ -266,7 +279,7 @@ export function MediaPage({
             })
             .catch((e: unknown) => {
                 if ((e as Error).name !== 'AbortError') {
-                    failed(e, 'Could not load your files.');
+                    toast.error(latestMessage.current(e, latestT.current('media:load-failed')));
                 }
             })
             .finally(() => {
@@ -293,7 +306,7 @@ export function MediaPage({
                 cursor: next.nextCursor,
             });
         } catch (e) {
-            failed(e, 'Could not load more files.');
+            toast.error(latestMessage.current(e, latestT.current('media:more-failed')));
         }
     };
 
@@ -305,7 +318,12 @@ export function MediaPage({
         const named = files.map((file, index) => namedFile(file, index));
         const tooBig = max ? named.filter((file) => file.size > max) : [];
         if (tooBig.length) {
-            toast.error(`${tooBig.map((file) => file.name).join(', ')}: files can be at most ${formatSize(max!)}.`);
+            toast.error(
+                latestT.current('media:too-big', {
+                    names: tooBig.map((file) => file.name),
+                    max: max!,
+                }),
+            );
         }
         const queue = named.filter((file) => !tooBig.includes(file));
         let done = 0;
@@ -317,12 +335,12 @@ export function MediaPage({
                 });
                 done += 1;
             } catch (e) {
-                failed(e, `Could not upload ${file.name}.`);
+                toast.error(latestMessage.current(e, latestT.current('media:upload-failed', { name: file.name })));
             }
         }
         setUploading(undefined);
         if (done) {
-            toast.success(done === 1 ? 'Uploaded 1 file.' : `Uploaded ${done} files.`);
+            toast.success(latestT.current('media:uploaded', { count: done }));
             reload();
         }
     };
@@ -396,19 +414,26 @@ export function MediaPage({
             onDragOver={onDragOver}
             onDragLeave={onDragLeave}
             onDrop={onDrop}
-            title="Media"
+            title={t('media:title')}
             actions={
                 <>
                     <Button variant="outline" size="sm" onClick={() => setDialog({ kind: 'new-folder' })}>
-                        <FolderPlus /> New folder
+                        <FolderPlus /> {t('media:new-folder')}
                     </Button>
                     <Button size="sm" onClick={() => picker.current?.click()} disabled={!!uploading}>
-                        <Upload /> Upload
+                        <Upload /> {t('media:upload')}
                     </Button>
-                    <input ref={picker} type="file" multiple hidden aria-label="Upload files" onChange={onPick} />
+                    <input
+                        ref={picker}
+                        type="file"
+                        multiple
+                        hidden
+                        aria-label={t('media:upload-label')}
+                        onChange={onPick}
+                    />
                 </>
             }
-            description="Files you and your socios keep, and what you attached in chats. Drop files anywhere here, or paste them, to upload into the open folder. Drag files and folders onto a folder to move them."
+            description={t('media:description')}
         >
             {listing && (
                 <div className="mb-4">
@@ -417,8 +442,12 @@ export function MediaPage({
             )}
             {uploading && (
                 <p className="mb-3 text-sm text-muted-foreground" role="status" data-slot="media-uploading">
-                    Uploading {uploading.name} ({uploading.done + 1} of {uploading.total},{' '}
-                    {Math.round(uploading.progress * 100)}%)…
+                    {t('media:uploading', {
+                        name: uploading.name,
+                        at: uploading.done + 1,
+                        total: uploading.total,
+                        progress: Math.round(uploading.progress * 100),
+                    })}
                 </p>
             )}
             {dnd.moving && (
@@ -429,8 +458,9 @@ export function MediaPage({
                     role="status"
                     data-slot="media-moving"
                 >
-                    Moving {dnd.moving.kind === 'file' ? dnd.moving.name : folderLabel(dnd.moving.path, dotName)}. Drop
-                    it on a folder, in the tree or the breadcrumbs. Esc cancels.
+                    {t('media:moving', {
+                        name: dnd.moving.kind === 'file' ? dnd.moving.name : folderLabel(dnd.moving.path),
+                    })}
                 </p>
             )}
             <div className="grid grid-cols-[minmax(0,1fr)] gap-6 md:grid-cols-[14rem_minmax(0,1fr)]">
@@ -446,7 +476,7 @@ export function MediaPage({
                 <section className="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-4">
                     <div className="flex flex-wrap items-center gap-2">
                         <nav
-                            aria-label="Breadcrumbs"
+                            aria-label={t('media:crumbs')}
                             className="flex min-w-0 basis-full items-center gap-1 text-sm sm:basis-0 sm:flex-1"
                             data-slot="media-crumbs"
                         >
@@ -457,7 +487,7 @@ export function MediaPage({
                                 onClick={() => openFolder('')}
                                 {...dnd.target('')}
                             >
-                                All files
+                                {t('media:folder.root')}
                             </button>
                             {hiddenCrumbs.length > 0 && (
                                 <span className="flex shrink-0 items-center gap-1">
@@ -468,7 +498,7 @@ export function MediaPage({
                                                 variant="ghost"
                                                 size="icon"
                                                 className="size-7"
-                                                aria-label="Earlier folders"
+                                                aria-label={t('media:earlier')}
                                                 data-slot="media-crumbs-more"
                                             >
                                                 <MoreHorizontal />
@@ -481,7 +511,7 @@ export function MediaPage({
                                                     data-slot="media-crumb"
                                                     onSelect={() => openFolder(path)}
                                                 >
-                                                    {folderLabel(path, dotName)}
+                                                    {folderLabel(path)}
                                                 </DropdownMenuItem>
                                             ))}
                                         </DropdownMenuContent>
@@ -500,7 +530,7 @@ export function MediaPage({
                                     <button
                                         type="button"
                                         data-slot="media-crumb"
-                                        title={folderLabel(path, dotName)}
+                                        title={folderLabel(path)}
                                         className={cn(
                                             'min-w-0 truncate rounded-sm px-1 hover:underline',
                                             path === folder && 'font-medium',
@@ -509,7 +539,7 @@ export function MediaPage({
                                         onClick={() => openFolder(path)}
                                         {...dnd.target(path)}
                                     >
-                                        {folderLabel(path, dotName)}
+                                        {folderLabel(path)}
                                     </button>
                                 </span>
                             ))}
@@ -520,18 +550,18 @@ export function MediaPage({
                                             variant="ghost"
                                             size="icon"
                                             className="size-7"
-                                            aria-label="Folder actions"
+                                            aria-label={t('media:folder-actions')}
                                         >
                                             <MoreHorizontal />
                                         </Button>
                                     </DropdownMenuTrigger>
                                     <DropdownMenuContent align="start">
                                         <DropdownMenuItem onSelect={() => setDialog({ kind: 'access' })}>
-                                            <KeyRound /> Socio access
+                                            <KeyRound /> {t('media:access')}
                                         </DropdownMenuItem>
                                         {renamable && (
                                             <DropdownMenuItem onSelect={() => setDialog({ kind: 'rename-folder' })}>
-                                                <Pencil /> Rename or move
+                                                <Pencil /> {t('media:rename')}
                                             </DropdownMenuItem>
                                         )}
                                         <DropdownMenuSeparator />
@@ -539,7 +569,7 @@ export function MediaPage({
                                             variant="destructive"
                                             onSelect={() => setDialog({ kind: 'delete-folder' })}
                                         >
-                                            <Trash2 /> Delete folder
+                                            <Trash2 /> {t('media:delete-folder')}
                                         </DropdownMenuItem>
                                     </DropdownMenuContent>
                                 </DropdownMenu>
@@ -551,8 +581,8 @@ export function MediaPage({
                                 aria-hidden
                             />
                             <Input
-                                aria-label="Search files"
-                                placeholder={folder ? 'Search this folder' : 'Search files'}
+                                aria-label={t('media:search')}
+                                placeholder={folder ? t('media:search-folder') : t('media:search')}
                                 className="w-full pl-8 sm:w-56"
                                 value={search}
                                 onChange={(event) => setSearch(event.target.value)}
@@ -560,7 +590,12 @@ export function MediaPage({
                         </div>
                     </div>
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex flex-wrap gap-1" role="group" aria-label="Kind" data-slot="media-kinds">
+                        <div
+                            className="flex flex-wrap gap-1"
+                            role="group"
+                            aria-label={t('media:kind.label')}
+                            data-slot="media-kinds"
+                        >
                             {KINDS.map((entry) => (
                                 <Button
                                     key={entry.value || 'all'}
@@ -569,15 +604,15 @@ export function MediaPage({
                                     aria-pressed={kind === entry.value}
                                     onClick={() => setParam({ kind: entry.value })}
                                 >
-                                    {entry.label}
+                                    {t(`media:kind.${entry.label}`)}
                                 </Button>
                             ))}
                         </div>
-                        <div className="flex gap-1" role="group" aria-label="View">
+                        <div className="flex gap-1" role="group" aria-label={t('media:view.label')}>
                             <Button
                                 size="icon"
                                 variant={view === 'grid' ? 'secondary' : 'ghost'}
-                                aria-label="Grid"
+                                aria-label={t('media:view.grid')}
                                 aria-pressed={view === 'grid'}
                                 onClick={() => setParam({ view: '' })}
                             >
@@ -586,7 +621,7 @@ export function MediaPage({
                             <Button
                                 size="icon"
                                 variant={view === 'list' ? 'secondary' : 'ghost'}
-                                aria-label="List"
+                                aria-label={t('media:view.list')}
                                 aria-pressed={view === 'list'}
                                 onClick={() => setParam({ view: 'list' })}
                             >
@@ -601,9 +636,7 @@ export function MediaPage({
                             className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground"
                             data-slot="media-empty"
                         >
-                            {q || kind
-                                ? 'Nothing matches.'
-                                : 'No files here yet. Upload some, or drop them on the page.'}
+                            {q || kind ? t('media:no-match') : t('media:empty')}
                         </p>
                     ) : (
                         listing &&
@@ -629,7 +662,7 @@ export function MediaPage({
                     )}
                     {more?.cursor && (
                         <Button variant="outline" className="justify-self-center" onClick={() => void loadMore()}>
-                            Load more
+                            {t('media:load-more')}
                         </Button>
                     )}
                 </section>
@@ -639,7 +672,7 @@ export function MediaPage({
                     className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-lg border-2 border-dashed border-primary bg-background/80 text-sm font-medium"
                     data-slot="media-drop"
                 >
-                    Drop to upload into {folderLabel(folder, dotName)}
+                    {t('media:drop', { folder: folderLabel(folder) })}
                 </div>
             )}
 
@@ -651,133 +684,189 @@ export function MediaPage({
                     onDelete={() => setDialog({ kind: 'delete', item: dialog.item })}
                 />
             )}
-            {dialog?.kind === 'move' && (
-                <MoveDialog
-                    title={`Move or rename ${dialog.item.name}`}
-                    folders={listing?.tree ?? []}
-                    initialFolder={dialog.item.folder}
-                    initialName={dialog.item.path.split('/').pop()!}
+            {dialog && dialog.kind !== 'preview' && (
+                <MediaDialogs
+                    dialog={dialog}
+                    folder={folder}
+                    tree={listing?.tree ?? []}
+                    dots={dots}
                     dotName={dotName}
                     onClose={close}
-                    onSubmit={async (path) => {
-                        if (await move(fileDrag(dialog.item), path)) {
-                            close();
-                        }
-                    }}
+                    move={move}
+                    openFolder={openFolder}
+                    reload={reload}
                 />
-            )}
-            {dialog?.kind === 'move-folder' && (
-                <MoveDialog
-                    title={`Move ${folderName(dialog.path)}`}
-                    description="Everything in it moves along, and socios with access to it keep it."
-                    folders={(listing?.tree ?? []).filter((path) => path !== 'dots/')}
-                    initialFolder={parentFolder(dialog.path)}
-                    initialName={folderName(dialog.path)}
-                    folder
-                    exclude={dialog.path}
-                    dotName={dotName}
-                    onClose={close}
-                    onSubmit={async (path) => {
-                        if (await move(folderDrag(dialog.path), path)) {
-                            close();
-                        }
-                    }}
-                />
-            )}
-            {dialog?.kind === 'new-folder' && (
-                <MoveDialog
-                    title="New folder"
-                    description="An empty folder to upload into or move files to."
-                    submitLabel="Create"
-                    folders={listing?.tree ?? []}
-                    initialFolder={folder}
-                    initialName=""
-                    folder
-                    dotName={dotName}
-                    onClose={close}
-                    onSubmit={async (path) => {
-                        try {
-                            await createFolder(path);
-                            close();
-                            openFolder(path);
-                            reload();
-                        } catch (e) {
-                            failed(e, 'Could not create the folder.');
-                        }
-                    }}
-                />
-            )}
-            {dialog?.kind === 'rename-folder' && (
-                <MoveDialog
-                    title={`Rename or move ${folder}`}
-                    description="Everything in it moves along, and socios with access to it keep it."
-                    submitLabel="Rename"
-                    folders={(listing?.tree ?? []).filter((path) => path !== 'dots/')}
-                    initialFolder={parentFolder(folder)}
-                    initialName={folderName(folder)}
-                    folder
-                    exclude={folder}
-                    dotName={dotName}
-                    onClose={close}
-                    onSubmit={async (path) => {
-                        try {
-                            await moveFolder(folder, path);
-                            close();
-                            openFolder(path);
-                            reload();
-                        } catch (e) {
-                            failed(e, 'Could not rename the folder.');
-                        }
-                    }}
-                />
-            )}
-            {dialog?.kind === 'access' && <FolderAccess folder={folder} dots={dots} onClose={close} />}
-            {dialog?.kind === 'delete' && (
-                <ConfirmDelete
-                    slot="media-confirm-delete"
-                    title={`Delete ${dialog.item.name}?`}
-                    onClose={close}
-                    onConfirm={async () => {
-                        try {
-                            await deleteItem(dialog.item.id);
-                            toast.success(`Deleted ${dialog.item.name}.`);
-                            close();
-                            reload();
-                        } catch (e) {
-                            failed(e, 'Could not delete the file.');
-                        }
-                    }}
-                >
-                    It’s removed from your files.
-                    {dialog.item.attachments.length > 0 &&
-                        ` It was attached in ${dialog.item.attachments.length === 1 ? 'a conversation' : `${dialog.item.attachments.length} conversations`}, which will show it as removed.`}
-                </ConfirmDelete>
-            )}
-            {dialog?.kind === 'delete-folder' && (
-                <ConfirmDelete
-                    slot="media-confirm-delete"
-                    title={`Delete ${folder} and everything in it?`}
-                    onClose={close}
-                    onConfirm={async () => {
-                        try {
-                            const { deleted } = await deleteFolder(folder);
-                            toast.success(
-                                deleted === 1
-                                    ? 'Deleted the folder and 1 file.'
-                                    : `Deleted the folder and ${deleted} files.`,
-                            );
-                            close();
-                            openFolder(parentFolder(folder));
-                            reload();
-                        } catch (e) {
-                            failed(e, 'Could not delete the folder.');
-                        }
-                    }}
-                >
-                    Every file in it and its subfolders is removed from your files. Files attached in conversations show
-                    there as removed, and socios lose their access to the folder.
-                </ConfirmDelete>
             )}
         </WorkspacePage>
     );
 }
+
+/**
+ * The page's dialogs other than the preview: move, rename, a new folder,
+ * a folder's socio access and the delete confirmations. Their words load
+ * on demand (media.dialogs); the route's clientLoader starts loading them.
+ */
+const MediaDialogs = onDemand(
+    ['media.dialogs'],
+    function MediaDialogs({
+        dialog,
+        folder,
+        tree,
+        dots,
+        dotName,
+        onClose,
+        move,
+        openFolder,
+        reload,
+    }: {
+        dialog: Exclude<Dialog, { kind: 'preview' }>;
+        /** The open folder. */
+        folder: string;
+        tree: readonly string[];
+        dots: readonly Dot[];
+        dotName: (id: string) => string | undefined;
+        onClose: () => void;
+        move: (drag: MediaDrag, path: string) => Promise<boolean>;
+        openFolder: (folder: string) => void;
+        reload: () => void;
+    }) {
+        const { t } = useTranslation(['media.dialogs']);
+        const message = useErrorText();
+        const movable = tree.filter((path) => path !== 'dots/');
+        switch (dialog.kind) {
+            case 'move':
+                return (
+                    <MoveDialog
+                        title={t('media.dialogs:move-file', { name: dialog.item.name })}
+                        folders={tree}
+                        initialFolder={dialog.item.folder}
+                        initialName={dialog.item.path.split('/').pop()!}
+                        dotName={dotName}
+                        onClose={onClose}
+                        onSubmit={async (path) => {
+                            if (await move(fileDrag(dialog.item), path)) {
+                                onClose();
+                            }
+                        }}
+                    />
+                );
+            case 'move-folder':
+                return (
+                    <MoveDialog
+                        title={t('media.dialogs:move-folder', { name: folderName(dialog.path) })}
+                        description={t('media.dialogs:moves-along')}
+                        folders={movable}
+                        initialFolder={parentFolder(dialog.path)}
+                        initialName={folderName(dialog.path)}
+                        folder
+                        exclude={dialog.path}
+                        dotName={dotName}
+                        onClose={onClose}
+                        onSubmit={async (path) => {
+                            if (await move(folderDrag(dialog.path), path)) {
+                                onClose();
+                            }
+                        }}
+                    />
+                );
+            case 'new-folder':
+                return (
+                    <MoveDialog
+                        title={t('media.dialogs:new-folder')}
+                        description={t('media.dialogs:new-folder-description')}
+                        submitLabel={t('media.dialogs:create')}
+                        folders={tree}
+                        initialFolder={folder}
+                        initialName=""
+                        folder
+                        dotName={dotName}
+                        onClose={onClose}
+                        onSubmit={async (path) => {
+                            try {
+                                await createFolder(path);
+                                onClose();
+                                openFolder(path);
+                                reload();
+                            } catch (e) {
+                                toast.error(message(e, t('media.dialogs:create-failed')));
+                            }
+                        }}
+                    />
+                );
+            case 'rename-folder':
+                return (
+                    <MoveDialog
+                        title={t('media.dialogs:rename-folder', { folder })}
+                        description={t('media.dialogs:moves-along')}
+                        submitLabel={t('media.dialogs:rename')}
+                        folders={movable}
+                        initialFolder={parentFolder(folder)}
+                        initialName={folderName(folder)}
+                        folder
+                        exclude={folder}
+                        dotName={dotName}
+                        onClose={onClose}
+                        onSubmit={async (path) => {
+                            try {
+                                await moveFolder(folder, path);
+                                onClose();
+                                openFolder(path);
+                                reload();
+                            } catch (e) {
+                                toast.error(message(e, t('media.dialogs:rename-failed')));
+                            }
+                        }}
+                    />
+                );
+            case 'access':
+                return <FolderAccess folder={folder} dots={dots} onClose={onClose} />;
+            case 'delete': {
+                const attached = dialog.item.attachments.length;
+                return (
+                    <ConfirmDelete
+                        slot="media-confirm-delete"
+                        title={t('media.dialogs:delete-file.title', { name: dialog.item.name })}
+                        action={t('media.dialogs:delete')}
+                        onClose={onClose}
+                        onConfirm={async () => {
+                            try {
+                                await deleteItem(dialog.item.id);
+                                toast.success(t('media.dialogs:delete-file.deleted', { name: dialog.item.name }));
+                                onClose();
+                                reload();
+                            } catch (e) {
+                                toast.error(message(e, t('media.dialogs:delete-file.failed')));
+                            }
+                        }}
+                    >
+                        {attached
+                            ? t('media.dialogs:delete-file.attached', { count: attached })
+                            : t('media.dialogs:delete-file.body')}
+                    </ConfirmDelete>
+                );
+            }
+            case 'delete-folder':
+                return (
+                    <ConfirmDelete
+                        slot="media-confirm-delete"
+                        title={t('media.dialogs:delete-folder.title', { folder })}
+                        action={t('media.dialogs:delete')}
+                        onClose={onClose}
+                        onConfirm={async () => {
+                            try {
+                                const { deleted } = await deleteFolder(folder);
+                                toast.success(t('media.dialogs:delete-folder.deleted', { count: deleted }));
+                                onClose();
+                                openFolder(parentFolder(folder));
+                                reload();
+                            } catch (e) {
+                                toast.error(message(e, t('media.dialogs:delete-folder.failed')));
+                            }
+                        }}
+                    >
+                        {t('media.dialogs:delete-folder.body')}
+                    </ConfirmDelete>
+                );
+        }
+    },
+);

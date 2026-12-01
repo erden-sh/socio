@@ -1,0 +1,34 @@
+{
+    "close": "Close dialog",
+    "saving": "Saving…",
+    "save": "Save",
+    "team": {
+        "title": "Use in team chats",
+        "note": "Chats with other people in them, such as a Telegram team topic, use it too. Off, it stays in your own chats."
+    },
+    "memory": {
+        "title": "Something to remember.",
+        "title-edit": "Keep it accurate.",
+        "label": "Preference or context",
+        "note": "Your socios get the memories that bear on what you ask, with your message. Avoid secrets: memories in use go to your model provider."
+    },
+    "profile": {
+        "title": "Tell your socios about you.",
+        "intro": "Everything is optional. Only your socios read it, in your chats.",
+        "note": "It shapes how socios talk with you. It can’t change what they may do: permissions and approvals stay as they are.",
+        "placeholders": {
+            "name": "Sam",
+            "pronouns": "she/her",
+            "role": "Design lead, growth team",
+            "timezone": "Europe/Madrid",
+            "language": "English, Spanish for chit-chat",
+            "style": "Short answers, bullet points, no preamble.",
+            "instructions": "Ask before scheduling anything on Fridays."
+        },
+        "time-zone": {
+            "detected": "Detected from your browser. Change it if it’s wrong: your socios give you times in it.",
+            "invalid": "Not a time zone name your socios can use: they use your browser’s until you pick one, like Europe/Madrid.",
+            "note": "A time zone name. Your socios give you times in it; empty, they use your browser’s."
+        }
+    }
+}

@@ -96,7 +96,7 @@ export class MockAuthProvider implements AuthProvider {
                 .safeParse(await c.req.json().catch(() => null));
             const user = parsed.success ? this.list.find((entry) => entry.id === parsed.data.userId) : undefined;
             if (!user) {
-                return c.json({ error: 'Unknown user.' }, 400);
+                return c.json({ error: 'Unknown user.', code: 'auth.mock_user_unknown' }, 400);
             }
             c.header('Set-Cookie', sessionCookie(createSessionValue(this.secret, user.id), this.secure));
             return c.json(user);
@@ -113,7 +113,7 @@ export function sessionRoutes(
 ) {
     app.get('/api/auth/session', async (c) => {
         const view = {
-            ...signInView(provider, branding?.()),
+            ...(await signInView(provider, branding?.())),
             user: await provider.resolve(c.req.raw, (name, value) => c.header(name, value, { append: true })),
         };
         // The app's request (with an install id) whose device was refused

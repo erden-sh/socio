@@ -53,6 +53,8 @@ export function mcpClientMetadata(origin: string): OAuthClientMetadata {
     mcpAssert(
         url.protocol === 'https:' && !url.username && !url.password && url.pathname === '/' && !url.search && !url.hash,
         'Configure a canonical HTTPS APP_ORIGIN for external OAuth.',
+        400,
+        'mcp.app_origin_invalid',
     );
     return {
         client_name: 'Socio',
@@ -67,12 +69,14 @@ export function mcpClientMetadata(origin: string): OAuthClientMetadata {
 export function validateMcpDiscovery(discovery: OAuthDiscoveryState, serverUrl: string) {
     boundedJson(discovery, MCP_LIMITS.metadataBytes);
     const issuer = oauthUrl(discovery.authorizationServerUrl);
-    mcpAssert(!issuer.search, 'Authorization issuer must not include a query.');
+    mcpAssert(!issuer.search, 'Authorization issuer must not include a query.', 400, 'mcp.issuer_query');
     const metadata = discovery.authorizationServerMetadata;
-    mcpAssert(metadata, 'The external server does not publish OAuth metadata.');
+    mcpAssert(metadata, 'The external server does not publish OAuth metadata.', 400, 'mcp.oauth_metadata_missing');
     mcpAssert(
         oauthUrl(metadata.issuer).href === issuer.href,
         'Authorization metadata issuer does not match its discovery issuer.',
+        400,
+        'mcp.issuer_mismatch',
     );
     for (const url of [metadata.authorization_endpoint, metadata.token_endpoint, metadata.registration_endpoint]) {
         if (url) {
@@ -83,10 +87,17 @@ export function validateMcpDiscovery(discovery: OAuthDiscoveryState, serverUrl: 
         mcpAssert(
             metadata.code_challenge_methods_supported.includes('S256'),
             'The authorization server does not support PKCE S256.',
+            400,
+            'mcp.pkce_unsupported',
         );
     }
     const resource = discovery.resourceMetadata?.resource;
-    mcpAssert(resource, 'The external server must publish protected resource metadata.');
+    mcpAssert(
+        resource,
+        'The external server must publish protected resource metadata.',
+        400,
+        'mcp.resource_metadata_missing',
+    );
     const parsed = oauthUrl(resource),
         server = mcpUrl(serverUrl);
     mcpAssert(
@@ -95,6 +106,8 @@ export function validateMcpDiscovery(discovery: OAuthDiscoveryState, serverUrl: 
             (parsed.pathname === server.pathname ||
                 server.pathname.startsWith(parsed.pathname.endsWith('/') ? parsed.pathname : parsed.pathname + '/')),
         'Protected resource metadata does not cover this MCP endpoint.',
+        400,
+        'mcp.resource_mismatch',
     );
     return { issuer: issuer.href, resource };
 }
@@ -123,7 +136,7 @@ export class McpOAuth {
     async discover(userId: string, id: string, outer?: AbortSignal) {
         mcpClientMetadata(this.origin);
         const old = this.connections.owned(userId, id);
-        mcpAssert(old.authentication === 'oauth', 'This connection does not use OAuth.');
+        mcpAssert(old.authentication === 'oauth', 'This connection does not use OAuth.', 400, 'mcp.oauth_not_used');
         let row = old;
         await this.connections.repository.atomic(async () => {
             this.connections.owned(userId, id, old.generation);
@@ -200,6 +213,7 @@ export class McpOAuth {
             throw mcpError(
                 'Could not discover a compatible public OAuth MCP server. Check its endpoint and authorization metadata.',
                 502,
+                'mcp.discovery_failed',
             );
         } finally {
             scoped.release();
@@ -208,9 +222,14 @@ export class McpOAuth {
     async authorize(userId: string, id: string, input: z.input<typeof mcpOAuthSelection>, outer?: AbortSignal) {
         const selection = mcpOAuthSelection.parse(input);
         let row = this.connections.owned(userId, id, selection.generation);
-        mcpAssert(row.state === 'authorizing', 'Discover and review this connection before authorizing it.', 409);
+        mcpAssert(
+            row.state === 'authorizing',
+            'Discover and review this connection before authorizing it.',
+            409,
+            'mcp.discover_first',
+        );
         const saved = this.connections.credentials<McpOAuthCredentials>(userId, id, row.generation);
-        mcpAssert(saved?.discovery, 'Discover authorization metadata first.', 409);
+        mcpAssert(saved?.discovery, 'Discover authorization metadata first.', 409, 'mcp.discovery_missing');
         const bound = validateMcpDiscovery(saved.discovery, row.url);
         const known =
             saved.discovery.resourceMetadata?.scopes_supported ??
@@ -218,12 +237,16 @@ export class McpOAuth {
         mcpAssert(
             !known || selection.scopes.every((s) => known.includes(s)),
             'Choose only scopes offered by this server.',
+            400,
+            'mcp.scopes_unknown',
         );
         const scopes = [...new Set(selection.scopes)];
         if (selection.client) {
             mcpAssert(
                 oauthUrl(selection.client.issuer).href === bound.issuer,
                 'Pre-registered client issuer must match the reviewed authorization server.',
+                400,
+                'mcp.client_issuer_mismatch',
             );
         }
         await this.connections.repository.atomic(async () => {
@@ -306,6 +329,7 @@ export class McpOAuth {
             throw mcpError(
                 'Authorization could not start. This server may require a pre-registered OAuth client.',
                 502,
+                'mcp.authorize_failed',
             );
         } finally {
             scoped.release();
@@ -437,11 +461,13 @@ export class McpOAuth {
                 code.length > 0 &&
                 code.length <= 4096,
             'Invalid authorization callback.',
+            400,
+            'mcp.callback_invalid',
         );
         this.connections.person(userId);
         const hash = fingerprint(nonce),
             attempt = await this.connections.repository.claimOAuth(userId, hash, fingerprint(cookie), Date.now());
-        mcpAssert(attempt, 'Authorization expired, changed or was already used.', 409);
+        mcpAssert(attempt, 'Authorization expired, changed or was already used.', 409, 'mcp.authorization_expired');
         const row = this.connections.owned(userId, attempt.connectionId, attempt.generation),
             data = this.connections.decrypt<AttemptData>(userId, row.id, row.generation, attempt.secret);
         validateMcpDiscovery(data.discovery, row.url);
@@ -492,6 +518,7 @@ export class McpOAuth {
             throw mcpError(
                 'Authorization did not complete. Start a new connection attempt; this callback will not be replayed.',
                 502,
+                'mcp.callback_failed',
             );
         } finally {
             scoped.release();
@@ -515,6 +542,7 @@ export class McpOAuth {
             data?.tokens && ['review', 'connected'].includes(row.state),
             'Reconnect this external connection.',
             409,
+            'mcp.reconnect',
         );
         if (data.expiresAt === undefined || data.expiresAt > Date.now() + 30_000) {
             return data;
@@ -529,6 +557,7 @@ export class McpOAuth {
                 data.tokens?.refresh_token && data.clientInformation,
                 'The external connection expired; reconnect it.',
                 409,
+                'mcp.connection_expired',
             );
             validateMcpDiscovery(data.discovery, row.url);
             const scoped = signal ? { signal, release: () => {} } : this.connections.scoped(userId, id, generation);
@@ -553,6 +582,7 @@ export class McpOAuth {
                 throw mcpError(
                     'The external connection expired or could not refresh. Reconnect it; no tool call was retried.',
                     409,
+                    'mcp.refresh_failed',
                 );
             } finally {
                 scoped.release();
@@ -573,6 +603,7 @@ export class McpOAuth {
             row.authentication === 'none' || ['review', 'connected'].includes(row.state),
             'Connect this server before reviewing its tools.',
             409,
+            'mcp.connect_first',
         );
         const scoped = this.connections.scoped(userId, id, row.generation, outer);
         try {
@@ -598,6 +629,7 @@ export class McpOAuth {
                 ),
                 'Connection changed during catalog review.',
                 409,
+                'mcp.catalog_changed',
             );
             this.connections.abort(userId, id);
             return this.connections.get(userId, id);
@@ -605,7 +637,11 @@ export class McpOAuth {
             if (error instanceof McpConnectionError) {
                 throw error;
             }
-            throw mcpError('Could not read the external tool catalog. Reconnect or check the server.', 502);
+            throw mcpError(
+                'Could not read the external tool catalog. Reconnect or check the server.',
+                502,
+                'mcp.catalog_failed',
+            );
         } finally {
             scoped.release();
         }

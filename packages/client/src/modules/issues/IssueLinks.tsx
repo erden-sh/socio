@@ -16,6 +16,7 @@ import {
 } from '@socio/shared/issues/issue-types';
 
 import { nativeSelect } from '../../components/form-fields';
+import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 
 import { IssueKey, StatusBadge } from './IssueBadges';
@@ -23,8 +24,6 @@ import { IssueKey, StatusBadge } from './IssueBadges';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
-
-const message = (error: unknown, fallback: string) => (error instanceof Error ? error.message : fallback);
 
 /**
  * The groups, in the panel's order. Each relation's name, from the open
@@ -61,6 +60,7 @@ export function IssueLinks({
     refresh: () => Promise<void>;
 }) {
     const { t } = useTranslation(['issues.detail']);
+    const message = useErrorText();
     const { issue } = detail;
     const links: Record<IssueLinkRelation, IssueLinkRef[]> = {
         blocked_by: detail.blockedBy ?? [],

@@ -1,5 +1,9 @@
 import { useState, type ReactNode } from 'react';
 
+import { useTranslation } from '@socio/i18n/react';
+
+import { useOnDemand } from '../i18n/on-demand';
+
 import {
     AlertDialog,
     AlertDialogCancel,
@@ -14,7 +18,9 @@ import { Button } from '@/components/ui/button';
 /**
  * Confirms a delete the way ChatGPT does: a title that asks ("Delete
  * job?"), a line saying what goes, and a destructive **Delete**. Nothing
- * happens until it is pressed; Escape and Cancel keep everything.
+ * happens until it is pressed; Escape and Cancel keep everything. Its
+ * own words (Cancel, and Delete when the caller names no action) load on
+ * demand (`confirm`): the dialog shows once they are in.
  */
 export function ConfirmDelete({
     title,
@@ -22,7 +28,7 @@ export function ConfirmDelete({
     onClose,
     onConfirm,
     slot = 'confirm-delete',
-    action = 'Delete',
+    action,
     disabled = false,
     variant = 'destructive',
 }: {
@@ -39,7 +45,12 @@ export function ConfirmDelete({
     /** `default` for a confirmation that removes nothing (Restore). */
     variant?: 'destructive' | 'default';
 }) {
+    const worded = useOnDemand(['confirm']);
+    const { t } = useTranslation(['confirm']);
     const [busy, setBusy] = useState(false);
+    if (!worded) {
+        return null;
+    }
     return (
         <AlertDialog open onOpenChange={(open) => !open && !busy && onClose()}>
             <AlertDialogContent data-slot={slot}>
@@ -48,7 +59,7 @@ export function ConfirmDelete({
                     <AlertDialogDescription>{children}</AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>
-                    <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
+                    <AlertDialogCancel disabled={busy}>{t('confirm:cancel')}</AlertDialogCancel>
                     <Button
                         variant={variant}
                         disabled={busy || disabled}
@@ -61,7 +72,7 @@ export function ConfirmDelete({
                             }
                         }}
                     >
-                        {action}
+                        {action ?? t('confirm:delete')}
                     </Button>
                 </AlertDialogFooter>
             </AlertDialogContent>

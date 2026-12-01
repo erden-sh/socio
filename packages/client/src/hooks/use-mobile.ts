@@ -1,1 +1,1 @@
-export { useIsMobile } from '@socio/ui/components/use-mobile';
+export { useIsMobile } from '@erden-sh/ui/components/use-mobile';

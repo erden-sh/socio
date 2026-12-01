@@ -20,5 +20,9 @@
         "recent-chats": "Recent chats",
         "spaces": "Spaces",
         "pages": "Pages"
+    },
+    "keywords": {
+        "new-chat": "conversation message",
+        "theme": "appearance dark light mode"
     }
 }

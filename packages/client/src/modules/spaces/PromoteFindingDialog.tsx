@@ -18,8 +18,9 @@ import {
 import { pageExcerpt, type Page } from '@socio/shared/pages/page-library';
 import type { WorkspaceState } from '@socio/shared/types';
 
+import { useErrorText } from '../../i18n/error-text';
 import { onDemand } from '../../i18n/on-demand';
-import { api, ApiError } from '../../lib/api';
+import { api } from '../../lib/api';
 import { Field, ChoiceField } from '../issues/IssueFields';
 import { spacePath } from '../pages/page-navigation';
 
@@ -103,6 +104,7 @@ function PromoteFinding({
     onAskGoal: (prompt: string, dotId: string) => void;
 }) {
     const { t } = useTranslation(['spaces.promote']);
+    const message = useErrorText();
     const navigate = useNavigate();
     const citation = pageCitation(page);
     const excerpt = pageExcerpt(page.content);
@@ -222,9 +224,7 @@ function PromoteFinding({
             onClose();
             return;
         } catch (e) {
-            setError(
-                e instanceof ApiError ? e.message : e instanceof Error ? e.message : t('spaces.promote:errors.failed'),
-            );
+            setError(message(e, t('spaces.promote:errors.failed')));
         } finally {
             setBusy(false);
         }

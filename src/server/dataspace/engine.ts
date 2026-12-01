@@ -16,6 +16,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 
 import { DataError } from '@socio/foundation/dataspace/data-error';
+import { errorParamsOf } from '@socio/foundation/http/error-body';
 import {
     COLUMN_TYPES,
     type ColumnInfo,
@@ -52,6 +53,8 @@ import type { BatchOutcome, BatchRun, QueryRunner } from './query-runner.js';
 import {
     DELETED_PREFIX,
     HISTORY_PREFIX,
+    INTAKE_CARDS_TABLE,
+    INTAKE_PREFIX,
     STAMP_BUMP,
     STAMP_PREFIX,
     TRIGGER_PREFIX,
@@ -151,6 +154,29 @@ export interface WriteOptions {
     maintenance?: boolean;
 }
 
+/** A board card `insertNew` keeps for a row it added (`_intake_cards`). */
+export interface IntakeIntentInput {
+    /** Unique; the card's id in the workspace outbox too. */
+    key: string;
+    tokenId: string;
+    rowRef: string;
+    /** The rendered card, as the outbox takes it. */
+    card: Record<string, unknown>;
+}
+/** A kept card not yet relayed to the workspace outbox. */
+export interface IntakeIntent extends IntakeIntentInput {
+    createdAt: number;
+}
+/** `_intake_cards`, made the first time a write keeps a card. */
+function intentStatement(db: DatabaseSync) {
+    db.exec(
+        `CREATE TABLE IF NOT EXISTS ${INTAKE_CARDS_TABLE}(key TEXT PRIMARY KEY, tokenId TEXT NOT NULL, rowRef TEXT NOT NULL, card TEXT NOT NULL, createdAt INTEGER NOT NULL, relayedAt INTEGER)`,
+    );
+    return db.prepare(
+        `INSERT INTO ${INTAKE_CARDS_TABLE}(key, tokenId, rowRef, card, createdAt) VALUES (?, ?, ?, ?, ?)`,
+    );
+}
+
 /** What one history prune removed (`DatasetEngine.pruneHistory`). */
 export interface HistoryPruneResult {
     /** Kept rows deleted: older than the cutoff, or of a table without history. */
@@ -242,7 +268,7 @@ function sqlLiteral(value: string | number | boolean | null) {
     }
     if (typeof value === 'number') {
         if (!Number.isFinite(value)) {
-            throw new DataError('Defaults must be finite.');
+            throw new DataError('Defaults must be finite.', 400, 'dataspace.default_not_finite');
         }
         return String(value);
     }
@@ -270,7 +296,10 @@ function columnSql(column: z.output<typeof columnInput>, inline: boolean) {
 function reservedTable(name: string) {
     if (hiddenTable(name)) {
         throw new DataError(
-            `"${name}" is reserved: table names can't start with ${HISTORY_PREFIX}, ${DELETED_PREFIX} or ${STAMP_PREFIX}, or be ${WRITES_TABLE} or ${WRITER_TABLE}.`,
+            `"${name}" is reserved: table names can't start with ${HISTORY_PREFIX}, ${DELETED_PREFIX}, ${STAMP_PREFIX} or ${INTAKE_PREFIX}, or be ${WRITES_TABLE} or ${WRITER_TABLE}.`,
+            400,
+            'dataspace.table_name_reserved',
+            { name },
         );
     }
 }
@@ -278,13 +307,21 @@ function reservedTable(name: string) {
 function reservedIndex(name: string) {
     if (hiddenTable(name) || name.toLowerCase().startsWith(TRIGGER_PREFIX)) {
         throw new DataError(
-            `"${name}" is reserved: index names can't start with ${HISTORY_PREFIX}, ${DELETED_PREFIX}, ${STAMP_PREFIX} or ${TRIGGER_PREFIX}, or be ${WRITES_TABLE} or ${WRITER_TABLE}.`,
+            `"${name}" is reserved: index names can't start with ${HISTORY_PREFIX}, ${DELETED_PREFIX}, ${STAMP_PREFIX}, ${INTAKE_PREFIX} or ${TRIGGER_PREFIX}, or be ${WRITES_TABLE} or ${WRITER_TABLE}.`,
+            400,
+            'dataspace.index_name_reserved',
+            { name },
         );
     }
 }
 function reservedColumn(name: string) {
     if (HISTORY_COLUMNS.some((column) => column.toLowerCase() === name.toLowerCase())) {
-        throw new DataError(`"${name}" is reserved: columns can't be named ${HISTORY_COLUMNS.join(', ')}.`);
+        throw new DataError(
+            `"${name}" is reserved: columns can't be named ${HISTORY_COLUMNS.join(', ')}.`,
+            400,
+            'dataspace.column_name_reserved',
+            { name },
+        );
     }
 }
 
@@ -294,12 +331,12 @@ function friendly(error: unknown): never {
     }
     const message = error instanceof Error ? error.message : String(error);
     if (/database or disk is full|SQLITE_FULL/i.test(message)) {
-        throw new DataError('The dataset is full: it reached its size quota.', 413);
+        throw new DataError('The dataset is full: it reached its size quota.', 413, 'dataspace.quota_full');
     }
     if (/not authorized/i.test(message)) {
-        throw new DataError('Not allowed in a dataset.', 403);
+        throw new DataError('Not allowed in a dataset.', 403, 'dataspace.not_allowed');
     }
-    throw new DataError(message.replace(/^SQLITE_[A-Z_]+:?\s*/, '').slice(0, 300));
+    throw new DataError(message.replace(/^SQLITE_[A-Z_]+:?\s*/, '').slice(0, 300), 400, 'dataspace.database_error');
 }
 
 /** A batch statement, as `DataSpace.batch` checked it (`DataBatchStatement`). */
@@ -328,12 +365,26 @@ export function batchRuns(
         const { statement: text, keyword } = oneStatement(sql);
         const allowed = ['INSERT', 'REPLACE', 'UPDATE', 'WITH', ...(limits.allowDelete ? ['DELETE'] : [])];
         if (!keyword || !allowed.includes(keyword)) {
-            throw new DataError(
-                `A batch statement changes rows: ${allowed.join(', ')}${limits.allowDelete ? '' : ' (DELETE only in a plugin’s own datasets)'}. Tables, columns and indexes have their own routes.`,
-            );
+            throw limits.allowDelete
+                ? new DataError(
+                      `A batch statement changes rows: ${allowed.join(', ')}. Tables, columns and indexes have their own routes.`,
+                      400,
+                      'dataspace.batch_statement_kind',
+                      { allowed: allowed.join(', ') },
+                  )
+                : new DataError(
+                      `A batch statement changes rows: ${allowed.join(', ')} (DELETE only in a plugin’s own datasets). Tables, columns and indexes have their own routes.`,
+                      400,
+                      'dataspace.batch_statement_kind_no_delete',
+                      { allowed: allowed.join(', ') },
+                  );
         }
         if (/_keep_/i.test(text)) {
-            throw new DataError(`"${TRIGGER_PREFIX}" is reserved for the engine's own triggers.`);
+            throw new DataError(
+                `"${TRIGGER_PREFIX}" is reserved for the engine's own triggers.`,
+                400,
+                'dataspace.trigger_prefix_reserved',
+            );
         }
         return [{ sql: text, params: params.map((value) => (typeof value === 'boolean' ? +value : value)) }];
     }
@@ -341,11 +392,16 @@ export function batchRuns(
     reservedTable(statement.table);
     const rows = rowsInput.parse(statement.rows);
     if (rows.length > limits.insertMaxRows) {
-        throw new DataError(`Send at most ${limits.insertMaxRows} rows per statement.`, 413);
+        throw new DataError(
+            `Send at most ${limits.insertMaxRows} rows per statement.`,
+            413,
+            'dataspace.statement_too_many_rows',
+            { max: limits.insertMaxRows },
+        );
     }
     const key = statement.op === 'upsert' ? (statement.key ?? []) : [];
     if (statement.op === 'upsert' && (!key.length || key.length > 8)) {
-        throw new DataError('An upsert names 1 to 8 key columns.');
+        throw new DataError('An upsert names 1 to 8 key columns.', 400, 'dataspace.upsert_key_count');
     }
     for (const name of key) {
         identifier(name, 'column name');
@@ -353,7 +409,7 @@ export function batchRuns(
     return rows.map((row) => {
         const names = Object.keys(row);
         if (!names.length) {
-            throw new DataError('Rows need at least one column.');
+            throw new DataError('Rows need at least one column.', 400, 'dataspace.row_no_columns');
         }
         let sql = `INSERT INTO ${table} (${names.map((name) => identifier(name, 'column name')).join(', ')}) VALUES (${names.map(() => '?').join(', ')})`;
         if (key.length) {
@@ -374,7 +430,7 @@ export function batchRuns(
  * read or written; the message doesn't show the server's path.
  */
 export class DatasetFileMissingError extends DataError {
-    readonly code = 'dataset_file_missing';
+    readonly code = 'dataspace.dataset_file_missing';
     constructor(readonly path: string) {
         super(
             "This dataset's file is missing on the server, so it can't be read or written. Ask an admin to restore it.",
@@ -534,7 +590,7 @@ export class DatasetEngine {
                 // A dataset already over (its quota was lowered) may still change
                 // rows in place, as before: SQLite's cap never went below the file.
                 if (after.sizeBytes > maxBytes && after.sizeBytes > live) {
-                    throw new DataError('The dataset is full: it reached its size quota.', 413);
+                    throw new DataError('The dataset is full: it reached its size quota.', 413, 'dataspace.quota_full');
                 }
                 if (known) {
                     Object.assign(known, after);
@@ -681,7 +737,7 @@ export class DatasetEngine {
             (
                 db
                     .prepare(
-                        `SELECT coalesce(sum(length(sql)), 0) AS bytes FROM sqlite_master WHERE (type='trigger' AND name GLOB '${TRIGGER_PREFIX}*') OR (type='table' AND (lower(name) GLOB '${HISTORY_PREFIX}*' OR lower(name) GLOB '${DELETED_PREFIX}*' OR lower(name) GLOB '${STAMP_PREFIX}*' OR lower(name) IN ('${WRITES_TABLE}', '${WRITER_TABLE}')))`,
+                        `SELECT coalesce(sum(length(sql)), 0) AS bytes FROM sqlite_master WHERE (type='trigger' AND name GLOB '${TRIGGER_PREFIX}*') OR (type='table' AND (lower(name) GLOB '${HISTORY_PREFIX}*' OR lower(name) GLOB '${DELETED_PREFIX}*' OR lower(name) GLOB '${STAMP_PREFIX}*' OR lower(name) GLOB '${INTAKE_PREFIX}*' OR lower(name) IN ('${WRITES_TABLE}', '${WRITER_TABLE}')))`,
                     )
                     .get() as { bytes: number }
             ).bytes,
@@ -791,7 +847,12 @@ export class DatasetEngine {
     private requireTable(db: DatabaseSync, table: string) {
         identifier(table, 'table name');
         if (!this.tableNames(db).includes(table)) {
-            throw new DataError(`No table "${table}" in this dataset. Create it with data_create_table.`, 404);
+            throw new DataError(
+                `No table "${table}" in this dataset. Create it with data_create_table.`,
+                404,
+                'dataspace.table_not_found_create',
+                { table },
+            );
         }
         return this.columnsOf(db, table);
     }
@@ -805,7 +866,9 @@ export class DatasetEngine {
             identifier(column.name, 'column name');
             reservedColumn(column.name);
             if (names.has(column.name.toLowerCase())) {
-                throw new DataError(`Column "${column.name}" is listed twice.`);
+                throw new DataError(`Column "${column.name}" is listed twice.`, 400, 'dataspace.column_listed_twice', {
+                    column: column.name,
+                });
             }
             names.add(column.name.toLowerCase());
         }
@@ -826,10 +889,20 @@ export class DatasetEngine {
                 const existing = this.tableNames(db);
                 const analytical = this.catalogNames(db);
                 if (analytical.some((name) => name.toLowerCase() === input.table.toLowerCase())) {
-                    throw new DataError(`"${input.table}" is an analytical table in this dataset.`, 409);
+                    throw new DataError(
+                        `"${input.table}" is an analytical table in this dataset.`,
+                        409,
+                        'dataspace.table_is_analytical',
+                        { table: input.table },
+                    );
                 }
                 if (existing.length + analytical.length >= MAX_TABLES && !existing.includes(input.table)) {
-                    throw new DataError(`A dataset holds at most ${MAX_TABLES} tables.`, 413);
+                    throw new DataError(
+                        `A dataset holds at most ${MAX_TABLES} tables.`,
+                        413,
+                        'dataspace.too_many_tables',
+                        { max: MAX_TABLES },
+                    );
                 }
                 if (existing.includes(input.table)) {
                     if (input.ifNotExists) {
@@ -838,10 +911,17 @@ export class DatasetEngine {
                     throw new DataError(
                         `Table "${input.table}" exists already. Use data_add_column to change it.`,
                         409,
+                        'dataspace.table_exists',
+                        { table: input.table },
                     );
                 }
                 if (existing.length >= MAX_TABLES) {
-                    throw new DataError(`A dataset holds at most ${MAX_TABLES} tables.`, 413);
+                    throw new DataError(
+                        `A dataset holds at most ${MAX_TABLES} tables.`,
+                        413,
+                        'dataspace.too_many_tables',
+                        { max: MAX_TABLES },
+                    );
                 }
                 as('ddl', () => db.prepare(sql).run());
                 if (input.history !== false) {
@@ -863,13 +943,19 @@ export class DatasetEngine {
         identifier(column.name, 'column name');
         reservedColumn(column.name);
         if (column.primaryKey || column.unique) {
-            throw new DataError('Added columns can’t be PRIMARY KEY or UNIQUE.');
+            throw new DataError('Added columns can’t be PRIMARY KEY or UNIQUE.', 400, 'dataspace.added_column_key');
         }
         if (column.notNull && (column.default === undefined || column.default === null)) {
-            throw new DataError('A NOT NULL column needs a default when it is added.');
+            throw new DataError(
+                'A NOT NULL column needs a default when it is added.',
+                400,
+                'dataspace.added_column_default',
+            );
         }
         if (columns >= MAX_COLUMNS) {
-            throw new DataError(`A table holds at most ${MAX_COLUMNS} columns.`, 413);
+            throw new DataError(`A table holds at most ${MAX_COLUMNS} columns.`, 413, 'dataspace.too_many_columns', {
+                max: MAX_COLUMNS,
+            });
         }
         return column;
     }
@@ -881,10 +967,17 @@ export class DatasetEngine {
             (db, as) => {
                 const columns = this.requireTable(db, table);
                 if (columns.some((existing) => existing.name.toLowerCase() === column.name.toLowerCase())) {
-                    throw new DataError(`Column "${column.name}" exists already.`, 409);
+                    throw new DataError(`Column "${column.name}" exists already.`, 409, 'dataspace.column_exists', {
+                        column: column.name,
+                    });
                 }
                 if (columns.length >= MAX_COLUMNS) {
-                    throw new DataError(`A table holds at most ${MAX_COLUMNS} columns.`, 413);
+                    throw new DataError(
+                        `A table holds at most ${MAX_COLUMNS} columns.`,
+                        413,
+                        'dataspace.too_many_columns',
+                        { max: MAX_COLUMNS },
+                    );
                 }
                 // A table without history stays without it; switching it on
                 // later gives its history every column then.
@@ -1221,7 +1314,11 @@ export class DatasetEngine {
         options: { cursor?: string; limit?: number } = {},
     ): ChangesPage {
         if (!parseStamp(since)) {
-            throw new DataError('since is not a sync token (<generation>.<value>, as a read answered it).');
+            throw new DataError(
+                'since is not a sync token (<generation>.<value>, as a read answered it).',
+                400,
+                'dataspace.since_invalid',
+            );
         }
         const limit = Math.max(
             1,
@@ -1233,7 +1330,11 @@ export class DatasetEngine {
             try {
                 const state = stampState(db);
                 if (!state) {
-                    throw new DataError("This dataset's row stamps aren't ready; try again.", 503);
+                    throw new DataError(
+                        "This dataset's row stamps aren't ready; try again.",
+                        503,
+                        'dataspace.stamps_not_ready',
+                    );
                 }
                 const resync = (): ChangesPage => ({
                     token: formatStamp(state.generation, state.value),
@@ -1251,10 +1352,18 @@ export class DatasetEngine {
                 }
                 const page = readChanges(db, table, state, since, options.cursor, limit, viewCell);
                 if (page === 'bad-since') {
-                    throw new DataError('since is not a sync token (<generation>.<value>, as a read answered it).');
+                    throw new DataError(
+                        'since is not a sync token (<generation>.<value>, as a read answered it).',
+                        400,
+                        'dataspace.since_invalid',
+                    );
                 }
                 if (page === 'bad-cursor') {
-                    throw new DataError('cursor is not one this changes read answered; send its next as it was.');
+                    throw new DataError(
+                        'cursor is not one this changes read answered; send its next as it was.',
+                        400,
+                        'dataspace.cursor_invalid',
+                    );
                 }
                 return page;
             } finally {
@@ -1296,12 +1405,17 @@ export class DatasetEngine {
                     identifier(wanted, 'column name');
                     const column = known.find((existing) => existing.name.toLowerCase() === wanted.toLowerCase());
                     if (!column) {
-                        throw new DataError(`Column "${wanted}" is not in "${table}".`);
+                        throw new DataError(
+                            `Column "${wanted}" is not in "${table}".`,
+                            400,
+                            'dataspace.column_not_in_table',
+                            { column: wanted, table },
+                        );
                     }
                     return column.name;
                 });
                 if (new Set(columns.map((column) => column.toLowerCase())).size !== columns.length) {
-                    throw new DataError('An index lists each column once.');
+                    throw new DataError('An index lists each column once.', 400, 'dataspace.index_column_twice');
                 }
                 const unique = !!input.unique;
                 const declared = this.indexesOf(db, table);
@@ -1314,23 +1428,47 @@ export class DatasetEngine {
                     if (input.ifNotExists && same(existing)) {
                         return { created: false, table, index: existing.name };
                     }
-                    throw new DataError(`Index "${existing.name}" exists already on "${table}".`, 409);
+                    throw new DataError(
+                        `Index "${existing.name}" exists already on "${table}".`,
+                        409,
+                        'dataspace.index_exists',
+                        { index: existing.name, table },
+                    );
                 }
                 const taken = db
                     .prepare('SELECT type, tbl_name AS tbl FROM sqlite_master WHERE lower(name)=lower(?)')
                     .get(input.name) as { type: string; tbl: string } | undefined;
                 if (taken) {
-                    throw new DataError(
-                        `The name "${input.name}" is taken in this dataset (by a ${taken.type}${taken.type === 'index' ? ` on "${taken.tbl}"` : ''}). Index names are unique across a dataset.`,
-                        409,
-                    );
+                    throw taken.type === 'index'
+                        ? new DataError(
+                              `The name "${input.name}" is taken in this dataset (by a ${taken.type} on "${taken.tbl}"). Index names are unique across a dataset.`,
+                              409,
+                              'dataspace.index_name_taken_by_index',
+                              { name: input.name, table: taken.tbl },
+                          )
+                        : new DataError(
+                              `The name "${input.name}" is taken in this dataset (by a ${taken.type}). Index names are unique across a dataset.`,
+                              409,
+                              'dataspace.index_name_taken',
+                              { name: input.name, type: taken.type },
+                          );
                 }
                 const twin = declared.find(same);
                 if (twin) {
-                    throw new DataError(`"${table}" already has this index, as "${twin.name}".`, 409);
+                    throw new DataError(
+                        `"${table}" already has this index, as "${twin.name}".`,
+                        409,
+                        'dataspace.index_twin',
+                        { table, index: twin.name },
+                    );
                 }
                 if (declared.length >= MAX_INDEXES) {
-                    throw new DataError(`A table holds at most ${MAX_INDEXES} indexes.`, 413);
+                    throw new DataError(
+                        `A table holds at most ${MAX_INDEXES} indexes.`,
+                        413,
+                        'dataspace.too_many_indexes',
+                        { max: MAX_INDEXES },
+                    );
                 }
                 as('index', () =>
                     db
@@ -1356,7 +1494,10 @@ export class DatasetEngine {
                     (declared) => declared.name.toLowerCase() === name.toLowerCase(),
                 );
                 if (!index) {
-                    throw new DataError(`No index "${name}" on "${table}".`, 404);
+                    throw new DataError(`No index "${name}" on "${table}".`, 404, 'dataspace.index_not_found', {
+                        index: name,
+                        table,
+                    });
                 }
                 as('index', () => db.prepare(`DROP INDEX ${identifier(index.name, 'index name')}`).run());
                 return { dropped: true, table, index: index.name };
@@ -1409,7 +1550,12 @@ export class DatasetEngine {
                 const columns = new Set(this.requireTable(db, table).map((column) => column.name));
                 for (const name of key ?? []) {
                     if (!columns.has(name)) {
-                        throw new DataError(`Key column "${name}" is not in "${table}".`);
+                        throw new DataError(
+                            `Key column "${name}" is not in "${table}".`,
+                            400,
+                            'dataspace.key_column_not_in_table',
+                            { column: name, table },
+                        );
                     }
                 }
                 let changes = 0;
@@ -1417,12 +1563,15 @@ export class DatasetEngine {
                 for (const row of rows) {
                     const names = Object.keys(row);
                     if (!names.length) {
-                        throw new DataError('Rows need at least one column.');
+                        throw new DataError('Rows need at least one column.', 400, 'dataspace.row_no_columns');
                     }
                     for (const name of names) {
                         if (!columns.has(name)) {
                             throw new DataError(
                                 `Column "${name}" is not in "${table}". Add it with data_add_column first.`,
+                                400,
+                                'dataspace.column_not_in_table_add',
+                                { column: name, table },
                             );
                         }
                     }
@@ -1446,6 +1595,168 @@ export class DatasetEngine {
                 return { table, rows: rows.length, changes };
             },
             { writer: 'system', ...options },
+        );
+    }
+    /**
+     * Inserts rows that aren't there yet (an intake token's): with `key`,
+     * `INSERT … ON CONFLICT (key) DO NOTHING`, so a row whose key is there
+     * already is left exactly as it is; without one, a plain insert. In one
+     * transaction. Which rows were new (by index, with their rowid) and
+     * which were there.
+     */
+    insertNew(
+        path: string,
+        table: string,
+        rawRows: unknown,
+        maxBytes: number,
+        key: readonly string[] | undefined,
+        options: WriteOptions & {
+            /**
+             * A pending board card for each row it added, kept in
+             * `_intake_cards` in the same transaction (an intake token's).
+             */
+            intent?: (row: Record<string, unknown>, rowid: number) => IntakeIntentInput;
+        } = {},
+    ): {
+        table: string;
+        rows: number;
+        changes: number;
+        inserted: Array<{ index: number; rowid: number }>;
+        existing: number[];
+    } {
+        const rows = rowsInput.parse(rawRows);
+        const { intent, ...writeOptions } = options;
+        let keep: ReturnType<DatabaseSync['prepare']> | undefined;
+        return this.write(
+            path,
+            maxBytes,
+            (db, as) => {
+                const columns = new Set(this.requireTable(db, table).map((column) => column.name));
+                for (const name of key ?? []) {
+                    if (!columns.has(name)) {
+                        throw new DataError(
+                            `Key column "${name}" is not in "${table}".`,
+                            400,
+                            'dataspace.key_column_not_in_table',
+                            { column: name, table },
+                        );
+                    }
+                }
+                const inserted: Array<{ index: number; rowid: number }> = [];
+                const existing: number[] = [];
+                const statements = new Map<string, ReturnType<DatabaseSync['prepare']>>();
+                rows.forEach((row, index) => {
+                    const names = Object.keys(row);
+                    if (!names.length) {
+                        throw new DataError('Rows need at least one column.', 400, 'dataspace.row_no_columns');
+                    }
+                    for (const name of names) {
+                        if (!columns.has(name)) {
+                            throw new DataError(
+                                `Column "${name}" is not in "${table}".`,
+                                400,
+                                'dataspace.column_not_in_table',
+                                { column: name, table },
+                            );
+                        }
+                    }
+                    for (const name of key ?? []) {
+                        if (row[name] === undefined || row[name] === null) {
+                            throw new DataError(
+                                `Row ${index} has no value for its key column "${name}".`,
+                                400,
+                                'dataspace.row_key_missing',
+                                { row: index, column: name },
+                            );
+                        }
+                    }
+                    const signature = names.join('\u0000');
+                    let statement = statements.get(signature);
+                    if (!statement) {
+                        let sql = `INSERT INTO ${identifier(table)} (${names.map((name) => identifier(name)).join(', ')}) VALUES (${names.map(() => '?').join(', ')})`;
+                        if (key?.length) {
+                            sql += ` ON CONFLICT (${key.map((name) => identifier(name)).join(', ')}) DO NOTHING`;
+                        }
+                        statement = as('dml', () => db.prepare(sql));
+                        statements.set(signature, statement);
+                    }
+                    const result = statement.run(...names.map((name) => bindable(row[name], name)));
+                    if (Number(result.changes) > 0) {
+                        const rowid = Number(result.lastInsertRowid);
+                        inserted.push({ index, rowid });
+                        if (intent) {
+                            const card = intent(row, rowid);
+                            (keep ??= intentStatement(db)).run(
+                                card.key,
+                                card.tokenId,
+                                card.rowRef,
+                                JSON.stringify(card.card),
+                                Date.now(),
+                            );
+                        }
+                    } else {
+                        existing.push(index);
+                    }
+                });
+                return { table, rows: rows.length, changes: inserted.length, inserted, existing };
+            },
+            { writer: 'system', ...writeOptions },
+        );
+    }
+    /**
+     * The board cards `insertNew` kept that aren't relayed yet, oldest first
+     * (none in a file that never had one).
+     */
+    pendingIntents(path: string, limit = 500): IntakeIntent[] {
+        if (!existsSync(path)) {
+            return [];
+        }
+        return this.read(path, (db) => {
+            if (!this.hiddenNames(db).includes(INTAKE_CARDS_TABLE)) {
+                return [];
+            }
+            return (
+                db
+                    .prepare(
+                        `SELECT key, tokenId, rowRef, card, createdAt FROM ${INTAKE_CARDS_TABLE} WHERE relayedAt IS NULL ORDER BY createdAt, key LIMIT ?`,
+                    )
+                    .all(limit) as Array<{
+                    key: string;
+                    tokenId: string;
+                    rowRef: string;
+                    card: string;
+                    createdAt: number;
+                }>
+            ).map((row) => ({ ...row, card: JSON.parse(row.card) as Record<string, unknown> }));
+        });
+    }
+    /**
+     * Marks kept cards relayed (they are in the workspace outbox now), and
+     * forgets those relayed more than `keepMs` ago. Maintenance: never
+     * measured or held to the quota.
+     */
+    markIntentsRelayed(path: string, keys: readonly string[], now = Date.now(), keepMs = 86_400_000) {
+        if (!keys.length || !existsSync(path)) {
+            return;
+        }
+        this.write(
+            path,
+            2 ** 40,
+            (db) => {
+                if (!this.hiddenNames(db).includes(INTAKE_CARDS_TABLE)) {
+                    return;
+                }
+                const mark = db.prepare(
+                    `UPDATE ${INTAKE_CARDS_TABLE} SET relayedAt=? WHERE key=? AND relayedAt IS NULL`,
+                );
+                for (const key of keys) {
+                    mark.run(now, key);
+                }
+                db.prepare(`DELETE FROM ${INTAKE_CARDS_TABLE} WHERE relayedAt IS NOT NULL AND relayedAt < ?`).run(
+                    now - keepMs,
+                );
+            },
+            unmeasured(),
         );
     }
     /**
@@ -1542,7 +1853,11 @@ export class DatasetEngine {
                 };
             } catch (error) {
                 if (error instanceof DataError) {
-                    throw new DataError(`Statement ${index + 1}: ${error.message}`, error.status);
+                    // The statement's own reason, by its code, with which statement it was.
+                    throw new DataError(`Statement ${index + 1}: ${error.message}`, error.status, error.code, {
+                        statement: index + 1,
+                        ...errorParamsOf(error),
+                    });
                 }
                 throw error;
             }
@@ -1628,7 +1943,7 @@ export class DatasetEngine {
      */
     deleteRows(path: string, table: string, rowids: readonly number[], options: WriteOptions = {}) {
         if (!rowids.length || rowids.length > 1000 || rowids.some((id) => !Number.isSafeInteger(id))) {
-            throw new DataError('Invalid row identifiers.');
+            throw new DataError('Invalid row identifiers.', 400, 'dataspace.row_ids_invalid');
         }
         return this.write(
             path,
@@ -1640,6 +1955,8 @@ export class DatasetEngine {
                     throw new DataError(
                         `Rows of "${table}" can't be deleted one at a time; delete the table instead.`,
                         409,
+                        'dataspace.rows_not_deletable',
+                        { table },
                     );
                 }
                 const remove = db.prepare(`DELETE FROM ${identifier(table)} WHERE ${alias}=?`);
@@ -1939,14 +2256,26 @@ export class DatasetEngine {
                     throw new DataError(
                         `Analytical table "${existing.name}" exists already and differs: ${declarationDifference(existing, input)}.`,
                         409,
+                        'dataspace.analytics_table_differs',
+                        { table: existing.name, difference: declarationDifference(existing, input) },
                     );
                 }
                 const transactional = this.tableNames(db);
                 if (transactional.some((name) => name.toLowerCase() === input.name.toLowerCase())) {
-                    throw new DataError(`"${input.name}" is a transactional table in this dataset.`, 409);
+                    throw new DataError(
+                        `"${input.name}" is a transactional table in this dataset.`,
+                        409,
+                        'dataspace.table_is_transactional',
+                        { table: input.name },
+                    );
                 }
                 if (transactional.length + this.catalogNames(db).length >= MAX_TABLES) {
-                    throw new DataError(`A dataset holds at most ${MAX_TABLES} tables.`, 413);
+                    throw new DataError(
+                        `A dataset holds at most ${MAX_TABLES} tables.`,
+                        413,
+                        'dataspace.too_many_tables',
+                        { max: MAX_TABLES },
+                    );
                 }
                 this.ensureCatalog(db);
                 db.prepare(
@@ -1976,6 +2305,8 @@ export class DatasetEngine {
         if (extra.length || raw.notNull) {
             throw new DataError(
                 'A column added to an analytical table has a name and a type, and may be null: no keys, uniques, defaults or NOT NULL.',
+                400,
+                'dataspace.analytics_added_column',
             );
         }
         identifier(raw.name, 'column name');
@@ -1986,16 +2317,30 @@ export class DatasetEngine {
             (db) => {
                 const found = this.catalogTables(db).find((item) => item.name.toLowerCase() === table.toLowerCase());
                 if (!found) {
-                    throw new DataError(`No table "${table}" in this dataset.`, 404);
+                    throw new DataError(`No table "${table}" in this dataset.`, 404, 'dataspace.table_not_in_dataset', {
+                        table,
+                    });
                 }
                 if (found.columns.some((column) => column.name.toLowerCase() === raw.name.toLowerCase())) {
-                    throw new DataError(`Column "${raw.name}" exists already.`, 409);
+                    throw new DataError(`Column "${raw.name}" exists already.`, 409, 'dataspace.column_exists', {
+                        column: raw.name,
+                    });
                 }
                 if (raw.name.startsWith('__')) {
-                    throw new DataError(`"${raw.name}" is reserved: analytical column names can't start with __.`);
+                    throw new DataError(
+                        `"${raw.name}" is reserved: analytical column names can't start with __.`,
+                        400,
+                        'dataspace.analytics_column_reserved',
+                        { name: raw.name },
+                    );
                 }
                 if (found.columns.length >= MAX_COLUMNS) {
-                    throw new DataError(`A table holds at most ${MAX_COLUMNS} columns.`, 413);
+                    throw new DataError(
+                        `A table holds at most ${MAX_COLUMNS} columns.`,
+                        413,
+                        'dataspace.too_many_columns',
+                        { max: MAX_COLUMNS },
+                    );
                 }
                 db.prepare(`UPDATE ${OLAP_TABLES} SET columns=? WHERE id=?`).run(
                     JSON.stringify([...found.columns, { name: raw.name, type }]),
@@ -2033,7 +2378,9 @@ export class DatasetEngine {
      */
     setAnalyticalRetentionOverride(path: string, table: string, override: number | null) {
         if (!this.size(path)) {
-            throw new DataError(`No table "${table}" in this dataset.`, 404);
+            throw new DataError(`No table "${table}" in this dataset.`, 404, 'dataspace.table_not_in_dataset', {
+                table,
+            });
         }
         return this.write(
             path,
@@ -2041,7 +2388,9 @@ export class DatasetEngine {
             (db) => {
                 const found = this.catalogTables(db).find((item) => item.name.toLowerCase() === table.toLowerCase());
                 if (!found) {
-                    throw new DataError(`No table "${table}" in this dataset.`, 404);
+                    throw new DataError(`No table "${table}" in this dataset.`, 404, 'dataspace.table_not_in_dataset', {
+                        table,
+                    });
                 }
                 const columns = db.prepare(`PRAGMA table_info(${OLAP_TABLES})`).all() as Array<{ name: string }>;
                 if (!columns.some((column) => column.name === 'retain_override')) {
@@ -2064,7 +2413,9 @@ export class DatasetEngine {
     retentionPreview(path: string, table: string, days: number | null, now = Date.now()) {
         const found = this.analyticalTable(path, table);
         if (!found) {
-            throw new DataError(`No table "${table}" in this dataset.`, 404);
+            throw new DataError(`No table "${table}" in this dataset.`, 404, 'dataspace.table_not_in_dataset', {
+                table,
+            });
         }
         const preview = {
             table: found.name,
@@ -2272,10 +2623,20 @@ export class DatasetEngine {
                 this.ensureCatalog(db);
                 const current = this.catalogTables(db).find((item) => item.id === table.id);
                 if (!current) {
-                    throw new DataError(`No table "${table.name}" in this dataset.`, 404);
+                    throw new DataError(
+                        `No table "${table.name}" in this dataset.`,
+                        404,
+                        'dataspace.table_not_in_dataset',
+                        { table: table.name },
+                    );
                 }
                 if (current.columns.length !== table.columns.length) {
-                    throw new DataError(`"${table.name}" changed while the append was staged; send it again.`, 409);
+                    throw new DataError(
+                        `"${table.name}" changed while the append was staged; send it again.`,
+                        409,
+                        'dataspace.table_changed_while_staged',
+                        { table: table.name },
+                    );
                 }
                 if (options.appendId) {
                     const before = this.appendRecord(db, table.id, options.appendId);
@@ -2289,6 +2650,8 @@ export class DatasetEngine {
                     throw new DataError(
                         `The analytical budget is full: this append is ${Math.ceil(bytes / 1048576)} MB and ${Math.max(0, Math.floor(room / 1048576))} MB are left. An admin raises it in Settings → General → Analytical tables.`,
                         413,
+                        'dataspace.analytics_budget_full',
+                        { size: Math.ceil(bytes / 1048576), left: Math.max(0, Math.floor(room / 1048576)) },
                     );
                 }
                 const now = Date.now();

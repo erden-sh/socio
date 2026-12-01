@@ -7,9 +7,10 @@ import { readManifest } from '../net/probe';
 import { createPublicFetch } from '../net/public-fetch';
 import {
     type SignInProblem,
-    type SignInResult,
     signInWithPassword,
     signOutJar,
+    type SocialCodeSent,
+    type SocialRedeemResult,
     type StagedSignIn,
 } from '../net/sign-in';
 
@@ -62,6 +63,10 @@ import { type Store, wipe } from './wipe';
 // new install id (it can't be shown to be the same person before the server
 // answers) and a BANNED_USER wipes nothing here: that copy's own next request
 // answers 401 `deactivated`, which wipes it.
+//
+// A Google or Apple redeem may answer with the emailed code's challenge instead of a session
+// (`email-code`): nothing was staged, so nothing is checked or committed. The code's verify then
+// signs in through here again, with the redeem's `installId` (the challenge is bound to it).
 
 export interface SignInFlowDeps {
     readonly store: Store;
@@ -82,8 +87,12 @@ export interface SignInFlowDeps {
     readonly later?: (work: Promise<void>) => void;
 }
 
-/** Sends a method's sign-in with `installId` through a fresh staging jar (src/net). */
-export type StageSignIn = (installId: string) => Promise<SignInResult>;
+/**
+ * Sends a method's sign-in with `installId` through a fresh staging jar (src/net). `manifest` is
+ * the one the sign-in checked against (the probe's, or read now), null with none: a method that
+ * depends on what the server can do reads it there.
+ */
+export type StageSignIn = (installId: string, manifest: WorkspaceManifest | null) => Promise<SocialRedeemResult>;
 
 interface SignInBase {
     /** The workspace's exact origin, where the address probe ended. */
@@ -94,6 +103,11 @@ interface SignInBase {
     readonly signal?: AbortSignal;
     /** The manifest the probe read; none: it is read before the sign-in. */
     readonly manifest?: WorkspaceManifest | null;
+    /**
+     * The install id to send, as is: an emailed code's verify sends its redeem's, which the
+     * challenge is bound to. Otherwise it is chosen here.
+     */
+    readonly installId?: string;
 }
 
 /** The password form's sign-in, or any other method's staged one. */
@@ -125,7 +139,17 @@ export type SignInOutcome =
     /** The person's own copy is still being added or wiped; the new session was signed out. */
     | { readonly kind: 'unfinished' }
     /** The commit refused or failed; the staged session was signed out. */
-    | { readonly kind: 'commit-failed'; readonly error: SignInCommitError };
+    | { readonly kind: 'commit-failed'; readonly error: SignInCommitError }
+    /**
+     * A Google or Apple sign-in needs the code emailed to the account first: nothing was signed in
+     * or written. The verify goes with `installId` and `manifest`, as this sign-in sent and read them.
+     */
+    | {
+          readonly kind: 'email-code';
+          readonly sent: SocialCodeSent;
+          readonly installId: string;
+          readonly manifest: WorkspaceManifest | null;
+      };
 
 /** Signs in to `origin` and commits, or says why not. Rejects only with AbortedError or a store failure. */
 export async function signInAndCommit(request: SignInRequest, deps: SignInFlowDeps): Promise<SignInOutcome> {
@@ -134,7 +158,7 @@ export async function signInAndCommit(request: SignInRequest, deps: SignInFlowDe
     if (prepared.kind === 'workspace-changed') {
         return { kind: 'problem', problem: { kind: 'workspace-changed', status: null, code: null }, wiped: [] };
     }
-    const { installId, manifest } = prepared;
+    const { installId, manifest, read } = prepared;
     const result =
         request.stage === undefined
             ? await signInWithPassword({
@@ -147,7 +171,10 @@ export async function signInAndCommit(request: SignInRequest, deps: SignInFlowDe
                   now: deps.now,
                   installId,
               })
-            : await request.stage(installId);
+            : await request.stage(installId, read);
+    if (result.ok === 'email-code') {
+        return { kind: 'email-code', sent: result.sent, installId, manifest: read };
+    }
     if (!result.ok) {
         const wiped =
             result.problem.kind === 'deactivated' && request.email !== null
@@ -232,7 +259,13 @@ async function releaseIfAborted(staged: StagedSignIn, signal: AbortSignal | unde
 
 /** What the sign-in sends and commits besides the password, or why it may not be sent. */
 type Prepared =
-    | { readonly kind: 'ready'; readonly installId: string; readonly manifest: WorkspaceManifestRow | null }
+    | {
+          readonly kind: 'ready';
+          readonly installId: string;
+          readonly manifest: WorkspaceManifestRow | null;
+          /** The manifest as read, for the stage. */
+          readonly read: WorkspaceManifest | null;
+      }
     | { readonly kind: 'workspace-changed' };
 
 /** The manifest check and the install id (the header). Rejects only with AbortedError or a store failure. */
@@ -262,8 +295,9 @@ async function prepareSignIn(request: SignInRequest, deps: SignInFlowDeps): Prom
     const kept = own === null ? null : await store.keys.read(workspaceKeyName(own.id, 'install'));
     return {
         kind: 'ready',
-        installId: kept ?? newInstallId(deps.randomBytes),
+        installId: request.installId ?? kept ?? newInstallId(deps.randomBytes),
         manifest: manifest === null ? null : manifestRow(manifest),
+        read: manifest,
     };
 }
 

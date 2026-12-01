@@ -24,7 +24,10 @@ function uncommented(css: string): string {
     let result = '';
     for (let index = 0; index < css.length; index += 1) {
         const char = css[index]!;
-        if (char === '"' || char === "'") {
+        if (char === '\\') {
+            result += css.slice(index, index + 2);
+            index += 1;
+        } else if (char === '"' || char === "'") {
             const end = stringEnd(css, index);
             result += css.slice(index, end + 1);
             index = end;
@@ -57,7 +60,9 @@ function topLevelRules(css: string): Rule[] {
     let bodyStart = 0;
     for (let index = 0; index < text.length; index += 1) {
         const char = text[index]!;
-        if (char === '"' || char === "'") {
+        if (char === '\\') {
+            index += 1;
+        } else if (char === '"' || char === "'") {
             index = stringEnd(text, index);
         } else if (char === '{') {
             if (depth === 0) {

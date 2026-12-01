@@ -14,6 +14,7 @@ import {
 } from '@socio/shared/pages/page-review';
 import { simpleHtmlToMarkdown } from '@socio/shared/text/simple-html';
 
+import { useErrorText } from '../../i18n/error-text';
 import { onDemand } from '../../i18n/on-demand';
 import { ApiError } from '../../lib/api';
 
@@ -54,6 +55,7 @@ export function PageReviewBody({
     onSaved: () => void;
 }) {
     const { t } = useTranslation(['pages.review']);
+    const message = useErrorText();
     const draft = parsePageReviewArgs(args);
     // In progress: the Dot is still writing the draft, or it waits for an
     // earlier review in the same turn. After that the arguments are final, so
@@ -96,13 +98,13 @@ export function PageReviewBody({
                 if (active && cause instanceof ApiError && cause.status === 410) {
                     setDeleted(true);
                 } else if (active) {
-                    setError(cause instanceof Error ? cause.message : t('pages.review:errors.restore'));
+                    setError(message(cause, t('pages.review:errors.restore')));
                 }
             });
         return () => {
             active = false;
         };
-    }, [threadId, toolCallId, restoreAttempt, t]);
+    }, [threadId, toolCallId, restoreAttempt, t, message]);
     const decide = async (approved: boolean) => {
         if (!respond || !receiptReady || conflict || pending.current) {
             return;
@@ -121,7 +123,7 @@ export function PageReviewBody({
             await respond(pageReviewApproved(page, spacePath(page.spaceId, page.id)));
         } catch (cause) {
             setReceiptReady(false);
-            setError(cause instanceof Error ? cause.message : t('pages.review:errors.save'));
+            setError(message(cause, t('pages.review:errors.save')));
         } finally {
             pending.current = false;
             setBusy(false);

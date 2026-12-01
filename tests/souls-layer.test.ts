@@ -67,7 +67,7 @@ it('the tags carry their keys', () => {
 });
 
 it('SoulError is tagged and reads as the plain error did', () => {
-    const error = new SoulError({ message: 'Socio not found.', status: 404 });
+    const error = new SoulError({ message: 'Socio not found.', status: 404, code: 'souls.socio_not_found' });
     expect(error).toBeInstanceOf(Error);
     expect(error._tag).toBe('SoulError');
     expect(error.name).toBe('SoulError');

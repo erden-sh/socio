@@ -32,6 +32,7 @@ import { People } from '../workspace/contract.js';
 import { LegacyApps } from './apps.js';
 import { LegacyConfig, LegacyRunner, LegacyWorkspace } from './base.js';
 import type { PlatformConfig } from './config.js';
+import { LegacyData } from './dataspace.js';
 import { LegacyMedia } from './media.js';
 import { LegacyNotifications } from './notifications.js';
 import { Ports } from './ports.js';
@@ -131,6 +132,17 @@ export const issueComponentSources = (parts: {
 const IssueComponentSourcesLive = Layer.effectDiscard(
     Effect.gen(function* () {
         const board = yield* SqliteBoardService;
+        // An intake token's board card for each new row: filed as its maker,
+        // a chore in triage, with the token's labels.
+        (yield* LegacyData).useIntakeCards({
+            // Under the card's id: a retry after a crash files nothing new.
+            file: async ({ key, title, body, labels, makerId }) =>
+                board.issues.createOnce(
+                    { title, body, kind: 'chore', ...(labels.length ? { labels } : {}) },
+                    makerId,
+                    `intake:${key}`,
+                ),
+        });
         board.components.useSources(
             issueComponentSources({
                 apps: yield* LegacyApps,

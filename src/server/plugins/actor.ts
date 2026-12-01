@@ -380,6 +380,7 @@ export class PluginActors implements PluginActorsShape {
             ok: false,
             status: 403,
             error: 'This access was revoked.',
+            code: 'plugins.access_revoked',
         };
         const tier: ActionTier = ['GET', 'HEAD'].includes(method.toUpperCase()) ? 'read' : 'write';
         const continuation = isContinuationToken(token)

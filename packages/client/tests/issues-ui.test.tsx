@@ -47,6 +47,7 @@ import { setAppNavigator } from '../src/modules/pages/page-navigation';
 import { ShellContext, type Shell } from '../src/shell/shell-context';
 
 import { FakeBroadcastChannel } from './helpers/fake-broadcast-channel';
+import { moduleT } from './helpers/module-t';
 
 declare global {
     var IS_REACT_ACT_ENVIRONMENT: boolean;
@@ -180,7 +181,7 @@ it('fills a report from a failed run, linking the run and its conversation', () 
 });
 
 it('adds "File an issue" to the palette', () => {
-    const commands = issuesModule.commands!({} as never);
+    const commands = issuesModule.commands!({ t: moduleT } as never);
     expect(commands.map((command) => [command.label, command.group])).toEqual([['File an issue', 'Actions']]);
     expect(issuesModule.slots?.['run.actions']).toHaveLength(1);
 });

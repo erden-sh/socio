@@ -2,52 +2,63 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import { toast } from 'sonner';
 
+import { useTranslation } from '@socio/i18n/react';
 import type { SharedAreaView, SharedOrigin } from '@socio/shared/data-types';
 
 import { ConfirmDelete } from '../../components/confirm-delete';
+import { useErrorText } from '../../i18n/error-text';
+import { onDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
 
-import { formatBytes, formatTime } from './format';
+import { formatTime } from './format';
 
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 
-function origin(value: SharedOrigin | null) {
-    return value
-        ? `${value.by ?? 'Unknown contributor'} · ${value.via} · ${formatTime(value.at)}`
-        : 'Contributor not recorded';
+/** Who added or changed an item, how, and when; or that nobody recorded it. */
+function useOrigin() {
+    const { t } = useTranslation(['dataspace.page']);
+    return (value: SharedOrigin | null) =>
+        value
+            ? t('dataspace.page:shared.origin', {
+                  by: value.by ?? t('dataspace.page:shared.unknown-contributor'),
+                  via: t(`dataspace.page:shared.via.${value.via}`),
+                  when: formatTime(value.at),
+              })
+            : t('dataspace.page:shared.not-recorded');
 }
 
 /** Company socio data is shared with its users; personal data stays separate. */
 export function SharedAreas({ areas, reload }: { areas: SharedAreaView[]; reload: () => Promise<unknown> }) {
+    const { t } = useTranslation(['dataspace.page']);
+    const origin = useOrigin();
     const [remove, setRemove] = useState<{ label: string; path: string }>();
     return (
         <div className="grid gap-4" data-slot="shared-areas">
-            <p className="text-sm text-muted-foreground">
-                Files and tables kept by company socios you use. Other people who use the same socio can see and delete
-                these items too.
-            </p>
-            {!areas.length && <p>No shared data yet.</p>}
+            <p className="text-sm text-muted-foreground">{t('dataspace.page:shared.intro')}</p>
+            {!areas.length && <p>{t('dataspace.page:shared.empty')}</p>}
             {areas.map((area) => {
                 const base = `/data/shared/${encodeURIComponent(area.dotId)}`;
+                const name = area.dotName ?? t('dataspace.page:shared.deleted-socio');
                 return (
                     <Card key={area.dotId}>
                         <CardHeader>
                             <CardTitle>
-                                {area.dotName ?? 'Deleted socio'}
-                                {area.archived ? ' (archived)' : ''}
+                                {area.archived ? t('dataspace.page:shared.archived', { socio: name }) : name}
                             </CardTitle>
                             <CardDescription>
-                                {formatBytes(area.totalBytes)} ·{' '}
                                 {area.retentionDays
-                                    ? `Items unchanged for ${area.retentionDays} days are deleted.`
-                                    : 'Kept until someone deletes them.'}
+                                    ? t('dataspace.page:shared.retention', {
+                                          size: area.totalBytes,
+                                          count: area.retentionDays,
+                                      })
+                                    : t('dataspace.page:shared.kept', { size: area.totalBytes })}
                             </CardDescription>
                         </CardHeader>
                         <CardContent className="grid gap-4">
                             {area.dataset && area.dataset.tables.length > 0 && (
-                                <section aria-label="Shared tables" className="grid gap-2">
-                                    <h3 className="font-medium">Tables</h3>
+                                <section aria-label={t('dataspace.page:shared.tables-label')} className="grid gap-2">
+                                    <h3 className="font-medium">{t('dataspace.page:shared.tables')}</h3>
                                     {area.dataset.tables.map((table) => (
                                         <div
                                             key={table.name}
@@ -58,14 +69,21 @@ export function SharedAreas({ areas, reload }: { areas: SharedAreaView[]; reload
                                                     {table.name}
                                                 </Link>
                                                 <p className="text-sm text-muted-foreground">
-                                                    {table.rowCount} rows · {formatBytes(table.sizeBytes)}
+                                                    {t('dataspace.page:shared.table-size', {
+                                                        count: table.rowCount,
+                                                        size: table.sizeBytes,
+                                                    })}
                                                 </p>
                                                 <p className="text-xs text-muted-foreground">
-                                                    Added: {origin(table.created)}
+                                                    {t('dataspace.page:shared.added', {
+                                                        origin: origin(table.created),
+                                                    })}
                                                 </p>
                                                 {table.changed && (
                                                     <p className="text-xs text-muted-foreground">
-                                                        Last changed: {origin(table.changed)}
+                                                        {t('dataspace.page:shared.changed', {
+                                                            origin: origin(table.changed),
+                                                        })}
                                                     </p>
                                                 )}
                                             </div>
@@ -78,15 +96,15 @@ export function SharedAreas({ areas, reload }: { areas: SharedAreaView[]; reload
                                                     })
                                                 }
                                             >
-                                                Delete table
+                                                {t('dataspace.page:shared.delete-table')}
                                             </Button>
                                         </div>
                                     ))}
                                 </section>
                             )}
                             {area.files.length > 0 && (
-                                <section aria-label="Shared files" className="grid gap-2">
-                                    <h3 className="font-medium">Files</h3>
+                                <section aria-label={t('dataspace.page:shared.files-label')} className="grid gap-2">
+                                    <h3 className="font-medium">{t('dataspace.page:shared.files')}</h3>
                                     {area.files.map((file) => (
                                         <div
                                             key={file.path}
@@ -101,7 +119,10 @@ export function SharedAreas({ areas, reload }: { areas: SharedAreaView[]; reload
                                                     {file.path}
                                                 </a>
                                                 <p className="text-sm text-muted-foreground">
-                                                    {formatBytes(file.size)} · {origin(file.added)}
+                                                    {t('dataspace.page:shared.file-size', {
+                                                        size: file.size,
+                                                        origin: origin(file.added),
+                                                    })}
                                                 </p>
                                             </div>
                                             <Button
@@ -113,7 +134,7 @@ export function SharedAreas({ areas, reload }: { areas: SharedAreaView[]; reload
                                                     })
                                                 }
                                             >
-                                                Delete file
+                                                {t('dataspace.page:shared.delete-file')}
                                             </Button>
                                         </div>
                                     ))}
@@ -124,23 +145,50 @@ export function SharedAreas({ areas, reload }: { areas: SharedAreaView[]; reload
                 );
             })}
             {remove && (
-                <ConfirmDelete
-                    title={`Delete ${remove.label}?`}
+                <DeleteSharedItem
+                    label={remove.label}
+                    path={remove.path}
                     onClose={() => setRemove(undefined)}
-                    onConfirm={async () => {
-                        try {
-                            await api(remove.path, 'DELETE');
-                            setRemove(undefined);
-                            await reload();
-                        } catch (error) {
-                            toast.error(error instanceof Error ? error.message : 'Could not delete this item.');
-                        }
-                    }}
-                >
-                    This removes it from the shared area for everyone who uses this socio. A deleted copy is kept for
-                    recovery.
-                </ConfirmDelete>
+                    reload={reload}
+                />
             )}
         </div>
     );
 }
+
+/** Asks before a shared table or file goes; its words load on demand (dataspace.dialogs). */
+const DeleteSharedItem = onDemand(
+    ['dataspace.dialogs'],
+    function DeleteSharedItem({
+        label,
+        path,
+        onClose,
+        reload,
+    }: {
+        label: string;
+        path: string;
+        onClose: () => void;
+        reload: () => Promise<unknown>;
+    }) {
+        const { t } = useTranslation(['dataspace.dialogs']);
+        const message = useErrorText();
+        return (
+            <ConfirmDelete
+                title={t('dataspace.dialogs:shared-delete.title', { name: label })}
+                action={t('dataspace.dialogs:delete')}
+                onClose={onClose}
+                onConfirm={async () => {
+                    try {
+                        await api(path, 'DELETE');
+                        onClose();
+                        await reload();
+                    } catch (error) {
+                        toast.error(message(error, t('dataspace.dialogs:shared-delete.failed')));
+                    }
+                }}
+            >
+                {t('dataspace.dialogs:shared-delete.body')}
+            </ConfirmDelete>
+        );
+    },
+);

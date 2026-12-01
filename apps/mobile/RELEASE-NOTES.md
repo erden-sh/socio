@@ -5,9 +5,35 @@ build's "What to Test" in TestFlight (AGENTS.md, Versions). An entry is `## <ver
 <YYYY-MM-DD>)`, or `(build pending)` until it is uploaded, then a short **What to test** list in plain
 words, grouped by screen.
 
-## 0.2.10 (build pending)
+## 0.2.11 (build pending)
+
+Sign-in codes in boxes, like the web.
 
 **What to test**
+
+Sign in with a code
+
+- Choose Email me a code: the code now has its own boxes, four, a dash, then four, and the box for the next letter is highlighted. Type it, paste it (with or without the dash) or tap the code the keyboard suggests from Mail or Messages: it signs in as soon as the last box fills, with no button. A wrong code empties the boxes and says how many tries are left. Try it in dark mode and with a large text size too.
+
+Sign in with Google or Apple
+
+- Continue with Google or Apple when your Socio account uses a work email that isn't linked yet: Socio now emails a 6-digit code to your account's address, and the next screen says where it went (part of the address is hidden). Type or paste the code: it signs in as soon as the sixth digit is in, with no button. A wrong code empties the boxes and says how many tries are left. "Send a new code" waits 30 seconds after each email, and "Sign in another way" goes back to the other ways in.
+
+Chats
+
+- On Android, tap a link to a page in a socio's reply (for example a page in one of your Spaces): it now opens the page in the app, as it does on iPhone. A link to another website still opens in the browser, and pressing and holding a reply still shows its menu.
+
+## 0.2.10 (build 4033, 2026-11-28)
+
+Your two notes on 0.2.9: remove a workspace from this phone, and workspace logos that follow the web; plus reply reports and a full-screen Update Socio.
+
+**What to test**
+
+Your notes
+
+- Open the Workspaces list and press and hold a workspace: a menu shows Remove from this device (and Settings on the one that's open). It asks first, then signs you out of that workspace on this phone and deletes its copy here. Removing the open one switches to another workspace, or to Add a workspace if it was the last.
+- The same Remove from this device is at the bottom of Settings, under On this device.
+- A workspace that changes its logo on the web now shows the new logo in the Workspaces list and on Home the next time you open it, without adding it again. Setting it back to Socio's logo shows the default again.
 
 Chats
 
@@ -16,12 +42,6 @@ Chats
 Update Socio
 
 - The Update Socio screen now covers the whole screen on iPhone, down to the bottom edge.
-
-Workspaces
-
-- Open the Workspaces list and press and hold a workspace: a menu shows Remove from this device (and Settings on the one that's open). It asks first, then signs you out of that workspace on this phone and deletes its copy here. Removing the open one switches to another workspace, or to Add a workspace if it was the last.
-- The same Remove from this device is at the bottom of Settings, under On this device.
-- A workspace that changes its logo on the web now shows the new logo in the Workspaces list and on Home the next time you open it, without adding it again. Setting it back to Socio's logo shows the default again.
 
 ## 0.2.9 (build 3974, 2026-11-27)
 

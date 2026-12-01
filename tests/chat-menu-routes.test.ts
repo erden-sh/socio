@@ -113,6 +113,8 @@ it('refuses bad titles and leaves the chat as it was', async () => {
         expect(response.status, JSON.stringify(body)).toBe(400);
         expect(await response.json()).toEqual({
             error: 'Enter a title of 1 to 80 characters.',
+            code: 'workspace.title_length',
+            params: { max: 80 },
         });
     }
     // A good title with a bad model: the model's message.
@@ -121,11 +123,11 @@ it('refuses bad titles and leaves the chat as it was', async () => {
         inference: { backendId: 42 },
     });
     expect(badModel.status).toBe(400);
-    expect(await badModel.json()).toEqual({ error: 'Pick a model.' });
+    expect(await badModel.json()).toEqual({ error: 'Pick a model.', code: 'workspace.model_required' });
     // Neither a title nor a model: the model route's message, as before.
     const empty = await alice(`/conversations/${thread.id}`, 'PATCH', {});
     expect(empty.status).toBe(400);
-    expect(await empty.json()).toEqual({ error: 'Pick a model.' });
+    expect(await empty.json()).toEqual({ error: 'Pick a model.', code: 'workspace.model_required' });
     expect(workspace.thread(thread.id)).toMatchObject({ title: 'Keep me' });
     expect(workspace.thread(thread.id)?.renamed).toBeUndefined();
     // The model alone still works.

@@ -1,5 +1,6 @@
 {
     "title": "Card heading: what socios (AI agents) read to answer: pages, searches, datasets. \"Grounded\": used as the basis of an answer.",
+    "description": "Description under the What grounded chats card heading on the Knowledge page. \"Space\" is a product noun; \"the map\": the heatmap of reads per Space; \"recalls of the chat\": a socio looking back at earlier messages.",
     "none": "In place of the card's content while the analytics store has no numbers yet.",
     "removed-space": "In place of the name of a Space that was deleted. \"Space\" is a product noun.",
     "removed-page": "In place of the title of a page that was deleted.",
@@ -24,6 +25,9 @@
     "heatmap.more": "Heatmap legend: the dark end of the color scale.",
     "heatmap.top": "After the legend when not every Space fits: {{shown}} Spaces shown, out of {{total}}.",
     "pages.title": "Heading of the table of pages that grounded (were read for) the most chats.",
+    "pages.page": "Column heading: the page's title.",
+    "pages.space": "Column heading: the Space (a shared area of pages; product noun) the page is in.",
+    "pages.chats": "Column heading: in how many chats socios read the page.",
     "pages.turns": "Column heading: how many turns (answers from a socio) read the page.",
     "pages.last": "Column heading: when the page was last read by a socio."
 }

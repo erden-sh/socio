@@ -94,7 +94,7 @@ export async function prepareDataTransfer(
 ): Promise<DataTransferShape> {
     const { from, to } = parties;
     if (from === to) {
-        throw new DataError('A data space can’t move to its own owner.', 400);
+        throw new DataError('A data space can’t move to its own owner.', 400, 'dataspace.transfer_same_owner');
     }
     // Both locks, in one order, so two moves the other way round can't deadlock.
     const [first, second] = [from, to].sort();
@@ -145,6 +145,8 @@ export async function prepareDataTransfer(
                 throw new DataError(
                     `File ${row.id} can’t be opened with this server’s data keys, so nothing moved.`,
                     409,
+                    'dataspace.transfer_file_unreadable',
+                    { file: row.id },
                 );
             }
             const body = resealed.bytes;
@@ -158,7 +160,11 @@ export async function prepareDataTransfer(
             });
             await store.put(target, body);
             if ((await store.head(target))?.size !== body.length) {
-                throw new DataError('A file’s copy didn’t check out, so nothing moved. Try again.', 503);
+                throw new DataError(
+                    'A file’s copy didn’t check out, so nothing moved. Try again.',
+                    503,
+                    'dataspace.transfer_copy_failed',
+                );
             }
         }
     } catch (error) {
@@ -177,7 +183,11 @@ export async function prepareDataTransfer(
             }
             const now = transferFileRows(host.db, from).map(fingerprint).join('\n');
             if (now !== rows.map(fingerprint).join('\n')) {
-                throw new DataError('Their files changed while they were copied, so nothing moved. Try again.', 409);
+                throw new DataError(
+                    'Their files changed while they were copied, so nothing moved. Try again.',
+                    409,
+                    'dataspace.transfer_files_changed',
+                );
             }
             for (const id of transferDatasetIds(host.db, from)) {
                 const source = host.datasetPath({ id, ownerUserId: from });

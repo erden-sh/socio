@@ -1,1 +1,1 @@
-export * from '@socio/ui/components/collapsible';
+export * from '@erden-sh/ui/components/collapsible';

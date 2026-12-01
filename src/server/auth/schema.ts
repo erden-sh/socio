@@ -304,5 +304,73 @@ CREATE INDEX auth_social_nonce_expiresAt_idx ON auth_social_nonce(expiresAt);
 ALTER TABLE "auth_account" ADD COLUMN "linkEmail" text;
 CREATE UNIQUE INDEX auth_account_native_uq ON auth_account(providerId, accountId) WHERE providerId IN ('google-native', 'apple-native');`,
         },
+        {
+            // Google and Apple sign-in and linking on the website, through
+            // Socio's sign-in page. Its nonces live apart from the app's:
+            // version 17's purpose check allows only the app's purposes, and
+            // a table can't change its checks without being rebuilt. A row
+            // holds the nonce's SHA-256, the SHA-256 of the browser's binding
+            // cookie, where to go after (a same-origin path), and for a link
+            // the session that asked, and when its one redeem began (a flow
+            // gets one call to the cloud, whatever it answers). Only adds: the previous release
+            // ignores the table.
+            version: 18,
+            name: 'website google and apple sign-in',
+            phase: 'expand',
+            up: `CREATE TABLE auth_social_web_nonce(nonceHash TEXT PRIMARY KEY, bindHash TEXT NOT NULL UNIQUE, provider TEXT NOT NULL CHECK(provider IN ('google','apple')), purpose TEXT NOT NULL CHECK(purpose IN ('web-signin','web-link')), sessionId TEXT, next TEXT NOT NULL, createdAt INTEGER NOT NULL, expiresAt INTEGER NOT NULL, redeemStartedAt INTEGER, usedAt INTEGER);
+CREATE INDEX auth_social_web_nonce_expiresAt_idx ON auth_social_web_nonce(expiresAt);`,
+        },
+        {
+            // A Google or Apple link made by a verified email waits here, apart
+            // from auth_account, while its notice email goes out: no sign-in
+            // reads this table, so a pending link signs nobody in. It moves to
+            // auth_account only once the email was sent; one left behind (a
+            // crash while sending) expires and is cleared by the next attempt.
+            // One per subject and one per account and provider. Only adds: the
+            // previous release ignores the table.
+            version: 19,
+            name: 'pending automatic google and apple links',
+            phase: 'expand',
+            up: `CREATE TABLE auth_social_pending_link(id TEXT PRIMARY KEY, providerId TEXT NOT NULL CHECK(providerId IN ('google-native','apple-native')), accountId TEXT NOT NULL, userId TEXT NOT NULL REFERENCES auth_user(id) ON DELETE CASCADE, linkEmail TEXT, createdAt INTEGER NOT NULL, expiresAt INTEGER NOT NULL, UNIQUE(providerId, accountId), UNIQUE(userId, providerId));
+CREATE INDEX auth_social_pending_link_expiresAt_idx ON auth_social_pending_link(expiresAt);`,
+        },
+        {
+            // A pending link whose address the provider isn't the authority
+            // for waits on a code emailed to the account's address: the
+            // SHA-256 of its challenge id (the client holds the id), of the
+            // challenge and code together, and of what binds it to one client
+            // (the website's code cookie, the app's install id), which client
+            // (`web`, `app`), the wrong tries and the emails sent, and what
+            // the sign-in resumes with (the app's device as JSON, the
+            // website's next path). Only adds nullable columns: the previous
+            // release reads none of them and never sees a code row as a link.
+            version: 20,
+            name: 'email codes for pending google and apple links',
+            phase: 'expand',
+            up: `ALTER TABLE auth_social_pending_link ADD COLUMN challengeHash TEXT;
+ALTER TABLE auth_social_pending_link ADD COLUMN codeHash TEXT;
+ALTER TABLE auth_social_pending_link ADD COLUMN bindHash TEXT;
+ALTER TABLE auth_social_pending_link ADD COLUMN via TEXT CHECK(via IN ('web','app'));
+ALTER TABLE auth_social_pending_link ADD COLUMN tries INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE auth_social_pending_link ADD COLUMN sends INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE auth_social_pending_link ADD COLUMN sentAt INTEGER;
+ALTER TABLE auth_social_pending_link ADD COLUMN device TEXT;
+ALTER TABLE auth_social_pending_link ADD COLUMN next TEXT;
+CREATE INDEX auth_social_pending_link_challenge_idx ON auth_social_pending_link(challengeHash);`,
+        },
+        {
+            // A website sign-in's flow remembers what it redeemed and what it
+            // made: the SHA-256 of the result it took, and of the session it
+            // signed the browser in with. A second complete of the same return
+            // from that signed-in browser is sent on to the flow's `next`
+            // instead of being refused. Only adds nullable columns: the
+            // previous release reads neither.
+            version: 21,
+            name: 'website sign-in flows remember their result and session',
+            phase: 'expand',
+            up: `ALTER TABLE auth_social_web_nonce ADD COLUMN resultHash TEXT;
+ALTER TABLE auth_social_web_nonce ADD COLUMN sessionHash TEXT;
+CREATE INDEX auth_social_web_nonce_sessionHash_idx ON auth_social_web_nonce(sessionHash);`,
+        },
     ],
 };

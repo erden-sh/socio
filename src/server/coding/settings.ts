@@ -1,6 +1,8 @@
 import type { DatabaseSync } from 'node:sqlite';
 
 import { transaction } from '@socio/data/open';
+import { withErrorParams } from '@socio/foundation/http/error-body';
+import type { ErrorParams } from '@socio/shared/api-error';
 import { CODING_RETENTION_DAYS, type CodingSandboxSettingsView } from '@socio/shared/coding/coding-sessions';
 
 import {
@@ -22,7 +24,22 @@ import { SandboxSettingRows } from './infra/rows.js';
  * and new values.
  */
 
-export class SandboxSettingsError extends Error {}
+/**
+ * A refused change to Settings → Coding → Sandboxes: `code` is the answer's
+ * error code (`coding.<reason>`), `params` the values its English names,
+ * kept off the error's enumerable fields (`withErrorParams`).
+ */
+export class SandboxSettingsError extends Error {
+    constructor(
+        message: string,
+        readonly code: string,
+        params?: ErrorParams,
+        options?: ErrorOptions,
+    ) {
+        super(message, options);
+        withErrorParams(this, params);
+    }
+}
 
 /** A list as the setting keeps it: `name=host` entries, one space apart. */
 export const normalRegistries = (raw: string) => parseCodingRegistries(raw).map(registryAllowEntry).join(' ');
@@ -95,12 +112,14 @@ export class SandboxSettings {
     /** Saves an admin's change; `null` goes back to the default. */
     async save(input: unknown, by: string): Promise<CodingSandboxSettingsView> {
         if (typeof input !== 'object' || input === null || Array.isArray(input)) {
-            throw new SandboxSettingsError('Send the settings as JSON.');
+            throw new SandboxSettingsError('Send the settings as JSON.', 'coding.settings_not_json');
         }
         const body = input as Record<string, unknown>;
         const unknown = Object.keys(body).find((key) => key !== 'registries' && key !== 'retentionDays');
         if (unknown) {
-            throw new SandboxSettingsError(`Unknown setting: ${unknown.slice(0, 60)}.`);
+            throw new SandboxSettingsError(`Unknown setting: ${unknown.slice(0, 60)}.`, 'coding.setting_unknown', {
+                setting: unknown.slice(0, 60),
+            });
         }
         const changes: Array<[string, string | null]> = [];
         if ('registries' in body) {
@@ -108,23 +127,37 @@ export class SandboxSettings {
             if (value === null) {
                 changes.push(['registries', null]);
             } else if (typeof value !== 'string' || value.length > 4000) {
-                throw new SandboxSettingsError('Give the registries as name=host entries.');
+                throw new SandboxSettingsError(
+                    'Give the registries as name=host entries.',
+                    'coding.registries_invalid',
+                );
             } else {
                 let normal: string;
                 try {
                     normal = normalRegistries(value);
                 } catch (error) {
-                    throw new SandboxSettingsError(
-                        error instanceof Error
-                            ? error.message.replace(/^CODING_EGRESS_ALLOW: /, '')
-                            : 'Give the registries as name=host entries.',
-                        { cause: error },
-                    );
+                    // The parser's own words (a count, an entry): a generic code.
+                    throw error instanceof Error
+                        ? new SandboxSettingsError(
+                              error.message.replace(/^CODING_EGRESS_ALLOW: /, ''),
+                              'coding.registries_rejected',
+                              undefined,
+                              { cause: error },
+                          )
+                        : new SandboxSettingsError(
+                              'Give the registries as name=host entries.',
+                              'coding.registries_invalid',
+                              undefined,
+                              { cause: error },
+                          );
                 }
                 // An empty list would leave sandboxes no registry at all: say so
                 // by choosing the default (null) instead.
                 if (!normal) {
-                    throw new SandboxSettingsError('List at least one registry, or go back to the default.');
+                    throw new SandboxSettingsError(
+                        'List at least one registry, or go back to the default.',
+                        'coding.registries_empty',
+                    );
                 }
                 changes.push(['registries', normal]);
             }
@@ -141,6 +174,8 @@ export class SandboxSettings {
             ) {
                 throw new SandboxSettingsError(
                     `Keep workspaces ${CODING_RETENTION_DAYS.min} to ${CODING_RETENTION_DAYS.max} days.`,
+                    'coding.retention_out_of_range',
+                    { min: CODING_RETENTION_DAYS.min, max: CODING_RETENTION_DAYS.max },
                 );
             } else {
                 changes.push(['retentionDays', String(value)]);

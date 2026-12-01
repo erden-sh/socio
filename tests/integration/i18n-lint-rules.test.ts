@@ -32,8 +32,24 @@ const FILES: Record<string, string> = {
         '}',
         '',
     ].join('\n'),
+    // A module's manifest: its words are keys, or come from context.t.
+    'packages/client/src/modules/fake/module.ts': [
+        'export const fakeModule = {',
+        "    title: 'Fake lab',",
+        '    navLabel: `Lab`,',
+        "    description: 'modules.details:description.fake',",
+        '    commands: (context: { t: (key: string, values?: object) => string }, name: string) => [',
+        "        { id: 'fake:brew', label: `Brew with ${name}`, group: 'Actions' },",
+        "        { id: 'fake:ok', label: context.t('modules.details:commands.brew'), group: 'Actions' },",
+        "        { id: 'fake:data', label: name, keywords: ['brew'], group: 'Actions' },",
+        '    ],',
+        '};',
+        '',
+    ].join('\n'),
+    // The same properties outside a manifest, in a covered folder: not flagged.
+    'packages/client/src/modules/chat/palette-data.ts': "export const brew = { title: 'Fake lab', label: 'Brew' };\n",
     // Outside the ratchet's folders: literal text is still allowed.
-    'packages/client/src/modules/schedules/Literal.tsx': 'export const A = () => <p title="Help">Hello there</p>;\n',
+    'packages/client/src/views/Literal.tsx': 'export const A = () => <p title="Help">Hello there</p>;\n',
     'packages/client/src/modules/chat/translate.tsx': [
         "import i18n from 'i18next';",
         "import { useTranslation } from 'react-i18next';",
@@ -117,13 +133,22 @@ describe('socio/no-literal-text', () => {
         expect(of(`${LANGUAGE}/Fine.tsx`)).toEqual([]);
     });
 
+    it('flags a module manifest’s titles, labels and descriptions given as text, not keys or context.t', () => {
+        expect(of('packages/client/src/modules/fake/module.ts')).toEqual([
+            '2: no-literal-text: Give title a key (modules, modules.details) or words from context.t (docs/I18N.md).',
+            '3: no-literal-text: Give navLabel a key (modules, modules.details) or words from context.t (docs/I18N.md).',
+            '6: no-literal-text: Give label a key (modules, modules.details) or words from context.t (docs/I18N.md).',
+        ]);
+        expect(of('packages/client/src/modules/chat/palette-data.ts')).toEqual([]);
+    });
+
     it('isn’t on outside the folders it lists', () => {
-        expect(of('packages/client/src/modules/schedules/Literal.tsx')).toEqual([]);
+        expect(of('packages/client/src/views/Literal.tsx')).toEqual([]);
     });
 
     it('covers all of Settings (Settings › Language first), and its list only grows', () => {
         const { overrides } = JSON.parse(readFileSync(join(root, '.oxlintrc.json'), 'utf8')) as {
-            overrides: { files: string[]; rules: Record<string, unknown> }[];
+            overrides: { files: string[]; excludeFiles?: string[]; rules: Record<string, unknown> }[];
         };
         const folders = overrides
             .filter((entry) => 'socio/no-literal-text' in entry.rules)
@@ -135,6 +160,34 @@ describe('socio/no-literal-text', () => {
         expect(folders).toContain('packages/client/src/modules/rooms/**');
         expect(folders).toContain('packages/client/src/modules/spaces/**');
         expect(folders).toContain('packages/client/src/modules/operations/**');
+        expect(folders).toContain('packages/client/src/modules/schedules/**');
+        expect(folders).toContain('packages/client/src/modules/runs/**');
+        expect(folders).toContain('packages/client/src/modules/activity/**');
+        expect(folders).toContain('packages/client/src/modules/coding/**');
+        expect(folders).toContain('packages/client/src/modules/operator/**');
+        expect(folders).toContain('packages/client/src/modules/dataspace/**');
+        expect(folders).toContain('packages/client/src/modules/media/**');
+        expect(folders).toContain('packages/client/src/modules/computers/**');
+        expect(folders).toContain('packages/client/src/modules/ask/**');
+        expect(folders).toContain('packages/client/src/modules/telegram/**');
+        expect(folders).toContain('packages/client/src/modules/voice/**');
+        expect(folders).toContain('packages/client/src/components/confirm-delete.tsx');
+        expect(folders).toContain('packages/client/src/components/charts/SeriesChart.tsx');
+        expect(folders).toContain('packages/client/src/components/infinite-list/InfiniteList.tsx');
+        expect(folders).toContain('packages/client/src/modules/whats-new/**');
+        expect(folders).toContain('packages/client/src/modules/dots/**');
+        expect(folders).toContain('packages/client/src/modules/agents/**');
+        expect(folders).toContain('packages/client/src/modules/learning/**');
+        expect(folders).toContain('packages/client/src/modules/memories/**');
+        expect(folders).toContain('packages/client/src/modules/onboarding/**');
+        expect(folders).toContain('packages/client/src/modules/docs/**');
+        expect(folders).toContain('packages/client/src/modules/help/**');
+        // Every file of a listed folder is in: the embedded plugin's frame was the last left out.
+        expect(
+            overrides
+                .filter((entry) => 'socio/no-literal-text' in entry.rules)
+                .flatMap((entry) => entry.excludeFiles ?? []),
+        ).toEqual([]);
         expect(folders.some((glob) => `${LANGUAGE}/`.startsWith(glob.replace(/\*\*$/, '')))).toBe(true);
     });
 });

@@ -2,6 +2,7 @@ import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 
 import type { AppEnv } from '@socio/foundation/http/app-env';
+import { errorBody, errorParamsOf } from '@socio/foundation/http/error-body';
 import { SPACE_MEMORY_TEXT_MAX, SPACE_ROLES } from '@socio/shared/space-memory';
 
 import { SpaceMemoryError, type SpaceMemoryShape } from '../memory/contract.js';
@@ -9,6 +10,13 @@ import { SpaceMemoryError, type SpaceMemoryShape } from '../memory/contract.js';
 import { SpaceAccessError, type SpaceAccessShape } from './contract.js';
 
 const TEXT_ERROR = `An entry is between 1 and ${SPACE_MEMORY_TEXT_MAX.toLocaleString('en')} characters.`;
+/** The refusal of an entry's text, with its code (docs/I18N.md, "Error codes"). */
+const textError = { error: TEXT_ERROR, code: 'spaces.memory_text_length', params: { max: SPACE_MEMORY_TEXT_MAX } };
+/** A Space memory refusal's body: its English, and its code when it has one. */
+const memoryRefusal = (error: Error & { readonly code?: unknown }) =>
+    typeof error.code === 'string'
+        ? errorBody(error.message, error.code, errorParamsOf(error))
+        : { error: error.message };
 const text = z.string().trim().min(1).max(SPACE_MEMORY_TEXT_MAX);
 const proposed = z.object({ text }).strict();
 const approved = z.object({ text: text.optional() }).strict();
@@ -25,8 +33,12 @@ export function spaceMemoryRoutes(service: SpaceMemoryShape, access: SpaceAccess
     const app = new Hono<AppEnv>();
     const body = async (c: Context<AppEnv>) => c.req.json().catch(() => null);
     const refused = (c: Context<AppEnv>, error: unknown) => {
-        if (error instanceof SpaceMemoryError || error instanceof SpaceAccessError) {
-            return c.json({ error: error.message }, error.status);
+        if (error instanceof SpaceAccessError) {
+            return c.json(errorBody(error.message, error.code, errorParamsOf(error)), error.status);
+        }
+        // Space memory's own refusals carry their code (SpaceMemoryError); one without answers its English alone.
+        if (error instanceof SpaceMemoryError) {
+            return c.json(memoryRefusal(error), error.status);
         }
         throw error;
     };
@@ -50,7 +62,7 @@ export function spaceMemoryRoutes(service: SpaceMemoryShape, access: SpaceAccess
         answer(async (c, user, spaceId) => {
             const parsed = proposed.safeParse(await body(c));
             if (!parsed.success) {
-                return c.json({ error: TEXT_ERROR }, 400);
+                return c.json(textError, 400);
             }
             const made = await service.propose(spaceId, user, parsed.data);
             return c.json(made, 201);
@@ -66,7 +78,7 @@ export function spaceMemoryRoutes(service: SpaceMemoryShape, access: SpaceAccess
         answer(async (c, user, spaceId) => {
             const parsed = proposed.safeParse(await body(c));
             if (!parsed.success) {
-                return c.json({ error: TEXT_ERROR }, 400);
+                return c.json(textError, 400);
             }
             return service.propose(spaceId, user, {
                 text: parsed.data.text,
@@ -90,7 +102,7 @@ export function spaceMemoryRoutes(service: SpaceMemoryShape, access: SpaceAccess
         answer(async (c, user, spaceId) => {
             const parsed = approved.safeParse((await body(c)) ?? {});
             if (!parsed.success) {
-                return c.json({ error: TEXT_ERROR }, 400);
+                return c.json(textError, 400);
             }
             return service.approve(spaceId, c.req.param('id')!, user, parsed.data);
         }),
@@ -114,7 +126,7 @@ export function spaceMemoryRoutes(service: SpaceMemoryShape, access: SpaceAccess
         answer(async (c, user, spaceId) => {
             const parsed = roled.safeParse(await body(c));
             if (!parsed.success) {
-                return c.json({ error: 'Choose editor or member.' }, 400);
+                return c.json({ error: 'Choose editor or member.', code: 'spaces.role_choice' }, 400);
             }
             await access.setRole(spaceId, user, c.req.param('userId')!, parsed.data.role);
             return access.people(spaceId, user);
@@ -133,7 +145,7 @@ export function spaceMemoryRoutes(service: SpaceMemoryShape, access: SpaceAccess
         answer(async (c, user, spaceId) => {
             const parsed = opened.safeParse(await body(c));
             if (!parsed.success) {
-                return c.json({ error: 'Say whether it is members only.' }, 400);
+                return c.json({ error: 'Say whether it is members only.', code: 'spaces.members_only_input' }, 400);
             }
             await access.setMembersOnly(spaceId, user, parsed.data.membersOnly);
             return access.canRead(spaceId, user) ? access.people(spaceId, user) : { ok: true };

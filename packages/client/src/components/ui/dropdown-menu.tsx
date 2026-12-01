@@ -1,1 +1,1 @@
-export * from '@socio/ui/components/dropdown-menu';
+export * from '@erden-sh/ui/components/dropdown-menu';

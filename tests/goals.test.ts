@@ -562,6 +562,6 @@ it('keeps comments to the person’s own open goals, in length and number', asyn
     // A closed goal takes none.
     await f.tool('goal_update')({ goalId: goal.id, status: 'cancelled' });
     await expect(f.platform.goals.comment('alice', undefined, goal.id, 'Late')).rejects.toThrow(
-        'This goal is cancelled.',
+        'This goal is canceled.',
     );
 });

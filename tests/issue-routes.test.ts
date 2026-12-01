@@ -233,18 +233,25 @@ it('lets members edit only their own issue’s title and body while in triage', 
 it('rejects unknown statuses, priorities, kinds, areas, labels and fields', async () => {
     const { alice, bob } = await fixture();
     await alice('/issues', 'POST', { title: 'Valid issue' });
-    for (const [change, error] of [
-        [{ status: 'closed' }, 'Unknown status.'],
-        [{ priority: 'urgent' }, 'Unknown priority.'],
-        [{ kind: 'epic' }, 'Unknown kind.'],
-        [{ area: 'kitchen' }, 'Unknown area.'],
-        [{ labels: ['wat'] }, 'Unknown labels.'],
-        [{ owner: 'alice' }, 'Unknown field: owner.'],
-        [{ title: 'x' }, 'Enter a title of 3 to 200 characters.'],
+    // Each with its code (docs/I18N.md, "Error codes") and what the English names.
+    for (const [change, body] of [
+        [{ status: 'closed' }, { error: 'Unknown status.', code: 'issues.unknown_value', params: { field: 'status' } }],
+        [
+            { priority: 'urgent' },
+            { error: 'Unknown priority.', code: 'issues.unknown_value', params: { field: 'priority' } },
+        ],
+        [{ kind: 'epic' }, { error: 'Unknown kind.', code: 'issues.unknown_value', params: { field: 'kind' } }],
+        [{ area: 'kitchen' }, { error: 'Unknown area.', code: 'issues.unknown_value', params: { field: 'area' } }],
+        [{ labels: ['wat'] }, { error: 'Unknown labels.', code: 'issues.unknown_value', params: { field: 'labels' } }],
+        [
+            { owner: 'alice' },
+            { error: 'Unknown field: owner.', code: 'issues.unknown_field', params: { fields: 'owner' } },
+        ],
+        [{ title: 'x' }, { error: 'Enter a title of 3 to 200 characters.', code: 'issues.title_length' }],
     ] as const) {
         const response = await alice('/issues/1', 'PATCH', change);
         expect(response.status).toBe(400);
-        expect(await json(response)).toEqual({ error: error });
+        expect(await json(response)).toEqual(body);
     }
     expect((await bob('/issues', 'POST', { title: 'no', kind: 'epic' })).status).toBe(400);
     expect((await bob('/issues?status=closed')).status).toBe(400);
@@ -255,7 +262,9 @@ it('lets only admins delete issues', async () => {
     const { alice, bob, platform } = await fixture();
     const { issue } = await json<IssueDetail>(bob('/issues', 'POST', { title: 'Delete me' }));
     await bob('/issues/1/comments', 'POST', { body: 'A comment.' });
-    expect((await bob('/issues/1', 'DELETE')).status).toBe(403);
+    const refused = await bob('/issues/1', 'DELETE');
+    expect(refused.status).toBe(403);
+    expect(await json(refused)).toEqual({ error: 'Only an admin can change this.', code: 'issues.admin_only' });
     expect((await alice('/issues/1', 'DELETE')).status).toBe(200);
     expect((await alice('/issues/1')).status).toBe(404);
     expect(await platform.board.issues.comments(issue.id)).toEqual([]);

@@ -7,6 +7,7 @@ import { useTranslation } from '@socio/i18n/react';
 import { roomsOn } from '@socio/shared/rooms/room-view';
 import { MAX_CHAT_TITLE, type Conversation, type ConversationDeletion, type DeleteBlocker } from '@socio/shared/types';
 
+import { useErrorText } from '../../i18n/error-text';
 import { onDemand, useOnDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
 import { showInHeaderMenu, useHeaderMenu } from '../../shell/header-menu';
@@ -69,6 +70,7 @@ export function useChatTitle(thread: Conversation) {
 /** Saves a new title: trimmed; empty or unchanged keeps the old one. */
 function useRename(thread: Conversation) {
     const { t } = useTranslation(['chat.menu']);
+    const errorText = useErrorText();
     const shell = useShell();
     return async (value: string) => {
         const title = value.trim().slice(0, MAX_CHAT_TITLE);
@@ -82,7 +84,7 @@ function useRename(thread: Conversation) {
             });
             await shell.refresh();
         } catch (cause) {
-            toast.error(cause instanceof Error ? cause.message : t('chat.menu:errors.rename'));
+            toast.error(errorText(cause, t('chat.menu:errors.rename')));
         } finally {
             setPending(thread.id, undefined);
         }
@@ -177,6 +179,7 @@ function useDeletion(id: string, active: boolean) {
  */
 function useDeleteChat() {
     const { t } = useTranslation(['chat.menu']);
+    const errorText = useErrorText();
     const shell = useShell();
     const navigate = useNavigate();
     const openChat = useMatch('/chats/:threadId')?.params.threadId;
@@ -185,7 +188,7 @@ function useDeleteChat() {
             await api(`/conversations/${encodeURIComponent(thread.id)}`, 'DELETE');
         } catch (cause) {
             onSettled();
-            toast.error(cause instanceof Error ? cause.message : t('chat.menu:errors.delete'));
+            toast.error(errorText(cause, t('chat.menu:errors.delete')));
             return false;
         }
         onSettled();
@@ -251,6 +254,7 @@ function DeleteChatConfirm({
  */
 export function useArchiveChat() {
     const { t } = useTranslation(['chat.menu']);
+    const errorText = useErrorText();
     const shell = useShell();
     const navigate = useNavigate();
     const openChat = useMatch('/chats/:threadId')?.params.threadId;
@@ -261,13 +265,7 @@ export function useArchiveChat() {
             });
             return true;
         } catch (cause) {
-            toast.error(
-                cause instanceof Error
-                    ? cause.message
-                    : archived
-                      ? t('chat.menu:errors.archive')
-                      : t('chat.menu:errors.unarchive'),
-            );
+            toast.error(errorText(cause, archived ? t('chat.menu:errors.archive') : t('chat.menu:errors.unarchive')));
             return false;
         }
     };

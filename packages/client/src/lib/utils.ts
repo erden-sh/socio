@@ -1,1 +1,1 @@
-export { cn } from '@socio/ui/utils';
+export { cn } from '@erden-sh/ui/utils';

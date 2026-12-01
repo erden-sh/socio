@@ -12,12 +12,17 @@
 //   url=https://github.com/anomalyco/opencode/releases/download/v<version>/<asset>
 //   fetched=<YYYY-MM-DD>         when the checksum was taken
 //   verified=<one line>          how it was checked
+//   arm64_asset=opencode-linux-arm64.tar.gz
+//   arm64_sha256=<64 lowercase hex>
+//   arm64_url=https://github.com/anomalyco/opencode/releases/download/v<version>/<arm64_asset>
+//                                the same release's arm64 archive, for the
+//                                arm64 image (release-images.yml)
 //
 // Every key is required once; any other key is refused.
 
 export const OPENCODE_PIN_PATH = 'deployment/coding/opencode.pin';
 export const OPENCODE_RELEASES = 'https://github.com/anomalyco/opencode/releases/download';
-const KEYS = ['version', 'asset', 'sha256', 'url', 'fetched', 'verified'];
+const KEYS = ['version', 'asset', 'sha256', 'url', 'fetched', 'verified', 'arm64_asset', 'arm64_sha256', 'arm64_url'];
 
 /** The pin as data, or an Error naming what is wrong. */
 export function parseOpencodePin(text) {
@@ -62,6 +67,16 @@ export function parseOpencodePin(text) {
     if (pin.url !== url) {
         throw new Error(`the OpenCode pin url must be ${url}`);
     }
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]*\.tar\.gz$/.test(pin.arm64_asset)) {
+        throw new Error('the OpenCode pin arm64_asset must be a .tar.gz file name');
+    }
+    if (!/^[0-9a-f]{64}$/.test(pin.arm64_sha256)) {
+        throw new Error('the OpenCode pin arm64_sha256 must be 64 lowercase hex digits');
+    }
+    const arm64Url = `${OPENCODE_RELEASES}/v${pin.version}/${pin.arm64_asset}`;
+    if (pin.arm64_url !== arm64Url) {
+        throw new Error(`the OpenCode pin arm64_url must be ${arm64Url}`);
+    }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(pin.fetched)) {
         throw new Error('the OpenCode pin fetched date must be YYYY-MM-DD');
     }
@@ -70,16 +85,21 @@ export function parseOpencodePin(text) {
 
 /**
  * The coding Dockerfile's defaults: `ARG OPENCODE_VERSION=…` and the asset
- * named at the end of `ARG OPENCODE_URL=…`.
+ * named at the end of `ARG OPENCODE_URL=…` and `ARG OPENCODE_ARM64_URL=…`.
  */
 export function dockerfileOpencode(dockerfile) {
     const version = /^ARG OPENCODE_VERSION=(\S+)$/m.exec(dockerfile)?.[1];
     const url = /^ARG OPENCODE_URL=(\S+)$/m.exec(dockerfile)?.[1];
     const asset = url?.split('/').pop();
+    const arm64Url = /^ARG OPENCODE_ARM64_URL=(\S+)$/m.exec(dockerfile)?.[1];
+    const arm64Asset = arm64Url?.split('/').pop();
     if (!version || !url || !asset) {
         throw new Error('coding.Dockerfile has no ARG OPENCODE_VERSION or OPENCODE_URL default');
     }
-    return { version, url, asset };
+    if (!arm64Url || !arm64Asset) {
+        throw new Error('coding.Dockerfile has no ARG OPENCODE_ARM64_URL default');
+    }
+    return { version, url, asset, arm64Url, arm64Asset };
 }
 
 /** The pin, checked against the Dockerfile it is for. */
@@ -94,6 +114,14 @@ export function checkOpencodePin(pinText, dockerfile) {
     }
     if (image.url.replace('${OPENCODE_VERSION}', image.version) !== pin.url) {
         throw new Error('the OpenCode pin url is not coding.Dockerfile’s');
+    }
+    if (pin.arm64_asset !== image.arm64Asset) {
+        throw new Error(
+            `the OpenCode pin is for ${pin.arm64_asset}, coding.Dockerfile downloads ${image.arm64Asset} on arm64`,
+        );
+    }
+    if (image.arm64Url.replace('${OPENCODE_VERSION}', image.version) !== pin.arm64_url) {
+        throw new Error('the OpenCode pin arm64_url is not coding.Dockerfile’s');
     }
     return pin;
 }

@@ -184,7 +184,7 @@ function ThemesCard({ answer }: { answer: OpsThemes | undefined }) {
                                         ? t('operations.themes:themes.series-topic', { topic: theme.topic })
                                         : t('operations.themes:themes.chart-all')
                                 }
-                                xName="week"
+                                xBucket="week"
                                 yName={t('operations.themes:themes.axis')}
                                 points={facts.weeks.map((at, index) => ({
                                     label: bucketLabel(at, 'week', answer.window.timeZone),

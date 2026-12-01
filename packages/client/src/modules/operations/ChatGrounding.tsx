@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from '@socio/i18n/react';
 import type { OpsChatGrounding } from '@socio/shared/operations/operations-grounding';
 
+import { useErrorText } from '../../i18n/error-text';
 import { useOnDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
 
@@ -41,6 +42,7 @@ export function ChatGrounding({ threadId, via }: { threadId: string; via: string
 
 function Refs({ threadId, via }: { threadId: string; via: string }) {
     const { t } = useTranslation(['operations.chat-grounding', 'operations']);
+    const message = useErrorText();
     const ready = useOnDemand(['operations.chat-grounding']);
     const { timeZone } = useOpsSettings();
     const [answer, setAnswer] = useState<OpsChatGrounding | null>();
@@ -56,11 +58,11 @@ function Refs({ threadId, via }: { threadId: string; via: string }) {
             .then((found) => !controller.signal.aborted && setAnswer(found))
             .catch((e: unknown) => {
                 if (!controller.signal.aborted) {
-                    setError(e instanceof Error ? e.message : t('operations:load-failed'));
+                    setError(message(e, t('operations:load-failed')));
                 }
             });
         return () => controller.abort();
-    }, [threadId, via, t]);
+    }, [threadId, via, t, message]);
     if (error) {
         return (
             <p role="alert" className="m-0 mt-3 text-destructive">

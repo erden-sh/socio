@@ -120,6 +120,10 @@ const FIXED_HEIGHTS: Record<string, readonly string[]> = {
     'screens/swipe-row.tsx': ["'100%'", 'look.circle'],
     // The system's hairline between grouped rows.
     'ui/grouped.tsx': ['StyleSheet.hairlineWidth'],
+    // A one-time code's boxes (CB-575): one row of single symbols, its height from the symbols' size
+    // at the font scale (codeBoxMetrics, never under the Field's 44 pt), the hidden field over it,
+    // and the separator's 2 pt minus stroke.
+    'ui/code-boxes.tsx': ['height', 'metrics.height', '2', 'metrics.height'],
     // A dataset table's rows (CB-469): its sticky column and the scrolled cells share one height,
     // scaled with the text size, one line a cell; and the calendar's time grid, an hour a band, an
     // entry as tall as its time (at least a line of its title, cut short).

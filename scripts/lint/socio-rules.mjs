@@ -256,9 +256,15 @@ const hermesRule = {
 // in it, and the attributes people read or hear (aria-label, title,
 // placeholder, alt, label) given a literal. On only for the folders listed in
 // its .oxlintrc.json override: the list grows as surfaces migrate, and never
-// shrinks (tests/integration/i18n-lint.test.ts).
+// shrinks (tests/integration/i18n-lint.test.ts). In a module's manifest
+// (`modules/<id>/module.ts` or `.tsx`), it also flags the words the shell
+// shows given as text: a title, label or description must be a key
+// (`modules:title.chat`) or come from `context.t`.
 const LETTER = /\p{L}/u;
 const READ_ATTRIBUTES = new Set(['aria-label', 'aria-description', 'title', 'placeholder', 'alt', 'label']);
+const MANIFEST_FILE = /[\\/]modules[\\/][^\\/]+[\\/]module\.tsx?$/;
+const MANIFEST_TEXT = new Set(['title', 'memberTitle', 'navLabel', 'description', 'memberDescription', 'label']);
+const I18N_KEY = /^[a-z][a-z0-9.-]*:[A-Za-z0-9_.-]+$/;
 
 /** A string the code spells out: a literal, or a template with no substitutions. */
 const literalText = (node) => {
@@ -271,6 +277,12 @@ const literalText = (node) => {
     return null;
 };
 
+/** The text a template spells out around its substitutions (`New chat with ${name}`), or a literal's. */
+const spelledOut = (node) =>
+    node?.type === 'TemplateLiteral'
+        ? node.quasis.map((quasi) => quasi.value.cooked ?? '').join(' ')
+        : literalText(node);
+
 const noLiteralTextRule = {
     meta: {
         type: 'problem',
@@ -278,11 +290,27 @@ const noLiteralTextRule = {
         messages: {
             text: 'Translate this text: t() from useTranslation() (docs/I18N.md).',
             attribute: 'Translate {{name}}: t() from useTranslation() (docs/I18N.md).',
+            manifest: 'Give {{name}} a key (modules, modules.details) or words from context.t (docs/I18N.md).',
         },
         schema: [],
     },
     create(context) {
+        const manifest = MANIFEST_FILE.test(context.filename ?? context.getFilename?.() ?? '');
         return {
+            Property(node) {
+                if (
+                    !manifest ||
+                    node.computed ||
+                    node.key?.type !== 'Identifier' ||
+                    !MANIFEST_TEXT.has(node.key.name)
+                ) {
+                    return;
+                }
+                const text = spelledOut(node.value);
+                if (text !== null && LETTER.test(text) && !I18N_KEY.test(text)) {
+                    context.report({ node: node.value, messageId: 'manifest', data: { name: node.key.name } });
+                }
+            },
             JSXText(node) {
                 if (LETTER.test(node.value)) {
                     context.report({ node, messageId: 'text' });

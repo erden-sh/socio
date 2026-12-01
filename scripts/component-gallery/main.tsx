@@ -1,3 +1,70 @@
+import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+    AlertDialogTrigger,
+} from '@erden-sh/ui/components/alert-dialog';
+import { Avatar, AvatarFallback } from '@erden-sh/ui/components/avatar';
+import { Badge } from '@erden-sh/ui/components/badge';
+import {
+    Breadcrumb,
+    BreadcrumbItem,
+    BreadcrumbList,
+    BreadcrumbPage,
+    BreadcrumbSeparator,
+} from '@erden-sh/ui/components/breadcrumb';
+import { Button } from '@erden-sh/ui/components/button';
+import { Card, CardAction, CardDescription, CardHeader, CardTitle } from '@erden-sh/ui/components/card';
+import { Checkbox } from '@erden-sh/ui/components/checkbox';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@erden-sh/ui/components/collapsible';
+import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from '@erden-sh/ui/components/command';
+import {
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogHeader,
+    DialogTitle,
+    DialogTrigger,
+} from '@erden-sh/ui/components/dialog';
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuTrigger,
+} from '@erden-sh/ui/components/dropdown-menu';
+import { Input } from '@erden-sh/ui/components/input';
+import { Popover, PopoverContent, PopoverTrigger } from '@erden-sh/ui/components/popover';
+import { ScrollArea } from '@erden-sh/ui/components/scroll-area';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@erden-sh/ui/components/select';
+import { Separator } from '@erden-sh/ui/components/separator';
+import {
+    Sheet,
+    SheetContent,
+    SheetDescription,
+    SheetHeader,
+    SheetTitle,
+    SheetTrigger,
+} from '@erden-sh/ui/components/sheet';
+import {
+    Sidebar,
+    SidebarContent,
+    SidebarMenu,
+    SidebarMenuButton,
+    SidebarMenuItem,
+    SidebarProvider,
+} from '@erden-sh/ui/components/sidebar';
+import { Skeleton } from '@erden-sh/ui/components/skeleton';
+import { Toaster } from '@erden-sh/ui/components/sonner';
+import { Switch } from '@erden-sh/ui/components/switch';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@erden-sh/ui/components/table';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@erden-sh/ui/components/tabs';
+import { Textarea } from '@erden-sh/ui/components/textarea';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@erden-sh/ui/components/tooltip';
 import { useState, type CSSProperties, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { toast } from 'sonner';
@@ -10,73 +77,6 @@ import {
     type ColorMode,
     type ThemeId,
 } from '@socio/shared/settings/appearance';
-import {
-    AlertDialog,
-    AlertDialogAction,
-    AlertDialogCancel,
-    AlertDialogContent,
-    AlertDialogDescription,
-    AlertDialogFooter,
-    AlertDialogHeader,
-    AlertDialogTitle,
-    AlertDialogTrigger,
-} from '@socio/ui/components/alert-dialog';
-import { Avatar, AvatarFallback } from '@socio/ui/components/avatar';
-import { Badge } from '@socio/ui/components/badge';
-import {
-    Breadcrumb,
-    BreadcrumbItem,
-    BreadcrumbList,
-    BreadcrumbPage,
-    BreadcrumbSeparator,
-} from '@socio/ui/components/breadcrumb';
-import { Button } from '@socio/ui/components/button';
-import { Card, CardAction, CardDescription, CardHeader, CardTitle } from '@socio/ui/components/card';
-import { Checkbox } from '@socio/ui/components/checkbox';
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@socio/ui/components/collapsible';
-import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from '@socio/ui/components/command';
-import {
-    Dialog,
-    DialogContent,
-    DialogDescription,
-    DialogHeader,
-    DialogTitle,
-    DialogTrigger,
-} from '@socio/ui/components/dialog';
-import {
-    DropdownMenu,
-    DropdownMenuContent,
-    DropdownMenuItem,
-    DropdownMenuTrigger,
-} from '@socio/ui/components/dropdown-menu';
-import { Input } from '@socio/ui/components/input';
-import { Popover, PopoverContent, PopoverTrigger } from '@socio/ui/components/popover';
-import { ScrollArea } from '@socio/ui/components/scroll-area';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@socio/ui/components/select';
-import { Separator } from '@socio/ui/components/separator';
-import {
-    Sheet,
-    SheetContent,
-    SheetDescription,
-    SheetHeader,
-    SheetTitle,
-    SheetTrigger,
-} from '@socio/ui/components/sheet';
-import {
-    Sidebar,
-    SidebarContent,
-    SidebarMenu,
-    SidebarMenuButton,
-    SidebarMenuItem,
-    SidebarProvider,
-} from '@socio/ui/components/sidebar';
-import { Skeleton } from '@socio/ui/components/skeleton';
-import { Toaster } from '@socio/ui/components/sonner';
-import { Switch } from '@socio/ui/components/switch';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@socio/ui/components/table';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@socio/ui/components/tabs';
-import { Textarea } from '@socio/ui/components/textarea';
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@socio/ui/components/tooltip';
 
 import logo from '../../public/favicon.svg?inline';
 

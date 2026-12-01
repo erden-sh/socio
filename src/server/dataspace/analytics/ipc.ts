@@ -3,6 +3,8 @@
  * over IPC in child mode. Each job names the dataset file the app already
  * authorized and the caps it runs under.
  */
+import type { ErrorParams } from '@socio/shared/api-error';
+
 import type { AnalyticalTable, StagedPart } from './declare.js';
 
 /** What every DuckDB job runs with (`DataLimits`' analytics settings). */
@@ -49,4 +51,4 @@ export interface StageAnswer {
 
 export type WorkerReply =
     | { id: number; ok: true; value: unknown }
-    | { id: number; ok: false; status: number; error: string };
+    | { id: number; ok: false; status: number; error: string; code?: string; params?: ErrorParams };

@@ -1,4 +1,5 @@
 import { useLoadMoreSentinel } from '../../components/infinite-list/use-load-more-sentinel';
+import { useOnDemand } from '../../i18n/on-demand';
 
 import { ReleaseCard } from './ReleaseCard';
 import { useWhatsNew } from './use-whats-new';
@@ -29,12 +30,15 @@ export function ReleaseCardSkeleton() {
  * near (an IntersectionObserver), with skeletons while it does. The header
  * shows the same list. Home passes a `limit` to show only the most recent
  * cards and a link to the rest (CB-333), so it never loads the next page.
+ * The cards' words load on demand (`whats-new`): skeletons until they're in.
  */
 export function ReleaseFeed({ onOpen, limit }: { onOpen?: () => void; limit?: number }) {
-    const { releases, loading, hasMore, loadMore } = useWhatsNew();
+    const { releases, loading: fetching, hasMore, loadMore } = useWhatsNew();
+    const worded = useOnDemand(['whats-new']);
+    const loading = fetching || (!worded && releases.length > 0);
     const capped = limit !== undefined;
     const sentinel = useLoadMoreSentinel(hasMore && !loading && !capped, loadMore);
-    const shown = capped ? releases.slice(0, limit) : releases;
+    const shown = !worded ? [] : capped ? releases.slice(0, limit) : releases;
     return (
         <div data-slot="release-feed" aria-busy={loading} className="grid grid-cols-1 gap-2">
             {shown.map((release) => (

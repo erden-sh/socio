@@ -268,6 +268,7 @@ async function compatibleRound(deltas: Array<Record<string, unknown>>, usage?: R
         baseUrl: 'https://unused.invalid/v1',
         model: 'qwen',
         capabilities: { acceptsImages: false },
+        wireApi: 'chat',
     });
     const entries: TraceEntry[] = [];
     const tracer = new TurnTracer((entry) => entries.push(entry));

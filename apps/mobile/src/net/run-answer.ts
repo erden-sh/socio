@@ -20,7 +20,7 @@ import { failureOf } from './reconnect';
 // - 413 (too long), 403 (refused) and 404 or 410 (the chat is gone) go to
 //   `unsent`;
 // - a 400 is the message's content (an attachment the server can't take,
-//   `ContentError`, which has no code yet): with attachments it re-uploads
+//   `ContentError`, with a `turns.*` code): with attachments it re-uploads
 //   them once, then goes to `unsent`;
 // - a 429 (`cycle_rate`: too many messages this minute) waits out
 //   `Retry-After`, a minute when the answer has none, holding the lane;

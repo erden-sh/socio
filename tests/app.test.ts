@@ -103,6 +103,7 @@ describe('API boundaries', () => {
             expect(response.status).toBe(403);
             expect(await response.json()).toEqual({
                 error: 'Cross-origin requests are not allowed.',
+                code: 'http.cross_origin',
             });
         },
     );
@@ -119,6 +120,7 @@ describe('API boundaries', () => {
         expect(response.status).toBe(403);
         expect(await response.json()).toEqual({
             error: 'Cross-site requests are not allowed.',
+            code: 'http.cross_site',
         });
     });
     it('rejects same-site requests: a sibling subdomain is another site here', async () => {
@@ -138,6 +140,7 @@ describe('API boundaries', () => {
             expect(response.status).toBe(403);
             expect(await response.json()).toEqual({
                 error: 'Cross-site requests are not allowed.',
+                code: 'http.cross_site',
             });
         }
     });
@@ -169,7 +172,7 @@ describe('API boundaries', () => {
             },
         });
         expect(response.status).toBe(403);
-        expect(await response.json()).toEqual({ error: 'Unrecognized host.' });
+        expect(await response.json()).toEqual({ error: 'Unrecognized host.', code: 'http.unknown_host' });
     });
     it('does not widen access when an explicit origin list contains only blank entries', async () => {
         const { app } = fixture(resolveAppOrigins(' , ', 'development'));

@@ -1,0 +1,131 @@
+{
+    "title": "Updates",
+    "description": "Releases newer than this server, from the release feed you set below. Read each one’s Upgrading steps before updating. With the updater installed, an update backs up first, changes only the image tags through Portainer, checks the new version’s health and rolls back if it fails.",
+    "check-now": "Check now",
+    "checking": "Checking…",
+    "load-failed": "Could not load updates.",
+    "act-failed": "Could not do that.",
+    "restarting": "The app is restarting for the update; this page reconnects on its own.",
+    "runs": "This server runs <strong>Socio v{{version}}</strong>.",
+    "runs_commit": "This server runs <strong>Socio v{{version}}</strong> ({{commit}}).",
+    "preparing": {
+        "backing-up": "Backing up before updating to {{target}}…",
+        "failed": "The update to {{target}} did not start: {{error}}"
+    },
+    "phase": {
+        "backing_up": "Backing up",
+        "checking": "Checking",
+        "applying": "Applying",
+        "verifying": "Checking health",
+        "rolling_back": "Rolling back",
+        "succeeded": "Updated",
+        "rolled_back": "Rolled back",
+        "failed": "Not applied",
+        "rollback_failed": "Rollback failed"
+    },
+    "steps": {
+        "unavailable": "Notes unavailable",
+        "count_one": "{{count, number}} upgrading step",
+        "count_other": "{{count, number}} upgrading steps",
+        "none": "No upgrading steps"
+    },
+    "stale": {
+        "security_one": "{{tags, list(type: unit; style: short)}} fixes a security issue: update soon.",
+        "security_other": "{{tags, list(type: unit; style: short)}} fix security issues: update soon.",
+        "behind_one": "This server is {{count, number}} day behind {{newest}}.",
+        "behind_other": "This server is {{count, number}} days behind {{newest}}.",
+        "came-out-age_one": "v{{version}} came out {{count, number}} day before {{newest}}, past the {{window, number}}-day window set below. Read the notes below, then update.",
+        "came-out-age_other": "v{{version}} came out {{count, number}} days before {{newest}}, past the {{window, number}}-day window set below. Read the notes below, then update.",
+        "came-out-security_one": "v{{version}} came out {{count, number}} day before {{newest}}. Security releases warn right away. Read the notes below, then update.",
+        "came-out-security_other": "v{{version}} came out {{count, number}} days before {{newest}}. Security releases warn right away. Read the notes below, then update.",
+        "older-age": "v{{version}} is older than {{newest}}, past the {{window, number}}-day window set below. Read the notes below, then update.",
+        "older-security": "v{{version}} is older than {{newest}}. Security releases warn right away. Read the notes below, then update."
+    },
+    "check": {
+        "no-feed": "No release feed is set: set one below to see new releases.",
+        "not-yet": "Not checked yet.",
+        "newer_one": "{{count, number}} newer release.",
+        "newer_other": "{{count, number}} newer releases.",
+        "up-to-date": "Up to date.",
+        "failed": "The last check failed: {{error}}",
+        "checked": "Checked <when/>.",
+        "every_one": "Checks every {{count, number}} hour.",
+        "every_other": "Checks every {{count, number}} hours.",
+        "on-ask": "Checks only when you ask."
+    },
+    "updater": {
+        "none": "No updater is installed, so updates are notify-only: apply them through your deployment (Help → Upgrades and recovery).",
+        "none-error": "No updater is installed, so updates are notify-only: apply them through your deployment (Help → Upgrades and recovery). {{error}}.",
+        "unreachable": "The updater is unreachable: {{error}}",
+        "changes": "The updater changes {{keys, list(type: unit; style: short)}} on stack {{stack}}, after a local backup.",
+        "changes_offsite": "The updater changes {{keys, list(type: unit; style: short)}} on stack {{stack}}, after a backup that includes the off-site copy."
+    },
+    "job": {
+        "last": "Last update: v{{from}} → {{target}}",
+        "updating": "Updating: v{{from}} → {{target}}",
+        "automatic": "automatic"
+    },
+    "release": {
+        "security": "Security",
+        "auto-target": "Automatic update target",
+        "update-to": "Update to {{tag}}",
+        "upgrading": "Upgrading",
+        "read-notes": "Read the notes",
+        "hide-notes": "Hide the notes",
+        "no-notes": "This feed has no notes for it: read the release before updating.",
+        "on-github": "The release on GitHub"
+    },
+    "apply": {
+        "title": "Update to {{tag}}?",
+        "description": "From v{{version}}. The app takes a backup first; if that fails, nothing changes. Then the updater sets {{keys, list(type: unit; style: short)}} to {{tag}}, keeping every other stack setting, and the app restarts. If the new version isn’t healthy in time, the previous one is put back.",
+        "description_offsite": "From v{{version}}. The app takes a backup first, with its off-site copy; if that fails, nothing changes. Then the updater sets {{keys, list(type: unit; style: short)}} to {{tag}}, keeping every other stack setting, and the app restarts. If the new version isn’t healthy in time, the previous one is put back.",
+        "through": {
+            "unavailable": "{{tag}}: notes unavailable",
+            "count_one": "{{tag}}: {{count, number}} upgrading step",
+            "count_other": "{{tag}}: {{count, number}} upgrading steps",
+            "none": "{{tag}}: no upgrading steps"
+        },
+        "notes-missing": "Its notes aren’t in the feed: read the release first.",
+        "confirm-label": "I have read these steps",
+        "confirm": "I have read these steps and done the ones that come before an update (secrets, images, settings).",
+        "cancel": "Cancel",
+        "starting": "Starting…",
+        "start": "Update to {{tag}}",
+        "started": "Backing up, then updating to {{tag}}.",
+        "failed": "Could not start the update."
+    },
+    "feed": {
+        "title": "Release feed",
+        "source": "Source",
+        "none": "None",
+        "github": "GitHub releases",
+        "ghcr": "GHCR image tags",
+        "image": "Image (owner/image)",
+        "repository": "Repository (owner/repo)",
+        "repository-placeholder": "owner/socio",
+        "token": "Read token",
+        "token-saved-placeholder": "Saved; leave blank to keep it",
+        "token-placeholder": "For a private repository: read-only access",
+        "token-line": {
+            "settings": "A read token is saved (sealed; it is never shown).",
+            "environment": "The read token comes from UPDATES_FEED_TOKEN_FILE.",
+            "none": "No read token: only a public feed can be read.",
+            "unreadable": "The saved token can’t be opened (its data key is gone): enter it again."
+        },
+        "token-goes": "It goes only to {{host}}; checks send no workspace or personal details.",
+        "remove-token": "Remove the saved token",
+        "hours": "Check every (hours)",
+        "hours-hint": "0 checks only when you ask.",
+        "stale-days": "Warn when behind by (days)",
+        "stale-hint": "When the newest release came out more than this many days after the one running, this card and a notice say so. A release marked security warns right away. 0 turns the warning off.",
+        "auto": "Update automatically",
+        "auto-hint": "Off by default. Only releases whose notes list no Upgrading steps, each after its backup; a release whose update failed is never retried on its own.",
+        "needs-updater": "Needs the updater.",
+        "use-environment": "Use the environment’s",
+        "save": "Save",
+        "saving": "Saving…",
+        "saved": "Update settings saved.",
+        "save-failed": "Could not save the update settings.",
+        "reset-failed": "Could not reset the update settings."
+    }
+}

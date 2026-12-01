@@ -43,7 +43,24 @@ export interface PageLoader {
  */
 async function routeI18n(
     services: WebServices,
-    id: 'approvals' | 'approvals:request' | 'spaces:space' | 'spaces:page',
+    id:
+        | 'approvals'
+        | 'approvals:request'
+        | 'spaces:space'
+        | 'spaces:page'
+        | 'schedules'
+        | 'runs'
+        | 'plugins'
+        | 'plugins:manage'
+        | 'plugins:frame'
+        | 'apps'
+        | 'apps:open'
+        | 'data'
+        | 'data:dataset'
+        | 'media'
+        | 'operator'
+        | 'operator-backend'
+        | 'learning',
 ): Promise<PageI18n> {
     return (
         (await services.i18n?.(ROUTES[id])) ?? {
@@ -167,7 +184,10 @@ export async function pageLoaders(seed: SeededWorkspace): Promise<PageLoader[]> 
             admins: true,
             kept: true,
             address: () => '/runs',
-            load: (services) => services.runs(50),
+            load: async (services) => ({
+                i18n: await routeI18n(services, 'runs'),
+                runs: await services.runs(50),
+            }),
         },
         {
             page: '/media',
@@ -176,8 +196,8 @@ export async function pageLoaders(seed: SeededWorkspace): Promise<PageLoader[]> 
             address: () => '/media',
             // The route's loader returns the address's query with the listing.
             load: async (services) => ({
-                query: { folder: '', q: '', kind: '' },
-                listing: await services.media({}),
+                i18n: await routeI18n(services, 'media'),
+                seed: { query: { folder: '', q: '', kind: '' }, listing: await services.media({}) },
             }),
         },
         {
@@ -191,21 +211,27 @@ export async function pageLoaders(seed: SeededWorkspace): Promise<PageLoader[]> 
             route: 'data',
             kept: true,
             address: () => '/data',
-            load: (services) => services.data(),
+            load: async (services) => ({ i18n: await routeI18n(services, 'data'), data: await services.data() }),
         },
         {
             page: '/data/datasets/:datasetId',
             route: 'data:dataset',
             kept: true,
             address: (as) => `/data/datasets/${datasetOf(as)}`,
-            load: (services, as) => services.dataset(datasetOf(as)),
+            load: async (services, as) => ({
+                i18n: await routeI18n(services, 'data:dataset'),
+                dataset: await services.dataset(datasetOf(as)),
+            }),
         },
         {
             page: '/schedules',
             route: 'schedules',
             kept: true,
             address: () => '/schedules',
-            load: (services) => services.schedules(),
+            load: async (services) => ({
+                i18n: await routeI18n(services, 'schedules'),
+                schedules: await services.schedules(),
+            }),
         },
         {
             page: '/learning (a container with proposal bodies)',
@@ -219,16 +245,20 @@ export async function pageLoaders(seed: SeededWorkspace): Promise<PageLoader[]> 
             route: 'learning',
             kept: true,
             address: () => '/learning',
-            // What the route's loader asks for, by role.
+            // What the route's loader asks for, by role, and its words.
             load: async (services, as) => {
+                const i18n = await routeI18n(services, 'learning');
                 if (as.role !== 'admin') {
-                    return { admin: false, skills: await services.learningSkills() };
+                    return { i18n, initial: { admin: false, skills: await services.learningSkills() } };
                 }
                 const containers = await services.learningContainers();
                 return {
-                    admin: true,
-                    containers,
-                    open: await services.learningContainer(containers![0]!.id),
+                    i18n,
+                    initial: {
+                        admin: true,
+                        containers,
+                        open: await services.learningContainer(containers![0]!.id),
+                    },
                 };
             },
         },
@@ -238,7 +268,58 @@ export async function pageLoaders(seed: SeededWorkspace): Promise<PageLoader[]> 
             operators: true,
             kept: true,
             address: () => '/settings/operator',
-            load: (services) => services.inference(),
+            load: async (services) => ({
+                i18n: await routeI18n(services, 'operator'),
+                initial: await services.inference(),
+            }),
+        },
+        {
+            page: '/settings/operator/backends/:backendId',
+            route: 'operator-backend',
+            operators: true,
+            kept: true,
+            address: () => '/settings/operator/backends/new',
+            load: async (services) => ({
+                i18n: await routeI18n(services, 'operator-backend'),
+                initial: await services.inference(),
+            }),
+        },
+        {
+            page: '/plugins (the catalog’s words; the page reads its plugins)',
+            route: 'plugins',
+            admins: true,
+            kept: true,
+            address: () => '/plugins',
+            load: async (services) => ({ i18n: await routeI18n(services, 'plugins') }),
+        },
+        {
+            page: '/settings/plugins/:pluginId (the page’s words)',
+            route: 'plugins:manage',
+            admins: true,
+            kept: true,
+            address: () => '/settings/plugins/example',
+            load: async (services) => ({ i18n: await routeI18n(services, 'plugins:manage') }),
+        },
+        {
+            page: '/plugins/:pluginId/* (the words around the frame)',
+            route: 'plugins:frame',
+            kept: true,
+            address: () => '/plugins/example',
+            load: async (services) => ({ i18n: await routeI18n(services, 'plugins:frame') }),
+        },
+        {
+            page: '/apps (the page’s words; it reads its apps)',
+            route: 'apps',
+            kept: true,
+            address: () => '/apps',
+            load: async (services) => ({ i18n: await routeI18n(services, 'apps') }),
+        },
+        {
+            page: '/apps/:appId/open',
+            route: 'apps:open',
+            kept: true,
+            address: () => '/apps/example/open',
+            load: async (services) => ({ i18n: await routeI18n(services, 'apps:open') }),
         },
     ];
 }

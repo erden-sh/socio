@@ -128,8 +128,16 @@ export interface ServerKeyIds {
 export interface BackupSettings {
     /** BACKUP_DIR: its own volume in the stack, outside /data. */
     directory: string;
-    /** BACKUP_KEEP: snapshots kept, here and off-site. */
+    /** BACKUP_KEEP: snapshots kept off-site (and locally, without `localKeep`). */
     keep: number;
+    /** BACKUP_LOCAL_KEEP: runs kept in BACKUP_DIR; 3 from the environment, `keep` when left out. */
+    localKeep?: number;
+    /**
+     * BACKUP_LOCAL_SEAL: the run's database copy and dataset copies in
+     * BACKUP_DIR are sealed under the data key (`local-seal.ts`); on by
+     * default with DATA_ENCRYPTION_KEY.
+     */
+    sealLocal?: boolean;
     /** BACKUP_INTERVAL_HOURS: 24 by default; 0 turns scheduled backups off. */
     intervalHours: number;
     /** BACKUP_S3_*: the off-site copy; off unless BACKUP_S3_ENDPOINT is set. */

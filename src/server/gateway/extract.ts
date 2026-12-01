@@ -838,7 +838,15 @@ export class Extractions {
         void this.prune().catch(() => undefined);
         const correlationId = `extract-read-${randomUUID()}`;
         const row = this.rows.get(input.id);
-        const deny = (status: 401 | 403 | 404 | 410, reason: string, error: string): ExtractionDelivery => {
+        // `code` is the answer's error code (`gateway.<reason>`): built
+        // apart, so the result holds it whether or not apps' contract
+        // lists it yet.
+        const deny = (
+            status: 401 | 403 | 404 | 410,
+            reason: string,
+            error: string,
+            code: string,
+        ): ExtractionDelivery => {
             if (row) {
                 this.audit(row, {
                     correlationId,
@@ -849,14 +857,15 @@ export class Extractions {
                     status: String(status),
                 });
             }
-            return { status, error };
+            const answer = { status, error, code };
+            return answer;
         };
         if (!row || row.appId !== input.appId) {
-            return deny(404, 'audience_mismatch', 'No such extraction.');
+            return deny(404, 'audience_mismatch', 'No such extraction.', 'gateway.extraction_not_found');
         }
         const claims = this.sources.actors.credentials.openObo(input.obo, input.appId);
         if (!claims) {
-            return deny(401, 'credential_invalid', 'Send the request’s x-cb-obo.');
+            return deny(401, 'credential_invalid', 'Send the request’s x-cb-obo.', 'gateway.obo_missing');
         }
         let personId: string | undefined;
         if (claims.grantId) {
@@ -866,7 +875,12 @@ export class Extractions {
                 // A socio's request reads only what that socio asked for:
                 // another socio of the same person is refused.
                 if (grant.socioId !== row.socioId) {
-                    return deny(403, 'turn_mismatch', 'This extraction isn’t for this request’s person.');
+                    return deny(
+                        403,
+                        'turn_mismatch',
+                        'This extraction isn’t for this request’s person.',
+                        'gateway.extraction_other_person',
+                    );
                 }
                 personId = grant.personId;
             }
@@ -884,13 +898,23 @@ export class Extractions {
             }
         }
         if (!personId || personId !== row.personId) {
-            return deny(403, 'person_no_access', 'This extraction isn’t for this request’s person.');
+            return deny(
+                403,
+                'person_no_access',
+                'This extraction isn’t for this request’s person.',
+                'gateway.extraction_other_person',
+            );
         }
         // Delivery re-checks what the request did: the features still on for
         // the person, and the app still a promoted one they may open that
         // accepts extractions now, not only when it was asked.
         if (!this.featuresOn(row.personId)) {
-            return deny(403, 'feature_off', 'Repository extraction isn’t on for this person.');
+            return deny(
+                403,
+                'feature_off',
+                'Repository extraction isn’t on for this person.',
+                'gateway.extraction_feature_off',
+            );
         }
         try {
             await this.eligibleApp(row.personId, row.appId);
@@ -898,24 +922,29 @@ export class Extractions {
             if (!(error instanceof ExtractionRefused)) {
                 throw error;
             }
-            return deny(403, 'app_ineligible', 'This app doesn’t accept repository extractions now.');
+            return deny(
+                403,
+                'app_ineligible',
+                'This app doesn’t accept repository extractions now.',
+                'gateway.extraction_app_ineligible',
+            );
         }
         const now = Date.now();
         if (row.status !== 'ready' || !row.filePath) {
-            return deny(404, 'extraction_not_ready', 'The extraction isn’t ready.');
+            return deny(404, 'extraction_not_ready', 'The extraction isn’t ready.', 'gateway.extraction_not_ready');
         }
         if (row.expiresAt <= now || row.removedAt !== null) {
-            return deny(410, 'extraction_expired', 'The extraction has expired.');
+            return deny(410, 'extraction_expired', 'The extraction has expired.', 'gateway.extraction_expired');
         }
         if (row.firstReadAt !== null && now - row.firstReadAt > EXTRACT_READ_WINDOW_MS) {
-            return deny(410, 'read_window_over', 'The extraction was read already.');
+            return deny(410, 'read_window_over', 'The extraction was read already.', 'gateway.extraction_read_already');
         }
         let body: Buffer;
         try {
             const { data } = await this.sources.data.getFile({ kind: 'user', userId: row.personId }, row.filePath);
             body = gunzipSync(this.open(row, Buffer.from(data)));
         } catch {
-            return deny(410, 'extraction_expired', 'The extraction is gone.');
+            return deny(410, 'extraction_expired', 'The extraction is gone.', 'gateway.extraction_gone');
         }
         await transaction(this.db, 'extraction read', () => {
             this.rows.firstRead(row.id, now);

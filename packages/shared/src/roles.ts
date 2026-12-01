@@ -17,6 +17,3 @@ export const isAdmin = (user: Pick<User, 'role'> | undefined) => !!user && norma
  * an alias until its last callers move.
  */
 export const isOperator = isAdmin;
-
-/** The role as the People panel and badges show it. */
-export const roleLabel = (role: Role) => (normalizeRole(role) === 'admin' ? 'Admin' : 'Member');

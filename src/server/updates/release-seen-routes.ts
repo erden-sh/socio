@@ -30,7 +30,7 @@ export function releaseSeenRoutes(workspace: PeopleShape, data: () => ReleaseDat
     const app = new Hono<AppEnv>();
     const signedIn: MiddlewareHandler<AppEnv> = async (c, next) => {
         if (c.get('serviceKey') || c.get('dataToken')) {
-            return c.json({ error: 'Sign in to the app for What’s new.' }, 403);
+            return c.json({ error: 'Sign in to the app for What’s new.', code: 'updates.whats_new_sign_in' }, 403);
         }
         await next();
     };
@@ -53,7 +53,10 @@ export function releaseSeenRoutes(workspace: PeopleShape, data: () => ReleaseDat
             Object.keys(body).some((key) => key !== 'version') ||
             !isReleaseVersion(body.version)
         ) {
-            return c.json({ error: 'Send { "version" } with a release version, like "0.7.0".' }, 400);
+            return c.json(
+                { error: 'Send { "version" } with a release version, like "0.7.0".', code: 'updates.seen_invalid' },
+                400,
+            );
         }
         return c.json({
             lastSeen: workspace.markReleaseSeen(c.get('user').id, body.version),
@@ -77,6 +80,8 @@ export function releaseSeenRoutes(workspace: PeopleShape, data: () => ReleaseDat
             return c.json(
                 {
                     error: `Send { "versions" } with 1 to ${MAX_RELEASE_VIEWS} versions of releases, like ["0.7.0"].`,
+                    code: 'updates.views_invalid',
+                    params: { max: MAX_RELEASE_VIEWS },
                 },
                 400,
             );
@@ -87,7 +92,7 @@ export function releaseSeenRoutes(workspace: PeopleShape, data: () => ReleaseDat
     app.get('/admin/people/:id/releases', (c) => {
         const userId = c.req.param('id');
         if (!workspace.hasUser(userId)) {
-            return c.json({ error: 'No such person.' }, 404);
+            return c.json({ error: 'No such person.', code: 'updates.person_not_found' }, 404);
         }
         return c.json({
             userId,

@@ -177,7 +177,7 @@ export class AgentGrants implements GrantsShape {
     revoke(grantId: string, by: string, owner?: string, now = Date.now()): AgentGrantView {
         const grant = this.get(grantId);
         if (!grant || (owner !== undefined && grant.userId !== owner)) {
-            throw new AgentGrantError('Connected agent not found.', 404);
+            throw new AgentGrantError('Connected agent not found.', 404, 'agents.grant_not_found');
         }
         transactionSync(this.db, 'revoke agent grant', () => {
             this.db
@@ -223,7 +223,7 @@ export class AgentGrants implements GrantsShape {
         }
         const clean = [...new Set(domains.map(normalizeDomain).filter(Boolean))];
         if (clean.some((domain) => !/^[a-z0-9.-]+$/.test(domain))) {
-            throw new AgentGrantError('Enter domains such as claude.ai.');
+            throw new AgentGrantError('Enter domains such as claude.ai.', 400, 'agents.domains_invalid');
         }
         this.db
             .prepare(

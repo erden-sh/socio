@@ -1,3 +1,4 @@
+import type { ErrorParams } from '@socio/shared/api-error';
 import {
     CLOSED_ISSUE_STATUSES,
     ISSUE_PRIORITIES,
@@ -10,7 +11,7 @@ import {
     type IssueStatus,
 } from '@socio/shared/issues/issue-types';
 
-import { IssueError } from './contract.js';
+import { IssueError, type IssueErrorCode } from './contract.js';
 import type { IssueImport } from './store.js';
 
 /**
@@ -58,8 +59,8 @@ const cells = (line: string) =>
         .replace(/^\||\|$/g, '')
         .split(/(?<!\\)\|/)
         .map((cell) => cell.trim().replace(/\\\|/g, '|'));
-const fail = (message: string) => {
-    throw new IssueError(message);
+const fail = (message: string, code: IssueErrorCode, params?: ErrorParams) => {
+    throw new IssueError(message, 400, code, params);
 };
 
 function owner(number: number, cell: string): { labels: IssueLabel[]; resolution: string | null } {
@@ -77,7 +78,10 @@ function owner(number: number, cell: string): { labels: IssueLabel[]; resolution
     if (who) {
         return { labels: [`owner:${who}` as IssueLabel], resolution: null };
     }
-    return fail(`${issueKey(number)}: unknown owner “${cell}”.`);
+    return fail(`${issueKey(number)}: unknown owner “${cell}”.`, 'issues.import_owner', {
+        issue: issueKey(number),
+        owner: cell,
+    });
 }
 
 /** The issues in an `ISSUES.md` file, in table order. */
@@ -85,14 +89,14 @@ export function parseIssuesMarkdown(markdown: string): IssueImport[] {
     const lines = markdown.replace(/\r\n?/g, '\n').split('\n');
     const start = lines.findIndex((line) => /^\|\s*ID\s*\|/i.test(line));
     if (start < 0) {
-        fail('No issue table found (a row starting “| ID |”).');
+        fail('No issue table found (a row starting “| ID |”).', 'issues.import_no_table');
     }
     const header = cells(lines[start]).map((cell) => cell.toLowerCase());
     const column = Object.fromEntries(
         COLUMNS.map((name) => {
             const index = header.indexOf(name);
             if (index < 0) {
-                fail(`The issue table has no “${name}” column.`);
+                fail(`The issue table has no “${name}” column.`, 'issues.import_no_column', { column: name });
             }
             return [name, index];
         }),
@@ -109,7 +113,9 @@ export function parseIssuesMarkdown(markdown: string): IssueImport[] {
     const flush = () => {
         if (current !== undefined) {
             if (sections.has(current)) {
-                fail(`${issueKey(current)} has two sections.`);
+                fail(`${issueKey(current)} has two sections.`, 'issues.import_two_sections', {
+                    issue: issueKey(current),
+                });
             }
             sections.set(current, body.join('\n').trim());
         }
@@ -130,23 +136,29 @@ export function parseIssuesMarkdown(markdown: string): IssueImport[] {
         const id = row[column.id];
         const number = Number(/^CB-(\d+)$/.exec(id)?.[1]);
         if (!number) {
-            fail(`Unknown issue ID “${id}”; use CB-<number>.`);
+            fail(`Unknown issue ID “${id}”; use CB-<number>.`, 'issues.import_id', { id });
         }
         if (seen.has(number)) {
-            fail(`${id} appears twice in the table.`);
+            fail(`${id} appears twice in the table.`, 'issues.import_duplicate', { id });
         }
         seen.add(number);
         const title = row[column.issue];
         if (title.length < 3 || title.length > 200) {
-            fail(`${id}: the title must be 3 to 200 characters.`);
+            fail(`${id}: the title must be 3 to 200 characters.`, 'issues.import_title', { id });
         }
         const priority = row[column.severity].toLowerCase() as IssuePriority;
         if (!ISSUE_PRIORITIES.includes(priority)) {
-            fail(`${id}: unknown severity “${row[column.severity]}”.`);
+            fail(`${id}: unknown severity “${row[column.severity]}”.`, 'issues.import_severity', {
+                id,
+                severity: row[column.severity],
+            });
         }
         const status = STATUS_WORDS[row[column.status].toLowerCase()];
         if (!status) {
-            fail(`${id}: unknown status “${row[column.status]}”.`);
+            fail(`${id}: unknown status “${row[column.status]}”.`, 'issues.import_status', {
+                id,
+                status: row[column.status],
+            });
         }
         return {
             number,
@@ -161,7 +173,9 @@ export function parseIssuesMarkdown(markdown: string): IssueImport[] {
     });
     for (const number of sections.keys()) {
         if (!seen.has(number)) {
-            fail(`${issueKey(number)} has a section but no table row.`);
+            fail(`${issueKey(number)} has a section but no table row.`, 'issues.import_no_row', {
+                issue: issueKey(number),
+            });
         }
     }
     return issues;

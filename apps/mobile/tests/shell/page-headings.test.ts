@@ -18,6 +18,10 @@ import { SPACES_INTRO } from '../../src/shell/spaces';
 const app = join(import.meta.dirname, '../..');
 const src = (file: string) => readFileSync(join(app, 'src', file), 'utf8');
 const web = (file: string) => readFileSync(join(app, '../../packages/client/src', file), 'utf8');
+/** The web's en-US module descriptions (modules.details.json), which its manifests name by key. */
+const moduleDetails = JSON.parse(
+    readFileSync(join(app, '../../packages/i18n/locales/en-US/modules.details.json'), 'utf8'),
+) as { description: Record<string, string> };
 /** The Board's en-US words on the web (issues.json). */
 const issuesWords = JSON.parse(readFileSync(join(app, '../../packages/i18n/locales/en-US/issues.json'), 'utf8')) as {
     toolbar: Record<string, string>;
@@ -57,7 +61,8 @@ describe('the big titles (CB-420: the bar’s large title, the web’s words)', 
     });
 
     it('give the Spaces the web’s Spaces description as their first line', () => {
-        expect(web('modules/spaces/module.tsx')).toContain(`description: '${SPACES_INTRO}'`);
+        expect(web('modules/spaces/module.tsx')).toContain(`description: 'modules.details:description.spaces'`);
+        expect(moduleDetails.description.spaces).toBe(SPACES_INTRO);
     });
 
     it('give a Space with no description its pages counted as its first line', () => {

@@ -387,6 +387,8 @@ it('refuses a folder move onto a taken file before anything moves', async () => 
     expect(response.status).toBe(409);
     expect(await response.json()).toEqual({
         error: 'There is a file at final/b.txt already.',
+        code: 'dataspace.file_exists',
+        params: { path: 'final/b.txt' },
     });
     expect(f.data.fileRecords('alice').map((file) => file.path)).toEqual([
         'drafts/a.txt',

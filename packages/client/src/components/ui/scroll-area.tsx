@@ -1,1 +1,1 @@
-export * from '@socio/ui/components/scroll-area';
+export * from '@erden-sh/ui/components/scroll-area';

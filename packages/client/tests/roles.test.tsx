@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import type { SignInMethods } from '@socio/shared/auth';
 import { canDeleteAttachment, canTriage } from '@socio/shared/issues/issue-board';
-import { isAdmin, isOperator, normalizeRole, roleLabel, ROLES } from '@socio/shared/roles';
+import { isAdmin, isOperator, normalizeRole, ROLES } from '@socio/shared/roles';
 import type { User } from '@socio/shared/types';
 
 import { AccountSections } from '../src/modules/settings/AccountSettings';
@@ -25,7 +26,6 @@ it('has one admin tier: the retired operator role reads as an admin, and isOpera
     expect([legacy, admin, member].map(isAdmin)).toEqual([true, true, false]);
     expect([legacy, admin, member].map(isOperator)).toEqual([true, true, false]);
     expect(isAdmin(undefined)).toBe(false);
-    expect(['operator', 'admin', 'member'].map((r) => roleLabel(r as never))).toEqual(['Admin', 'Admin', 'Member']);
     expect(['operator', 'admin', 'member', 'owner', undefined].map(normalizeRole)).toEqual([
         'admin',
         'admin',
@@ -79,9 +79,11 @@ afterEach(() => {
 async function profile(user: User) {
     act(() =>
         root.render(
-            <CurrentUser.Provider value={user}>
-                <AccountSections methods={methods} onSignedOut={() => {}} />
-            </CurrentUser.Provider>,
+            <MemoryRouter>
+                <CurrentUser.Provider value={user}>
+                    <AccountSections methods={methods} onSignedOut={() => {}} />
+                </CurrentUser.Provider>
+            </MemoryRouter>,
         ),
     );
     for (let i = 0; i < 100 && !document.querySelector('input[aria-label="Your name"]'); i++) {

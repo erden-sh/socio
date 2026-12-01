@@ -1,0 +1,92 @@
+# arm64 image: builds the app image (company-brain) for linux/arm64 from an
+# existing release tag, by hand, for one-off arm64 hosts.
+#
+# release-images.yml now builds every image for linux/amd64 and linux/arm64
+# under the same vX.Y.Z tag, so new releases need nothing from here. This file
+# is kept only to re-build an old tag, released before that, for arm64; delete
+# it once no host runs one.
+#
+# Run it from the Actions tab with a release tag (for example v0.60.0). It
+# checks out that tag and publishes
+#   ghcr.io/<owner>/company-brain:<tag>-arm64
+# as a manifest list (arm64 plus its provenance), like the release tags. It
+# never writes <tag> itself, so the amd64 release tags and their digests stay
+# as they are, and the update feed ignores <tag>-arm64 (it lists only vX.Y.Z).
+# The last step prints the index digest to pin:
+#   image: ghcr.io/<owner>/company-brain:<tag>-arm64@sha256:<index-digest>
+#
+# Same Dockerfile, target and build args as release-images.yml's company-brain
+# build, on GitHub's native arm runner (no QEMU). No layer cache: an old tag's
+# layers would only churn the release builds' company-brain:buildcache-arm64.
+#
+# Security: only people who can run workflows can dispatch it. It logs in to
+# GHCR with the auto-provided GITHUB_TOKEN; no extra secret. The input reaches
+# the shell only through an environment variable, after a vX.Y.Z check.
+name: arm64 image
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to build for arm64 (vX.Y.Z)'
+        required: true
+        type: string
+
+# The job asks for its own permissions; nothing by default.
+permissions: {}
+
+env:
+  REGISTRY: ghcr.io
+  OWNER: ${{ github.repository_owner }}
+  TAG: ${{ inputs.tag }}
+
+jobs:
+  company-brain:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    permissions:
+      contents: read # check out the tag
+      packages: write # push company-brain:<tag>-arm64
+    steps:
+      - name: Check the tag
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "not a release tag: $TAG"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push company-brain:<tag>-arm64
+        run: |
+          # The tag's commit, as release-images.yml passes GITHUB_SHA on a tag
+          # push (a dispatch's GITHUB_SHA is the branch it ran from).
+          commit=$(git rev-parse HEAD)
+          docker buildx build \
+            --platform linux/arm64 \
+            --target app \
+            --tag $REGISTRY/$OWNER/company-brain:${TAG}-arm64 \
+            --build-arg APP_COMMIT=${commit} \
+            --label org.opencontainers.image.revision=${commit} \
+            --label org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY} \
+            --push .
+      - name: Verify the manifest list and print its digest
+        run: |
+          set -eu
+          ref="$REGISTRY/$OWNER/company-brain:${TAG}-arm64"
+          # Parsed with jq, never grepped: imagetools prints the JSON pretty.
+          # The attestation manifest (platform unknown/unknown) is ignored.
+          docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' | tee /tmp/inspect
+          jq -e '.mediaType == "application/vnd.oci.image.index.v1+json"
+                 or .mediaType == "application/vnd.docker.distribution.manifest.list.v2+json"' /tmp/inspect > /dev/null \
+            || { echo "FAIL: $ref is not a manifest list"; exit 1; }
+          jq -e '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == "arm64")] | length == 1' \
+            /tmp/inspect > /dev/null \
+            || { echo "FAIL: $ref has no linux/arm64 image"; exit 1; }
+          digest=$(docker buildx imagetools inspect "$ref" --format '{{.Manifest.Digest}}')
+          echo "index digest: $ref@$digest"
+          echo "\`$ref@$digest\`" >> "$GITHUB_STEP_SUMMARY"

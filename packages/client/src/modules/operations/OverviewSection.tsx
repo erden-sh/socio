@@ -108,7 +108,7 @@ export function OverviewSection() {
                         <SeriesChart
                             kind={series.data.window.bucket === 'hour' ? 'line' : 'bar'}
                             label={metricLabel}
-                            xName={series.data.window.bucket}
+                            xBucket={series.data.window.bucket}
                             yName={t(`operations.overview:axis.${metric}`)}
                             points={points.map((point) => ({
                                 label: bucketLabel(point.at, series.data!.window.bucket, series.data!.window.timeZone),

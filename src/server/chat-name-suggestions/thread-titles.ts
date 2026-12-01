@@ -1,6 +1,7 @@
 import type { Message } from '@ag-ui/client';
 
 import { endpointOf, type EndpointSource } from '@socio/foundation/inference/endpoints';
+import { oneShotReply, postOneShot, wireApiOf } from '@socio/foundation/inference/one-shot';
 import { reportFailure, safeFailure } from '@socio/foundation/observability/failures';
 import { messageText } from '@socio/foundation/turns/media-parts';
 
@@ -110,14 +111,9 @@ export class ThreadTitler implements ThreadTitlesShape {
         if (!question || this.stopping.signal.aborted) {
             return;
         }
-        const response = await this.fetchImpl(`${endpoint.baseUrl.replace(/\/$/, '')}/chat/completions`, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                Authorization: `Bearer ${endpoint.apiKey ?? ''}`,
-            },
-            signal: AbortSignal.any([AbortSignal.timeout(30_000), this.stopping.signal]),
-            body: JSON.stringify({
+        const response = await postOneShot(
+            endpoint,
+            {
                 ...endpoint.titleModelOptions,
                 model: endpoint.model,
                 // A ceiling only: reasoning models may think before answering.
@@ -133,17 +129,18 @@ export class ThreadTitler implements ThreadTitlesShape {
                         content: `User: ${question}\n\nAssistant: ${answer}`,
                     },
                 ],
-            }),
-        });
+            },
+            {
+                fetchImpl: this.fetchImpl,
+                signal: AbortSignal.any([AbortSignal.timeout(30_000), this.stopping.signal]),
+            },
+        );
         if (!response.ok) {
             throw Object.assign(new Error('Title request failed'), {
                 status: response.status,
             });
         }
-        const body = (await response.json()) as {
-            choices?: { message?: { content?: unknown } }[];
-        };
-        const content = body.choices?.[0]?.message?.content;
+        const content = oneShotReply(await response.json(), wireApiOf(endpoint)).text;
         const title = typeof content === 'string' ? cleanTitle(content) : undefined;
         if (this.stopping.signal.aborted) {
             return;

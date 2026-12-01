@@ -28,6 +28,7 @@ import { ScanQrScreen } from '../screens/scan-qr';
 import { SheetSignInScreen } from '../screens/sheet-sign-in';
 import { SignInScreen } from '../screens/sign-in';
 import { SignInCodeScreen } from '../screens/sign-in-code';
+import { SocialCodeScreen } from '../screens/social-code';
 import { TurnTraceScreen } from '../screens/turn-trace';
 import { WorkspaceAddressScreen } from '../screens/workspace-address';
 import { hasLiquidGlass } from '../ui/glass';
@@ -77,6 +78,7 @@ export const RootStack = createNativeStackNavigator({
             SignIn: SignInScreen,
             SheetSignIn: SheetSignInScreen,
             SignInCode: SignInCodeScreen,
+            SocialCode: SocialCodeScreen,
             AddDevice: AddDeviceScreen,
             Invite: InviteScreen,
             Lock: LockScreen,

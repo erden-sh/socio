@@ -1,0 +1,18 @@
+{
+    "described": "{{label}}: {{summary}}",
+    "summary_one": "Chart of {{y}} by {{x}}, {{count, number}} point, from {{min}} to {{max}}.",
+    "summary_other": "Chart of {{y}} by {{x}}, {{count, number}} points, from {{min}} to {{max}}.",
+    "summary_bar_one": "Bar chart of {{y}} by {{x}}, {{count, number}} point, from {{min}} to {{max}}.",
+    "summary_bar_other": "Bar chart of {{y}} by {{x}}, {{count, number}} points, from {{min}} to {{max}}.",
+    "summary_line_one": "Line chart of {{y}} by {{x}}, {{count, number}} point, from {{min}} to {{max}}.",
+    "summary_line_other": "Line chart of {{y}} by {{x}}, {{count, number}} points, from {{min}} to {{max}}.",
+    "empty": "Chart of {{y}} by {{x}}, no values.",
+    "empty_bar": "Bar chart of {{y}} by {{x}}, no values.",
+    "empty_line": "Line chart of {{y}} by {{x}}, no values.",
+    "bucket": "time",
+    "bucket_hour": "hour",
+    "bucket_day": "day",
+    "bucket_week": "week",
+    "bucket_month": "month",
+    "no-value": "No value"
+}

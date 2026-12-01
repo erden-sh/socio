@@ -177,7 +177,7 @@ it('shows the base, provisioned names, operations, and starts each operation', a
     await until(() => text().includes('Ready') && !text().includes(': running'), 'ready', 5000);
     expect(text()).toContain('shop.example.test');
     expect(text()).toMatch(/certificate until .* \((79|80) days\)/);
-    expect(text()).toContain('dns brain.example.test updated');
+    expect(text()).toContain('DNS brain.example.test updated');
     expect(text()).toContain('DOMAINS_ACME_EMAIL is not set');
     expect(button('Repair')).toBeTruthy();
     const input = byLabel('Host name to provision') as HTMLInputElement;

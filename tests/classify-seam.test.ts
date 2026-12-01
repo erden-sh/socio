@@ -277,6 +277,8 @@ describe('the workspace provider', () => {
             apiKey: 'sk-test-key',
             model: 'tiny-model',
             titleModelOptions: { chat_template_kwargs: { enable_thinking: false } },
+            // The fake answers Chat Completions.
+            wireApi: 'chat',
         }));
         const { classifier, calls } = setup([provider]);
         const result = await classifier.decide('failures', { text: 'Quota exceeded for ana@example.com' }, QUESTIONS);
@@ -305,7 +307,9 @@ describe('the workspace provider', () => {
         expect(await none.version()).toBeUndefined();
         const model = await loopbackModel(() => ({ status: 503, json: {} }));
         cleanup.push(model.close);
-        const { classifier, calls } = setup([workspaceProvider(() => ({ baseUrl: model.url, model: 'm' }))]);
+        const { classifier, calls } = setup([
+            workspaceProvider(() => ({ baseUrl: model.url, model: 'm', wireApi: 'chat' })),
+        ]);
         expect(await classifier.decide('failures', { text: 'x' }, QUESTIONS)).toEqual({ status: 'unlabelled' });
         expect(calls()[0]).toMatchObject({ outcome: 'error', costUsd: null });
     });

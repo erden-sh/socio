@@ -1,1 +1,1 @@
-export * from '@socio/ui/components/popover';
+export * from '@erden-sh/ui/components/popover';

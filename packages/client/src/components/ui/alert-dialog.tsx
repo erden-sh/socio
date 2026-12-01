@@ -1,1 +1,1 @@
-export * from '@socio/ui/components/alert-dialog';
+export * from '@erden-sh/ui/components/alert-dialog';

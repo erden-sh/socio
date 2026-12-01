@@ -3,7 +3,7 @@ import type { SocialProvider } from '@socio/shared/device-sign-in';
 
 import type { SignInProblem } from './sign-in';
 import { signInCopy, UNREACHABLE, SERVER_ERROR, waitText } from './sign-in-copy';
-import { PROVIDER_NAMES, type SocialProblem } from './social-sign-in';
+import { PROVIDER_NAMES, SOCIAL_CODE_TRIES, type SocialProblem } from './social-sign-in';
 
 // The words for Google and Apple sign-in and linking (CB-570), by the problem's kind and the
 // provider, never the server's text. The SignIn screen and Settings → Account show them; test
@@ -135,4 +135,69 @@ export function unlinkQuestion(provider: SocialProvider) {
         confirm: UNLINK,
         cancel: 'Cancel',
     };
+}
+
+// The emailed code's screen (SocialCode): its words, and what each refusal does there.
+
+export const SOCIAL_CODE_TITLE = 'Check your email';
+
+/** Under the title: the account's address as the server masked it (`a•••@example.com`), shown as given. */
+export const socialCodeSentLine = (email: string) => `We sent a code to the email on your account, ${email}.`;
+
+/** Why the code is asked for, under the address. */
+export const socialCodeWhyLine = (provider: SocialProvider) =>
+    `Enter it to add ${PROVIDER_NAMES[provider]} sign-in to your account. It works for 10 minutes.`;
+
+export const SOCIAL_CODE_HINT = 'Type or paste the 6 digits.';
+
+/** "Send a new code", or "Send a new code in 25 s" while it waits. */
+export const sendNewCodeLabel = (seconds: number) =>
+    seconds > 0 ? `Send a new code in ${seconds} s` : 'Send a new code';
+
+export const SIGN_IN_ANOTHER_WAY = 'Sign in another way';
+export const START_OVER = 'Start over';
+
+export const NEW_CODE_SENT = 'We sent a new code. The one before it no longer works.';
+export const NO_MORE_CODES = "That's all the codes for this sign-in. Start over if you need another.";
+
+/** A dead challenge: expired, used, its tries spent, or not this phone's. */
+export const SOCIAL_CODE_EXPIRED = 'This code has expired or was tried too many times. Start over to get a new one.';
+
+/** The screen's memory of the challenge is gone (the app was closed meanwhile). */
+export const SOCIAL_CODE_GONE = "That sign-in didn't finish. Start over to get a new code.";
+
+/** A wrong code with tries left: the boxes empty, and this says how many are left. */
+export function socialCodeWrongLine(wrong: number): string {
+    const left = Math.max(1, SOCIAL_CODE_TRIES - wrong);
+    return `That code isn’t right. ${left === 1 ? '1 try' : `${left} tries`} left.`;
+}
+
+/** What the code screen does with a refused verify or resend. */
+export interface SocialCodeRefusal {
+    readonly line: string;
+    /** The challenge can't sign in any more: the screen offers only Start over. */
+    readonly dead: boolean;
+    /** A 429: seconds to wait before trying again (60 when the server didn't say). */
+    readonly waitSeconds: number | null;
+}
+
+/** A verify's or a resend's refusal (not `code-invalid`, which the screen says under the boxes). */
+export function socialCodeRefusal(provider: SocialProvider, problem: SignInProblem): SocialCodeRefusal {
+    switch (problem.kind) {
+        case 'code-expired':
+            return { line: SOCIAL_CODE_EXPIRED, dead: true, waitSeconds: null };
+        case 'rate-limited':
+            return {
+                line: tooManyLine(problem.retryAfterSeconds),
+                dead: false,
+                waitSeconds: problem.retryAfterSeconds ?? 60,
+            };
+        case 'social-off':
+        case 'not-linked':
+        case 'deactivated':
+        case 'not-authorized':
+            return { line: socialSignInLine(provider, problem), dead: true, waitSeconds: null };
+        default:
+            return { line: socialSignInLine(provider, problem), dead: false, waitSeconds: null };
+    }
 }

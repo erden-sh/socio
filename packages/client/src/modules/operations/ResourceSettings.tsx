@@ -7,6 +7,7 @@ import {
     type ResourcePolicyView,
 } from '@socio/shared/operations/operations-resources';
 
+import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 import { SettingsCard } from '../settings/AccountSettings';
 
@@ -15,6 +16,7 @@ import { Input } from '@/components/ui/input';
 
 export function ResourceSettings() {
     const { t } = useTranslation(['operations.settings', 'operations']);
+    const message = useErrorText();
     const [view, setView] = useState<ResourcePolicyView>();
     const [values, setValues] = useState<Record<string, string>>({});
     const [busy, setBusy] = useState(false);
@@ -29,11 +31,11 @@ export function ResourceSettings() {
             .then(loaded)
             .catch((error: unknown) => {
                 if (!controller.signal.aborted) {
-                    setError(error instanceof Error ? error.message : t('operations.settings:retention.load-failed'));
+                    setError(message(error, t('operations.settings:retention.load-failed')));
                 }
             });
         return () => controller.abort();
-    }, [loaded, t]);
+    }, [loaded, t, message]);
     const valid =
         Object.entries(values).length > 0 &&
         Object.entries(values).every(([key, raw]) => {
@@ -55,7 +57,7 @@ export function ResourceSettings() {
             );
             loaded(await api<ResourcePolicyView>('/operations/retention', 'PUT', change));
         } catch (error) {
-            setError(error instanceof Error ? error.message : t('operations.settings:save-failed'));
+            setError(message(error, t('operations.settings:save-failed')));
         } finally {
             setBusy(false);
         }

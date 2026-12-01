@@ -46,7 +46,7 @@ Primer lote verificado en Chromium. Button, Input y Badge muestran un indicador 
 
 ## 2.4 · Patrones compuestos · UI-05
 
-**Archivos.** Los patrones Quick actions y Access review viven en `packages/ui/src/components/`. La galería los demuestra con datos ficticios. Revisar `WorkspacePage`, `DataGrid` e `InfiniteList` al aplicarlos en las vistas.
+**Archivos.** Los patrones Quick actions y Access review viven en `@erden-sh/ui`. La galería los demuestra con datos ficticios. Revisar `WorkspacePage`, `DataGrid` e `InfiniteList` al aplicarlos en las vistas.
 
 **Contrato.** `QuickActions` agrupa las acciones suministradas por la vista y permite buscarlas con teclado. `AccessReview` presenta el contenido y los estados `loading`, `ready`, `partial` y `error`. La vista aporta los textos, los datos y las acciones que permiten sus permisos.
 
@@ -56,4 +56,4 @@ Primer lote verificado en Chromium. Button, Input y Badge muestran un indicador 
 
 ## 2.5 · Distribución
 
-`packages/ui` contiene los componentes, los patrones y la fuente de los temas. `pnpm --dir packages/ui pack` genera el archivo instalable para React 19. La galería importa la API del paquete. El cliente mantiene sus puntos de importación y aplica las preferencias de Socio al tema.
+`@erden-sh/ui` publica los componentes, los patrones y la hoja de estilos para React 19. La galería importa la API del paquete. El cliente mantiene sus puntos de importación y aplica las preferencias de Socio al tema.

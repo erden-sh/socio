@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 
+import { useTranslation } from '@socio/i18n/react';
 import type { CodingThreadEventView, CodingThreadEventsPage } from '@socio/shared/coding/coding-sessions';
 import { inertText } from '@socio/shared/text/inert-text';
 
+import { useErrorText } from '../../i18n/error-text';
 import { api, ApiError } from '../../lib/api';
 
 import { Badge } from '@/components/ui/badge';
@@ -27,81 +29,91 @@ const MAX_EVENTS = 500;
 
 const inert = (value: string, max = 2_000) => inertText(value, { max });
 
-/** A one-line past-tense label for an event kind (T3 Code work-log). */
-function eventLabel(kind: string, payload: string): { label: string; detail: string | null } {
-    switch (kind) {
-        case 'provider_session.updated':
-            return { label: 'Session updated', detail: null };
-        case 'provider_thread.updated':
-            return { label: 'Thread updated', detail: null };
-        case 'provider_turn.updated': {
-            let detail: string | null = null;
-            try {
-                const turn = JSON.parse(payload).providerTurn as { status?: string } | undefined;
-                detail = turn?.status ? `status ${turn.status}` : null;
-            } catch {
-                /* keep null */
+/**
+ * A one-line past-tense label for an event kind (T3 Code work-log), in the
+ * page's language; what the agent wrote, a status or a command stays as it is.
+ */
+function useEventLabel() {
+    const { t } = useTranslation(['coding.session']);
+    return (kind: string, payload: string): { label: string; detail: string | null } => {
+        switch (kind) {
+            case 'provider_session.updated':
+                return { label: t('coding.session:event.session'), detail: null };
+            case 'provider_thread.updated':
+                return { label: t('coding.session:event.thread'), detail: null };
+            case 'provider_turn.updated': {
+                let detail: string | null = null;
+                try {
+                    const turn = JSON.parse(payload).providerTurn as { status?: string } | undefined;
+                    detail = turn?.status ? t('coding.session:event.turn-status', { status: turn.status }) : null;
+                } catch {
+                    /* keep null */
+                }
+                return { label: t('coding.session:event.turn'), detail };
             }
-            return { label: 'Turn updated', detail };
-        }
-        case 'node.updated':
-            return { label: 'Ran a step', detail: null };
-        case 'subagent.updated':
-            return { label: 'A sub-agent worked', detail: null };
-        case 'message.updated': {
-            let detail: string | null = null;
-            try {
-                const message = JSON.parse(payload).message as { role?: string; content?: string } | undefined;
-                const text = typeof message?.content === 'string' ? message.content : null;
-                detail = text ? inert(text, 240) : (message?.role ?? null);
-            } catch {
-                /* keep null */
+            case 'node.updated':
+                return { label: t('coding.session:event.node'), detail: null };
+            case 'subagent.updated':
+                return { label: t('coding.session:event.subagent'), detail: null };
+            case 'message.updated': {
+                let detail: string | null = null;
+                try {
+                    const message = JSON.parse(payload).message as { role?: string; content?: string } | undefined;
+                    const text = typeof message?.content === 'string' ? message.content : null;
+                    detail = text ? inert(text, 240) : (message?.role ?? null);
+                } catch {
+                    /* keep null */
+                }
+                return { label: t('coding.session:event.message'), detail };
             }
-            return { label: 'Agent said', detail };
-        }
-        case 'turn_item.updated':
-            return { label: 'Produced an item', detail: null };
-        case 'background_work.updated':
-            return { label: 'Background work pending', detail: null };
-        case 'command_output.delta':
-            return { label: 'Command output', detail: inert(payload, 240) };
-        case 'runtime_request.updated': {
-            let detail: string | null = null;
-            try {
-                const request = JSON.parse(payload).runtimeRequest as
-                    | {
-                          kind?: string;
-                          status?: string;
-                          payload?: { command?: string };
-                      }
-                    | undefined;
-                detail = request?.payload?.command ? inert(request.payload.command, 240) : (request?.status ?? null);
-            } catch {
-                /* keep null */
+            case 'turn_item.updated':
+                return { label: t('coding.session:event.item'), detail: null };
+            case 'background_work.updated':
+                return { label: t('coding.session:event.background'), detail: null };
+            case 'command_output.delta':
+                return { label: t('coding.session:event.output'), detail: inert(payload, 240) };
+            case 'runtime_request.updated': {
+                let detail: string | null = null;
+                try {
+                    const request = JSON.parse(payload).runtimeRequest as
+                        | {
+                              kind?: string;
+                              status?: string;
+                              payload?: { command?: string };
+                          }
+                        | undefined;
+                    detail = request?.payload?.command
+                        ? inert(request.payload.command, 240)
+                        : (request?.status ?? null);
+                } catch {
+                    /* keep null */
+                }
+                return { label: t('coding.session:event.approval'), detail };
             }
-            return { label: 'Asked for approval', detail };
-        }
-        case 'plan.updated':
-            return { label: 'Updated its plan', detail: null };
-        case 'turn.terminal': {
-            let detail: string | null = null;
-            try {
-                const terminal = JSON.parse(payload) as { status?: string };
-                detail = terminal.status ? `turn ${terminal.status}` : null;
-            } catch {
-                /* keep null */
+            case 'plan.updated':
+                return { label: t('coding.session:event.plan'), detail: null };
+            case 'turn.terminal': {
+                let detail: string | null = null;
+                try {
+                    const terminal = JSON.parse(payload) as { status?: string };
+                    detail = terminal.status
+                        ? t('coding.session:event.terminal-status', { status: terminal.status })
+                        : null;
+                } catch {
+                    /* keep null */
+                }
+                return { label: t('coding.session:event.terminal'), detail };
             }
-            return { label: 'Turn ended', detail };
+            case 'thread.snapshot':
+                return { label: t('coding.session:event.snapshot'), detail: null };
+            case 'thread.rolledback':
+                return { label: t('coding.session:event.rolled-back'), detail: null };
+            case 'thread.forked':
+                return { label: t('coding.session:event.forked'), detail: null };
+            default:
+                return { label: kind, detail: null };
         }
-        case 'thread.snapshot':
-            return { label: 'Snapshot taken', detail: null };
-        case 'thread.rolledback':
-            return { label: 'Rolled back', detail: null };
-        case 'thread.forked':
-            return { label: 'Forked the thread', detail: null };
-        default:
-            return { label: kind, detail: null };
-    }
+    };
 }
 
 /** Whether a session is live enough to keep polling for events. */
@@ -124,6 +136,12 @@ export function CodingThreadTranscript({
     state: string;
     runState: string | undefined;
 }) {
+    const { t } = useTranslation(['coding.session']);
+    // The latest t, for callbacks and effects that shouldn't run again when the language changes.
+    const latestT = useRef(t);
+    latestT.current = t;
+    const eventLabel = useEventLabel();
+    const message = useErrorText();
     const [events, setEvents] = useState<CodingThreadEventView[]>([]);
     const [error, setError] = useState<string | null>(null);
     const [after, setAfter] = useState(0);
@@ -156,7 +174,7 @@ export function CodingThreadTranscript({
                     setError(
                         failure instanceof ApiError && failure.status === 404
                             ? null
-                            : 'The live transcript couldn’t be loaded.',
+                            : latestT.current('coding.session:transcript.load-failed'),
                     );
                 },
             );
@@ -186,9 +204,8 @@ export function CodingThreadTranscript({
             await api(`/gateway/sessions/${encodeURIComponent(id)}/control`, 'POST', { op, ...body });
             setError(null);
         } catch (failure) {
-            setError(
-                failure instanceof ApiError && failure.message ? failure.message : 'The control couldn’t be sent.',
-            );
+            const fallback = latestT.current('coding.session:transcript.control-failed');
+            setError(failure instanceof ApiError ? message(failure, fallback) : fallback);
         } finally {
             setBusy(null);
         }
@@ -200,19 +217,23 @@ export function CodingThreadTranscript({
     return (
         <div className="grid min-w-0 gap-2">
             <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                <span className="text-xs font-medium">Live transcript</span>
+                <span className="text-xs font-medium">{t('coding.session:transcript.title')}</span>
                 <Badge variant={running ? 'secondary' : 'outline'} data-tone="indigo">
-                    {running ? 'Working' : events.length > 0 ? 'Idle' : 'Waiting'}
+                    {running
+                        ? t('coding.session:transcript.working')
+                        : events.length > 0
+                          ? t('coding.session:transcript.idle')
+                          : t('coding.session:transcript.waiting')}
                 </Badge>
             </div>
             <div
                 ref={scrollRef}
                 className="grid max-h-64 min-w-0 gap-0.5 overflow-y-auto rounded-[0.5rem] bg-muted/40 p-2 font-mono text-xs"
                 aria-live="polite"
-                aria-label="Coding session thread events"
+                aria-label={t('coding.session:transcript.events')}
             >
                 {events.length === 0 && !error && (
-                    <p className="m-0 text-muted-foreground">The agent’s steps will appear here as it works.</p>
+                    <p className="m-0 text-muted-foreground">{t('coding.session:transcript.empty')}</p>
                 )}
                 {events.map((event) => {
                     const { label, detail } = eventLabel(event.kind, event.payload);
@@ -239,7 +260,9 @@ export function CodingThreadTranscript({
                             disabled={busy !== null}
                             onClick={() => void send('interrupt', {})}
                         >
-                            {busy === 'interrupt' ? 'Interrupting…' : 'Interrupt'}
+                            {busy === 'interrupt'
+                                ? t('coding.session:transcript.interrupting')
+                                : t('coding.session:transcript.interrupt')}
                         </Button>
                     )}
                     <Button
@@ -248,41 +271,53 @@ export function CodingThreadTranscript({
                         variant="outline"
                         disabled={busy !== null}
                         onClick={() => {
-                            const message = window.prompt('Steer the agent with new words:');
+                            const message = window.prompt(t('coding.session:transcript.steer-prompt'));
                             if (message && message.trim()) {
                                 void send('steer', { message });
                             }
                         }}
                     >
-                        {busy === 'steer' ? 'Steering…' : 'Steer'}
+                        {busy === 'steer'
+                            ? t('coding.session:transcript.steering')
+                            : t('coding.session:transcript.steer')}
                     </Button>
                     <Button
                         type="button"
                         size="sm"
                         variant="outline"
                         disabled={busy !== null || !lastTurnId}
-                        title={lastTurnId ? `Roll back to turn ${lastTurnId}` : 'No turn to roll back to yet'}
+                        title={
+                            lastTurnId
+                                ? t('coding.session:transcript.rollback-title', { turn: lastTurnId })
+                                : t('coding.session:transcript.rollback-none')
+                        }
                         onClick={() => {
-                            if (lastTurnId && window.confirm('Roll the thread back to the last turn?')) {
+                            if (lastTurnId && window.confirm(t('coding.session:transcript.rollback-confirm'))) {
                                 void send('rollback', { beforeTurnId: lastTurnId });
                             }
                         }}
                     >
-                        {busy === 'rollback' ? 'Rolling back…' : 'Roll back'}
+                        {busy === 'rollback'
+                            ? t('coding.session:transcript.rolling-back')
+                            : t('coding.session:transcript.rollback')}
                     </Button>
                     <Button
                         type="button"
                         size="sm"
                         variant="outline"
                         disabled={busy !== null || !lastTurnId}
-                        title={lastTurnId ? `Fork from turn ${lastTurnId}` : 'No turn to fork from yet'}
+                        title={
+                            lastTurnId
+                                ? t('coding.session:transcript.fork-title', { turn: lastTurnId })
+                                : t('coding.session:transcript.fork-none')
+                        }
                         onClick={() => {
-                            if (lastTurnId && window.confirm('Fork the thread from the last turn?')) {
+                            if (lastTurnId && window.confirm(t('coding.session:transcript.fork-confirm'))) {
                                 void send('fork', { lastTurnId });
                             }
                         }}
                     >
-                        {busy === 'fork' ? 'Forking…' : 'Fork'}
+                        {busy === 'fork' ? t('coding.session:transcript.forking') : t('coding.session:transcript.fork')}
                     </Button>
                 </div>
             )}

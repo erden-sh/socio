@@ -40,10 +40,12 @@ export interface AskNeeds {
     readonly conversations: Pick<ConversationsShape, 'thread' | 'bindThread' | 'addChatPages'>;
 }
 
+/** A refusal of the panel's: its English, status and code (docs/I18N.md, "Error codes"). */
 export class AskError extends Error {
     constructor(
         message: string,
-        readonly status: 400 | 404 = 400,
+        readonly status: 400 | 404,
+        readonly code: string,
     ) {
         super(message);
     }
@@ -74,12 +76,12 @@ export function contextId(ref: AskContextRef): string {
     if (ref.kind === 'issue') {
         const number = /^(?:CB-)?([1-9]\d{0,8})$/i.exec(ref.id.trim())?.[1];
         if (!number) {
-            throw new AskError('Issue not found.', 404);
+            throw new AskError('Issue not found.', 404, 'ask.issue_not_found');
         }
         return number;
     }
     if (!ref.id || ref.id.length > 200) {
-        throw new AskError('Not found.', 404);
+        throw new AskError('Not found.', 404, 'ask.not_found');
     }
     return ref.id;
 }
@@ -104,13 +106,13 @@ export async function resolveContext(needs: AskNeeds, userId: string, ref: AskCo
             const spaceId = await needs.pageMoves.locate(id);
             // A page in a Space they may not read is one that isn't there (CB-181).
             if (!spaceId || !needs.spaces.readsSpace(userId, spaceId)) {
-                throw new AskError('Page not found.', 404);
+                throw new AskError('Page not found.', 404, 'ask.page_not_found');
             }
             let page;
             try {
                 page = needs.pages.get(spaceId, id);
             } catch {
-                throw new AskError('Page not found.', 404);
+                throw new AskError('Page not found.', 404, 'ask.page_not_found');
             }
             if (page.folder) {
                 // A folder's body is hidden (CB-426): the socio is told its name and
@@ -149,7 +151,7 @@ export async function resolveContext(needs: AskNeeds, userId: string, ref: AskCo
         case 'issue': {
             const issue = await needs.board.issues.get(Number(id));
             if (!issue) {
-                throw new AskError('Issue not found.', 404);
+                throw new AskError('Issue not found.', 404, 'ask.issue_not_found');
             }
             const key = issueKey(issue.number);
             return {
@@ -178,7 +180,7 @@ export async function resolveContext(needs: AskNeeds, userId: string, ref: AskCo
             try {
                 detail = needs.data.detailFor(userId, id);
             } catch {
-                throw new AskError('Dataset not found.', 404);
+                throw new AskError('Dataset not found.', 404, 'ask.dataset_not_found');
             }
             const { dataset, tables } = detail;
             return {
@@ -207,7 +209,7 @@ export async function resolveContext(needs: AskNeeds, userId: string, ref: AskCo
         case 'schedule': {
             const schedule = await needs.schedules.find(userId, id);
             if (!schedule) {
-                throw new AskError('Schedule not found.', 404);
+                throw new AskError('Schedule not found.', 404, 'ask.schedule_not_found');
             }
             return {
                 context: {

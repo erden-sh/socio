@@ -58,7 +58,13 @@ export function inferenceDecider(resolver: InferenceResolver): AutoDecider {
                 threadId: `approval-${randomUUID()}`,
                 stream: false,
                 abortController,
-                modelOptions: model.chatCompletions ? { ...model.modelOptions, temperature: 0 } : model.modelOptions,
+                // Deterministic on Chat Completions, as before; the Responses API
+                // leaves sampling to the model (OpenAI's reasoning models refuse
+                // `temperature`).
+                modelOptions:
+                    model.chatCompletions?.wireApi === 'chat'
+                        ? { ...model.modelOptions, temperature: 0 }
+                        : model.modelOptions,
                 // Never let library logs carry the request.
                 debug: false,
             });

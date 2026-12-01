@@ -3,7 +3,10 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-vi.mock('../src/lib/api', () => ({ api: vi.fn() }));
+vi.mock('../src/lib/api', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('../src/lib/api')>()),
+    api: vi.fn(),
+}));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 import type { CodingSandboxSettingsView } from '@socio/shared/coding/coding-sessions';
 

@@ -98,6 +98,8 @@ export const REFERENCES: Reference[] = [
     owns('auth_user', 'appUserId', 'users'),
     owns('auth_session', 'userId', 'auth'),
     owns('auth_account', 'userId', 'auth'),
+    // An automatic Google or Apple link waiting on its notice email.
+    owns('auth_social_pending_link', 'userId', 'auth'),
     owns('auth_passkey', 'userId', 'auth'),
     owns('auth_activity', 'accountId', 'auth'),
     // CB-352: their devices (the app's installs).
@@ -422,6 +424,12 @@ export const REFERENCES: Reference[] = [
     // Admins' data API tokens: who made and who revoked each (`system` too).
     history('data_api_tokens', 'createdBy', 'users'),
     history('data_api_tokens', 'revokedBy', 'users'),
+    // Admins' intake tokens and the board cards their rows filed: who made, revoked and is credited.
+    history('data_intake_tokens', 'datasetId', 'datasets'),
+    history('data_intake_tokens', 'createdBy', 'users'),
+    history('data_intake_tokens', 'revokedBy', 'users'),
+    history('data_intake_cards', 'createdBy', 'users'),
+    history('data_intake_cards', 'datasetId', 'datasets'),
     // A column's field setting (CB-451) goes with its dataset; who last saved it is history.
     owns('data_field_settings', 'datasetId', 'datasets'),
     history('data_field_settings', 'updatedBy', 'users'),

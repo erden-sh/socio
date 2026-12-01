@@ -190,7 +190,7 @@ it('renders every other path as a page, with its own nonce in the CSP and no cac
 it('keeps the API, health, the CopilotKit runtime and files ahead of the pages', async () => {
     const unknown = await app.request('/api/unknown');
     expect(unknown.status).toBe(404);
-    expect(await unknown.json()).toEqual({ error: 'Not found.' });
+    expect(await unknown.json()).toEqual({ error: 'Not found.', code: 'api.not_found' });
     // Any method, not only GET.
     const posted = await app.request('/api/unknown', {
         method: 'POST',
@@ -199,6 +199,7 @@ it('keeps the API, health, the CopilotKit runtime and files ahead of the pages',
     });
     expect(posted.status).toBe(404);
     expect(posted.headers.get('content-type')).toMatch(/json/);
+    expect(await posted.json()).toEqual({ error: 'Not found.', code: 'api.not_found' });
     expect(await (await app.request('/api/state')).json()).toHaveProperty('tasks');
     const health = await app.request('/healthz');
     expect(await health.json()).toEqual({ ok: true });

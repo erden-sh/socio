@@ -143,12 +143,12 @@ it('refuses pictures nobody may add here, in image words', async () => {
     // A Space the person can't read: as for one that isn't there.
     const outside = await f.image('nina', f.space, { fileId: await f.file('nina', 'n.png', PNG) });
     expect(outside.status).toBe(404);
-    expect(await outside.json()).toEqual({ error: 'Space not found.' });
+    expect(await outside.json()).toEqual({ error: 'Space not found.', code: 'spaces.not_found' });
     // Someone else's file, or none: not found.
     for (const fileId of ['no-such-file', await f.file('mo', 'mo.png', PNG)]) {
         const missing = await f.image('ada', f.space, { fileId });
         expect(missing.status).toBe(404);
-        expect(await missing.json()).toEqual({ error: 'File not found.' });
+        expect(await missing.json()).toEqual({ error: 'File not found.', code: 'media.file_not_found' });
     }
     // Not an image (SVG neither).
     for (const [name, bytes] of [
@@ -157,12 +157,16 @@ it('refuses pictures nobody may add here, in image words', async () => {
     ] as const) {
         const refused = await f.image('ada', f.space, { fileId: await f.file('ada', name, bytes) });
         expect(refused.status, name).toBe(415);
-        expect(await refused.json()).toEqual({ error: 'That is not an image.' });
+        expect(await refused.json()).toEqual({ error: 'That is not an image.', code: 'pages.not_an_image' });
     }
     // The cover's limit, said for a picture.
     const tooLarge = await f.image('ada', f.space, { fileId: await f.file('ada', 'large.png', pngOf(5 * MB + 1)) });
     expect(tooLarge.status).toBe(413);
-    expect(await tooLarge.json()).toEqual({ error: 'Images can be at most 5 MB.' });
+    expect(await tooLarge.json()).toEqual({
+        error: 'Images can be at most 5 MB.',
+        code: 'pages.image_too_large',
+        params: { max: 5 },
+    });
     expect((await f.image('ada', f.space, { fileId: await f.file('ada', 'fits.png', pngOf(5 * MB)) })).status).toBe(
         201,
     );
@@ -438,7 +442,7 @@ it.each(['destination', 'source'] as const)(
         const moved = await f.as('ada')(`/spaces/${f.space}/pages/${page.id}/move`, 'POST', { spaceId: f.board });
         // The refusal the first check gives a person who can't read a Space.
         expect(moved.status).toBe(404);
-        expect(await moved.json()).toEqual({ error: 'Space not found.' });
+        expect(await moved.json()).toEqual({ error: 'Space not found.', code: 'pages.space_not_found' });
         // Nothing copied, the page where and as it was.
         expect(await f.embeds(f.board)).toEqual([]);
         const there = await f.json<Page>(f.as('mo')(`/spaces/${f.space}/pages/${page.id}`));
@@ -476,44 +480,75 @@ it('stops a move whole when a page loses its pictures between reading and writin
 });
 
 it('screens and reads page text in linear time, whatever its line prefixes', () => {
-    // Warmed once, then the best of three, so a busy machine or the first
-    // compile doesn't decide it; a quadratic or exponential read would take
-    // seconds here, not milliseconds.
-    const time = (run: () => unknown) => {
-        run();
-        let best = Infinity;
-        for (let i = 0; i < 3; i++) {
+    // Linear time as a growth rate, not milliseconds: each read is timed on
+    // a text and on one 8 times as long, in the same run, so a busy machine
+    // slows both alike. A linear read takes about 8 times as long on the
+    // long text; a quadratic one, 64 times; an exponential one (backtracking
+    // on line prefixes), far more.
+    const GROWTH = 8;
+    /** Milliseconds a call takes, over enough calls to run 5 ms (timer noise). */
+    const perCall = (run: () => unknown) => {
+        for (let calls = 1; ; calls *= 2) {
             const start = performance.now();
-            run();
-            best = Math.min(best, performance.now() - start);
+            for (let i = 0; i < calls; i++) {
+                run();
+            }
+            const took = performance.now() - start;
+            if (took >= 5) {
+                return took / calls;
+            }
         }
-        return best;
     };
-    const longQuote = '> - '.repeat(25_000);
-    for (const text of [
-        '-  '.repeat(24) + 'text',
-        longQuote,
-        `${longQuote}\`\`\` image`,
-        ' \t'.repeat(50_000),
-        '```' + ' '.repeat(100_000),
-        '`'.repeat(100_000),
-        `${'1. '.repeat(30_000)}~~~`,
-    ]) {
-        const label = `${JSON.stringify(text.slice(0, 12))}… (${text.length})`;
-        expect(
-            time(() => mayHavePictures(text)),
-            label,
-        ).toBeLessThan(20);
+    /**
+     * How many times longer `read` takes on the long text than on the short
+     * one: the best of each over up to 5 interleaved rounds (the short
+     * text's warmed first), so a burst of load or the first compile doesn't
+     * decide it.
+     */
+    const growth = (read: (text: string) => unknown, short: string, long: string) => {
+        read(short);
+        let shortest = Infinity;
+        let longest = Infinity;
+        for (let round = 0; round < 5; round++) {
+            shortest = Math.min(
+                shortest,
+                perCall(() => read(short)),
+            );
+            longest = Math.min(
+                longest,
+                perCall(() => read(long)),
+            );
+            if (longest / shortest < 3 * GROWTH) {
+                break;
+            }
+        }
+        return longest / shortest;
+    };
+    // Each text by its count of repeats, at its long size.
+    const texts: Array<[(n: number) => string, number]> = [
+        [(n) => '-  '.repeat(n) + 'text', 24],
+        [(n) => '> - '.repeat(n), 25_000],
+        [(n) => `${'> - '.repeat(n)}\`\`\` image`, 25_000],
+        [(n) => ' \t'.repeat(n), 50_000],
+        [(n) => '```' + ' '.repeat(n), 100_000],
+        [(n) => '`'.repeat(n), 100_000],
+        [(n) => `${'1. '.repeat(n)}~~~`, 30_000],
+    ];
+    const reads: Array<[string, (text: string) => unknown]> = [
+        ['mayHavePictures', mayHavePictures],
         // The merge's and fences' reader, on the same untrusted lines.
-        expect(
-            time(() => findFences(text)),
-            label,
-        ).toBeLessThan(20);
-        expect(
-            time(() => mergeUnits(`${text}\n${text}\n`)),
-            label,
-        ).toBeLessThan(40);
+        ['findFences', findFences],
+        ['mergeUnits', (text) => mergeUnits(`${text}\n${text}\n`)],
+    ];
+    for (const [text, repeats] of texts) {
+        const short = text(repeats / GROWTH);
+        const long = text(repeats);
+        for (const [name, read] of reads) {
+            const label = `${name} on ${JSON.stringify(long.slice(0, 12))}… (${short.length} and ${long.length})`;
+            expect(growth(read, short, long), label).toBeLessThan(3 * GROWTH);
+        }
     }
+    const longQuote = '> - '.repeat(25_000);
     expect(mayHavePictures('-  '.repeat(24) + 'text')).toBe(false);
     expect(mayHavePictures(`${longQuote}\`\`\` image`)).toBe(true);
 });

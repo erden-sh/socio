@@ -16,7 +16,8 @@ import type { RoomAction } from '@socio/shared/rooms/rooms';
 import { SENDER_METADATA, type AgentRunStatus, type Conversation, type Dot } from '@socio/shared/types';
 import type { UserPreferences } from '@socio/shared/voice/dictation';
 
-import type { NotifierShape, UserPresenceShape } from '../notifications/contract.js';
+import type { ServerT } from '../i18n/contract.js';
+import type { NoticeText, NotifierShape, UserPresenceShape } from '../notifications/contract.js';
 import type { FinishedRun } from '../turns/contract.js';
 
 import type { NoticesShape, RoomAccessCheck, StoredRoomMention } from './contract.js';
@@ -79,6 +80,11 @@ const senderOf = (message: Message) => {
  * person (`room_notices`), so a replay, a restart or a second runtime
  * never sends one twice. A preview is a person's own words or the
  * socio's reply, both the room's to read; never a tool result.
+ *
+ * Each notice's words are written in its recipient's language when it is
+ * sent (`NoticeText`'s `t`), never the author's or the socio's: two
+ * members told of one turn may read it in two languages. Names, the
+ * room's title and previews are data, as they are.
  */
 export class RoomNotices implements NoticesShape {
     private now: () => number;
@@ -245,8 +251,8 @@ export class RoomNotices implements NoticesShape {
                     await this.send(mention.userId, 'mention', `mention:${messageId}`, thread, {
                         trigger: 'room_mention',
                         causeId: messageId,
-                        title: `${members.get(authorId)} mentioned you`,
-                        message: noticePreview(text) || 'Open the room to read it.',
+                        title: (t) => t('notifications:room.mention.title', { person: members.get(authorId) }),
+                        message: noticePreview(text) || ((t) => t('notifications:room.open')),
                     })
                 ) {
                     told.add(mention.userId);
@@ -290,7 +296,7 @@ export class RoomNotices implements NoticesShape {
         const members = await this.members(thread.id);
         const socio =
             this.options.workspace.dot(trace.cycle?.dotId ?? thread.dotId) ?? this.options.workspace.dot(thread.dotId);
-        const socioName = socio?.name ?? 'The socio';
+        const socioName = (t: ServerT) => socio?.name ?? t('notifications:room.socio');
         const icon = socio ? dotAvatarPath(socio) : undefined;
         // The reply: the last answer the turn added, the room's to read.
         const added = new Set(
@@ -313,8 +319,8 @@ export class RoomNotices implements NoticesShape {
                 await this.send(userId, userId === starter ? 'own_report' : 'report', cause, thread, {
                     ...common,
                     trigger: 'room_report',
-                    title: `${socioName} reported on a job`,
-                    message: preview || 'Open the room to read the report.',
+                    title: (t) => t('notifications:room.report.title', { socio: socioName(t) }),
+                    message: preview || ((t) => t('notifications:room.report.open')),
                 });
             }
             return;
@@ -324,15 +330,18 @@ export class RoomNotices implements NoticesShape {
         await this.send(starter, 'own_turn', `turn:${cycle}`, thread, {
             ...common,
             trigger: 'room_turn',
-            title: failed ? `${socioName} couldn’t finish` : `${socioName} answered you`,
+            title: (t) =>
+                t(failed ? 'notifications:room.turn.failedTitle' : 'notifications:room.turn.title', {
+                    socio: socioName(t),
+                }),
             message: failed
-                ? 'Your message didn’t get its answer. Open the room to try again.'
-                : preview || 'Open the room to read the answer.',
+                ? (t) => t('notifications:room.turn.failed')
+                : preview || ((t) => t('notifications:room.turn.open')),
         });
         if (failed) {
             return;
         }
-        const starterName = members.get(starter) ?? 'Someone';
+        const starterName = (t: ServerT) => members.get(starter) ?? t('notifications:room.someone');
         for (const userId of members.keys()) {
             if (userId === starter || mentioned.has(userId)) {
                 continue;
@@ -340,8 +349,8 @@ export class RoomNotices implements NoticesShape {
             await this.send(userId, 'activity', `activity:${cycle}`, thread, {
                 ...common,
                 trigger: 'room_activity',
-                title: `${socioName} answered ${starterName}`,
-                message: preview || 'Open the room to read it.',
+                title: (t) => t('notifications:room.activity.title', { socio: socioName(t), person: starterName(t) }),
+                message: preview || ((t) => t('notifications:room.open')),
             });
         }
     }
@@ -358,14 +367,15 @@ export class RoomNotices implements NoticesShape {
             if (!(await this.options.notices.claim(userId, `invite:${roomId}:${at}`, roomId, this.now()))) {
                 return;
             }
-            const inviter = this.options.workspace.users().find((user) => user.id === by)?.name ?? 'Someone';
+            const inviter = this.options.workspace.users().find((user) => user.id === by)?.name;
             await this.options.notifications.notifyPerson({
                 userId,
                 trigger: 'room_invite',
                 causeId: roomId,
                 from: thread.title,
-                title: `${inviter} invited you`,
-                message: `Join the room “${thread.title}” to read and write in it.`,
+                title: (t) =>
+                    t('notifications:room.invite.title', { person: inviter ?? t('notifications:room.someone') }),
+                message: (t) => t('notifications:room.invite.message', { room: thread.title }),
                 // Home lists the invitations; the room opens once accepted.
                 path: '/',
             });
@@ -390,8 +400,8 @@ export class RoomNotices implements NoticesShape {
         content: {
             trigger: string;
             causeId: string;
-            title: string;
-            message: string;
+            title: NoticeText;
+            message: NoticeText;
             dotId?: string;
             icon?: string;
         },

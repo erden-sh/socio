@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { toast } from 'sonner';
 
+import { useTranslation } from '@socio/i18n/react';
 import type {
     DomainCertificate,
     DomainOp,
@@ -8,7 +9,10 @@ import type {
     DomainsStatus,
     ManagedHostname,
 } from '@socio/shared/domains';
+import { dateTimeFormat } from '@socio/shared/locale';
 
+import { useErrorText } from '../../i18n/error-text';
+import { useOnDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
 import { useLiveTopic } from '../../lib/change-channel';
 
@@ -18,29 +22,37 @@ import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle }
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 
-const KIND: Record<DomainOp['kind'], string> = {
-    ensure_base: 'Set up base',
-    provision: 'Provision',
-    remove: 'Remove',
-};
+const time = dateTimeFormat({ dateStyle: 'medium', timeStyle: 'short' });
+const when = (ms: number) => time.format(ms);
 
-const when = (ms: number) => new Date(ms).toLocaleString();
+/** A failure the server gave no reason for: its words are looked up at render, once they're in. */
+const NO_REASON = Symbol('no reason');
 
-function expiry(cert?: DomainCertificate) {
-    if (!cert) {
-        return 'no certificate';
-    }
-    if (!cert.expiresOn) {
-        return 'certificate pending';
-    }
-    const date = new Date(cert.expiresOn);
-    const days = Math.round((date.getTime() - Date.now()) / 86_400_000);
-    return days < 0
-        ? `certificate expired ${date.toLocaleDateString()}`
-        : `certificate until ${date.toLocaleDateString()} (${days} days)`;
+/** The card's words that more than one part uses: an operation's name, a certificate's expiry. */
+function useDomainWords() {
+    const { t } = useTranslation(['operator.domains']);
+    return {
+        /** "Provision app.example.com". */
+        op: (op: Pick<DomainOp, 'kind' | 'hostname'>) =>
+            t('operator.domains:op', { kind: t(`operator.domains:kind.${op.kind}`), hostname: op.hostname }),
+        expiry: (cert?: DomainCertificate) => {
+            if (!cert) {
+                return t('operator.domains:certificate.none');
+            }
+            if (!cert.expiresOn) {
+                return t('operator.domains:certificate.pending');
+            }
+            const days = Math.round((new Date(cert.expiresOn).getTime() - Date.now()) / 86_400_000);
+            return days < 0
+                ? t('operator.domains:certificate.expired', { date: new Date(cert.expiresOn) })
+                : t('operator.domains:certificate.until', { date: new Date(cert.expiresOn), count: days });
+        },
+    };
 }
 
 function HostRow({ host, onRemove, busy }: { host: ManagedHostname; onRemove?: () => void; busy?: boolean }) {
+    const { t } = useTranslation(['operator.domains']);
+    const { expiry } = useDomainWords();
     return (
         <div
             data-slot="domain-row"
@@ -49,10 +61,17 @@ function HostRow({ host, onRemove, busy }: { host: ManagedHostname; onRemove?: (
         >
             <span className="font-medium">{host.hostname}</span>
             <Badge variant={host.proxyHostOk ? 'secondary' : 'destructive'}>
-                {host.proxyHostOk ? 'Proxy host ok' : host.proxyHostId ? 'Proxy host drifted' : 'No proxy host'}
+                {host.proxyHostOk
+                    ? t('operator.domains:proxy.ok')
+                    : host.proxyHostId
+                      ? t('operator.domains:proxy.drifted')
+                      : t('operator.domains:proxy.none')}
             </Badge>
             <span className="text-muted-foreground">
-                {host.dnsContent ? `A ${host.dnsContent}` : 'no A record'} · {expiry(host.certificate)}
+                {host.dnsContent
+                    ? t('operator.domains:a-record', { address: host.dnsContent })
+                    : t('operator.domains:no-a-record')}{' '}
+                · {expiry(host.certificate)}
             </span>
             {onRemove && (
                 <Button
@@ -60,10 +79,10 @@ function HostRow({ host, onRemove, busy }: { host: ManagedHostname; onRemove?: (
                     variant="outline"
                     size="sm"
                     disabled={busy}
-                    aria-label={`Remove ${host.hostname}`}
+                    aria-label={t('operator.domains:remove-label', { hostname: host.hostname })}
                     onClick={onRemove}
                 >
-                    Remove
+                    {t('operator.domains:remove')}
                 </Button>
             )}
         </div>
@@ -78,8 +97,16 @@ function HostRow({ host, onRemove, busy }: { host: ManagedHostname; onRemove?: (
  * operation runs in the background; the card polls until it ends.
  */
 export function DomainsCard() {
+    const { t } = useTranslation(['operator.domains']);
+    // The latest t, for callbacks and effects that shouldn't run again when the language changes.
+    const latestT = useRef(t);
+    latestT.current = t;
+    const ready = useOnDemand(['operator.domains']);
+    const words = useDomainWords();
+    // A refusal in the reader's words (`useErrorText`), else the server's English.
+    const errorText = useErrorText();
     const [status, setStatus] = useState<DomainsStatus>();
-    const [failedLoad, setFailedLoad] = useState('');
+    const [failedLoad, setFailedLoad] = useState<string | typeof NO_REASON>('');
     const [hostname, setHostname] = useState('');
     const load = useCallback(
         () =>
@@ -88,7 +115,7 @@ export function DomainsCard() {
                     setStatus(next);
                     setFailedLoad('');
                 })
-                .catch((e) => setFailedLoad(e instanceof Error ? e.message : 'Could not load domains.')),
+                .catch((e) => setFailedLoad(e instanceof Error ? e.message : NO_REASON)),
         [],
     );
     useEffect(() => void load(), [load]);
@@ -104,10 +131,15 @@ export function DomainsCard() {
     const start = async (call: () => Promise<DomainOpStarted>) => {
         try {
             const { op } = await call();
-            toast.success(`${KIND[op.kind]} ${op.hostname}: started.`);
+            toast.success(
+                latestT.current('operator.domains:started', {
+                    kind: latestT.current(`operator.domains:kind.${op.kind}`),
+                    hostname: op.hostname,
+                }),
+            );
             return true;
         } catch (e) {
-            toast.error(e instanceof Error ? e.message : 'Could not start.');
+            toast.error(errorText(e, latestT.current('operator.domains:start-failed')));
             return false;
         } finally {
             await load();
@@ -126,14 +158,23 @@ export function DomainsCard() {
         }
     };
     const lastBaseOp = status?.ops.find((op) => op.kind === 'ensure_base');
+    if (!ready) {
+        return null;
+    }
     return (
         <Card className="mt-6" data-slot="domains">
             <CardHeader>
-                <CardTitle>Domains</CardTitle>
+                <CardTitle>{t('operator.domains:title')}</CardTitle>
                 <CardDescription>
                     {status?.settings
-                        ? `${status.settings.base} and *.${status.settings.base} through Nginx Proxy Manager, A records in ${status.settings.zone} to ${status.settings.targetIp} (DNS only), forwarding to ${status.settings.upstream}.`
-                        : 'Host names through Nginx Proxy Manager and Cloudflare DNS.'}
+                        ? t('operator.domains:description', {
+                              context: 'settings',
+                              base: status.settings.base,
+                              zone: status.settings.zone,
+                              ip: status.settings.targetIp,
+                              upstream: status.settings.upstream,
+                          })
+                        : t('operator.domains:description')}
                 </CardDescription>
                 {status?.enabled && (
                     <CardAction>
@@ -141,45 +182,57 @@ export function DomainsCard() {
                             disabled={running}
                             onClick={() => void start(() => api<DomainOpStarted>('/domains/base', 'POST', {}))}
                         >
-                            {lastBaseOp ? 'Repair' : 'Set up domains'}
+                            {lastBaseOp ? t('operator.domains:repair') : t('operator.domains:set-up')}
                         </Button>
                     </CardAction>
                 )}
             </CardHeader>
             <CardContent className="grid gap-4 text-sm">
                 {!status && !failedLoad && <Skeleton className="h-16" />}
-                {failedLoad && <p className="text-destructive">{failedLoad}</p>}
+                {failedLoad && (
+                    <p className="text-destructive">
+                        {failedLoad === NO_REASON ? t('operator.domains:load-failed') : failedLoad}
+                    </p>
+                )}
                 {status && !status.enabled && (
                     <p className="text-muted-foreground" data-slot="domains-off">
-                        Off: set {status.missing.join(', ')} (docs/SETUP.md, “Domains”).
+                        {t('operator.domains:off', { names: status.missing })}
                     </p>
                 )}
                 {status?.enabled && (
                     <>
                         {status.error && <p className="text-destructive">{status.error}</p>}
                         {!status.settings?.acmeEmail && (
-                            <p className="text-muted-foreground">
-                                DOMAINS_ACME_EMAIL is not set: new certificates are refused.
-                            </p>
+                            <p className="text-muted-foreground">{t('operator.domains:no-acme')}</p>
                         )}
                         {status.running && (
                             <p data-slot="domains-running">
-                                {KIND[status.running.kind]} {status.running.hostname}: running
-                                {status.running.steps.length ? ` (${status.running.steps.length} steps done)` : ''}…
+                                {status.running.steps.length
+                                    ? t('operator.domains:running-steps', {
+                                          kind: t(`operator.domains:kind.${status.running.kind}`),
+                                          hostname: status.running.hostname,
+                                          count: status.running.steps.length,
+                                      })
+                                    : t('operator.domains:running', {
+                                          kind: t(`operator.domains:kind.${status.running.kind}`),
+                                          hostname: status.running.hostname,
+                                      })}
                             </p>
                         )}
                         <div className="grid gap-2" data-slot="domains-base">
                             <div className="flex items-center gap-2">
-                                <span className="font-medium">Base</span>
+                                <span className="font-medium">{t('operator.domains:base')}</span>
                                 <Badge variant={status.base?.ok ? 'secondary' : 'outline'}>
                                     {status.base?.ok
-                                        ? 'Ready'
+                                        ? t('operator.domains:base-state.ready')
                                         : status.base?.hostnames.length
-                                          ? 'Needs repair'
-                                          : 'Not set up'}
+                                          ? t('operator.domains:base-state.repair')
+                                          : t('operator.domains:base-state.none')}
                                 </Badge>
                                 {status.base?.certificate && (
-                                    <span className="text-muted-foreground">{expiry(status.base.certificate)}</span>
+                                    <span className="text-muted-foreground">
+                                        {words.expiry(status.base.certificate)}
+                                    </span>
                                 )}
                             </div>
                             {status.base?.hostnames.map((host) => (
@@ -187,11 +240,9 @@ export function DomainsCard() {
                             ))}
                         </div>
                         <div className="grid gap-2" data-slot="domains-hosts">
-                            <span className="font-medium">Provisioned host names</span>
+                            <span className="font-medium">{t('operator.domains:hosts')}</span>
                             {!status.hosts.length && (
-                                <p className="text-muted-foreground">
-                                    None. Names one label under the base are covered by the wildcard already.
-                                </p>
+                                <p className="text-muted-foreground">{t('operator.domains:hosts-empty')}</p>
                             )}
                             {status.hosts.map((host) => (
                                 <HostRow
@@ -210,13 +261,15 @@ export function DomainsCard() {
                             ))}
                             <form className="flex gap-2" onSubmit={provision}>
                                 <Input
-                                    aria-label="Host name to provision"
-                                    placeholder={`name.${status.settings?.zone ?? 'example.com'}`}
+                                    aria-label={t('operator.domains:host-input')}
+                                    placeholder={t('operator.domains:host-placeholder', {
+                                        zone: status.settings?.zone ?? 'example.com',
+                                    })}
                                     value={hostname}
                                     onChange={(event) => setHostname(event.target.value)}
                                 />
                                 <Button type="submit" variant="outline" disabled={running || !hostname.trim()}>
-                                    Provision
+                                    {t('operator.domains:provision')}
                                 </Button>
                             </form>
                         </div>
@@ -224,7 +277,7 @@ export function DomainsCard() {
                 )}
                 {!!status?.ops.length && (
                     <div className="grid gap-1" data-slot="domains-ops">
-                        <span className="font-medium">Recent operations</span>
+                        <span className="font-medium">{t('operator.domains:recent')}</span>
                         {status.ops.slice(0, 10).map((op) => (
                             <div key={op.id} data-slot="domain-op" className="text-muted-foreground">
                                 <Badge
@@ -236,15 +289,21 @@ export function DomainsCard() {
                                               : 'outline'
                                     }
                                 >
-                                    {op.status}
+                                    {t(`operator.domains:status.${op.status}`)}
                                 </Badge>{' '}
-                                {KIND[op.kind]} {op.hostname} · {when(op.startedAt)} · {op.actor}
+                                {words.op(op)} · {when(op.startedAt)} · {op.actor}
                                 {op.steps.length
                                     ? ` · ${
                                           op.steps
                                               .filter((step) => step.action !== 'kept')
-                                              .map((step) => `${step.item} ${step.name} ${step.action}`)
-                                              .join(', ') || 'nothing to change'
+                                              .map((step) =>
+                                                  t('operator.domains:step', {
+                                                      item: t(`operator.domains:item.${step.item}`),
+                                                      name: step.name,
+                                                      action: t(`operator.domains:action.${step.action}`),
+                                                  }),
+                                              )
+                                              .join(', ') || t('operator.domains:nothing-to-change')
                                       }`
                                     : ''}
                                 {op.error && <span className="text-destructive"> · {op.error}</span>}

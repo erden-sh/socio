@@ -32,6 +32,7 @@ import { dictationAllowedFromEnv } from '@socio/shared/voice/dictation';
 import { createApp } from './app.js';
 import { appsRuntimeFromEnv } from './apps/runtime-client.js';
 import { backupSettingsFromEnv } from './backup/backup-service.js';
+import { localSealer } from './backup/local-seal.js';
 import { classifySettingsFromEnv } from './classify/settings.js';
 import { cloudFromEnv } from './cloud/settings.js';
 import { LeaderWork } from './composition/app/work.js';
@@ -117,7 +118,9 @@ for (const warning of auth.warnings) {
 // backs up an existing one before writing to it.
 bootDatabase(database, {
     backupDirectory: backupSettings.directory,
-    keep: backupSettings.keep,
+    keep: backupSettings.localKeep ?? backupSettings.keep,
+    // Sealed as the scheduled backups' local copies are (BACKUP_LOCAL_SEAL).
+    ...(backupSettings.sealLocal ? { seal: localSealer({ ...dataKeys, legacy: 'unused-for-backups' }) } : {}),
     log: (line) => console.log(line),
 });
 // Better Auth: the first admin (AUTH_FIRST_ADMIN_EMAIL) and the workspace owner, before users sync.

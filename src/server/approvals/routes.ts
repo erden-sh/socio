@@ -2,6 +2,7 @@ import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 
 import type { AppEnv } from '@socio/foundation/http/app-env';
+import { errorBody, errorParamsOf } from '@socio/foundation/http/error-body';
 import { APPROVAL_POLICIES, AUTO_GUIDANCE_MAX, type ApprovalsState } from '@socio/shared/approvals';
 
 import { ApprovalError } from './contract.js';
@@ -27,7 +28,7 @@ export function approvalRoutes(platform: ApprovalRoutesPlatform) {
     const { approvals } = platform;
     const fail = (c: Context<AppEnv>, error: unknown) => {
         if (error instanceof ApprovalError) {
-            return c.json({ error: error.message }, error.status);
+            return c.json(errorBody(error.message, error.code, errorParamsOf(error)), error.status);
         }
         throw error;
     };
@@ -42,7 +43,14 @@ export function approvalRoutes(platform: ApprovalRoutesPlatform) {
     app.put('/approvals/guidance', async (c) => {
         const parsed = guidance.safeParse(await c.req.json().catch(() => null));
         if (!parsed.success) {
-            return c.json({ error: `Keep the guidance under ${AUTO_GUIDANCE_MAX} characters.` }, 400);
+            return c.json(
+                {
+                    error: `Keep the guidance under ${AUTO_GUIDANCE_MAX} characters.`,
+                    code: 'approvals.guidance_length',
+                    params: { max: AUTO_GUIDANCE_MAX },
+                },
+                400,
+            );
         }
         try {
             return c.json({
@@ -55,10 +63,13 @@ export function approvalRoutes(platform: ApprovalRoutesPlatform) {
     app.put('/approvals/policies', async (c) => {
         const parsed = policy.safeParse(await c.req.json().catch(() => null));
         if (!parsed.success) {
-            return c.json({ error: 'Choose a socio, a capability and manual, auto or bypass.' }, 400);
+            return c.json(
+                { error: 'Choose a socio, a capability and manual, auto or bypass.', code: 'approvals.policy_input' },
+                400,
+            );
         }
         if (!platform.workspace.canUseDot(c.get('user').id, parsed.data.dotId)) {
-            return c.json({ error: 'Socio not found.' }, 404);
+            return c.json({ error: 'Socio not found.', code: 'approvals.socio_not_found' }, 404);
         }
         try {
             return c.json(
@@ -83,7 +94,7 @@ export function approvalRoutes(platform: ApprovalRoutesPlatform) {
     app.post('/approvals/:id/decision', async (c) => {
         const parsed = decision.safeParse(await c.req.json().catch(() => null));
         if (!parsed.success) {
-            return c.json({ error: 'Approve or deny.' }, 400);
+            return c.json({ error: 'Approve or deny.', code: 'approvals.decision_input' }, 400);
         }
         try {
             return c.json(

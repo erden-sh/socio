@@ -1,0 +1,67 @@
+{
+    "title": "Memories",
+    "description": "What your socios know about you, in every chat with them: your profile and the memories you approve. Only you see them.",
+    "add": "Add memory",
+    "load-failed": "Could not load memories.",
+    "save-failed": "Could not save. Try again.",
+    "off": "An admin turned memory off for the workspace: socios don’t use these for now.",
+    "origin": {
+        "a-socio": "A socio",
+        "you": "Added by you",
+        "asked": "You asked {{socio}} to remember it",
+        "asked-in": "You asked {{socio}} to remember it in <chat>{{title}}</chat>",
+        "proposed": "Proposed by {{socio}}",
+        "proposed-in": "Proposed by {{socio}} in <chat>{{title}}</chat>",
+        "proposed-notes": "Proposed by {{socio}}, from the chat’s notes",
+        "proposed-in-notes": "Proposed by {{socio}} in <chat>{{title}}</chat>, from the chat’s notes"
+    },
+    "profile": {
+        "title": "About you",
+        "time-zone-moved": "Your time zone is now {{zone}} (detected from your browser).",
+        "fields": {
+            "name": "Preferred name",
+            "pronouns": "Pronouns",
+            "role": "Role and team",
+            "timezone": "Time zone",
+            "language": "Language",
+            "style": "How I like answers",
+            "instructions": "Standing instructions"
+        },
+        "detected": "· detected from your browser",
+        "empty": "How to address you, your role, and how you like answers: written once, used in every chat.",
+        "updated": "Your chats only · Updated <time/>",
+        "updated-shared": "Your chats and team chats · Updated <time/>",
+        "not-filled": "Not filled in",
+        "clear": "Clear profile",
+        "edit": "Edit profile",
+        "add": "Add profile"
+    },
+    "proposals": {
+        "title": "Waiting for you",
+        "remember": "Remember",
+        "edit": "Edit",
+        "not-now": "Not now"
+    },
+    "kept": {
+        "title": "Remembered",
+        "team": "Team chats too",
+        "confirmed": "Confirmed <time/>",
+        "still-true": "Still true",
+        "edit": "Edit memory",
+        "forget": "Forget memory"
+    },
+    "empty": {
+        "title": "A little context goes a long way.",
+        "description": "Add a preference like “Keep my research briefs short,” or say “remember that” in a chat and approve it here. You can change or forget it anytime."
+    },
+    "forget": {
+        "title": "Forget this memory?",
+        "action": "Forget",
+        "description": "Your socios stop using it in every chat at once. It stays in the workspace’s records and backups, as anything deleted does."
+    },
+    "clear": {
+        "title": "Clear your profile?",
+        "action": "Clear",
+        "description": "Your socios stop using it in every chat at once. Earlier versions stay in the workspace’s records and backups."
+    }
+}

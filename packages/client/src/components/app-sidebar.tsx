@@ -2,6 +2,7 @@ import { ChevronDown, Plus, Search } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router';
 
+import { useTranslation } from '@socio/i18n/react';
 import { DEFAULT_BRANDING } from '@socio/shared/branding';
 import type { ModuleId } from '@socio/shared/modules';
 import type { Dot } from '@socio/shared/types';
@@ -59,14 +60,15 @@ function BrandMark({ logo }: { logo: string }) {
  */
 const SIDEBAR_SECTIONS_KEY = 'socio:sidebar:sections';
 const SECTION_ORDER: SidebarSection[] = ['workspace', 'apps', 'integrations', 'settings', 'platform', 'help'];
-const SECTION_LABELS: Record<SidebarSection, string> = {
-    workspace: 'Workspace',
-    apps: 'Apps',
-    integrations: 'Integrations',
-    settings: 'Settings',
-    platform: 'Platform',
-    help: 'Help',
-};
+/** Each section's heading (`shell.sidebar`, the root's). */
+const SECTION_LABELS = {
+    workspace: 'shell.sidebar:sections.workspace',
+    apps: 'shell.sidebar:sections.apps',
+    integrations: 'shell.sidebar:sections.integrations',
+    settings: 'shell.sidebar:sections.settings',
+    platform: 'shell.sidebar:sections.platform',
+    help: 'shell.sidebar:sections.help',
+} as const satisfies Record<SidebarSection, `shell.sidebar:sections.${string}`>;
 
 const DEFAULT_SECTIONS: Record<SidebarSection, boolean> = {
     workspace: true,
@@ -136,6 +138,7 @@ interface SectionGroupProps {
  * the label and chevron are hidden and every item stays visible as an icon.
  */
 function SectionGroup({ section, open, onOpenChange, collapsed, children, className }: SectionGroupProps) {
+    const { t } = useTranslation(['shell.sidebar']);
     if (collapsed) {
         return (
             <SidebarGroup className={className}>
@@ -155,7 +158,7 @@ function SectionGroup({ section, open, onOpenChange, collapsed, children, classN
                         aria-controls={contentId}
                         className="flex h-8 w-full items-center justify-between gap-2 rounded-md px-2 text-xs font-medium text-sidebar-muted-foreground ring-sidebar-ring outline-hidden transition-[margin,opacity] focus-visible:ring-2 pointer-coarse:min-h-11 [&>svg]:size-4 [&>svg]:shrink-0"
                     >
-                        <span>{SECTION_LABELS[section]}</span>
+                        <span>{t(SECTION_LABELS[section])}</span>
                         <ChevronDown
                             className={cn('size-4 shrink-0 transition-transform', open && '-rotate-180')}
                             aria-hidden
@@ -179,6 +182,7 @@ function SectionGroup({ section, open, onOpenChange, collapsed, children, classN
  * and is a sheet on mobile.
  */
 export function AppSidebar(props: AppSidebarProps) {
+    const { t } = useTranslation(['shell.sidebar']);
     const { context } = props;
     const { workspace, configured } = context;
     const brand = context.state.settings.branding ?? DEFAULT_BRANDING;
@@ -221,7 +225,7 @@ export function AppSidebar(props: AppSidebarProps) {
     const item = (entry: ModuleEntry, size?: 'sm') => {
         const opens = entry.opens;
         return (
-            <SidebarMenuItem key={entry.id}>
+            <SidebarMenuItem key={entry.id} data-nav-module={entry.id}>
                 {'path' in opens ? (
                     <NavButton
                         to={opens.path}
@@ -260,13 +264,13 @@ export function AppSidebar(props: AppSidebarProps) {
                     <SidebarMenu>
                         <SidebarMenuItem>
                             <SidebarMenuButton size="lg" tooltip={brand.name} asChild>
-                                <Link to="/" aria-label={`${brand.name} home`} onClick={close}>
+                                <Link to="/" aria-label={t('shell.sidebar:home', { name: brand.name })} onClick={close}>
                                     <BrandMark logo={brand.logo} />
                                     <span className="grid flex-1 text-left leading-tight">
                                         <span className="truncate font-semibold">{brand.name}</span>
                                         {!configured && (
                                             <span className="truncate text-xs text-sidebar-muted-foreground">
-                                                Setup required
+                                                {t('shell.sidebar:setup-required')}
                                             </span>
                                         )}
                                     </span>
@@ -274,20 +278,24 @@ export function AppSidebar(props: AppSidebarProps) {
                             </SidebarMenuButton>
                         </SidebarMenuItem>
                         <SidebarMenuItem>
-                            <SidebarMenuButton tooltip="New chat" disabled={!configured} onClick={go(props.onNewChat)}>
+                            <SidebarMenuButton
+                                tooltip={t('shell.sidebar:new-chat')}
+                                disabled={!configured}
+                                onClick={go(props.onNewChat)}
+                            >
                                 <Plus />
-                                <span>New chat</span>
+                                <span>{t('shell.sidebar:new-chat')}</span>
                             </SidebarMenuButton>
                         </SidebarMenuItem>
                         <SidebarMenuItem>
                             <SidebarMenuButton
-                                tooltip={`Search (${shortcut})`}
-                                aria-label="Search"
+                                tooltip={t('shell.sidebar:search-shortcut', { shortcut })}
+                                aria-label={t('shell.sidebar:search')}
                                 aria-keyshortcuts="Meta+K Control+K"
                                 onClick={go(props.onSearch)}
                             >
                                 <Search />
-                                <span>Search</span>
+                                <span>{t('shell.sidebar:search')}</span>
                                 <kbd className="ml-auto rounded border group-data-[collapsible=icon]:hidden bg-sidebar px-1.5 font-sans text-[10px] text-sidebar-muted-foreground">
                                     {shortcut}
                                 </kbd>
@@ -297,7 +305,7 @@ export function AppSidebar(props: AppSidebarProps) {
                 </SidebarHeader>
                 <SidebarContent
                     role="navigation"
-                    aria-label="Workspace"
+                    aria-label={t('shell.sidebar:navigation')}
                     // One scroll area with a thin, themed scrollbar. shadcn hides the
                     // overflow while collapsed; scroll instead, so many Dots never clip.
                     className="[scrollbar-color:var(--sidebar-border)_transparent] [scrollbar-width:thin] group-data-[collapsible=icon]:overflow-x-hidden group-data-[collapsible=icon]:overflow-y-auto"
@@ -355,7 +363,7 @@ export function AppSidebar(props: AppSidebarProps) {
                         ))}
                     />
                 </SidebarFooter>
-                <SidebarRail />
+                <SidebarRail aria-label={t('shell.sidebar:toggle.rail')} title={t('shell.sidebar:toggle.rail')} />
             </Sidebar>
         </SidebarNavContext.Provider>
     );
@@ -366,13 +374,18 @@ export function AppSidebar(props: AppSidebarProps) {
  * on desktop, opens the sheet on mobile.
  */
 export function SidebarToggle({ className }: { className?: string }) {
+    const { t } = useTranslation(['shell.sidebar']);
     const { isMobile, open, openMobile } = useSidebar();
-    const label = isMobile ? 'Open navigation' : open ? 'Collapse sidebar' : 'Expand sidebar';
+    const label = isMobile
+        ? t('shell.sidebar:toggle.open')
+        : open
+          ? t('shell.sidebar:toggle.collapse')
+          : t('shell.sidebar:toggle.expand');
     return (
         <SidebarTrigger
             aria-label={label}
             aria-expanded={isMobile ? openMobile : open}
-            title={`${label} (⌘B / Ctrl+B)`}
+            title={t('shell.sidebar:toggle.shortcut', { label, keys: '⌘B / Ctrl+B' })}
             className={cn('shrink-0', className)}
         />
     );

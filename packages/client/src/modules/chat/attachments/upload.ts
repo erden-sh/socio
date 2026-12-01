@@ -1,3 +1,4 @@
+import { readApiErrorBody } from '@socio/shared/api-error';
 import { MEDIA_LIMITS, UPLOAD_HEADER, type AttachmentView, type UploadResult } from '@socio/shared/media-types';
 
 import { ApiError, api } from '../../../lib/api';
@@ -67,9 +68,9 @@ function uploadRaw(file: File, query: URLSearchParams, options: UploadOptions): 
             }
         };
         xhr.onload = () => {
-            let body: { error?: string } = {};
+            let body: unknown = {};
             try {
-                body = JSON.parse(xhr.responseText) as typeof body;
+                body = JSON.parse(xhr.responseText);
             } catch {
                 // An unreadable answer is reported by status below.
             }
@@ -77,7 +78,19 @@ function uploadRaw(file: File, query: URLSearchParams, options: UploadOptions): 
                 postWrite('/media/uploads');
                 resolve(body as UploadResult);
             } else {
-                reject(body.error ? new ApiError(body.error, xhr.status) : new UploadRefused(xhr.status));
+                // The refusal's code and params too, so useErrorText can translate it (docs/I18N.md, "Error codes").
+                const refusal = readApiErrorBody(body);
+                reject(
+                    refusal?.error
+                        ? new ApiError(
+                              refusal.error,
+                              xhr.status,
+                              refusal.code,
+                              refusal.params,
+                              refusal.paramsRejected === true,
+                          )
+                        : new UploadRefused(xhr.status),
+                );
             }
         };
         xhr.onerror = () => reject(new UploadOffline());

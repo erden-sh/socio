@@ -40,6 +40,8 @@ export const issues = sqliteTable('issues', {
     closedAt: ms(),
     deletedAt: ms(),
     deletedBy: str(),
+    /** What it was filed under elsewhere in the app (an intake card's id), unique. */
+    filingKey: str(),
 });
 
 export const issueLabels = sqliteTable(

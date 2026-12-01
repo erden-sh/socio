@@ -54,6 +54,8 @@ describe('Parallel research', () => {
                 apiKey: 'model-key',
                 model: 'test-model',
                 baseUrl: 'https://model.example',
+                // The fake answers Chat Completions.
+                wireApi: 'chat',
             },
             signal,
             () => {},
@@ -66,6 +68,51 @@ describe('Parallel research', () => {
         );
         expect(JSON.parse(fetch.mock.calls[0][1].body).messages[1].content).toContain('Verified evidence.');
         expect(mcp.close).toHaveBeenCalledOnce();
+    });
+    it('writes the brief over the Responses API by default, without a temperature', async () => {
+        mcp.callTool.mockResolvedValueOnce(result(page())).mockResolvedValueOnce(result(page()));
+        const fetch = vi.fn().mockResolvedValue(
+            Response.json({
+                output: [
+                    { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Cited brief.' }] },
+                ],
+            }),
+        );
+        vi.stubGlobal('fetch', fetch);
+        const output = await research(
+            'Compare research methods',
+            [],
+            { mode: 'live', apiKey: 'model-key', model: 'test-model', baseUrl: 'https://model.example' },
+            signal,
+            () => {},
+            webSearch,
+        );
+        expect(output.text).toContain('Cited brief.');
+        expect(fetch.mock.calls[0][0]).toBe('https://model.example/responses');
+        const body = JSON.parse(fetch.mock.calls[0][1].body);
+        expect(body).toMatchObject({ model: 'test-model', max_output_tokens: 1800, store: false });
+        expect(body).not.toHaveProperty('temperature');
+        expect(body.input[0].content).toContain('Verified evidence.');
+    });
+    it('keeps the temperature on Chat Completions', async () => {
+        mcp.callTool.mockResolvedValueOnce(result(page())).mockResolvedValueOnce(result(page()));
+        const fetch = vi.fn().mockResolvedValue(Response.json({ choices: [{ message: { content: 'Cited brief.' } }] }));
+        vi.stubGlobal('fetch', fetch);
+        await research(
+            'Compare research methods',
+            [],
+            {
+                mode: 'live',
+                apiKey: 'model-key',
+                model: 'test-model',
+                baseUrl: 'https://model.example',
+                wireApi: 'chat',
+            },
+            signal,
+            () => {},
+            webSearch,
+        );
+        expect(JSON.parse(fetch.mock.calls[0][1].body)).toMatchObject({ temperature: 0.3, max_tokens: 1800 });
     });
     it('extracts supplied URLs directly and preserves session identity', async () => {
         mcp.callTool.mockResolvedValue(result(page()));

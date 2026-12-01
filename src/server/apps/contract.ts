@@ -72,10 +72,14 @@ export interface ExtractionAwarePolicy {
     accepts?(audience: Audience, contract: 'repo-extract'): boolean | Promise<boolean>;
 }
 
-/** What delivery answers the extraction route (`GET /api/apps/actor/extractions/:id`). */
+/**
+ * What delivery answers the extraction route (`GET /api/apps/actor/extractions/:id`).
+ * A refusal's `code` is the answer's error code (docs/I18N.md "Error
+ * codes"); without one, the route names one by status.
+ */
 export type ExtractionDelivery =
     | { status: 200; body: Buffer; contentType: 'application/json' }
-    | { status: 401 | 403 | 404 | 410; error: string };
+    | { status: 401 | 403 | 404 | 410; error: string; code?: string };
 
 /**
  * A repository extraction's delivery for that route (CB-239): the Git

@@ -1,0 +1,46 @@
+{
+    "offer": {
+        "label": "Getting started guide",
+        "title": "Find your way around Socio",
+        "title-continue": "Continue your guide",
+        "description": "An optional guide to socios, conversations and shared pages. You stay in control.",
+        "start": "Start guide",
+        "continue": "Continue guide",
+        "skip": "Skip",
+        "later": "Later: Help → Help and guides"
+    },
+    "menu": {
+        "title": "Help & getting started",
+        "description": "Choose a short guide. Read More opens its article in a separate tab so your place stays here.",
+        "help-center": "Open the help center",
+        "start": "Start {{guide}}",
+        "continue": "Continue {{guide}}",
+        "restart": "Restart {{guide}}"
+    },
+    "guides": {
+        "getting-started": {
+            "title": "Getting started",
+            "description": "Your socios, a first conversation, shared pages and approvals."
+        },
+        "goals-schedules": {
+            "title": "Goals and schedules",
+            "description": "Plan ongoing work and understand recurring tasks."
+        },
+        "improvements": {
+            "title": "The Improvements board",
+            "description": "Find reports, follow progress and contribute useful details."
+        },
+        "administration": {
+            "title": "Admin guide",
+            "description": "Socios, service accounts, connections, settings and Learning."
+        },
+        "operations": {
+            "title": "Running Socio",
+            "description": "Deployment, secrets, upgrades, backups and storage."
+        }
+    },
+    "save-failed": "Your guide progress could not be saved. Use Help to retry before signing out.",
+    "retry": "Retry saving",
+    "unavailable": "This guide is no longer available for your account or this workspace.",
+    "close": "Close guide"
+}

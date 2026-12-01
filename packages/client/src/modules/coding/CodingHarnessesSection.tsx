@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 
+import { Trans, useTranslation } from '@socio/i18n/react';
 import type { CodingHarnessView } from '@socio/shared/coding/coding-sessions';
 
 import { api } from '../../lib/api';
@@ -18,6 +19,7 @@ import { Badge } from '@/components/ui/badge';
  * shows.
  */
 export function CodingHarnessesSection() {
+    const { t } = useTranslation(['coding.settings']);
     const [harnesses, setHarnesses] = useState<CodingHarnessView[]>();
     useEffect(() => {
         const controller = new AbortController();
@@ -38,13 +40,9 @@ export function CodingHarnessesSection() {
         <SettingsCard>
             <section className="grid gap-3" data-slot="coding-harnesses">
                 <div className="grid gap-1">
-                    <h3 className="font-medium">Coding agents</h3>
+                    <h3 className="font-medium">{t('coding.settings:agents.title')}</h3>
                     <p className="text-muted-foreground">
-                        The coding agents a socio may start a session with. Each runs in the session’s sandbox and
-                        reaches models only through Socio’s model gateway, with the session’s own short-lived
-                        credential, so the models, budgets and limits above apply to all of them. The person’s card
-                        names the agent. To turn one off, list it in <code>CODING_HARNESSES_DISABLED</code> on the
-                        server.
+                        <Trans t={t} i18nKey="coding.settings:agents.description" components={{ code: <code /> }} />
                     </p>
                 </div>
                 <ul className="m-0 grid list-none gap-3 p-0">
@@ -58,28 +56,36 @@ export function CodingHarnessesSection() {
                             <div className="flex flex-wrap items-center gap-2">
                                 <strong>{harness.label}</strong>
                                 <code className="text-xs text-muted-foreground">{harness.id}</code>
-                                {harness.default && <Badge variant="secondary">Default</Badge>}
+                                {harness.default && (
+                                    <Badge variant="secondary">{t('coding.settings:agents.default')}</Badge>
+                                )}
                                 {harness.disabled ? (
-                                    <Badge variant="destructive">Turned off</Badge>
+                                    <Badge variant="destructive">{t('coding.settings:agents.off')}</Badge>
                                 ) : (
-                                    <Badge variant="outline">Available</Badge>
+                                    <Badge variant="outline">{t('coding.settings:agents.available')}</Badge>
                                 )}
                             </div>
                             <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-xs">
-                                <dt className="text-muted-foreground">Models</dt>
+                                <dt className="text-muted-foreground">{t('coding.settings:agents.models')}</dt>
                                 <dd className="m-0">
-                                    {harness.route === 'gateway'
-                                        ? 'Through Socio’s model gateway'
-                                        : 'Directly with a subscription, outside Socio’s gateway'}
-                                    {harness.personalPlans ? '; may run on a person’s own plan' : ''}
+                                    {t('coding.settings:agents.route', {
+                                        context:
+                                            harness.route === 'gateway'
+                                                ? harness.personalPlans
+                                                    ? 'personal'
+                                                    : undefined
+                                                : harness.personalPlans
+                                                  ? 'subscription-personal'
+                                                  : 'subscription',
+                                    })}
                                 </dd>
-                                <dt className="text-muted-foreground">Built for</dt>
+                                <dt className="text-muted-foreground">{t('coding.settings:agents.built-for')}</dt>
                                 <dd className="m-0">{harness.terms.plans}</dd>
-                                <dt className="text-muted-foreground">Terms checked</dt>
+                                <dt className="text-muted-foreground">{t('coding.settings:agents.checked')}</dt>
                                 <dd className="m-0" data-slot="coding-harness-checked">
-                                    {harness.terms.checkedAt ?? 'Not checked yet'}
+                                    {harness.terms.checkedAt ?? t('coding.settings:agents.not-checked')}
                                 </dd>
-                                <dt className="text-muted-foreground">Terms</dt>
+                                <dt className="text-muted-foreground">{t('coding.settings:agents.terms')}</dt>
                                 <dd className="m-0 [overflow-wrap:anywhere]">
                                     {harness.terms.url.startsWith('https://') ? (
                                         <a

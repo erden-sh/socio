@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
+import { useTranslation } from '@socio/i18n/react';
 import {
     CODING_GIT_LIMIT_BOUNDS,
     validCodingRepository,
@@ -11,6 +12,8 @@ import {
     type CodingRepositoryView,
 } from '@socio/shared/coding/coding-repos';
 
+import { useErrorText } from '../../i18n/error-text';
+import { useOnDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
 import { SettingsCard } from '../settings/AccountSettings';
 import { SaveError, SaveStatusNote, useAutosave } from '../settings/autosave';
@@ -29,7 +32,8 @@ import { Input } from '@/components/ui/input';
  * server answers 404 while the coding flags are off; then nothing shows.
  */
 
-const message = (error: unknown, fallback: string) => (error instanceof Error ? error.message : fallback);
+/** The base branches field's example: a branch name, the same in every language. */
+const BASE_EXAMPLE = 'main';
 
 const list = (text: string) =>
     text
@@ -37,21 +41,25 @@ const list = (text: string) =>
         .map((item) => item.trim())
         .filter(Boolean);
 
-const LIMIT_LABELS: Record<keyof CodingGitLimits, string> = {
-    gitRequestsPerMinute: 'Git requests a minute, per session',
-    tokensPerHour: 'GitHub tokens an hour, for the instance',
-    tokensPerSessionHour: 'GitHub tokens an hour, per session',
-    extractMaxMb: 'Largest extraction (MB)',
-    extractMaxFiles: 'Most files in an extraction',
-    extractRetentionHours: 'Hours an extraction is kept',
-};
+/** The Git proxy's limits, in the order the form shows them (their labels: coding.repositories). */
+const LIMIT_KEYS = [
+    'gitRequestsPerMinute',
+    'tokensPerHour',
+    'tokensPerSessionHour',
+    'extractMaxMb',
+    'extractMaxFiles',
+    'extractRetentionHours',
+] as const satisfies ReadonlyArray<keyof CodingGitLimits>;
 
-/** Throws why `api` couldn't save, for useAutosave to show. */
-async function saving<T>(request: Promise<T>) {
+/**
+ * Throws why `api` couldn't save, in the reader's words (`useErrorText`;
+ * `fallback` without a reason), for useAutosave to show.
+ */
+async function saving<T>(request: Promise<T>, fallback: string, message: ReturnType<typeof useErrorText>) {
     try {
         return await request;
     } catch (failure) {
-        throw new Error(message(failure, 'Could not save. Retry.'));
+        throw new Error(message(failure, fallback));
     }
 }
 
@@ -70,6 +78,8 @@ function RepositoryCard({
     checklist: readonly string[];
     onChange: (view: CodingRepositoriesView) => void;
 }) {
+    const { t } = useTranslation(['coding.repositories']);
+    const message = useErrorText();
     const id = repository.repository.replace(/[^A-Za-z0-9]/g, '-');
     const name = repository.repository;
     const path = `/gateway/repositories/${name}`;
@@ -94,7 +104,13 @@ function RepositoryCard({
                 extraction: values.extraction,
                 standingExtraction: values.extraction && values.standing,
             };
-            onChange(await saving(api<CodingRepositoriesView>(path, 'PUT', body)));
+            onChange(
+                await saving(
+                    api<CodingRepositoriesView>(path, 'PUT', body),
+                    t('coding.repositories:save-failed'),
+                    message,
+                ),
+            );
         },
     );
     /** Push chosen, waiting for the checklist. */
@@ -109,16 +125,16 @@ function RepositoryCard({
             prefix: auto.value.prefix.trim(),
             users: list(auto.value.users).join(', '),
         });
-        void auto.commit(`${name} saved`);
+        void auto.commit(t('coding.repositories:saved', { name }));
     };
     const remove = async () => {
         setBusy(true);
         auto.setError('');
         try {
             onChange(await api<CodingRepositoriesView>(path, 'DELETE'));
-            toast.success(`${name} removed`);
+            toast.success(t('coding.repositories:removed', { name }));
         } catch (failure) {
-            auto.setError(message(failure, 'Could not remove. Retry.'));
+            auto.setError(message(failure, t('coding.repositories:remove-failed')));
             setBusy(false);
         }
     };
@@ -127,7 +143,7 @@ function RepositoryCard({
         try {
             setNote((await api<CodingRepositoryCheck>(`${path}/check`)).message);
         } catch (failure) {
-            setNote(message(failure, 'Could not check. Retry.'));
+            setNote(message(failure, t('coding.repositories:check-failed')));
         }
         setBusy(false);
     };
@@ -140,10 +156,10 @@ function RepositoryCard({
                 </div>
                 <div className="flex flex-wrap gap-2">
                     <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void check()}>
-                        Check GitHub App
+                        {t('coding.repositories:check')}
                     </Button>
                     <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void remove()}>
-                        Remove
+                        {t('coding.repositories:remove')}
                     </Button>
                 </div>
             </div>
@@ -155,12 +171,12 @@ function RepositoryCard({
             <div className="grid gap-3 sm:grid-cols-2">
                 <div className="grid gap-1.5">
                     <label htmlFor={`${id}-bases`} className="font-medium">
-                        Base branches
+                        {t('coding.repositories:bases')}
                     </label>
                     <Input
                         id={`${id}-bases`}
                         value={auto.value.bases}
-                        placeholder="main"
+                        placeholder={BASE_EXAMPLE}
                         spellCheck={false}
                         onChange={(event) => auto.edit({ bases: event.target.value })}
                         onBlur={commit}
@@ -168,7 +184,7 @@ function RepositoryCard({
                 </div>
                 <div className="grid gap-1.5">
                     <label htmlFor={`${id}-prefix`} className="font-medium">
-                        Branch prefix
+                        {t('coding.repositories:prefix')}
                     </label>
                     <Input
                         id={`${id}-prefix`}
@@ -180,7 +196,7 @@ function RepositoryCard({
                 </div>
                 <div className="grid gap-1.5">
                     <label htmlFor={`${id}-users`} className="font-medium">
-                        Who may use it (ids; empty: everyone on the code-access list)
+                        {t('coding.repositories:users')}
                     </label>
                     <Input
                         id={`${id}-users`}
@@ -203,15 +219,15 @@ function RepositoryCard({
                             setWantPush(false);
                             setConfirmed(false);
                             if (auto.value.push) {
-                                void auto.change({ push: false }, `Push turned off for ${name}`, false);
+                                void auto.change({ push: false }, t('coding.repositories:push-off', { name }), false);
                             }
                         }}
                     />
-                    Sessions may push to their own branches and open draft pull requests
+                    {t('coding.repositories:push')}
                 </label>
                 {turningPushOn && (
                     <div className="grid gap-2 rounded-lg bg-muted p-3" data-slot="push-checklist">
-                        <p>Before turning push on, confirm on GitHub (Socio can’t check these):</p>
+                        <p>{t('coding.repositories:checklist')}</p>
                         <ul className="list-disc pl-5">
                             {checklist.map((item) => (
                                 <li key={item}>{item}</li>
@@ -219,7 +235,7 @@ function RepositoryCard({
                         </ul>
                         <label className="flex items-center gap-2">
                             <Checkbox checked={confirmed} onCheckedChange={(value) => setConfirmed(value === true)} />
-                            I confirmed these
+                            {t('coding.repositories:confirmed')}
                         </label>
                         <div>
                             <Button
@@ -229,10 +245,10 @@ function RepositoryCard({
                                 onClick={() => {
                                     setWantPush(false);
                                     setConfirmed(false);
-                                    void auto.change({ push: true }, `Push turned on for ${name}`, false);
+                                    void auto.change({ push: true }, t('coding.repositories:push-on', { name }), false);
                                 }}
                             >
-                                Turn on push
+                                {t('coding.repositories:turn-on-push')}
                             </Button>
                         </div>
                     </div>
@@ -244,12 +260,12 @@ function RepositoryCard({
                             void auto.change(
                                 { extraction: value === true },
                                 value === true
-                                    ? `Extractions turned on for ${name}`
-                                    : `Extractions turned off for ${name}`,
+                                    ? t('coding.repositories:extraction-on', { name })
+                                    : t('coding.repositories:extraction-off', { name }),
                             )
                         }
                     />
-                    Workspace apps may get approved extractions
+                    {t('coding.repositories:extraction')}
                 </label>
                 <label className="flex items-center gap-2">
                     <Checkbox
@@ -259,12 +275,12 @@ function RepositoryCard({
                             void auto.change(
                                 { standing: value === true },
                                 value === true
-                                    ? `Standing extraction access allowed for ${name}`
-                                    : `Standing extraction access turned off for ${name}`,
+                                    ? t('coding.repositories:standing-on', { name })
+                                    : t('coding.repositories:standing-off', { name }),
                             )
                         }
                     />
-                    People may give standing extraction access (up to 7 days)
+                    {t('coding.repositories:standing')}
                 </label>
             </div>
             <SaveError error={auto.error} />
@@ -280,7 +296,9 @@ function LimitsForm({
     view: CodingRepositoriesView;
     onChange: (view: CodingRepositoriesView) => void;
 }) {
-    const keys = Object.keys(LIMIT_LABELS) as Array<keyof CodingGitLimits>;
+    const { t } = useTranslation(['coding.repositories']);
+    const message = useErrorText();
+    const keys = LIMIT_KEYS;
     const auto = useAutosave(
         Object.fromEntries(keys.map((key) => [key, String(view.limits[key])])) as Record<keyof CodingGitLimits, string>,
         async (values) =>
@@ -291,16 +309,22 @@ function LimitsForm({
                         'PUT',
                         Object.fromEntries(keys.map((key) => [key, Number(values[key])])),
                     ),
+                    t('coding.repositories:save-failed'),
+                    message,
                 ),
             ),
     );
     const commit = () =>
-        void auto.commit('Git limits saved', (values) => {
+        void auto.commit(t('coding.repositories:limits.saved'), (values) => {
             for (const key of keys) {
                 const value = Number(values[key].trim() || NaN);
                 const { min, max } = CODING_GIT_LIMIT_BOUNDS[key];
                 if (!Number.isInteger(value) || value < min || value > max) {
-                    return `${LIMIT_LABELS[key]}: use a whole number from ${min.toLocaleString('en-US')} to ${max.toLocaleString('en-US')}.`;
+                    return t('coding.repositories:limits.invalid', {
+                        label: t(`coding.repositories:limits.${key}`),
+                        min,
+                        max,
+                    });
                 }
             }
         });
@@ -316,13 +340,13 @@ function LimitsForm({
             }}
         >
             <div className="flex items-baseline justify-between gap-3">
-                <h4 className="font-medium">Limits</h4>
+                <h4 className="font-medium">{t('coding.repositories:limits.title')}</h4>
                 <SaveStatusNote status={auto.status} />
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
                 {keys.map((key) => (
                     <div key={key} className="grid gap-1.5">
-                        <label htmlFor={`coding-limit-${key}`}>{LIMIT_LABELS[key]}</label>
+                        <label htmlFor={`coding-limit-${key}`}>{t(`coding.repositories:limits.${key}`)}</label>
                         <Input
                             id={`coding-limit-${key}`}
                             type="number"
@@ -333,7 +357,9 @@ function LimitsForm({
                             onChange={(event) => auto.edit({ [key]: event.target.value })}
                             onBlur={commit}
                         />
-                        <span className="text-xs text-muted-foreground">Server default {view.limitDefaults[key]}</span>
+                        <span className="text-xs text-muted-foreground">
+                            {t('coding.repositories:limits.default', { value: view.limitDefaults[key] })}
+                        </span>
                     </div>
                 ))}
             </div>
@@ -343,6 +369,10 @@ function LimitsForm({
 }
 
 export function CodingRepositoriesSection() {
+    const { t } = useTranslation(['coding.repositories']);
+    const message = useErrorText();
+    // Its words load on demand (below the fold), while its own request runs.
+    const ready = useOnDemand(['coding.repositories']);
     const [view, setView] = useState<CodingRepositoriesView>();
     const [adding, setAdding] = useState('');
     const [busy, setBusy] = useState(false);
@@ -359,13 +389,13 @@ export function CodingRepositoriesSection() {
             .catch(() => undefined);
         return () => controller.abort();
     }, []);
-    if (!view) {
+    if (!view || !ready) {
         return null;
     }
     const add = async () => {
         const name = adding.trim();
         if (!validCodingRepository(name)) {
-            setError('Name the repository as owner/name, such as acme/app.');
+            setError(t('coding.repositories:invalid-name'));
             return;
         }
         setBusy(true);
@@ -374,7 +404,7 @@ export function CodingRepositoriesSection() {
             setView(await api<CodingRepositoriesView>(`/gateway/repositories/${name}`, 'PUT', {}));
             setAdding('');
         } catch (failure) {
-            setError(message(failure, 'Could not add. Retry.'));
+            setError(message(failure, t('coding.repositories:add-failed')));
         }
         setBusy(false);
     };
@@ -382,13 +412,8 @@ export function CodingRepositoriesSection() {
         <SettingsCard>
             <section className="grid gap-4" data-slot="coding-repositories">
                 <div className="grid gap-1">
-                    <h3 className="font-medium">Repositories</h3>
-                    <p className="text-muted-foreground">
-                        The GitHub repositories socios may work on in coding sessions, and copy parts of for workspace
-                        apps, through the GitHub App connected under General → GitHub App. The App must be installed on
-                        each one’s owner. Sessions push only to their own branches, after Socio checks every commit;
-                        nothing reaches the base branches.
-                    </p>
+                    <h3 className="font-medium">{t('coding.repositories:title')}</h3>
+                    <p className="text-muted-foreground">{t('coding.repositories:description')}</p>
                 </div>
                 <form
                     className="flex flex-wrap items-end gap-2"
@@ -399,20 +424,20 @@ export function CodingRepositoriesSection() {
                 >
                     <div className="grid min-w-0 flex-1 gap-1.5">
                         <label htmlFor="coding-repository-add" className="font-medium">
-                            Add a repository
+                            {t('coding.repositories:add-label')}
                         </label>
                         <Input
                             id="coding-repository-add"
                             autoComplete="off"
                             spellCheck={false}
                             maxLength={141}
-                            placeholder="owner/name"
+                            placeholder={t('coding.repositories:placeholder')}
                             value={adding}
                             onChange={(event) => setAdding(event.target.value)}
                         />
                     </div>
                     {/* An action, not a setting: it adds a repository to the list. */}
-                    <Button disabled={busy}>Add repository</Button>
+                    <Button disabled={busy}>{t('coding.repositories:add')}</Button>
                 </form>
                 {error && (
                     <p className="rounded-lg bg-destructive/10 p-3 text-destructive" role="alert">
@@ -433,7 +458,7 @@ export function CodingRepositoriesSection() {
                         ))}
                     </ul>
                 ) : (
-                    <p className="text-muted-foreground">No repositories yet.</p>
+                    <p className="text-muted-foreground">{t('coding.repositories:empty')}</p>
                 )}
                 <LimitsForm view={view} onChange={setView} />
             </section>

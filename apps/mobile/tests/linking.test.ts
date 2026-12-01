@@ -433,6 +433,15 @@ describe('links in messages open the app’s own screens (CB-413)', () => {
         ['/spaces/ops/pages/p1', 'Page', { spaceId: 'ops', pageId: 'p1' }],
         [`${workspace}/spaces/ops/pages/p1`, 'Page', { spaceId: 'ops', pageId: 'p1' }],
         ['/#/spaces/ops/pages/p1', 'Page', { spaceId: 'ops', pageId: 'p1' }],
+        // A socio's page link as the server's page tools write it (`url`), its ids UUIDs.
+        [
+            '/spaces/0f6c2a4e-8d1b-4f3a-9c7e-2b5d8e1f4a60/pages/7a9e3c1d-5b2f-4e8a-b6d4-1c3f5e7a9b20',
+            'Page',
+            {
+                spaceId: '0f6c2a4e-8d1b-4f3a-9c7e-2b5d8e1f4a60',
+                pageId: '7a9e3c1d-5b2f-4e8a-b6d4-1c3f5e7a9b20',
+            },
+        ],
         ['/data/datasets/ds1', 'Dataset', { datasetId: 'ds1' }],
         ['/chats/room-1', 'Chat', { id: 'room-1' }],
         ['/chats/abc#message-9', 'Chat', { id: 'abc' }],

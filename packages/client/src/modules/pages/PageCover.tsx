@@ -11,6 +11,7 @@ import {
     type PageCover,
 } from '@socio/shared/pages/page-library';
 
+import { useErrorText } from '../../i18n/error-text';
 import { onDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
 import { uploadToFolder } from '../chat/attachments/upload';
@@ -49,8 +50,6 @@ export function coverFileProblem(file: Pick<File, 'type' | 'size'>): 'type' | 's
 const coverPath = (spaceId: string, pageId: string) =>
     `/spaces/${encodeURIComponent(spaceId)}/pages/${encodeURIComponent(pageId)}/cover`;
 
-const failure = (error: unknown, fallback: string) => (error instanceof Error && error.message) || fallback;
-
 /**
  * Hover and keyboard focus of `group/page-top` (the cover and the title)
  * show a control; touch screens, which can't hover, always show it. Open
@@ -75,6 +74,7 @@ export function PageCoverArea({
     onChange: (cover: PageCover | null, page?: Page) => void;
 }) {
     const { t } = useTranslation(['pages']);
+    const message = useErrorText();
     const [picking, setPicking] = useState(false);
     const [removing, setRemoving] = useState(false);
     // The image failed to load (its file deleted since the page was read).
@@ -97,14 +97,14 @@ export function PageCoverArea({
                         label: t('pages:cover.undo'),
                         onClick: () => {
                             set({ embedId: previous }).catch((error: unknown) =>
-                                toast.error(failure(error, t('pages:cover.undo-failed'))),
+                                toast.error(message(error, t('pages:cover.undo-failed'))),
                             );
                         },
                     },
                 }),
             });
         } catch (error) {
-            toast.error(failure(error, t('pages:cover.remove-failed')));
+            toast.error(message(error, t('pages:cover.remove-failed')));
         } finally {
             setRemoving(false);
         }
@@ -204,6 +204,7 @@ const overImage =
  */
 function CoverPickerBody({ spaceId, onPick }: { spaceId: string; onPick: (choice: CoverChoice) => Promise<void> }) {
     const { t } = useTranslation(['pages.cover']);
+    const message = useErrorText();
     const input = useRef<HTMLInputElement>(null);
     const hint = useId();
     const [images, setImages] = useState<CoverImage[]>();
@@ -220,11 +221,11 @@ function CoverPickerBody({ spaceId, onPick }: { spaceId: string; onPick: (choice
             controller.signal,
         ).then(setImages, (e: unknown) => {
             if (!controller.signal.aborted) {
-                setListError(failure(e, t('pages.cover:errors.list')));
+                setListError(message(e, t('pages.cover:errors.list')));
             }
         });
         return () => controller.abort();
-    }, [spaceId, t]);
+    }, [spaceId, t, message]);
     const pick = async (choice: CoverChoice) => {
         setBusy({});
         try {
@@ -251,7 +252,7 @@ function CoverPickerBody({ spaceId, onPick }: { spaceId: string; onPick: (choice
             });
             await pick({ fileId: item.id });
         } catch (e) {
-            setError(failure(e, t('pages.cover:errors.upload')));
+            setError(message(e, t('pages.cover:errors.upload')));
             setBusy(undefined);
         }
     };
@@ -260,7 +261,7 @@ function CoverPickerBody({ spaceId, onPick }: { spaceId: string; onPick: (choice
         try {
             await pick({ embedId: image.id });
         } catch (e) {
-            setError(failure(e, t('pages.cover:errors.set')));
+            setError(message(e, t('pages.cover:errors.set')));
         }
     };
     const drop = (event: DragEvent) => {

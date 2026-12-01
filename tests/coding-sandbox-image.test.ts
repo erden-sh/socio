@@ -17,8 +17,13 @@ describe('the socio-coding image', () => {
 
     it('pins OpenCode by checksum, runs as uid 1000 and never serves OpenCode', () => {
         expect(dockerfile).toMatch(/^ARG OPENCODE_SHA256=$/m);
-        expect(dockerfile).toContain('test -n "$OPENCODE_SHA256"');
-        expect(dockerfile).toContain('sha256sum -c -');
+        expect(dockerfile).toMatch(/^ARG OPENCODE_ARM64_SHA256=$/m);
+        expect(dockerfile).toContain('amd64) url="$OPENCODE_URL" sha256="$OPENCODE_SHA256" arg=OPENCODE_SHA256 ;;');
+        expect(dockerfile).toContain(
+            'arm64) url="$OPENCODE_ARM64_URL" sha256="$OPENCODE_ARM64_SHA256" arg=OPENCODE_ARM64_SHA256 ;;',
+        );
+        expect(dockerfile).toContain('test -n "$sha256"');
+        expect(dockerfile).toContain('echo "$sha256  /tmp/opencode.tar.gz" | sha256sum -c -');
         expect(dockerfile).toMatch(/^USER 1000:1000$/m);
         expect(dockerfile).not.toMatch(/opencode serve/);
         expect(dockerfile).not.toMatch(/docker\.sock/);
@@ -29,10 +34,25 @@ describe('the socio-coding image', () => {
     it('installs Codex, Claude Code and Gemini CLI from pinned, checksummed files, with no package scripts (CB-326)', () => {
         for (const arg of ['CODEX', 'CLAUDE_CODE', 'GEMINI_CLI']) {
             expect(dockerfile).toMatch(new RegExp(`^ARG ${arg}_SHA512=$`, 'm'));
-            expect(dockerfile).toContain(`test -n "$${arg}_SHA512"`);
             expect(dockerfile).toMatch(new RegExp(`^ARG ${arg}_URL=https://registry\\.npmjs\\.org/`, 'm'));
         }
-        expect(dockerfile.match(/sha512sum -c -/g)).toHaveLength(3);
+        // amd64: the npm tarball by SHA-512; arm64 (Codex and Claude Code, the
+        // platform builds): the project's GitHub release asset by SHA-256.
+        for (const arg of ['CODEX', 'CLAUDE_CODE']) {
+            expect(dockerfile).toMatch(new RegExp(`^ARG ${arg}_ARM64_SHA256=$`, 'm'));
+            expect(dockerfile).toMatch(new RegExp(`^ARG ${arg}_ARM64_URL=https://github\\.com/`, 'm'));
+            expect(dockerfile).toMatch(
+                new RegExp(`amd64\\) url="\\$${arg}_URL" sum="\\$${arg}_SHA512" check=sha512sum arg=${arg}_SHA512 `),
+            );
+            expect(dockerfile).toMatch(
+                new RegExp(`arm64\\) url="\\$${arg}_ARM64_URL" sum="\\$${arg}_ARM64_SHA256" check=sha256sum\\s`),
+            );
+        }
+        expect(dockerfile).toContain('test -n "$sum"');
+        expect(dockerfile.match(/\| "\$check" -c -/g)).toHaveLength(2);
+        expect(dockerfile).toContain('test -n "$GEMINI_CLI_SHA512"');
+        expect(dockerfile).not.toMatch(/^ARG GEMINI_CLI_ARM64/m);
+        expect(dockerfile.match(/sha512sum -c -/g)).toHaveLength(1);
         // Unpacked, never `npm install`ed: no install script runs.
         expect(dockerfile).not.toMatch(/npm (install|i) [^\n]*(codex|claude|gemini)/);
         expect(dockerfile).toContain('ln -s /opt/gemini-cli/bundle/gemini.js /usr/local/bin/gemini');
@@ -44,6 +64,27 @@ describe('the socio-coding image', () => {
         expect(dockerfile).toContain('deployment/coding/with-token');
         expect(dockerfile).toContain('/usr/local/lib/socio/with-token');
         expect(dockerfile).toContain('DISABLE_AUTOUPDATER=1');
+    });
+
+    it('builds for amd64 and arm64 only, picking each download by TARGETARCH', () => {
+        const stages = dockerfile.split(/^FROM /m).slice(1);
+        const build = stages.find((s) => / AS grok-build\n/.test(s))!;
+        const image = stages.at(-1)!;
+        for (const stage of [build, image]) {
+            expect(stage).toMatch(/^ARG TARGETARCH$/m);
+        }
+        // Each arch-specific step: OpenCode, Codex, Claude Code, and the grok-build tools.
+        const cases = dockerfile.match(/case "\$TARGETARCH" in/g) ?? [];
+        const refusals =
+            dockerfile.match(
+                /\*\) echo "socio-coding builds for amd64 and arm64, not '\$TARGETARCH'\." >&2; exit 1 ;;/g,
+            ) ?? [];
+        expect(cases).toHaveLength(4);
+        expect(refusals).toHaveLength(4);
+        expect(build).toContain('amd64) protoc_arch=x86_64');
+        expect(build).toContain('arm64) protoc_arch=aarch_64');
+        expect(build).toContain('rg_target=x86_64-unknown-linux-musl');
+        expect(build).toContain('rg_target=aarch64-unknown-linux-gnu');
     });
 
     it('builds Grok Build from its source at the pinned commit, never from xAI’s binary (CB-326, owner decision)', () => {
@@ -72,6 +113,8 @@ describe('the socio-coding image', () => {
         // Its build tools by checksum; nothing fetched unchecked while compiling.
         expect(build).toMatch(/^ARG PROTOC_SHA256=[0-9a-f]{64}$/m);
         expect(build).toMatch(/^ARG RIPGREP_SHA256=[0-9a-f]{64}$/m);
+        expect(build).toMatch(/^ARG PROTOC_ARM64_SHA256=[0-9a-f]{64}$/m);
+        expect(build).toMatch(/^ARG RIPGREP_ARM64_SHA256=[0-9a-f]{64}$/m);
         expect(build.match(/sha256sum -c -/g)).toHaveLength(2);
         expect(build).toContain('GROK_TOOLS_BUNDLE_RG_PATH=/opt/rg/rg GROK_SHELL_BUNDLE_RG_PATH=/opt/rg/rg');
         expect(build).toContain('cargo fetch --locked');

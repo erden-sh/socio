@@ -1,6 +1,6 @@
 {
     "name": "@socio/mobile",
-    "version": "0.2.9",
+    "version": "0.2.10",
     "private": true,
     "description": "Socio's native app for iOS and Android (Expo, React Native). A skeleton for now.",
     "main": "index.ts",
@@ -71,6 +71,7 @@
         "@ag-ui/core": "1.0.5",
         "@babel/core": "7.29.7",
         "@bacons/apple-targets": "5.0.0",
+        "@erden-sh/ui": "0.1.2",
         "@types/react": "19.3.2",
         "@types/react-test-renderer": "19.3.0",
         "babel-plugin-react-compiler": "1.0.0",
@@ -93,6 +94,7 @@
         "install": {
             "exclude": [
                 "@legendapp/list",
+                "@react-native-menu/menu",
                 "react-native-enriched-markdown",
                 "react-native-keyboard-controller"
             ]
@@ -102,6 +104,7 @@
                 "@bacons/apple-targets"
             ],
             "buildFromSource": [
+                "@react-native-menu/menu",
                 "expo-camera",
                 "expo-sqlite",
                 "react-native-keyboard-controller"

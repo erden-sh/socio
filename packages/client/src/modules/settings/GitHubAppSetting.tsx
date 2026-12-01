@@ -9,6 +9,7 @@ import {
     type GitHubConnectNext,
 } from '@socio/shared/github-types';
 
+import { useErrorText } from '../../i18n/error-text';
 import { onDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
 
@@ -20,8 +21,6 @@ import { Input } from '@/components/ui/input';
 
 /** What GitHub adds to the address when it sends the admin back. */
 const RETURN_PARAMS = ['code', 'state', 'installation_id', 'setup_action'];
-
-const message = (error: unknown, fallback: string) => (error instanceof Error ? error.message : fallback);
 
 /** The card's "Connected: …" line. */
 function useAppLine() {
@@ -61,6 +60,8 @@ function useAppLine() {
 function GitHubAppSettingBody() {
     const { t } = useTranslation(['settings.workspace-github']);
     const appLine = useAppLine();
+    // A failure, in the reader's language (`useErrorText`); the same function every render.
+    const message = useErrorText();
     const [view, setView] = useState<GitHubAppView>();
     const [busy, setBusy] = useState(false);
     const returned = useRef(false);
@@ -135,9 +136,10 @@ function GitHubAppSettingBody() {
             }
             setBusy(false);
         })();
-        // setError is the hook's state setter, and t changes only with the
-        // language: `returned` keeps it to the one return from GitHub.
-    }, [setError, t]);
+        // setError is the hook's state setter, message stays the same, and t
+        // changes only with the language: `returned` keeps it to the one
+        // return from GitHub.
+    }, [setError, t, message]);
     if (!view) {
         return null;
     }

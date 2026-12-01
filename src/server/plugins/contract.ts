@@ -142,16 +142,27 @@ export interface PluginBackupsHost {
     status(id: string): PluginBackupStatus | undefined;
     history(id: string): PluginBackupHistoryEntry[];
     /** Starts one now, in the background, or joins the one taken now. */
-    backUpNow(id: string): { ok: true; coalesced: boolean } | { ok: false; status: 404 | 409; error: string };
+    backUpNow(id: string): { ok: true; coalesced: boolean } | PluginBackupRefusal;
     /** The plugin's own request: joined to one taken now, else at most one an hour and four a day. */
     request(
         id: string,
         reason: string,
     ):
         | { ok: true; coalesced: boolean }
-        | { ok: false; status: 404 | 409; error: string }
-        | { ok: false; status: 429; error: string; retryAfterSeconds: number };
+        | PluginBackupRefusal
+        | {
+              ok: false;
+              status: 429;
+              error: string;
+              code: 'plugins.backup_requests_limited';
+              retryAfterSeconds: number;
+          };
 }
+
+/** Why the backups host won't take a plugin's snapshot now, with the answer's error code (docs/I18N.md "Error codes"). */
+export type PluginBackupRefusal =
+    | { ok: false; status: 404; error: string; code: 'plugins.backup_not_declared' }
+    | { ok: false; status: 409; error: string; code: 'plugins.backups_not_set_up' | 'plugins.backup_plugin_disabled' };
 
 // ── Installs ─────────────────────────────────────────────────────────────
 
@@ -177,7 +188,10 @@ export interface InstalledPlugin {
 }
 
 /** A plugin data call's caller, from the service's `x-cb-obo`. */
-export type PluginCaller = { ok: true; user: User; grantId?: string } | { ok: false; status: 403; error: string };
+export type PluginCaller =
+    | { ok: true; user: User; grantId?: string }
+    /** `code`: the refusal's error code (docs/I18N.md, "Error codes"). */
+    | { ok: false; status: 403; error: string; code: 'plugins.access_revoked' };
 
 /** A redeemed launch code: the session cookie's value, where to go, and its age. */
 export interface RedeemedPluginSession {

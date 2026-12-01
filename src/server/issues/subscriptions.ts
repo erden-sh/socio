@@ -30,7 +30,7 @@ export class IssueSubscriptions implements BoardWatches {
     ) {}
     private person(userId: string) {
         if (!this.activeUser(userId)) {
-            throw new IssueError('Sign in with an active account.', 403);
+            throw new IssueError('Sign in with an active account.', 403, 'issues.subscription_inactive');
         }
     }
     private async view(watch: IssueWatchRow): Promise<IssueWatchView> {
@@ -48,7 +48,11 @@ export class IssueSubscriptions implements BoardWatches {
     async create(userId: string, input: z.input<typeof issueWatchInput>, source: IssueWatchSource, now = Date.now()) {
         this.person(userId);
         if (source.sourceKind === 'person' && source.sourceId !== userId) {
-            throw new IssueError('Subscriptions belong to the person creating them.', 403);
+            throw new IssueError(
+                'Subscriptions belong to the person creating them.',
+                403,
+                'issues.subscription_create_owner',
+            );
         }
         const data = issueWatchInput.parse(input);
         return this.uow.run(
@@ -77,7 +81,12 @@ export class IssueSubscriptions implements BoardWatches {
                     };
                 }
                 if ((await this.repo.activeCount(userId)) >= MAX_ACTIVE) {
-                    throw new IssueError(`At most ${MAX_ACTIVE} active issue subscriptions per person.`, 409);
+                    throw new IssueError(
+                        `At most ${MAX_ACTIVE} active issue subscriptions per person.`,
+                        409,
+                        'issues.subscriptions_max',
+                        { max: MAX_ACTIVE },
+                    );
                 }
                 const watch: IssueWatchRow = {
                     id: randomUUID(),
@@ -129,14 +138,18 @@ export class IssueSubscriptions implements BoardWatches {
     ) {
         this.person(userId);
         if (source.sourceKind === 'person' && source.sourceId !== userId) {
-            throw new IssueError('Subscriptions belong to the person canceling them.', 403);
+            throw new IssueError(
+                'Subscriptions belong to the person canceling them.',
+                403,
+                'issues.subscription_cancel_owner',
+            );
         }
         z.uuid().parse(id);
         return this.uow.run(
             async () => {
                 const watch = await this.repo.owned(userId, id);
                 if (!watch) {
-                    throw new IssueError('Subscription not found.', 404);
+                    throw new IssueError('Subscription not found.', 404, 'issues.subscription_not_found');
                 }
                 if (watch.state === 'cancelled') {
                     return {
@@ -199,7 +212,7 @@ export class IssueSubscriptions implements BoardWatches {
                     const batch = events.slice(0, EVENTS_PER_WATCH);
                     for (const event of batch) {
                         if (!ISSUE_STATUSES.includes(event.to as IssueStatus)) {
-                            throw new IssueError('Invalid recorded issue status.');
+                            throw new IssueError('Invalid recorded issue status.', 400, 'issues.subscription_status');
                         }
                         const member = members.find((m) => m.issueId === event.issueId)!;
                         member.status = event.to as IssueStatus;

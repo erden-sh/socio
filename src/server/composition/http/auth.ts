@@ -282,7 +282,7 @@ export function mountSignIn(app: Hono<AppEnv>, auth: AuthSetup, store: CoreStore
     app.get(WORKSPACE_MANIFEST_PATH, async function workspaceManifest(c) {
         const signIn = await auth.provider.workspaceManifest?.();
         if (!signIn) {
-            return c.json({ error: 'Not found.' }, 404);
+            return c.json({ error: 'Not found.', code: 'api.not_found' }, 404);
         }
         const settings = store.slices.settings.settings();
         const branding = brandingInForce(settings.branding);

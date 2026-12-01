@@ -128,7 +128,7 @@ it('refuses another person’s Stop with the 404 of a missing session; nothing e
     const missing = await world.stop('bob', 'nothing-here');
     for (const answer of [bob, missing]) {
         expect(answer.status).toBe(404);
-        expect(answer.body).toEqual({ error: 'No such session.' });
+        expect(answer.body).toEqual({ error: 'No such session.', code: 'coding.session_not_found' });
     }
     expect(world.service.sessions.get(session.id)!.state).toBe('ready');
     expect(world.supervisor.removed).not.toContain(session.id);

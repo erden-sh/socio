@@ -1,8 +1,9 @@
 import { Bot, Folder, FolderOpen, Home, MessageSquare } from 'lucide-react';
 
+import { useTranslation } from '@socio/i18n/react';
 import { compareText } from '@socio/shared/locale';
 
-import { dotFolderId, folderLabel, parentFolder } from './media-api';
+import { dotFolderId, parentFolder, useFolderLabel } from './media-api';
 import { dropClass, type MediaDnd } from './media-dnd';
 
 import { cn } from '@/lib/utils';
@@ -29,6 +30,8 @@ export function FolderTree({
     onOpen: (folder: string) => void;
     dnd?: MediaDnd;
 }) {
+    const { t } = useTranslation(['media']);
+    const folderLabel = useFolderLabel(dotName);
     const open = (path: string) => folder.startsWith(path);
     const shown = tree
         .filter((path) => {
@@ -64,15 +67,15 @@ export function FolderTree({
                     {...dnd?.target(path)}
                 >
                     <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-                    <span className="truncate" title={folderLabel(path, dotName)}>
-                        {folderLabel(path, dotName)}
+                    <span className="truncate" title={folderLabel(path)}>
+                        {folderLabel(path)}
                     </span>
                 </button>
             </li>
         );
     };
     return (
-        <nav aria-label="Folders" data-slot="media-folders" className="min-w-0">
+        <nav aria-label={t('media:folders')} data-slot="media-folders" className="min-w-0">
             <ul className="grid grid-cols-[minmax(0,1fr)] gap-0.5">
                 {entry('')}
                 {shown.map(entry)}

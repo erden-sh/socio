@@ -279,6 +279,38 @@ describe('the workspace manifest', () => {
         b.savePolicy({});
         expect((await manifest(b)).methods).toMatchObject({ password: true, passkey: true });
     });
+
+    // The sheet opens the web's sign-in: offered only when the web has a way in the app lacks.
+    it('offers the sheet only for a passkey or a sign-in provider, never for passwords alone', async () => {
+        const b = await brain();
+        b.savePolicy({ passkey: false, signInLink: false });
+        expect((await manifest(b)).methods).toMatchObject({
+            password: true,
+            passkey: false,
+            sheet: false,
+            signInCodes: null,
+            social: [],
+        });
+        // Sign-in codes are the app's own too.
+        b.savePolicy({ passkey: false });
+        expect((await manifest(b)).methods).toMatchObject({ sheet: false, signInCodes: 'telegram' });
+        b.savePolicy({ signInLink: false });
+        expect((await manifest(b)).methods).toMatchObject({ passkey: true, sheet: true });
+    });
+
+    it('offers the sheet for an SSO provider while the policy allows it', async () => {
+        const b = await brain({
+            AUTH_OAUTH_PROVIDERS: 'sso',
+            AUTH_OAUTH_SSO_ISSUER: 'https://sso.example.com/oidc',
+            AUTH_OAUTH_SSO_CLIENT_ID: 'socio',
+            AUTH_OAUTH_SSO_CLIENT_SECRET: 'sso-secret',
+            AUTH_OAUTH_SSO_NAME: 'Company SSO',
+        });
+        b.savePolicy({ passkey: false, signInLink: false });
+        expect((await manifest(b)).methods).toMatchObject({ password: true, passkey: false, sheet: true });
+        b.savePolicy({ passkey: false, signInLink: false, providers: [] });
+        expect((await manifest(b)).methods.sheet).toBe(false);
+    });
 });
 
 // CB-379: the app's policy, admin-editable over the environment's.

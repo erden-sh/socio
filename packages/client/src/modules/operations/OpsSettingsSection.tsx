@@ -5,6 +5,7 @@ import { useTranslation } from '@socio/i18n/react';
 import type { OperationsSettingsView } from '@socio/shared/operations/operations';
 import { ianaTimeZone } from '@socio/shared/time-zone';
 
+import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 import { SettingsCard } from '../settings/AccountSettings';
 
@@ -20,6 +21,7 @@ import { Input } from '@/components/ui/input';
  */
 export function OpsSettingsSection() {
     const { t } = useTranslation(['operations.settings', 'operations']);
+    const message = useErrorText();
     const { settings, saved } = useOpsSettings();
     const [zone, setZone] = useState('');
     const [busy, setBusy] = useState(false);
@@ -39,7 +41,7 @@ export function OpsSettingsSection() {
             setZone(view.timeZone);
             toast.success(t('operations.settings:saved'));
         } catch (e) {
-            setError(e instanceof Error ? e.message : t('operations.settings:save-failed'));
+            setError(message(e, t('operations.settings:save-failed')));
         } finally {
             setBusy(false);
         }

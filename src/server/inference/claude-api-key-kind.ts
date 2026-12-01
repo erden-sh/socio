@@ -63,7 +63,7 @@ export function claudeApiKeyKind(options: { fetch?: typeof fetch } = {}): ByoKin
             }
             const key = (body as { apiKey?: unknown } | null)?.apiKey;
             if (typeof key !== 'string' || !key.trim()) {
-                throw new ByoError('Give your Anthropic API key to connect.', 400);
+                throw new ByoError('Give your Anthropic API key to connect.', 400, 'inference.api_key_missing');
             }
             await access.save({ apiKey: key.trim() }, { plan: 'Claude API key' });
             return { state: 'connected' };

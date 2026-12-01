@@ -10,11 +10,11 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 
+import { useTranslation } from '@socio/i18n/react';
 import { mediaContentUrl, type MediaItem } from '@socio/shared/media-types';
-import { formatSize } from '@socio/shared/text/format-size';
 
 import { ItemMenu, type MediaItemActions } from './ItemMenu';
-import { folderLabel } from './media-api';
+import { useFolderLabel } from './media-api';
 import { dropClass, fileDrag, folderDrag, movableFolder } from './media-dnd';
 
 import { cn } from '@/lib/utils';
@@ -84,11 +84,13 @@ export function MediaGrid({
     onOpenFolder: (folder: string) => void;
     onOpen: (item: MediaItem) => void;
 } & MediaItemActions) {
+    const { t } = useTranslation(['media']);
+    const folderLabel = useFolderLabel(dotName);
     return (
         <ul className="grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-3" data-slot="media-grid">
             {folders.map((folder) => {
                 const movable = movableFolder(folder);
-                const label = folderLabel(folder, dotName);
+                const label = folderLabel(folder);
                 return (
                     <li key={folder} className="relative min-w-0 self-start">
                         <button
@@ -125,7 +127,7 @@ export function MediaGrid({
                         type="button"
                         data-slot="media-card"
                         data-kind={item.kind}
-                        aria-label={`Open ${item.name}`}
+                        aria-label={t('media:item.open', { name: item.name })}
                         className={cn(
                             'flex w-full flex-col overflow-hidden rounded-lg border bg-card text-left hover:bg-accent',
                             dnd?.dragging(fileDrag(item)) && 'opacity-50',
@@ -140,7 +142,9 @@ export function MediaGrid({
                             <span className="truncate text-sm font-medium" title={item.name}>
                                 {item.name}
                             </span>
-                            <small className="text-xs text-muted-foreground">{formatSize(item.size)}</small>
+                            <small className="text-xs text-muted-foreground">
+                                {t('media:size', { size: item.size })}
+                            </small>
                         </span>
                     </button>
                     {onMoveItem && (

@@ -815,14 +815,21 @@ export class LongRunService implements LongRunsShape {
             throw new JobError(
                 'Only a job that runs until done has items and checkpoints. Save it with untilDone.',
                 409,
+                'schedules.job_not_until_done',
             );
         }
         const row = await this.repo.get(run.longRunId);
         if (!row || row.currentRunId !== run.id) {
-            throw new JobError('This batch is no longer its job’s current one. Stop now.', 409);
+            throw new JobError(
+                'This batch is no longer its job’s current one. Stop now.',
+                409,
+                'schedules.batch_replaced',
+            );
         }
         if (row.status !== 'running' && row.status !== 'waiting') {
-            throw new JobError(`This run has ended (${row.status}). Stop now.`, 409);
+            throw new JobError(`This run has ended (${row.status}). Stop now.`, 409, 'schedules.run_ended', {
+                status: row.status,
+            });
         }
         return { row, runId: run.id };
     }
@@ -921,15 +928,16 @@ export class LongRunService implements LongRunsShape {
                 throw new JobError(
                     'The write needs the user’s approval, so the item is not done. Mark it failed.',
                     409,
+                    'schedules.item_needs_approval',
                 );
             }
         }
         const result = await this.repo.done(row.id, runId, key, Date.now());
         if (result === 'unknown') {
-            throw new JobError('No such item.', 404);
+            throw new JobError('No such item.', 404, 'schedules.item_not_found');
         }
         if (result === 'not_claimed') {
-            throw new JobError('This batch didn’t claim that item.', 409);
+            throw new JobError('This batch didn’t claim that item.', 409, 'schedules.item_not_claimed');
         }
         return { done: true, ...(result === 'already' ? { already: true } : {}) };
     }
@@ -963,10 +971,10 @@ export class LongRunService implements LongRunsShape {
             Date.now(),
         );
         if (result === 'unknown') {
-            throw new JobError('No such item.', 404);
+            throw new JobError('No such item.', 404, 'schedules.item_not_found');
         }
         if (result === 'not_claimed') {
-            throw new JobError('This batch didn’t claim that item.', 409);
+            throw new JobError('This batch didn’t claim that item.', 409, 'schedules.item_not_claimed');
         }
         if (refused) {
             const paused = await this.pause(scope, {
@@ -988,6 +996,8 @@ export class LongRunService implements LongRunsShape {
             throw new JobError(
                 `A checkpoint is at most ${CHECKPOINT_MAX_BYTES / 1024} KB of JSON. Keep a cursor, not the data.`,
                 413,
+                'schedules.checkpoint_size',
+                { max: CHECKPOINT_MAX_BYTES / 1024 },
             );
         }
         const now = Date.now();
@@ -1028,7 +1038,12 @@ export class LongRunService implements LongRunsShape {
         const counts = await this.repo.counts(row.id);
         const open = counts.pending + counts.claimed;
         if (open) {
-            throw new JobError(`${plural(open, 'item')} not done or failed yet. Finish or fail them first.`, 409);
+            throw new JobError(
+                `${plural(open, 'item')} not done or failed yet. Finish or fail them first.`,
+                409,
+                'schedules.items_open',
+                { count: open },
+            );
         }
         await this.repo.update(
             row.id,

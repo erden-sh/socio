@@ -19,6 +19,9 @@ import {
 } from './contract.js';
 import { choiceOf, choiceText } from './rows.js';
 
+/** What `requireOwnedThread` throws for a conversation that isn't this person's private chat with this socio. */
+export const NOT_OWNED_THREAD = 'Conversation does not belong to this socio and owner.';
+
 /**
  * The filter for the chat lists: archived chats are left
  * out of `conversations` and every surface built on it (the sidebar, the
@@ -465,7 +468,7 @@ export class SqliteConversations implements ConversationsShape {
     requireThread(id: string, dotId?: string): Conversation {
         const thread = this.thread(id);
         if (!thread || (dotId && thread.dotId !== dotId)) {
-            throw new Error('Conversation does not belong to this socio and owner.');
+            throw new Error(NOT_OWNED_THREAD);
         }
         return thread;
     }
@@ -485,7 +488,7 @@ export class SqliteConversations implements ConversationsShape {
             // About a page in a Space they may not read now (CB-181).
             this.chatHidden(userId, id)
         ) {
-            throw new Error('Conversation does not belong to this socio and owner.');
+            throw new Error(NOT_OWNED_THREAD);
         }
         return thread;
     }

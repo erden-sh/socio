@@ -37,6 +37,7 @@ import type { ChatCompletionsEndpoint, EndpointSource, ModelSettings } from '@so
 import type { InferenceTimingsShape } from '@socio/foundation/inference/timings';
 import type { SealState } from '@socio/foundation/keys/secret-box';
 import type { InferencePurpose } from '@socio/foundation/turns/inference-purpose';
+import type { ToolCallExtrasStore } from '@socio/foundation/turns/tool-call-extras';
 import type {
     BackendTest,
     ByoConnectStep,
@@ -68,8 +69,11 @@ export interface InferenceModel {
     /**
      * The TanStack AI text adapter for a Dot turn. `maxRetries` is the HTTP
      * client's own retries (one when unset); a turn sets 0 and retries itself.
+     * `toolCallExtras` keeps the provider data on tool calls a Chat
+     * Completions model sends back with them (`withToolCallExtras`) beyond
+     * the turn; other kinds ignore it.
      */
-    adapter: (options?: { maxRetries?: number }) => AnyTextAdapter;
+    adapter: (options?: { maxRetries?: number; toolCallExtras?: ToolCallExtrasStore }) => AnyTextAdapter;
     /** `chat()` model options for a Dot turn (the completion cap, …). */
     modelOptions: Record<string, unknown>;
     /** Present when the model also speaks plain Chat Completions. */

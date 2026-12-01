@@ -35,13 +35,13 @@ it('the env defaults are the contract’s', () => {
     expect(settings.scheduleSettingsFromEnv({})).toEqual(DEFAULT_SCHEDULE_SETTINGS);
 });
 
-it('ScheduleError stays a plain Error with its status', () => {
-    const error = new ScheduleError('Schedule not found.', 404);
+it('ScheduleError stays a plain Error with its status and code', () => {
+    const error = new ScheduleError('Schedule not found.', 404, 'schedules.not_found');
     expect(error).toBeInstanceOf(Error);
     expect(error.name).toBe('Error');
     expect(String(error)).toBe('Error: Schedule not found.');
     expect(error.status).toBe(404);
-    expect(new ScheduleError('Bad.').status).toBe(400);
+    expect(error.code).toBe('schedules.not_found');
 });
 
 it('the tags carry their keys', () => {

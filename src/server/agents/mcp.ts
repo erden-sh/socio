@@ -127,6 +127,7 @@ export function mcpRoutes(platform: AgentMcpSources, origins?: string[]) {
                 c.json(
                     {
                         error: 'Request is too large: at most 8 MB, about 6 MB of attachments. Send large files in separate comments.',
+                        code: 'agents.request_too_large',
                     },
                     413,
                 ),
@@ -135,16 +136,16 @@ export function mcpRoutes(platform: AgentMcpSources, origins?: string[]) {
             c.header('Cache-Control', 'no-store');
             c.header('X-Content-Type-Options', 'nosniff');
             if (!allowedHost(c.req.url, origins)) {
-                return c.json({ error: 'Unrecognized host.' }, 403);
+                return c.json({ error: 'Unrecognized host.', code: 'http.unknown_host' }, 403);
             }
             const requestOrigin = c.req.header('origin');
             if (requestOrigin && !(origins ?? [new URL(c.req.url).origin]).includes(requestOrigin)) {
-                return c.json({ error: 'Cross-origin requests are not allowed.' }, 403);
+                return c.json({ error: 'Cross-origin requests are not allowed.', code: 'http.cross_origin' }, 403);
             }
             // The seam the authorization side fills (OAuth 2.1 + CIMD grants).
             const resolve = platform.agentTokens;
             if (!resolve) {
-                return c.json({ error: 'Connected agents are not set up.' }, 503);
+                return c.json({ error: 'Connected agents are not set up.', code: 'agents.not_set_up' }, 503);
             }
             const origin = resourceOrigin(c.req.url, origins);
             const challenge = (params: string[] = []) =>
@@ -178,6 +179,7 @@ export function mcpRoutes(platform: AgentMcpSources, origins?: string[]) {
                 return c.json(
                     {
                         error: 'Too many requests for this connection. Try again in a minute.',
+                        code: 'agents.rate_limited',
                     },
                     429,
                 );
@@ -185,10 +187,10 @@ export function mcpRoutes(platform: AgentMcpSources, origins?: string[]) {
             // Stateless: no session stream to open or end.
             if (c.req.method !== 'POST') {
                 c.header('Allow', 'POST');
-                return c.json({ error: 'Use POST.' }, 405);
+                return c.json({ error: 'Use POST.', code: 'agents.method_not_allowed' }, 405);
             }
             if (!c.req.header('content-type')?.includes('application/json')) {
-                return c.json({ error: 'Use application/json.' }, 415);
+                return c.json({ error: 'Use application/json.', code: 'http.json_required' }, 415);
             }
             const body: unknown = await c.req.json().catch(() => undefined);
             if (body === undefined) {

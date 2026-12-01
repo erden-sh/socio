@@ -3,7 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-import { backupDatabase, tightenBackups } from './backup.js';
+import { backupDatabase, tightenBackups, type BackupSealer } from './backup.js';
 import { CONTRACT_BASELINE } from './contract.js';
 import { SqliteMigrationLedger } from './infra/sqlite/ledger.js';
 import { applyConnectionPragmas } from './sqlite-pragmas.js';
@@ -371,6 +371,8 @@ export function migrateDatabase(
     options: {
         backupDirectory: string;
         keep?: number;
+        /** Seals the backup under the data key (`company-brain-….sqlite.sealed`). */
+        seal?: BackupSealer;
         log?: (line: string) => void;
         conditional?: (db: DatabaseSync) => readonly SchemaSet[];
     },
@@ -391,7 +393,9 @@ export function migrateDatabase(
             if (!populated || backup || path === ':memory:') {
                 return;
             }
-            backup = backupDatabase(path, options.backupDirectory, options.keep).path;
+            backup = backupDatabase(path, options.backupDirectory, options.keep, new Date(), {
+                ...(options.seal ? { seal: options.seal } : {}),
+            }).path;
             options.log?.(`Backed up the database to ${backup} before ${pending.length} pending migration(s).`);
         };
         const steps = migrate(db, sets, { strict: true, log: options.log, beforeApply });

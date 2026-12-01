@@ -1,1 +1,1 @@
-export * from '@socio/ui/components/separator';
+export * from '@erden-sh/ui/components/separator';

@@ -51,7 +51,7 @@ export function domainRoutes(domains: DomainsShape) {
     app.post('/domains/hosts', async (c) => {
         const parsed = provisionInput.safeParse(await c.req.json().catch(() => ({})));
         if (!parsed.success) {
-            return c.json({ error: 'Give a hostname.' }, 400);
+            return c.json({ error: 'Give a hostname.', code: 'domains.hostname_missing' }, 400);
         }
         try {
             const { op } = await domains.startProvision(parsed.data.hostname, c.get('user').id);

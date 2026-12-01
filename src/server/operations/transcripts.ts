@@ -3,6 +3,7 @@ import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import type { AppEnv } from '@socio/foundation/http/app-env';
 import { teamOwner } from '@socio/foundation/telegram/team-owner';
 import type { HistoryRun } from '@socio/shared/chat/chat-history';
+import { OPS_PAGE_LIMIT } from '@socio/shared/operations/operations';
 import type {
     OpsChatHistoryPage,
     OpsChatView,
@@ -117,7 +118,7 @@ const ROOM_EVENTS_SHOWN = 200;
  */
 export function transcriptRoutes({ audit, workspace, history, grounding, rooms }: TranscriptDeps) {
     const app = new Hono<AppEnv>();
-    const notFound = { error: 'There is no such chat.' };
+    const notFound = { error: 'There is no such chat.', code: 'operations.chat_not_found' };
     // A room's views keep the room with the entry (CB-213).
     const inRoom = (c: Context<AppEnv>) => roomContext(workspace.thread(c.req.param('threadId') ?? ''));
     const peopleNames = () => new Map(workspace.users().map((user) => [user.id, user.name]));
@@ -203,7 +204,10 @@ export function transcriptRoutes({ audit, workspace, history, grounding, rooms }
         async (c) => {
             const page = pageOf(c.req.query('cursor'), c.req.query('limit'));
             if (!page || (page.cursor && typeof page.cursor.key !== 'number')) {
-                return c.json({ error: PAGE_ERROR }, 400);
+                return c.json(
+                    { error: PAGE_ERROR, code: 'operations.invalid_page', params: { max: OPS_PAGE_LIMIT.max } },
+                    400,
+                );
             }
             const thread = workspace.thread(c.req.param('threadId'));
             if (!thread) {
@@ -280,7 +284,7 @@ export function transcriptRoutes({ audit, workspace, history, grounding, rooms }
             const found =
                 thread?.kind === 'room' ? await rooms?.oversight(thread.id, { events: ROOM_EVENTS_SHOWN }) : undefined;
             if (!found) {
-                return c.json({ error: 'There is no such room.' }, 404);
+                return c.json({ error: 'There is no such room.', code: 'operations.room_not_found' }, 404);
             }
             const names = peopleNames();
             const nameOf = (id: string | null, kind: string): string | null => {

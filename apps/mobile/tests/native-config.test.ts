@@ -719,13 +719,18 @@ describe('package.json', () => {
         const root = rootPnpmSettings();
         const patched = Object.keys(root.patchedDependencies).map((key) => key.slice(0, key.lastIndexOf('@')));
         const appPatched = patched.filter((name) => name in pkg.dependencies);
-        expect(appPatched.sort()).toEqual(['@legendapp/list', 'react-native-keyboard-controller']);
+        expect(appPatched.sort()).toEqual([
+            '@legendapp/list',
+            '@react-native-menu/menu',
+            'react-native-keyboard-controller',
+        ]);
         // Each patch is keyed to the exact version the app pins.
         for (const name of appPatched) {
             expect(Object.keys(root.patchedDependencies)).toContain(`${name}@${pkg.dependencies[name]}`);
         }
         // @legendapp/list is plain JavaScript: nothing to build.
         expect(pkg.expo.autolinking.buildFromSource).toContain('react-native-keyboard-controller');
+        expect(pkg.expo.autolinking.buildFromSource).toContain('@react-native-menu/menu');
         expect(pkg.expo.install.exclude.sort()).toEqual([...appPatched, 'react-native-enriched-markdown'].sort());
     });
 
@@ -1533,6 +1538,27 @@ describe("the native menus' Gradle block (CB-421)", () => {
         expect(readFileSync(join(import.meta.dirname, '../app.config.ts'), 'utf8')).toContain(
             "'./plugins/menu-gradle.ts',",
         );
+    });
+
+    // A reply sits in a long-press ActionMenu (chat.tsx's MessageItem). Upstream's MenuView took
+    // every touch on Android (`onInterceptTouchEvent` true), so a link's ClickableSpan in the reply's
+    // text never got a tap and a page link did nothing there; iOS's context menu leaves taps alone.
+    // The root's patch (patches/@react-native-menu__menu@2.3.4.patch) leaves a long-press menu's
+    // touches to its children and watches the hold as they pass.
+    it("leaves a long-press menu's taps to its children on Android, so a link in a reply opens", () => {
+        const menuView = readFileSync(
+            createRequire(import.meta.url).resolve(
+                '@react-native-menu/menu/android/src/main/java/com/reactnativemenu/MenuView.kt',
+            ),
+            'utf8',
+        );
+        const body = (name: string) =>
+            /\{([^}]*)\}/.exec(menuView.slice(menuView.indexOf(`override fun ${name}(`)))?.[1];
+        expect(body('onInterceptTouchEvent')?.trim()).toBe('return !mIsOnLongPress');
+        expect(menuView).toMatch(
+            /override fun dispatchTouchEvent\(ev: MotionEvent\): Boolean \{\s*if \(mIsOnLongPress\) \{\s*mGestureDetector\.onTouchEvent\(ev\)/,
+        );
+        expect(menuView).toContain('releaseClick(');
     });
 });
 

@@ -1,11 +1,12 @@
-import { Hono, type Context } from 'hono';
+import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z, ZodError } from 'zod';
 
 import type { AppEnv } from '@socio/foundation/http/app-env';
 import { conditionalJsonAsync } from '@socio/foundation/http/conditional';
-import { requireAdmin } from '@socio/foundation/http/guards';
-import { createRefusal, patchRefusal } from '@socio/foundation/issues/permissions';
+import { errorBody, errorParamsOf } from '@socio/foundation/http/error-body';
+import { ADMINS_ONLY, createRefusal, patchRefusal, REFUSAL_CODES } from '@socio/foundation/issues/permissions';
+import type { ApiErrorBody } from '@socio/shared/api-error';
 import { issueRef, issueWatchInput, issueWatchPage } from '@socio/shared/issues/board-inputs';
 import type { IssueComponentOptions } from '@socio/shared/issues/issue-components';
 import {
@@ -65,20 +66,46 @@ const upload = z
     })
     .strict();
 
-function invalid(error: ZodError) {
+/** A request the schema refused, as the answer's body (docs/I18N.md, "Error codes"). */
+function invalid(error: ZodError): ApiErrorBody {
     const issue = error.issues[0];
     if (issue?.code === 'unrecognized_keys') {
-        return `Unknown field: ${issue.keys.join(', ')}.`;
+        const fields = issue.keys.join(', ');
+        return { error: `Unknown field: ${fields}.`, code: 'issues.unknown_field', params: { fields } };
     }
     const field = String(issue?.path[0] ?? '');
     if (field === 'title') {
-        return 'Enter a title of 3 to 200 characters.';
+        return { error: 'Enter a title of 3 to 200 characters.', code: 'issues.title_length' };
     }
     if (field === 'body') {
-        return 'Descriptions can be at most 20,000 characters; comments 10,000.';
+        return {
+            error: 'Descriptions can be at most 20,000 characters; comments 10,000.',
+            code: 'issues.body_length',
+        };
     }
-    return field ? `Unknown ${field}.` : 'Invalid request.';
+    return field
+        ? { error: `Unknown ${field}.`, code: 'issues.unknown_value', params: { field } }
+        : { error: 'Invalid request.', code: 'issues.invalid_request' };
 }
+
+/**
+ * A typed failure's or an `IssueError`'s body: its English, and its code and
+ * params when it has a code. One without (a caller outside this folder, such
+ * as auto-triage's) answers its English alone, which every client shows.
+ */
+const failureBody = (error: { message: string; code?: string }): ApiErrorBody =>
+    error.code ? errorBody(error.message, error.code, errorParamsOf(error)) : { error: error.message };
+
+/**
+ * The admin guard for the board's triage routes: the shared `requireAdmin`'s
+ * refusal, in the same words, with Issues' code.
+ */
+const requireAdmin: MiddlewareHandler<AppEnv> = async (c, next) => {
+    if (!isAdmin(c.get('user'))) {
+        return c.json({ error: ADMINS_ONLY, code: REFUSAL_CODES[ADMINS_ONLY] }, 403);
+    }
+    await next();
+};
 
 /** Each typed failure's status: the edge's table, not the domain's. */
 const ISSUE_STATUS = {
@@ -119,7 +146,7 @@ export function issueRoutes(platform: IssueRoutesPlatform, runs: IssueRunTracesS
     const numberOf = (c: Context<AppEnv>) => {
         const match = /^(?:CB-)?([1-9]\d{0,8})$/i.exec(c.req.param('number') ?? '');
         if (!match) {
-            throw new IssueError('Issue not found.', 404);
+            throw new IssueError('Issue not found.', 404, 'issues.not_found');
         }
         return Number(match[1]);
     };
@@ -144,7 +171,7 @@ export function issueRoutes(platform: IssueRoutesPlatform, runs: IssueRunTracesS
 
     const ownSubscriptions = (c: Context<AppEnv>) => {
         if (c.get('serviceKey') || c.get('dataToken')) {
-            throw new IssueError('Sign in to manage your subscriptions.', 403);
+            throw new IssueError('Sign in to manage your subscriptions.', 403, 'issues.subscription_sign_in');
         }
         return c.get('user').id;
     };
@@ -175,7 +202,7 @@ export function issueRoutes(platform: IssueRoutesPlatform, runs: IssueRunTracesS
     app.get('/issues', (c) => {
         const filter = listFilter.safeParse(c.req.query());
         if (!filter.success) {
-            return c.json({ error: invalid(filter.error) }, 400);
+            return c.json(invalid(filter.error), 400);
         }
         const { assignee, ...rest } = filter.data;
         // The board polls it: 304 when no issue changed (conditional.ts).
@@ -192,7 +219,7 @@ export function issueRoutes(platform: IssueRoutesPlatform, runs: IssueRunTracesS
             .strict()
             .safeParse(c.req.query());
         if (!filter.success) {
-            return c.json({ error: invalid(filter.error) }, 400);
+            return c.json(invalid(filter.error), 400);
         }
         return c.json<IssueSearch>(await issueSearchView(board, filter.data.q));
     });
@@ -203,7 +230,7 @@ export function issueRoutes(platform: IssueRoutesPlatform, runs: IssueRunTracesS
             .strict()
             .safeParse(c.req.query());
         if (!filter.success) {
-            return c.json({ error: invalid(filter.error) }, 400);
+            return c.json(invalid(filter.error), 400);
         }
         return c.json<IssueTitle[]>(await issueTitlesView(board, { open: filter.data.open === 'true' }));
     });
@@ -216,7 +243,14 @@ export function issueRoutes(platform: IssueRoutesPlatform, runs: IssueRunTracesS
             .safeParse(c.req.query());
         const numbers = filter.success ? [...new Set(filter.data.numbers.split(',').map(Number))] : [];
         if (!numbers.length || numbers.length > ISSUE_CARDS_MAX) {
-            return c.json({ error: `Ask for 1 to ${ISSUE_CARDS_MAX} issue numbers.` }, 400);
+            return c.json(
+                {
+                    error: `Ask for 1 to ${ISSUE_CARDS_MAX} issue numbers.`,
+                    code: 'issues.cards_count',
+                    params: { max: ISSUE_CARDS_MAX },
+                },
+                400,
+            );
         }
         return c.json<IssueCard[]>(await issues.cards(numbers));
     });
@@ -226,7 +260,7 @@ export function issueRoutes(platform: IssueRoutesPlatform, runs: IssueRunTracesS
         const user = c.get('user');
         const dot = workspace.dot(c.req.query('dot') ?? '');
         if (!dot || (dot.ownerId && dot.ownerId !== user.id)) {
-            return c.json({ error: 'Socio not found.' }, 404);
+            return c.json({ error: 'Socio not found.', code: 'issues.socio_not_found' }, 404);
         }
         return c.json<DotFiledItem[]>(await board.filings.filedFor(dot.id, user.id));
     });
@@ -237,12 +271,12 @@ export function issueRoutes(platform: IssueRoutesPlatform, runs: IssueRunTracesS
         };
         const parsed = issueInput.safeParse(fields);
         if (!parsed.success) {
-            return c.json({ error: invalid(parsed.error) }, 400);
+            return c.json(invalid(parsed.error), 400);
         }
         const user = c.get('user');
         const refused = createRefusal(user, parsed.data);
         if (refused) {
-            return c.json({ error: refused }, 403);
+            return c.json({ error: refused, code: REFUSAL_CODES[refused] }, 403);
         }
         const { components, ...input } = parsed.data;
         if (runId === undefined || runId === null) {
@@ -258,7 +292,7 @@ export function issueRoutes(platform: IssueRoutesPlatform, runs: IssueRunTracesS
                 : null;
         const threadId = run && platform.runner.runTrace(runId as string)?.threadId;
         if (!threadId) {
-            return c.json({ error: 'Run not found.' }, 404);
+            return c.json({ error: 'Run not found.', code: 'issues.run_not_found' }, 404);
         }
         return c.json(
             await detail(
@@ -281,7 +315,7 @@ export function issueRoutes(platform: IssueRoutesPlatform, runs: IssueRunTracesS
             .strict()
             .safeParse(await body(c));
         if (!parsed.success) {
-            return c.json({ error: 'Send the ISSUES.md text as markdown.' }, 400);
+            return c.json({ error: 'Send the ISSUES.md text as markdown.', code: 'issues.import_markdown' }, 400);
         }
         return c.json<IssueImportResult>(await issues.import(parseIssuesMarkdown(parsed.data.markdown)));
     });
@@ -316,7 +350,7 @@ export function issueRoutes(platform: IssueRoutesPlatform, runs: IssueRunTracesS
             .strict()
             .safeParse(await body(c));
         if (!parsed.success) {
-            return c.json({ error: 'Send the blocking issue as CB-12.' }, 400);
+            return c.json({ error: 'Send the blocking issue as CB-12.', code: 'issues.blocker_format' }, 400);
         }
         const { blocker } = parsed.data;
         await issues.addBlocker(
@@ -330,7 +364,7 @@ export function issueRoutes(platform: IssueRoutesPlatform, runs: IssueRunTracesS
         const number = numberOf(c);
         const blocker = /^(?:CB-)?([1-9]\d{0,8})$/i.exec(c.req.param('blocker'));
         if (!blocker) {
-            return c.json({ error: 'Issue not found.' }, 404);
+            return c.json({ error: 'Issue not found.', code: 'issues.not_found' }, 404);
         }
         await issues.removeBlocker(number, Number(blocker[1]), c.get('user').id);
         return c.json(await detail(c, await issues.require(number)));
@@ -344,7 +378,7 @@ export function issueRoutes(platform: IssueRoutesPlatform, runs: IssueRunTracesS
     const otherOf = (c: Context<AppEnv>) => {
         const match = /^(?:CB-)?([1-9]\d{0,8})$/i.exec(c.req.param('other') ?? '');
         if (!match) {
-            throw new IssueError('Issue not found.', 404);
+            throw new IssueError('Issue not found.', 404, 'issues.not_found');
         }
         return Number(match[1]);
     };
@@ -356,7 +390,10 @@ export function issueRoutes(platform: IssueRoutesPlatform, runs: IssueRunTracesS
             .strict()
             .safeParse(await body(c));
         if (!parsed.success) {
-            return c.json({ error: 'Send the relation: related, blocks or blocked_by.' }, 400);
+            return c.json(
+                { error: 'Send the relation: related, blocks or blocked_by.', code: 'issues.link_relation' },
+                400,
+            );
         }
         const user = c.get('user');
         await issues.setLink(number, other, parsed.data.relation, user.id, {
@@ -385,13 +422,13 @@ export function issueRoutes(platform: IssueRoutesPlatform, runs: IssueRunTracesS
         const number = numberOf(c);
         const parsed = issuePatch.safeParse(await body(c));
         if (!parsed.success) {
-            return c.json({ error: invalid(parsed.error) }, 400);
+            return c.json(invalid(parsed.error), 400);
         }
         const user = c.get('user');
         const current = await issues.require(number);
         const refused = patchRefusal(user, current, parsed.data);
         if (refused) {
-            return c.json({ error: refused }, 403);
+            return c.json({ error: refused, code: REFUSAL_CODES[refused] }, 403);
         }
         const { components, ...patch } = parsed.data;
         const updated = await issues.transaction(async () => {
@@ -428,7 +465,7 @@ export function issueRoutes(platform: IssueRoutesPlatform, runs: IssueRunTracesS
         const number = numberOf(c);
         const parsed = commentInput.safeParse(await body(c));
         if (!parsed.success) {
-            return c.json({ error: invalid(parsed.error) }, 400);
+            return c.json(invalid(parsed.error), 400);
         }
         return c.json(await issues.addComment(number, parsed.data.body, c.get('user').id), 201);
     });
@@ -436,12 +473,12 @@ export function issueRoutes(platform: IssueRoutesPlatform, runs: IssueRunTracesS
         const number = numberOf(c);
         const parsed = commentInput.safeParse(await body(c));
         if (!parsed.success) {
-            return c.json({ error: invalid(parsed.error) }, 400);
+            return c.json(invalid(parsed.error), 400);
         }
         const user = c.get('user');
         const comment = await issues.comment(number, c.req.param('id'));
         if (comment.authorKind !== 'user' || comment.authorId !== user.id) {
-            return c.json({ error: 'You can edit only your own comments.' }, 403);
+            return c.json({ error: 'You can edit only your own comments.', code: 'issues.comment_edit_own' }, 403);
         }
         return c.json(await issues.editComment(number, comment.id, parsed.data.body, user.id));
     });
@@ -454,7 +491,7 @@ export function issueRoutes(platform: IssueRoutesPlatform, runs: IssueRunTracesS
             comment.authorKind === 'agent' &&
             (await board.filings.commentAttributions(comment.issueId)).get(comment.id)?.userId === user.id;
         if (!isAdmin(user) && comment.authorId !== user.id && !forUser) {
-            return c.json({ error: 'You can delete only your own comments.' }, 403);
+            return c.json({ error: 'You can delete only your own comments.', code: 'issues.comment_delete_own' }, 403);
         }
         await issues.deleteComment(number, comment.id, user.id);
         return c.json({ ok: true });
@@ -464,20 +501,30 @@ export function issueRoutes(platform: IssueRoutesPlatform, runs: IssueRunTracesS
         '/issues/:number/attachments',
         bodyLimit({
             maxSize: ATTACHMENT_BODY_LIMIT,
-            onError: (c) => c.json({ error: 'Attachments can be at most 5 MB.' }, 413),
+            onError: (c) =>
+                c.json({ error: 'Attachments can be at most 5 MB.', code: 'issues.attachment_too_large' }, 413),
         }),
         async (c) => {
             const number = numberOf(c);
             const parsed = upload.safeParse(await body(c));
             if (!parsed.success) {
-                return c.json({ error: 'Send the file as base64 with its name.' }, 400);
+                return c.json(
+                    { error: 'Send the file as base64 with its name.', code: 'issues.attachment_format' },
+                    400,
+                );
             }
             const user = c.get('user');
             const { name, mediaType, data, commentId } = parsed.data;
             if (commentId) {
                 const comment = await issues.comment(number, commentId);
                 if (!isAdmin(user) && comment.authorId !== user.id) {
-                    return c.json({ error: 'You can attach files only to your own comments.' }, 403);
+                    return c.json(
+                        {
+                            error: 'You can attach files only to your own comments.',
+                            code: 'issues.attachment_own_comment',
+                        },
+                        403,
+                    );
                 }
             }
             return c.json(
@@ -495,7 +542,7 @@ export function issueRoutes(platform: IssueRoutesPlatform, runs: IssueRunTracesS
     app.get('/issue-attachments/:id', async (c) => {
         const file = await issues.attachment(c.req.param('id'));
         if (!file) {
-            return c.json({ error: 'Attachment not found.' }, 404);
+            return c.json({ error: 'Attachment not found.', code: 'issues.attachment_not_found' }, 404);
         }
         const disposition = file.mediaType.startsWith('image/') ? 'inline' : 'attachment';
         const ascii = file.name.replace(/[^\x20-\x7e]/g, '_');
@@ -512,10 +559,13 @@ export function issueRoutes(platform: IssueRoutesPlatform, runs: IssueRunTracesS
         const user = c.get('user');
         const file = await issues.attachment(c.req.param('id'));
         if (!file) {
-            return c.json({ error: 'Attachment not found.' }, 404);
+            return c.json({ error: 'Attachment not found.', code: 'issues.attachment_not_found' }, 404);
         }
         if (!isAdmin(user) && file.uploaderId !== user.id) {
-            return c.json({ error: 'You can delete only your own attachments.' }, 403);
+            return c.json(
+                { error: 'You can delete only your own attachments.', code: 'issues.attachment_delete_own' },
+                403,
+            );
         }
         await issues.deleteAttachment(file.id, user.id);
         return c.json({ ok: true });
@@ -534,7 +584,7 @@ export function issueRoutes(platform: IssueRoutesPlatform, runs: IssueRunTracesS
             .strict()
             .safeParse(await body(c));
         if (!parsed.success) {
-            return c.json({ error: 'Send the notice ids as ids.' }, 400);
+            return c.json({ error: 'Send the notice ids as ids.', code: 'issues.notice_ids' }, 400);
         }
         return c.json({
             seen: await requests.markSeen(c.get('user').id, parsed.data.ids),
@@ -544,19 +594,19 @@ export function issueRoutes(platform: IssueRoutesPlatform, runs: IssueRunTracesS
     app.onError((error, c) => {
         // A typed failure from an Effect handler.
         if (isIssueFailure(error)) {
-            return c.json({ error: error.message }, ISSUE_STATUS[error._tag]);
+            return c.json(failureBody(error), ISSUE_STATUS[error._tag]);
         }
         if (error instanceof IssueError) {
-            return c.json({ error: error.message }, error.status);
+            return c.json(failureBody(error), error.status);
         }
         if (error instanceof ZodError) {
-            return c.json({ error: invalid(error) }, 400);
+            return c.json(invalid(error), 400);
         }
         if (error instanceof SyntaxError) {
-            return c.json({ error: 'Invalid JSON request.' }, 400);
+            return c.json({ error: 'Invalid JSON request.', code: 'issues.invalid_json' }, 400);
         }
         console.error('Issue request failed:', error.name);
-        return c.json({ error: 'The issue tracker could not complete this request.' }, 500);
+        return c.json({ error: 'The issue tracker could not complete this request.', code: 'issues.failed' }, 500);
     });
     return app;
 }

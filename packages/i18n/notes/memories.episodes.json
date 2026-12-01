@@ -1,0 +1,20 @@
+{
+    "title": "Heading of the section of the Memories page with episodes: what socios (AI agents) keep of a person’s long chats.",
+    "description": "Text under that heading, while the retention isn’t known yet.",
+    "description-retention": "The same text with how long an episode is kept without being recalled; {{count}} is a number of days.",
+    "load-failed": "Error toast when the episodes couldn’t be loaded.",
+    "delete-failed": "Error toast when an episode couldn’t be deleted.",
+    "search": "Placeholder and accessible name of the box that searches the episodes.",
+    "count": "How many episodes the person has.",
+    "delete-all": "Button that deletes every episode (after a confirmation), and that dialog’s confirm button.",
+    "summary": "Badge before an episode that sums up what a whole chat was about.",
+    "from-chat": "Under an episode: the chat it came from (<chat>…</chat> links to it; {{title}} is its title), the socio named {{socio}}, and <time/>, the date. Keep the tags.",
+    "from-a-chat": "The same when the chat is gone or unknown.",
+    "delete": "Accessible name and tooltip of the trash button that deletes one episode.",
+    "no-match": "Shown when the search finds no episode.",
+    "empty": "Shown when the person has no episode yet. /compact is a chat command: keep it as it is.",
+    "delete-one.title": "Title of the dialog confirming one episode is deleted.",
+    "delete-one.description": "That dialog’s text.",
+    "delete-all-confirm.title": "Title of the dialog confirming every episode is deleted.",
+    "delete-all-confirm.description": "That dialog’s text; {{count}} is how many episodes go."
+}

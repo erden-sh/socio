@@ -67,9 +67,16 @@ const KNOWN = new Map<string, number>([
     ['src/server/auth/device-sign-in.ts', 24],
     // CB-570: the app's Google and Apple sign-in, on Better Auth's own
     // connection like the above: a nonce made and used up, a link made or
-    // replaced and an unlink, and the sessions an unlinked one made, each in one
+    // replaced and an unlink, the sessions an unlinked one made, and an
+    // automatic link's pending row made, cleared or moved, and an email
+    // code's challenge made, replaced, tried, sent again or used, each in one
     // SAVEPOINT (social-sign-in.ts `atomically`).
-    ['src/server/auth/social-sign-in.ts', 7],
+    ['src/server/auth/social-sign-in.ts', 16],
+    // Google and Apple on the website, the same way: a flow's nonce made (with
+    // the day-old ones cleaned up, in one SAVEPOINT), dropped when the cloud
+    // made no page, its one redeem taken, and used up (or spent on a refusal),
+    // and a sign-in's session recorded for a repeat of the same return.
+    ['src/server/auth/web-social-sign-in.ts', 7],
     ['src/server/telegram/channel-state.ts', 11],
     // CB-292: a suggestion's insert, settle and clear, each a prepared write.
     ['src/server/chat-name-suggestions/repository.ts', 3],
@@ -89,7 +96,7 @@ const KNOWN = new Map<string, number>([
     // history prune and the analytical catalog's writes (CB-369; retention
     // and forgetting retired parts, CB-387; an admin's retention override,
     // CB-387) run inside write()'s BEGIN IMMEDIATE.
-    ['src/server/dataspace/engine.ts', 14],
+    ['src/server/dataspace/engine.ts', 17],
     // CB-451 step 3b: row stamps' install, generations, floor and tombstone
     // prune, on the engine's per-dataset connections inside write().
     ['src/server/dataspace/stamps.ts', 6],
@@ -100,6 +107,9 @@ const KNOWN = new Map<string, number>([
     // CB-194: a turn's references, one autocommit insert each on the runner's
     // own connection, as before: moved from runs' infra.
     ['packages/foundation/src/runs/run-refs.ts', 1],
+    // A turn's tool calls' provider extras (thought signatures), one
+    // autocommit update each on the runner's own connection, as run refs.
+    ['packages/foundation/src/runs/tool-call-extras.ts', 1],
     // The page search and revision migrations' backfills (pages 5 and 7),
     // in the migration's transaction.
     ['src/server/pages/pages.ts', 2],

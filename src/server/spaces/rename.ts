@@ -47,7 +47,7 @@ export function renameSpaceTool(workspace: SpaceRenameWorkspace, turn: DotTurn) 
             /** A Space the socio can't use in this chat is answered as one that isn't there. */
             const usable = () => {
                 if (!workspace.access.reads(spaceId, reader())) {
-                    throw new SpaceAccessError(SPACE_NOT_FOUND, 404);
+                    throw new SpaceAccessError(SPACE_NOT_FOUND, 404, 'spaces.not_found');
                 }
             };
             /**
@@ -61,7 +61,12 @@ export function renameSpaceTool(workspace: SpaceRenameWorkspace, turn: DotTurn) 
                     .readable(reader())
                     .find((space) => space.id !== spaceId && sameName(space.name, wanted));
                 if (taken) {
-                    throw new SpaceAccessError(`Another Space is named “${taken.name}”. Choose another name.`, 409);
+                    throw new SpaceAccessError(
+                        `Another Space is named “${taken.name}”. Choose another name.`,
+                        409,
+                        'spaces.name_taken',
+                        { name: taken.name },
+                    );
                 }
             };
             try {

@@ -2,11 +2,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { toast } from 'sonner';
 
-import type { BackendStatus, InferenceBackendView, OperatorInferenceState } from '@socio/shared/inference';
-import { formatNumber } from '@socio/shared/locale';
+import { Trans, useTranslation } from '@socio/i18n/react';
+import type { InferenceBackendView, OperatorInferenceState } from '@socio/shared/inference';
+import { dateTimeFormat } from '@socio/shared/locale';
 import type { ForceStopResult, OperatorWork, RunningWork } from '@socio/shared/operator';
 
 import { useRevalidateOn } from '../../hooks/use-tab-refresh';
+import { useErrorText } from '../../i18n/error-text';
+import { useOnDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
 import { LocalTime } from '../../lib/local-time';
 import { useLoaderSeed } from '../../lib/page-loader';
@@ -35,15 +38,31 @@ import {
 import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
 
-const dateTime = (value: number) => new Date(value).toLocaleString();
-const STATUS: Record<BackendStatus, string> = {
-    ready: 'Ready',
-    disabled: 'Disabled',
-    incomplete: 'Incomplete',
-    key_unreadable: 'Key unreadable',
-};
+const when = dateTimeFormat({ dateStyle: 'medium', timeStyle: 'short' });
+const dateTime = (value: number) => when.format(value);
 
-const failed = (e: unknown, fallback: string) => toast.error(e instanceof Error ? e.message : fallback);
+/**
+ * The Platform page's cards that load their words on demand (no route
+ * inlines them): the route's clientLoader preloads them with its data.
+ */
+export const PLATFORM_ON_DEMAND = [
+    'operator.updates',
+    'operator.cloud',
+    'operator.domains',
+    'operator.data',
+    'operator.work',
+    // The Continuous copy card's line (setup-lines.ts).
+    'settings.backups',
+] as const;
+
+/**
+ * A toast for a failed request: the server's error in the reader's language
+ * (`useErrorText`, docs/I18N.md "Error codes"), else `fallback`.
+ */
+function useFailed() {
+    const message = useErrorText();
+    return (e: unknown, fallback: string) => toast.error(message(e, fallback));
+}
 // Native selects; `data-slot` keeps the legacy element styles off them.
 // 16 px below md, so iOS doesn't zoom in on focus (CB-96); full width, so
 // a long model name doesn't widen the page on a phone.
@@ -51,36 +70,27 @@ const field =
     'h-9 w-full rounded-md border border-input bg-transparent px-2 text-base shadow-xs md:text-sm dark:bg-input/30';
 
 /** What a backend's capabilities come to, in a line. */
-function capabilityLine(backend: InferenceBackendView) {
-    const { acceptsImages, maxImages, maxCompletionTokens, contextWindow } = backend.capabilities;
-    return [
-        acceptsImages ? `images (up to ${maxImages ?? 4})` : 'text only',
-        `${formatNumber(maxCompletionTokens ?? 2200)} completion tokens`,
-        `${formatNumber(contextWindow ?? 32_768)}-token context`,
-    ].join(' · ');
+function useCapabilityLine() {
+    const { t } = useTranslation(['operator']);
+    return (backend: InferenceBackendView) => {
+        const { acceptsImages, maxImages, maxCompletionTokens, contextWindow } = backend.capabilities;
+        return [
+            acceptsImages ? t('operator:backends.images', { max: maxImages ?? 4 }) : t('operator:backends.text-only'),
+            t('operator:backends.completion', { count: maxCompletionTokens ?? 2200 }),
+            t('operator:backends.context', { tokens: contextWindow ?? 32_768 }),
+        ].join(' · ');
+    };
 }
 
-const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
-
-/** The running work a force stop would end, as short phrases. */
-function workLines(work: RunningWork) {
-    return [
-        plural(work.turns, 'running turn'),
-        plural(work.scheduledTasks, 'scheduled task'),
-        plural(work.computerActions, 'computer action'),
-        plural(work.jobRuns ?? 0, 'job run'),
+/** The running work a force stop would end, as short phrases (operator.work). */
+function useWorkLines() {
+    const { t } = useTranslation(['operator.work']);
+    return (work: RunningWork) => [
+        t('operator.work:running.turns', { count: work.turns }),
+        t('operator.work:running.scheduled', { count: work.scheduledTasks }),
+        t('operator.work:running.computer', { count: work.computerActions }),
+        t('operator.work:running.jobs', { count: work.jobRuns ?? 0 }),
     ];
-}
-
-/** The result toast's line. */
-function stoppedLine(result: ForceStopResult) {
-    const parts = [
-        result.turns && plural(result.turns, 'turn'),
-        result.scheduledTasks && plural(result.scheduledTasks, 'scheduled task'),
-        result.computerActions && plural(result.computerActions, 'computer action'),
-        result.jobRuns && plural(result.jobRuns, 'job run'),
-    ].filter(Boolean);
-    return parts.length ? `Stopped ${parts.join(', ')}.` : 'Nothing was running.';
 }
 
 /**
@@ -99,6 +109,15 @@ export function OperatorPage({
     /** The inference settings from the page's loader. */
     initial?: OperatorInferenceState;
 } = {}) {
+    const { t } = useTranslation(['operator']);
+    // The latest t, for callbacks and effects that shouldn't run again when the language changes.
+    const latestT = useRef(t);
+    latestT.current = t;
+    // The same for the failure toast.
+    const failed = useFailed();
+    const latestFailed = useRef(failed);
+    latestFailed.current = failed;
+    const capabilityLine = useCapabilityLine();
     const [state, setState] = useState<OperatorInferenceState | undefined>(initial);
     const seeded = useRef(!!initial);
     // Another tab (or operator) changed a backend or a setting, or this tab
@@ -111,7 +130,7 @@ export function OperatorPage({
         () =>
             api<OperatorWork>('/operator/work')
                 .then(setWork)
-                .catch((e) => failed(e, 'Could not load the running work.')),
+                .catch((e) => latestFailed.current(e, latestT.current('operator:work-load-failed'))),
         [],
     );
     useEffect(() => void loadWork(), [loadWork]);
@@ -120,7 +139,7 @@ export function OperatorPage({
         () =>
             api<OperatorInferenceState>('/inference')
                 .then(setState)
-                .catch((e) => failed(e, 'Could not load the inference settings.')),
+                .catch((e) => latestFailed.current(e, latestT.current('operator:load-failed'))),
         [],
     );
     useEffect(() => {
@@ -135,7 +154,7 @@ export function OperatorPage({
         try {
             await action();
         } catch (e) {
-            failed(e, 'Could not save.');
+            latestFailed.current(e, latestT.current('operator:save-failed'));
         } finally {
             setBusy('');
             await load();
@@ -149,40 +168,28 @@ export function OperatorPage({
     return (
         <SettingsLayout group={groupOf('operator')}>
             <div className="flex items-start justify-between gap-4">
-                <p className="m-0 text-sm text-muted-foreground">
-                    The models socios run on and the subscriptions people may bring. Changes apply from the next turn.
-                </p>
+                <p className="m-0 text-sm text-muted-foreground">{t('operator:intro')}</p>
                 {work?.environment === 'development' && (
-                    <Badge
-                        variant="outline"
-                        data-slot="environment-badge"
-                        title="APP_ENV=development: admins may stop all running work."
-                    >
-                        Development
+                    <Badge variant="outline" data-slot="environment-badge" title={t('operator:development.title')}>
+                        {t('operator:development.badge')}
                     </Badge>
                 )}
             </div>
             <div className="grid gap-6">
                 <Card>
                     <CardHeader>
-                        <CardTitle>Inference backends</CardTitle>
-                        <CardDescription>
-                            Shared models everyone&apos;s chats, titles and learning fall back to. The default one is
-                            used; there is no automatic failover. Keys are write-only.
-                        </CardDescription>
+                        <CardTitle>{t('operator:backends.title')}</CardTitle>
+                        <CardDescription>{t('operator:backends.description')}</CardDescription>
                         <CardAction>
                             <Button asChild>
-                                <Link to={backendPath()}>Add backend</Link>
+                                <Link to={backendPath()}>{t('operator:backends.add')}</Link>
                             </Button>
                         </CardAction>
                     </CardHeader>
                     <CardContent className="grid gap-3">
                         {!state && <Skeleton className="h-24" />}
                         {state && !state.backends.length && (
-                            <p className="text-sm text-muted-foreground">
-                                No backends yet. Add a self-hosted OpenAI-compatible server, or allow users to bring
-                                their own subscription below.
-                            </p>
+                            <p className="text-sm text-muted-foreground">{t('operator:backends.empty')}</p>
                         )}
                         {state?.backends.map((backend) => (
                             <div
@@ -194,13 +201,13 @@ export function OperatorPage({
                                 <div className="flex flex-wrap items-center gap-2">
                                     <span className="font-medium">{backend.label}</span>
                                     <Badge variant={backend.status === 'ready' ? 'secondary' : 'destructive'}>
-                                        {STATUS[backend.status]}
+                                        {t(`operator:backends.status.${backend.status}`)}
                                     </Badge>
-                                    {backend.isDefault && <Badge>Default</Badge>}
+                                    {backend.isDefault && <Badge>{t('operator:backends.default')}</Badge>}
                                     <label className="ml-auto flex items-center gap-2 text-muted-foreground">
-                                        Enabled
+                                        {t('operator:backends.enabled')}
                                         <Switch
-                                            aria-label={`Enable ${backend.label}`}
+                                            aria-label={t('operator:backends.enable', { label: backend.label })}
                                             checked={backend.enabled}
                                             disabled={!!busy}
                                             onCheckedChange={(enabled) =>
@@ -216,7 +223,10 @@ export function OperatorPage({
                                 </div>
                                 <div className="text-muted-foreground">
                                     <code className="break-all">{backend.config.baseUrl}</code> · {backend.config.model}{' '}
-                                    · {capabilityLine(backend)} · {backend.hasApiKey ? 'key stored' : 'no key'}
+                                    · {capabilityLine(backend)} ·{' '}
+                                    {backend.hasApiKey
+                                        ? t('operator:backends.key-stored')
+                                        : t('operator:backends.no-key')}
                                 </div>
                                 {backend.lastTest && (
                                     <p
@@ -227,18 +237,26 @@ export function OperatorPage({
                                                 : 'text-destructive'
                                         }
                                     >
-                                        {backend.lastTest.ok ? 'Test passed' : 'Test failed'}: {backend.lastTest.detail}{' '}
-                                        <span className="text-muted-foreground">
-                                            (
-                                            <LocalTime value={backend.lastTest.at} format={dateTime} />)
-                                        </span>
+                                        <Trans
+                                            t={t}
+                                            i18nKey={
+                                                backend.lastTest.ok
+                                                    ? 'operator:backends.test-passed'
+                                                    : 'operator:backends.test-failed'
+                                            }
+                                            values={{ detail: backend.lastTest.detail }}
+                                            components={{
+                                                muted: <span className="text-muted-foreground" />,
+                                                when: <LocalTime value={backend.lastTest.at} format={dateTime} />,
+                                            }}
+                                        />
                                     </p>
                                 )}
                                 <div className="flex flex-wrap gap-2">
                                     <Button
                                         variant="outline"
                                         size="sm"
-                                        aria-label={`Test ${backend.label}`}
+                                        aria-label={t('operator:backends.test-label', { label: backend.label })}
                                         disabled={!!busy}
                                         onClick={() =>
                                             act(`test:${backend.id}`, () =>
@@ -246,18 +264,25 @@ export function OperatorPage({
                                             )
                                         }
                                     >
-                                        {busy === `test:${backend.id}` ? 'Testing…' : 'Test'}
+                                        {busy === `test:${backend.id}`
+                                            ? t('operator:backends.testing')
+                                            : t('operator:backends.test')}
                                     </Button>
                                     <Button variant="outline" size="sm" asChild>
-                                        <Link to={backendPath(backend.id)} aria-label={`Edit ${backend.label}`}>
-                                            Edit
+                                        <Link
+                                            to={backendPath(backend.id)}
+                                            aria-label={t('operator:backends.edit-label', { label: backend.label })}
+                                        >
+                                            {t('operator:backends.edit')}
                                         </Link>
                                     </Button>
                                     {!backend.isDefault && (
                                         <Button
                                             variant="outline"
                                             size="sm"
-                                            aria-label={`Make ${backend.label} the default`}
+                                            aria-label={t('operator:backends.make-default-label', {
+                                                label: backend.label,
+                                            })}
                                             disabled={!!busy}
                                             onClick={() =>
                                                 act(`default:${backend.id}`, () =>
@@ -265,18 +290,21 @@ export function OperatorPage({
                                                 )
                                             }
                                         >
-                                            Make default
+                                            {t('operator:backends.make-default')}
                                         </Button>
                                     )}
                                     <Button
                                         variant="ghost"
                                         size="sm"
-                                        aria-label={`Delete ${backend.label}`}
+                                        aria-label={t('operator:backends.delete-label', { label: backend.label })}
                                         disabled={!!busy}
                                         onClick={() => {
                                             if (
                                                 globalThis.confirm(
-                                                    `Delete ${backend.label}?${backend.isDefault ? ' It is the default: chats then need their own subscription or another backend.' : ''}`,
+                                                    t('operator:backends.confirm-delete', {
+                                                        label: backend.label,
+                                                        context: backend.isDefault ? 'default' : undefined,
+                                                    }),
                                                 )
                                             ) {
                                                 void act(`delete:${backend.id}`, () =>
@@ -285,7 +313,7 @@ export function OperatorPage({
                                             }
                                         }}
                                     >
-                                        Delete
+                                        {t('operator:backends.delete')}
                                     </Button>
                                 </div>
                             </div>
@@ -294,17 +322,12 @@ export function OperatorPage({
                 </Card>
                 <Card>
                     <CardHeader>
-                        <CardTitle>Bring your own subscription</CardTitle>
-                        <CardDescription>
-                            Kinds people may connect in Account → Inference. Their own chats and scheduled tasks then
-                            run on their subscription; the rest stays on the default backend.
-                        </CardDescription>
+                        <CardTitle>{t('operator:byo.title')}</CardTitle>
+                        <CardDescription>{t('operator:byo.description')}</CardDescription>
                     </CardHeader>
                     <CardContent className="grid gap-3 text-sm">
                         {state && !state.byoKinds.length && (
-                            <p className="text-muted-foreground">
-                                No subscription kinds are installed on this server yet.
-                            </p>
+                            <p className="text-muted-foreground">{t('operator:byo.empty')}</p>
                         )}
                         {state?.byoKinds.map((kind) => (
                             <div
@@ -319,7 +342,7 @@ export function OperatorPage({
                                         <span className="text-muted-foreground">{kind.description}</span>
                                     </span>
                                     <Switch
-                                        aria-label={`Allow ${kind.label}`}
+                                        aria-label={t('operator:byo.allow', { label: kind.label })}
                                         checked={kind.allowed}
                                         disabled={!!busy}
                                         onCheckedChange={(allowed) =>
@@ -337,10 +360,10 @@ export function OperatorPage({
                                 </label>
                                 {kind.models && (
                                     <label className="grid gap-1">
-                                        <span className="font-medium">Model</span>
+                                        <span className="font-medium">{t('operator:byo.model')}</span>
                                         <select
                                             data-slot="native-select"
-                                            aria-label={`${kind.label} model`}
+                                            aria-label={t('operator:byo.model-label', { label: kind.label })}
                                             className={`${field} min-w-0`}
                                             value={kind.models.selected}
                                             disabled={!!busy}
@@ -353,8 +376,11 @@ export function OperatorPage({
                                         >
                                             {kind.models.choices.map((choice) => (
                                                 <option key={choice.id} value={choice.id}>
-                                                    {choice.label}
-                                                    {choice.id === kind.models!.default ? ' (default)' : ''}
+                                                    {t('operator:byo.choice', {
+                                                        label: choice.label,
+                                                        context:
+                                                            choice.id === kind.models!.default ? 'default' : undefined,
+                                                    })}
                                                     {choice.description ? ` · ${choice.description}` : ''}
                                                 </option>
                                             ))}
@@ -376,29 +402,13 @@ export function OperatorPage({
             <PageSearchCard />
             <ContinuousCopyCard />
             {work?.forceStop && (
-                <Card className="mt-6" data-slot="running-work">
-                    <CardHeader>
-                        <CardTitle>Running work</CardTitle>
-                        <CardDescription>
-                            Development only: stop every running turn now, so a deploy doesn&apos;t wait for them.
-                            {work.draining && ' New work is held until the server restarts.'}
-                        </CardDescription>
-                        <CardAction>
-                            <Button
-                                variant="destructive"
-                                onClick={() => {
-                                    void loadWork();
-                                    setStopping(true);
-                                }}
-                            >
-                                Stop all running work
-                            </Button>
-                        </CardAction>
-                    </CardHeader>
-                    <CardContent className="text-sm text-muted-foreground">
-                        {workLines(work.work).join(' · ')}
-                    </CardContent>
-                </Card>
+                <RunningWorkCard
+                    work={work}
+                    onStop={() => {
+                        void loadWork();
+                        setStopping(true);
+                    }}
+                />
             )}
             {stopping && work && (
                 <ForceStopDialog
@@ -414,6 +424,33 @@ export function OperatorPage({
     );
 }
 
+/** The development-only card that stops all running work (operator.work, on demand). */
+function RunningWorkCard({ work, onStop }: { work: OperatorWork; onStop: () => void }) {
+    const { t } = useTranslation(['operator.work']);
+    const ready = useOnDemand(['operator.work']);
+    const workLines = useWorkLines();
+    if (!ready) {
+        return null;
+    }
+    return (
+        <Card className="mt-6" data-slot="running-work">
+            <CardHeader>
+                <CardTitle>{t('operator.work:title')}</CardTitle>
+                <CardDescription>
+                    {t('operator.work:description')}
+                    {work.draining && ` ${t('operator.work:draining')}`}
+                </CardDescription>
+                <CardAction>
+                    <Button variant="destructive" onClick={onStop}>
+                        {t('operator.work:stop-all')}
+                    </Button>
+                </CardAction>
+            </CardHeader>
+            <CardContent className="text-sm text-muted-foreground">{workLines(work.work).join(' · ')}</CardContent>
+        </Card>
+    );
+}
+
 /** Confirms a force stop, with what is running and whether to hold new work. */
 function ForceStopDialog({
     work,
@@ -424,8 +461,29 @@ function ForceStopDialog({
     onClose: () => void;
     onStopped: () => void;
 }) {
+    const { t } = useTranslation(['operator.work']);
+    const ready = useOnDemand(['operator.work']);
+    const workLines = useWorkLines();
+    const failed = useFailed();
     const [hold, setHold] = useState(true);
     const [busy, setBusy] = useState(false);
+    /** The result toast's line. */
+    const stoppedLine = (result: ForceStopResult) => {
+        const parts: string[] = [];
+        if (result.turns) {
+            parts.push(t('operator.work:stopped.turns', { count: result.turns }));
+        }
+        if (result.scheduledTasks) {
+            parts.push(t('operator.work:stopped.scheduled', { count: result.scheduledTasks }));
+        }
+        if (result.computerActions) {
+            parts.push(t('operator.work:stopped.computer', { count: result.computerActions }));
+        }
+        if (result.jobRuns) {
+            parts.push(t('operator.work:stopped.jobs', { count: result.jobRuns }));
+        }
+        return parts.length ? t('operator.work:stopped.line', { items: parts }) : t('operator.work:stopped.nothing');
+    };
     const stop = async () => {
         setBusy(true);
         try {
@@ -433,20 +491,20 @@ function ForceStopDialog({
             toast.success(stoppedLine(result));
             onStopped();
         } catch (e) {
-            failed(e, 'Could not stop the running work.');
+            failed(e, t('operator.work:dialog.failed'));
         } finally {
             setBusy(false);
         }
     };
+    if (!ready) {
+        return null;
+    }
     return (
         <Dialog open onOpenChange={(open) => !open && onClose()}>
             <DialogContent className="sm:max-w-md">
                 <DialogHeader>
-                    <DialogTitle>Stop all running work?</DialogTitle>
-                    <DialogDescription>
-                        Each stopped turn tells its user &ldquo;Stopped by an operator for a deploy.&rdquo; The
-                        computers keep running.
-                    </DialogDescription>
+                    <DialogTitle>{t('operator.work:dialog.title')}</DialogTitle>
+                    <DialogDescription>{t('operator.work:dialog.description')}</DialogDescription>
                 </DialogHeader>
                 <ul className="grid gap-1 text-sm" data-slot="force-stop-counts">
                     {workLines(work).map((line) => (
@@ -455,14 +513,14 @@ function ForceStopDialog({
                 </ul>
                 <label className="flex items-center gap-2 text-sm">
                     <Switch checked={hold} onCheckedChange={setHold} />
-                    Hold new work until the server restarts (for a deploy)
+                    {t('operator.work:dialog.hold')}
                 </label>
                 <DialogFooter>
                     <Button type="button" variant="outline" onClick={onClose}>
-                        Cancel
+                        {t('operator.work:dialog.cancel')}
                     </Button>
                     <Button variant="destructive" disabled={busy} onClick={stop}>
-                        {busy ? 'Stopping…' : 'Stop all running work'}
+                        {busy ? t('operator.work:dialog.stopping') : t('operator.work:dialog.stop')}
                     </Button>
                 </DialogFooter>
             </DialogContent>

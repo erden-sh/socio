@@ -29,6 +29,139 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### Changed
+
+- **Local backups are sealed with the data key, and the backup volume keeps 3 runs.** With `DATA_ENCRYPTION_KEY` set, each backup's database copy (`company-brain-….sqlite.sealed`) and dataset copies in `userdata-…/` are sealed under it (the database once its integrity is checked), in the same format as the off-site copy, which now sends them as stored. The backup the migrations take at startup is sealed too. `BACKUP_DIR` keeps the newest `BACKUP_LOCAL_KEEP` runs (default 3), while the off-site copy still keeps `BACKUP_KEEP` (default 14). `BACKUP_LOCAL_SEAL=false` keeps writing plaintext copies. Backups taken before still list, prune and restore. `backup-cli open <backup> <output>` restores any of them: a sealed or plaintext database copy, or a whole `userdata-…` run with its datasets opened. It says which data key a sealed backup needs when the one set can't open it. `backup-cli seal-local --apply` seals the older plaintext copies in place, checking that each opens to the same bytes before it removes the plaintext.
+
+### Fixed
+
+- **Signing in with Google or Apple on the website no longer sends you back to the sign-in page.** The "Finishing signing in" page no longer shows a Continue button right away. Clicking it while the page was still working started a second attempt, which was turned away. The button now appears only after 10 seconds, for browsers that don't move on by themselves. If the same sign-in finishes twice in a browser it already signed in, for example after Back or a reload, you go on to where you were headed. Finishing a sign-in also no longer stalls the server for 5 seconds and fails while other work is saving to the database.
+- **The app no longer offers a redundant Continue button.** A workspace's manifest offers the web sign-in window only when the web has a way in the app lacks (passkeys or a sign-in provider), so where passwords are the only way in, the app shows just its own form.
+
+### Upgrading
+
+- **Local backups: fewer kept, and sealed.** The first backup after upgrading prunes `BACKUP_DIR` to the newest 3 runs; set `BACKUP_LOCAL_KEEP=14` first to keep the old local retention. With `DATA_ENCRYPTION_KEY` set, new local copies are `….sqlite.sealed`: anything that reads `BACKUP_DIR` directly (restore scripts, snapshot listings) must accept that name and open the file with `backup-cli open`, or set `BACKUP_LOCAL_SEAL=false` until it does. The optional updater checks the pre-update backup's name, so update the updater image along with the app, or the next guided update is refused. Optionally run `backup-cli seal-local --apply` to seal the existing plaintext copies now. Keep `DATA_ENCRYPTION_KEY_PREVIOUS` after a key rotation while backups sealed under the old key remain.
+- A backend saved with a provider that has no Responses API (Gemini's OpenAI-compatible endpoint, for example) needs API → Chat completions in Settings → Platform after upgrading to v0.60.3.
+
+## v0.60.3 (2026-11-30)
+
+Model backends use the Responses API by default, so OpenAI's newer models can call tools while reasoning. More pages, the sidebar, search and Issues' error messages are translatable.
+
+- Model backends talk to the Responses API by default; Chat completions is a setting away
+- More of Socio is translatable, including error messages
+
+### Changed
+
+- **More of Socio speaks your language.** What's new, Dots, Agents, Learning, Memories, Onboarding, Docs and Help, every module's title and badges, the sidebar, and the search palette are translatable. Search also matches English words in every language.
+- **Error messages can be translated.** Server errors carry a code the app translates when your language has it, and otherwise show the English as before. Issues is the first area moved over.
+- **The release workflow can be tried without publishing.** Only plain vX.Y.Z tags publish a release or copy images to the public registry; a manual run builds everything as a dry run.
+- **Model backends talk to the Responses API by default.** OpenAI-compatible backends use `/responses`, which OpenAI's newer models need for tools with reasoning (for example gpt-6-luna). Chat completions is still there for providers that don't support Responses: set API to Chat completions in Models, or `OPENAI_WIRE_API=chat`.
+
+### Upgrading
+
+- **Backends switch to the Responses API.** Every OpenAI-compatible backend without its own API setting, which is every existing one, now calls `{base URL}/responses` instead of `/chat/completions`; titles, chat names, triage, classification, Learning and research follow it. Nothing needs setting for that, and no migration runs. After upgrading, click **Test** on each backend: it now also checks the provider's `/responses` (vLLM and OpenAI have it). To stay on Chat completions, set **API → Chat completions** on that backend in Settings → Platform, or set `OPENAI_WIRE_API=chat` for every backend without its own setting (and research); unset, empty or `responses` keep the Responses API, and any other value stops the server at startup. `TITLE_MODEL_OPTIONS` keeps working: `{"chat_template_kwargs":{"enable_thinking":false}}` still turns Qwen's thinking off on vLLM.
+
+## v0.60.2 (2026-11-29)
+
+Upgrades no longer take a site down while the new version migrates its database: the health check no longer reads the database.
+
+- No downtime when an upgrade migrates
+
+### Fixed
+
+- **Upgrades no longer take a site down while the new version migrates.** The container health check no longer reads the database, so a migration in the new version can't make the old one look unhealthy and get stopped early.
+
+## v0.60.1 (2026-11-29)
+
+Socios using Gemini can use tools, and every release image now runs on ARM servers as well as x86 and is published to a public registry. Android apps older than 0.2.10 are asked to update.
+
+- Gemini tool calls work
+- Release images for ARM servers
+- A public image registry, dcr.socio.sh
+- Android recommends app 0.2.10
+
+### Changed
+
+- **Release images now run on ARM servers too.** Every image is built for both amd64 and arm64 (for example AWS Graviton) under the same tag.
+- **Release images are also published to a public registry,** dcr.socio.sh, with the same digests, so servers can pull them without a GitHub login.
+- **Socio on Android recommends app 0.2.10.** Android apps older than 0.2.10 are asked to update: they see the update banner, which can be dismissed; nobody is refused.
+- **More of the web is ready for other languages.** The Computers, Ask, Telegram and Voice pages, charts and long lists, and the role names now take their words from the translation files. Everything is still English.
+
+### Fixed
+
+- Socios using Gemini can use tools: Socio now keeps the signature Gemini attaches to each tool call.
+
+### Upgrading
+
+- **Tool call signatures.** Runs migration 6 (expand only) adds the nullable `agent_runs.toolCallExtras` column, where a turn keeps the signatures for a later turn that sends the same tool calls back. The release before runs on it; no setting to apply.
+
+## v0.60.0 (2026-11-29)
+
+Google and Apple sign-in now link themselves to your account when your email matches, with a code for company addresses. The sign-in page gets a brand panel, and forms on other sites can add rows to a dataset with an intake token.
+
+- Google and Apple link themselves by email
+- A code for company and school addresses
+- A brand panel on the sign-in page
+- Intake tokens for outside forms
+
+### New
+
+- **Intake tokens for outside forms.** An admin can make an intake token in Settings → Data API for a form on another site, such as a sponsor inquiry form. It may only add rows to one table of one company dataset, and it skips a row that is already there instead of changing it. It doesn't expire unless you give it an expiry, and it stops if its maker is no longer an admin. If you turn it on, each new row also files a card on the Improvements board.
+
+### Changed
+
+- **Google and Apple sign-in link themselves to your account when your email matches.** If you sign in with Google or Apple for the first time and that account has the same verified email as your Socio account, it is linked and you are signed in, so you no longer have to link it under Settings first. This happens only where Google or Apple is the authority for the address (Gmail, a Google Workspace domain, iCloud), only when your own Socio email is verified, and only on servers that can send email: you get an email saying it was added and how to remove it, and the link works only once that email went out. It never makes an account, and the access policy's switches still apply.
+- **Google and Apple sign-in for other email domains, with a code.** When your Socio email is at a domain Google or Apple doesn't run (a company or school address, for example), signing in with Google or Apple for the first time now emails a 6-digit code to that address. Type it on the sign-in page, and the sign-in is added to your account and you are signed in. The code works for 10 minutes; if it wasn't you, ignore the email. The Socio app can do the same once its next version supports it; until then it keeps asking you to link the account in Settings.
+- **A brand panel on the sign-in page.** On wide screens, the sign-in page and the code screen now show a panel beside the form with the workspace's logo and name and one item each time: a quote or a short fact about AI at work, with its source. Phones and narrow windows keep the page as it was.
+- **More of the web is ready for other languages.** The Data, Media, Coding and Operator pages now take their words from the translation files. Everything is still English.
+- The Socio app shows the email code screen for Google and Apple sign-in, with boxes that send the code on the last digit, **Send a new code** and **Sign in another way**. It comes with app 0.2.11.
+
+### Upgrading
+
+- **Automatic Google and Apple links.** Auth migration 19 (expand only) adds the `auth_social_pending_link` table, where a link waits while its notice email is sent. The release before runs on it; no setting to apply.
+- **Email codes for Google and Apple links.** Auth migration 20 (expand only) adds nullable columns to `auth_social_pending_link` for the code's challenge. The release before runs on it; no setting to apply.
+- **Intake tokens.** Data migration 18 (expand only) adds the `data_intake_tokens` and `data_intake_cards` tables, and issues migration 17 (expand only) adds the `issues.filingKey` column with its unique index. The release before runs on both; no setting to apply.
+
+## v0.59.1 (2026-11-28)
+
+The sign-in page is cleaner: every button the same size, Google and Apple with their logos, and Socio's mint. Signing in with Google or Apple on the website no longer stops on a blank page.
+
+- A cleaner sign-in page
+- Google and Apple buttons with their logos
+- No more blank "Finishing signing in…" page
+
+### Changed
+
+- **A cleaner sign-in page.** Every button on the sign-in page is now the same size, with its icon and words centered: **Sign in with a passkey** (now with a key icon), **Continue with Google** and **Continue with Apple** (with their logos), then an "or" before email and password. **Sign in** is in Socio's mint instead of the old purple, and the line about invitations under **Forgot password?** is gone. **Settings → Account** shows the Google and Apple logos on their Link and Unlink buttons.
+
+### Fixed
+
+- **Continue with Google** and **Continue with Apple** on the sign-in page showed as plain text instead of buttons.
+- After choosing a Google or Apple account, the website could stop on a plain white "Finishing signing in…" page until you clicked **Continue**. It now goes on by itself, even without JavaScript, and looks like the rest of Socio.
+
+## v0.59.0 (2026-11-28)
+
+You can now sign in to the website with Google or Apple, on deployments connected to Socio's cloud. The code in Add a device goes in boxes, the Socio app can remove a workspace from the device, and more of the web is ready for other languages.
+
+- Sign in with Google or Apple on the website
+- Add a device's code in boxes (CB-575)
+- Remove a workspace from the Socio app with a long press (CB-573)
+- More of the web ready for other languages
+
+### New
+
+- **Sign in with Google or Apple on the website.** The sign-in page offers **Continue with Google** and **Continue with Apple** for people who linked one of those accounts, and anyone signed in can link or unlink Google and Apple under **Settings → Account**, so a link works on the website and in the Socio app alike. It goes through Socio's sign-in page at auth.socio.sh, so the server still holds no Google or Apple client id; as in the app, it finds only an account that linked that Google or Apple account and never makes one. It needs the cloud connection with `social:verify` and the cloud's website flow, and a provider shows only while the cloud offers it for the web. The access policy keeps one switch per provider, now named **Google (app and website)** and **Apple (app and website)**.
+
+### Changed
+
+- **More of the web is ready for other languages.** Schedules, Runs and Activity, Plugins and Apps, and the account menu now take their words from the translation files. Everything is still English, and every string now carries a note telling translators what it is and where it appears.
+- **Remove a workspace from the Socio app (CB-573).** Press and hold a workspace in the Workspaces drawer to remove it from this device, after a question that says what goes and what stays; the open one also offers Settings. Workspace logos follow the workspace's branding. It comes with app 0.2.10.
+- In **Add a device**, the code from the new device now goes in six boxes, three and three, instead of one plain field. It still sends itself on the last digit or a paste, and a pasted "123 456" or "123-456" still works (CB-575).
+
+### Upgrading
+
+- **Website sign-in with Google and Apple.** Auth migration 18 (expand only) adds the `auth_social_web_nonce` table. The release before runs on it; no setting to apply. The buttons show only on deployments connected to Socio's cloud, and only while the cloud offers a provider for the web.
+
 ## v0.58.0 (2026-11-27)
 
 Socios on self-hosted thinking models answer again instead of failing on almost every turn. More of the web is ready for other languages, and the Socio app can report a socio's reply.

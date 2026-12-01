@@ -293,7 +293,7 @@ export class AppsService implements AppsShape {
     }
     private requireEnabled() {
         if (!this.options.settings) {
-            throw new AppError('Mini apps are not set up here (APPS_HOST and APP_ORIGIN).', 503);
+            throw new AppError('Mini apps are not set up here (APPS_HOST and APP_ORIGIN).', 503, 'apps.not_set_up');
         }
         return this.options.settings;
     }
@@ -501,10 +501,14 @@ export class AppsService implements AppsShape {
     logsOf(id: string, userId: string): AppRecord {
         const app = this.get(id);
         if (!app) {
-            throw new AppError('App not found.', 404);
+            throw new AppError('App not found.', 404, 'apps.not_found');
         }
         if (!this.mayReadLogs(userId, app)) {
-            throw new AppError('Only the app’s owner and workspace admins can read its logs.', 403);
+            throw new AppError(
+                'Only the app’s owner and workspace admins can read its logs.',
+                403,
+                'apps.logs_forbidden',
+            );
         }
         return app;
     }
@@ -547,7 +551,7 @@ export class AppsService implements AppsShape {
     homeFor(userId: string, dotId: string): DotAppEntry[] {
         const dot = this.options.workspace.dot(dotId);
         if (!dot || (dot.ownerId && dot.ownerId !== userId)) {
-            throw new AppError('Socio not found.', 404);
+            throw new AppError('Socio not found.', 404, 'apps.socio_not_found');
         }
         if (!this.enabled) {
             return [];
@@ -875,10 +879,14 @@ export class AppsService implements AppsShape {
     async unregister(id: string, userId: string, by: string = userId) {
         const app = this.get(id);
         if (!app || app.ownerUserId !== userId) {
-            throw new AppError('App not found.', 404);
+            throw new AppError('App not found.', 404, 'apps.not_found');
         }
         if (AppsService.inRuntime(app)) {
-            throw new AppError('This app is promoted: unpublish or delete it on the Apps page.', 409);
+            throw new AppError(
+                'This app is promoted: unpublish or delete it on the Apps page.',
+                409,
+                'apps.promoted_unregister',
+            );
         }
         await this.repos.sessions.removeForApp(id);
         await this.retire(app, by);
@@ -921,11 +929,11 @@ export class AppsService implements AppsShape {
     async share(id: string, userId: string, spaceId: string | null) {
         const app = this.get(id);
         if (!app || app.ownerUserId !== userId) {
-            throw new AppError('App not found.', 404);
+            throw new AppError('App not found.', 404, 'apps.not_found');
         }
         // Only with a Space its owner may read (CB-181).
         if (spaceId && !this.options.workspace.spaceAccess.canRead(spaceId, userId)) {
-            throw new AppError('Space not found.', 404);
+            throw new AppError('Space not found.', 404, 'apps.space_not_found');
         }
         const unshared = !!app.sharedSpaceId && app.sharedSpaceId !== spaceId;
         await this.write('share app', async () => {
@@ -1574,10 +1582,14 @@ export class AppsService implements AppsShape {
         const settings = this.requireEnabled();
         const app = this.get(id);
         if (!app || !this.access(userId, app)) {
-            throw new AppError('App not found.', 404);
+            throw new AppError('App not found.', 404, 'apps.not_found');
         }
         if (app.status === 'unpublished') {
-            throw new AppError('This app is unpublished; its owner can publish it again on the Apps page.', 409);
+            throw new AppError(
+                'This app is unpublished; its owner can publish it again on the Apps page.',
+                409,
+                'apps.unpublished_launch',
+            );
         }
         const now = Date.now();
         const code = randomBytes(24).toString('base64url');

@@ -125,8 +125,8 @@ describe.each(Object.entries(themes))('in %s', (name, theme) => {
 });
 
 it.each(tokens)('sets --%s in :root and in .dark, and makes it a Tailwind color', (token) => {
-    expect(light[token], `:root --${token}`).toMatch(/^#[0-9a-f]{6}$/);
-    expect(darkBlock[token], `.dark --${token}`).toMatch(/^#[0-9a-f]{6}$/);
+    expect(light[token], `:root --${token}`).toMatch(/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/);
+    expect(darkBlock[token], `.dark --${token}`).toMatch(/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/);
     expect(themeInline).toContain(`--color-${token}: var(--${token});`);
 });
 

@@ -5,6 +5,7 @@ import { useTranslation } from '@socio/i18n/react';
 import type { Page } from '@socio/shared/pages/page-library';
 import type { Conversation, WorkspaceState } from '@socio/shared/types';
 
+import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 import { useIsAdmin } from '../../shell/current-user';
 import { ClientChat } from '../chat/ClientChat';
@@ -48,6 +49,7 @@ export function PageConversation({
     onSeedConsumed?: () => void;
 }) {
     const { t } = useTranslation(['pages']);
+    const message = useErrorText();
     const dots = workspace.dots.filter((dot) => !dot.archivedAt && dot.spaceIds.includes(page.spaceId));
     const [dotId, setDotId] = useState('');
     const dot = dots.find((dot) => dot.id === dotId) ?? dots[0];
@@ -95,7 +97,7 @@ export function PageConversation({
                     onOpenChange(true);
                     onRefresh();
                 },
-                failure: (e) => setError(e instanceof Error ? e.message : t('pages:chat.failed')),
+                failure: (e) => setError(message(e, t('pages:chat.failed'))),
                 settled: () => setBusy(false),
             },
         );

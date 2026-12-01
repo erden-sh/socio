@@ -74,7 +74,7 @@ export function healthRoutes(
     app.get('/operations/health/series/:metric', async (c) => {
         const metric = c.req.param('metric');
         if (!(HEALTH_METRICS as readonly string[]).includes(metric)) {
-            return c.json({ error: 'There is no such metric.' }, 404);
+            return c.json({ error: 'There is no such metric.', code: 'operations.metric_not_found' }, 404);
         }
         const read = await scopeOf(c);
         if ('refused' in read) {
@@ -103,6 +103,8 @@ export function healthRoutes(
                 return c.json(
                     {
                         error: `Send cursor as a list gave it and limit from 1 to ${OPS_PAGE_LIMIT.max}.`,
+                        code: 'operations.invalid_page',
+                        params: { max: OPS_PAGE_LIMIT.max },
                     },
                     400,
                 );

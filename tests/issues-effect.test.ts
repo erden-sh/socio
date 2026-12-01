@@ -91,7 +91,7 @@ it('gives the Effect API typed failures with today’s messages', async () => {
     cleanup.push(() => runtime.dispose());
     const missing = await runtime.runPromiseExit(IssueBoard.use((board) => board.get(404)));
     expect(Exit.isFailure(missing) && Cause.squash(missing.cause)).toEqual(
-        new IssueNotFound({ message: 'Issue not found.' }),
+        new IssueNotFound({ message: 'Issue not found.', code: 'issues.not_found' }),
     );
     const update = await runtime.runPromiseExit(
         IssueBoard.use((board) => board.update(404, { title: 'Nope' }, 'alice')),
@@ -141,17 +141,31 @@ it('answers each typed failure with its status and message, and anything else as
             throw failure;
         });
     }
+    app.get('/test/coded', () => {
+        throw issueFailure(new IssueError('There is no CB-9.', 404, 'issues.blocker_not_found', { issue: 'CB-9' }));
+    });
     app.get('/test/defect', () => {
         throw new TypeError('secret detail');
     });
     for (const [status, failure] of Object.entries(failures)) {
         const response = await app.request(`/test/${status}`);
         expect(response.status).toBe(Number(status));
+        // No code on these: the English alone, as a caller outside issues/ answers.
         expect(await response.json()).toEqual({ error: failure.message });
     }
+    const coded = await app.request('/test/coded');
+    expect(coded.status).toBe(404);
+    expect(await coded.json()).toEqual({
+        error: 'There is no CB-9.',
+        code: 'issues.blocker_not_found',
+        params: { issue: 'CB-9' },
+    });
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
     const response = await app.request('/test/defect');
     expect(response.status).toBe(500);
-    expect(await response.json()).toEqual({ error: 'The issue tracker could not complete this request.' });
+    expect(await response.json()).toEqual({
+        error: 'The issue tracker could not complete this request.',
+        code: 'issues.failed',
+    });
     expect(logged).toHaveBeenCalledWith('Issue request failed:', 'TypeError');
 });

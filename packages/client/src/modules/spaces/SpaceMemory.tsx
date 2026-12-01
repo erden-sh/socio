@@ -9,6 +9,7 @@ import { MODULE_IDS } from '@socio/shared/modules';
 import { SPACE_MEMORY_TEXT_MAX, type SpaceMemoryState, type SpaceMemoryView } from '@socio/shared/space-memory';
 import type { Space } from '@socio/shared/types';
 
+import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 import { LocalTime } from '../../lib/local-time';
 import { SectionTitle } from '../../shell/Home';
@@ -27,7 +28,6 @@ import { cn } from '@/lib/utils';
 
 const mediumDate = dateTimeFormat({ dateStyle: 'medium' });
 const day = (value: number) => mediumDate.format(value);
-const failure = (error: unknown, fallback: string) => (error instanceof Error ? error.message : fallback);
 /** Who proposed a version, and where: "Mingo for Ada, in Planning". */
 function Provenance({ version }: { version: SpaceMemoryView }) {
     const { t } = useTranslation(['spaces.memory']);
@@ -76,6 +76,7 @@ type Editing =
  */
 export function SpaceMemory({ space }: { space: Space }) {
     const { t } = useTranslation(['spaces.memory']);
+    const errorText = useErrorText();
     const [state, setState] = useState<SpaceMemoryState>();
     const [missing, setMissing] = useState(false);
     const [editing, setEditing] = useState<Editing>();
@@ -88,10 +89,10 @@ export function SpaceMemory({ space }: { space: Space }) {
             if ((error as { status?: number }).status === 404) {
                 setMissing(true);
             } else {
-                toast.error(failure(error, t('spaces.memory:load-failed')));
+                toast.error(errorText(error, t('spaces.memory:load-failed')));
             }
         }
-    }, [base, t]);
+    }, [base, t, errorText]);
     useEffect(() => {
         void load();
         // Proposals arrive from socios' chats: a poll finds them.
@@ -106,7 +107,7 @@ export function SpaceMemory({ space }: { space: Space }) {
             await load();
             return undefined;
         } catch (error) {
-            return failure(error, t('spaces.memory:save-failed'));
+            return errorText(error, t('spaces.memory:save-failed'));
         }
     };
     const act = async (path: string, method: string, body?: unknown) => {
@@ -494,13 +495,14 @@ function EntryEditor({
 /** An entry's versions, newest first, with who proposed and approved each. */
 function EntryHistory({ path, onClose }: { path: string; onClose: () => void }) {
     const { t } = useTranslation(['spaces.memory']);
+    const errorText = useErrorText();
     const [versions, setVersions] = useState<SpaceMemoryView[]>();
     const [error, setError] = useState('');
     useEffect(() => {
         api<SpaceMemoryView[]>(path).then(setVersions, (failed: unknown) =>
-            setError(failure(failed, t('spaces.memory:history.load-failed'))),
+            setError(errorText(failed, t('spaces.memory:history.load-failed'))),
         );
-    }, [path, t]);
+    }, [path, t, errorText]);
     return (
         <Dialog open onOpenChange={(open) => !open && onClose()}>
             <DialogContent

@@ -3,11 +3,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { toast } from 'sonner';
 
+import { Trans, useTranslation } from '@socio/i18n/react';
 import {
     HISTORY_DAYS,
     RETENTION_DAYS,
     type DataAuditEntry,
     type DatasetDetail,
+    type CellValue,
     type QueryResult,
     type RowsPage,
 } from '@socio/shared/data-types';
@@ -16,6 +18,8 @@ import type { PageTreeItem } from '@socio/shared/pages/page-library';
 
 import { ConfirmDelete } from '../../components/confirm-delete';
 import { useRevalidateOn } from '../../hooks/use-tab-refresh';
+import { useErrorText } from '../../i18n/error-text';
+import { onDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
 import { LocalTime } from '../../lib/local-time';
 import { useLoaderSeed } from '../../lib/page-loader';
@@ -23,10 +27,10 @@ import { useFlag } from '../../shell/flags';
 import { useRouteParams, useShell } from '../../shell/shell-context';
 import { WorkspacePage } from '../../views/WorkspacePage';
 
-import { AnalyticalRetentionControl, retentionLine } from './AnalyticalRetention';
+import { AnalyticalRetentionControl, useRetentionLine } from './AnalyticalRetention';
 import { AuditTable, DatasetKind } from './DataPage';
 import { FieldsPanel } from './FieldsPanel';
-import { fieldClass, formatBytes, formatCell, formatTime } from './format';
+import { fieldClass, formatTime } from './format';
 
 import {
     AlertDialog,
@@ -44,7 +48,20 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Textarea } from '@/components/ui/textarea';
 
 const PAGE = 50;
-const failed = (e: unknown, fallback: string) => toast.error(e instanceof Error ? e.message : fallback);
+
+/** A cell as the table browser shows it: text, a number, or a BLOB's size. */
+function useCell() {
+    const { t } = useTranslation(['dataspace.dataset']);
+    return (value: CellValue) => {
+        if (value === null) {
+            return '';
+        }
+        if (typeof value === 'object') {
+            return t('dataspace.dataset:tables.blob', { count: Math.floor((value.$blob.length * 3) / 4) });
+        }
+        return String(value);
+    };
+}
 
 function ResultTable({
     result,
@@ -57,12 +74,14 @@ function ResultTable({
     rowids?: number[];
     remove?: (rowid: number) => void;
 }) {
+    const { t } = useTranslation(['dataspace.dataset']);
+    const formatCell = useCell();
     return (
         <div className="overflow-x-auto rounded-md border">
             <Table aria-label={label}>
                 <TableHeader>
                     <TableRow>
-                        {remove && rowids && <TableHead>Actions</TableHead>}
+                        {remove && rowids && <TableHead>{t('dataspace.dataset:tables.actions')}</TableHead>}
                         {result.columns.map((column, index) => (
                             <TableHead key={`${column}-${index}`}>{column}</TableHead>
                         ))}
@@ -74,7 +93,7 @@ function ResultTable({
                             {remove && rowids && (
                                 <TableCell>
                                     <Button variant="outline" size="sm" onClick={() => remove(rowids[index])}>
-                                        Delete row
+                                        {t('dataspace.dataset:tables.delete-row')}
                                     </Button>
                                 </TableCell>
                             )}
@@ -85,7 +104,9 @@ function ResultTable({
                                     title={formatCell(value)}
                                 >
                                     {value === null ? (
-                                        <span className="text-muted-foreground">null</span>
+                                        <span className="text-muted-foreground">
+                                            {t('dataspace.dataset:tables.null')}
+                                        </span>
                                     ) : (
                                         formatCell(value)
                                     )}
@@ -110,6 +131,14 @@ export function DatasetPage({
     /** The dataset from the page's loader (its schema and sizes); null: none. */
     initial?: DatasetDetail | null;
 } = {}) {
+    const { t } = useTranslation(['dataspace', 'dataspace.dataset']);
+    const message = useErrorText();
+    // The latest t and wording, for callbacks and effects that shouldn't run again when the language changes.
+    const latestT = useRef(t);
+    latestT.current = t;
+    const latestMessage = useRef(message);
+    latestMessage.current = message;
+    const retentionLine = useRetentionLine();
     const { datasetId = '' } = useRouteParams();
     const shell = useShell();
     // Its place under a page of its Space (CB-451), with the flag on.
@@ -140,7 +169,9 @@ export function DatasetPage({
     const show = useCallback((next: DatasetDetail) => {
         setDetail(next);
         setMissing(false);
-        setTable((current) => (next.tables.some((t) => t.name === current) ? current : (next.tables[0]?.name ?? '')));
+        setTable((current) =>
+            next.tables.some((item) => item.name === current) ? current : (next.tables[0]?.name ?? ''),
+        );
     }, []);
     const load = useCallback(
         () =>
@@ -185,14 +216,14 @@ export function DatasetPage({
         }
     }, [owner, datasetId, detail?.dataset.updatedAt]);
     // An analytical table has no row pages: it is read with an analytical query.
-    const selectedAnalytical = detail?.tables.find((t) => t.name === table)?.kind === 'analytical';
+    const selectedAnalytical = detail?.tables.find((item) => item.name === table)?.kind === 'analytical';
     useEffect(() => {
         if (!table || selectedAnalytical) {
             return setPage(undefined);
         }
         void api<RowsPage>(`${base}/tables/${encodeURIComponent(table)}/rows?offset=${offset}&limit=${PAGE}`)
             .then(setPage)
-            .catch((e) => failed(e, 'Could not load the rows.'));
+            .catch((e) => toast.error(latestMessage.current(e, latestT.current('dataspace.dataset:rows-failed'))));
         // A new copy of the dataset (a revalidation, a save): its rows too.
     }, [base, table, offset, detail, selectedAnalytical]);
     useEffect(() => {
@@ -212,7 +243,7 @@ export function DatasetPage({
             setResult(await api<QueryResult>(`${base}/${analytical ? 'analytics/query' : 'query'}`, 'POST', { sql }));
         } catch (e) {
             setResult(undefined);
-            setQueryError(e instanceof Error ? e.message : 'The query failed.');
+            setQueryError(message(e, latestT.current('dataspace.dataset:query-failed')));
         } finally {
             setRunning(false);
         }
@@ -223,7 +254,7 @@ export function DatasetPage({
             setHistoryOff(undefined);
             await load();
         } catch (e) {
-            failed(e, 'Could not change the row history.');
+            toast.error(message(e, latestT.current('dataspace.dataset:history-failed')));
         }
     };
     const compact = async (cancel: boolean) => {
@@ -231,7 +262,7 @@ export function DatasetPage({
             await api(`${base}/compact`, 'POST', cancel ? { cancel: true } : {});
             await load();
         } catch (e) {
-            failed(e, 'Could not ask to compact the file.');
+            toast.error(message(e, latestT.current('dataspace.dataset:compact-failed')));
         }
     };
     const patch = async (body: Record<string, unknown>) => {
@@ -239,18 +270,20 @@ export function DatasetPage({
             await api(base, 'PATCH', body);
             await load();
         } catch (e) {
-            failed(e, 'Could not save.');
+            toast.error(message(e, latestT.current('dataspace.dataset:save-failed')));
         }
     };
     if (missing) {
         return (
             <WorkspacePage
                 module={MODULE_IDS.data}
-                title="Dataset not found"
+                title={t('dataspace.dataset:missing.title')}
                 description={
-                    <>
-                        It was deleted, or it isn’t yours. <Link to="/data">Back to Data</Link>
-                    </>
+                    <Trans
+                        t={t}
+                        i18nKey="dataspace.dataset:missing.description"
+                        components={{ back: <Link to="/data" /> }}
+                    />
                 }
             />
         );
@@ -264,7 +297,7 @@ export function DatasetPage({
     }
     const { dataset, tables } = detail;
     // Phase 1: analytical tables are a plugin's, read by admins who manage it.
-    const hasAnalytical = tables.some((t) => t.kind === 'analytical');
+    const hasAnalytical = tables.some((item) => item.kind === 'analytical');
     const canAnalytics = hasAnalytical && owner && !!dataset.plugin;
     return (
         <WorkspacePage
@@ -275,22 +308,26 @@ export function DatasetPage({
                 <>
                     <Button variant="outline" asChild>
                         <a href={`/api${base}/export.sqlite`} download>
-                            <Download /> Export SQLite
+                            <Download /> {t('dataspace.dataset:export-sqlite')}
                         </a>
                     </Button>
                     {owner && (
                         <Button variant="destructive" onClick={() => setConfirm(true)}>
-                            <Trash2 /> Delete
+                            <Trash2 /> {t('dataspace.dataset:delete')}
                         </Button>
                     )}
                 </>
             }
             description={
                 <>
-                    {dataset.description || 'No description.'} <DatasetKind dataset={dataset} />{' '}
+                    {dataset.description || t('dataspace.dataset:no-description')} <DatasetKind dataset={dataset} />{' '}
                     <span className="text-muted-foreground">
-                        {formatBytes(dataset.sizeBytes)} · updated{' '}
-                        <LocalTime value={dataset.updatedAt} format={formatTime} />
+                        <Trans
+                            t={t}
+                            i18nKey="dataspace.dataset:updated"
+                            values={{ size: dataset.sizeBytes }}
+                            components={{ time: <LocalTime value={dataset.updatedAt} format={formatTime} /> }}
+                        />
                     </span>
                 </>
             }
@@ -301,16 +338,12 @@ export function DatasetPage({
                 {owner && (
                     <Card>
                         <CardHeader>
-                            <CardTitle>Settings</CardTitle>
-                            <CardDescription>
-                                Retention deletes the dataset once it has not changed for that long. Sharing with a
-                                Space lets everyone read it in the app; Socios then need your approval for each change.
-                                Row history keeps the rows changes replace or delete; older rows go each night.
-                            </CardDescription>
+                            <CardTitle>{t('dataspace.dataset:settings.title')}</CardTitle>
+                            <CardDescription>{t('dataspace.dataset:settings.description')}</CardDescription>
                         </CardHeader>
                         <CardContent className="grid gap-4 text-sm sm:flex sm:flex-wrap">
                             <label className="grid min-w-0 gap-1">
-                                Retention
+                                {t('dataspace.dataset:settings.retention')}
                                 <select
                                     data-slot="dataset-retention"
                                     className={`${fieldClass} w-full sm:w-auto`}
@@ -321,23 +354,23 @@ export function DatasetPage({
                                         })
                                     }
                                 >
-                                    <option value="">Keep until I delete it</option>
+                                    <option value="">{t('dataspace.dataset:settings.retention-keep')}</option>
                                     {RETENTION_DAYS.map((days) => (
                                         <option key={days} value={days}>
-                                            {days} days without changes
+                                            {t('dataspace.dataset:settings.retention-days', { count: days })}
                                         </option>
                                     ))}
                                 </select>
                             </label>
                             <label className="grid min-w-0 gap-1">
-                                Shared with
+                                {t('dataspace.dataset:settings.shared-with')}
                                 <select
                                     data-slot="dataset-share"
                                     className={`${fieldClass} w-full sm:w-auto`}
                                     value={dataset.sharedSpaceId ?? ''}
                                     onChange={(event) => void patch({ sharedSpaceId: event.target.value || null })}
                                 >
-                                    <option value="">Nobody (private)</option>
+                                    <option value="">{t('dataspace.dataset:settings.nobody')}</option>
                                     {/* Only a Space's editors place datasets in it (CB-451); its own stays listed. */}
                                     {shell.workspace.spaces
                                         .filter(
@@ -362,7 +395,7 @@ export function DatasetPage({
                                 />
                             )}
                             <label className="grid min-w-0 gap-1">
-                                Row history
+                                {t('dataspace.dataset:settings.history')}
                                 <select
                                     data-slot="dataset-history-days"
                                     className={`${fieldClass} w-full sm:w-auto`}
@@ -373,27 +406,31 @@ export function DatasetPage({
                                         })
                                     }
                                 >
-                                    <option value="">Keep all of it</option>
+                                    <option value="">{t('dataspace.dataset:settings.history-all')}</option>
                                     {HISTORY_DAYS.map((days) => (
                                         <option key={days} value={days}>
-                                            Keep {days} days
+                                            {t('dataspace.dataset:settings.history-days', { count: days })}
                                         </option>
                                     ))}
                                 </select>
                             </label>
                             <div className="grid min-w-0 gap-1" data-slot="dataset-compact">
                                 <span>
-                                    File{' '}
+                                    {t('dataspace.dataset:settings.file')}{' '}
                                     <span className="text-muted-foreground">
-                                        ({formatBytes(dataset.sizeBytes + (dataset.historyBytes ?? 0))}, of which
-                                        history {formatBytes(dataset.historyBytes ?? 0)})
+                                        {t('dataspace.dataset:settings.file-size', {
+                                            total: dataset.sizeBytes + (dataset.historyBytes ?? 0),
+                                            history: dataset.historyBytes ?? 0,
+                                        })}
                                     </span>
                                 </span>
                                 {dataset.compactRequestedAt ? (
                                     <span className="flex flex-wrap items-center gap-2">
-                                        <span className="text-muted-foreground">Compacts tonight.</span>
+                                        <span className="text-muted-foreground">
+                                            {t('dataspace.dataset:settings.compacts')}
+                                        </span>
                                         <Button variant="outline" size="sm" onClick={() => void compact(true)}>
-                                            Don’t compact
+                                            {t('dataspace.dataset:settings.dont-compact')}
                                         </Button>
                                     </span>
                                 ) : (
@@ -401,10 +438,10 @@ export function DatasetPage({
                                         variant="outline"
                                         size="sm"
                                         className="w-fit"
-                                        title="Gives back the space pruned history leaves in the file, tonight."
+                                        title={t('dataspace.dataset:settings.compact-title')}
                                         onClick={() => void compact(false)}
                                     >
-                                        Compact file
+                                        {t('dataspace.dataset:settings.compact')}
                                     </Button>
                                 )}
                             </div>
@@ -413,17 +450,17 @@ export function DatasetPage({
                 )}
                 <Card>
                     <CardHeader>
-                        <CardTitle>Tables</CardTitle>
+                        <CardTitle>{t('dataspace.dataset:tables.title')}</CardTitle>
                         <CardDescription>
                             {tables.length
-                                ? `${tables.length} table(s). Rows in storage order, ${PAGE} at a time.`
-                                : 'No tables yet: the socio creates them as it needs them.'}
+                                ? t('dataspace.dataset:tables.count', { count: tables.length, page: PAGE })
+                                : t('dataspace.dataset:tables.none')}
                         </CardDescription>
                         {table && !selectedAnalytical && (
                             <CardAction>
                                 <Button variant="outline" size="sm" asChild>
                                     <a href={`/api${base}/export.csv?table=${encodeURIComponent(table)}`} download>
-                                        <Download /> Export CSV
+                                        <Download /> {t('dataspace.dataset:tables.export-csv')}
                                     </a>
                                 </Button>
                             </CardAction>
@@ -431,93 +468,128 @@ export function DatasetPage({
                     </CardHeader>
                     {!!tables.length && (
                         <CardContent className="grid gap-3">
-                            <div className="flex flex-wrap gap-2" role="tablist" aria-label="Tables">
-                                {tables.map((t) => (
+                            <div
+                                className="flex flex-wrap gap-2"
+                                role="tablist"
+                                aria-label={t('dataspace.dataset:tables.label')}
+                            >
+                                {tables.map((item) => (
                                     <Button
-                                        key={t.name}
+                                        key={item.name}
                                         role="tab"
-                                        aria-selected={t.name === table}
-                                        variant={t.name === table ? 'default' : 'outline'}
+                                        aria-selected={item.name === table}
+                                        variant={item.name === table ? 'default' : 'outline'}
                                         size="sm"
                                         className="h-auto min-h-8 max-w-full whitespace-normal break-all py-1 text-left"
-                                        onClick={() => setTable(t.name)}
+                                        onClick={() => setTable(item.name)}
                                     >
-                                        {t.name} <span className="opacity-70">({t.rowCount})</span>
-                                        {t.kind === 'analytical' && <span className="opacity-70"> · analytical</span>}
+                                        {item.name}{' '}
+                                        <span className="opacity-70">
+                                            {t('dataspace.dataset:tables.row-count', { count: item.rowCount })}
+                                        </span>
+                                        {item.kind === 'analytical' && (
+                                            <span className="opacity-70">
+                                                {' '}
+                                                {t('dataspace.dataset:tables.analytical-tag')}
+                                            </span>
+                                        )}
                                     </Button>
                                 ))}
                             </div>
                             {tables
-                                .filter((t) => t.name === table)
-                                .map((t) => (
-                                    <div key={t.name} className="grid gap-1 text-xs text-muted-foreground">
-                                        {t.analytical && (
+                                .filter((item) => item.name === table)
+                                .map((item) => (
+                                    <div key={item.name} className="grid gap-1 text-xs text-muted-foreground">
+                                        {item.analytical && (
                                             <p data-slot="table-analytical">
-                                                Analytical (append-only Parquet), partitioned by{' '}
-                                                {t.analytical.partitionBy.column} ({t.analytical.partitionBy.grain}):{' '}
-                                                {t.analytical.partitions} partition(s)
-                                                {t.analytical.firstPartition
-                                                    ? `, ${t.analytical.firstPartition} to ${t.analytical.lastPartition}`
-                                                    : ''}
-                                                , {t.analytical.parts} file(s), {formatBytes(t.analytical.bytes)}.
-                                                {t.analytical.retention
-                                                    ? ` ${retentionLine(t.analytical.retention)}`
-                                                    : t.analytical.retainDays
-                                                      ? ` Partitions are kept ${t.analytical.retainDays} days.`
+                                                {t('dataspace.dataset:tables.analytical', {
+                                                    column: item.analytical.partitionBy.column,
+                                                    grain: t(
+                                                        `dataspace.dataset:tables.grain.${item.analytical.partitionBy.grain}`,
+                                                    ),
+                                                    partitions: item.analytical.firstPartition
+                                                        ? t('dataspace.dataset:tables.partitions-range', {
+                                                              count: item.analytical.partitions,
+                                                              first: item.analytical.firstPartition,
+                                                              last: item.analytical.lastPartition ?? '',
+                                                          })
+                                                        : t('dataspace.dataset:tables.partitions', {
+                                                              count: item.analytical.partitions,
+                                                          }),
+                                                    files: t('dataspace.dataset:tables.files', {
+                                                        count: item.analytical.parts,
+                                                    }),
+                                                    size: item.analytical.bytes,
+                                                })}
+                                                {item.analytical.retention
+                                                    ? ` ${retentionLine(item.analytical.retention)}`
+                                                    : item.analytical.retainDays
+                                                      ? ` ${t('dataspace.dataset:tables.kept-days', { count: item.analytical.retainDays })}`
                                                       : ''}{' '}
-                                                Read it with an analytical query below.
+                                                {t('dataspace.dataset:tables.read-analytical')}
                                             </p>
                                         )}
-                                        {owner && t.analytical?.retention && (
+                                        {owner && item.analytical?.retention && (
                                             <AnalyticalRetentionControl
-                                                key={t.name}
+                                                key={item.name}
                                                 base={base}
-                                                table={t.name}
-                                                retention={t.analytical.retention}
+                                                table={item.name}
+                                                retention={item.analytical.retention}
                                                 saved={load}
                                             />
                                         )}
-                                        {t.history === false && (
+                                        {item.history === false && (
                                             <p data-slot="table-no-history">
-                                                No row history: changes to its rows aren’t kept.
+                                                {t('dataspace.dataset:tables.no-history')}
                                             </p>
                                         )}
-                                        {owner && t.history !== undefined && (
+                                        {owner && item.history !== undefined && (
                                             <div>
                                                 <Button
                                                     variant="outline"
                                                     size="sm"
                                                     data-slot="table-history-toggle"
                                                     onClick={() =>
-                                                        t.history
-                                                            ? setHistoryOff(t.name)
-                                                            : void setHistory(t.name, true)
+                                                        item.history
+                                                            ? setHistoryOff(item.name)
+                                                            : void setHistory(item.name, true)
                                                     }
                                                 >
-                                                    {t.history ? 'Turn row history off' : 'Keep row history'}
+                                                    {item.history
+                                                        ? t('dataspace.dataset:tables.history-off')
+                                                        : t('dataspace.dataset:tables.history-on')}
                                                 </Button>
                                             </div>
                                         )}
                                         <p className="break-words">
-                                            {t.columns
-                                                .map(
-                                                    (column) =>
-                                                        `${column.name} ${column.type}${column.primaryKey ? ' (key)' : ''}`,
+                                            {item.columns
+                                                .map((column) =>
+                                                    t('dataspace.dataset:tables.column', {
+                                                        name: column.name,
+                                                        type: column.type,
+                                                        context: column.primaryKey ? 'key' : undefined,
+                                                    }),
                                                 )
                                                 .join(' · ')}
                                         </p>
                                         {/* Declared indexes (CB-355), read-only: socios and apps add them. */}
-                                        {!!t.indexes?.length && (
+                                        {!!item.indexes?.length && (
                                             <ul
                                                 data-slot="table-indexes"
-                                                aria-label={`Indexes of ${t.name}`}
+                                                aria-label={t('dataspace.dataset:tables.indexes', {
+                                                    table: item.name,
+                                                })}
                                                 className="grid gap-0.5"
                                             >
-                                                {t.indexes.map((index) => (
+                                                {item.indexes.map((index) => (
                                                     <li key={index.name} className="break-words">
-                                                        <span className="font-medium">{index.name}</span> on{' '}
-                                                        {index.columns.join(', ')}
-                                                        {index.unique ? ' (unique)' : ''}
+                                                        <Trans
+                                                            t={t}
+                                                            i18nKey="dataspace.dataset:tables.index"
+                                                            context={index.unique ? 'unique' : undefined}
+                                                            values={{ name: index.name, columns: index.columns }}
+                                                            components={{ name: <span className="font-medium" /> }}
+                                                        />
                                                     </li>
                                                 ))}
                                             </ul>
@@ -527,7 +599,7 @@ export function DatasetPage({
                             {page && (
                                 <ResultTable
                                     result={page}
-                                    label={`Rows of ${table}`}
+                                    label={t('dataspace.dataset:tables.rows-label', { table })}
                                     rowids={page.rowids}
                                     remove={
                                         dataset.access === 'shared'
@@ -544,7 +616,7 @@ export function DatasetPage({
                                         disabled={offset === 0}
                                         onClick={() => setOffset(Math.max(0, offset - PAGE))}
                                     >
-                                        Previous
+                                        {t('dataspace.dataset:tables.previous')}
                                     </Button>
                                     <Button
                                         variant="outline"
@@ -552,12 +624,16 @@ export function DatasetPage({
                                         disabled={offset + PAGE >= page.total}
                                         onClick={() => setOffset(offset + PAGE)}
                                     >
-                                        Next
+                                        {t('dataspace.dataset:tables.next')}
                                     </Button>
                                     <span className="text-muted-foreground" data-slot="rows-range">
                                         {page.total
-                                            ? `${offset + 1}–${Math.min(offset + PAGE, page.total)} of ${page.total}`
-                                            : 'No rows'}
+                                            ? t('dataspace.dataset:tables.range', {
+                                                  from: offset + 1,
+                                                  to: Math.min(offset + PAGE, page.total),
+                                                  total: page.total,
+                                              })
+                                            : t('dataspace.dataset:tables.no-rows')}
                                     </span>
                                 </div>
                             )}
@@ -569,11 +645,11 @@ export function DatasetPage({
                 {placeUnder && owner && table && <FieldsPanel datasetId={datasetId} table={table} />}
                 <Card>
                     <CardHeader>
-                        <CardTitle>Query</CardTitle>
+                        <CardTitle>{t('dataspace.dataset:query.title')}</CardTitle>
                         <CardDescription>
                             {analyticsSql && canAnalytics
-                                ? 'One read-only SELECT (DuckDB) over every table, analytical ones included. Nothing you run here changes the data.'
-                                : 'One read-only SELECT (SQLite). Nothing you run here changes the data.'}
+                                ? t('dataspace.dataset:query.description-analytical')
+                                : t('dataspace.dataset:query.description')}
                         </CardDescription>
                     </CardHeader>
                     <CardContent className="grid gap-3">
@@ -585,19 +661,20 @@ export function DatasetPage({
                                     checked={analyticsSql}
                                     onChange={(event) => setAnalyticsSql(event.target.checked)}
                                 />
-                                Analytical query (DuckDB), which reads analytical tables
+                                {t('dataspace.dataset:query.analytical')}
                             </label>
                         )}
                         <Textarea
-                            aria-label="SQL query"
+                            aria-label={t('dataspace.dataset:query.label')}
                             className="min-h-20 font-mono text-sm"
                             value={sql}
                             onChange={(event) => setSql(event.target.value)}
-                            placeholder='SELECT count(*) FROM "table"'
+                            placeholder={t('dataspace.dataset:query.placeholder')}
                         />
                         <div>
                             <Button disabled={running || !sql.trim()} onClick={() => void run()}>
-                                <Play /> {running ? 'Running…' : 'Run query'}
+                                <Play />{' '}
+                                {running ? t('dataspace.dataset:query.running') : t('dataspace.dataset:query.run')}
                             </Button>
                         </div>
                         {queryError && (
@@ -607,10 +684,17 @@ export function DatasetPage({
                         )}
                         {result && (
                             <>
-                                <ResultTable result={result} label="Query result" />
+                                <ResultTable result={result} label={t('dataspace.dataset:query.result-label')} />
                                 <small className="text-xs text-muted-foreground">
-                                    {result.rows.length} row(s) in {result.ms} ms
-                                    {result.truncated ? ', more were left out' : ''}
+                                    {result.truncated
+                                        ? t('dataspace.dataset:query.result-truncated', {
+                                              count: result.rows.length,
+                                              ms: result.ms,
+                                          })
+                                        : t('dataspace.dataset:query.result', {
+                                              count: result.rows.length,
+                                              ms: result.ms,
+                                          })}
                                 </small>
                             </>
                         )}
@@ -619,8 +703,8 @@ export function DatasetPage({
                 {owner && (
                     <Card>
                         <CardHeader>
-                            <CardTitle>Audit</CardTitle>
-                            <CardDescription>Which socio read or wrote what, and when.</CardDescription>
+                            <CardTitle>{t('dataspace.dataset:audit.title')}</CardTitle>
+                            <CardDescription>{t('dataspace.dataset:audit.description')}</CardDescription>
                         </CardHeader>
                         <CardContent>
                             {audit ? <AuditTable entries={audit} /> : <Skeleton className="h-16" />}
@@ -629,79 +713,30 @@ export function DatasetPage({
                 )}
             </div>
             {removeRow && (
-                <ConfirmDelete
-                    title="Delete this row?"
+                <DeleteRowDialog
+                    path={`/data/shared/${encodeURIComponent(dataset.scratchForDotId!)}/tables/${encodeURIComponent(removeRow.table)}/rows`}
+                    rowid={removeRow.rowid}
                     onClose={() => setRemoveRow(undefined)}
-                    onConfirm={async () => {
-                        try {
-                            await api(
-                                `/data/shared/${encodeURIComponent(dataset.scratchForDotId!)}/tables/${encodeURIComponent(removeRow.table)}/rows`,
-                                'DELETE',
-                                { rowids: [removeRow.rowid] },
-                            );
-                            setRemoveRow(undefined);
-                            await load();
-                        } catch (error) {
-                            failed(error, 'Could not delete this row.');
-                        }
-                    }}
-                >
-                    It is removed from the shared table for everyone who uses this socio. Its previous contents are kept
-                    in history.
-                </ConfirmDelete>
+                    deleted={load}
+                />
             )}
             {historyOff && (
-                <AlertDialog open onOpenChange={(open) => !open && setHistoryOff(undefined)}>
-                    <AlertDialogContent>
-                        <AlertDialogHeader>
-                            <AlertDialogTitle>Turn row history off for “{historyOff}”?</AlertDialogTitle>
-                            <AlertDialogDescription>
-                                Changes to its rows are no longer kept, and the rows it kept so far are deleted tonight.
-                                Use it for tables that are rebuilt from others. Older backups still have them.
-                            </AlertDialogDescription>
-                        </AlertDialogHeader>
-                        <AlertDialogFooter>
-                            <AlertDialogCancel>Cancel</AlertDialogCancel>
-                            <Button variant="destructive" onClick={() => void setHistory(historyOff, false)}>
-                                Turn it off
-                            </Button>
-                        </AlertDialogFooter>
-                    </AlertDialogContent>
-                </AlertDialog>
+                <HistoryOffDialog
+                    table={historyOff}
+                    onClose={() => setHistoryOff(undefined)}
+                    onConfirm={() => void setHistory(historyOff, false)}
+                />
             )}
-            <AlertDialog open={confirm} onOpenChange={setConfirm}>
-                <AlertDialogContent>
-                    <AlertDialogHeader>
-                        <AlertDialogTitle>Delete “{dataset.name}”?</AlertDialogTitle>
-                        <AlertDialogDescription>
-                            {dataset.plugin
-                                ? `The ${dataset.plugin.name} plugin can no longer write to it; enabling the plugin again starts a new, empty one. `
-                                : ''}
-                            It’s removed from {dataset.plugin ? 'the workspace’s' : 'your'} data
-                            {dataset.sharedSpaceId && ' and from the Space it’s shared with'}. Socios lose access to it,
-                            and views of it on pages stop showing its rows.
-                        </AlertDialogDescription>
-                    </AlertDialogHeader>
-                    <AlertDialogFooter>
-                        <AlertDialogCancel>Cancel</AlertDialogCancel>
-                        <Button
-                            variant="destructive"
-                            onClick={async () => {
-                                try {
-                                    await api(base, 'DELETE');
-                                    setConfirm(false);
-                                    toast.success(`Deleted ${dataset.name}.`);
-                                    navigate('/data');
-                                } catch (e) {
-                                    failed(e, 'Could not delete the dataset.');
-                                }
-                            }}
-                        >
-                            Delete dataset
-                        </Button>
-                    </AlertDialogFooter>
-                </AlertDialogContent>
-            </AlertDialog>
+            {confirm && (
+                <DeleteDatasetDialog
+                    base={base}
+                    name={dataset.name}
+                    plugin={dataset.plugin?.name}
+                    shared={!!dataset.sharedSpaceId}
+                    onClose={() => setConfirm(false)}
+                    deleted={() => navigate('/data')}
+                />
+            )}
         </WorkspacePage>
     );
 }
@@ -722,6 +757,7 @@ function DatasetParent({
     disabled: boolean;
     onChange: (parentId: string | null) => void;
 }) {
+    const { t } = useTranslation(['dataspace.dataset']);
     const [pages, setPages] = useState<PageTreeItem[]>([]);
     useEffect(() => {
         let current = true;
@@ -735,7 +771,7 @@ function DatasetParent({
     }, [spaceId]);
     return (
         <label className="grid min-w-0 gap-1">
-            Under page
+            {t('dataspace.dataset:settings.under')}
             <select
                 data-slot="dataset-parent"
                 className={`${fieldClass} w-full sm:w-auto`}
@@ -743,13 +779,141 @@ function DatasetParent({
                 disabled={disabled}
                 onChange={(event) => onChange(event.target.value || null)}
             >
-                <option value="">The Space’s top level</option>
+                <option value="">{t('dataspace.dataset:settings.top-level')}</option>
                 {pages.map((page) => (
                     <option key={page.id} value={page.id}>
-                        {page.title.trim() || 'Untitled page'}
+                        {page.title.trim() || t('dataspace.dataset:settings.untitled')}
                     </option>
                 ))}
             </select>
         </label>
     );
 }
+
+/** Asks before a row of a company socio's shared table goes (dataspace.dialogs, on demand). */
+const DeleteRowDialog = onDemand(
+    ['dataspace.dialogs'],
+    function DeleteRowDialog({
+        path,
+        rowid,
+        onClose,
+        deleted,
+    }: {
+        /** The shared table's rows: `/data/shared/<dot>/tables/<table>/rows`. */
+        path: string;
+        rowid: number;
+        onClose: () => void;
+        deleted: () => Promise<unknown>;
+    }) {
+        const { t } = useTranslation(['dataspace.dialogs']);
+        const message = useErrorText();
+        return (
+            <ConfirmDelete
+                title={t('dataspace.dialogs:delete-row.title')}
+                action={t('dataspace.dialogs:delete')}
+                onClose={onClose}
+                onConfirm={async () => {
+                    try {
+                        await api(path, 'DELETE', { rowids: [rowid] });
+                        onClose();
+                        await deleted();
+                    } catch (error) {
+                        toast.error(message(error, t('dataspace.dialogs:delete-row.failed')));
+                    }
+                }}
+            >
+                {t('dataspace.dialogs:delete-row.body')}
+            </ConfirmDelete>
+        );
+    },
+);
+
+/** Asks before a table's row history is turned off (dataspace.dialogs, on demand). */
+const HistoryOffDialog = onDemand(
+    ['dataspace.dialogs'],
+    function HistoryOffDialog({
+        table,
+        onClose,
+        onConfirm,
+    }: {
+        table: string;
+        onClose: () => void;
+        onConfirm: () => void;
+    }) {
+        const { t } = useTranslation(['dataspace.dialogs']);
+        return (
+            <AlertDialog open onOpenChange={(open) => !open && onClose()}>
+                <AlertDialogContent>
+                    <AlertDialogHeader>
+                        <AlertDialogTitle>{t('dataspace.dialogs:history-off.title', { table })}</AlertDialogTitle>
+                        <AlertDialogDescription>{t('dataspace.dialogs:history-off.body')}</AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                        <AlertDialogCancel>{t('dataspace.dialogs:cancel')}</AlertDialogCancel>
+                        <Button variant="destructive" onClick={onConfirm}>
+                            {t('dataspace.dialogs:history-off.confirm')}
+                        </Button>
+                    </AlertDialogFooter>
+                </AlertDialogContent>
+            </AlertDialog>
+        );
+    },
+);
+
+/** Asks before the dataset goes, then says so (dataspace.dialogs, on demand). */
+const DeleteDatasetDialog = onDemand(
+    ['dataspace.dialogs'],
+    function DeleteDatasetDialog({
+        base,
+        name,
+        plugin,
+        shared,
+        onClose,
+        deleted,
+    }: {
+        /** `/data/datasets/<id>`. */
+        base: string;
+        name: string;
+        /** The plugin that writes it, if one does: then it is the workspace's. */
+        plugin?: string;
+        /** Shared with a Space. */
+        shared: boolean;
+        onClose: () => void;
+        deleted: () => void;
+    }) {
+        const { t } = useTranslation(['dataspace.dialogs']);
+        const message = useErrorText();
+        const context = plugin ? (shared ? 'workspace-shared' : 'workspace') : shared ? 'shared' : undefined;
+        return (
+            <AlertDialog open onOpenChange={(open) => !open && onClose()}>
+                <AlertDialogContent>
+                    <AlertDialogHeader>
+                        <AlertDialogTitle>{t('dataspace.dialogs:delete-dataset.title', { name })}</AlertDialogTitle>
+                        <AlertDialogDescription>
+                            {plugin && `${t('dataspace.dialogs:delete-dataset.plugin', { plugin })} `}
+                            {t('dataspace.dialogs:delete-dataset.body', { context })}
+                        </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                        <AlertDialogCancel>{t('dataspace.dialogs:cancel')}</AlertDialogCancel>
+                        <Button
+                            variant="destructive"
+                            onClick={async () => {
+                                try {
+                                    await api(base, 'DELETE');
+                                    onClose();
+                                    toast.success(t('dataspace.dialogs:delete-dataset.deleted', { name }));
+                                    deleted();
+                                } catch (e) {
+                                    toast.error(message(e, t('dataspace.dialogs:delete-dataset.failed')));
+                                }
+                            }}
+                        >
+                            {t('dataspace.dialogs:delete-dataset.confirm')}
+                        </Button>
+                    </AlertDialogFooter>
+                </AlertDialogContent>
+            </AlertDialog>
+        );
+    },
+);

@@ -1,0 +1,23 @@
+{
+    "load-failed": "The coding sessions couldn’t be loaded.",
+    "stop-failed": "The session didn’t stop.",
+    "loading": "Loading coding sessions…",
+    "empty": "No coding sessions on this computer.",
+    "list": "Coding sessions",
+    "branch": "{{branch}} from {{base}}",
+    "mine": "Yours",
+    "for": "For {{name}}",
+    "started": "started {{ago}}",
+    "just-now": "just now",
+    "ago": "{{time, duration}} ago",
+    "days-ago": "{{days, relativetime(range: day; numeric: always)}}",
+    "disk-unmeasured": "disk not measured yet",
+    "disk": "{{size, bytes}} on disk",
+    "kept": "workspace kept",
+    "stop": "Stop",
+    "stopping": "Stopping…",
+    "stop-label": "Stop the coding session on {{repository}}",
+    "others": "Stopping someone else’s session is recorded with your name.",
+    "footer": "Stopping ends the session and removes its sandbox; the workspace is kept for the next session on that repository until its retention.",
+    "measured": "Disk measured {{ago}}."
+}

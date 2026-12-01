@@ -34,13 +34,15 @@ export const MCP_CALLBACK = '/api/mcp-connections/oauth/callback';
 // ── Errors ───────────────────────────────────────────────────────────────
 
 /**
- * A refused MCP connection request, with the HTTP status to answer (the
- * routes' `onError` reads it). Its `name` is its tag, `McpConnectionError`,
- * as before; `mcpError(message, status)` in `errors.ts` makes one.
+ * A refused MCP connection request, with the HTTP status to answer and its
+ * error code, `mcp.<reason>` (the routes' `onError` reads them). Its `name`
+ * is its tag, `McpConnectionError`, as before; `mcpError(message, status,
+ * code, params)` in `errors.ts` makes one, with the params kept out of sight.
  */
 export class McpConnectionError extends Data.TaggedError('McpConnectionError')<{
     readonly message: string;
     readonly status: number;
+    readonly code?: string;
 }> {}
 
 // ── Ports ────────────────────────────────────────────────────────────────

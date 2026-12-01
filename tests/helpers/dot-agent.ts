@@ -8,6 +8,16 @@ import { DotAgentCore, DotAgentFactoryCore, type DotAgentOptions } from '../../s
 
 import type { Store } from './stores.js';
 
+/**
+ * The config with Chat Completions unless it names a wire API: the fake
+ * models these tests script (`fixtures/model-stream.ts`) speak Chat
+ * Completions. Tests of the Responses API (the default) pass `wireApi: undefined`.
+ */
+export const chatByDefault = <T extends object>(config: T): T & { wireApi: 'chat' | 'responses' } => ({
+    wireApi: 'chat',
+    ...config,
+});
+
 /** `DotAgentCore` with its services built over the store, workspace and config. */
 export class DotAgent extends DotAgentCore {
     constructor(
@@ -20,10 +30,10 @@ export class DotAgent extends DotAgentCore {
         options: DotAgentOptions = {},
     ) {
         super(
-            dotTurnServices(store, workspace, config),
+            dotTurnServices(store, workspace, chatByDefault(config)),
             store,
             workspace,
-            config,
+            chatByDefault(config),
             dotId,
             channel,
             actingUserId,
@@ -40,6 +50,12 @@ export class DotAgentFactory extends DotAgentFactoryCore {
         config: DotAgentConfig,
         shared: Pick<DotAgentOptions, 'inference' | 'extensions'> = {},
     ) {
-        super(dotTurnServices(store, workspace, config), store, workspace, config, shared);
+        super(
+            dotTurnServices(store, workspace, chatByDefault(config)),
+            store,
+            workspace,
+            chatByDefault(config),
+            shared,
+        );
     }
 }

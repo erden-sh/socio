@@ -56,6 +56,8 @@ it('evaluates the workspace model against the golden set and records it', async 
         baseUrl: model.url,
         model: 'tiny-model',
         apiKey: 'sk-loopback-key',
+        // The fake answers Chat Completions.
+        wireApi: 'chat',
     });
     const service = new ClassifyService({
         db,

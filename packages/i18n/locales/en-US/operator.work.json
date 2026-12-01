@@ -1,0 +1,37 @@
+{
+    "title": "Running work",
+    "description": "Development only: stop every running turn now, so a deploy doesn’t wait for them.",
+    "draining": "New work is held until the server restarts.",
+    "stop-all": "Stop all running work",
+    "running": {
+        "turns_one": "{{count, number}} running turn",
+        "turns_other": "{{count, number}} running turns",
+        "scheduled_one": "{{count, number}} scheduled task",
+        "scheduled_other": "{{count, number}} scheduled tasks",
+        "computer_one": "{{count, number}} computer action",
+        "computer_other": "{{count, number}} computer actions",
+        "jobs_one": "{{count, number}} job run",
+        "jobs_other": "{{count, number}} job runs"
+    },
+    "stopped": {
+        "turns_one": "{{count, number}} turn",
+        "turns_other": "{{count, number}} turns",
+        "scheduled_one": "{{count, number}} scheduled task",
+        "scheduled_other": "{{count, number}} scheduled tasks",
+        "computer_one": "{{count, number}} computer action",
+        "computer_other": "{{count, number}} computer actions",
+        "jobs_one": "{{count, number}} job run",
+        "jobs_other": "{{count, number}} job runs",
+        "line": "Stopped {{items, list(type: unit; style: short)}}.",
+        "nothing": "Nothing was running."
+    },
+    "dialog": {
+        "title": "Stop all running work?",
+        "description": "Each stopped turn tells its user “Stopped by an operator for a deploy.” The computers keep running.",
+        "hold": "Hold new work until the server restarts (for a deploy)",
+        "cancel": "Cancel",
+        "stop": "Stop all running work",
+        "stopping": "Stopping…",
+        "failed": "Could not stop the running work."
+    }
+}

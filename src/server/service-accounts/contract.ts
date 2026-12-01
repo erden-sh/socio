@@ -34,12 +34,15 @@ import type { User } from '@socio/shared/types';
 export const SERVICE_KEY_PREFIX = 'cbk_';
 
 /**
- * A refused admin change of an account or key, with its HTTP status. Only
- * this folder's routes catch it, answering its message with its status.
+ * A refused admin change of an account or key, with its HTTP status and
+ * error code (`service-accounts.<reason>`, docs/I18N.md "Error codes"). Only
+ * this folder's routes catch it, answering its message and code with its
+ * status.
  */
 export class ServiceAccountError extends Data.TaggedError('ServiceAccountError')<{
     readonly message: string;
     readonly status: 400 | 404 | 409;
+    readonly code: `service-accounts.${string}`;
 }> {}
 
 /** The account and key behind a live bearer token. */

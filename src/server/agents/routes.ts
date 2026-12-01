@@ -2,6 +2,7 @@ import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 
 import type { AppEnv } from '@socio/foundation/http/app-env';
+import { errorBody, errorParamsOf } from '@socio/foundation/http/error-body';
 import { requireAdmin } from '@socio/foundation/http/guards';
 
 import type { AuditShape } from '../workspace/contract.js';
@@ -18,7 +19,11 @@ export function agentGrantRoutes(grants: GrantAdminShape, audit: AuditShape['aud
     const app = new Hono<AppEnv>();
     const fail = (c: Context<AppEnv>, error: unknown) => {
         if (error instanceof AgentGrantError) {
-            return c.json({ error: error.message }, error.status);
+            // Auth's grant errors carry no code: the generic one.
+            return c.json(
+                errorBody(error.message, error.code ?? 'agents.grant_refused', errorParamsOf(error)),
+                error.status,
+            );
         }
         throw error;
     };
@@ -57,7 +62,10 @@ export function agentGrantRoutes(grants: GrantAdminShape, audit: AuditShape['aud
             .strict()
             .safeParse(await c.req.json().catch(() => null));
         if (!parsed.success) {
-            return c.json({ error: 'Give a list of domains, or none to allow any.' }, 400);
+            return c.json(
+                { error: 'Give a list of domains, or none to allow any.', code: 'agents.domains_missing' },
+                400,
+            );
         }
         try {
             return c.json({

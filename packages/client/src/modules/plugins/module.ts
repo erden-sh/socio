@@ -11,8 +11,8 @@ import type { ClientModule } from '../types';
  */
 export const pluginsModule: ClientModule = {
     id: MODULE_IDS.plugins,
-    title: 'Plugins',
-    description: 'Features installed on this instance. Each one runs as its own service.',
+    title: 'modules:title.plugins',
+    description: 'modules.details:description.plugins',
     icon: Puzzle,
     tone: 'violet',
     order: 48,

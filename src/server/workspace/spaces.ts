@@ -4,9 +4,11 @@ import type { DatabaseSync } from 'node:sqlite';
 import { transaction } from '@socio/data/open';
 import { byDot, LIVE, live, unstamped } from '@socio/data/soft-delete';
 import type { DataContext } from '@socio/data/uow';
+import type { SpaceErrorCode } from '@socio/foundation/spaces/access-error';
+import type { ErrorParams } from '@socio/shared/api-error';
 import { isAdmin } from '@socio/shared/roles';
 import type { SpaceAccessLevel, SpaceRole } from '@socio/shared/space-memory';
-import { SPACE_NAME_ERROR, spaceNameInput } from '@socio/shared/spaces/create-input';
+import { SPACE_NAME_ERROR, SPACE_NAME_MAX, spaceNameInput } from '@socio/shared/spaces/create-input';
 import type { DeletedSpace, Space } from '@socio/shared/types';
 
 import type { AccessChanges } from './access-changes.js';
@@ -15,6 +17,7 @@ import type {
     SociosShape,
     PeopleShape,
     SpaceCreateInput,
+    SpaceDeleteBlocker,
     SpacesShape,
     SpaceWithStamps,
 } from './contract.js';
@@ -61,7 +64,7 @@ export class SqliteSpaces implements SpacesShape {
             socios: () => Pick<SociosShape, 'dots' | 'canUseDot'> & Pick<SqliteSocios, 'auditDot'>;
             changes: AccessChanges;
             /** The access rule's error (`SpaceAccessError`), with its status. */
-            error: (message: string, status: 400 | 404 | 409) => Error;
+            error: (message: string, status: 400 | 404 | 409, code: SpaceErrorCode, params?: ErrorParams) => Error;
         },
     ) {}
     /**
@@ -124,7 +127,7 @@ export class SqliteSpaces implements SpacesShape {
         this.deps.spaceAccess.require(spaceId, by, 'editor');
         const parsed = spaceNameInput.safeParse(name);
         if (!parsed.success) {
-            throw this.deps.error(SPACE_NAME_ERROR, 400);
+            throw this.deps.error(SPACE_NAME_ERROR, 400, 'spaces.name_invalid', { max: SPACE_NAME_MAX });
         }
         // Checked again under the write lock: a rename queued behind a change
         // of its people (an editor removed, a grant rolled back) answers to
@@ -134,7 +137,7 @@ export class SqliteSpaces implements SpacesShape {
             guard?.(parsed.data);
             const before = this.spaces().find((space) => space.id === spaceId);
             if (!before) {
-                throw this.deps.error('Space not found.', 404);
+                throw this.deps.error('Space not found.', 404, 'spaces.not_found');
             }
             if (before.name === parsed.data) {
                 return before;
@@ -143,7 +146,7 @@ export class SqliteSpaces implements SpacesShape {
                 .prepare(`UPDATE spaces SET name=? WHERE id=? AND ${LIVE}`)
                 .run(parsed.data, spaceId).changes;
             if (!changed) {
-                throw this.deps.error('Space not found.', 404);
+                throw this.deps.error('Space not found.', 404, 'spaces.not_found');
             }
             this.deps.audit.audit(
                 {
@@ -172,7 +175,7 @@ export class SqliteSpaces implements SpacesShape {
             this.deps.spaceAccess.requireDeletable(spaceId, by);
             const blocked = this.spaceDeleteBlocker(spaceId, by);
             if (blocked) {
-                throw this.deps.error(blocked, 409);
+                throw this.deps.error(blocked.message, 409, blocked.code, blocked.params);
             }
         };
         allowed();
@@ -189,7 +192,7 @@ export class SqliteSpaces implements SpacesShape {
                 .prepare(`UPDATE spaces SET deletedAt=?, deletedBy=? WHERE id=? AND ${LIVE}`)
                 .run(now, by, spaceId).changes;
             if (!changed) {
-                throw this.deps.error('Space not found.', 404);
+                throw this.deps.error('Space not found.', 404, 'spaces.not_found');
             }
             this.deps.audit.audit(
                 {
@@ -209,9 +212,12 @@ export class SqliteSpaces implements SpacesShape {
      * workspace's only one, or a socio saves new pages to it by default.
      * The socios are named to an admin, and to anyone else those they use.
      */
-    spaceDeleteBlocker(spaceId: string, by: string): string | undefined {
+    spaceDeleteBlocker(spaceId: string, by: string): SpaceDeleteBlocker | undefined {
         if (this.spaces().length <= 1) {
-            return 'This is the workspace’s only Space. Make another one before deleting it.';
+            return {
+                message: 'This is the workspace’s only Space. Make another one before deleting it.',
+                code: 'spaces.only_space',
+            };
         }
         const dots = this.deps.socios();
         const socios = dots.dots().filter((dot) => dot.spaceId === spaceId);
@@ -222,7 +228,11 @@ export class SqliteSpaces implements SpacesShape {
         const named = socios.filter((dot) => admin || dots.canUseDot(by, dot.id)).map((dot) => dot.name);
         const others = socios.length - named.length;
         const who = [...named, ...(others ? [`${others} other ${others === 1 ? 'socio' : 'socios'}`] : [])].join(', ');
-        return `${socios.length === 1 ? 'A socio saves' : 'Socios save'} new pages to this Space by default (${who}). Choose another default Space in ${socios.length === 1 ? 'its' : 'their'} settings first.`;
+        return {
+            message: `${socios.length === 1 ? 'A socio saves' : 'Socios save'} new pages to this Space by default (${who}). Choose another default Space in ${socios.length === 1 ? 'its' : 'their'} settings first.`,
+            code: 'spaces.default_space',
+            params: { count: socios.length, socios: who },
+        };
     }
     /**
      * Brings a deleted Space back (CB-277, workspace admins): everything in
@@ -232,7 +242,7 @@ export class SqliteSpaces implements SpacesShape {
     async restoreSpace(spaceId: string, by: string, now = Date.now()) {
         const deleted = this.withDeletedSpace(spaceId);
         if (!deleted?.deletedAt) {
-            throw this.deps.error('Space not found.', 404);
+            throw this.deps.error('Space not found.', 404, 'spaces.not_found');
         }
         if (this.deps.spaceAccess.membersOnly(spaceId)) {
             this.deps.spaceAccess.requirePrivacyEnforced();

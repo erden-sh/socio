@@ -10,7 +10,8 @@ import type {
     NotificationPreferences,
 } from '@socio/shared/notifications';
 
-import { api } from '../../lib/api';
+import { useErrorText } from '../../i18n/error-text';
+import { api, ApiError } from '../../lib/api';
 import { useShell } from '../../shell/shell-context';
 import { RoomNotificationsCard } from '../rooms/RoomNotifySettings';
 
@@ -187,6 +188,7 @@ async function subscribeHere(pushKey: string, refusals: { denied: string; notAll
 export function NotificationsSection({ telegram }: { telegram: boolean }) {
     const { t } = useTranslation(['settings.notifications']);
     const { workspace, mutate } = useShell();
+    const errorText = useErrorText();
     const [answer, setAnswer] = useState<ChannelsAnswer>();
     const [error, setError] = useState('');
     const [busy, setBusy] = useState('');
@@ -203,8 +205,8 @@ export function NotificationsSection({ telegram }: { telegram: boolean }) {
                     setAnswer(next);
                     setError('');
                 })
-                .catch((e) => setError(e instanceof Error ? e.message : t('settings.notifications:loadFailed'))),
-        [t],
+                .catch((e) => setError(errorText(e, t('settings.notifications:loadFailed')))),
+        [t, errorText],
     );
     const readBrowser = useCallback(async () => {
         const next = pushSupport();
@@ -260,10 +262,15 @@ export function NotificationsSection({ telegram }: { telegram: boolean }) {
             });
             toast.success(t('settings.notifications:push.turnedOn'));
         } catch (e) {
-            // The browser's errors are DOMExceptions ("Registration failed …").
+            // The server's refusals are ApiErrors, in the reader's language;
+            // the browser's are DOMExceptions ("Registration failed …").
             const message = (e as { message?: unknown } | null)?.message;
             setPushError(
-                typeof message === 'string' && message ? message : t('settings.notifications:push.turnOnFailed'),
+                e instanceof ApiError
+                    ? errorText(e, t('settings.notifications:push.turnOnFailed'))
+                    : typeof message === 'string' && message
+                      ? message
+                      : t('settings.notifications:push.turnOnFailed'),
             );
         }
         await readBrowser();
@@ -284,7 +291,7 @@ export function NotificationsSection({ telegram }: { telegram: boolean }) {
             }
             toast.success(t('settings.notifications:push.removed'));
         } catch (e) {
-            setError(e instanceof Error ? e.message : t('settings.notifications:push.removeFailed'));
+            setError(errorText(e, t('settings.notifications:push.removeFailed')));
         }
         await load();
         setBusy('');
@@ -312,7 +319,7 @@ export function NotificationsSection({ telegram }: { telegram: boolean }) {
                     : t('settings.notifications:test.none'),
             );
         } catch (e) {
-            setTested(e instanceof Error ? e.message : t('settings.notifications:test.failed'));
+            setTested(errorText(e, t('settings.notifications:test.failed')));
         }
         setBusy('');
     };

@@ -261,6 +261,8 @@ export class MediaService implements MediaShape {
             throw new MediaError(
                 `Too many uploads: at most ${MEDIA_LIMITS.uploadsPerMinute} a minute. Wait a moment and try again.`,
                 429,
+                'media.upload_rate',
+                { max: MEDIA_LIMITS.uploadsPerMinute },
             );
         }
         recent.push(now);
@@ -293,7 +295,7 @@ export class MediaService implements MediaShape {
                     ? !this.options.workspace.allows?.(userId, thread.id, 'send')
                     : thread.ownerId !== userId)
             ) {
-                throw new MediaError('Conversation not found.', 404);
+                throw new MediaError('Conversation not found.', 404, 'media.conversation_not_found');
             }
         }
         const stored = await this.store(userId, input, 'web');
@@ -321,10 +323,17 @@ export class MediaService implements MediaShape {
     ) {
         const { data } = this.options;
         if (!input.bytes.length) {
-            throw new MediaError('The file is empty.');
+            throw new MediaError('The file is empty.', 400, 'media.file_empty');
         }
         if (input.bytes.length > data.limits.fileMaxBytes) {
-            throw new MediaError(`Files can be at most ${Math.round(data.limits.fileMaxBytes / MB)} MB.`, 413);
+            throw new MediaError(
+                `Files can be at most ${Math.round(data.limits.fileMaxBytes / MB)} MB.`,
+                413,
+                'media.file_too_large',
+                {
+                    max: Math.round(data.limits.fileMaxBytes / MB),
+                },
+            );
         }
         const name = cleanName(input.name, 'file');
         const { mediaType, kind } = classify(name, input.declaredType, input.bytes);
@@ -357,7 +366,7 @@ export class MediaService implements MediaShape {
             }
         }
         if (!file) {
-            throw new MediaError('Could not find a free name for this file.', 409);
+            throw new MediaError('Could not find a free name for this file.', 409, 'media.no_free_name');
         }
         if (input.purpose !== 'attachment') {
             return { file };
@@ -431,7 +440,7 @@ export class MediaService implements MediaShape {
     private ownFile(userId: string, id: string) {
         const file = this.options.data.fileRecord(userId, id);
         if (!file) {
-            throw new MediaError('File not found.', 404);
+            throw new MediaError('File not found.', 404, 'media.file_not_found');
         }
         return file;
     }
@@ -524,14 +533,14 @@ export class MediaService implements MediaShape {
     private folderPath(raw: string) {
         const path = normalizePath(raw, true);
         if (!path) {
-            throw new MediaError('Name the folder, e.g. reports/.');
+            throw new MediaError('Name the folder, e.g. reports/.', 400, 'media.folder_name_missing');
         }
         return path;
     }
     async createFolder(userId: string, raw: string) {
         const path = this.folderPath(raw);
         if (await this.folderExists(userId, path)) {
-            throw new MediaError(`There is a folder ${path} already.`, 409);
+            throw new MediaError(`There is a folder ${path} already.`, 409, 'media.folder_exists', { path });
         }
         await this.repos.folders.add(userId, path, this.now());
         return { path };
@@ -552,18 +561,22 @@ export class MediaService implements MediaShape {
         }
         // A Dot's own folder is no grant: renamed, its files would leave the Dot.
         if (from === 'dots/' || /^dots\/[^/]+\/$/.test(from)) {
-            throw new MediaError('A socio’s own folder keeps its place.');
+            throw new MediaError('A socio’s own folder keeps its place.', 400, 'media.socio_folder_fixed');
         }
         if (to.startsWith(from)) {
-            throw new MediaError('A folder can’t move into itself.');
+            throw new MediaError('A folder can’t move into itself.', 400, 'media.folder_into_itself');
         }
         // Moved in as dots/<name>/, it would pass for a socio's folder and
         // could never move again (CB-255).
         if (to === 'dots/' || /^dots\/[^/]+\/$/.test(to)) {
-            throw new MediaError('Only a socio’s own folder goes straight into Socios.');
+            throw new MediaError(
+                'Only a socio’s own folder goes straight into Socios.',
+                400,
+                'media.socios_folder_reserved',
+            );
         }
         if (!(await this.folderExists(userId, from))) {
-            throw new MediaError(`No folder ${from}.`, 404);
+            throw new MediaError(`No folder ${from}.`, 404, 'media.folder_not_found', { path: from });
         }
         await this.options.data.moveFolder(userId, from, to, () =>
             this.repos.folders.move(userId, from, to, this.now()),
@@ -580,11 +593,18 @@ export class MediaService implements MediaShape {
     async deleteFolder(userId: string, raw: string, recursive: boolean) {
         const path = this.folderPath(raw);
         if (!(await this.folderExists(userId, path))) {
-            throw new MediaError(`No folder ${path}.`, 404);
+            throw new MediaError(`No folder ${path}.`, 404, 'media.folder_not_found', { path });
         }
         const files = this.options.data.fileRecords(userId).filter((file) => file.path.startsWith(path));
         if (files.length && !recursive) {
-            throw new MediaError(`${path} isn't empty: delete its files first, or the whole folder.`, 409);
+            throw new MediaError(
+                `${path} isn't empty: delete its files first, or the whole folder.`,
+                409,
+                'media.folder_not_empty',
+                {
+                    path,
+                },
+            );
         }
         for (const file of files) {
             await this.options.data.deleteFile(userId, file.path, {
@@ -604,10 +624,14 @@ export class MediaService implements MediaShape {
     async removePending(userId: string, id: string) {
         const row = await this.attachment(id);
         if (!row || row.ownerUserId !== userId) {
-            throw new MediaError('Attachment not found.', 404);
+            throw new MediaError('Attachment not found.', 404, 'media.attachment_not_found');
         }
         if (row.boundAt !== null) {
-            throw new MediaError('This attachment was sent; delete its file from your files instead.', 409);
+            throw new MediaError(
+                'This attachment was sent; delete its file from your files instead.',
+                409,
+                'media.attachment_sent',
+            );
         }
         await this.dropWithFile(row, userId);
     }
@@ -745,12 +769,12 @@ export class MediaService implements MediaShape {
     ): Promise<ToolImage> {
         const thread = this.options.workspace.thread(turn.threadId);
         if (!thread) {
-            throw new MediaError('Conversation not found.', 404);
+            throw new MediaError('Conversation not found.', 404, 'media.conversation_not_found');
         }
         // Checked before anything is stored, so nothing is left behind.
         const sniffed = classify(cleanName(image.name, 'image'), undefined, image.bytes);
         if (sniffed.kind !== 'image' || !MODEL_IMAGE_TYPES.has(sniffed.mediaType)) {
-            throw new MediaError('That is not an image.', 415);
+            throw new MediaError('That is not an image.', 415, 'media.not_an_image');
         }
         const { row } = await this.store(
             turn.userId,
@@ -789,7 +813,7 @@ export class MediaService implements MediaShape {
     ) {
         const sniffed = classify(cleanName(input.name, 'image'), undefined, input.bytes);
         if (sniffed.kind !== 'image' || !MODEL_IMAGE_TYPES.has(sniffed.mediaType)) {
-            throw new MediaError('That is not an image.', 415);
+            throw new MediaError('That is not an image.', 415, 'media.not_an_image');
         }
         const { file } = await this.store(
             userId,
@@ -853,10 +877,12 @@ export class MediaService implements MediaShape {
         const file = this.ownFile(userId, fileId);
         // The type was sniffed when the file was stored; never SVG.
         if (!MODEL_IMAGE_TYPES.has(file.mediaType)) {
-            throw new MediaError('That is not an image.', 415);
+            throw new MediaError('That is not an image.', 415, 'media.not_an_image');
         }
         if (file.size > COVER_MAX_BYTES) {
-            throw new MediaError(`Covers can be at most ${COVER_MAX_BYTES / MB} MB.`, 413);
+            throw new MediaError(`Covers can be at most ${COVER_MAX_BYTES / MB} MB.`, 413, 'media.cover_too_large', {
+                max: COVER_MAX_BYTES / MB,
+            });
         }
         const id = newEmbedId();
         const made = await this.namingFile(userId, file.id, async () => {
@@ -873,7 +899,7 @@ export class MediaService implements MediaShape {
         });
         // Its file is being cleaned up (CB-524): as good as gone.
         if (!made) {
-            throw new MediaError('File not found.', 404);
+            throw new MediaError('File not found.', 404, 'media.file_not_found');
         }
         return id;
     }
@@ -891,7 +917,7 @@ export class MediaService implements MediaShape {
             !this.seesEmbed(viewer, row) ||
             !(options.files ? this.assetFile(row) : this.embedFile(row))
         ) {
-            throw new MediaError('Image not found.', 404);
+            throw new MediaError('Image not found.', 404, 'media.image_not_found');
         }
         return row.id;
     }
@@ -1059,11 +1085,15 @@ export class MediaService implements MediaShape {
      */
     checkSpaceUpload(bytes: Uint8Array) {
         if (!bytes.length) {
-            throw new MediaError('The file is empty.');
+            throw new MediaError('The file is empty.', 400, 'media.file_empty');
         }
         const sniffed = classify('file', undefined, bytes).mediaType;
         if (!SPACE_UPLOAD_TYPES.has(sniffed)) {
-            throw new MediaError('Only PNG, JPEG, GIF and WebP images and PDFs can be uploaded to a Space.', 415);
+            throw new MediaError(
+                'Only PNG, JPEG, GIF and WebP images and PDFs can be uploaded to a Space.',
+                415,
+                'media.space_upload_type',
+            );
         }
         const pdf = sniffed === 'application/pdf';
         const max = Math.min(
@@ -1071,7 +1101,12 @@ export class MediaService implements MediaShape {
             this.options.data.limits.fileMaxBytes,
         );
         if (bytes.length > max) {
-            throw new MediaError(`${pdf ? 'PDFs' : 'Images'} can be at most ${Math.floor(max / MB)} MB.`, 413);
+            throw new MediaError(
+                `${pdf ? 'PDFs' : 'Images'} can be at most ${Math.floor(max / MB)} MB.`,
+                413,
+                pdf ? 'media.space_pdf_too_large' : 'media.space_image_too_large',
+                { max: Math.floor(max / MB) },
+            );
         }
         return {
             mediaType: sniffed,

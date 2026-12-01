@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { useTranslation } from '@socio/i18n/react';
 import { UPLOAD_HEADER } from '@socio/shared/media-types';
 import { DICTATION_LIMITS, type DictationMethod } from '@socio/shared/voice/dictation';
 
@@ -85,18 +86,21 @@ function recordingType() {
     return '';
 }
 
+/** What can go wrong while dictating, as the `voice` namespace's keys. */
 export const DICTATION_ERRORS = {
-    permission: 'Microphone access was denied. Allow it for this site in your browser’s settings, then try again.',
-    noMic: 'No microphone was found.',
-    nothingHeard: 'Nothing was heard. Try again, a little closer to the mic.',
-    tooLong: 'The recording is too long to transcribe. Try a shorter one.',
-    deviceService: 'Speech recognition on this device stopped working. Try again in a moment.',
-    deviceStuck:
-        'Speech recognition on this device didn’t respond. On iPhone, check that Dictation is on (Settings → General → Keyboard), or try in Safari instead of the installed app.',
-    server: 'Transcription failed. Try again in a moment.',
-};
+    permission: 'voice:errors.permission',
+    noMic: 'voice:errors.no-mic',
+    micFailed: 'voice:errors.mic-failed',
+    nothingHeard: 'voice:errors.nothing-heard',
+    tooLong: 'voice:errors.too-long',
+    deviceUnavailable: 'voice:errors.device-unavailable',
+    deviceService: 'voice:errors.device-service',
+    deviceStuck: 'voice:errors.device-stuck',
+    server: 'voice:errors.server',
+} as const;
+type DictationError = (typeof DICTATION_ERRORS)[keyof typeof DICTATION_ERRORS];
 
-function microphoneError(error: unknown) {
+function microphoneError(error: unknown): DictationError {
     const name = error instanceof Error ? error.name : '';
     if (name === 'NotAllowedError' || name === 'SecurityError') {
         return DICTATION_ERRORS.permission;
@@ -104,14 +108,14 @@ function microphoneError(error: unknown) {
     if (name === 'NotFoundError' || name === 'OverconstrainedError') {
         return DICTATION_ERRORS.noMic;
     }
-    return 'The microphone could not start.';
+    return DICTATION_ERRORS.micFailed;
 }
 
 /**
  * Speech recognition's error codes, in words. `aborted` is a cancel, and
  * `no-speech` is the same as hearing nothing.
  */
-function recognitionError(code: string) {
+function recognitionError(code: string): DictationError {
     if (code === 'not-allowed' || code === 'service-not-allowed') {
         return DICTATION_ERRORS.permission;
     }
@@ -131,6 +135,11 @@ export function useDictation(
 ) {
     const options = useRef(settings);
     options.current = settings;
+    const { t } = useTranslation(['voice']);
+    // The latest t: what went wrong is worded when it happens, in the language then.
+    const latestT = useRef(t);
+    latestT.current = t;
+    const word = (problem: DictationError) => latestT.current(problem);
     const [status, setStatus] = useState<DictationStatus>('idle');
     const [method, setMethod] = useState<DictationMethod>();
     const [error, setError] = useState('');
@@ -159,14 +168,14 @@ export function useDictation(
         if (words) {
             deliver.current(words);
         } else {
-            setError(problem || DICTATION_ERRORS.nothingHeard);
+            setError(problem || latestT.current(DICTATION_ERRORS.nothingHeard));
         }
     }, []);
 
     const startDevice = (attempt: number) => {
         const Constructor = recognitionConstructor();
         if (!Constructor) {
-            finish(attempt, '', 'Dictation on this device isn’t available here.');
+            finish(attempt, '', word(DICTATION_ERRORS.deviceUnavailable));
             return;
         }
         const recognition = new Constructor();
@@ -182,7 +191,7 @@ export function useDictation(
         // is given up on; Done uses what was heard if it doesn't end in time.
         let timer = setTimeout(() => {
             quit();
-            finish(attempt, '', DICTATION_ERRORS.deviceStuck);
+            finish(attempt, '', word(DICTATION_ERRORS.deviceStuck));
         }, DEVICE_START_TIMEOUT_MS);
         const alive = () => clearTimeout(timer);
         const quit = () => {
@@ -216,7 +225,7 @@ export function useDictation(
         };
         recognition.onerror = (event) => {
             if (event.error !== 'aborted') {
-                problem = recognitionError(event.error);
+                problem = word(recognitionError(event.error));
             }
         };
         recognition.onend = () => {
@@ -245,7 +254,7 @@ export function useDictation(
             setStartedAt(Date.now());
         } catch {
             quit();
-            finish(attempt, '', DICTATION_ERRORS.deviceService);
+            finish(attempt, '', word(DICTATION_ERRORS.deviceService));
         }
     };
 
@@ -258,7 +267,7 @@ export function useDictation(
         signal: AbortSignal,
     ): Promise<{ text: string } | { error: string } | undefined> => {
         if (audio.size > DICTATION_LIMITS.maxBytes) {
-            return { error: DICTATION_ERRORS.tooLong };
+            return { error: word(DICTATION_ERRORS.tooLong) };
         }
         try {
             const response = await fetch('/api/voice/transcriptions', {
@@ -275,9 +284,9 @@ export function useDictation(
                 text?: string;
                 error?: string;
             };
-            return response.ok ? { text: data.text ?? '' } : { error: data.error || DICTATION_ERRORS.server };
+            return response.ok ? { text: data.text ?? '' } : { error: data.error || word(DICTATION_ERRORS.server) };
         } catch {
-            return signal.aborted ? undefined : { error: DICTATION_ERRORS.server };
+            return signal.aborted ? undefined : { error: word(DICTATION_ERRORS.server) };
         }
     };
     const transcribe = async (attempt: number, audio: Blob, signal: AbortSignal, cancelled: () => boolean) => {
@@ -459,7 +468,7 @@ export function useDictation(
                         finish(
                             attempt,
                             '',
-                            batch && 'error' in batch ? batch.error : failed ? DICTATION_ERRORS.server : '',
+                            batch && 'error' in batch ? batch.error : failed ? word(DICTATION_ERRORS.server) : '',
                         );
                     }
                 })();
@@ -484,7 +493,7 @@ export function useDictation(
             stream = await navigator.mediaDevices.getUserMedia({ audio: true });
         } catch (e) {
             void context?.close().catch(() => undefined);
-            finish(attempt, '', microphoneError(e));
+            finish(attempt, '', word(microphoneError(e)));
             return;
         }
         if (attempt !== generation.current) {

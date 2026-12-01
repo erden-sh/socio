@@ -893,6 +893,8 @@ it('runs a Dot turn through a too-long refusal on a small window: compacted, ret
         log: () => {},
     });
     await inference.createBackend({
+        // The fake answers Chat Completions.
+        wireApi: 'chat',
         label: 'Homelab',
         baseUrl: 'http://orion.invalid/v1',
         model: 'qwen',

@@ -34,7 +34,7 @@ export function serviceAccountRoutes(accounts: ServiceAccounts, audit?: (entry: 
     const app = new Hono<AppEnv>();
     const fail = (c: Context<AppEnv>, error: unknown) => {
         if (error instanceof ServiceAccountError) {
-            return c.json({ error: error.message }, error.status);
+            return c.json({ error: error.message, code: error.code }, error.status);
         }
         throw error;
     };
@@ -42,7 +42,7 @@ export function serviceAccountRoutes(accounts: ServiceAccounts, audit?: (entry: 
     app.get('/service/whoami', (c) => {
         const key = c.get('serviceKey');
         if (!key) {
-            return c.json({ error: 'Not a service key.' }, 404);
+            return c.json({ error: 'Not a service key.', code: 'service-accounts.not_a_key' }, 404);
         }
         const user = c.get('user');
         return c.json({
@@ -56,7 +56,13 @@ export function serviceAccountRoutes(accounts: ServiceAccounts, audit?: (entry: 
     app.post('/service-accounts', async (c) => {
         const parsed = accountInput.safeParse(await body(c));
         if (!parsed.success) {
-            return c.json({ error: 'Give the account a name and a role (member or admin).' }, 400);
+            return c.json(
+                {
+                    error: 'Give the account a name and a role (member or admin).',
+                    code: 'service-accounts.account_input',
+                },
+                400,
+            );
         }
         return c.json(accounts.create(parsed.data, c.get('user').id), 201);
     });
@@ -66,7 +72,10 @@ export function serviceAccountRoutes(accounts: ServiceAccounts, audit?: (entry: 
             .strict()
             .safeParse(await body(c));
         if (!parsed.success) {
-            return c.json({ error: 'Invalid service account settings.' }, 400);
+            return c.json(
+                { error: 'Invalid service account settings.', code: 'service-accounts.settings_invalid' },
+                400,
+            );
         }
         try {
             return c.json(accounts.update(c.req.param('id'), parsed.data));
@@ -88,6 +97,8 @@ export function serviceAccountRoutes(accounts: ServiceAccounts, audit?: (entry: 
             return c.json(
                 {
                     error: `Name the key, pick at least one scope and a lifetime (${SERVICE_KEY_DAYS.join(', ')} days).`,
+                    code: 'service-accounts.key_input',
+                    params: { days: SERVICE_KEY_DAYS.join(', ') },
                 },
                 400,
             );

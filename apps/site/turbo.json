@@ -12,10 +12,9 @@
             "outputs": []
         },
         "test": {
-            "description": "The site's Vitest suite, under Node. It builds the site itself (into a temporary directory), so it doesn't wait on build. It reads what the site copies or states from elsewhere: the UI package tokens, tones (shell/tones.ts) and character art (locals/art), and the facts the legal pages state (the session cookie in better-auth.ts and host-cookies.ts, the relay's registration expiry, the phone's lease), the outside model endpoint (inference/openai-compatible.ts) the self-host copy accounts for, removal's refusal and transfer (purge/person.ts, auth/accounts.ts), and the menu labels the pages name (the app's More, Account, Settings and Sign out; the web's user menu, Settings, People and Deactivate).",
+            "description": "The site's Vitest suite, under Node. It builds the site itself (into a temporary directory), so it doesn't wait on build. It reads what the site copies or states from elsewhere: the base Erden UI tokens, tones (shell/tones.ts) and character art (locals/art), and the facts the legal pages state (the session cookie in better-auth.ts and host-cookies.ts, the relay's registration expiry, the phone's lease), the outside model endpoint (inference/openai-compatible.ts) the self-host copy accounts for, removal's refusal and transfer (purge/person.ts, auth/accounts.ts), and the menu labels the pages name (the app's More, Account, Settings and Sign out; the web's user menu (shell.help's words), Settings (shell.sidebar's words), People and Deactivate).",
             "inputs": [
                 "$TURBO_DEFAULT$",
-                "$TURBO_ROOT$/packages/ui/src/styles/tokens.css",
                 "$TURBO_ROOT$/packages/client/src/style.css",
                 "$TURBO_ROOT$/packages/client/src/shell/tones.ts",
                 "$TURBO_ROOT$/packages/client/src/locals/art/**",
@@ -32,8 +31,9 @@
                 "$TURBO_ROOT$/apps/mobile/src/screens/settings.tsx",
                 "$TURBO_ROOT$/apps/mobile/src/shell/modules.ts",
                 "$TURBO_ROOT$/packages/client/src/components/nav-user.tsx",
-                "$TURBO_ROOT$/packages/client/src/components/app-sidebar.tsx",
+                "$TURBO_ROOT$/packages/i18n/locales/en-US/shell.sidebar.json",
                 "$TURBO_ROOT$/packages/i18n/locales/en-US/settings.json",
+                "$TURBO_ROOT$/packages/i18n/locales/en-US/shell.help.json",
                 "$TURBO_ROOT$/packages/i18n/locales/en-US/settings.people.json",
                 "$TURBO_ROOT$/packages/i18n/locales/en-US/settings.account.json",
                 "!dist/**",

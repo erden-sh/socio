@@ -1,6 +1,7 @@
 import { Hono, type Context } from 'hono';
 
 import type { AppEnv } from '@socio/foundation/http/app-env';
+import { errorBody, errorParamsOf } from '@socio/foundation/http/error-body';
 import type { CalendarEventInput, CalendarState } from '@socio/shared/calendar';
 import type { User } from '@socio/shared/types';
 
@@ -19,14 +20,21 @@ export function calendarData(ctx: PluginContext) {
     const events = new CalendarEvents(ctx);
     const fail = (c: Context<AppEnv>, error: unknown) => {
         if (error instanceof PluginToolError) {
-            return c.json({ error: error.message }, error.status);
+            // A refusal without its own code is a field the calendar's checks
+            // name in English (`Title must be text.`): the generic code.
+            return c.json(
+                error.code
+                    ? errorBody(error.message, error.code, errorParamsOf(error))
+                    : { error: error.message, code: 'plugins.calendar_request_invalid' },
+                error.status,
+            );
         }
         throw error;
     };
     const body = async (c: Context<AppEnv>) => {
         const value = (await c.req.json().catch(() => null)) as unknown;
         if (!value || typeof value !== 'object' || Array.isArray(value)) {
-            throw new PluginToolError('Send a JSON object.');
+            throw new PluginToolError('Send a JSON object.', 400, 'plugins.calendar_body_invalid');
         }
         return value as Record<string, unknown>;
     };
@@ -35,7 +43,7 @@ export function calendarData(ctx: PluginContext) {
     const personOf = (c: Context<AppEnv>): User => {
         const user = (c.env as { user?: User } | undefined)?.user;
         if (!user) {
-            throw new PluginToolError('Sign in to continue.', 403);
+            throw new PluginToolError('Sign in to continue.', 403, 'plugins.calendar_sign_in');
         }
         return user;
     };

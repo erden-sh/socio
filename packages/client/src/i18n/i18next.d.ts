@@ -14,5 +14,7 @@ declare module 'i18next' {
         returnNull: false;
         returnEmptyString: false;
         strictInterpolationChecks: true;
+        // `{{size, bytes}}` formats a byte count and `{{ms, duration}}` milliseconds (@socio/i18n's formatters).
+        interpolationFormatTypeMap: { bytes: number; duration: number };
     }
 }

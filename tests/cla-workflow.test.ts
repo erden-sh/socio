@@ -81,8 +81,14 @@ describe('cla.yml', () => {
         expect(cla).toContain('path-to-signatures: signatures/cla.json\n');
         expect(cla).not.toMatch(/remote-(repository|organization)-name|PERSONAL_ACCESS_TOKEN/);
         expect(cla).toMatch(
-            /cbnsndwch,dependabot\[bot\],renovate\[bot\],github-actions\[bot\],blacksmith-sh\[bot\]\$\{\{/,
+            /cbnsndwch,dependabot\[bot\],renovate\[bot\],github-actions\[bot\],blacksmith-sh\[bot\],socio-translations\[bot\]\$\{\{/,
         );
+    });
+
+    it("passes a commit authored by a GitHub App's bot account", () => {
+        // GitHub links a bot's commits to its `name[bot]` account, so the guard
+        // counts them as linked; the allowlist then spares them from signing.
+        expect(guard(commits([{ author: 'socio-translations[bot]' }])).status).toBe(0);
     });
 });
 

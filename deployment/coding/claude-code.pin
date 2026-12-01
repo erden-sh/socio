@@ -9,3 +9,9 @@ sha512=dfa0fa90c0b47d67562f0040f1761a2534935c45afc3429cdd6418aad7ab89e283b699487
 integrity=sha512-36D6kMC0fWdWLwBA8XYaJTSTXEWvw0Kc3WQYqterieKDtplIfUsE5jurZAYilhzOeF+uNL9SNn4DkwhQmUrRMg==
 fetched=2026-11-01
 verified=npm dist-tags.stable is 2.1.309; registry dist.integrity equals the sha512 of the downloaded tarball; tar lists package/claude (0755); never run; fetched with User-Agent research-script/0.1, no credentials
+# arm64 (2026-11-29): claude-linux-arm64.tar.gz from Claude Code's GitHub release v2.1.309. Its sha256 equals the
+# release's SHASUMS256.txt and the asset digest GitHub reports; tar lists one file, claude (0755). The release's
+# claude-linux-x64.tar.gz holds a claude byte-identical (sha256) to the one the npm tarball above installs. Never run;
+# fetched from GitHub only.
+arm64_url=https://github.com/anthropics/claude-code/releases/download/v2.1.309/claude-linux-arm64.tar.gz
+arm64_sha256=8ecd1f2d06ccbd3f89c8886e840e42b57a19063f3de9cfe5f7d90fe875ba99ef

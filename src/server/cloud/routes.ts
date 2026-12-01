@@ -44,7 +44,10 @@ export function cloudRoutes(
         app.put('/cloud/reply-reports', async (c) => {
             const parsed = sharingInput.safeParse(await c.req.json().catch(() => null));
             if (!parsed.success) {
-                return c.json({ error: 'Send { sharing: true } or { sharing: false }.' }, 400);
+                return c.json(
+                    { error: 'Send { sharing: true } or { sharing: false }.', code: 'cloud.sharing_invalid' },
+                    400,
+                );
             }
             try {
                 return c.json(await reports.setSharing(parsed.data.sharing, c.get('user').id));

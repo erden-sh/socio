@@ -105,7 +105,7 @@ it('serves Gateway with the platform’s own gateways', async () => {
         personalPlans: modelGateway(built).options.personalPlans(),
         tokens: 0,
         repository: undefined,
-        delivery: { status: 404, error: 'No such extraction.' },
+        delivery: { status: 404, error: 'No such extraction.', code: 'gateway.extraction_not_found' },
     });
     expect(result.refused).toBeInstanceOf(GitProxyError);
     expect(result.refused).toMatchObject({ status: 403, reason: 'grant_missing' });
@@ -119,6 +119,7 @@ it('delivers the apps’ extractions through the Gateway service', async () => {
     expect(await built.platform.gatewayAdopted.extractions(input)).toEqual({
         status: 404,
         error: 'No such extraction.',
+        code: 'gateway.extraction_not_found',
     });
     expect(delivery).toHaveBeenCalledExactlyOnceWith(input);
 });

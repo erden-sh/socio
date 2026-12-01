@@ -1,0 +1,722 @@
+{
+    "activity": {
+        "label": "Activity · Scheduled tasks page",
+        "where": "The Activity page (Scheduled & activity in the sidebar): the tasks you scheduled from a conversation with the clock button, their search box and status chips, and the details of an open task with its buttons to run, pause, repeat or cancel it."
+    },
+    "agents": {
+        "label": "Connected agents · Admin page",
+        "where": "Admin › Connected agents: every outside agent (such as Claude Code) people connected to act for them, with its scopes and Disconnect, and the card that limits which domains agents may come from. For admins only."
+    },
+    "approvals": {
+        "label": "Approvals · Approvals page",
+        "where": "The Approvals page, where you see requests waiting for you, choose per socio how each kind of action is approved (manual, auto or bypass), write guidance for auto review, and browse recent decisions and the audit log."
+    },
+    "approvals.card": {
+        "label": "Approvals · Request card",
+        "where": "The card for one request a socio asks permission for, with Approve and Deny buttons. It shows in the chat, in the bar above the message box, on a request's own page, and in the Waiting for you panel on a socio's page."
+    },
+    "apps": {
+        "label": "Apps · Apps page",
+        "where": "The Apps page, listing the small web apps socios build for you: each app's badges, details, health and setup lines, its buttons to open, share, promote, roll back, publish or delete it, its versions, and the apps an admin can see but not open."
+    },
+    "apps.dialogs": {
+        "label": "Apps · Delete, unregister and logs dialogs",
+        "where": "Dialogs opened from an app on the Apps page: deleting a promoted app and choosing what happens to its data, unregistering one in development, and its build and start logs with how each attempt ended."
+    },
+    "apps.dot": {
+        "label": "Apps · A socio's apps",
+        "where": "The Apps panel on a socio's home page: the apps it built that you can open, each with its stage (published, in development, unpublished), version and sharing, and a link to the Apps page."
+    },
+    "apps.open": {
+        "label": "Apps · Opening an app",
+        "where": "The short page shown while an app signs you in and opens on its own address, and the message when it can't open, with a link back to your apps."
+    },
+    "apps.promote": {
+        "label": "Apps · Promotion wizard",
+        "where": "The three-step dialog that promotes an app a socio packaged into the workspace: a review of its files and what it reaches, a choice for each dataset it uses (move, share or keep), and a final summary."
+    },
+    "ask": {
+        "label": "Ask a socio · Panel",
+        "where": "The Ask a socio button in the header on every screen and the side panel it opens: what the screen is about, which socio to ask, and the box for the first question."
+    },
+    "charts": {
+        "label": "Charts · Descriptions",
+        "where": "The words a bar or line chart adds itself, on the Operations dashboard, a page's dataset view and a chat's charts: the description screen readers hear, the time unit of its axis, and the readout of a point with no value."
+    },
+    "chat": {
+        "label": "Chat · Conversation",
+        "where": "An open conversation with a socio: the chat header (status, model, voice call, save as page), the messages with their copy, quote and feedback buttons, attachments and their viewer, and messages waiting in the queue."
+    },
+    "chat.composer": {
+        "label": "Chat · Message box",
+        "where": "The box at the bottom of a conversation where you type a message, with its buttons for attaching files, adding a source link, choosing a skill and sending. Also the welcome and suggested first messages of a new chat, and send errors."
+    },
+    "chat.dot-home": {
+        "label": "Chat · Socio home page",
+        "where": "A socio's own home page, opened from the sidebar: its name and buttons (Soul, Settings, New chat) and three columns of what is happening now, what happened earlier and what is planned next, plus the list of its chats."
+    },
+    "chat.drafts": {
+        "label": "Chat · Unsent drafts warning",
+        "where": "The warning shown when you sign out while messages you typed in chats are still unsent, and the browser prompt when you leave a page with an unsaved draft."
+    },
+    "chat.menu": {
+        "label": "Chat · Chat and socio menus",
+        "where": "The ⋯ menus beside a chat's title and a socio's name (rename, archive, delete, permissions, Soul), their confirmation dialogs and toasts, the menu of a socio's chats in the header, and the banner over an archived chat or socio."
+    },
+    "chat.model": {
+        "label": "Chat · Model picker",
+        "where": "The list for choosing which AI model a socio uses, in the chat header, in a new chat and in a socio's settings dialog, including the automatic and default choices."
+    },
+    "chat.nav": {
+        "label": "Chat · Sidebar",
+        "where": "The sidebar on every page: the list of your socios and your recent chats, with buttons to create a socio or start a chat, and the line shown while a chat is loading."
+    },
+    "chat.report": {
+        "label": "Chat · Report a reply",
+        "where": "The dialog that opens after a thumbs-down on a socio's reply, to report that reply to Ingenio with a reason and an optional note, and the warning before removing a reported thumbs-down."
+    },
+    "chat.result": {
+        "label": "Chat · Findings panel",
+        "where": "The panel beside a chat (or over it on small screens) with two tabs: the research brief the socio wrote, with its sources, and the socio's computer. It opens with the Show computer button."
+    },
+    "chat.soul": {
+        "label": "Chat · Soul page",
+        "where": "A socio's Soul page, opened from its home page: its character and instructions, the editor to change them, and the history of earlier versions that can be restored."
+    },
+    "chat.trace": {
+        "label": "Chat · Steps of a reply",
+        "where": "The expandable list of steps under a socio's reply (tools it used, thinking time) and each step's details, such as what the tool was given and what it returned."
+    },
+    "coding": {
+        "label": "Coding · Session states",
+        "where": "The states and end reasons of a coding session, where a socio works on a code repository: on its card in a chat and in the Coding tab of a socio's Computer panel."
+    },
+    "coding.card": {
+        "label": "Coding · Approval cards",
+        "where": "The body of an approval card in a chat or on the Approvals page, when a socio asks to start a coding session on a repository or to run a command in one."
+    },
+    "coding.computer": {
+        "label": "Coding · Computer panel",
+        "where": "The Coding tab of a socio's Computer panel: the coding sessions on its computer, with their status, branch, age and disk use, and Stop."
+    },
+    "coding.repositories": {
+        "label": "Coding · Repositories",
+        "where": "The Repositories card on Settings › Coding: the GitHub repositories sessions may use, each one's branches, push and extraction settings, and the Git proxy's limits."
+    },
+    "coding.sandbox": {
+        "label": "Coding · Sandboxes",
+        "where": "The Sandboxes card at the bottom of Settings › Coding: the package registries a sandbox may download from and how long unused workspaces are kept."
+    },
+    "coding.session": {
+        "label": "Coding · Session card",
+        "where": "A coding session's card in a chat: its branch, model and tokens, the agent's progress and result, the live transcript with its controls, and the log of model requests."
+    },
+    "coding.settings": {
+        "label": "Coding · Settings",
+        "where": "Settings › Coding, for admins: the models coding sessions may use, their limits, personal plans, the coding agents, and the last day's usage."
+    },
+    "common": {
+        "label": "Everywhere · Product name",
+        "where": "Words any screen may use, such as the product name Socio, which appears for example as the author of automatic comments on an issue."
+    },
+    "computers": {
+        "label": "Socios · Computer panel",
+        "where": "A socio's Computer panel beside a chat: its browser with the live screen and the controls to take over, files, terminal, recent activity and settings. Also the small view of its browser under a turn's steps in a chat."
+    },
+    "confirm": {
+        "label": "Shared · Delete confirmation",
+        "where": "The confirmation dialog shown before deleting something anywhere in the app (a job, a file, a device, a token…): its Cancel button, and its Delete button where the screen gives it no name of its own."
+    },
+    "dataspace": {
+        "label": "Data · Shared words",
+        "where": "Words both Data pages show: the page title and crumb, the badge saying where a dataset comes from, the space-used bar, Read and write choices, and the audit trail's table (on the Data page's Audit tab and a dataset's page)."
+    },
+    "dataspace.dataset": {
+        "label": "Data · A dataset's page",
+        "where": "The page of one dataset, opened from the Data page: its settings (retention, sharing, row history, compacting), its tables and rows, the query box and its results, and its audit trail."
+    },
+    "dataspace.dialogs": {
+        "label": "Data · Delete and row history dialogs",
+        "where": "Confirmations on the Data pages: deleting a dataset, a row of a company socio's shared table, or a shared table or file, and turning a table's row history off."
+    },
+    "dataspace.fields": {
+        "label": "Data · Fields panel",
+        "where": "The Fields panel on a dataset's page, for people who may change the dataset: each column's kind, label and settings (currency, decimals, options and their colors), and the warning before removing options rows still use."
+    },
+    "dataspace.page": {
+        "label": "Data · Data page",
+        "where": "The Data page (Data in the sidebar): its tabs for your datasets, files, data shared by company socios, each socio's access grants, the audit trail, and your usage and limits."
+    },
+    "dataspace.retention": {
+        "label": "Data · Retention of an analytical table",
+        "where": "On a dataset's page, under a plugin's analytical table, for admins: how many days its partitions are kept, buttons to override or clear that, and the confirmation that lists what the next nightly run would drop."
+    },
+    "docs": {
+        "label": "Help center · Frame and not found",
+        "where": "The help center at /docs: its sidebar title and link back to the app, the links under an article to other formats, and the page shown when an article isn’t found. The articles themselves stay in English."
+    },
+    "dots": {
+        "label": "Socios · Admin pages",
+        "where": "Admin › Socios: the list of every socio in the workspace with its owner, chats and last activity, and one socio’s page with its settings, audit and chats. For admins only."
+    },
+    "dots.parts": {
+        "label": "Socios · Soul box and coding status",
+        "where": "The box about a socio’s Soul in its settings dialog, and the line a chat shows while a socio starts a coding session."
+    },
+    "errors": {
+        "label": "Errors · Messages from the server",
+        "where": "Error messages the server sends when something you asked for can’t be done, shown in a toast, under a form or on a page: on Issues, Pages, Data, Media, Memories, Learning, Operations, the Ask a socio panel and chat name suggestions, and the sign-in, room and settings errors the app already names."
+    },
+    "help": {
+        "label": "Help · Account menu item",
+        "where": "The item in the account menu, under the person’s name in the sidebar, that opens the product guides."
+    },
+    "issues": {
+        "label": "Issues · Board and list",
+        "where": "The Issues page, the team's issue tracker: the board with one column per status, the list view, the search and filter toolbar, voting, and Select mode for changing several issues at once (admins only)."
+    },
+    "issues.detail": {
+        "label": "Issues · Issue window",
+        "where": "The window that opens over the Issues board when you click an issue: its title, description, files, comments and history tabs, and the side panel with its fields, links and triage proposal. Admins can edit every field and delete the issue."
+    },
+    "issues.form": {
+        "label": "Issues · Attachments and components",
+        "where": "Pieces shared by the issue window and the Report an issue dialog: the buttons and thumbnails for attached files, and the Components field where you pick the plugins and apps an issue is about."
+    },
+    "issues.report": {
+        "label": "Issues · Report an issue",
+        "where": "The dialog that files a new issue on the team's tracker, with its title, description, kind, priority and area. It opens from the New issue button on the Issues page, the bug button in the header, or a socio's failed run."
+    },
+    "issues.slots": {
+        "label": "Issues · Shortcuts elsewhere in the app",
+        "where": "Issue tracker pieces shown outside the Issues page: the Report issue button in the header and account menu, the File issue button under a failed run, the Issues card on Home, a socio's Filed on the board panel, and toasts when a socio's request is done."
+    },
+    "issues.terms": {
+        "label": "Issues · Statuses, priorities and labels",
+        "where": "The fixed words of the issue tracker, used on badges, board columns, filters and menus everywhere issues appear: each status, priority, kind, product area and label, and the names of plugin and app components."
+    },
+    "learning": {
+        "label": "Learning · Learning page",
+        "where": "The Learning page: for admins, the containers of skills socios learn from finished conversations, with their runs, proposals, triage and published skills; for members (where it is called Skills), the published skills."
+    },
+    "learning.review": {
+        "label": "Learning · Proposal review and scopes",
+        "where": "On the Learning page, for admins: an open skill proposal with its fields, evidence and Approve, Save and Reject buttons, and the form opened by Manage scopes that assigns socios to Learning scopes."
+    },
+    "learning.widget": {
+        "label": "Learning · Home card",
+        "where": "The Learning card on the home page, for admins, with how many skill proposals wait for review."
+    },
+    "lists": {
+        "label": "Lists · Loading more",
+        "where": "The words at the end of long lists that load as you scroll, as on the Operations dashboard: the Load more and Try again buttons, and what screen readers hear while and after a part loads."
+    },
+    "media": {
+        "label": "Media · Media page",
+        "where": "The Media page (Media in the sidebar): your files and chat attachments by folder, the folder tree and breadcrumbs, search, the kind and view buttons, the grid and list of files, uploads, moving by dragging, and their messages."
+    },
+    "media.dialogs": {
+        "label": "Media · Move, folder and delete dialogs",
+        "where": "Dialogs on the Media page: moving or renaming a file or folder, a new folder, which socios may read a folder, and the confirmations before deleting a file or a folder."
+    },
+    "media.preview": {
+        "label": "Media · File preview",
+        "where": "The dialog that opens a file on the Media page: the picture or the start of a text file, the file's details and its buttons. A text file's preview in a chat's attachment viewer uses its messages too."
+    },
+    "memories": {
+        "label": "Memories · Memories page",
+        "where": "The Memories page: the person’s profile, the memories their socios proposed that wait for approval, the memories in use, and the dialogs confirming a memory is forgotten or the profile cleared."
+    },
+    "memories.dialogs": {
+        "label": "Memories · Memory and profile dialogs",
+        "where": "The dialogs on the Memories page that add or edit a memory and edit the person’s profile, with their Use in team chats switch; also the frame of a Space memory’s dialog."
+    },
+    "memories.episodes": {
+        "label": "Memories · Episodes from your chats",
+        "where": "The From your chats section of the Memories page: what socios keep of a person’s long chats, with its search, Delete all, and the dialogs confirming a delete."
+    },
+    "modules": {
+        "label": "Navigation · Feature names",
+        "where": "The names of the app's features (Chat, Spaces, Issues, Settings…) in the sidebar, the page header and the browser tab, on every page, and the Telegram item's status in the sidebar."
+    },
+    "modules.details": {
+        "label": "Navigation · Feature descriptions and search commands",
+        "where": "The one-line description of each feature on the Home page's list of features and in search (Ctrl K or ⌘K), with search's Go to and Open rows and the commands features add there, such as File an issue."
+    },
+    "notifications": {
+        "label": "Notifications · Push, Telegram and in-app notices",
+        "where": "The notifications sent to the reader’s phones, browsers and Telegram, and the notices in the app while they use it: who sent each and its title, the private “needs you” text, room mentions, answers, reports and invitations, coding prompts, and the test from Settings."
+    },
+    "onboarding": {
+        "label": "Help · Guides offer and list",
+        "where": "The box offering the Getting started guide on the home page, the dialog listing the product guides (from Help), and the notices when a guide’s progress can’t be saved or a guide isn’t available."
+    },
+    "onboarding.tour": {
+        "label": "Help · Guide steps",
+        "where": "The bubbles of a running product guide, each pointing at a part of the app, with their title, text, Read More link and Next, Previous and Done buttons."
+    },
+    "operations": {
+        "label": "Operations · Dashboard navigation",
+        "where": "The admin-only Operations dashboard that shows how the workspace uses Socio: its title, breadcrumb and the side navigation listing its pages (Overview, Activity, Value, Themes and the others)."
+    },
+    "operations.access-log": {
+        "label": "Operations · Access log",
+        "where": "The Access log page of Operations, for admins only: a list of each time an admin opened a person's activity, a chat or a turn's record, with the page it was opened from."
+    },
+    "operations.activity": {
+        "label": "Operations · Activity",
+        "where": "The Activity page of Operations, for admins only: tiles, a chart and cards on who works with which socios and through which channels, and tabs listing people, socios and chats."
+    },
+    "operations.capabilities": {
+        "label": "Operations · Capabilities",
+        "where": "The Capabilities page of Operations, for admins only: which tools socios have and use, gaps between the tools and what socios are told they can do, and what socios asked to be able to do."
+    },
+    "operations.chat-grounding": {
+        "label": "Operations · Chat transcript sources",
+        "where": "On a chat's transcript in Operations, for admins only: the list inside the What grounded this chat panel, shown when the admin opens it, of the pages and datasets the chat's answers read."
+    },
+    "operations.cost": {
+        "label": "Operations · Cost",
+        "where": "The Cost page of Operations, for admins only: totals, a cost chart, and tables of what socios' answers cost by model, socio, person, room and backend, plus work cycles and unpriced models."
+    },
+    "operations.cost-admin": {
+        "label": "Operations · Cost pools and prices",
+        "where": "The lower cards of the Cost page in Operations, for admins only: cost pools for self-hosted backends and subscriptions, the daily price sync, and the table of model prices with its form."
+    },
+    "operations.dashboard": {
+        "label": "Operations · Shared page parts",
+        "where": "Parts shared by the pages of Operations, for admins only: each page's intro under its title, the bar that picks the time range and filters, the line about how fresh the data is, and the sessions-by-intent table."
+    },
+    "operations.failure-label": {
+        "label": "Operations · Failure label panel",
+        "where": "On the Reliability page of Operations, for admins only: the panel shown when an admin opens a failure the rules couldn't sort, to read its error text and choose its category."
+    },
+    "operations.grounding": {
+        "label": "Operations · Knowledge grounding card",
+        "where": "A card on the Knowledge page of Operations, for admins only: what socios read to answer, with a heatmap of reads by Space and a table of the pages used in the most chats."
+    },
+    "operations.health": {
+        "label": "Operations · Backups and data freshness",
+        "where": "The top card of the Health page in Operations, for admins only: backups, the database's continuous copy, restore drills, mini apps, and how fresh the dashboard's copied data is."
+    },
+    "operations.health-numbers": {
+        "label": "Operations · Health numbers",
+        "where": "The lower cards of the Health page in Operations, for admins only: latency and queues, tokens used, schedules and goals, jobs and long runs, and how much of the data was recorded."
+    },
+    "operations.knowledge": {
+        "label": "Operations · Knowledge",
+        "where": "Admin-only Operations dashboard, Knowledge page: stat tiles and cards on Spaces, pages, page searches and datasets, and how they were used in the chosen range."
+    },
+    "operations.knowledge-storage": {
+        "label": "Operations · Knowledge, storage and limits",
+        "where": "Admin-only Operations dashboard, Knowledge page: the cards on data that company socios share, what the workspace stores (with a chart over time) and the limits on what each person may store."
+    },
+    "operations.labeling": {
+        "label": "Operations · Settings, model labeling",
+        "where": "Admin-only Operations dashboard, Settings page: the cards that let the workspace's model label failed turns, session intents, session themes and Learning conversations, with the results of its evaluations."
+    },
+    "operations.overview": {
+        "label": "Operations · Overview",
+        "where": "The first page of the admin-only Operations dashboard: stat tiles and a chart for the chosen range, and a list of recent socio answers (turns) with their status."
+    },
+    "operations.reliability": {
+        "label": "Operations · Reliability",
+        "where": "Admin-only Operations dashboard, Reliability page: failure rate tiles and chart, failures by category, where failures happen, failures that keep repeating, and the list of recent failures."
+    },
+    "operations.reliability-board": {
+        "label": "Operations · Reliability, Improvements board",
+        "where": "Admin-only Operations dashboard, Reliability page: the card with tiles and a chart on items filed on the Improvements board, and how fast they are reported and resolved."
+    },
+    "operations.resources": {
+        "label": "Operations · Health, server resources",
+        "where": "Admin-only Operations dashboard, Health page: the cards on the server's resources, the deployment's services and socios' computers (CPU, memory, disk), with their hourly history."
+    },
+    "operations.room-audit": {
+        "label": "Operations · Room audit log",
+        "where": "Admin-only: on a room's read-only transcript opened from the Operations dashboard, the collapsible list of who joined, left, was invited, changed roles or socios, and when."
+    },
+    "operations.settings": {
+        "label": "Operations · Settings",
+        "where": "Admin-only Operations dashboard, Settings page: the reporting time zone, how chats are cut into sessions, how long data is kept, and the daily sync of model prices."
+    },
+    "operations.socio-access": {
+        "label": "Operations · Socio access",
+        "where": "Admin-only Operations dashboard, Socio access page: the permissions people gave socios to use apps on their behalf, where an admin can end one."
+    },
+    "operations.themes": {
+        "label": "Operations · Themes",
+        "where": "Admin-only Operations dashboard, Themes page: what people come to socios for (intents and topics), and a review list where admins check and correct the model's labels on sessions."
+    },
+    "operations.transcript": {
+        "label": "Operations · Chat transcript",
+        "where": "Admin-only: the read-only view of a person's chat or a room, opened from the Operations dashboard, with its heading line, the access notice and the list of turns."
+    },
+    "operations.value": {
+        "label": "Operations · Value",
+        "where": "Admin-only Operations dashboard, Value page: how sessions end (completed, answered, abandoned), by intent, plus approvals, reactions to answers, and lists of socios and sessions."
+    },
+    "operator": {
+        "label": "Platform · Backends and subscriptions",
+        "where": "Settings › Platform, for operators only: the page's introduction, the shared inference backends with their status, tests and actions, and which personal AI subscriptions people may connect."
+    },
+    "operator.backend": {
+        "label": "Platform · Backend editor",
+        "where": "The page opened from Settings › Platform to add or edit an inference backend: its name, address, model, API key, image and token limits, and title options."
+    },
+    "operator.cloud": {
+        "label": "Platform · Cloud connection and reply reports",
+        "where": "Two cards on Settings › Platform: how this server is connected to Ingenio's cloud services, and the switch that shares AI reply reports with Ingenio, with its confirmation."
+    },
+    "operator.data": {
+        "label": "Platform · Page search and continuous copy",
+        "where": "Two cards at the bottom of Settings › Platform: page search's counts and timings by day with the index's size, and the database's continuous copy."
+    },
+    "operator.domains": {
+        "label": "Platform · Domains",
+        "where": "The Domains card on Settings › Platform: the base domain and the host names the server sets up through its proxy and DNS, their certificates, and recent operations."
+    },
+    "operator.updates": {
+        "label": "Platform · Updates",
+        "where": "The Updates card on Settings › Platform: the running version, newer releases with their upgrading steps and notes, an update in progress, the update confirmation and the release feed's settings."
+    },
+    "operator.work": {
+        "label": "Platform · Running work",
+        "where": "A card at the bottom of Settings › Platform, shown only on a development server, and its confirmation dialog, that stop every turn, task and job running now."
+    },
+    "pages": {
+        "label": "Pages · Page view",
+        "where": "A page open in a Space: its header with save status and menu, title and cover, the side list of the Space's pages, folder contents, the chat about the page beside it, and the message shown when a page was deleted or not found."
+    },
+    "pages.cover": {
+        "label": "Pages · Cover picker",
+        "where": "The popup on a Space page where you choose a cover, the wide picture above the page's title: upload a new picture or pick one already in the Space."
+    },
+    "pages.dialogs": {
+        "label": "Pages · Delete, move and new folder dialogs",
+        "where": "The dialogs opened from a Space page's menu or library: confirm deleting a page and its subpages, move a page to another Space, and name a new folder."
+    },
+    "pages.editor": {
+        "label": "Pages · Text editor",
+        "where": "The editor where you write a Space page: its formatting toolbar, the block menu that opens when you type a slash, link cards, pictures, and dataset view blocks that show a live table or chart."
+    },
+    "pages.review": {
+        "label": "Chat · Page review card",
+        "where": "The card in a conversation where you approve or decline a page a socio drafted; once approved, the draft is saved as a page in the Space."
+    },
+    "plugins": {
+        "label": "Plugins · Shared words",
+        "where": "Words the Plugins page and a plugin's admin page share: the page title, badges for how a plugin opens and runs and whether its storage is backed up, what each permission lets it do, who can use it, and the Open button."
+    },
+    "plugins.bindings": {
+        "label": "Plugins · Dataset choices",
+        "where": "Choosing which workspace datasets a plugin reads or writes: the install dialog an admin sees before installing it, and the Datasets section of its admin page, with each need, the datasets offered and why some can't be chosen."
+    },
+    "plugins.catalog": {
+        "label": "Plugins · Plugins page",
+        "where": "The admin-only Plugins page: the catalog of plugins to install with its search, categories and rows, a plugin's details with its permissions and Install or Manage, and the Installed tab listing what is installed."
+    },
+    "plugins.dialogs": {
+        "label": "Plugins · Update and uninstall dialogs",
+        "where": "Dialogs on a plugin's admin page: the review of an update, listing in plain words what the new version may do that the installed one can't, and uninstalling a plugin after typing its name."
+    },
+    "plugins.frame": {
+        "label": "Plugins · Around a plugin's page",
+        "where": "What Socio shows around an installed plugin's own page: the Open in a new tab button beside its name in the header, the page while it opens or when it can't open, the page that opens a plugin in a new tab, and the confirmation before a plugin opens a link."
+    },
+    "plugins.manage": {
+        "label": "Plugins · Plugin admin page",
+        "where": "An installed plugin's admin page under Settings: its overview and on/off switch, who can use it, the hosts it may reach, its datasets and data budget, its backups, and the danger zone with Uninstall."
+    },
+    "plugins.settings": {
+        "label": "Plugins · Plugin settings form",
+        "where": "The Settings section of a plugin's admin page: the settings its maker declares, which save as you change them, with Undo and Redo, each field's default and required hints, and whether the running plugin has them yet."
+    },
+    "roles": {
+        "label": "People · Roles",
+        "where": "A person's role in the workspace, Admin or Member: under their name in the sidebar's account menu, on badges and role menus in Settings › Account and People, and on the development sign-in screen."
+    },
+    "rooms": {
+        "label": "Rooms · Room conversation",
+        "where": "The screen of a Room, a conversation several people and socios share: its header, messages, the message box with @mentions and /invite, and read-only Telegram team conversations."
+    },
+    "rooms.dialogs": {
+        "label": "Rooms · Dialogs",
+        "where": "The pop-up dialogs for rooms: creating a room, turning a private chat into a room, renaming, leaving, answering room invitations, and linking a room to a Telegram topic."
+    },
+    "rooms.members": {
+        "label": "Rooms · Members panel",
+        "where": "The panel beside a Room, opened from its header: its people, invitations and socios, with inviting, roles, the lead socio, the handoff limit and the room's usage and limits."
+    },
+    "rooms.nav": {
+        "label": "Rooms · Sidebar and room menu",
+        "where": "The Rooms list in the sidebar, each room's options menu (also in the room's header), the notice of waiting invitations on Home, and the toasts after archiving a room."
+    },
+    "rooms.notify": {
+        "label": "Settings · Notifications, Rooms card",
+        "where": "The Rooms card on the Notifications page of your account Settings: how room notifications work, and the switch for showing your avatar to others while you have a room open."
+    },
+    "rooms.pins": {
+        "label": "Rooms · Pinned facts panel",
+        "where": "The panel beside a Room, opened from the Pinned button in its header: facts pinned for the room's socio, proposals waiting for an admin, each pin's history and the room's notes."
+    },
+    "runs": {
+        "label": "Runs · Recent turns page",
+        "where": "The Runs page: a table of recent socio turns (replies to a message) with their status, conversation, owner, source, start time and duration, and a status filter. Members see their own turns; admins see the whole team's."
+    },
+    "runs.summary": {
+        "label": "Runs · Turn summary line",
+        "where": "The short line under a turn on the Runs page and at the top of a turn's trace: why the turn ended, how many model rounds it ran, and how many tokens the AI model read and wrote."
+    },
+    "runs.trace": {
+        "label": "Runs · Turn trace",
+        "where": "The step-by-step timeline that opens under a turn on the Runs page, and under a failure on the admin-only Operations Reliability page: each model round, tool call, retry, switch to the shared model, and wait."
+    },
+    "schedules": {
+        "label": "Schedules · Statuses, repeats and shared buttons",
+        "where": "Words shared by the schedule screens and a socio's home page panels: schedule, run and goal status badges, how often a task repeats, the Run now, Pause and Resume buttons, and the comments on a goal."
+    },
+    "schedules.detail": {
+        "label": "Schedules · Schedule page",
+        "where": "The page of one schedule, opened from the Schedules page: its purpose, its goal's progress and comments, the What it does card (socio, cadence, next runs, time zone, approvals, status) and the list of its past runs."
+    },
+    "schedules.dialogs": {
+        "label": "Schedules · Cancel schedule dialog",
+        "where": "The dialog that opens when you cancel a schedule from the Schedules page or a schedule's page, where you type the schedule's title to confirm."
+    },
+    "schedules.job": {
+        "label": "Schedules · Job details panel",
+        "where": "The panel that opens under the jobs table on the Schedules page when you click Details on a job: its code versions, its runs and their logs, a long-running job's progress, and the button to delete the job."
+    },
+    "schedules.list": {
+        "label": "Schedules · Schedules and jobs page",
+        "where": "The Schedules page: the Goals card and the table of your schedules, the Jobs tab with the code your socios saved to run regularly, and an admin-only Workspace tab with counts for everyone."
+    },
+    "schedules.plans": {
+        "label": "Schedules · Goals and Scheduled panels on a socio's home",
+        "where": "The Goals and Scheduled panels in the planned-next column of a socio's home page: the goals the socio works toward for you and its schedules that will run again."
+    },
+    "schedules.purpose": {
+        "label": "Schedules · Show all and Show less for long prompts",
+        "where": "The buttons under a long task or schedule prompt, on the Activity page and on a schedule's page, that expand the prompt or collapse it again."
+    },
+    "settings": {
+        "label": "Settings · Navigation and shared parts",
+        "where": "The list of Settings pages beside every settings page, with its group headings and the version footer, plus the Saving and Saved status of settings cards and the Socios widget on the home page that pauses or resumes all socios."
+    },
+    "settings.access": {
+        "label": "Settings · Access (sign-in)",
+        "where": "The admins' Settings page about how people sign in to this server: sign-in methods, allowed emails and domains, the dialog to confirm a change with a password or passkey, and the history of changes. Admins only."
+    },
+    "settings.account": {
+        "label": "Settings · Profile",
+        "where": "The person's own Profile page in Settings: their name, passkeys, password, signing out everywhere, and leaving the workspace."
+    },
+    "settings.appearance": {
+        "label": "Settings · Appearance",
+        "where": "The Appearance card on the person's Profile page for their personal palette and color mode, and the Workspace appearance card on the admins' General settings page for the workspace default palette."
+    },
+    "settings.archived-chats": {
+        "label": "Settings · Archived chats",
+        "where": "The person's Archived chats page in Settings and its dialog listing the chats they hid from the sidebar, where they can unarchive or delete each one."
+    },
+    "settings.backups": {
+        "label": "Settings · Database copy status",
+        "where": "The status line about the continuous copy of the database, shown to admins in the Service setup card on Settings › General and on the Platform page. Admins only."
+    },
+    "settings.chat-skills": {
+        "label": "Settings · Chat skills",
+        "where": "The admins' Settings page of chat skills, saved instructions people start a message with (such as /standup): the list, the form to add or edit one, its history, and importing one from GitHub. Admins only."
+    },
+    "settings.connected-agents": {
+        "label": "Settings · Connected agents",
+        "where": "The person's Settings page listing outside AI agents, such as Claude Code, that act in Socio for them, with a button to disconnect each one."
+    },
+    "settings.data-api": {
+        "label": "Settings · Data API tokens",
+        "where": "The admins' Settings page of data API tokens that their own scripts use to fill the company's datasets: the table of tokens and the dialog that makes a new one. Admins only."
+    },
+    "settings.deleted-spaces": {
+        "label": "Settings · Deleted Spaces",
+        "where": "The admins' Settings page listing deleted Spaces, who deleted them and when, with a button to restore each one. Admins only."
+    },
+    "settings.devices": {
+        "label": "Settings · Phones with the app",
+        "where": "The card listing phones signed in to the Socio mobile app, with buttons to sign out or erase each one. It shows on the person's Profile page, and to admins on a person's page under Settings › People."
+    },
+    "settings.dialogs": {
+        "label": "Dialogs · Socio, Space, memory and schedule",
+        "where": "The dialogs that create or edit a socio (an AI agent), create a Space, save a memory, or schedule a repeating task in a chat. They open from the sidebar, a socio's page, a chat or the command palette."
+    },
+    "settings.features": {
+        "label": "Settings · Optional and early features",
+        "where": "The admins' Settings pages Optional features, Early access and In development, where they switch features on or off for the workspace or for some roles and people. Admins only."
+    },
+    "settings.inference": {
+        "label": "Settings · Inference",
+        "where": "The person's Inference page in Settings: which AI model their chats run on, and the AI subscriptions they can connect or disconnect."
+    },
+    "settings.language": {
+        "label": "Settings · Language",
+        "where": "The Language card on the person's Profile page in Settings, where they pick the language Socio shows them or choose to match their device."
+    },
+    "settings.mcp": {
+        "label": "Settings · External MCP connections",
+        "where": "The card on the person's Profile page in Settings where they connect outside MCP servers, review the sign-in and tools, and choose which socios may use those tools."
+    },
+    "settings.notifications": {
+        "label": "Settings · Notifications",
+        "where": "The person's Notifications page in Settings: push notifications and Telegram as channels, what a notification shows, a test button, and one-time subscriptions to issues reaching a status."
+    },
+    "settings.people": {
+        "label": "Settings · People",
+        "where": "The admins' People page in Settings: the table of people with their roles, status and sign-in, the invite and password link dialogs, and the Groups tab. Parts also show on a person's own page. Admins only."
+    },
+    "settings.performance": {
+        "label": "Settings · Performance recording",
+        "where": "The person's Performance page in Settings, which records how fast the app responds in this tab and downloads a report for a bug report."
+    },
+    "settings.person": {
+        "label": "Settings · Person page",
+        "where": "The page an admin opens for one person from Settings, People: its header and menu, the stat tiles, the tab names, the Access tab (Spaces, socios, agents, groups) and the deactivate footer. Admins only."
+    },
+    "settings.person-dialogs": {
+        "label": "Settings · Person dialogs",
+        "where": "The dialogs an admin opens from a person's page in Settings, People: deactivate or reactivate them, transfer what they own to someone else, make them the workspace owner, or remove them for good. Admins only."
+    },
+    "settings.person-tabs": {
+        "label": "Settings · Person's sign-in, owns and activity tabs",
+        "where": "The Sign-in, Owns and Activity tabs of a person's page in Settings, People: where they are signed in and how they sign in, what they own that can be transferred, and the audit log about them. Admins only."
+    },
+    "settings.secrets": {
+        "label": "Settings · Secrets",
+        "where": "The Secrets page in Settings, where admins set the API keys and passwords that workspace apps and plugins read while they run, see who read them and grant them to apps. Admins only."
+    },
+    "settings.service-accounts": {
+        "label": "Settings · Service accounts",
+        "where": "The Service accounts tab of Settings, People, where admins add accounts for outside agents and scripts and make, revoke or delete their API keys. Admins only."
+    },
+    "settings.shared": {
+        "label": "Socio access · Request cards and grants",
+        "where": "Shared words for socio access: the card in a chat where a socio asks to read or act in a mini app for you, and the list of granted accesses in Settings and on admin pages."
+    },
+    "settings.socio-access": {
+        "label": "Settings · Socio access",
+        "where": "The Socio access page in your account Settings: whether each socio may read mini apps for you without asking, and the accesses you granted socios, which you can end."
+    },
+    "settings.workspace": {
+        "label": "Settings · General",
+        "where": "The workspace's General settings page: cards for branding, permissions, who creates Spaces, daily limits, triage, busy models, tracing, long chats and the backup schedule. Members can read most; only admins change them."
+    },
+    "settings.workspace-apps": {
+        "label": "Settings · Mobile app and mini app logs",
+        "where": "Three cards on the workspace's General settings page: whether invites open the Socio mobile app, the rules for the app's copy of the workspace on phones, and how long mini app logs are kept. Only admins can change them."
+    },
+    "settings.workspace-github": {
+        "label": "Settings · GitHub App",
+        "where": "A card on the workspace's General settings page, shown only to admins, where they connect a GitHub App so coding sessions can push branches and open draft pull requests."
+    },
+    "settings.workspace-limits": {
+        "label": "Settings · Workspace limits",
+        "where": "The cards of workspace limits on the General settings page, such as schedules and jobs, data space, socio replies, memory and backups, each with number fields. Members can read them; only admins can change them."
+    },
+    "settings.workspace-rooms": {
+        "label": "Settings · Workspace rooms",
+        "where": "The Rooms card on the workspace's General settings page: whether members may create shared rooms and see a room's use, and, for admins, the socios that rooms asked to let in."
+    },
+    "settings.workspace-setup": {
+        "label": "Settings · Service setup",
+        "where": "The Service setup card at the bottom of the workspace's General settings page: status lines about the model, Telegram, voice, encryption keys, backups and restore drills, with admin-only buttons."
+    },
+    "shell": {
+        "label": "App · Header and errors",
+        "where": "The app's frame on every page: the header with breadcrumbs, search, Help and (for admins) pause buttons, the connection indicator, notice toasts, the loading screen and the error and page-not-found screens."
+    },
+    "shell.add-device": {
+        "label": "App · Add a device",
+        "where": "The Add a device dialog, opened from the account menu at the bottom of the sidebar, that shows a QR code to sign the Socio mobile app in and asks for the code the new device shows."
+    },
+    "shell.dot-state": {
+        "label": "App · Socio status",
+        "where": "The short status word beside a socio (Idle, Working, Paused) on the home page and on the socio's own home page."
+    },
+    "shell.help": {
+        "label": "App · Help and account menus",
+        "where": "The Help menu in the header (guides, what's new, keyboard shortcuts), the account menu under your name in the sidebar (theme, Add a device, Sign out), the passkey suggestion, and the banner and dialog offering the Socio mobile app."
+    },
+    "shell.home": {
+        "label": "App · Home page",
+        "where": "The home page you see after signing in: its heading with counts of your socios, Spaces and chats, your socios, the apps you can open, small status widgets, recent conversations and what's new."
+    },
+    "shell.palette": {
+        "label": "App · Search palette",
+        "where": "The search and command palette, opened with a keyboard shortcut (Ctrl K) or the header's search, that finds socios, chats, pages, issues and commands as you type, grouped under headings."
+    },
+    "shell.sidebar": {
+        "label": "Navigation · Sidebar",
+        "where": "The sidebar on every page: the workspace's name at the top, its New chat and Search buttons, the headings of its sections (Workspace, Apps, Integrations…), and the header's button that opens, folds or unfolds it."
+    },
+    "shell.sign-in": {
+        "label": "App · Sign-in screen",
+        "where": "The screen shown before you are signed in: sign in with a password, passkey, provider or Telegram link, create an account, reset a password, open a one-time sign-in link, and set a new password."
+    },
+    "shell.status": {
+        "label": "App · Connection details",
+        "where": "The small popover that opens from the connection indicator in the header, with the connection status, how long a round trip to the server takes, and when it last checked or disconnected."
+    },
+    "spaces": {
+        "label": "Spaces · Page library",
+        "where": "A Space's main screen: the tabs under its name and the Pages tab, the library of its pages and folders as cards or rows, with search, sorting, the path you are browsing, and the buttons for new pages, folders and datasets."
+    },
+    "spaces.audience": {
+        "label": "Spaces · Who sees a Space",
+        "where": "The two choices for who sees a Space, the whole workspace or only its people, shown in the dialog that creates a Space and on the Space's Settings tab."
+    },
+    "spaces.dialogs": {
+        "label": "Spaces · Delete Space and dataset dialogs",
+        "where": "The dialog that confirms deleting a whole Space by typing its name, and the dialogs from a Space's library that create a new dataset or add one you already have to the Space."
+    },
+    "spaces.memory": {
+        "label": "Spaces · Memory tab",
+        "where": "A Space's Memory tab: the shared facts the Space's socios use for everyone in it, proposals waiting for an editor's approval, retired entries, and each entry's history of versions."
+    },
+    "spaces.nav": {
+        "label": "Spaces · Sidebar and breadcrumbs",
+        "where": "The Spaces list in the left sidebar with its button to create a Space, and the breadcrumbs in the header on a Space's tabs."
+    },
+    "spaces.promote": {
+        "label": "Spaces · Follow-up dialog",
+        "where": "The dialog opened from a Space page's menu that turns what the page found into a follow-up: an issue on the Improvements board, a recurring schedule, or a goal for the Space's socio."
+    },
+    "spaces.radar": {
+        "label": "Spaces · Radar tab",
+        "where": "A Space's Radar tab: the pages changed most recently, pages with an open decision or experiment, and pages that may be out of date."
+    },
+    "spaces.settings": {
+        "label": "Spaces · Settings tab",
+        "where": "A Space's Settings tab: renaming the Space, who sees it, its people and their roles, and deleting the Space. Space editors make these changes; other members see them read-only."
+    },
+    "telegram": {
+        "label": "Settings · Telegram",
+        "where": "Settings › Telegram: the card that links the reader's Telegram account to the workspace's Telegram bot, with its status and the one-time link."
+    },
+    "telegram.bot": {
+        "label": "Telegram · Bot messages",
+        "where": "What the workspace's Telegram bot writes itself: how to link an account, replies to its commands, buttons, job progress, room topic notices, sign-in codes and links, and why a message wasn't answered."
+    },
+    "voice": {
+        "label": "Chat · Voice and dictation",
+        "where": "A chat's voice call view, with its captions and buttons, and the dictation strip above the message box (listening, transcribing, choosing how to dictate), with their error messages."
+    },
+    "voice.dictation": {
+        "label": "Settings · Dictation",
+        "where": "The Dictation card in Settings › Account: how the reader dictates in a chat's message box, and the language dictation listens for. The two ways to dictate also show in the chat when it asks the first time."
+    },
+    "voice.settings": {
+        "label": "Settings · Dictation, transcription and calls",
+        "where": "For admins, far down Settings › General: which ways to dictate are allowed, the speech-to-text server and its key, live text, and how voice calls run, with their speech server."
+    },
+    "whats-new": {
+        "label": "What’s new · Release notes",
+        "where": "What’s new, opened from the header’s Help menu: Socio’s release cards and installed plugins’ notes; the dialog that shows once after an update; and, for admins, the releases a person has seen in Settings › People."
+    }
+}

@@ -20,8 +20,8 @@ export type SaveState = {
     draft?: PageDraft;
     remote?: Page;
     status: 'saved' | 'dirty' | 'saving' | 'error' | 'conflict';
-    /** The server's reason a save failed, as it gave it. */
-    error?: string;
+    /** The error a save failed with, when it gives a reason; the view words it (useErrorText). */
+    error?: unknown;
     /** Or one of ours (`SaveProblem`), which the view words. */
     problem?: SaveProblem;
 };
@@ -185,7 +185,7 @@ export class PageAutosave {
                 const reason = !conflict && !(error instanceof SaveTimeout) && error instanceof Error && error.message;
                 this.publish({
                     status: conflict ? 'conflict' : 'error',
-                    error: reason || undefined,
+                    error: reason ? error : undefined,
                     problem: conflict
                         ? 'conflict'
                         : error instanceof SaveTimeout

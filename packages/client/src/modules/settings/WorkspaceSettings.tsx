@@ -93,11 +93,12 @@ export function WorkspaceSettings({
 
 /**
  * What the server has set up, the page's last card. Its words
- * (`settings.workspace-setup`) load on demand, like the other cards below
- * the fold, so the page's inlined dictionaries stay within the budget.
+ * (`settings.workspace-setup`, and `settings.backups` for the continuous
+ * copy's line) load on demand, like the other cards below the fold, so the
+ * page's inlined dictionaries stay within the budget.
  */
 const ServiceSetup = onDemand(
-    ['settings.workspace-setup'],
+    ['settings.workspace-setup', 'settings.backups'],
     function ServiceSetup({
         setup,
         readOnly,

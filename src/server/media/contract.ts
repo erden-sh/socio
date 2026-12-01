@@ -34,8 +34,10 @@
 import type { Message } from '@ag-ui/client';
 import { Context } from 'effect';
 
+import { withErrorParams } from '@socio/foundation/http/error-body';
 import type { ToolImageSource } from '@socio/foundation/turns/tool-images';
 import type { MessageTurn } from '@socio/foundation/turns/turn';
+import type { ErrorParams } from '@socio/shared/api-error';
 import type { TransferParties, TransferTally } from '@socio/shared/auth';
 import type { DataFileView, DataLimitsView, DataUsageView } from '@socio/shared/data-types';
 import type {
@@ -96,14 +98,20 @@ export const SPACE_UPLOAD_TYPES: ReadonlySet<string> = new Set([...MODEL_IMAGE_T
  * folders test it with `instanceof` and show its message, and the service
  * that throws it is promise code. It stays plain for now, as a tagged
  * error would change its `name` and how it prints; it becomes tagged when
- * the service's methods return Effects.
+ * the service's methods return Effects. `code` is the answer's error code
+ * (`media.<reason>`, docs/I18N.md "Error codes"), and `params` the values
+ * its English names, kept off the error's enumerable fields so no log
+ * prints them (`withErrorParams`).
  */
 export class MediaError extends Error {
     constructor(
         message: string,
         readonly status: 400 | 404 | 409 | 413 | 415 | 429 | 503 = 400,
+        readonly code?: string,
+        params?: ErrorParams,
     ) {
         super(message);
+        withErrorParams(this, params);
     }
 }
 

@@ -24,6 +24,7 @@ import {
 } from '@socio/shared/issues/issue-types';
 import { MODULE_IDS } from '@socio/shared/modules';
 
+import { useErrorText } from '../../i18n/error-text';
 import { useRouteParams, useShell } from '../../shell/shell-context';
 import { PageHeader } from '../../views/WorkspacePage';
 import { Slot } from '../context';
@@ -44,8 +45,6 @@ import { cn } from '@/lib/utils';
 
 export { issueNumber };
 
-const message = (error: unknown, fallback: string) => (error instanceof Error ? error.message : fallback);
-
 /**
  * `/issues` and `/issues/CB-12`: the team's tracker. The board (default)
  * or the list, search and filters, Select mode for batch changes, and the
@@ -59,6 +58,7 @@ export function IssuesPage({
     openIssue?: IssueDetail;
 } = {}) {
     const { t } = useTranslation(['issues', 'issues.terms']);
+    const message = useErrorText();
     const { workspace, admin } = useShell();
     const user = workspace.user;
     const navigate = useNavigate();
@@ -120,7 +120,7 @@ export function IssuesPage({
                     }),
             );
         },
-        [updateIssue, t],
+        [updateIssue, t, message],
     );
     const toggle = useCallback((number: number) => {
         setSelected((current) => {

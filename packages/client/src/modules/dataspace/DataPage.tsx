@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router';
 import { toast } from 'sonner';
 
+import { useTranslation } from '@socio/i18n/react';
 import {
     reservedUserId,
     type DataAuditEntry,
@@ -10,9 +11,11 @@ import {
     type DatasetView,
     type GrantAccess,
 } from '@socio/shared/data-types';
+import { formatNumber } from '@socio/shared/locale';
 import { MODULE_IDS } from '@socio/shared/modules';
 import type { Dot } from '@socio/shared/types';
 
+import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 import { useLiveTopic } from '../../lib/change-channel';
 import { LocalTime } from '../../lib/local-time';
@@ -20,7 +23,7 @@ import { useLoaderSeed } from '../../lib/page-loader';
 import { useShell } from '../../shell/shell-context';
 import { WorkspacePage } from '../../views/WorkspacePage';
 
-import { fieldClass, formatBytes, formatTime } from './format';
+import { fieldClass, formatTime } from './format';
 import { SharedAreas } from './SharedAreas';
 
 import { Badge } from '@/components/ui/badge';
@@ -31,55 +34,75 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 
-const failed = (e: unknown, fallback: string) => toast.error(e instanceof Error ? e.message : fallback);
-
 /** Where a dataset comes from, in a badge. */
 export function DatasetKind({ dataset }: { dataset: DatasetView }) {
+    const { t } = useTranslation(['dataspace']);
     if (dataset.plugin) {
         // A workspace dataset a service plugin writes (CB-451): admins manage it.
-        return <Badge variant="outline">Written by {dataset.plugin.name}</Badge>;
+        return <Badge variant="outline">{t('dataspace:kind.written-by', { plugin: dataset.plugin.name })}</Badge>;
     }
     if (dataset.wasWrittenBy) {
         // Its writer was uninstalled or rebound: the workspace's, bindable again.
-        return <Badge variant="outline">Was written by {dataset.wasWrittenBy.name}</Badge>;
+        return (
+            <Badge variant="outline">{t('dataspace:kind.was-written-by', { plugin: dataset.wasWrittenBy.name })}</Badge>
+        );
     }
     if (dataset.access === 'shared') {
-        return <Badge variant="secondary">Shared with {dataset.dotName ?? 'a socio'}</Badge>;
+        return (
+            <Badge variant="secondary">
+                {dataset.dotName
+                    ? t('dataspace:kind.shared-with', { socio: dataset.dotName })
+                    : t('dataspace:kind.shared-with-unknown')}
+            </Badge>
+        );
     }
     if (dataset.access === 'read' && reservedUserId(dataset.ownerUserId)) {
         // A workspace dataset a promoted app's data moved into (CB-354).
-        return <Badge variant="outline">Workspace · {dataset.dotName ?? 'a socio'}</Badge>;
+        return (
+            <Badge variant="outline">
+                {dataset.dotName
+                    ? t('dataspace:kind.workspace', { socio: dataset.dotName })
+                    : t('dataspace:kind.workspace-unknown')}
+            </Badge>
+        );
     }
     if (dataset.access === 'read') {
-        return <Badge variant="outline">Shared by {dataset.ownerName}</Badge>;
+        return <Badge variant="outline">{t('dataspace:kind.shared-by', { owner: dataset.ownerName ?? '' })}</Badge>;
     }
     if (dataset.kind === 'scratch') {
         return (
             <Badge variant="secondary">
-                {dataset.fromDeletedDot ? 'From a deleted socio' : `Scratch · ${dataset.dotName ?? 'Socio'}`}
+                {dataset.fromDeletedDot
+                    ? t('dataspace:kind.deleted-socio')
+                    : dataset.dotName
+                      ? t('dataspace:kind.scratch', { socio: dataset.dotName })
+                      : t('dataspace:kind.scratch-unknown')}
             </Badge>
         );
     }
-    return <Badge variant="outline">{dataset.sharedSpaceId ? 'Shared with a Space' : 'Dataset'}</Badge>;
+    return (
+        <Badge variant="outline">
+            {dataset.sharedSpaceId ? t('dataspace:kind.space') : t('dataspace:kind.dataset')}
+        </Badge>
+    );
 }
 
 function UsageBar({ used, max }: { used: number; max: number }) {
+    const { t } = useTranslation(['dataspace']);
     const share = Math.min(100, Math.round((used / Math.max(max, 1)) * 100));
     return (
         <div className="grid gap-1">
             <div
                 className="h-2 overflow-hidden rounded-full bg-muted"
                 role="meter"
-                aria-label="Data space used"
+                aria-label={t('dataspace:usage.label')}
                 aria-valuenow={share}
                 aria-valuemin={0}
                 aria-valuemax={100}
             >
                 <div className="h-full rounded-full bg-primary" style={{ width: `${share}%` }} />
             </div>
-            <small className="text-xs text-muted-foreground">
-                {formatBytes(used)} of {formatBytes(max)} used ({share}%)
-            </small>
+            <small className="text-xs text-muted-foreground">{t('dataspace:usage.line', { used, max, share })}</small>
         </div>
     );
 }
@@ -95,6 +118,13 @@ export function DataPage({
     /** The page's loader data: shown at once, with no second read. */
     initial?: DataSpaceState;
 } = {}) {
+    const { t } = useTranslation(['dataspace', 'dataspace.page']);
+    const message = useErrorText();
+    // The latest t and wording, for callbacks and effects that shouldn't run again when the language changes.
+    const latestT = useRef(t);
+    latestT.current = t;
+    const latestMessage = useRef(message);
+    latestMessage.current = message;
     const shell = useShell();
     const [params, setParams] = useSearchParams();
     const tab = params.get('tab') ?? 'datasets';
@@ -107,7 +137,7 @@ export function DataPage({
             // Files are listed on Media; this page shows their count.
             api<DataSpaceState>('/data?files=false')
                 .then(setState)
-                .catch((e) => failed(e, 'Could not load your data.')),
+                .catch((e) => toast.error(latestMessage.current(e, latestT.current('dataspace.page:load-failed')))),
         [],
     );
     useLiveTopic('data', load);
@@ -122,7 +152,7 @@ export function DataPage({
         if (tab === 'audit') {
             void api<DataAuditEntry[]>('/data/audit')
                 .then(setAudit)
-                .catch((e) => failed(e, 'Could not load the audit trail.'));
+                .catch((e) => toast.error(latestMessage.current(e, latestT.current('dataspace.page:audit-failed'))));
         }
     }, [tab]);
     const dots = shell.workspace.dots;
@@ -130,8 +160,8 @@ export function DataPage({
         <WorkspacePage
             slot="data-page"
             module={MODULE_IDS.data}
-            title="Data"
-            description="What your socios keep for you: datasets and files that outlast a conversation. It is yours: browse, export and delete it, and choose which socio may use what."
+            title={t('dataspace:title')}
+            description={t('dataspace.page:description')}
         >
             {state && (
                 <div className="mb-4 max-w-md">
@@ -144,15 +174,15 @@ export function DataPage({
                 className="gap-4"
             >
                 <TabsList
-                    aria-label="Data"
+                    aria-label={t('dataspace.page:tabs.label')}
                     className="max-w-full flex-wrap justify-start gap-1 group-data-[orientation=horizontal]/tabs:h-auto"
                 >
-                    <TabsTrigger value="datasets">Datasets</TabsTrigger>
-                    <TabsTrigger value="files">Files</TabsTrigger>
-                    <TabsTrigger value="shared">Shared with socios</TabsTrigger>
-                    <TabsTrigger value="dots">Socio access</TabsTrigger>
-                    <TabsTrigger value="audit">Audit</TabsTrigger>
-                    <TabsTrigger value="usage">Usage</TabsTrigger>
+                    <TabsTrigger value="datasets">{t('dataspace.page:tabs.datasets')}</TabsTrigger>
+                    <TabsTrigger value="files">{t('dataspace.page:tabs.files')}</TabsTrigger>
+                    <TabsTrigger value="shared">{t('dataspace.page:tabs.shared')}</TabsTrigger>
+                    <TabsTrigger value="dots">{t('dataspace.page:tabs.dots')}</TabsTrigger>
+                    <TabsTrigger value="audit">{t('dataspace.page:tabs.audit')}</TabsTrigger>
+                    <TabsTrigger value="usage">{t('dataspace.page:tabs.usage')}</TabsTrigger>
                 </TabsList>
                 <TabsContent value="datasets">
                     {state ? <Datasets state={state} reload={load} /> : <Skeleton className="h-32" />}
@@ -178,6 +208,10 @@ export function DataPage({
 }
 
 function Datasets({ state, reload }: { state: DataSpaceState; reload: () => void }) {
+    const { t } = useTranslation(['dataspace', 'dataspace.page']);
+    const message = useErrorText();
+    const latestT = useRef(t);
+    latestT.current = t;
     const [name, setName] = useState('');
     const [creating, setCreating] = useState(false);
     const create = async (event: FormEvent) => {
@@ -191,7 +225,7 @@ function Datasets({ state, reload }: { state: DataSpaceState; reload: () => void
             setName('');
             reload();
         } catch (e) {
-            failed(e, 'Could not create the dataset.');
+            toast.error(message(e, latestT.current('dataspace.page:datasets.create-failed')));
         } finally {
             setCreating(false);
         }
@@ -199,42 +233,41 @@ function Datasets({ state, reload }: { state: DataSpaceState; reload: () => void
     return (
         <Card>
             <CardHeader>
-                <CardTitle>Datasets</CardTitle>
-                <CardDescription>
-                    Each socio has a scratch dataset for you, created the first time it needs one. Other datasets a
-                    socio uses only with your grant.
-                </CardDescription>
+                <CardTitle>{t('dataspace.page:datasets.title')}</CardTitle>
+                <CardDescription>{t('dataspace.page:datasets.description')}</CardDescription>
                 <CardAction>
                     <form className="flex gap-2" onSubmit={create}>
                         <Input
-                            aria-label="New dataset name"
-                            placeholder="New dataset"
+                            aria-label={t('dataspace.page:datasets.new-label')}
+                            placeholder={t('dataspace.page:datasets.new-placeholder')}
                             value={name}
                             maxLength={80}
                             onChange={(event) => setName(event.target.value)}
                         />
                         <Button type="submit" disabled={creating || !name.trim()}>
-                            <Plus /> Create
+                            <Plus /> {t('dataspace.page:datasets.create')}
                         </Button>
                     </form>
                 </CardAction>
             </CardHeader>
             <CardContent>
                 {!state.datasets.length ? (
-                    <p className="text-sm text-muted-foreground">
-                        Nothing yet. Ask a socio to keep track of something, and its scratch dataset shows up here.
-                    </p>
+                    <p className="text-sm text-muted-foreground">{t('dataspace.page:datasets.empty')}</p>
                 ) : (
                     <Table>
                         <TableHeader>
                             <TableRow>
-                                <TableHead>Name</TableHead>
-                                <TableHead>Kind</TableHead>
-                                <TableHead className="text-right">Tables</TableHead>
-                                <TableHead className="text-right">Size</TableHead>
+                                <TableHead>{t('dataspace.page:datasets.name')}</TableHead>
+                                <TableHead>{t('dataspace.page:datasets.kind')}</TableHead>
+                                <TableHead className="text-right">{t('dataspace.page:datasets.tables')}</TableHead>
+                                <TableHead className="text-right">{t('dataspace.page:datasets.size')}</TableHead>
                                 {/* On a phone the dataset's page shows these (CB-262). */}
-                                <TableHead className="hidden sm:table-cell">Retention</TableHead>
-                                <TableHead className="hidden sm:table-cell">Updated</TableHead>
+                                <TableHead className="hidden sm:table-cell">
+                                    {t('dataspace.page:datasets.retention')}
+                                </TableHead>
+                                <TableHead className="hidden sm:table-cell">
+                                    {t('dataspace.page:datasets.updated')}
+                                </TableHead>
                             </TableRow>
                         </TableHeader>
                         <TableBody>
@@ -251,10 +284,16 @@ function Datasets({ state, reload }: { state: DataSpaceState; reload: () => void
                                     <TableCell>
                                         <DatasetKind dataset={dataset} />
                                     </TableCell>
-                                    <TableCell className="text-right">{dataset.tableCount}</TableCell>
-                                    <TableCell className="text-right">{formatBytes(dataset.sizeBytes)}</TableCell>
+                                    <TableCell className="text-right">{formatNumber(dataset.tableCount)}</TableCell>
+                                    <TableCell className="text-right">
+                                        {t('dataspace:size', { size: dataset.sizeBytes })}
+                                    </TableCell>
                                     <TableCell className="hidden sm:table-cell">
-                                        {dataset.retentionDays ? `${dataset.retentionDays} days` : 'Keep'}
+                                        {dataset.retentionDays
+                                            ? t('dataspace.page:datasets.retention-days', {
+                                                  count: dataset.retentionDays,
+                                              })
+                                            : t('dataspace.page:datasets.keep')}
                                     </TableCell>
                                     <TableCell className="hidden sm:table-cell">
                                         <LocalTime value={dataset.updatedAt} format={formatTime} />
@@ -271,38 +310,37 @@ function Datasets({ state, reload }: { state: DataSpaceState; reload: () => void
 
 /** Files moved to the Media page (CB-54); the tab points there. */
 function Files({ count }: { count: number }) {
+    const { t } = useTranslation(['dataspace.page']);
     return (
         <Card data-slot="data-files-moved">
             <CardHeader>
-                <CardTitle>Files</CardTitle>
-                <CardDescription>
-                    Files and chat attachments are in Media: browse and preview them, upload, move and delete, and
-                    choose which socios may read a folder.
-                </CardDescription>
+                <CardTitle>{t('dataspace.page:files.title')}</CardTitle>
+                <CardDescription>{t('dataspace.page:files.description')}</CardDescription>
                 <CardAction>
                     <Button asChild>
-                        <Link to="/media">Open Media</Link>
+                        <Link to="/media">{t('dataspace.page:files.open')}</Link>
                     </Button>
                 </CardAction>
             </CardHeader>
             <CardContent>
-                <p className="text-sm text-muted-foreground">
-                    {count === 1 ? '1 file' : `${count} files`}, encrypted at rest. Each socio writes in its own folder
-                    unless you grant it another.
-                </p>
+                <p className="text-sm text-muted-foreground">{t('dataspace.page:files.count', { count })}</p>
             </CardContent>
         </Card>
     );
 }
 
 function DotAccess({ state, dots, reload }: { state: DataSpaceState; dots: Dot[]; reload: () => void }) {
+    const { t } = useTranslation(['dataspace', 'dataspace.page']);
+    const message = useErrorText();
+    const latestT = useRef(t);
+    latestT.current = t;
     const own = state.datasets.filter((dataset) => dataset.access === 'owner');
     const save = async (body: Record<string, unknown>) => {
         try {
             await api('/data/grants', 'PUT', body);
             reload();
         } catch (e) {
-            failed(e, 'Could not save the grant.');
+            toast.error(message(e, latestT.current('dataspace.page:dots.save-failed')));
         }
     };
     const revoke = async (id: string) => {
@@ -310,7 +348,7 @@ function DotAccess({ state, dots, reload }: { state: DataSpaceState; dots: Dot[]
             await api(`/data/grants/${id}`, 'DELETE');
             reload();
         } catch (e) {
-            failed(e, 'Could not remove the grant.');
+            toast.error(message(e, latestT.current('dataspace.page:dots.remove-failed')));
         }
     };
     return (
@@ -322,12 +360,11 @@ function DotAccess({ state, dots, reload }: { state: DataSpaceState; dots: Dot[]
                         <CardHeader>
                             <CardTitle>{dot.name}</CardTitle>
                             <CardDescription>
-                                Its scratch dataset and its own folder (dots/{dot.id}/) are always its own. Everything
-                                else needs a grant from you.
+                                {t('dataspace.page:dots.description', { folder: `dots/${dot.id}/` })}
                             </CardDescription>
                             <CardAction>
                                 <Button variant="outline" size="sm" asChild>
-                                    <Link to={`/approvals?dot=${dot.id}`}>Approval policies</Link>
+                                    <Link to={`/approvals?dot=${dot.id}`}>{t('dataspace.page:dots.policies')}</Link>
                                 </Button>
                             </CardAction>
                         </CardHeader>
@@ -340,12 +377,12 @@ function DotAccess({ state, dots, reload }: { state: DataSpaceState; dots: Dot[]
                                 >
                                     <span className="font-medium">
                                         {grant.datasetName
-                                            ? `Dataset “${grant.datasetName}”`
-                                            : `Folder ${grant.folder}`}
+                                            ? t('dataspace.page:dots.grant-dataset', { name: grant.datasetName })
+                                            : t('dataspace.page:dots.grant-folder', { folder: grant.folder ?? '' })}
                                     </span>
                                     <select
                                         data-slot="grant-access"
-                                        aria-label="Access"
+                                        aria-label={t('dataspace:access.label')}
                                         className={fieldClass}
                                         value={grant.access}
                                         onChange={(event) =>
@@ -358,15 +395,17 @@ function DotAccess({ state, dots, reload }: { state: DataSpaceState; dots: Dot[]
                                             })
                                         }
                                     >
-                                        <option value="read">Read</option>
-                                        <option value="write">Read and write</option>
+                                        <option value="read">{t('dataspace:access.read')}</option>
+                                        <option value="write">{t('dataspace:access.write')}</option>
                                     </select>
                                     <Button variant="ghost" size="sm" onClick={() => void revoke(grant.id)}>
-                                        Remove
+                                        {t('dataspace.page:dots.remove')}
                                     </Button>
                                 </div>
                             ))}
-                            {!grants.length && <p className="text-sm text-muted-foreground">No grants.</p>}
+                            {!grants.length && (
+                                <p className="text-sm text-muted-foreground">{t('dataspace.page:dots.none')}</p>
+                            )}
                             <GrantForm
                                 dot={dot}
                                 datasets={own.filter((dataset) => dataset.scratchForDotId !== dot.id)}
@@ -389,6 +428,7 @@ function GrantForm({
     datasets: DatasetView[];
     onSave: (body: Record<string, unknown>) => Promise<void>;
 }) {
+    const { t } = useTranslation(['dataspace', 'dataspace.page']);
     const [target, setTarget] = useState('');
     const [folder, setFolder] = useState('');
     const [access, setAccess] = useState<GrantAccess>('read');
@@ -412,23 +452,23 @@ function GrantForm({
         >
             <select
                 data-slot="grant-target"
-                aria-label={`Give ${dot.name} access to`}
+                aria-label={t('dataspace.page:dots.target-label', { socio: dot.name })}
                 className={fieldClass}
                 value={target}
                 onChange={(event) => setTarget(event.target.value)}
             >
-                <option value="">Give access to…</option>
+                <option value="">{t('dataspace.page:dots.target-placeholder')}</option>
                 {datasets.map((dataset) => (
                     <option key={dataset.id} value={dataset.id}>
                         {dataset.name}
                     </option>
                 ))}
-                <option value="__folder">A folder of files…</option>
+                <option value="__folder">{t('dataspace.page:dots.target-folder')}</option>
             </select>
             {target === '__folder' && (
                 <Input
-                    aria-label="Folder"
-                    placeholder="reports/"
+                    aria-label={t('dataspace.page:dots.folder')}
+                    placeholder={t('dataspace.page:dots.folder-placeholder')}
                     className="w-48"
                     value={folder}
                     onChange={(event) => setFolder(event.target.value)}
@@ -436,54 +476,66 @@ function GrantForm({
             )}
             <select
                 data-slot="grant-new-access"
-                aria-label="Access"
+                aria-label={t('dataspace:access.label')}
                 className={fieldClass}
                 value={access}
                 onChange={(event) => setAccess(event.target.value as GrantAccess)}
             >
-                <option value="read">Read</option>
-                <option value="write">Read and write</option>
+                <option value="read">{t('dataspace:access.read')}</option>
+                <option value="write">{t('dataspace:access.write')}</option>
             </select>
             <Button type="submit" size="sm" disabled={!target || (target === '__folder' && !folder.trim())}>
-                Grant
+                {t('dataspace.page:dots.grant')}
             </Button>
         </form>
     );
 }
 
-const ACTOR: Record<DataAuditEntry['actorKind'], string> = {
-    user: 'You',
-    dot: 'Socio',
-    token: 'Computer',
-    system: 'Socio',
-    plugin: 'Plugin',
-};
+/** Who did it, as the audit trail says: a socio (or its computer) by name, else the kind. */
+function useActor() {
+    const { t } = useTranslation(['dataspace']);
+    return (entry: DataAuditEntry) => {
+        switch (entry.actorKind) {
+            case 'dot':
+                return entry.dotName ?? t('dataspace:audit.deleted');
+            case 'token':
+                return entry.dotName
+                    ? t('dataspace:audit.computer', { socio: entry.dotName })
+                    : t('dataspace:audit.deleted-computer');
+            case 'user':
+                return t('dataspace:audit.you');
+            case 'plugin':
+                return t('dataspace:audit.plugin');
+            default:
+                return t('dataspace:audit.system');
+        }
+    };
+}
 
 export function AuditTable({ entries }: { entries: DataAuditEntry[] }) {
+    const { t } = useTranslation(['dataspace']);
+    const actor = useActor();
     if (!entries.length) {
-        return <p className="text-sm text-muted-foreground">Nothing recorded yet.</p>;
+        return <p className="text-sm text-muted-foreground">{t('dataspace:audit.empty')}</p>;
     }
     return (
         <Table data-slot="data-audit">
             <TableHeader>
                 <TableRow>
-                    <TableHead>When</TableHead>
-                    <TableHead>Who</TableHead>
-                    <TableHead>Action</TableHead>
-                    <TableHead>On</TableHead>
-                    <TableHead>Outcome</TableHead>
-                    <TableHead>Detail</TableHead>
+                    <TableHead>{t('dataspace:audit.when')}</TableHead>
+                    <TableHead>{t('dataspace:audit.who')}</TableHead>
+                    <TableHead>{t('dataspace:audit.action')}</TableHead>
+                    <TableHead>{t('dataspace:audit.on')}</TableHead>
+                    <TableHead>{t('dataspace:audit.outcome')}</TableHead>
+                    <TableHead>{t('dataspace:audit.detail')}</TableHead>
                 </TableRow>
             </TableHeader>
             <TableBody>
                 {entries.map((entry) => (
                     <TableRow key={entry.id}>
                         <TableCell className="whitespace-nowrap">{formatTime(entry.createdAt)}</TableCell>
-                        <TableCell>
-                            {entry.actorKind === 'dot' || entry.actorKind === 'token'
-                                ? `${entry.dotName ?? 'A deleted socio'}${entry.actorKind === 'token' ? ' (computer)' : ''}`
-                                : ACTOR[entry.actorKind]}
-                        </TableCell>
+                        <TableCell>{actor(entry)}</TableCell>
+                        {/* The server's name for the action (read_rows, grant): data, as stored. */}
                         <TableCell>{entry.action.replace(/_/g, ' ')}</TableCell>
                         <TableCell className="max-w-48 truncate">{entry.target}</TableCell>
                         <TableCell>
@@ -496,7 +548,7 @@ export function AuditTable({ entries }: { entries: DataAuditEntry[] }) {
                                           : 'destructive'
                                 }
                             >
-                                {entry.outcome}
+                                {t(`dataspace:audit.outcomes.${entry.outcome}`)}
                             </Badge>
                         </TableCell>
                         <TableCell className="max-w-80 truncate text-muted-foreground" title={entry.detail ?? ''}>
@@ -510,29 +562,40 @@ export function AuditTable({ entries }: { entries: DataAuditEntry[] }) {
 }
 
 function Usage({ state }: { state: DataSpaceState }) {
+    const { t } = useTranslation(['dataspace', 'dataspace.page']);
     const { limits, own, all } = state.usage;
     return (
         <div className="grid gap-4">
             <Card>
                 <CardHeader>
-                    <CardTitle>Your usage</CardTitle>
-                    <CardDescription>Limits apply to every socio, approvals or not.</CardDescription>
+                    <CardTitle>{t('dataspace.page:usage.title')}</CardTitle>
+                    <CardDescription>{t('dataspace.page:usage.description')}</CardDescription>
                 </CardHeader>
                 <CardContent className="grid gap-3 text-sm">
                     <UsageBar used={own.totalBytes} max={limits.userMaxBytes} />
                     <ul className="grid gap-1 text-muted-foreground" data-slot="data-limits">
                         <li>
-                            {own.datasets} dataset(s), {formatBytes(own.datasetBytes)}; {own.files} file(s),{' '}
-                            {formatBytes(own.fileBytes)}
+                            {t('dataspace.page:usage.own', {
+                                datasets: t('dataspace.page:usage.own-datasets', {
+                                    count: own.datasets,
+                                    size: own.datasetBytes,
+                                }),
+                                files: t('dataspace.page:usage.own-files', { count: own.files, size: own.fileBytes }),
+                            })}
                         </li>
                         <li>
-                            Each dataset up to {formatBytes(limits.datasetMaxBytes)}; files up to{' '}
-                            {formatBytes(limits.fileMaxBytes)}
+                            {t('dataspace.page:usage.each', {
+                                dataset: limits.datasetMaxBytes,
+                                file: limits.fileMaxBytes,
+                            })}
                         </li>
-                        <li>Up to {limits.maxDatasets} datasets besides the socios’ scratch datasets</li>
+                        <li>{t('dataspace.page:usage.max-datasets', { count: limits.maxDatasets })}</li>
                         <li>
-                            Queries stop after {limits.queryTimeoutMs / 1000} s and return at most {limits.queryMaxRows}{' '}
-                            rows; a socio makes at most {limits.statementsPerMinute} data operations a minute
+                            {t('dataspace.page:usage.queries', {
+                                timeout: limits.queryTimeoutMs,
+                                rows: limits.queryMaxRows,
+                                statements: limits.statementsPerMinute,
+                            })}
                         </li>
                     </ul>
                 </CardContent>
@@ -540,35 +603,45 @@ function Usage({ state }: { state: DataSpaceState }) {
             {all && (
                 <Card data-slot="data-usage-all">
                     <CardHeader>
-                        <CardTitle>Everyone’s usage</CardTitle>
-                        <CardDescription>
-                            Admins see how much each person uses, never what is in it. What people delete is kept, and
-                            so are the earlier versions of files they replace; neither counts toward their quota.
-                        </CardDescription>
+                        <CardTitle>{t('dataspace.page:usage.all.title')}</CardTitle>
+                        <CardDescription>{t('dataspace.page:usage.all.description')}</CardDescription>
                     </CardHeader>
                     <CardContent>
                         <Table>
                             <TableHeader>
                                 <TableRow>
-                                    <TableHead>Person</TableHead>
-                                    <TableHead className="text-right">Datasets</TableHead>
-                                    <TableHead className="text-right">Files</TableHead>
-                                    <TableHead className="text-right">Used</TableHead>
-                                    <TableHead className="text-right">Deleted, kept</TableHead>
+                                    <TableHead>{t('dataspace.page:usage.all.person')}</TableHead>
+                                    <TableHead className="text-right">
+                                        {t('dataspace.page:usage.all.datasets')}
+                                    </TableHead>
+                                    <TableHead className="text-right">{t('dataspace.page:usage.all.files')}</TableHead>
+                                    <TableHead className="text-right">{t('dataspace.page:usage.all.used')}</TableHead>
+                                    <TableHead className="text-right">
+                                        {t('dataspace.page:usage.all.deleted')}
+                                    </TableHead>
                                 </TableRow>
                             </TableHeader>
                             <TableBody>
                                 {all.map((entry) => (
                                     <TableRow key={entry.userId}>
                                         <TableCell>{entry.userName}</TableCell>
-                                        <TableCell className="text-right">{entry.datasets}</TableCell>
-                                        <TableCell className="text-right">{entry.files}</TableCell>
-                                        <TableCell className="text-right">{formatBytes(entry.totalBytes)}</TableCell>
+                                        <TableCell className="text-right">{formatNumber(entry.datasets)}</TableCell>
+                                        <TableCell className="text-right">{formatNumber(entry.files)}</TableCell>
+                                        <TableCell className="text-right">
+                                            {t('dataspace:size', { size: entry.totalBytes })}
+                                        </TableCell>
                                         <TableCell
                                             className="text-right"
-                                            title={`${entry.deletedDatasets ?? 0} datasets, ${entry.deletedFiles ?? 0} files`}
+                                            title={t('dataspace.page:usage.all.deleted-title', {
+                                                datasets: t('dataspace.page:usage.all.deleted-datasets', {
+                                                    count: entry.deletedDatasets ?? 0,
+                                                }),
+                                                files: t('dataspace.page:usage.all.deleted-files', {
+                                                    count: entry.deletedFiles ?? 0,
+                                                }),
+                                            })}
                                         >
-                                            {formatBytes(entry.deletedBytes ?? 0)}
+                                            {t('dataspace:size', { size: entry.deletedBytes ?? 0 })}
                                         </TableCell>
                                     </TableRow>
                                 ))}

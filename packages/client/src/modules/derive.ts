@@ -1,10 +1,15 @@
 import { AppWindow, Puzzle, type LucideIcon } from 'lucide-react';
 import type { ComponentType } from 'react';
 
+import { SOURCE_LOCALE } from '@socio/i18n/registry';
+import { formatNumber } from '@socio/shared/locale';
+
 import type {
     ClientModule,
+    ModuleAccessContext,
     ModuleContext,
     ModuleId,
+    ModuleKeywordsKey,
     ModuleTarget,
     PaletteCommand,
     SidebarSection,
@@ -21,7 +26,7 @@ import type {
  */
 
 /** Whether this user may use the module (see `ModuleAccess`). */
-export function canUse(module: ClientModule, context: ModuleContext) {
+export function canUse(module: ClientModule, context: ModuleAccessContext) {
     const { access } = module;
     if (!access) {
         return true;
@@ -33,22 +38,36 @@ export function canUse(module: ClientModule, context: ModuleContext) {
 }
 
 /** The modules this user may use, in order. */
-export function visibleModules(modules: readonly ClientModule[], context: ModuleContext) {
+export function visibleModules(modules: readonly ClientModule[], context: ModuleAccessContext) {
     return modules.filter((module) => canUse(module, context)).sort((a, b) => a.order - b.order);
 }
 
+/**
+ * A module's words, in the person's language: its manifest holds keys,
+ * put in words with `context.t` (`useModuleContext`'s, at each render).
+ */
 export const moduleTitle = (module: ClientModule, context: ModuleContext) =>
-    (!context.admin && module.memberTitle) || module.title;
+    context.t((!context.admin && module.memberTitle) || module.title);
 
 export const moduleDescription = (module: ClientModule, context: ModuleContext) =>
-    (!context.admin && module.memberDescription) || module.description;
+    context.t((!context.admin && module.memberDescription) || module.description);
+
+/**
+ * A palette command's search words: the person's language's and en-US's,
+ * so English words find it in every locale. Each is one string of words
+ * (`modules.details:keywords.*`); the palette matches within it.
+ */
+export const searchWords = (context: ModuleContext, key: ModuleKeywordsKey) => [
+    ...new Set([context.t(key), context.t(key, { lng: SOURCE_LOCALE })]),
+];
 
 export const moduleTarget = (module: ClientModule, context: ModuleContext): ModuleTarget =>
     typeof module.opens === 'function' ? module.opens(context) : module.opens;
 
+/** A badge as shown: a count in the person's number format, or the module's words. */
 const badgeText = (module: ClientModule, context: ModuleContext) => {
     const badge = module.badge?.(context);
-    return badge === undefined ? undefined : String(badge);
+    return typeof badge === 'number' ? formatNumber(badge) : badge;
 };
 
 /** A module as the sidebar, launcher and palette show it to one user. */
@@ -57,6 +76,7 @@ export interface ModuleEntry {
     id: ModuleId | `app:${string}` | `plugin:${string}`;
     label: string;
     title: string;
+    /** In words where `modules.details` is in (Home, the palette); the sidebar doesn't show it. */
     description: string;
     icon: LucideIcon;
     tone: Tone;
@@ -70,7 +90,7 @@ function entry(module: ClientModule, context: ModuleContext): ModuleEntry {
     return {
         id: module.id,
         // Members' names win over the sidebar's short label (Skills).
-        label: (!context.admin && module.memberTitle) || module.navLabel || title,
+        label: !context.admin && module.memberTitle ? title : module.navLabel ? context.t(module.navLabel) : title,
         title,
         description: moduleDescription(module, context),
         icon: module.icon,
@@ -93,7 +113,9 @@ export function workspaceAppEntries(context: ModuleContext): ModuleEntry[] {
         title: app.name,
         description:
             app.description ||
-            `A workspace app from ${app.dotName}${app.owner ? '' : app.sharedSpaceName ? `, shared with ${app.sharedSpaceName}` : ''}.`,
+            (!app.owner && app.sharedSpaceName
+                ? context.t('modules.details:workspace-app-shared', { socio: app.dotName, space: app.sharedSpaceName })
+                : context.t('modules.details:workspace-app', { socio: app.dotName })),
         icon: AppWindow,
         tone: 'violet',
         opens: { path: `/apps/${encodeURIComponent(app.id)}/open` },
@@ -176,7 +198,7 @@ export function moduleCommands(modules: readonly ClientModule[], context: Module
             const { title, description, icon, opens, label } = entry(module, context);
             return {
                 id: `module:${module.id}`,
-                label: `Go to ${title}`,
+                label: context.t('modules.details:go-to', { title }),
                 group: 'Go to',
                 keywords: [label, description, module.id],
                 icon,
@@ -185,7 +207,7 @@ export function moduleCommands(modules: readonly ClientModule[], context: Module
         });
     const apps = [...workspaceAppEntries(context), ...pluginEntries(context)].map((app): PaletteCommand => ({
         id: app.id,
-        label: `Open ${app.title}`,
+        label: context.t('modules.details:open', { title: app.title }),
         group: 'Apps',
         keywords: [app.title, app.description],
         icon: app.icon,

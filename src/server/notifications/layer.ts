@@ -19,6 +19,8 @@ import { Context, Effect, Layer } from 'effect';
 
 import type { DataKeyring } from '@socio/foundation/keys/secret-box';
 
+import type { ServerTextShape } from '../i18n/contract.js';
+
 import {
     AppDeliveries,
     DEFAULT_PUSH_HOSTS,
@@ -51,6 +53,8 @@ export interface NotificationsDeps {
     readonly web: ImageReader;
     /** Operational lines only. */
     readonly log: (line: string) => void;
+    /** The words notifications are written in, in each recipient's language (i18n's `createServerText`). */
+    readonly text: ServerTextShape;
 }
 
 /**
@@ -79,6 +83,7 @@ export function makeNotificationService(
         dailyLimits: deps.config.notificationLimits,
         web: deps.web,
         log: deps.log,
+        text: deps.text,
     });
 }
 

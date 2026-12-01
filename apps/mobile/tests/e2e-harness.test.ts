@@ -250,6 +250,8 @@ describe('servers.mjs', () => {
             OPENAI_API_KEY: 'unused',
             ROOMS_ENABLED: 'true',
         });
+        // The default wire API, the Responses API, as production uses.
+        expect(first.env).not.toHaveProperty('OPENAI_WIRE_API');
         // Built from scratch: no key from the shell.
         expect(Object.keys(first.env).filter((name) => /KEY|TOKEN/.test(name))).toEqual([
             'OPENAI_API_KEY',
@@ -1290,6 +1292,32 @@ describe('Google and Apple on the local servers (CB-570)', async () => {
             SOCIO_CLOUD_ENROLLMENT_TOKEN: 'iat_x',
         });
         expect(env({ port: 4351, home: '/tmp/x', modelPort: 4550 })).not.toHaveProperty('SOCIO_CLOUD_ISSUER');
+    });
+
+    it('--social-code gives workspace A alone a mail sink, and the outbox reads the 6 digits', async () => {
+        const { socialCodeIn, outbox: read } = await import('../e2e/web-side.mjs');
+        const { seedPlan: plan, BEN_SOCIAL_ACCOUNT } = await import('../e2e/servers.mjs');
+        expect(parse(['--social']).socialCode).toBe(false);
+        expect(parse(['--social', '--social-code']).socialCode).toBe(true);
+        expect(() => parse(['--social-code'])).toThrow(/--social/);
+        const mail = env({ port: 4351, home: '/tmp/x', modelPort: 4550, mail: { smtpPort: 2526 } });
+        expect(mail).toMatchObject({ SMTP_URL: 'smtp://127.0.0.1:2526', SMTP_FROM: 'socio@example.test' });
+        expect(mail.TELEGRAM_BOT_TOKEN).toBe('');
+        const [a, b] = plan({ ports: [4351, 4352], modelPort: 4550, dir: '/tmp/x', mails: [{ smtpPort: 2526 }] });
+        expect(a?.env.SMTP_URL).toBe('smtp://127.0.0.1:2526');
+        expect(b?.env.SMTP_URL).toBeUndefined();
+        // The server's email (social-auto-link.ts): the code on its own line, 3 and 3.
+        const text = [
+            'Enter this code to add Google sign-in to your Socio account at http://localhost:4351:',
+            '482 913',
+            "It works for 10 minutes. If this wasn't you, ignore this email.",
+        ].join('\n\n');
+        expect(socialCodeIn(text)).toBe('482913');
+        expect(socialCodeIn('Your sign-in code is QRST-6789.')).toBeNull();
+        const sent = read({ mail: [{ to: 'ben@example.test', subject: 's', text, at: 0 }] }, null);
+        expect(sent).toEqual({ mail: [expect.objectContaining({ socialCode: '482913', code: null })], telegram: [] });
+        // Made up, and linked to nothing: its address is Ben's.
+        expect(BEN_SOCIAL_ACCOUNT).toBe('ben');
     });
 
     it('--reports shares the fake cloud, which grants reports:write and names itself the collector (CB-382)', async () => {

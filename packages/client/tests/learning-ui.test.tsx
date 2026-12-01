@@ -13,7 +13,7 @@ import {
 import type { LearningSeamView } from '@socio/shared/learning';
 import type { WorkspaceState } from '@socio/shared/types';
 
-import { LearningView, ScopeSettings, runLine, triageLine } from '../src/modules/learning/LearningView';
+import { LearningView, ScopeSettings, useRunLine, useTriageLine } from '../src/modules/learning/LearningView';
 import { CurrentUser } from '../src/shell/current-user';
 import { ShellContext, type Shell } from '../src/shell/shell-context';
 
@@ -374,7 +374,20 @@ it('shows Learning’s triage on the seam, and lets an admin label a conversatio
     expect(writes).toEqual([{ path: '/api/learning/threads/t1/triage', body: { label: 'one-off' } }]);
 });
 
+/** The page's line makers, in en-US, from a component that renders nothing. */
+function lineMakers() {
+    const made: { runLine?: ReturnType<typeof useRunLine>; triageLine?: ReturnType<typeof useTriageLine> } = {};
+    function Probe() {
+        made.runLine = useRunLine();
+        made.triageLine = useTriageLine();
+        return null;
+    }
+    act(() => root.render(<Probe />));
+    return { runLine: made.runLine!, triageLine: made.triageLine! };
+}
+
 it('says what a run left out and what it used', () => {
+    const { runLine, triageLine } = lineMakers();
     const run = {
         id: 'r',
         trigger: 'intent',
@@ -391,7 +404,7 @@ it('says what a run left out and what it used', () => {
         error: null,
     } as const;
     expect(runLine(run)).toBe(
-        ' Last run: succeeded (intent), 1 proposal, 2 dropped (1 judged a repeat by the model, 1 judged private by the model), 3 conversations left out by triage, 1,234 tokens, $0.0123.',
+        'Last run: succeeded (intent), 1 proposal, 2 dropped (1 judged a repeat by the model, 1 judged private by the model), 3 conversations left out by triage, 1,234 tokens, $0.0123.',
     );
     // Runs from before CB-200 have none of it.
     expect(
@@ -404,7 +417,7 @@ it('says what a run left out and what it used', () => {
             outputTokens: undefined as never,
             costUsd: undefined as never,
         }),
-    ).toBe(' Last run: succeeded (intent), 1 proposal.');
+    ).toBe('Last run: succeeded (intent), 1 proposal.');
     expect(
         triageLine({
             label: 'repeatable',

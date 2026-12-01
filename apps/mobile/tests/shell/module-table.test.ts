@@ -12,13 +12,22 @@ import { SYMBOLS } from '../../src/ui/symbols';
 // The module table (src/shell/modules.ts) against the web's modules: each
 // client module file (packages/client/src/modules/*/module.ts*, an input of
 // the app's test task) read as text, its ClientModule's
-// own id, title, memberTitle, navLabel, icon and tone. Every icon must exist in
+// own id, title, memberTitle, navLabel, icon and tone. Its words are keys of
+// the web's `modules` namespace, read in en-US. Every icon must exist in
 // lucide-react-native 1.80.0, the app's, and src/screens/module-icons.ts must
 // map it to the app's name for it (src/ui/symbols.ts), lucide's file name.
 
 const app = join(import.meta.dirname, '../..');
 const modules = join(app, '../../packages/client/src/modules');
 const lucide = join(app, 'node_modules/lucide-react-native');
+/** The web's en-US module words: a manifest names them by key (`modules:title.chat`). */
+const moduleWords = JSON.parse(
+    readFileSync(join(app, '../../packages/i18n/locales/en-US/modules.json'), 'utf8'),
+) as Record<string, Record<string, string>>;
+const english = (key: string) => {
+    const [group, id] = key.replace(/^modules:/, '').split('.') as [string, string];
+    return moduleWords[group]?.[id];
+};
 
 interface WebModule {
     file: string;
@@ -53,9 +62,9 @@ function readModule(file: string): WebModule {
     return {
         file,
         id: MODULE_IDS[id as keyof typeof MODULE_IDS],
-        title: string('title')!,
-        memberTitle: string('memberTitle'),
-        navLabel: string('navLabel'),
+        title: english(string('title')!)!,
+        memberTitle: string('memberTitle') && english(string('memberTitle')!),
+        navLabel: string('navLabel') && english(string('navLabel')!),
         icon: icon!,
         tone: string('tone')!,
     };

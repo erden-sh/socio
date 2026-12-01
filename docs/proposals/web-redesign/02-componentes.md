@@ -4,7 +4,7 @@ Propuesta para revisión · [Programa](../WEB-REDESIGN.md) · [Plan](plans/02-co
 
 ## Resultado
 
-Diseño puede comparar componentes funcionales antes de decidir cómo se usarán en cada vista. Socio y otros proyectos React pueden usar la misma API y esperar el mismo comportamiento en los siete temas. La galería interna renderiza la implementación de [`@socio/ui`](../../../packages/ui/README.md), que se distribuye como JavaScript, tipos y CSS compilado.
+Diseño puede comparar componentes funcionales antes de decidir cómo se usarán en cada vista. Socio y otros proyectos React pueden usar la misma API y esperar el mismo comportamiento en los siete temas. La galería interna renderiza la implementación de [`@erden-sh/ui`](https://www.npmjs.com/package/@erden-sh/ui), que se distribuye como JavaScript, tipos y CSS compilado.
 
 ## Requisitos
 

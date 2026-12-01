@@ -15,6 +15,7 @@ import { People, Socios } from '../workspace/contract.js';
 
 import { LegacyConfig, LegacyWorkspace } from './base.js';
 import type { PlatformConfig } from './config.js';
+import { serverText } from './i18n.js';
 import { PlatformKeys } from './keys.js';
 import { LegacyResourcePolicy } from './operations.js';
 
@@ -89,6 +90,7 @@ export const notificationsLayers = {
                         retention: yield* LegacyResourcePolicy,
                         web: yield* WebReader,
                         log,
+                        text: serverText((userId) => workspace.preferences(userId).locale),
                     });
                 }),
             ),

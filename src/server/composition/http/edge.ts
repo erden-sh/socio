@@ -56,7 +56,7 @@ export function mountCompressionAndPing(app: Hono<AppEnv>) {
 export function mountBodyLimit(app: Hono<AppEnv>) {
     const limit = bodyLimit({
         maxSize: 1_000_000,
-        onError: (c) => c.json({ error: 'Request is too large.' }, 413),
+        onError: (c) => c.json({ error: 'Request is too large.', code: 'http.too_large' }, 413),
     });
     // Attachment, data file and media uploads and dictation recordings set
     // their own, larger limits (issues/routes.ts, data/routes.ts,
@@ -104,19 +104,22 @@ export function mountRequestChecks(
         c.header('X-Content-Type-Options', 'nosniff');
         const origins = originList(origin);
         if (!allowedHost(c.req.url, origins)) {
-            return c.json({ error: 'Unrecognized host.' }, 403);
+            return c.json({ error: 'Unrecognized host.', code: 'http.unknown_host' }, 403);
         }
         // Mock auth lets anyone pick any user: only this machine may ask, not
         // another one, nor a proxy forwarding for one.
         if (auth.provider.kind === 'mock' && !localRequest(c)) {
-            return c.json({ error: 'Mock sign-in works only on this machine (loopback).' }, 403);
+            return c.json(
+                { error: 'Mock sign-in works only on this machine (loopback).', code: 'http.mock_sign_in_local' },
+                403,
+            );
         }
         if (c.get('serviceKey')) {
             if (
                 !['GET', 'HEAD'].includes(c.req.method) &&
                 !c.req.header('content-type')?.includes('application/json')
             ) {
-                return c.json({ error: 'Use application/json.' }, 415);
+                return c.json({ error: 'Use application/json.', code: 'http.json_required' }, 415);
             }
             return next();
         }
@@ -128,7 +131,7 @@ export function mountRequestChecks(
         const requestOrigin = c.req.header('origin');
         const allowedOrigins = new Set(origins ?? [new URL(c.req.url).origin]);
         if (requestOrigin && !allowedOrigins.has(requestOrigin)) {
-            return c.json({ error: 'Cross-origin requests are not allowed.' }, 403);
+            return c.json({ error: 'Cross-origin requests are not allowed.', code: 'http.cross_origin' }, 403);
         }
         // An identity provider redirects back to its callback from its own site.
         // Same-site counts as another site: a sibling subdomain (a mini app on
@@ -138,7 +141,7 @@ export function mountRequestChecks(
             ['cross-site', 'same-site'].includes(c.req.header('sec-fetch-site') ?? '') &&
             !(c.req.method === 'GET' && navigationPaths.has(c.req.path))
         ) {
-            return c.json({ error: 'Cross-site requests are not allowed.' }, 403);
+            return c.json({ error: 'Cross-site requests are not allowed.', code: 'http.cross_site' }, 403);
         }
         // Raw uploads (CB-54, CB-101): octet-stream on their paths, with a custom
         // header a cross-site form can't send and a cross-origin script can't
@@ -153,7 +156,7 @@ export function mountRequestChecks(
             !rawUpload &&
             !c.req.header('content-type')?.includes('application/json')
         ) {
-            return c.json({ error: 'Use application/json.' }, 415);
+            return c.json({ error: 'Use application/json.', code: 'http.json_required' }, 415);
         }
         await next();
     });
@@ -174,7 +177,7 @@ export function mountChatLimit(app: Hono<AppEnv>, limit: MiddlewareHandler<AppEn
     // NEW_MESSAGE_BYTES (platform.ts).
     const chatLimit = bodyLimit({
         maxSize: CHAT_REQUEST_BYTES,
-        onError: (c) => c.json({ error: 'Request is too large.' }, 413),
+        onError: (c) => c.json({ error: 'Request is too large.', code: 'http.too_large' }, 413),
     });
     app.use(`${CHAT_RUNTIME_PREFIX}*`, (c, next) =>
         c.get('user') && !c.get('serviceKey') && !c.get('dataToken') ? chatLimit(c, next) : limit(c, next),
@@ -188,6 +191,7 @@ export function mountErrorAnswer(app: Hono<AppEnv>) {
         return c.json(
             {
                 error: 'The server could not complete this request. Check server logs and database access.',
+                code: 'http.server_error',
             },
             500,
         );

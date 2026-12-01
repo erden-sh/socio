@@ -3,8 +3,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { toast } from 'sonner';
 
+import { Trans, useTranslation } from '@socio/i18n/react';
+import { dateTimeFormat } from '@socio/shared/locale';
 import type { Episode, EpisodesState } from '@socio/shared/memory';
 
+import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 import { useLiveTopic } from '../../lib/change-channel';
 import { LocalTime } from '../../lib/local-time';
@@ -15,9 +18,8 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 
-const day = (value: number) => new Date(value).toLocaleDateString(undefined, { dateStyle: 'medium' });
-const failure = (error: unknown, fallback: string) => (error instanceof Error ? error.message : fallback);
-const plural = (n: number, one: string) => `${n.toLocaleString('en-US')} ${one}${n === 1 ? '' : 's'}`;
+const dayFormat = dateTimeFormat({ dateStyle: 'medium' });
+const day = (value: number) => dayFormat.format(value);
 
 type Confirming = { kind: 'one'; episode: Episode } | { kind: 'all' };
 
@@ -35,6 +37,12 @@ export function EpisodesSection({
     dotName: (id: string | null) => string;
     chat: (id: string | null) => { id: string; title: string } | undefined;
 }) {
+    const { t } = useTranslation(['memories.episodes']);
+    const message = useErrorText();
+    const latestT = useRef(t);
+    latestT.current = t;
+    const latestMessage = useRef(message);
+    latestMessage.current = message;
     const [state, setState] = useState<EpisodesState>();
     const [query, setQuery] = useState('');
     const [confirming, setConfirming] = useState<Confirming>();
@@ -51,7 +59,7 @@ export function EpisodesSection({
             }
         } catch (error) {
             if (asked === latest.current) {
-                toast.error(failure(error, 'Could not load episodes.'));
+                toast.error(latestMessage.current(error, latestT.current('memories.episodes:load-failed')));
             }
         }
     }, []);
@@ -67,7 +75,7 @@ export function EpisodesSection({
             await api(path, 'DELETE');
             await load(query);
         } catch (error) {
-            toast.error(failure(error, 'Could not delete. Try again.'));
+            toast.error(message(error, t('memories.episodes:delete-failed')));
         }
     };
 
@@ -75,11 +83,11 @@ export function EpisodesSection({
     const total = state?.total ?? 0;
     return (
         <section aria-labelledby="memories-episodes" data-slot="memory-episodes" className="mt-8">
-            <SectionTitle id="memories-episodes">From your chats</SectionTitle>
+            <SectionTitle id="memories-episodes">{t('memories.episodes:title')}</SectionTitle>
             <p className="mb-4 max-w-160 text-xs leading-[1.7] text-muted-foreground">
-                What your socios keep of your own chats once they get long: decisions, results and what each chat was
-                about. They recall them in your other chats of your own, never in team chats or rooms.
-                {state && ` Each is deleted after ${plural(state.retentionDays, 'day')} without coming up.`}
+                {state
+                    ? t('memories.episodes:description-retention', { count: state.retentionDays })
+                    : t('memories.episodes:description')}
             </p>
             {total > 0 && (
                 <div className="mb-4 flex flex-wrap items-center gap-2">
@@ -92,20 +100,22 @@ export function EpisodesSection({
                             type="search"
                             value={query}
                             onChange={(event) => setQuery(event.target.value)}
-                            placeholder="Search episodes"
-                            aria-label="Search episodes"
+                            placeholder={t('memories.episodes:search')}
+                            aria-label={t('memories.episodes:search')}
                             maxLength={300}
                             className="h-8 pl-8 text-xs md:text-xs"
                         />
                     </div>
-                    <small className="text-xs text-muted-foreground">{plural(total, 'episode')}</small>
+                    <small className="text-xs text-muted-foreground">
+                        {t('memories.episodes:count', { count: total })}
+                    </small>
                     <Button
                         variant="ghost"
                         size="sm"
                         className="text-xs text-muted-foreground"
                         onClick={() => setConfirming({ kind: 'all' })}
                     >
-                        Delete all
+                        {t('memories.episodes:delete-all')}
                     </Button>
                 </div>
             )}
@@ -120,35 +130,38 @@ export function EpisodesSection({
                                     <p className="leading-[1.6] break-words whitespace-pre-wrap">
                                         {episode.kind === 'summary' && (
                                             <Badge variant="secondary" className="mr-1.5 py-0 align-[1px] leading-5">
-                                                What the chat was about
+                                                {t('memories.episodes:summary')}
                                             </Badge>
                                         )}
                                         {episode.text}
                                     </p>
                                     <small className="text-xs leading-[1.6] text-muted-foreground">
-                                        {thread ? (
-                                            <>
-                                                {'From '}
-                                                <Link
-                                                    className="underline underline-offset-2 hover:text-foreground"
-                                                    to={`/chats/${encodeURIComponent(thread.id)}`}
-                                                >
-                                                    {thread.title}
-                                                </Link>
-                                            </>
-                                        ) : (
-                                            'From a chat'
-                                        )}
-                                        {` with ${dotName(episode.dotId)} · `}
-                                        <LocalTime value={episode.occurredAt} format={day} />
+                                        <Trans
+                                            t={t}
+                                            i18nKey={
+                                                thread ? 'memories.episodes:from-chat' : 'memories.episodes:from-a-chat'
+                                            }
+                                            values={{ title: thread?.title ?? '', socio: dotName(episode.dotId) }}
+                                            components={{
+                                                chat: thread ? (
+                                                    <Link
+                                                        className="underline underline-offset-2 hover:text-foreground"
+                                                        to={`/chats/${encodeURIComponent(thread.id)}`}
+                                                    />
+                                                ) : (
+                                                    <span />
+                                                ),
+                                                time: <LocalTime value={episode.occurredAt} format={day} />,
+                                            }}
+                                        />
                                     </small>
                                 </div>
                                 <Button
                                     variant="ghost"
                                     size="icon-sm"
                                     className="size-7.25 shrink-0 text-muted-foreground"
-                                    aria-label="Delete episode"
-                                    title="Delete episode"
+                                    aria-label={t('memories.episodes:delete')}
+                                    title={t('memories.episodes:delete')}
                                     onClick={() => setConfirming({ kind: 'one', episode })}
                                 >
                                     <Trash2 className="size-3.75" />
@@ -163,15 +176,13 @@ export function EpisodesSection({
                         data-slot="episodes-empty"
                         className="rounded-xl border border-dashed p-4 text-xs text-muted-foreground"
                     >
-                        {total
-                            ? 'No episode matches. Try other words.'
-                            : 'Nothing yet. Episodes come from your own chats once they are long enough to be compacted, or when you send /compact.'}
+                        {total ? t('memories.episodes:no-match') : t('memories.episodes:empty')}
                     </p>
                 )
             )}
             {confirming?.kind === 'one' && (
                 <ConfirmDelete
-                    title="Delete this episode?"
+                    title={t('memories.episodes:delete-one.title')}
                     slot="delete-episode"
                     onClose={() => setConfirming(undefined)}
                     onConfirm={async () => {
@@ -179,22 +190,21 @@ export function EpisodesSection({
                         setConfirming(undefined);
                     }}
                 >
-                    Your socios stop recalling it at once, and it is removed from the workspace. Backups keep it until
-                    they age out. The chat it came from is not changed.
+                    {t('memories.episodes:delete-one.description')}
                 </ConfirmDelete>
             )}
             {confirming?.kind === 'all' && (
                 <ConfirmDelete
-                    title="Delete all your episodes?"
+                    title={t('memories.episodes:delete-all-confirm.title')}
                     slot="delete-all-episodes"
-                    action="Delete all"
+                    action={t('memories.episodes:delete-all')}
                     onClose={() => setConfirming(undefined)}
                     onConfirm={async () => {
                         await remove('/memories/episodes');
                         setConfirming(undefined);
                     }}
                 >
-                    {`All ${plural(total, 'episode')} go at once, and your socios stop recalling them. Your chats and memories are not changed. New ones are kept as your chats go on.`}
+                    {t('memories.episodes:delete-all-confirm.description', { count: total })}
                 </ConfirmDelete>
             )}
         </section>

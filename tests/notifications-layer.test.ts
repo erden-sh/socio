@@ -7,6 +7,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 
 import type { WebReadRequest, WebResponse } from '@socio/foundation/web/reads';
 
+import { serverText } from '../src/server/composition/i18n.js';
 import { notificationsConfig } from '../src/server/composition/notifications.js';
 import { NotificationsWorkspaceLive } from '../src/server/composition/notifications.js';
 import {
@@ -70,6 +71,7 @@ function layer(reads: WebReadRequest[] = []) {
                 },
             },
             log: (line) => lines.push(line),
+            text: serverText(() => null),
         }),
     );
     const config = Layer.succeed(

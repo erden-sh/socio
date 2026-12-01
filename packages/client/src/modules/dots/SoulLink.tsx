@@ -1,14 +1,22 @@
 import { Sparkles } from 'lucide-react';
 import { Link } from 'react-router';
 
+import { useTranslation } from '@socio/i18n/react';
 import type { Dot } from '@socio/shared/types';
+
+import { useOnDemand } from '../../i18n/on-demand';
 
 /**
  * In a socio's settings: its Soul (CB-179), which holds its instructions,
  * with the version in use and a link to the Soul page, where it is read,
- * edited and restored.
+ * edited and restored. Its words load on demand (`dots.parts`).
  */
 export function SoulLink({ dot, onOpen }: { dot: Dot; onOpen: () => void }) {
+    const worded = useOnDemand(['dots.parts']);
+    const { t } = useTranslation(['dots.parts']);
+    if (!worded) {
+        return null;
+    }
     return (
         <div
             data-slot="dot-settings-soul"
@@ -16,7 +24,7 @@ export function SoulLink({ dot, onOpen }: { dot: Dot; onOpen: () => void }) {
         >
             <span className="flex items-center gap-2 font-medium">
                 <Sparkles className="size-3.5 text-muted-foreground" aria-hidden />
-                Soul{dot.soul ? ` · version ${dot.soul.version}` : ''}
+                {dot.soul ? t('dots.parts:soul.version', { version: dot.soul.version }) : t('dots.parts:soul.title')}
             </span>
             <p className="line-clamp-2 text-muted-foreground">{dot.instructions}</p>
             <Link
@@ -24,7 +32,7 @@ export function SoulLink({ dot, onOpen }: { dot: Dot; onOpen: () => void }) {
                 onClick={onOpen}
                 className="w-fit underline underline-offset-2"
             >
-                Role, voice and history on its Soul page
+                {t('dots.parts:soul.link')}
             </Link>
         </div>
     );

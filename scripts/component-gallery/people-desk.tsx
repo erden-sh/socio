@@ -1,3 +1,29 @@
+import { AccessReview, QuickActions } from '@erden-sh/ui';
+import { Avatar, AvatarFallback } from '@erden-sh/ui/components/avatar';
+import { Badge } from '@erden-sh/ui/components/badge';
+import {
+    Breadcrumb,
+    BreadcrumbItem,
+    BreadcrumbList,
+    BreadcrumbPage,
+    BreadcrumbSeparator,
+} from '@erden-sh/ui/components/breadcrumb';
+import { Button } from '@erden-sh/ui/components/button';
+import { Card } from '@erden-sh/ui/components/card';
+import { CommandGroup, CommandItem } from '@erden-sh/ui/components/command';
+import {
+    Dialog,
+    DialogClose,
+    DialogContent,
+    DialogDescription,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
+    DialogTrigger,
+} from '@erden-sh/ui/components/dialog';
+import { Input } from '@erden-sh/ui/components/input';
+import { SheetClose } from '@erden-sh/ui/components/sheet';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@erden-sh/ui/components/tabs';
 import {
     ArrowUpRight,
     ChevronRight,
@@ -10,33 +36,6 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
-
-import { AccessReview, QuickActions } from '@socio/ui';
-import { Avatar, AvatarFallback } from '@socio/ui/components/avatar';
-import { Badge } from '@socio/ui/components/badge';
-import {
-    Breadcrumb,
-    BreadcrumbItem,
-    BreadcrumbList,
-    BreadcrumbPage,
-    BreadcrumbSeparator,
-} from '@socio/ui/components/breadcrumb';
-import { Button } from '@socio/ui/components/button';
-import { Card } from '@socio/ui/components/card';
-import { CommandGroup, CommandItem } from '@socio/ui/components/command';
-import {
-    Dialog,
-    DialogClose,
-    DialogContent,
-    DialogDescription,
-    DialogFooter,
-    DialogHeader,
-    DialogTitle,
-    DialogTrigger,
-} from '@socio/ui/components/dialog';
-import { Input } from '@socio/ui/components/input';
-import { SheetClose } from '@socio/ui/components/sheet';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@socio/ui/components/tabs';
 
 const members = [
     {

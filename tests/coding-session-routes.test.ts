@@ -76,7 +76,7 @@ it('shows a session only to its own person; anyone else gets the same 404 as a m
     const missing = await world.get('/sessions/nothing-here');
     for (const response of [bob, olga, missing]) {
         expect(response.status).toBe(404);
-        expect(await response.json()).toEqual({ error: 'No such session.' });
+        expect(await response.json()).toEqual({ error: 'No such session.', code: 'coding.session_not_found' });
     }
     expect(await (await world.get('/sessions', 'bob')).json()).toEqual({
         sessions: [],
@@ -285,6 +285,21 @@ it('rejects bad host controls: 404 for another person, 400 for an unknown op, 40
     expect((await world.post(`/sessions/${session!.id}/control`, { op: 'nope' })).status).toBe(400);
     // A steer without a message is 409 (request_malformed).
     expect((await world.post(`/sessions/${session!.id}/control`, { op: 'steer' })).status).toBe(409);
+});
+
+it('answers a control on a session that just ended with its code and why it ended', async () => {
+    const world = await setup({ hostMode: true });
+    const { session } = await world.started();
+    await eventually(() => world.service.sessions.get(session!.id)!.state === 'ready');
+    // The session ends between the card's render and the person's click.
+    await world.service.end(session!.id, 'stopped', 'system');
+    const answer = await world.post(`/sessions/${session!.id}/control`, { op: 'interrupt' });
+    expect(answer.status).toBe(409);
+    expect(await answer.json()).toEqual({
+        error: 'This session has ended (stopped).',
+        code: 'coding.session_ended',
+        params: { reason: 'stopped' },
+    });
 });
 
 /** Inserts one gateway_exchanges row for a session, for the viewer/export tests. */

@@ -1,3 +1,5 @@
+import { cutText } from '../graphemes.js';
+
 /**
  * Rooms' notifications and presence (CB-216): what each member is told
  * about a room, through the channels they chose (Account →
@@ -84,8 +86,12 @@ export interface TranscriptMention {
 /** The longest preview a room notice carries. */
 export const ROOM_NOTICE_PREVIEW = 280;
 
-/** `text` cut to one preview: whitespace folded, at most `max` characters. */
+/**
+ * `text` cut to one preview: whitespace folded, at most `max` UTF-16 code
+ * units (`String.length`), "…" included. A longer text is cut between
+ * graphemes (`cutText`), so an emoji, a flag or a letter with its marks is
+ * kept whole or left out, never split.
+ */
 export function noticePreview(text: string, max = ROOM_NOTICE_PREVIEW) {
-    const flat = text.replace(/\s+/g, ' ').trim();
-    return flat.length > max ? `${flat.slice(0, max - 1).trimEnd()}…` : flat;
+    return cutText(text.replace(/\s+/g, ' ').trim(), max);
 }

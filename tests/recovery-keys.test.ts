@@ -293,6 +293,58 @@ it('checks a recovery key from the command line, reading it from stdin', CLI_TIM
     expect(existsSync(join(app.dir, 'backups', '.restore-drill-key-cli'))).toBe(false);
 });
 
+/**
+ * A sealed value (`v1.` or `v2.<key id>.` then base64url iv|tag|ciphertext)
+ * with one bit flipped in the middle of its ciphertext. Editing the base64
+ * text instead can land in the last character's unused bits, which decode to
+ * the same bytes, so the seal would still open.
+ */
+function tamperSeal(sealed: string) {
+    const start = sealed.lastIndexOf('.') + 1;
+    const raw = Buffer.from(sealed.slice(start), 'base64url');
+    const ciphertext = 12 + 16;
+    expect(raw.length).toBeGreaterThan(ciphertext);
+    raw[ciphertext + Math.floor((raw.length - ciphertext) / 2)]! ^= 0x01;
+    return sealed.slice(0, start) + raw.toString('base64url');
+}
+
+it('never opens a tampered seal', () => {
+    const boxes = [
+        new SecretBox(SECRET, 'settings-secrets'),
+        new SecretBox({ legacy: SECRET, current: KEY_A }, 'settings-secrets'),
+    ];
+    for (let i = 0; i < 300; i += 1) {
+        for (const box of boxes) {
+            // Lengths that leave 0, 2 or 4 unused bits in the last base64url character.
+            const value = randomBytes(1 + (i % 40)).toString('hex');
+            const sealed = box.seal(value);
+            expect(box.open(sealed)).toBe(value);
+            expect(() => box.open(tamperSeal(sealed))).toThrow();
+        }
+    }
+    // The old text edit (last two characters to `AA`, or `BB` after an `A`)
+    // changes only unused bits when a seal ends `BA` and its base64url body's
+    // length leaves unused bits in the last character: 4 of them when the
+    // length is 2 more than a multiple of 4, 2 when it's 3 more (none when it
+    // is a multiple of 4). `A` and `B` differ in the lowest bit only, so the
+    // bytes decode the same and the seal still opens, about 1 in 600 seals.
+    // Flipping a ciphertext bit doesn't open.
+    const box = boxes[1]!;
+    const body = (text: string) => text.slice(text.lastIndexOf('.') + 1);
+    const unusedTail = (text: string) => text.endsWith('BA') && [2, 3].includes(body(text).length % 4);
+    let sealed = box.seal('x');
+    for (let i = 0; i < 100_000 && !unusedTail(sealed); i += 1) {
+        sealed = box.seal(randomBytes(1 + (i % 40)).toString('hex'));
+    }
+    expect(sealed).toMatch(/BA$/);
+    expect([2, 3]).toContain(body(sealed).length % 4);
+    const edited = sealed.slice(0, -2) + 'BB';
+    expect(edited).not.toBe(sealed);
+    expect(Buffer.from(body(edited), 'base64url')).toEqual(Buffer.from(body(sealed), 'base64url'));
+    expect(box.open(edited)).toEqual(box.open(sealed));
+    expect(() => box.open(tamperSeal(sealed))).toThrow();
+});
+
 /** A stand-in `litestream` that "restores" by copying `source` to `-o`. */
 function fakeLitestream(dir: string, source: string) {
     const bin = join(dir, 'litestream');
@@ -418,8 +470,7 @@ it('fails a purpose whose seal doesn’t open, counts legacy seals apart, and re
         name: string;
         value: string;
     }>;
-    const flipped = first!.value.slice(0, -2) + (first!.value.endsWith('A') ? 'BB' : 'AA');
-    restored.prepare('UPDATE secret_settings SET value=? WHERE name=?').run(flipped, first!.name);
+    restored.prepare('UPDATE secret_settings SET value=? WHERE name=?').run(tamperSeal(first!.value), first!.name);
     restored
         .prepare("UPDATE notification_settings SET value=? WHERE key='vapid'")
         .run(new SecretBox(SECRET, 'push-keys').seal({ publicKey: 'p' }));

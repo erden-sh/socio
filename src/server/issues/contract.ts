@@ -8,9 +8,11 @@
 import { Context, Data, type Effect, type Scope } from 'effect';
 
 import type { AgentActor } from '@socio/foundation/agents/actor';
+import { withErrorParams } from '@socio/foundation/http/error-body';
 import type { GoalOfTask } from '@socio/foundation/issues/filing-cause';
 import type { FilingDependencies } from '@socio/foundation/issues/filing-dependencies';
 import type { DotRequestLimits } from '@socio/foundation/issues/settings';
+import type { ErrorParams } from '@socio/shared/api-error';
 import type { IssueComponentLabel, IssueComponentOption } from '@socio/shared/issues/issue-components';
 import type { IssueWatchView } from '@socio/shared/issues/issue-subscriptions';
 import type {
@@ -531,29 +533,43 @@ export class Board extends Context.Service<Board, BoardShape>()('socio/issues/Bo
  * A tracker error with the HTTP status the routes answer with. A plain
  * `Error` (callers in other folders check it with `instanceof` and read
  * its message); `issueFailure` (issues/errors.ts) maps it to the tags
- * below.
+ * below. `code` is the answer's error code (`issues.<reason>`, docs/I18N.md
+ * "Error codes"), and `params` the values its English names, kept off the
+ * error's enumerable fields so no log prints them (`withErrorParams`).
  */
 export class IssueError extends Error {
     constructor(
         message: string,
         readonly status: 400 | 403 | 404 | 409 | 413 | 415 = 400,
+        readonly code?: IssueErrorCode,
+        params?: ErrorParams,
     ) {
         super(message);
+        withErrorParams(this, params);
     }
 }
 
+/** An Issues error code: `issues.<reason>`, with its words in `errors:issues.<reason>`. */
+export type IssueErrorCode = `issues.${string}`;
+
+/** What every typed failure carries: the English, and the answer's code when it has one. */
+interface IssueFailureFields {
+    readonly message: string;
+    readonly code?: IssueErrorCode;
+}
+
 /** 400: the request is malformed or breaks a rule of the board. */
-export class IssueInvalid extends Data.TaggedError('IssueInvalid')<{ readonly message: string }> {}
+export class IssueInvalid extends Data.TaggedError('IssueInvalid')<IssueFailureFields> {}
 /** 403: the caller may not do this. */
-export class IssueForbidden extends Data.TaggedError('IssueForbidden')<{ readonly message: string }> {}
+export class IssueForbidden extends Data.TaggedError('IssueForbidden')<IssueFailureFields> {}
 /** 404: no such issue, comment or attachment. */
-export class IssueNotFound extends Data.TaggedError('IssueNotFound')<{ readonly message: string }> {}
+export class IssueNotFound extends Data.TaggedError('IssueNotFound')<IssueFailureFields> {}
 /** 409: it conflicts with the board's state. */
-export class IssueConflict extends Data.TaggedError('IssueConflict')<{ readonly message: string }> {}
+export class IssueConflict extends Data.TaggedError('IssueConflict')<IssueFailureFields> {}
 /** 413: too large. */
-export class IssueTooLarge extends Data.TaggedError('IssueTooLarge')<{ readonly message: string }> {}
+export class IssueTooLarge extends Data.TaggedError('IssueTooLarge')<IssueFailureFields> {}
 /** 415: a file type the board doesn't take. */
-export class IssueUnsupportedType extends Data.TaggedError('IssueUnsupportedType')<{ readonly message: string }> {}
+export class IssueUnsupportedType extends Data.TaggedError('IssueUnsupportedType')<IssueFailureFields> {}
 
 export type IssueFailure =
     | IssueInvalid

@@ -4,8 +4,10 @@ import { nextTurn } from '@socio/data/events';
 import { transaction } from '@socio/data/open';
 import { personSeedOf } from '@socio/data/person-seed';
 import { redactSocioTokens } from '@socio/foundation/actors/redact';
+import { withErrorParams } from '@socio/foundation/http/error-body';
 import type { DotTurn } from '@socio/foundation/turns/turn';
 import type { ActorDenyReason, ActorRevokeReason, ActorScope, Audience } from '@socio/shared/actor-scopes';
+import type { ErrorParams } from '@socio/shared/api-error';
 import { personalModelId } from '@socio/shared/coding/coding-gateway';
 import { CODING_BRANCH } from '@socio/shared/coding/coding-repos';
 import {
@@ -128,8 +130,13 @@ export class CodingRefusal extends Error {
     constructor(
         readonly reason: ActorDenyReason,
         message: string,
+        /** The answer's error code (`coding.<reason>`), where a route answers it. */
+        readonly code?: string,
+        /** The values its English names, kept off the error's enumerable fields (`withErrorParams`). */
+        params?: ErrorParams,
     ) {
         super(message);
+        withErrorParams(this, params);
     }
 }
 
@@ -1696,7 +1703,11 @@ export class CodingSessions implements SessionsShape {
             return;
         }
         await this.end(session.id, 'revoked', 'system');
-        throw new CodingRefusal(decision.reason ?? 'grant_missing', 'This session’s access ended, so it was stopped.');
+        throw new CodingRefusal(
+            decision.reason ?? 'grant_missing',
+            'This session’s access ended, so it was stopped.',
+            'coding.access_ended',
+        );
     }
 
     /**
@@ -1734,7 +1745,10 @@ export class CodingSessions implements SessionsShape {
 
     private live(session: SessionRecord) {
         if (session.state === 'ended') {
-            throw new CodingRefusal('context_closed', `This session has ended (${session.endReason ?? 'ended'}).`);
+            const reason = session.endReason ?? 'ended';
+            throw new CodingRefusal('context_closed', `This session has ended (${reason}).`, 'coding.session_ended', {
+                reason,
+            });
         }
     }
 
@@ -2514,7 +2528,11 @@ export class CodingSessions implements SessionsShape {
         this.live(session);
         const driver = this.hosts.get(session.id);
         if (!driver) {
-            throw new CodingRefusal('capability_refused', 'This session’s agent host is not running.');
+            throw new CodingRefusal(
+                'capability_refused',
+                'This session’s agent host is not running.',
+                'coding.host_not_running',
+            );
         }
         await this.stillAllowed(session);
         if (op === 'interrupt') {
@@ -2522,7 +2540,11 @@ export class CodingSessions implements SessionsShape {
         } else if (op === 'steer') {
             const message = String((payload as { message?: unknown } | undefined)?.message ?? '').slice(0, 60_000);
             if (!message.trim()) {
-                throw new CodingRefusal('request_malformed', 'Steering needs a message.');
+                throw new CodingRefusal(
+                    'request_malformed',
+                    'Steering needs a message.',
+                    'coding.steer_message_missing',
+                );
             }
             await driver.command('turn_steer', { message });
         } else if (op === 'rollback') {
@@ -2531,7 +2553,11 @@ export class CodingSessions implements SessionsShape {
                 200,
             );
             if (!beforeTurnId.trim()) {
-                throw new CodingRefusal('request_malformed', 'Rollback needs a turn to roll back to.');
+                throw new CodingRefusal(
+                    'request_malformed',
+                    'Rollback needs a turn to roll back to.',
+                    'coding.rollback_turn_missing',
+                );
             }
             await driver.command('thread_rollback', { beforeTurnId });
         } else {
@@ -2540,7 +2566,11 @@ export class CodingSessions implements SessionsShape {
                 200,
             );
             if (!lastTurnId.trim()) {
-                throw new CodingRefusal('request_malformed', 'Fork needs a turn to fork from.');
+                throw new CodingRefusal(
+                    'request_malformed',
+                    'Fork needs a turn to fork from.',
+                    'coding.fork_turn_missing',
+                );
             }
             await driver.command('thread_fork', { lastTurnId });
         }

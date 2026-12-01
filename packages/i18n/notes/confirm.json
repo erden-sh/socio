@@ -1,0 +1,4 @@
+{
+    "cancel": "Button in a confirmation dialog before something is deleted (a job, a file, a device, a token…); it closes the dialog and keeps everything.",
+    "delete": "The confirmation dialog's main button, which deletes the item the dialog names. Used when the screen gives the button no name of its own."
+}

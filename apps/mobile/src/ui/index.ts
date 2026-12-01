@@ -3,6 +3,7 @@
 export { AppSymbol, type AppSymbolProps } from './app-symbol';
 export { Banner, type BannerProps, type BannerTone } from './banner';
 export { Button, type ButtonProps, type ButtonVariant } from './button';
+export { CodeBoxes, type CodeBoxesProps } from './code-boxes';
 export { Field, type FieldProps } from './field';
 export { GlassSurface, type GlassSurfaceProps, hasLiquidGlass } from './glass';
 export { GroupedCard, GroupedPage, GroupedRoot, RowSeparator, useGroupedColor, useOnGroupedPage } from './grouped';

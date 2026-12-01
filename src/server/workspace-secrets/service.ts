@@ -4,7 +4,9 @@ import { z } from 'zod';
 
 import { nextTurn } from '@socio/data/events';
 import { deletedWith, SYSTEM } from '@socio/data/soft-delete';
+import { withErrorParams } from '@socio/foundation/http/error-body';
 import { RESEAL_BATCH, SecretBox, type DataKeyring } from '@socio/foundation/keys/secret-box';
+import type { ErrorParams } from '@socio/shared/api-error';
 import {
     FLAG_EVALUATE_EVERY_MS,
     SECRET_CACHE_MS,
@@ -40,14 +42,22 @@ import type { SecretAuditLine, StoredFlag } from './infra/sqlite/audit-lines.js'
 import type { StoredSecret, WorkspaceSecretRepository } from './infra/sqlite/repository.js';
 import { SecretReadFlags, workloadOfActor } from './read-flags.js';
 
-/** A refusal with its HTTP status; the message never holds a value. */
+/**
+ * A refusal with its HTTP status; the message never holds a value. `code` is
+ * the answer's error code (`workspace-secrets.<reason>`, docs/I18N.md "Error
+ * codes"), and `params` the values its English names, kept off the error's
+ * enumerable fields (`withErrorParams`).
+ */
 export class SecretError extends Error {
     constructor(
         message: string,
-        readonly status: 400 | 403 | 404 | 409 | 429 = 400,
+        readonly status: 400 | 403 | 404 | 409 | 429,
+        readonly code: `workspace-secrets.${string}`,
+        params?: ErrorParams,
     ) {
         super(message);
         this.name = 'SecretError';
+        withErrorParams(this, params);
     }
 }
 
@@ -213,7 +223,7 @@ export class WorkspaceSecrets implements WorkspaceSecretsAdminShape {
     get(id: string): WorkspaceSecretView {
         const row = this.repository.get(id);
         if (!row) {
-            throw new SecretError('Secret not found.', 404);
+            throw new SecretError('Secret not found.', 404, 'workspace-secrets.not_found');
         }
         return this.view(row);
     }
@@ -296,7 +306,7 @@ export class WorkspaceSecrets implements WorkspaceSecretsAdminShape {
     history(id: string, query: { before?: number; limit?: number } = {}): SecretHistory {
         const row = this.repository.withDeleted(id);
         if (!row) {
-            throw new SecretError('Secret not found.', 404);
+            throw new SecretError('Secret not found.', 404, 'workspace-secrets.not_found');
         }
         const limit = Math.min(
             Math.max(1, Math.floor(query.limit ?? SECRET_HISTORY_PAGE_DEFAULT)),
@@ -343,7 +353,7 @@ export class WorkspaceSecrets implements WorkspaceSecretsAdminShape {
     async dismissFlag(actor: string, id: string): Promise<SecretReadFlagView> {
         const row = this.repository.lines.flag(id);
         if (!row) {
-            throw new SecretError('Flag not found.', 404);
+            throw new SecretError('Flag not found.', 404, 'workspace-secrets.flag_not_found');
         }
         const changed = await this.repository.write('dismiss workspace secret flag', () =>
             this.repository.lines.dismiss(id, actor, this.now()),
@@ -439,6 +449,7 @@ export class WorkspaceSecrets implements WorkspaceSecretsAdminShape {
             throw new SecretError(
                 'Only workspace apps (promoted into the workspace app runtime) and installed plugin services can hold secrets.',
                 404,
+                'workspace-secrets.not_a_workload',
             );
         }
         return { ...app, key: appId, ref: refOf(appId) };
@@ -464,10 +475,19 @@ export class WorkspaceSecrets implements WorkspaceSecretsAdminShape {
         if (scope === 'workload') {
             app = this.workspaceApp(data.appId);
             if (!this.declared(app.key, data.name)) {
-                throw new SecretError(`${app.name} doesn’t declare ${data.name} in its manifest.`, 400);
+                throw new SecretError(
+                    `${app.name} doesn’t declare ${data.name} in its manifest.`,
+                    400,
+                    'workspace-secrets.undeclared',
+                    { app: app.name, name: data.name },
+                );
             }
         } else if (data.appId) {
-            throw new SecretError('A workspace secret belongs to no app; grant it to apps instead.', 400);
+            throw new SecretError(
+                'A workspace secret belongs to no app; grant it to apps instead.',
+                400,
+                'workspace-secrets.workspace_no_app',
+            );
         }
         const now = this.now();
         const id = randomUUID();
@@ -489,7 +509,9 @@ export class WorkspaceSecrets implements WorkspaceSecretsAdminShape {
         };
         await this.repository.write('create workspace secret', () => {
             if (this.repository.liveCount() >= SECRET_LIMIT) {
-                throw new SecretError(`At most ${SECRET_LIMIT} secrets.`, 409);
+                throw new SecretError(`At most ${SECRET_LIMIT} secrets.`, 409, 'workspace-secrets.limit', {
+                    max: SECRET_LIMIT,
+                });
             }
             if (this.repository.byName(row.name, scope, app?.ref)) {
                 throw new SecretError(
@@ -497,6 +519,8 @@ export class WorkspaceSecrets implements WorkspaceSecretsAdminShape {
                         ? `${app.name} already has a secret named ${row.name}.`
                         : `A workspace secret named ${row.name} exists; replace its value instead.`,
                     409,
+                    app ? 'workspace-secrets.app_name_taken' : 'workspace-secrets.name_taken',
+                    app ? { app: app.name, name: row.name } : { name: row.name },
                 );
             }
             this.repository.insertSecret(row);
@@ -522,7 +546,7 @@ export class WorkspaceSecrets implements WorkspaceSecretsAdminShape {
         const row = await this.repository.write('replace workspace secret', () => {
             const found = this.repository.get(id);
             if (!found) {
-                throw new SecretError('Secret not found.', 404);
+                throw new SecretError('Secret not found.', 404, 'workspace-secrets.not_found');
             }
             version = (this.repository.versions(id)[0]?.version ?? 0) + 1;
             this.repository.demote(id, now, now + overlapMs);
@@ -552,7 +576,7 @@ export class WorkspaceSecrets implements WorkspaceSecretsAdminShape {
         const data = describeSecretInput.parse(input);
         const row = this.repository.get(id);
         if (!row) {
-            throw new SecretError('Secret not found.', 404);
+            throw new SecretError('Secret not found.', 404, 'workspace-secrets.not_found');
         }
         await this.repository.write('describe workspace secret', () =>
             this.repository.describe(id, data.description, this.now()),
@@ -564,7 +588,7 @@ export class WorkspaceSecrets implements WorkspaceSecretsAdminShape {
     async remove(actor: string, id: string) {
         const row = this.repository.get(id);
         if (!row) {
-            throw new SecretError('Secret not found.', 404);
+            throw new SecretError('Secret not found.', 404, 'workspace-secrets.not_found');
         }
         const grants = this.repository.grants(id);
         for (const grant of grants) {
@@ -581,16 +605,18 @@ export class WorkspaceSecrets implements WorkspaceSecretsAdminShape {
     async grant(actor: string, id: string, appId: string) {
         const row = this.repository.get(id);
         if (!row) {
-            throw new SecretError('Secret not found.', 404);
+            throw new SecretError('Secret not found.', 404, 'workspace-secrets.not_found');
         }
         if (row.scope !== 'workspace') {
-            throw new SecretError('A workload secret is its own app’s already.', 400);
+            throw new SecretError('A workload secret is its own app’s already.', 400, 'workspace-secrets.workload_own');
         }
         const app = this.workspaceApp(appId);
         if (!this.declared(app.key, row.name)) {
             throw new SecretError(
                 `${app.name} doesn’t declare ${row.name} in its manifest, so it can’t be granted.`,
                 400,
+                'workspace-secrets.grant_undeclared',
+                { app: app.name, name: row.name },
             );
         }
         if (this.repository.granted(id, app.ref.kind, app.ref.id)) {
@@ -611,7 +637,7 @@ export class WorkspaceSecrets implements WorkspaceSecretsAdminShape {
     async revoke(actor: string, id: string, appId: string) {
         const row = this.repository.get(id);
         if (!row) {
-            throw new SecretError('Secret not found.', 404);
+            throw new SecretError('Secret not found.', 404, 'workspace-secrets.not_found');
         }
         const ref = refOf(appId);
         const removed = await this.repository.write('revoke workspace secret', () =>

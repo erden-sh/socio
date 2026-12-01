@@ -1,1 +1,1 @@
-export * from '@socio/ui/components/textarea';
+export * from '@erden-sh/ui/components/textarea';

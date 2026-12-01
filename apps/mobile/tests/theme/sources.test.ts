@@ -81,12 +81,14 @@ describe('var() resolution', () => {
 
 describe('the blocks the generator reads', () => {
     it('takes the top-level :root, not the one inside @media', () => {
-        expect(globals).toMatch(/@media \(min-width: 48rem\) \{\s*:root \{\s*--page-top: 1\.5rem;/);
+        expect(globals).toMatch(
+            /@media\s*\((?:min-width:\s*|width\s*>=\s*)48rem\)\s*\{\s*:root\s*\{\s*--page-top:\s*1\.5rem;/,
+        );
         expect(root['page-top']).toBe('1rem');
     });
 
     it('skips rules nested in a block, and comments, even with a ; in them', () => {
-        const inline = readBlock(globals, '@theme inline');
+        const inline = readBlock(readFileSync(SOURCES.utilities, 'utf8'), '@theme inline');
         expect(inline['radius-sm']).toBe('calc(var(--radius) - 4px)');
         expect(inline['animate-shimmer']).toBe('shimmer 2.4s linear infinite');
         expect(Object.keys(inline).some((name) => name.includes('transform'))).toBe(false);

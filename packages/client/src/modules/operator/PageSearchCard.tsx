@@ -1,30 +1,43 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
+import { useTranslation } from '@socio/i18n/react';
 import { formatNumber, numberFormat } from '@socio/shared/locale';
 import type { PageRevisionStats, SearchIndexSizes, SearchStatsView } from '@socio/shared/pages/page-search';
 
+import { useOnDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
-import { formatBytes } from '../dataspace/format';
 
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 
-const oneDecimal = numberFormat({ maximumFractionDigits: 1 });
-const megabytes = (bytes: number) => `${oneDecimal.format(bytes / 1024 / 1024)} MB`;
-const millis = (value: number | null) => (value === null ? '–' : `${oneDecimal.format(value)} ms`);
+// Units as the reader's locale writes them ("1.5 MB", "12.5 ms"), from Intl.
+const mb = numberFormat({ style: 'unit', unit: 'megabyte', unitDisplay: 'short', maximumFractionDigits: 1 });
+const ms = numberFormat({ style: 'unit', unit: 'millisecond', unitDisplay: 'short', maximumFractionDigits: 1 });
+const megabytes = (bytes: number) => mb.format(bytes / 1024 / 1024);
+const millis = (value: number | null) => (value === null ? '–' : ms.format(value));
 
-/** The index's parts, in a line. */
-export function sizesLine(sizes: SearchIndexSizes) {
-    return `${formatNumber(sizes.pages)} ${sizes.pages === 1 ? 'page' : 'pages'} · words ${megabytes(sizes.wordBytes)} · trigram ${megabytes(sizes.trigramBytes)} · text ${megabytes(sizes.textBytes)}`;
-}
+/** A failure the server gave no reason for: its words are looked up at render, once they're in. */
+const NO_REASON = Symbol('no reason');
 
-/**
- * Earlier versions of pages kept on edits: only here, as counts; search
- * never reads them.
- */
-export function revisionsLine(stats: PageRevisionStats) {
-    return `Earlier versions kept: ${formatNumber(stats.revisions)} ${stats.revisions === 1 ? 'revision' : 'revisions'} of ${formatNumber(stats.pages)} ${stats.pages === 1 ? 'page' : 'pages'} · ${formatBytes(stats.bytes)}, not searched`;
+/** The index's parts, and the earlier versions of pages kept on edits (only here, as counts; search never reads them). */
+export function usePageSearchLines() {
+    const { t } = useTranslation(['operator.data']);
+    return {
+        sizes: (sizes: SearchIndexSizes) =>
+            t('operator.data:search.sizes', {
+                count: sizes.pages,
+                words: megabytes(sizes.wordBytes),
+                trigram: megabytes(sizes.trigramBytes),
+                text: megabytes(sizes.textBytes),
+            }),
+        revisions: (stats: PageRevisionStats) =>
+            t('operator.data:search.revisions', {
+                count: stats.revisions,
+                pages: t('operator.data:search.pages', { count: stats.pages }),
+                size: stats.bytes,
+            }),
+    };
 }
 
 /**
@@ -34,54 +47,64 @@ export function revisionsLine(stats: PageRevisionStats) {
  * searched for.
  */
 export function PageSearchCard() {
+    const { t } = useTranslation(['operator.data']);
+    // The latest t, for callbacks and effects that shouldn't run again when the language changes.
+    const latestT = useRef(t);
+    latestT.current = t;
+    const ready = useOnDemand(['operator.data']);
+    const lines = usePageSearchLines();
     const [stats, setStats] = useState<SearchStatsView>();
-    const [error, setError] = useState('');
+    const [error, setError] = useState<string | typeof NO_REASON>('');
     useEffect(() => {
         const controller = new AbortController();
         api<SearchStatsView>('/operator/page-search', 'GET', undefined, controller.signal)
             .then((next) => !controller.signal.aborted && setStats(next))
             .catch((e: unknown) => {
                 if (!controller.signal.aborted) {
-                    setError(e instanceof Error ? e.message : 'Could not load.');
+                    setError(e instanceof Error ? e.message : NO_REASON);
                 }
             });
         return () => controller.abort();
     }, []);
+    if (!ready) {
+        return null;
+    }
     return (
         <Card className="mt-6" data-slot="page-search-stats">
             <CardHeader>
-                <CardTitle>Page search</CardTitle>
-                <CardDescription>
-                    How fast searches answer, by day (UTC), from ⌘K, the Space libraries and the socios. Counts and
-                    timings only; no search words are kept.
-                </CardDescription>
+                <CardTitle>{t('operator.data:search.title')}</CardTitle>
+                <CardDescription>{t('operator.data:search.description')}</CardDescription>
             </CardHeader>
             <CardContent className="grid gap-3 text-sm">
-                {error && <p className="text-destructive">{error}</p>}
+                {error && (
+                    <p className="text-destructive">{error === NO_REASON ? t('operator.data:load-failed') : error}</p>
+                )}
                 {!stats && !error && <Skeleton className="h-16" />}
                 {stats && (
                     <p className="text-muted-foreground" data-slot="page-search-index">
-                        Index now: {sizesLine(stats.now)}
+                        {t('operator.data:search.index-now', { sizes: lines.sizes(stats.now) })}
                     </p>
                 )}
                 {stats?.revisions && (
                     <p className="text-muted-foreground" data-slot="page-revisions-kept">
-                        {revisionsLine(stats.revisions)}
+                        {lines.revisions(stats.revisions)}
                     </p>
                 )}
-                {stats && !stats.days.length && <p className="text-muted-foreground">No searches yet.</p>}
+                {stats && !stats.days.length && (
+                    <p className="text-muted-foreground">{t('operator.data:search.empty')}</p>
+                )}
                 {stats && !!stats.days.length && (
                     <Table>
                         <TableHeader>
                             <TableRow>
-                                <TableHead>Day</TableHead>
-                                <TableHead className="text-right">Searches</TableHead>
-                                <TableHead className="text-right">Nothing found</TableHead>
-                                <TableHead className="text-right">Corrected</TableHead>
-                                <TableHead className="text-right">p50</TableHead>
-                                <TableHead className="text-right">p95</TableHead>
-                                <TableHead className="text-right">p99</TableHead>
-                                <TableHead>Index</TableHead>
+                                <TableHead>{t('operator.data:search.day')}</TableHead>
+                                <TableHead className="text-right">{t('operator.data:search.searches')}</TableHead>
+                                <TableHead className="text-right">{t('operator.data:search.nothing-found')}</TableHead>
+                                <TableHead className="text-right">{t('operator.data:search.corrected')}</TableHead>
+                                <TableHead className="text-right">{t('operator.data:search.p50')}</TableHead>
+                                <TableHead className="text-right">{t('operator.data:search.p95')}</TableHead>
+                                <TableHead className="text-right">{t('operator.data:search.p99')}</TableHead>
+                                <TableHead>{t('operator.data:search.index')}</TableHead>
                             </TableRow>
                         </TableHeader>
                         <TableBody>

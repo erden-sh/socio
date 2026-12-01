@@ -109,7 +109,7 @@ it('revokes through GrantAdmin and audits through the given audit, as before', a
     ]);
     const missing = await app.request('/api/agent-grants/nope', { method: 'DELETE' });
     expect(missing.status).toBe(404);
-    expect(await missing.json()).toEqual({ error: 'Connected agent not found.' });
+    expect(await missing.json()).toEqual({ error: 'Connected agent not found.', code: 'agents.grant_not_found' });
     expect(audited).toHaveLength(1);
 });
 

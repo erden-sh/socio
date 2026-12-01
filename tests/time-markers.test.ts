@@ -471,6 +471,8 @@ it('runs a Dot turn on a small window: the folded marker’s date in the notes, 
         log: () => {},
     });
     await inference.createBackend({
+        // The fake answers Chat Completions.
+        wireApi: 'chat',
         label: 'Homelab',
         baseUrl: 'http://orion.invalid/v1',
         model: 'qwen',

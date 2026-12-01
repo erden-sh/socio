@@ -4,6 +4,8 @@ import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 
 import { transaction } from '@socio/data/open';
+import { withErrorParams } from '@socio/foundation/http/error-body';
+import type { ErrorParams } from '@socio/shared/api-error';
 import {
     CODING_LIMIT_KEYS,
     CODING_MODEL_ID,
@@ -118,12 +120,20 @@ export const codingModelInput = z
     })
     .strict();
 
+/**
+ * A refused change to Settings → Coding: `code` is the answer's error code
+ * (`gateway.<reason>`), `params` the values its English names, kept off the
+ * error's enumerable fields (`withErrorParams`).
+ */
 export class CodingSettingsError extends Error {
     constructor(
         message: string,
         readonly status: 400 | 404 = 400,
+        readonly code: string,
+        params?: ErrorParams,
     ) {
         super(message);
+        withErrorParams(this, params);
     }
 }
 
@@ -300,22 +310,27 @@ export class CodingSettings implements CodingSettingsShape {
         if (!CODING_MODEL_ID.test(id)) {
             throw new CodingSettingsError(
                 'A model name is lowercase letters, digits, periods, dashes and underscores.',
+                400,
+                'gateway.model_name_invalid',
             );
         }
         // Sessions on a person's own plan use these names.
         if (id.startsWith(PERSONAL_MODEL_PREFIX)) {
             throw new CodingSettingsError(
                 `Model names starting with “${PERSONAL_MODEL_PREFIX}” are for people’s own plans.`,
+                400,
+                'gateway.model_name_reserved',
+                { prefix: PERSONAL_MODEL_PREFIX },
             );
         }
         const parsed = codingModelInput.safeParse(input);
         if (!parsed.success) {
-            throw new CodingSettingsError('Check the model’s fields.');
+            throw new CodingSettingsError('Check the model’s fields.', 400, 'gateway.model_fields_invalid');
         }
         const fields = parsed.data;
         const backends = await this.backends();
         if (!backends.has(fields.backendId)) {
-            throw new CodingSettingsError('That backend doesn’t exist.', 404);
+            throw new CodingSettingsError('That backend doesn’t exist.', 404, 'gateway.backend_not_found');
         }
         const now = this.now();
         await transaction(this.db, 'save coding model', () => {
@@ -368,13 +383,22 @@ export class CodingSettings implements CodingSettingsShape {
      */
     async setRepositories(id: string, input: unknown, by: string) {
         if (!Array.isArray(input) || input.length > 500 || !input.every((item) => typeof item === 'string')) {
-            throw new CodingSettingsError('Give a list of owner/name repositories.');
+            throw new CodingSettingsError(
+                'Give a list of owner/name repositories.',
+                400,
+                'gateway.repositories_invalid',
+            );
         }
         const repositories = new Set<string>();
         for (const item of input as string[]) {
             const normal = normalRepository(item);
             if (!normal) {
-                throw new CodingSettingsError(`“${item.slice(0, 120)}” is not an owner/name repository.`);
+                throw new CodingSettingsError(
+                    `“${item.slice(0, 120)}” is not an owner/name repository.`,
+                    400,
+                    'gateway.repository_invalid',
+                    { repository: item.slice(0, 120) },
+                );
             }
             repositories.add(normal);
         }
@@ -389,7 +413,7 @@ export class CodingSettings implements CodingSettingsShape {
             return true;
         });
         if (!ok) {
-            throw new CodingSettingsError('That model isn’t listed.', 404);
+            throw new CodingSettingsError('That model isn’t listed.', 404, 'gateway.model_not_listed');
         }
         return sorted;
     }
@@ -397,15 +421,19 @@ export class CodingSettings implements CodingSettingsShape {
     /** An admin's limits: a number sets one, null returns it to its default. */
     async saveLimits(input: unknown, by: string) {
         if (typeof input !== 'object' || input === null || Array.isArray(input)) {
-            throw new CodingSettingsError('Give the limits to change.');
+            throw new CodingSettingsError('Give the limits to change.', 400, 'gateway.limits_missing');
         }
         const changes: [CodingLimitKey, number | null][] = [];
         for (const [key, value] of Object.entries(input)) {
             if (!(CODING_LIMIT_KEYS as readonly string[]).includes(key)) {
-                throw new CodingSettingsError(`Unknown limit: ${key.slice(0, 60)}.`);
+                throw new CodingSettingsError(`Unknown limit: ${key.slice(0, 60)}.`, 400, 'gateway.limit_unknown', {
+                    limit: key.slice(0, 60),
+                });
             }
             if (value !== null && !validCodingLimit(key as CodingLimitKey, value)) {
-                throw new CodingSettingsError(`${key} is out of range.`);
+                throw new CodingSettingsError(`${key} is out of range.`, 400, 'gateway.limit_out_of_range', {
+                    limit: key,
+                });
             }
             changes.push([key as CodingLimitKey, value as number | null]);
         }

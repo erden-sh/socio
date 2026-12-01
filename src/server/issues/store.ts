@@ -199,10 +199,10 @@ export class IssueStore implements IssueTitles, BoardIssues {
             return;
         }
         if (!this.userExists(assigneeId)) {
-            throw new IssueError('Choose an assignee who has signed in.');
+            throw new IssueError('Choose an assignee who has signed in.', 400, 'issues.assignee_unknown');
         }
         if (this.deactivated(assigneeId)) {
-            throw new IssueError(ASSIGNEE_DEACTIVATED);
+            throw new IssueError(ASSIGNEE_DEACTIVATED, 400, 'issues.assignee_deactivated');
         }
     }
 
@@ -260,18 +260,57 @@ export class IssueStore implements IssueTitles, BoardIssues {
     async require(number: number): Promise<Issue> {
         const issue = await this.get(number);
         if (!issue) {
-            throw new IssueError('Issue not found.', 404);
+            throw new IssueError('Issue not found.', 404, 'issues.not_found');
         }
         return issue;
     }
 
     /** Files an issue under the next number; numbers are never reused. */
-    async create(
+    create(
         input: IssueInput,
         actorId: string,
         now = Date.now(),
         source: IssueSource = 'web',
         number?: number,
+    ): Promise<Issue> {
+        return this.file(input, actorId, now, source, number);
+    }
+
+    /**
+     * Files an issue under a filing key, once: a second call with the same
+     * key (a retry after a crash, another runtime) files nothing and answers
+     * the first one's id, even when it was deleted since.
+     */
+    async createOnce(
+        input: IssueInput,
+        actorId: string,
+        filingKey: string,
+        now = Date.now(),
+    ): Promise<{ issueId: string; created: boolean }> {
+        const filed = await this.repos.issues.idByFilingKey(filingKey);
+        if (filed) {
+            return { issueId: filed, created: false };
+        }
+        try {
+            const issue = await this.file(input, actorId, now, 'web', undefined, filingKey);
+            return { issueId: issue.id, created: true };
+        } catch (error) {
+            // Filed meanwhile by another: its unique key refused this one.
+            const raced = await this.repos.issues.idByFilingKey(filingKey);
+            if (raced) {
+                return { issueId: raced, created: false };
+            }
+            throw error;
+        }
+    }
+
+    private async file(
+        input: IssueInput,
+        actorId: string,
+        now: number,
+        source: IssueSource,
+        number?: number,
+        filingKey?: string,
     ): Promise<Issue> {
         const data = issueInput.parse(input);
         this.checkAssignee(data.assigneeId);
@@ -280,24 +319,27 @@ export class IssueStore implements IssueTitles, BoardIssues {
                 const next = number ?? (await this.repos.issues.nextNumber());
                 const status = data.status ?? 'triage';
                 const id = randomUUID();
-                await this.repos.issues.insert({
-                    id,
-                    number: next,
-                    title: data.title,
-                    body: data.body ?? '',
-                    status,
-                    priority: data.priority ?? 'medium',
-                    kind: data.kind ?? 'bug',
-                    area: data.area ?? null,
-                    labels: data.labels ?? [],
-                    reporterId: actorId,
-                    assigneeId: data.assigneeId ?? null,
-                    resolution: data.resolution || null,
-                    source,
-                    createdAt: now,
-                    updatedAt: now,
-                    closedAt: CLOSED_ISSUE_STATUSES.includes(status) ? now : null,
-                });
+                await this.repos.issues.insert(
+                    {
+                        id,
+                        number: next,
+                        title: data.title,
+                        body: data.body ?? '',
+                        status,
+                        priority: data.priority ?? 'medium',
+                        kind: data.kind ?? 'bug',
+                        area: data.area ?? null,
+                        labels: data.labels ?? [],
+                        reporterId: actorId,
+                        assigneeId: data.assigneeId ?? null,
+                        resolution: data.resolution || null,
+                        source,
+                        createdAt: now,
+                        updatedAt: now,
+                        closedAt: CLOSED_ISSUE_STATUSES.includes(status) ? now : null,
+                    },
+                    filingKey,
+                );
                 await this.event(id, actorId, source === 'import' ? 'imported' : 'created', null, status, now);
                 const created = await this.require(next);
                 if (source !== 'import') {
@@ -422,7 +464,9 @@ export class IssueStore implements IssueTitles, BoardIssues {
         const issue = await this.require(number);
         const blocker = await this.get(blockerNumber);
         if (!blocker) {
-            throw new IssueError(`There is no ${issueKey(blockerNumber)}.`, 404);
+            throw new IssueError(`There is no ${issueKey(blockerNumber)}.`, 404, 'issues.blocker_not_found', {
+                issue: issueKey(blockerNumber),
+            });
         }
         return { issue, blocker };
     }
@@ -439,7 +483,7 @@ export class IssueStore implements IssueTitles, BoardIssues {
             async () => {
                 const { issue, blocker } = await this.pair(number, blockerNumber);
                 if (issue.id === blocker.id) {
-                    throw new IssueError('An issue can’t be blocked by itself.');
+                    throw new IssueError('An issue can’t be blocked by itself.', 400, 'issues.blocker_self');
                 }
                 const links = this.repos.issues;
                 if (await links.hasLink(issue.id, blocker.id)) {
@@ -449,10 +493,17 @@ export class IssueStore implements IssueTitles, BoardIssues {
                     throw new IssueError(
                         `${issueKey(blocker.number)} already waits for ${issueKey(issue.number)}, directly or through other issues, so ${issueKey(issue.number)} can’t wait for it too.`,
                         409,
+                        'issues.blocker_cycle',
+                        { blocker: issueKey(blocker.number), issue: issueKey(issue.number) },
                     );
                 }
                 if ((await this.blockedBy(issue.id)).length >= BLOCKERS_MAX) {
-                    throw new IssueError(`An issue can be blocked by at most ${BLOCKERS_MAX} others.`, 409);
+                    throw new IssueError(
+                        `An issue can be blocked by at most ${BLOCKERS_MAX} others.`,
+                        409,
+                        'issues.blockers_max',
+                        { max: BLOCKERS_MAX },
+                    );
                 }
                 // A pair has one link: blocking says more than related (CB-274).
                 await this.unlinkRelated(issue, blocker, actorId, now);
@@ -519,7 +570,7 @@ export class IssueStore implements IssueTitles, BoardIssues {
     private async linkPair(number: number, otherNumber: number) {
         const { issue, blocker: other } = await this.pair(number, otherNumber);
         if (issue.id === other.id) {
-            throw new IssueError('An issue can’t be linked to itself.');
+            throw new IssueError('An issue can’t be linked to itself.', 400, 'issues.link_self');
         }
         return { issue, other };
     }
@@ -544,16 +595,23 @@ export class IssueStore implements IssueTitles, BoardIssues {
                     return;
                 }
                 if (current) {
+                    // Which of the two waits for the other.
+                    const [waiting, blocker] = current === 'blocks' ? [other, issue] : [issue, other];
                     throw new IssueError(
-                        current === 'blocks'
-                            ? `${issueKey(other.number)} already waits for ${issueKey(issue.number)}. Change that link instead.`
-                            : `${issueKey(issue.number)} already waits for ${issueKey(other.number)}. Change that link instead.`,
+                        `${issueKey(waiting.number)} already waits for ${issueKey(blocker.number)}. Change that link instead.`,
                         409,
+                        'issues.link_exists',
+                        { issue: issueKey(waiting.number), blocker: issueKey(blocker.number) },
                     );
                 }
                 for (const end of [issue, other]) {
                     if ((await this.related(end.id)).length >= RELATED_MAX) {
-                        throw new IssueError(`An issue can be related to at most ${RELATED_MAX} others.`, 409);
+                        throw new IssueError(
+                            `An issue can be related to at most ${RELATED_MAX} others.`,
+                            409,
+                            'issues.related_max',
+                            { max: RELATED_MAX },
+                        );
                     }
                 }
                 await this.repos.issues.addRelated({
@@ -627,7 +685,7 @@ export class IssueStore implements IssueTitles, BoardIssues {
                 const { issue, other } = await this.linkPair(number, otherNumber);
                 const current = await this.relationOf(issue, other);
                 if (!blocking && (relation !== 'related' || isBlocking(current))) {
-                    throw new IssueError(BLOCKING_ADMINS_ONLY, 403);
+                    throw new IssueError(BLOCKING_ADMINS_ONLY, 403, 'issues.blocking_admins_only');
                 }
                 if (current === relation) {
                     return;
@@ -660,7 +718,7 @@ export class IssueStore implements IssueTitles, BoardIssues {
                 const { issue, blocker: other } = await this.pair(number, otherNumber);
                 const current = await this.relationOf(issue, other);
                 if (!blocking && isBlocking(current)) {
-                    throw new IssueError(BLOCKING_ADMINS_ONLY, 403);
+                    throw new IssueError(BLOCKING_ADMINS_ONLY, 403, 'issues.blocking_admins_only');
                 }
                 await this.unlinkBetween(issue, other, current, actorId, now);
             },
@@ -714,7 +772,7 @@ export class IssueStore implements IssueTitles, BoardIssues {
         const issue = await this.require(number);
         const found = (await this.comments(issue.id)).find((comment) => comment.id === id);
         if (!found) {
-            throw new IssueError('Comment not found.', 404);
+            throw new IssueError('Comment not found.', 404, 'issues.comment_not_found');
         }
         return found;
     }
@@ -845,7 +903,7 @@ export class IssueStore implements IssueTitles, BoardIssues {
     /** Bounded recorded status history; sequence remains authoritative when timestamps tie. */
     statusEvents(issueId: string, after = 0, limit = 101) {
         if (!Number.isSafeInteger(after) || after < 0 || !Number.isInteger(limit) || limit < 1 || limit > 101) {
-            throw new IssueError('Invalid status history page.');
+            throw new IssueError('Invalid status history page.', 400, 'issues.history_page');
         }
         return this.repos.history.statusEvents(issueId, after, limit);
     }
@@ -896,7 +954,12 @@ export class IssueStore implements IssueTitles, BoardIssues {
         return this.uow.run(
             async () => {
                 if ((await this.repos.attachments.liveCount(issue.id)) >= ISSUE_ATTACHMENTS_PER_ISSUE) {
-                    throw new IssueError(`An issue can have at most ${ISSUE_ATTACHMENTS_PER_ISSUE} attachments.`, 413);
+                    throw new IssueError(
+                        `An issue can have at most ${ISSUE_ATTACHMENTS_PER_ISSUE} attachments.`,
+                        413,
+                        'issues.attachments_max',
+                        { max: ISSUE_ATTACHMENTS_PER_ISSUE },
+                    );
                 }
                 const saved = await this.repos.attachments.insert({
                     id: randomUUID(),
@@ -924,7 +987,7 @@ export class IssueStore implements IssueTitles, BoardIssues {
             async () => {
                 const found = await this.attachment(id);
                 if (!found) {
-                    throw new IssueError('Attachment not found.', 404);
+                    throw new IssueError('Attachment not found.', 404, 'issues.attachment_not_found');
                 }
                 await this.repos.attachments.markDeleted(id, actorId, now);
                 await this.event(found.issueId, actorId, 'attachment_deleted', found.name, null, now);

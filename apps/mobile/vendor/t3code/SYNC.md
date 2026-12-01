@@ -176,6 +176,13 @@ The app's `package.json` lists the patched packages in `expo.install.exclude`, a
 - `react-native-keyboard-controller` 1.22.8 (Expo's set has 1.22.7): `KeyboardChatScrollView`'s and
   `useKeyboardState`'s fixes, and the iOS keyboard movement observer's lifecycle.
 
+Socio's own, not T3 Code's: `patches/@react-native-menu__menu@2.3.4.patch`. On Android, upstream's
+`MenuView` intercepts every touch, so in a long-press menu (a chat reply's, `ActionMenu`) a link's
+`ClickableSpan` in the text never got a tap and a page link did nothing. The patch leaves a
+long-press menu's touches to its children, watches the hold as they pass (`dispatchTouchEvent`),
+and takes the TalkBack click off the child there, where it did nothing. A menu opened by a tap is
+as upstream has it.
+
 Left out on purpose:
 
 - `react-native-reanimated@4.7.1.patch` teaches Reanimated's layout animations the names of

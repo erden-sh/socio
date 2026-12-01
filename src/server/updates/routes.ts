@@ -73,7 +73,7 @@ export function updateRoutes(updates: UpdatesShape, audit: (entry: WorkspaceAudi
     app.put('/updates/settings', async (c) => {
         const parsed = settingsInput.safeParse(await c.req.json().catch(() => null));
         if (!parsed.success) {
-            return c.json({ error: 'Invalid settings.' }, 400);
+            return c.json({ error: 'Invalid settings.', code: 'updates.settings_invalid' }, 400);
         }
         try {
             const { reset, ...input } = parsed.data;
@@ -112,7 +112,7 @@ export function updateRoutes(updates: UpdatesShape, audit: (entry: WorkspaceAudi
     app.post('/updates/apply', async (c) => {
         const parsed = applyInput.safeParse(await c.req.json().catch(() => null));
         if (!parsed.success) {
-            return c.json({ error: 'Give the release tag to update to.' }, 400);
+            return c.json({ error: 'Give the release tag to update to.', code: 'updates.tag_required' }, 400);
         }
         try {
             const preparing = await updates.apply(parsed.data.tag, c.get('user').id, {

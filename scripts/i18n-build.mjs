@@ -8,8 +8,14 @@
 //   - coverage is counted through each locale's fallback chain, so a sparse
 //     locale (es-US over es-419) only holds what differs;
 //   - every context note (packages/i18n/notes/<ns>.json, beside locales/)
-//     names a namespace and a key en-US has. Notes are for translators and
-//     drafting; they are never built or served.
+//     names a namespace and a key en-US has, and every en-US key has a note,
+//     its own or its plural's or context's base's. Notes are for translators
+//     and drafting; they are never built or served;
+//   - packages/i18n/namespaces.json, beside locales/, gives every en-US
+//     namespace a label ("Chat · Message box") and where it appears in the
+//     app, for translators: one entry per namespace and no other, each plain
+//     text on one line within the limits, as the translation app's import
+//     accepts them (scripts/lib/i18n-namespaces.mjs).
 //
 // It writes dist/i18n/<locale>/<ns>.<sha256-12>.json, each with a gzip and a
 // Brotli copy when that pays (as scripts/precompress.mjs), en-XA generated
@@ -33,6 +39,8 @@ import { brotliCompressSync, constants, gzipSync } from 'node:zlib';
 
 import { buildCatalog, CatalogError } from '../packages/i18n/src/catalog.ts';
 
+import { namespaceEntryProblems } from './lib/i18n-namespaces.mjs';
+
 /** The most a route's inlined en-US dictionaries may weigh, gzipped, before the build warns. */
 export const ROUTE_BUDGET_BYTES = 8 * 1024;
 const MIN_COMPRESSED = 1024;
@@ -49,6 +57,7 @@ const outDir = option('--out', join(root, 'dist/i18n'));
 const routesFile = option('--routes', join(root, 'packages/i18n/src/route-namespaces.json'));
 const typesFile = option('--types', join(root, 'packages/i18n/src/resources.gen.ts'));
 const notesDir = option('--notes', join(localesDir, '..', 'notes'));
+const namespacesFile = option('--namespaces', join(localesDir, '..', 'namespaces.json'));
 
 /** The files, parsed; a file that isn't JSON is a problem, reported with the rest. */
 function readSources(dir) {
@@ -76,19 +85,42 @@ function readSources(dir) {
     return { sources, problems };
 }
 
+/** A plural form's suffix (`_one`, `_ordinal_few`…), which i18next adds to a base key. */
+const PLURAL_SUFFIX = /(?:_ordinal)?_(?:zero|one|two|few|many|other)$/;
+
+/**
+ * Whether an en-US key has a context note, as the translation app finds one:
+ * its own; or, with a plural suffix stripped, the base's (`files` for
+ * `files_one`); or, with one `_<context>` suffix then stripped, that base's
+ * (`edited` for `edited_socio` and `edited_socio_one`).
+ */
+function hasNote(key, notes) {
+    const noted = (name) => Object.hasOwn(notes, name);
+    if (noted(key)) {
+        return true;
+    }
+    const base = key.replace(PLURAL_SUFFIX, '');
+    if (base !== key && noted(base)) {
+        return true;
+    }
+    const cut = base.lastIndexOf('_');
+    return cut > 0 && !base.slice(cut).includes('.') && noted(base.slice(0, cut));
+}
+
 /**
  * The context notes: `notes/<ns>.json`, an object of en-US key → note. A
  * note may name a plain key, a plural's base (`files` for `files_one`…) or a
- * context's base (`edited` for `edited_socio`). Problems join the build's.
+ * context's base (`edited` for `edited_socio`), and every en-US key needs one
+ * (hasNote): translators see only a key, its English and its note. Problems
+ * join the build's.
  */
 function checkNotes(dir, english) {
     const problems = [];
+    const notesOf = {};
     let names = [];
     try {
         names = readdirSync(dir).sort();
-    } catch {
-        return problems;
-    }
+    } catch {}
     for (const name of names) {
         const ns = name.endsWith('.json') ? name.slice(0, -'.json'.length) : null;
         if (!ns || !english?.[ns]) {
@@ -100,8 +132,17 @@ function checkNotes(dir, english) {
             notes = JSON.parse(readFileSync(join(dir, name), 'utf8'));
         } catch (error) {
             problems.push(`notes/${name}: not valid JSON (${error.message})`);
+            notesOf[ns] = null;
             continue;
         }
+        if (typeof notes !== 'object' || notes === null || Array.isArray(notes)) {
+            problems.push(`notes/${name}: must be an object of en-US key → note`);
+            notesOf[ns] = null;
+            continue;
+        }
+        notesOf[ns] = Object.fromEntries(
+            Object.entries(notes).filter(([, note]) => typeof note === 'string' && note.trim()),
+        );
         const keys = [...flattenKeys(english[ns])];
         for (const [key, note] of Object.entries(notes)) {
             if (typeof note !== 'string' || !note.trim()) {
@@ -111,6 +152,56 @@ function checkNotes(dir, english) {
             }
         }
     }
+    // A file that didn't parse is reported above, not as every key it lacks.
+    for (const ns of Object.keys(english ?? {}).sort()) {
+        if (notesOf[ns] === null) {
+            continue;
+        }
+        const missing = [...flattenKeys(english[ns])].filter((key) => !hasNote(key, notesOf[ns] ?? {}));
+        if (missing.length) {
+            problems.push(
+                `notes/${ns}.json: ${missing.length} en-US key(s) need a context note for translators, on the key or its plural or context base (docs/I18N.md): ${missing.join(', ')}`,
+            );
+        }
+    }
+    return problems;
+}
+
+/**
+ * namespaces.json: `{ "<ns>": { "label", "where" } }`, one entry for each en-US
+ * namespace and none for a namespace en-US doesn't have. Both fields are
+ * plain text on one line within their limits (lib/i18n-namespaces.mjs).
+ * Problems join the build's.
+ */
+function checkNamespaces(file, english) {
+    const name = 'namespaces.json';
+    let entries;
+    try {
+        entries = JSON.parse(readFileSync(file, 'utf8'));
+    } catch (error) {
+        return [
+            error.code === 'ENOENT'
+                ? `${name}: missing; it gives each en-US namespace a label and where it appears (docs/I18N.md)`
+                : `${name}: not valid JSON (${error.message})`,
+        ];
+    }
+    if (typeof entries !== 'object' || entries === null || Array.isArray(entries)) {
+        return [`${name}: must be an object of namespace → { label, where }`];
+    }
+    const problems = [];
+    const namespaces = Object.keys(english ?? {});
+    for (const ns of namespaces) {
+        if (!Object.hasOwn(entries, ns)) {
+            problems.push(`${name}: en-US namespace ${ns} needs an entry with a label and where it appears`);
+        }
+    }
+    const known = Object.fromEntries(Object.entries(entries).filter(([ns]) => namespaces.includes(ns)));
+    for (const ns of Object.keys(entries)) {
+        if (!Object.hasOwn(known, ns)) {
+            problems.push(`${name}: en-US has no namespace ${ns}`);
+        }
+    }
+    problems.push(...namespaceEntryProblems(known).map((problem) => `${name}: ${problem}`));
     return problems;
 }
 
@@ -133,6 +224,7 @@ const kb = (bytes) => `${(bytes / 1024).toFixed(1)} kB`;
 const release = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
 const { sources, problems } = readSources(localesDir);
 problems.push(...checkNotes(notesDir, sources['en-US']));
+problems.push(...checkNamespaces(namespacesFile, sources['en-US']));
 let catalog;
 try {
     catalog = buildCatalog(sources, release);

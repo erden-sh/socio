@@ -9,10 +9,10 @@ import { ProposalsWidget } from './ProposalsWidget';
 /** Learning for admins (review), Skills for members (published skills). */
 export const learningModule: ClientModule = {
     id: MODULE_IDS.learning,
-    title: 'Learning',
-    memberTitle: 'Skills',
-    description: 'Review what your socios learn from finished conversations.',
-    memberDescription: 'Procedures your socios have learned, reviewed by an admin.',
+    title: 'modules:title.learning',
+    memberTitle: 'modules:member-title.learning',
+    description: 'modules.details:description.learning',
+    memberDescription: 'modules.details:member-description.learning',
     icon: GraduationCap,
     tone: 'emerald',
     order: 50,

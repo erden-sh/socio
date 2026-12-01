@@ -114,5 +114,14 @@ export const runsSchema: SchemaSet = {
             up: `CREATE TABLE run_refs(id INTEGER PRIMARY KEY AUTOINCREMENT, runId TEXT NOT NULL CHECK(length(runId) > 0), threadId TEXT NOT NULL CHECK(length(threadId) > 0), kind TEXT NOT NULL CHECK(kind IN ('page','search','context','dataset','recall')), spaceId TEXT, refId TEXT NOT NULL CHECK(length(refId) BETWEEN 1 AND 200), at INTEGER NOT NULL, UNIQUE(runId, kind, refId));
       CREATE INDEX run_refs_thread ON run_refs(threadId, at);`,
         },
+        {
+            // The provider data on a turn's tool calls (Gemini's thought
+            // signatures), sent back with the calls, by tool call ID, as JSON
+            // (`runToolCallExtras`). A column rather than events, so no reader
+            // of the conversation gets it. Runs stored before have none.
+            version: 6,
+            name: 'run tool call extras',
+            up: 'ALTER TABLE agent_runs ADD COLUMN toolCallExtras TEXT',
+        },
     ],
 };

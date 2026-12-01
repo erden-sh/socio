@@ -16,6 +16,19 @@ export const targets = (rule: FlagTargets, subject: FlagSubject) =>
 /** Whether this deployment has the flag at all: a `dev` flag only an internal one (CB-503). */
 export const available = (flag: Pick<FlagDefinition, 'stage'>, internal: boolean) => internal || flag.stage !== 'dev';
 
+/** Why the workspace's admins can't set a flag (`workspaceBlocked`). */
+export const NOT_IN_DEPLOYMENT = 'Not available in this deployment.';
+export const SERVER_LOCKED = 'Set by this server’s configuration: admins can’t change it.';
+export const NOT_IN_PLAN = 'Set by this server’s configuration: not part of this workspace’s plan.';
+
+/** Each reason's error code, for the routes' answers (docs/I18N.md, "Error codes"). */
+export const BLOCKED_CODES = {
+    [NOT_IN_DEPLOYMENT]: 'flags.not_in_deployment',
+    [SERVER_LOCKED]: 'flags.server_locked',
+    [NOT_IN_PLAN]: 'flags.not_in_plan',
+} as const satisfies Record<string, `flags.${string}`>;
+export type FlagBlocked = keyof typeof BLOCKED_CODES;
+
 /**
  * Why the workspace's admins can't set this flag, or null. This server's
  * configuration decides a locked server rule and what a plan leaves out;
@@ -26,15 +39,15 @@ export function workspaceBlocked(
     flag: Pick<FlagDefinition, 'stage'>,
     layers: Pick<FlagLayers, 'instance' | 'tier'>,
     internal: boolean,
-): string | null {
+): FlagBlocked | null {
     if (!available(flag, internal)) {
-        return 'Not available in this deployment.';
+        return NOT_IN_DEPLOYMENT;
     }
     if (layers.instance?.locked) {
-        return 'Set by this server’s configuration: admins can’t change it.';
+        return SERVER_LOCKED;
     }
     if (layers.tier === false) {
-        return 'Set by this server’s configuration: not part of this workspace’s plan.';
+        return NOT_IN_PLAN;
     }
     return null;
 }

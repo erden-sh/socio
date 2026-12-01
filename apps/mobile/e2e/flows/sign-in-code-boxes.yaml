@@ -1,0 +1,73 @@
+# The sign-in code's boxes (CB-575), on servers.mjs --codes: workspace A emails its codes to the
+# SMTP sink. Ada asks for a code; the boxes show what is typed (4 – 4, the next box highlighted); a
+# wrong code signs in by itself on its 8th symbol, then empties the boxes and says the tries left;
+# the real code, pasted in lower case with a space for its dash, signs in with no button. Run it in
+# light, in dark and at font scale 2.0 (`adb shell settings put system font_scale 2.0`; iOS:
+# `xcrun simctl ui booted content_size accessibility-extra-extra-extra-large`); SHOT names the shots.
+appId: ${APP_ID}
+name: sign-in code boxes
+---
+- runFlow: launch.yaml
+- runFlow:
+    file: common/add-workspace.yaml
+    env:
+      ORIGIN: ${ORIGIN_A}
+- extendedWaitUntil:
+    visible:
+      id: sign-in-code
+    timeout: 20000
+- tapOn:
+    id: sign-in-code
+- extendedWaitUntil:
+    visible:
+      id: sign-in-code-email
+    timeout: 10000
+- retry:
+    maxRetries: 2
+    commands:
+      - tapOn:
+          id: sign-in-code-email
+      - eraseText: 40
+      - inputText: ada@example.test
+      - assertVisible:
+          id: sign-in-code-email
+          text: 'ada@example.test'
+- runScript:
+    file: common/code.js
+    env:
+      LETTER: A
+      CHANNEL: email
+      MODE: count
+- pressKey: Enter
+- extendedWaitUntil:
+    visible:
+      id: sign-in-code-field-boxes
+    timeout: 20000
+- assertNotVisible:
+    text: 'Sign in'
+- takeScreenshot: ${SHOT}-1-empty
+- inputText: 'abc'
+- takeScreenshot: ${SHOT}-2-typed
+# A code of the right symbols that isn't Ada's: it goes on its last symbol and comes back wrong.
+- inputText: 'zzzzz'
+- extendedWaitUntil:
+    visible:
+      text: 'That code isn’t right. 4 tries left.'
+    timeout: 20000
+- takeScreenshot: ${SHOT}-3-wrong
+- runScript:
+    file: common/code.js
+    env:
+      LETTER: A
+      CHANNEL: email
+      MODE: wait
+      BEFORE: ${output.codes}
+- setClipboard: ${output.code.toLowerCase().replace('-', ' ')}
+- tapOn:
+    id: sign-in-code-field
+- pasteText
+- extendedWaitUntil:
+    visible:
+      id: home-screen
+    timeout: 30000
+- takeScreenshot: ${SHOT}-4-home

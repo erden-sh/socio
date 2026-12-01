@@ -1,1 +1,1 @@
-export * from '@socio/ui/components/checkbox';
+export * from '@erden-sh/ui/components/checkbox';

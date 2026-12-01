@@ -35,17 +35,21 @@ import { ASSIGNEE_DEACTIVATED } from '../src/server/issues/store.js';
 import { schemas } from '../src/server/modules/index.js';
 import type { Claim } from '../src/server/schedules/contract.js';
 import { scheduledTaskExecutor } from '../src/server/schedules/scheduled.js';
-import { TelegramChannel, UNLINKED_REPLY } from '../src/server/telegram/telegram-channel.js';
+import { TelegramChannel } from '../src/server/telegram/telegram-channel.js';
 import { telegramSignInLinks } from '../src/server/telegram/telegram-sign-in.js';
 
 import { FakeOidc } from './fixtures/fake-oidc.js';
 import { fakeTelegram } from './fixtures/fake-telegram.js';
 import { SoftAuthenticator } from './fixtures/soft-authenticator.js';
 import { LocalAgentRunner } from './helpers/runners.js';
+import { botEnglish } from './helpers/server-text.js';
 import { Store, WorkspaceStore } from './helpers/stores.js';
 import { telegramServices } from './helpers/telegram-channel.js';
 import { testDatabase } from './helpers/test-database.js';
 import { makeTestRuntime } from './helpers/test-runtime.js';
+
+/** The bot's words in en-US, as each test reads them. */
+const UNLINKED_REPLY = botEnglish('telegram.bot:link.how');
 
 const SECRET = 'test-session-secret-0123456789';
 const ORIGIN = 'http://localhost:4310';
@@ -259,6 +263,7 @@ it('signs in with email and password: a Strict HttpOnly session for the linked a
             emailReset: false,
             signInLink: false,
             providers: [],
+            social: [],
         },
     });
     expect((await b.call(jar, '/api/state')).status).toBe(200);
@@ -657,7 +662,7 @@ it('turns mock sign-in off, and honours no owner token', async () => {
     expect(forged.status).toBe(401);
 });
 
-it('validates Better Auth settings at startup', () => {
+it('validates Better Auth settings at startup', async () => {
     const start = (env: Record<string, string>, host = '127.0.0.1') =>
         authFromEnv(
             {
@@ -694,7 +699,7 @@ it('validates Better Auth settings at startup', () => {
         AUTH_OAUTH_GOOGLE_CLIENT_ID: 'google-client',
     });
     const provider = ok.provider as BetterAuthProvider;
-    expect(provider.signInMethods().providers).toEqual([
+    expect((await provider.signInMethods()).providers).toEqual([
         { id: 'logto', name: 'Logto' },
         { id: 'google', name: 'google' },
     ]);
@@ -705,6 +710,8 @@ it('validates Better Auth settings at startup', () => {
         '/api/auth/oauth2/authorize',
         // The app's sign-in sheet opens it straight from the app (CB-352).
         '/api/auth/device/start',
+        // Socio's sign-in page sends the browser back from its own site.
+        '/api/auth/web/social/callback',
     ]);
     provider.close();
 });
@@ -1267,7 +1274,7 @@ it('has one admin tier: admins manage every account, and the operator role is re
         body: { role: 'operator' },
     });
     expect(granted.status).toBe(400);
-    expect(await granted.json()).toEqual({ error: 'Unknown role.' });
+    expect(await granted.json()).toEqual({ error: 'Unknown role.', code: 'auth.role_unknown' });
     expect(
         (await b.call(ada, '/api/accounts', { body: { email: 'oz@example.com', name: 'Oz', role: 'operator' } }))
             .status,
@@ -1280,10 +1287,11 @@ it('has one admin tier: admins manage every account, and the operator role is re
     expect(last.status).toBe(400);
     expect(await last.json()).toEqual({
         error: 'The workspace owner stays an active admin. Make another admin the owner first.',
+        code: 'auth.owner_stays_admin',
     });
     const gone = await b.call(ada, `/api/accounts/${id('ada@example.com')}`, { method: 'DELETE' });
     expect(gone.status).toBe(400);
-    expect(await gone.json()).toEqual({ error: 'Keep at least one admin.' });
+    expect(await gone.json()).toEqual({ error: 'Keep at least one admin.', code: 'auth.keep_one_admin' });
     // Olga, now a member, can't touch the owner's account in any case.
     expect((await b.call(olga, `/api/accounts/${id('ada@example.com')}`)).status).toBe(403);
 });
@@ -1470,7 +1478,15 @@ async function withTelegram(env: Record<string, string> = {}) {
     });
     b.platform.useTelegram(channel);
     await channel.start();
-    b.provider.useSignInLinks([telegramSignInLinks(b.platform)]);
+    b.provider.useSignInLinks([
+        telegramSignInLinks({
+            get telegram() {
+                return b.platform.telegram;
+            },
+            workspace: b.platform.workspace,
+            text: channel.text,
+        }),
+    ]);
     cleanups.push(
         () => bot.close(),
         () => runner.close(),
@@ -1492,7 +1508,13 @@ async function withTelegram(env: Record<string, string> = {}) {
     });
     await b.workspace.telegram.redeem((await b.workspace.telegram.createCode('bob')).code, '4242');
     // CB-352: who a code reaches, so a relink to another Telegram kills it.
-    const sender = telegramSignInLinks(b.platform);
+    const sender = telegramSignInLinks({
+        get telegram() {
+            return b.platform.telegram;
+        },
+        workspace: b.platform.workspace,
+        text: channel.text,
+    });
     expect(await sender.recipient('bob')).toBe('4242');
     expect(await sender.recipient('alice')).toBeNull();
     const dms = () => bot.calls.filter((call) => call.method === 'sendMessage' && call.body.chat_id === 4242);
@@ -1788,6 +1810,7 @@ it('deactivates a person: sessions end, sign-in is refused, their content stays 
         expect(link.status).toBe(409);
         expect(await link.json()).toEqual({
             error: 'This person is deactivated. Reactivate them first.',
+            code: 'auth.person_deactivated',
         });
     }
     expect(
@@ -1979,11 +2002,12 @@ it('keeps the last active admin; deactivated ones are not counted (CB-390: one a
     const own = `/api/accounts/${id('olga@example.com')}`;
     const self = await b.call(olga, `${own}/deactivate`, { body: {} });
     expect(self.status).toBe(400);
-    expect(await self.json()).toEqual({ error: 'Keep at least one admin.' });
+    expect(await self.json()).toEqual({ error: 'Keep at least one admin.', code: 'auth.keep_one_admin' });
     // Olga, the first admin, is also the owner (CB-390).
     const stepDown = await b.call(olga, own, { method: 'PATCH', body: { role: 'member' } });
     expect(await stepDown.json()).toEqual({
         error: 'The workspace owner stays an active admin. Make another admin the owner first.',
+        code: 'auth.owner_stays_admin',
     });
     // A deactivated admin's role is no guard: demoting Ada is fine.
     const demote = await b.call(olga, `/api/accounts/${id('ada@example.com')}`, {
@@ -2018,6 +2042,7 @@ it('keeps at least one active admin when the others are deactivated', async () =
         expect(response.status).toBe(400);
         expect(await response.json()).toEqual({
             error: 'Keep at least one admin.',
+            code: 'auth.keep_one_admin',
         });
     }
     // Ada is the first admin, so the owner: her own demotion says so (CB-390).
@@ -2025,6 +2050,7 @@ it('keeps at least one active admin when the others are deactivated', async () =
     expect(demote.status).toBe(400);
     expect(await demote.json()).toEqual({
         error: 'The workspace owner stays an active admin. Make another admin the owner first.',
+        code: 'auth.owner_stays_admin',
     });
 });
 
@@ -2282,7 +2308,7 @@ it('leaves deactivated people out of the assignee picker and gives them no new i
     // No new issue for Bob, filed or changed.
     const refusedNew = await file({ title: 'New', assigneeId: 'bob' });
     expect(refusedNew.status).toBe(400);
-    expect(await refusedNew.json()).toEqual({ error: ASSIGNEE_DEACTIVATED });
+    expect(await refusedNew.json()).toEqual({ error: ASSIGNEE_DEACTIVATED, code: 'issues.assignee_deactivated' });
     const refusedPatch = await b.call(adminJar, `/api/issues/${other}`, {
         method: 'PATCH',
         body: { assigneeId: 'bob' },
@@ -2551,6 +2577,7 @@ it('lists what a person owns, hands it to another active person, then lets an ad
     expect((await b.call(adaJar, `/api/accounts/${eve.id}/deactivate`, { body: {} })).status).toBe(200);
     expect(await json<{ error: string }>(transfer({ to: eve.id }), 400)).toEqual({
         error: 'The new owner is deactivated: choose an active person.',
+        code: 'auth.transfer_recipient_deactivated',
     });
 
     // Deactivated, Carl still owns it all; the preview says so.
@@ -2630,7 +2657,7 @@ it('lists what a person owns, hands it to another active person, then lets an ad
             }),
             409,
         ),
-    ).toEqual({ error: 'Deactivate them first.' });
+    ).toEqual({ error: 'Deactivate them first.', code: 'auth.purge_deactivate_first' });
     // And under the write lock: an active person is never removed, even past the route's checks.
     await expect(b.provider['purger']!.apply(carl.userId, ola.userId, { name: 'Carl' })).rejects.toThrow(
         'no longer deactivated',

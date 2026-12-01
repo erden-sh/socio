@@ -8,6 +8,8 @@ import { approvalAsk, decidedOnCard, mustOpenFirst } from '@socio/shared/approva
 import { inlinedOrOnDemand } from '../../i18n/on-demand';
 import { useAllowLabel } from '../settings/SocioAccessCard';
 
+import { APPROVAL_CARD_NAMESPACES } from './card-namespaces';
+
 import { Button } from '@/components/ui/button';
 
 type Decision = 'approve' | 'deny';
@@ -102,7 +104,7 @@ export function useAsksTo() {
  * scrolls to its card. A request decided on its card only has no
  * Approve here. The text box below stays usable throughout.
  */
-export const ApprovalBar = inlinedOrOnDemand(['approvals.card'], WordedApprovalBar);
+export const ApprovalBar = inlinedOrOnDemand(APPROVAL_CARD_NAMESPACES, WordedApprovalBar);
 
 function WordedApprovalBar({
     pending,

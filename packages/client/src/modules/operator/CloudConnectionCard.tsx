@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { useTranslation } from '@socio/i18n/react';
 import type { ReplyReportsAdminView } from '@socio/shared/chat/reply-reports';
 import type { CloudConnection, CloudStatus } from '@socio/shared/cloud';
-import { formatNumber } from '@socio/shared/locale';
+import { dateTimeFormat } from '@socio/shared/locale';
 
+import { useOnDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
 import { LocalTime } from '../../lib/local-time';
 
@@ -13,28 +15,11 @@ import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 
-const dateTime = (value: number) => new Date(value).toLocaleString();
+const when = dateTimeFormat({ dateStyle: 'medium', timeStyle: 'short' });
+const dateTime = (value: number) => when.format(value);
 
-const LABEL: Record<CloudConnection, string> = {
-    off: 'Off',
-    'not-connected': 'Not connected',
-    connected: 'Connected',
-    paused: 'Paused',
-    revoked: 'Revoked',
-    lost: 'Identity lost',
-};
-
-/** What each state means for the admin, and what they can do about it. */
-const EXPLAIN: Record<CloudConnection, string> = {
-    off: 'SOCIO_CLOUD=off is set, so this server never calls the cloud services.',
-    'not-connected':
-        'This server has no cloud identity yet. Hosted deployments connect when provisioning sets an enrollment token (docs/SETUP.md, "Cloud connection").',
-    connected: 'This server holds a key the cloud services know, and gets short-lived tokens with it.',
-    paused: 'The cloud services are holding tokens back until Ingenio confirms a change of this server’s address. Nothing is needed from you; it resumes by itself.',
-    revoked:
-        'The cloud services refused this server’s key, so nothing more is sent. Ask Ingenio about it; connecting again needs a new enrollment.',
-    lost: 'An identity is stored but this server’s data key can’t open it, most likely because the data key changed. Restore the previous data key, or enroll again with SOCIO_CLOUD_REPLACE_LOST=true and a new token.',
-};
+/** A failure the server gave no reason for: its words are looked up at render, once they're in. */
+const NO_REASON = Symbol('no reason');
 
 const VARIANT: Record<CloudConnection, 'default' | 'secondary' | 'destructive' | 'outline'> = {
     off: 'outline',
@@ -53,8 +38,13 @@ const VARIANT: Record<CloudConnection, 'default' | 'secondary' | 'destructive' |
  * many AI reply reports could never be sent (CB-382).
  */
 export function CloudConnectionCard() {
+    const { t } = useTranslation(['operator.cloud']);
+    // The latest t, for callbacks and effects that shouldn't run again when the language changes.
+    const latestT = useRef(t);
+    latestT.current = t;
+    const ready = useOnDemand(['operator.cloud']);
     const [status, setStatus] = useState<CloudStatus>();
-    const [loadError, setLoadError] = useState('');
+    const [loadError, setLoadError] = useState<string | typeof NO_REASON>('');
     const load = useCallback(
         () =>
             api<CloudStatus>('/cloud')
@@ -62,9 +52,7 @@ export function CloudConnectionCard() {
                     setStatus(next);
                     setLoadError('');
                 })
-                .catch((e: unknown) =>
-                    setLoadError(e instanceof Error ? e.message : 'Could not load the cloud connection.'),
-                ),
+                .catch((e: unknown) => setLoadError(e instanceof Error ? e.message : NO_REASON)),
         [],
     );
     useEffect(() => void load(), [load]);
@@ -74,50 +62,66 @@ export function CloudConnectionCard() {
             .then(setReports)
             .catch(() => setReports(undefined));
     }, []);
+    if (!ready) {
+        return null;
+    }
     return (
         <Card className="mt-6" data-slot="cloud-connection">
             <CardHeader>
                 <CardTitle className="flex items-center gap-2">
-                    Cloud connection
-                    {status && <Badge variant={VARIANT[status.connection]}>{LABEL[status.connection]}</Badge>}
+                    {t('operator.cloud:title')}
+                    {status && (
+                        <Badge variant={VARIANT[status.connection]}>
+                            {t(`operator.cloud:state.${status.connection}`)}
+                        </Badge>
+                    )}
                 </CardTitle>
-                <CardDescription>
-                    This server’s identity at Ingenio’s cloud services: its daily sync, and AI reply reports while
-                    admins share them.
-                </CardDescription>
+                <CardDescription>{t('operator.cloud:description')}</CardDescription>
             </CardHeader>
             <CardContent className="grid gap-3 text-sm">
                 {!status && !loadError && <Skeleton className="h-16" />}
-                {loadError && <p className="text-destructive">{loadError}</p>}
+                {loadError && (
+                    <p className="text-destructive">
+                        {loadError === NO_REASON ? t('operator.cloud:load-failed') : loadError}
+                    </p>
+                )}
                 {status && (
                     <>
                         <p className="text-muted-foreground" data-slot="cloud-explain">
-                            {EXPLAIN[status.connection]}
+                            {t(`operator.cloud:explain.${status.connection}`)}
                         </p>
                         <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1">
-                            <dt className="text-muted-foreground">Issuer</dt>
+                            <dt className="text-muted-foreground">{t('operator.cloud:issuer')}</dt>
                             <dd className="break-all">{status.issuer}</dd>
                             {status.deploymentId && (
                                 <>
-                                    <dt className="text-muted-foreground">Deployment</dt>
+                                    <dt className="text-muted-foreground">{t('operator.cloud:deployment')}</dt>
                                     <dd className="font-mono break-all">{status.deploymentId}</dd>
                                 </>
                             )}
                             {status.deploymentMode && (
                                 <>
-                                    <dt className="text-muted-foreground">Deployment mode</dt>
-                                    <dd>{status.deploymentMode === 'hosted' ? 'Hosted' : 'Self-hosted'}</dd>
+                                    <dt className="text-muted-foreground">{t('operator.cloud:mode')}</dt>
+                                    <dd>
+                                        {status.deploymentMode === 'hosted'
+                                            ? t('operator.cloud:hosted')
+                                            : t('operator.cloud:self-hosted')}
+                                    </dd>
                                 </>
                             )}
                             {status.deploymentId && (
                                 <>
-                                    <dt className="text-muted-foreground">Allowed</dt>
-                                    <dd>{status.scopes.length ? status.scopes.join(', ') : 'Nothing'}</dd>
+                                    <dt className="text-muted-foreground">{t('operator.cloud:allowed')}</dt>
+                                    <dd>
+                                        {status.scopes.length
+                                            ? status.scopes.join(', ')
+                                            : t('operator.cloud:allowed-none')}
+                                    </dd>
                                 </>
                             )}
                             {status.enrolledAt && (
                                 <>
-                                    <dt className="text-muted-foreground">Enrolled</dt>
+                                    <dt className="text-muted-foreground">{t('operator.cloud:enrolled')}</dt>
                                     <dd>
                                         <LocalTime value={status.enrolledAt} format={dateTime} />
                                     </dd>
@@ -125,21 +129,21 @@ export function CloudConnectionCard() {
                             )}
                             {status.deploymentId && (
                                 <>
-                                    <dt className="text-muted-foreground">Last sync</dt>
+                                    <dt className="text-muted-foreground">{t('operator.cloud:last-sync')}</dt>
                                     <dd>
                                         {status.lastSyncAt ? (
                                             <LocalTime value={status.lastSyncAt} format={dateTime} />
                                         ) : (
-                                            'Not yet'
+                                            t('operator.cloud:not-yet')
                                         )}
                                     </dd>
                                 </>
                             )}
                             {!!reports?.failed && (
                                 <>
-                                    <dt className="text-muted-foreground">Reply reports not sent</dt>
+                                    <dt className="text-muted-foreground">{t('operator.cloud:reports-not-sent')}</dt>
                                     <dd data-slot="cloud-reports-failed">
-                                        {formatNumber(reports.failed)} (refused, or unsent for 7 days)
+                                        {t('operator.cloud:reports-not-sent-count', { n: reports.failed })}
                                     </dd>
                                 </>
                             )}

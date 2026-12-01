@@ -25,6 +25,7 @@ import {
     type WorkspaceSecretView,
 } from '@socio/shared/workspace-secrets';
 
+import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 import { LocalTime } from '../../lib/local-time';
 
@@ -32,7 +33,11 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 
-const failed = (error: unknown, fallback: string) => toast.error(error instanceof Error ? error.message : fallback);
+/** `toast.error` of a failed request, in the reader's language (`useErrorText`). */
+function useFailed() {
+    const errorText = useErrorText();
+    return useCallback((error: unknown, fallback: string) => toast.error(errorText(error, fallback)), [errorText]);
+}
 // 16 px below md, so iOS doesn't zoom in on focus (CB-96).
 const field = 'h-9 rounded-md border border-input bg-transparent px-2 text-base shadow-xs md:text-sm dark:bg-input/30';
 /** How long the old value stays readable after a replace: its key and count. */
@@ -83,6 +88,7 @@ function NewSecret({
     onCancel?: () => void;
 }) {
     const { t } = useTranslation(['settings', 'settings.secrets']);
+    const failed = useFailed();
     const [name, setName] = useState(preset?.name ?? '');
     const [owner, setOwner] = useState(preset?.appId ?? '');
     const [description, setDescription] = useState('');
@@ -187,6 +193,7 @@ function ReplaceValue({
     onCancel: () => void;
 }) {
     const { t } = useTranslation(['settings', 'settings.secrets']);
+    const failed = useFailed();
     const [value, setValue] = useState('');
     const [overlap, setOverlap] = useState(overlapDefault);
     const [saving, setSaving] = useState(false);
@@ -268,6 +275,7 @@ function ReadFlags({
     label?: string;
 }) {
     const { t } = useTranslation(['settings.secrets']);
+    const failed = useFailed();
     const when = useWhen();
     const [busy, setBusy] = useState(false);
     if (!flags.length) {
@@ -339,6 +347,7 @@ function ReadFlags({
  */
 function SecretHistoryPanel({ secret }: { secret: WorkspaceSecretView }) {
     const { t } = useTranslation(['settings.secrets']);
+    const failed = useFailed();
     const when = useWhen();
     const [history, setHistory] = useState<SecretHistory>();
     const [older, setOlder] = useState<SecretHistoryEvent[]>([]);
@@ -354,7 +363,7 @@ function SecretHistoryPanel({ secret }: { secret: WorkspaceSecretView }) {
         } catch (error) {
             failed(error, t('settings.secrets:errors.history'));
         }
-    }, [path, t]);
+    }, [path, t, failed]);
     useEffect(() => {
         void load();
     }, [load]);
@@ -506,6 +515,7 @@ function SecretRow({
     reload: () => Promise<void>;
 }) {
     const { t } = useTranslation(['settings.secrets']);
+    const failed = useFailed();
     const when = useWhen();
     const [replacing, setReplacing] = useState(false);
     const [showHistory, setShowHistory] = useState(false);
@@ -690,6 +700,7 @@ function SecretRow({
  */
 function RotateIdentity({ plugin }: { plugin: AppSecretNeeds }) {
     const { t } = useTranslation(['settings.secrets']);
+    const failed = useFailed();
     const [busy, setBusy] = useState(false);
     const id = plugin.appId.replace(/^plugin:/, '');
     return (
@@ -909,6 +920,7 @@ function AppNeeds({
     reload: () => Promise<void>;
 }) {
     const { t } = useTranslation(['settings.secrets']);
+    const failed = useFailed();
     const [editing, setEditing] = useState<string>();
     const [busy, setBusy] = useState(false);
     // Required first; each group keeps the manifest's order.
@@ -998,6 +1010,7 @@ function AppNeeds({
  */
 export function WorkspaceSecretsSection() {
     const { t } = useTranslation(['settings.secrets']);
+    const failed = useFailed();
     const [state, setState] = useState<WorkspaceSecretsState>();
     const [adding, setAdding] = useState(false);
     const load = useCallback(async () => {
@@ -1006,7 +1019,7 @@ export function WorkspaceSecretsSection() {
         } catch (error) {
             failed(error, t('settings.secrets:errors.load'));
         }
-    }, [t]);
+    }, [t, failed]);
     useEffect(() => {
         void load();
     }, [load]);

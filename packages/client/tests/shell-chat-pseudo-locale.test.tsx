@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
+import { getI18n } from 'react-i18next';
 import { RouterProvider } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -93,12 +94,19 @@ const ON_DEMAND = [
     'shell.palette',
     'shell.status',
 ];
-// The live chat's (client-only, ClientChat): some chat pages inline them,
-// the others load them on demand, as does the Ask panel.
-const LIVE_CHAT = ['chat', 'chat.composer', 'chat.model', 'chat.trace'];
-// Another module's words a chat loads on demand: the approval cards' (the
-// Approvals pages inline them).
-const CHAT_ELSEWHERE = ['approvals.card'];
+// The live chat's (client-only, ClientChat), its call's and dictation's
+// (voice) with them: some chat pages inline them, the others load them on
+// demand, as does the Ask panel.
+const LIVE_CHAT = ['chat', 'chat.composer', 'chat.model', 'chat.trace', 'voice'];
+// Shared words the shell loads on demand: the role under the sidebar's name,
+// and a failed request's (the sign-in screen's refusals).
+const SHARED = ['roles', 'errors'];
+// Another module's words a chat loads on demand: the approval cards' and a
+// socio access request's (the Approvals pages inline them).
+const CHAT_ELSEWHERE = ['approvals.card', 'settings.shared'];
+// The modules' descriptions and palette commands: Home inlines them, the
+// palette loads them on demand elsewhere.
+const MODULES_ELSEWHERE = ['modules.details'];
 const manifest = {
     release: '1.0.0',
     locales: {
@@ -107,7 +115,14 @@ const manifest = {
             ns: Object.fromEntries(
                 readdirSync(locales)
                     .map((name) => name.slice(0, -'.json'.length))
-                    .filter((ns) => !inlined.has(ns) || LIVE_CHAT.includes(ns) || CHAT_ELSEWHERE.includes(ns))
+                    .filter(
+                        (ns) =>
+                            !inlined.has(ns) ||
+                            LIVE_CHAT.includes(ns) ||
+                            CHAT_ELSEWHERE.includes(ns) ||
+                            MODULES_ELSEWHERE.includes(ns) ||
+                            SHARED.includes(ns),
+                    )
                     .map((ns) => [ns, { hash: 'test', sourceHash: 'test' }]),
             ),
         },
@@ -134,28 +149,33 @@ const workspace = {
     spaces: [],
     dots: [{ id: 'd1', name: 'Bob', instructions: '', spaceIds: [], createdAt: 1 }],
     conversations: [{ id: 'c1', dotId: 'd1', ownerId: 'u-ada', title: 'Gamma', createdAt: 2 }],
-    setup: { model: true, voice: false, telegram: 'not_configured', missing: [] },
+    // Telegram online: its sidebar item and status badge show.
+    setup: { model: true, voice: false, telegram: 'online', missing: [] },
     calls: [],
     preferences: {},
 } as unknown as WorkspaceState;
 
-/** The data words: names in the fixtures. */
-const FIXTURE_TEXT = ['Alpha', 'Gamma', 'Delta', 'Epsilon', 'Zeta', 'Theta', 'Iota', 'Kappa', 'Eta', 'Bob', 'Ada'];
+/** The data words: names in the fixtures, and the workspace's name (its branding, Socio by default). */
+const FIXTURE_TEXT = [
+    'Socio',
+    'Alpha',
+    'Gamma',
+    'Delta',
+    'Epsilon',
+    'Zeta',
+    'Theta',
+    'Iota',
+    'Kappa',
+    'Eta',
+    'Bob',
+    'Ada',
+];
 /**
  * Shared components' words, not translated yet: the sidebar's toggle, the
  * breadcrumb's landmark, a dialog's close button and the palette's list
  * (components/, cmdk), the mascot's label (locals/), and the Ctrl key.
  */
-const SHARED_TEXT = [
-    'Toggle Sidebar',
-    'Collapse sidebar',
-    'breadcrumb',
-    'Close',
-    'Suggestions',
-    'Socio is idle',
-    'is idle',
-    'Ctrl',
-];
+const SHARED_TEXT = ['Toggle Sidebar', 'breadcrumb', 'Close', 'Suggestions', 'Socio is idle', 'is idle', 'Ctrl'];
 
 /** Bob's Soul: two versions, Ada may edit it. */
 const version = (n: number, source: SoulVersion['source'], createdBy: string): SoulVersion => ({
@@ -183,6 +203,13 @@ const respond = (path: string): [number, unknown] => {
     }
     if (path === '/api/dots/d1/soul') {
         return [200, soul];
+    }
+    // Better Auth's refusals, as the server passes them on.
+    if (path === '/api/auth/sign-in/email') {
+        return [401, { error: 'Invalid email or password', code: 'INVALID_EMAIL_OR_PASSWORD' }];
+    }
+    if (path === '/api/auth/reset-password') {
+        return [400, { error: 'Invalid token', code: 'INVALID_TOKEN' }];
     }
     if (path === '/api/auth/session') {
         return [
@@ -222,7 +249,10 @@ beforeEach(() => {
     vi.stubGlobal('fetch', async (input: string) => {
         const file = /^\/i18n\/en-XA\/(.+)\.test\.json$/.exec(String(input));
         if (file) {
-            return ON_DEMAND.includes(file[1]!) || LIVE_CHAT.includes(file[1]!)
+            return ON_DEMAND.includes(file[1]!) ||
+                LIVE_CHAT.includes(file[1]!) ||
+                SHARED.includes(file[1]!) ||
+                MODULES_ELSEWHERE.includes(file[1]!)
                 ? Response.json(pseudo(file[1]!))
                 : new Response('', { status: 404 });
         }
@@ -316,11 +346,40 @@ it('renders the sign-in screen in en-XA with only its namespaces', async () => {
     expect(untranslated(readable(main))).toEqual([]);
 });
 
+/** Types into `input` as a person would. */
+const fill = (input: HTMLInputElement, value: string) => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+};
+
+it.each([
+    ['/', ['input[type="email"]', 'input[type="password"]']],
+    ['/reset-password?token=t1', ['input[type="password"]', 'input[type="password"] ~ input[type="password"]']],
+])(
+    'words Better Auth’s refusal on the sign-in screen at %s in en-XA, from the errors it loads on demand',
+    async (path, inputs) => {
+        signedIn = false;
+        await open(path);
+        const form = $('main form') as HTMLFormElement;
+        for (const selector of inputs) {
+            const input = form.querySelector<HTMLInputElement>(selector)!;
+            act(() => fill(input, input.type === 'email' ? 'ada@example.test' : 'correct-horse-battery'));
+        }
+        await act(async () => form.requestSubmit());
+        await settle();
+        const alert = $('main [role="alert"]');
+        expect(alert.textContent).toMatch(/^\[/);
+        expect(untranslated(readable(alert))).toEqual([]);
+    },
+);
+
 it('renders Home, the header and the chat sidebar in en-XA with only their namespaces', async () => {
     await open('/');
     expect(untranslated(readable($('[data-slot="app-header"]'), HEADER_SKIP))).toEqual([]);
-    // The launcher's cards are the modules' own titles (the registry), and
-    // What's new and the widgets are other modules'.
+    // What's new and the widgets are other modules'. The launcher's cards
+    // are the modules' titles and descriptions (modules, modules.details):
+    // a card shows its description up to the first comma, which cuts a
+    // pseudo-locale string's closing bracket, so they're read on their own.
     expect(
         untranslated(
             readable($('[data-slot="home"]'), [
@@ -330,8 +389,58 @@ it('renders Home, the header and the chat sidebar in en-XA with only their names
             ]),
         ),
     ).toEqual([]);
+    const cards = [...document.querySelectorAll('[data-slot="module-card"]')];
+    expect(cards.length).toBeGreaterThan(5);
+    for (const card of cards) {
+        const id = card.getAttribute('data-module')!;
+        expect(untranslated([card.querySelector('[data-slot="module-card-title"]')!.textContent!]), id).toEqual([]);
+        expect(card.querySelector('[data-slot="module-card-description"]')!.textContent, id).toMatch(/^\[/);
+        expect(untranslated([card.getAttribute('title')!]), id).toEqual([]);
+    }
     expect(untranslated(readable($('[data-nav="chat-socios"]')))).toEqual([]);
     expect(untranslated(readable($('[data-nav="chat-recent"]')))).toEqual([]);
+});
+
+it.each(['/', '/dots/d1', '/chats/c1'])(
+    'renders the sidebar’s module items, their labels and badges, in en-XA from the root’s namespaces on %s',
+    async (path) => {
+        await open(path);
+        const items = [...document.querySelectorAll('[data-sidebar="sidebar"] [data-nav-module]')];
+        expect(items.map((item) => item.getAttribute('data-nav-module'))).toEqual(
+            expect.arrayContaining(['memories', 'issues', 'telegram', 'settings', 'help']),
+        );
+        for (const item of items) {
+            expect(item.textContent, item.getAttribute('data-nav-module')!).toMatch(/^\[/);
+            expect(untranslated(readable(item)), item.getAttribute('data-nav-module')!).toEqual([]);
+        }
+        // Telegram's status badge is the modules' words too.
+        expect($('[data-nav-module="telegram"] [data-sidebar="menu-badge"]').textContent).toMatch(/^\[/);
+        // And all the sidebar's own words (shell.sidebar): its sections, New
+        // chat, Search, the brand's link and the rail along its edge.
+        expect(document.querySelectorAll('[data-sidebar="sidebar"] [data-section]').length).toBeGreaterThan(2);
+        expect(untranslated(readable($('[data-slot="sidebar"]')))).toEqual([]);
+        expect($('[data-slot="sidebar-rail"]').getAttribute('title')).toMatch(/^\[/);
+        // The header's sidebar button: its name and its tooltip.
+        const toggle = $('[data-slot="app-header"] [data-slot="sidebar-trigger"]');
+        expect(toggle.getAttribute('aria-label')).toMatch(/^\[/);
+        expect(toggle.getAttribute('title')).toMatch(/^\[.*\] \(⌘B \/ Ctrl\+B\)\]$/);
+    },
+);
+
+it('says the server still needs setting up in en-XA, under the workspace’s name', async () => {
+    const before = { configured: state.configured, missing: workspace.setup.missing };
+    Object.assign(state, { configured: false });
+    workspace.setup.missing = ['model'];
+    try {
+        await open('/');
+        const brand = $('[data-sidebar="sidebar"] a[href="/"]');
+        expect(brand.textContent).toMatch(/\[/);
+        expect(untranslated(readable(brand))).toEqual([]);
+        expect(brand.getAttribute('aria-label')).toMatch(/^\[/);
+    } finally {
+        Object.assign(state, { configured: before.configured });
+        workspace.setup.missing = before.missing;
+    }
 });
 
 it('renders a socio’s home page in en-XA with only its namespaces', async () => {
@@ -410,8 +519,8 @@ it('loads a chat’s namespaces together with its data when navigating to it, ne
     await settle(20);
     expect($('[data-slot="app-body"] textarea')).not.toBeNull();
     // Only the chat's loader runs (the root's and the shell's hold), and what
-    // the page loads on demand (the live chat's, the reactions', the approval
-    // cards', a room's) starts with it: no namespace is asked for after its data.
+    // the page loads on demand (the live chat's, its call's and dictation's,
+    // the reactions', the approval cards', a room's) starts with it: no namespace is asked for after its data.
     expect(events.filter((event) => event.startsWith('data'))).toEqual(['data3 asked', 'data3 answered']);
     const answered = events.indexOf('data3 answered');
     const namespaces = events.filter((event) => event.startsWith('namespace'));
@@ -421,6 +530,8 @@ it('loads a chat’s namespaces together with its data when navigating to it, ne
         'namespace chat.model',
         'namespace chat.report',
         'namespace rooms',
+        'namespace settings.shared',
+        'namespace voice',
     ]);
     for (const event of namespaces) {
         expect(events.indexOf(event), event).toBeLessThan(answered);
@@ -434,8 +545,9 @@ it('opens the palette, the Help menu and the connection details with their on-de
     });
     await settle();
     const palette = $('[role="dialog"]');
-    // The rows are the modules' commands (the registry), not the palette's words.
-    expect(untranslated(readable(palette, ['[cmdk-item]']))).toEqual([]);
+    // Its rows too: Go to a module, the modules' commands (modules.details, Home inlines them).
+    expect(palette.querySelectorAll('[cmdk-item]').length).toBeGreaterThan(5);
+    expect(untranslated(readable(palette))).toEqual([]);
     await act(async () => {
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
     });
@@ -445,6 +557,58 @@ it('opens the palette, the Help menu and the connection details with their on-de
     });
     await settle();
     expect(untranslated(readable($('[data-slot="shortcuts-dialog"]')))).toEqual([]);
+});
+
+it('opens the palette away from Home with the modules’ words loaded on demand', async () => {
+    await open('/dots/d1');
+    await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
+    });
+    await settle();
+    const palette = $('[role="dialog"]');
+    expect([...palette.querySelectorAll('[cmdk-item]')].map((row) => row.textContent)).toEqual(
+        expect.arrayContaining([expect.stringMatching(/^\[.*Ṁéɱöŕîéš/)]),
+    );
+    expect(untranslated(readable(palette))).toEqual([]);
+});
+
+it('switches the modules’ titles with the language, keeping the palette’s typing, and loads nothing again', async () => {
+    await open('/');
+    const i18n = getI18n();
+    // en-US's words at hand, as a page that loaded them has them.
+    for (const ns of [...routes.root!, ...routes.home!, ...ON_DEMAND, ...SHARED, ...MODULES_ELSEWHERE]) {
+        i18n.addResourceBundle('en-US', ns, JSON.parse(readFileSync(join(locales, `${ns}.json`), 'utf8')), true, true);
+    }
+    await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
+    });
+    await settle();
+    const input = $('[role="dialog"] input') as HTMLInputElement;
+    await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'mem');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await settle();
+    const item = $('[data-sidebar="sidebar"] [data-nav-module="memories"]');
+    expect(item.textContent).toMatch(/^\[/);
+    const asked: string[] = [];
+    const fetching = globalThis.fetch;
+    vi.stubGlobal('fetch', (input: string, init?: RequestInit) => {
+        asked.push(String(input));
+        return fetching(input, init);
+    });
+    await act(async () => void (await i18n.changeLanguage('en-US')));
+    await settle();
+    // The same sidebar item and palette, now in English, with what was typed.
+    expect($('[data-sidebar="sidebar"] [data-nav-module="memories"]')).toBe(item);
+    expect(item.querySelector('[data-slot="sidebar-menu-button"] span')!.textContent).toBe('Memories');
+    expect($('[data-nav-module="telegram"] [data-sidebar="menu-badge"]').textContent).toBe('online');
+    expect($('[role="dialog"] input')).toBe(input);
+    expect(input.value).toBe('mem');
+    expect([...document.querySelectorAll('[role="dialog"] [cmdk-item]')].map((row) => row.textContent)).toContain(
+        'Go to Memories',
+    );
+    expect(asked.filter((url) => url.startsWith('/i18n/'))).toEqual([]);
 });
 
 /** A server render with the root's namespaces only (its instance has no backend). */

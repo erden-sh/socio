@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
 
+import { Trans, useTranslation } from '@socio/i18n/react';
 import { MODULE_IDS } from '@socio/shared/modules';
 
+import { useErrorText } from '../../i18n/error-text';
 import { WorkspacePage } from '../../views/WorkspacePage';
 
 import { launchUrl } from './launch';
@@ -13,9 +15,12 @@ import { launchUrl } from './launch';
  * straight back to the app with it.
  */
 export function AppOpenPage() {
+    const { t } = useTranslation(['apps.open']);
+    const message = useErrorText();
     const { appId = '' } = useParams();
     const [params] = useSearchParams();
-    const [error, setError] = useState<string>();
+    // Put in words at render, in the reader's language.
+    const [error, setError] = useState<{ cause: unknown }>();
     useEffect(() => {
         let cancelled = false;
         launchUrl(appId, params.get('next') ?? '/')
@@ -24,9 +29,9 @@ export function AppOpenPage() {
                     window.location.replace(url);
                 }
             })
-            .catch((e) => {
+            .catch((cause: unknown) => {
                 if (!cancelled) {
-                    setError(e instanceof Error ? e.message : 'Could not open the app.');
+                    setError({ cause });
                 }
             });
         return () => {
@@ -37,15 +42,15 @@ export function AppOpenPage() {
         <WorkspacePage
             slot="app-open-page"
             module={MODULE_IDS.apps}
-            title={error ? 'Can’t open this app' : 'Opening…'}
+            title={error ? t('apps.open:error-title') : t('apps.open:opening')}
             description={
                 error ? (
                     <>
-                        {error} It may have been unregistered, or not shared with you.{' '}
-                        <Link to="/apps">See your apps</Link>.
+                        {message(error.cause, t('apps.open:failed'))}{' '}
+                        <Trans t={t} i18nKey="apps.open:error-detail" components={{ apps: <Link to="/apps" /> }} />
                     </>
                 ) : (
-                    'Signing you in to the app.'
+                    t('apps.open:signing-in')
                 )
             }
         />

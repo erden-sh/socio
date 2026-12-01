@@ -6,6 +6,9 @@ export interface OpencodePin {
     url: string;
     fetched: string;
     verified: string;
+    arm64_asset: string;
+    arm64_sha256: string;
+    arm64_url: string;
 }
 export const OPENCODE_PIN_PATH: string;
 export const OPENCODE_RELEASES: string;
@@ -14,5 +17,7 @@ export function dockerfileOpencode(dockerfile: string): {
     version: string;
     url: string;
     asset: string;
+    arm64Url: string;
+    arm64Asset: string;
 };
 export function checkOpencodePin(pinText: string, dockerfile: string): OpencodePin;

@@ -1,0 +1,23 @@
+{
+    "sections": {
+        "workspace": "Workspace",
+        "apps": "Apps",
+        "integrations": "Integrations",
+        "settings": "Settings",
+        "platform": "Platform",
+        "help": "Help"
+    },
+    "navigation": "Workspace",
+    "home": "{{name}} home",
+    "setup-required": "Setup required",
+    "new-chat": "New chat",
+    "search": "Search",
+    "search-shortcut": "Search ({{shortcut}})",
+    "toggle": {
+        "open": "Open navigation",
+        "collapse": "Collapse sidebar",
+        "expand": "Expand sidebar",
+        "shortcut": "{{label}} ({{keys}})",
+        "rail": "Toggle sidebar"
+    }
+}

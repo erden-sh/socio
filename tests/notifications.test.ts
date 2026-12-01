@@ -27,6 +27,7 @@ import { allowedEndpoint } from '../src/server/notifications/push.js';
 import { deviceLabel } from '../src/server/notifications/routes.js';
 import { brainPath } from '../src/server/notifications/tools.js';
 
+import { englishT } from './helpers/server-text.js';
 import { testDatabase } from './helpers/test-database.js';
 import { makeTestRuntime } from './helpers/test-runtime.js';
 
@@ -266,14 +267,14 @@ it('renders the message, or in private mode only "<Dot> needs you", with no text
         },
         tag: 't1',
     };
-    expect(render(input, 'message', ORIGIN)).toMatchObject({
+    expect(render(input, 'message', ORIGIN, englishT)).toMatchObject({
         title: 'Ada: Report ready',
         body: 'Two invoices look duplicated.',
         url: `${ORIGIN}/chats/t1`,
         icon: `${ORIGIN}/icons/icon-192.png`,
         image: input.image,
     });
-    const quiet = render(input, 'private', ORIGIN);
+    const quiet = render(input, 'private', ORIGIN, englishT);
     expect(quiet).toEqual({
         title: 'Ada needs you',
         body: 'Open Socio to see why.',
@@ -789,7 +790,7 @@ it.each([201, 410, 500])(
         const sending = push.send(
             'alice',
             { id: row.id, label: 'Held' },
-            render({ from: 'Socio', title: 'Ready', message: 'Done', path: '/issues' }, 'private', ORIGIN),
+            render({ from: 'Socio', title: 'Ready', message: 'Done', path: '/issues' }, 'private', ORIGIN, englishT),
             controller.signal,
         );
         await vi.waitFor(() => expect(transport).toHaveBeenCalledTimes(1));

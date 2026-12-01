@@ -1,7 +1,8 @@
 // CB-570: the Socio app's native Google and Apple sign-in. The server issues
 // single-use nonces; a token is accepted only with one of them, for its
-// provider and purpose; an account is found only by its link (provider and
-// subject), never by email, and never made. The verifier here stands in for
+// provider and purpose; an account is found by its link (provider and
+// subject), or linked by a verified email the provider is the authority
+// for (the automatic link, at the end), and never made. The verifier here stands in for
 // Socio's cloud services (tests/cloud-social.test.ts covers that one).
 import { randomBytes, randomInt } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -12,12 +13,18 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { migrateDatabase } from '@socio/data/migrate';
-import { INSTALL_HEADER, workspaceManifestSchema } from '@socio/shared/device-sign-in';
+import {
+    INSTALL_HEADER,
+    socialCodeResentSchema,
+    socialCodeSentSchema,
+    workspaceManifestSchema,
+} from '@socio/shared/device-sign-in';
 
 import { assessSignIn } from '../src/server/auth/access-policy.js';
 import type { BetterAuthProvider } from '../src/server/auth/better-auth.js';
 import type { SocialVerifier } from '../src/server/auth/contract.js';
 import { DEVICE_SESSION_SECONDS } from '../src/server/auth/devices.js';
+import type { Mailer } from '../src/server/auth/mailer.js';
 import { betterAuthSettingsFromEnv } from '../src/server/auth/settings.js';
 import { authFromEnv } from '../src/server/composition/auth.js';
 import { schemas } from '../src/server/modules/index.js';
@@ -103,14 +110,14 @@ afterEach(async () => {
     vi.restoreAllMocks();
 });
 
-async function brain({ inject = true } = {}) {
+async function brain({ inject = true, mailer }: { inject?: boolean; mailer?: Mailer } = {}) {
     const dir = mkdtempSync(join(tmpdir(), 'cb-social-'));
     const path = join(dir, 'brain.sqlite');
     migrateDatabase(path, schemas, { backupDirectory: join(dir, 'backups') });
     const auth = authFromEnv(
         { AUTH_PROVIDER: 'betterauth', APP_ORIGIN: ORIGIN, SESSION_SECRET: SECRET, AUTH_TRUST_PROXY: 'true' },
         '127.0.0.1',
-        { database: path, hasher: fastHasher },
+        { database: path, hasher: fastHasher, ...(mailer ? { mailer } : {}) },
     );
     const provider = auth.provider as BetterAuthProvider;
     const { app, dispose } = await makeTestRuntime({
@@ -328,7 +335,7 @@ describe('redeem', () => {
         });
     });
 
-    it('never matches an email: a token whose email is an account’s, but with no link, is not_linked', async () => {
+    it('without a mailer, never matches an email: a token whose email is an account’s, but with no link, is not_linked', async () => {
         const b = await brain();
         await b.account('ada@example.com', 'Ada');
         b.verifier.email = 'ada@example.com';
@@ -871,6 +878,19 @@ describe('the manifest', () => {
         b.savePolicy({});
         expect((await b.manifest()).methods.social).toEqual([]);
     });
+
+    it('doesn’t offer the sheet for Google and Apple: the app signs in with them itself', async () => {
+        const b = await brain();
+        b.savePolicy({ passkey: false });
+        expect((await b.manifest()).methods).toMatchObject({
+            password: true,
+            passkey: false,
+            sheet: false,
+            social: ['google', 'apple'],
+        });
+        b.savePolicy({});
+        expect((await b.manifest()).methods).toMatchObject({ passkey: true, sheet: true });
+    });
 });
 
 it('logs no token, subject or email', async () => {
@@ -909,5 +929,590 @@ describe('the wiring', () => {
                 ),
             ).toThrow(/reserved/);
         }
+    });
+});
+
+// The automatic link: a sign-in with no link finds the one account whose
+// verified email the provider vouches for, links it, and emails its owner.
+describe('the automatic link by verified email', () => {
+    type Stated = { email?: string; emailVerified?: boolean; hostedDomain?: string };
+    async function auto(options: { mailer?: 'none' | 'fails' | 'held' } = {}) {
+        const mails: { to: string; subject: string; text: string }[] = [];
+        // 'held': each email waits for `release` (true: sent, false: it fails).
+        let asked!: () => void;
+        const mailAsked = new Promise<void>((resolve) => (asked = resolve));
+        let release!: (sent: boolean) => void;
+        const released = new Promise<boolean>((resolve) => (release = resolve));
+        const mailer: Mailer | undefined =
+            options.mailer === 'none'
+                ? undefined
+                : {
+                      send: async (message) => {
+                          asked();
+                          if (options.mailer === 'fails' || (options.mailer === 'held' && !(await released))) {
+                              throw new Error('smtp down');
+                          }
+                          mails.push(message);
+                      },
+                  };
+        const b = await brain({ mailer });
+        let stated: Stated = {};
+        b.verifier.answer = (input) => ({
+            ok: true,
+            provider: input.provider,
+            sub: input.idToken.split('.').pop()!,
+            nonce: input.nonce,
+            ...stated,
+        });
+        const say = (next: Stated) => void (stated = next);
+        const signInAs = async (provider: 'google' | 'apple', sub: string) => {
+            const { body: started } = await b.start(provider, 'signin');
+            return b.redeem({ provider, idToken: idToken(sub), nonce: started.nonce });
+        };
+        const links = () =>
+            b.db
+                .prepare(
+                    "SELECT userId, providerId, accountId FROM auth_account WHERE providerId IN ('google-native', 'apple-native') ORDER BY providerId, accountId",
+                )
+                .all();
+        const pending = () => b.db.prepare('SELECT count(*) AS n FROM auth_social_pending_link').get();
+        const sessions = (accountId: string) =>
+            b.db.prepare('SELECT count(*) AS n FROM auth_session WHERE userId = ?').get(accountId);
+        return { ...b, mails, say, signInAs, links, pending, sessions, mailAsked, release };
+    }
+
+    const accepted = [
+        ['Google, gmail.com', 'google', 'ada@gmail.com', { email: 'ada@gmail.com', emailVerified: true }],
+        [
+            'Google, googlemail.com',
+            'google',
+            'ada@googlemail.com',
+            { email: 'ada@googlemail.com', emailVerified: true },
+        ],
+        [
+            'Google Workspace, hostedDomain is the domain',
+            'google',
+            'ada@example.com',
+            { email: 'ada@example.com', emailVerified: true, hostedDomain: 'example.com' },
+        ],
+        [
+            'any case, in the email and the hostedDomain',
+            'google',
+            'ada@example.com',
+            { email: 'Ada@Example.COM', emailVerified: true, hostedDomain: 'EXAMPLE.com' },
+        ],
+        ['Apple, icloud.com', 'apple', 'ada@icloud.com', { email: 'ada@icloud.com', emailVerified: true }],
+        ['Apple, me.com', 'apple', 'ada@me.com', { email: 'ada@me.com', emailVerified: true }],
+        ['Apple, mac.com', 'apple', 'ada@mac.com', { email: 'ada@mac.com', emailVerified: true }],
+    ] as const;
+
+    it.each(accepted)('links and signs in: %s', async (_, provider, address, stated) => {
+        const b = await auto();
+        const ada = await b.account(address, 'Ada');
+        b.say(stated);
+        const { response, body } = await b.signInAs(provider, `${provider}-sub-ada`);
+        expect(response.status).toBe(200);
+        expect(body.deviceId).toEqual(expect.any(String));
+        expect(b.links()).toEqual([
+            { userId: ada.id, providerId: `${provider}-native`, accountId: `${provider}-sub-ada` },
+        ]);
+        expect(
+            b.db
+                .prepare('SELECT count(*) AS n FROM auth_session WHERE userId = ? AND signInMethod = ?')
+                .get(ada.id, provider),
+        ).toEqual({ n: 1 });
+        // The notice, to the account's own address.
+        const name = provider === 'google' ? 'Google' : 'Apple';
+        expect(b.mails).toHaveLength(1);
+        expect(b.mails[0]).toMatchObject({ to: address, subject: `${name} sign-in was added to your Socio account` });
+        expect(b.mails[0]!.text).toContain('Settings → Account');
+        expect(b.mails[0]!.text).toContain('contact an admin');
+        // Audited as manual links are, with no address, subject or token.
+        expect(logs).toContain(
+            `Auth: account=${ada.id} linked ${provider} sign-in automatically (its verified email).`,
+        );
+        expect(logs.join('\n')).not.toMatch(/ada@|sub-ada/i);
+        // Case-sensitive: a random account id may contain "eyj".
+        expect(logs.join('\n')).not.toMatch(/eyJ/);
+        // The next sign-in finds the link: no second notice.
+        expect((await b.signInAs(provider, `${provider}-sub-ada`)).response.status).toBe(200);
+        expect(b.mails).toHaveLength(1);
+    });
+
+    const refused = [
+        [
+            'the statement’s email is not verified',
+            'google',
+            'ada@gmail.com',
+            { email: 'ada@gmail.com', emailVerified: false },
+        ],
+        ['the statement says nothing of verification', 'google', 'ada@gmail.com', { email: 'ada@gmail.com' }],
+        ['the statement has no email', 'google', 'ada@gmail.com', {}],
+        [
+            'an Apple private relay address',
+            'apple',
+            'ada@privaterelay.appleid.com',
+            { email: 'ada@privaterelay.appleid.com', emailVerified: true },
+        ],
+        [
+            'Google for a domain it isn’t the authority for',
+            'google',
+            'ada@example.com',
+            { email: 'ada@example.com', emailVerified: true },
+        ],
+        ['Apple for a Gmail address', 'apple', 'ada@gmail.com', { email: 'ada@gmail.com', emailVerified: true }],
+        ['Google for an iCloud address', 'google', 'ada@icloud.com', { email: 'ada@icloud.com', emailVerified: true }],
+        [
+            'a hostedDomain that is another domain',
+            'google',
+            'ada@example.com',
+            { email: 'ada@example.com', emailVerified: true, hostedDomain: 'other.example.com' },
+        ],
+        ['no dot folding', 'google', 'ada.lovelace@gmail.com', { email: 'adalovelace@gmail.com', emailVerified: true }],
+        ['no +tag folding', 'google', 'ada@gmail.com', { email: 'ada+socio@gmail.com', emailVerified: true }],
+    ] as const;
+
+    it.each(refused)('refuses with today’s answer: %s', async (_, provider, address, stated) => {
+        const b = await auto();
+        await b.account(address, 'Ada');
+        b.say(stated);
+        const { response, body } = await b.signInAs(provider, `${provider}-sub-ada`);
+        expect(response.status).toBe(404);
+        expect(body).toMatchObject({ code: 'not_linked' });
+        expect(b.links()).toEqual([]);
+        expect(b.mails).toEqual([]);
+    });
+
+    const vouched = { email: 'ada@gmail.com', emailVerified: true };
+
+    it('refuses an account whose own email is not verified, and links it once it is', async () => {
+        const b = await auto();
+        const ada = await b.account('ada@gmail.com', 'Ada');
+        b.db.prepare('UPDATE auth_user SET emailVerified = 0 WHERE id = ?').run(ada.id);
+        b.say(vouched);
+        expect((await b.signInAs('google', 'google-sub-ada')).body).toMatchObject({ code: 'not_linked' });
+        expect(b.links()).toEqual([]);
+        expect(logs).toContain('Social sign-in: no automatic link (account email unverified).');
+        b.db.prepare('UPDATE auth_user SET emailVerified = 1 WHERE id = ?').run(ada.id);
+        expect((await b.signInAs('google', 'google-sub-ada')).response.status).toBe(200);
+        expect(b.links()).toHaveLength(1);
+    });
+
+    it('refuses when two accounts have the email, in any case', async () => {
+        const b = await auto();
+        const ada = await b.account('ada@gmail.com', 'Ada');
+        b.db
+            .prepare(
+                `INSERT INTO auth_user(id, name, email, emailVerified, createdAt, updatedAt, appUserId, role)
+             SELECT 'second', 'Ada too', 'ADA@gmail.com', 1, createdAt, updatedAt, 'ada-too', 'member' FROM auth_user WHERE id = ?`,
+            )
+            .run(ada.id);
+        b.say(vouched);
+        expect((await b.signInAs('google', 'google-sub-ada')).body).toMatchObject({ code: 'not_linked' });
+        expect(b.links()).toEqual([]);
+        expect(b.mails).toEqual([]);
+    });
+
+    it('refuses a deactivated account, and a service account', async () => {
+        const b = await auto();
+        const ada = await b.account('ada@gmail.com', 'Ada');
+        const alice = await b.account('alice@gmail.com', 'Alice');
+        b.db.prepare('UPDATE auth_user SET banned = 1 WHERE id = ?').run(ada.id);
+        const { appUserId } = b.db.prepare('SELECT appUserId FROM auth_user WHERE id = ?').get(alice.id) as {
+            appUserId: string;
+        };
+        b.db.prepare('INSERT INTO service_accounts(userId, createdAt) VALUES (?, ?)').run(appUserId, Date.now());
+        b.say(vouched);
+        expect((await b.signInAs('google', 'google-sub-ada')).body).toMatchObject({ code: 'not_linked' });
+        b.say({ email: 'alice@gmail.com', emailVerified: true });
+        expect((await b.signInAs('google', 'google-sub-alice')).body).toMatchObject({ code: 'not_linked' });
+        expect(b.links()).toEqual([]);
+        expect(b.mails).toEqual([]);
+    });
+
+    it('refuses an account that linked another subject of that provider, and keeps that link', async () => {
+        const b = await auto();
+        const ada = await b.account('ada@gmail.com', 'Ada');
+        const web = await b.signIn('ada@gmail.com');
+        await b.linked(web, 'google', 'google-sub-old');
+        b.say(vouched);
+        expect((await b.signInAs('google', 'google-sub-new')).body).toMatchObject({ code: 'not_linked' });
+        expect(b.links()).toEqual([{ userId: ada.id, providerId: 'google-native', accountId: 'google-sub-old' }]);
+        expect(b.mails).toEqual([]);
+        expect(logs).toContain('Social sign-in: no automatic link (another subject linked).');
+    });
+
+    it('makes no link on a server that can’t email the notice', async () => {
+        const b = await auto({ mailer: 'none' });
+        await b.account('ada@gmail.com', 'Ada');
+        b.say(vouched);
+        expect((await b.signInAs('google', 'google-sub-ada')).body).toMatchObject({ code: 'not_linked' });
+        expect(b.links()).toEqual([]);
+        expect(logs).toContain('Social sign-in: no automatic link (this server sends no email).');
+    });
+
+    it('makes no link when the notice can’t be sent', async () => {
+        const b = await auto({ mailer: 'fails' });
+        await b.account('ada@gmail.com', 'Ada');
+        b.say(vouched);
+        const { response, body } = await b.signInAs('google', 'google-sub-ada');
+        expect(response.status).toBe(404);
+        expect(body).toMatchObject({ code: 'not_linked' });
+        expect(b.links()).toEqual([]);
+        expect(b.db.prepare("SELECT count(*) AS n FROM auth_session WHERE signInMethod = 'google'").get()).toEqual({
+            n: 0,
+        });
+    });
+
+    it('keeps to the access policy’s switch for the provider', async () => {
+        const b = await auto();
+        await b.account('ada@gmail.com', 'Ada');
+        b.say(vouched);
+        const { body: started } = await b.start('google', 'signin');
+        b.savePolicy({ google: false });
+        const { response, body } = await b.redeem({
+            provider: 'google',
+            idToken: idToken('google-sub-ada'),
+            nonce: started.nonce,
+        });
+        expect(response.status).toBe(403);
+        expect(body).toMatchObject({ code: 'method_off' });
+        expect(b.links()).toEqual([]);
+        expect(b.mails).toEqual([]);
+    });
+
+    it('never makes an account', async () => {
+        const b = await auto();
+        b.say({ email: 'alice@gmail.com', emailVerified: true });
+        const accounts = b.db.prepare('SELECT count(*) AS n FROM auth_user').get();
+        expect((await b.signInAs('google', 'google-sub-alice')).body).toMatchObject({ code: 'not_linked' });
+        expect(b.db.prepare('SELECT count(*) AS n FROM auth_user').get()).toEqual(accounts);
+        expect(logs).toContain('Social sign-in: no automatic link (no account).');
+    });
+
+    // While its notice is out, a link is pending: no sign-in can use it.
+    it.each([
+        ['the email is sent: the first signs in, and the link is made', true],
+        ['the email fails: nobody signs in, and no link is made', false],
+    ] as const)('a second sign-in while the notice is out is not_linked; %s', async (_, sent) => {
+        const b = await auto({ mailer: 'held' });
+        const ada = await b.account('ada@gmail.com', 'Ada');
+        b.say(vouched);
+        const first = b.signInAs('google', 'google-sub-ada');
+        await b.mailAsked;
+        expect(b.pending()).toEqual({ n: 1 });
+        expect(b.links()).toEqual([]);
+        const second = await b.signInAs('google', 'google-sub-ada');
+        expect(second.response.status).toBe(404);
+        expect(second.body).toMatchObject({ code: 'not_linked' });
+        expect(b.sessions(ada.id)).toEqual({ n: 0 });
+        expect(logs).toContain('Social sign-in: no automatic link (pending).');
+        b.release(sent);
+        const done = await first;
+        expect(b.pending()).toEqual({ n: 0 });
+        if (sent) {
+            expect(done.response.status).toBe(200);
+            expect(b.links()).toEqual([{ userId: ada.id, providerId: 'google-native', accountId: 'google-sub-ada' }]);
+            expect(b.sessions(ada.id)).toEqual({ n: 1 });
+            expect(b.mails).toHaveLength(1);
+        } else {
+            expect(done.response.status).toBe(404);
+            expect(done.body).toMatchObject({ code: 'not_linked' });
+            expect(b.links()).toEqual([]);
+            expect(b.sessions(ada.id)).toEqual({ n: 0 });
+        }
+    });
+
+    it('makes no link when the notice takes too long, nor when it is sent after', async () => {
+        const b = await auto({ mailer: 'held' });
+        b.provider.socialSignIn().noticeMs = 100;
+        const ada = await b.account('ada@gmail.com', 'Ada');
+        b.say(vouched);
+        const first = b.signInAs('google', 'google-sub-ada');
+        await b.mailAsked;
+        expect((await b.signInAs('google', 'google-sub-ada')).body).toMatchObject({ code: 'not_linked' });
+        const done = await first;
+        expect(done.response.status).toBe(404);
+        expect(done.body).toMatchObject({ code: 'not_linked' });
+        b.release(true);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(b.links()).toEqual([]);
+        expect(b.pending()).toEqual({ n: 0 });
+        expect(b.sessions(ada.id)).toEqual({ n: 0 });
+    });
+
+    it('makes no link when the method is turned off while the notice is out', async () => {
+        const b = await auto({ mailer: 'held' });
+        const ada = await b.account('ada@gmail.com', 'Ada');
+        b.say(vouched);
+        const first = b.signInAs('google', 'google-sub-ada');
+        await b.mailAsked;
+        b.savePolicy({ google: false });
+        b.release(true);
+        const done = await first;
+        expect(done.body).toMatchObject({ code: 'method_off' });
+        expect(b.links()).toEqual([]);
+        expect(b.pending()).toEqual({ n: 0 });
+        expect(b.sessions(ada.id)).toEqual({ n: 0 });
+    });
+
+    it('never signs in with a pending link a crash left behind, which expires and is cleared', async () => {
+        const b = await auto();
+        const ada = await b.account('ada@gmail.com', 'Ada');
+        // As a process that died while its notice was out leaves it.
+        b.db
+            .prepare(
+                `INSERT INTO auth_social_pending_link(id, providerId, accountId, userId, linkEmail, createdAt, expiresAt)
+             VALUES ('left', 'google-native', 'google-sub-ada', ?, 'ada@gmail.com', ?, ?)`,
+            )
+            .run(ada.id, Date.now(), Date.now() + 10 * 60_000);
+        b.say(vouched);
+        const refused = await b.signInAs('google', 'google-sub-ada');
+        expect(refused.response.status).toBe(404);
+        expect(refused.body).toMatchObject({ code: 'not_linked' });
+        // Nor with no email in the statement: a pending row is no link to any lookup.
+        b.say({});
+        expect((await b.signInAs('google', 'google-sub-ada')).body).toMatchObject({ code: 'not_linked' });
+        expect(b.provider.socialSignIn().linkedAccount('google', 'google-sub-ada')).toBeUndefined();
+        expect(b.provider.socialSignIn().links(ada.id)).toEqual([]);
+        expect(b.sessions(ada.id)).toEqual({ n: 0 });
+        expect(b.mails).toEqual([]);
+        // Expired, it is cleared by the next attempt, which links.
+        b.db.prepare("UPDATE auth_social_pending_link SET expiresAt = ? WHERE id = 'left'").run(Date.now() - 1);
+        b.say(vouched);
+        expect((await b.signInAs('google', 'google-sub-ada')).response.status).toBe(200);
+        expect(b.db.prepare('SELECT id FROM auth_social_pending_link').all()).toEqual([]);
+        expect(b.links()).toEqual([{ userId: ada.id, providerId: 'google-native', accountId: 'google-sub-ada' }]);
+        expect(b.mails).toHaveLength(1);
+    });
+
+    // A domain the provider isn't the authority for: an app that says it
+    // takes an email code gets one, bound to its install id; older apps keep
+    // today's not_linked.
+    describe('by an email code, where the provider isn’t the address’s authority', () => {
+        const stated = { email: 'ada@example.com', emailVerified: true };
+        const codeOf = (mail: { text: string } | undefined) =>
+            (/(\d{3}) (\d{3})/.exec(mail?.text ?? '') ?? []).slice(1).join('');
+        type Auto = Awaited<ReturnType<typeof auto>>;
+        /** A redeem from an app that takes a code. */
+        const redeemWithCode = async (b: Auto, provider: 'google' | 'apple' = 'google', sub = 'google-sub-ada') => {
+            const { body: started } = await b.start(provider, 'signin');
+            return b.redeem({ provider, idToken: idToken(sub), nonce: started.nonce, emailCode: true });
+        };
+        async function pending(b: Auto) {
+            b.say(stated);
+            const redeemed = await redeemWithCode(b);
+            expect(redeemed.response.status).toBe(202);
+            return {
+                challenge: redeemed.body.challenge as string,
+                installId: redeemed.installId,
+                code: codeOf(b.mails.at(-1)),
+            };
+        }
+        const verify = (b: Auto, body: Record<string, unknown>) =>
+            b.call(new Jar(), '/api/auth/device/social/code/verify', { body });
+        const resend = (b: Auto, body: Record<string, unknown>) =>
+            b.call(new Jar(), '/api/auth/device/social/code/resend', { body });
+        const backdate = (b: Auto, column: 'sentAt' | 'expiresAt', ms: number) =>
+            b.db.prepare(`UPDATE auth_social_pending_link SET ${column} = ${column} - ?`).run(ms);
+
+        it('keeps today’s not_linked for an app that doesn’t say it takes a code', async () => {
+            const b = await auto();
+            await b.account('ada@example.com', 'Ada');
+            b.say(stated);
+            const { response, body } = await b.signInAs('google', 'google-sub-ada');
+            expect(response.status).toBe(404);
+            expect(body).toMatchObject({ code: 'not_linked' });
+            expect(b.mails).toEqual([]);
+            expect(b.pending()).toEqual({ n: 0 });
+        });
+
+        it('says in the manifest whether a code can be sent', async () => {
+            expect((await (await auto()).manifest()).methods.socialEmailCode).toBe(true);
+            expect((await (await auto({ mailer: 'none' })).manifest()).methods.socialEmailCode).toBe(false);
+        });
+
+        it.each([
+            ['Google for a domain it isn’t the authority for', 'google', stated],
+            ['Apple for an example.com address', 'apple', stated],
+        ] as const)('signs the device in once the code is sent back: %s', async (_, provider, claims) => {
+            const b = await auto();
+            const ada = await b.account('ada@example.com', 'Ada');
+            b.say(claims);
+            const redeemed = await redeemWithCode(b, provider, `${provider}-sub-ada`);
+            expect(redeemed.response.status).toBe(202);
+            expect(socialCodeSentSchema.parse(redeemed.body)).toEqual({
+                code: 'email_code_sent',
+                challenge: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/),
+                provider,
+                email: 'a•••@example.com',
+                expiresAt: expect.any(String),
+            });
+            expect(redeemed.response.headers.getSetCookie()).toEqual([]);
+            expect(b.links()).toEqual([]);
+            expect(b.provider.socialSignIn().linkedAccount(provider, `${provider}-sub-ada`)).toBeUndefined();
+            const name = provider === 'google' ? 'Google' : 'Apple';
+            expect(b.mails).toHaveLength(1);
+            expect(b.mails[0]).toMatchObject({
+                to: 'ada@example.com',
+                subject: `Your code to add ${name} sign-in to Socio`,
+            });
+            expect(b.mails[0]!.text).toContain(`Enter this code to add ${name} sign-in to your Socio account`);
+            expect(b.mails[0]!.text).toContain("If this wasn't you, ignore this email.");
+            const code = codeOf(b.mails[0]);
+            const done = await verify(b, { challenge: redeemed.body.challenge, code, installId: redeemed.installId });
+            expect(done.status).toBe(200);
+            expect(await done.json()).toEqual({ deviceId: expect.any(String) });
+            expect(b.links()).toEqual([
+                { userId: ada.id, providerId: `${provider}-native`, accountId: `${provider}-sub-ada` },
+            ]);
+            expect(
+                b.db
+                    .prepare('SELECT signInMethod, deviceId IS NOT NULL AS device FROM auth_session WHERE userId = ?')
+                    .all(ada.id),
+            ).toEqual([{ signInMethod: provider, device: 1 }]);
+            expect(b.pending()).toEqual({ n: 0 });
+            expect(logs).toContain(
+                `Auth: account=${ada.id} linked ${provider} sign-in automatically (its email, by a code).`,
+            );
+            expect(logs.join('\n')).not.toMatch(/ada@|sub-ada/i);
+            expect(logs.join('\n')).not.toContain(code);
+            // Used up.
+            const again = await verify(b, { challenge: redeemed.body.challenge, code, installId: redeemed.installId });
+            expect(await again.json()).toMatchObject({ code: 'code_expired' });
+        });
+
+        it('never for an Apple private relay address', async () => {
+            const b = await auto();
+            await b.account('ada@privaterelay.appleid.com', 'Ada');
+            b.say({ email: 'ada@privaterelay.appleid.com', emailVerified: true });
+            const { response } = await redeemWithCode(b, 'apple', 'apple-sub-ada');
+            expect(response.status).toBe(404);
+            expect(b.mails).toEqual([]);
+        });
+
+        it('kills the challenge on the fifth wrong code', async () => {
+            const b = await auto();
+            await b.account('ada@example.com', 'Ada');
+            const { challenge, installId, code } = await pending(b);
+            const wrong = code === '000000' ? '111111' : '000000';
+            for (let i = 0; i < 4; i++) {
+                const answer = await verify(b, { challenge, code: wrong, installId });
+                expect(answer.status).toBe(400);
+                expect(await answer.json()).toMatchObject({ code: 'code_invalid' });
+            }
+            expect(await (await verify(b, { challenge, code: wrong, installId })).json()).toMatchObject({
+                code: 'code_expired',
+            });
+            expect(await (await verify(b, { challenge, code, installId })).json()).toMatchObject({
+                code: 'code_expired',
+            });
+            expect(b.links()).toEqual([]);
+        });
+
+        it('refuses an expired code', async () => {
+            const b = await auto();
+            await b.account('ada@example.com', 'Ada');
+            const { challenge, installId, code } = await pending(b);
+            backdate(b, 'expiresAt', 10 * 60_000 + 1);
+            expect(await (await verify(b, { challenge, code, installId })).json()).toMatchObject({
+                code: 'code_expired',
+            });
+            expect(b.links()).toEqual([]);
+        });
+
+        it('sends a new code no sooner than 30 seconds apart, three in all', async () => {
+            const b = await auto();
+            await b.account('ada@example.com', 'Ada');
+            const { challenge, installId } = await pending(b);
+            expect((await resend(b, { challenge, installId })).status).toBe(429);
+            backdate(b, 'sentAt', 31_000);
+            const again = await resend(b, { challenge, installId });
+            expect(again.status).toBe(200);
+            expect(socialCodeResentSchema.parse(await again.json())).toMatchObject({ email: 'a•••@example.com' });
+            backdate(b, 'sentAt', 31_000);
+            expect((await resend(b, { challenge, installId })).status).toBe(200);
+            backdate(b, 'sentAt', 31_000);
+            expect((await resend(b, { challenge, installId })).status).toBe(429);
+            expect(b.mails).toHaveLength(3);
+            const newest = codeOf(b.mails[2]);
+            expect((await verify(b, { challenge, code: newest, installId })).status).toBe(200);
+        });
+
+        it('limits new challenges per account across sign-ins', async () => {
+            const b = await auto();
+            await b.account('ada@example.com', 'Ada');
+            b.say(stated);
+            const statuses: number[] = [];
+            for (let i = 0; i < 7; i++) {
+                statuses.push((await redeemWithCode(b)).response.status);
+            }
+            expect(statuses).toEqual([202, 202, 202, 202, 202, 202, 429]);
+            expect(b.mails).toHaveLength(6);
+            // Each sign-in replaced the last challenge: one waits.
+            expect(b.pending()).toEqual({ n: 1 });
+        });
+
+        it('works from no other install', async () => {
+            const b = await auto();
+            await b.account('ada@example.com', 'Ada');
+            const { challenge, installId, code } = await pending(b);
+            const other = randomBytes(32).toString('base64url');
+            expect(await (await verify(b, { challenge, code, installId: other })).json()).toMatchObject({
+                code: 'code_expired',
+            });
+            expect((await resend(b, { challenge, installId: other })).status).toBe(400);
+            expect((await verify(b, { challenge, code, installId })).status).toBe(200);
+        });
+
+        it('lets one of two checks at once sign in', async () => {
+            const b = await auto();
+            await b.account('ada@example.com', 'Ada');
+            const { challenge, installId, code } = await pending(b);
+            const answers = await Promise.all([
+                verify(b, { challenge, code, installId }),
+                verify(b, { challenge, code, installId }),
+            ]);
+            expect(answers.map((answer) => answer.status).sort()).toEqual([200, 400]);
+            expect(b.links()).toHaveLength(1);
+        });
+
+        it('makes no link when the method is turned off before the code comes back', async () => {
+            const b = await auto();
+            const ada = await b.account('ada@example.com', 'Ada');
+            const { challenge, installId, code } = await pending(b);
+            b.savePolicy({ google: false });
+            const answer = await verify(b, { challenge, code, installId });
+            expect(answer.status).toBe(403);
+            expect(await answer.json()).toMatchObject({ code: 'method_off' });
+            expect(b.links()).toEqual([]);
+            expect(b.sessions(ada.id)).toEqual({ n: 0 });
+        });
+
+        it.each([
+            ['deactivated', 'UPDATE auth_user SET banned = 1 WHERE id = ?'],
+            ['given another email', "UPDATE auth_user SET email = 'ada.new@example.com' WHERE id = ?"],
+            ['made unverified', 'UPDATE auth_user SET emailVerified = 0 WHERE id = ?'],
+        ])('makes no link when the account is %s before the code comes back', async (_, change) => {
+            const b = await auto();
+            const ada = await b.account('ada@example.com', 'Ada');
+            const { challenge, installId, code } = await pending(b);
+            b.db.prepare(change).run(ada.id);
+            const answer = await verify(b, { challenge, code, installId });
+            expect(answer.status).toBe(404);
+            expect(await answer.json()).toMatchObject({ code: 'not_linked' });
+            expect(b.links()).toEqual([]);
+            expect(b.sessions(ada.id)).toEqual({ n: 0 });
+        });
+
+        it('makes nothing wait when the code can’t be emailed', async () => {
+            const b = await auto({ mailer: 'fails' });
+            await b.account('ada@example.com', 'Ada');
+            b.say(stated);
+            const { response, body } = await redeemWithCode(b);
+            expect(response.status).toBe(404);
+            expect(body).toMatchObject({ code: 'not_linked' });
+            expect(b.pending()).toEqual({ n: 0 });
+        });
     });
 });

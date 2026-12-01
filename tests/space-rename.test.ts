@@ -101,7 +101,10 @@ it('lets a Space’s editors rename it, and refuses everyone else', async () => 
     // Its member reads it but can't rename it; nor a reader of an open one.
     const member = await f.rename('mo', f.closed.id, { name: 'Mo’s' });
     expect(member.status).toBe(403);
-    expect(await member.json()).toEqual({ error: 'Only this Space’s editors can do that.' });
+    expect(await member.json()).toEqual({
+        error: 'Only this Space’s editors can do that.',
+        code: 'spaces.editors_only',
+    });
     expect((await f.rename('nina', f.open.id, { name: 'Nina’s' })).status).toBe(403);
     expect(await f.named('mo', f.closed.id)).toBe('Deals');
     expect(await f.named('nina', f.open.id)).toBe('Wiki');
@@ -138,7 +141,11 @@ it('takes only a name a new Space could have', async () => {
     ]) {
         const refused = await f.rename('ada', f.closed.id, body);
         expect(refused.status, JSON.stringify(body)).toBe(400);
-        expect(await refused.json()).toEqual({ error: SPACE_NAME_ERROR });
+        expect(await refused.json()).toEqual({
+            error: SPACE_NAME_ERROR,
+            code: 'spaces.name_invalid',
+            params: { max: SPACE_NAME_MAX },
+        });
     }
     expect(await f.named('ada', f.closed.id)).toBe('Deals');
     const longest = 'x'.repeat(SPACE_NAME_MAX);

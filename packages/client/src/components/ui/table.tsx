@@ -1,1 +1,1 @@
-export * from '@socio/ui/components/table';
+export * from '@erden-sh/ui/components/table';

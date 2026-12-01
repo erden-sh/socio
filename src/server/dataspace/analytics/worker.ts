@@ -28,6 +28,9 @@ import {
     type DuckDBConnection,
 } from '@duckdb/node-api';
 
+import { errorParamsOf, withErrorParams } from '@socio/foundation/http/error-body';
+import type { ErrorParams } from '@socio/shared/api-error';
+
 import {
     APPEND_FROM_CHUNK,
     MAX_APPEND_PARTITIONS,
@@ -46,15 +49,36 @@ import {
 } from './declare.js';
 import type { WorkerJob, WorkerReply } from './ipc.js';
 
-/** An error with the HTTP status the app answers with. */
+/**
+ * An error with the HTTP status the app answers with, its error code
+ * (`dataspace.<reason>`) and the values its English names (kept out of
+ * sight, `withErrorParams`).
+ */
 class JobError extends Error {
     constructor(
         message: string,
         readonly status = 400,
+        readonly code?: string,
+        params?: ErrorParams,
     ) {
         super(message);
+        withErrorParams(this, params);
     }
 }
+
+/** The error code of a cell that isn't what its column holds, by what it should be. */
+const EXPECTED_CODES = {
+    'a finite number': 'dataspace.cell_expects_number',
+    text: 'dataspace.cell_expects_text',
+    'JSON (a string is taken as JSON text)': 'dataspace.cell_expects_json',
+    'JSON, not bytes': 'dataspace.cell_expects_json_not_bytes',
+    'JSON, which has no NaN or Infinity': 'dataspace.cell_expects_json_finite',
+    'a 64-bit whole number': 'dataspace.cell_expects_integer',
+    'true or false': 'dataspace.cell_expects_boolean',
+    'a date, YYYY-MM-DD': 'dataspace.cell_expects_date',
+    'a timestamp: epoch milliseconds or ISO 8601': 'dataspace.cell_expects_timestamp',
+    'a decimal number': 'dataspace.cell_expects_decimal',
+} as const;
 
 const HIDDEN = (name: string) => {
     const lower = name.toLowerCase();
@@ -181,15 +205,22 @@ function decimalText(text: string, precision: number, scale: number) {
 }
 
 /** One cell, checked against its column and made what its staging column holds. */
-function cellFor(column: AnalyticalColumn, input: unknown, where: string): Staged {
+function cellFor(column: AnalyticalColumn, input: unknown, row: number): Staged {
+    const where = `Row ${row}`;
     if (input === null || input === undefined) {
         if (column.notNull) {
-            throw new JobError(`${where}: ${column.name} is NOT NULL.`);
+            throw new JobError(`${where}: ${column.name} is NOT NULL.`, 400, 'dataspace.cell_not_null', {
+                row,
+                column: column.name,
+            });
         }
         return null;
     }
-    const bad = (expected: string): never => {
-        throw new JobError(`${where}: ${column.name} must be ${expected}.`);
+    const bad = (expected: keyof typeof EXPECTED_CODES): never => {
+        throw new JobError(`${where}: ${column.name} must be ${expected}.`, 400, EXPECTED_CODES[expected], {
+            row,
+            column: column.name,
+        });
     };
     let value = input;
     // A JSON number with a fraction or exponent, as written: a DECIMAL, TEXT
@@ -331,7 +362,11 @@ async function* rowsOf(job: Extract<WorkerJob, { kind: 'stage' }>, table: Analyt
             try {
                 parsed = JSON.parse(readFileSync(source.file, 'utf8'), exactNumbers);
             } catch {
-                throw new JobError('The body is not JSON: send { "rows": [...] } or NDJSON (application/x-ndjson).');
+                throw new JobError(
+                    'The body is not JSON: send { "rows": [...] } or NDJSON (application/x-ndjson).',
+                    400,
+                    'dataspace.append_body_not_json',
+                );
             }
             const rows = Array.isArray(parsed)
                 ? parsed
@@ -339,7 +374,7 @@ async function* rowsOf(job: Extract<WorkerJob, { kind: 'stage' }>, table: Analyt
                   ? (parsed as { rows?: unknown }).rows
                   : undefined;
             if (!Array.isArray(rows)) {
-                throw new JobError('The body is { "rows": [...] }.');
+                throw new JobError('The body is { "rows": [...] }.', 400, 'dataspace.append_body_shape');
             }
             yield* rows;
             return;
@@ -354,7 +389,7 @@ async function* rowsOf(job: Extract<WorkerJob, { kind: 'stage' }>, table: Analyt
             try {
                 yield JSON.parse(line, exactNumbers) as unknown;
             } catch {
-                throw new JobError(`Line ${n} is not JSON.`);
+                throw new JobError(`Line ${n} is not JSON.`, 400, 'dataspace.append_line_not_json', { line: n });
             }
         }
         return;
@@ -369,10 +404,17 @@ async function* rowsOf(job: Extract<WorkerJob, { kind: 'stage' }>, table: Analyt
             .prepare("SELECT wr FROM pragma_table_list WHERE schema='main' AND type='table' AND name=?")
             .get(source.table) as { wr: number } | undefined;
         if (!exists || HIDDEN(source.table)) {
-            throw new JobError(`No table "${source.table}" in this dataset.`, 404);
+            throw new JobError(`No table "${source.table}" in this dataset.`, 404, 'dataspace.table_not_in_dataset', {
+                table: source.table,
+            });
         }
         if (exists.wr) {
-            throw new JobError(`"${source.table}" is a WITHOUT ROWID table, which append-from can't read in order.`);
+            throw new JobError(
+                `"${source.table}" is a WITHOUT ROWID table, which append-from can't read in order.`,
+                400,
+                'dataspace.append_from_without_rowid',
+                { table: source.table },
+            );
         }
         const have = new Map(
             (db.prepare(`PRAGMA table_info(${quote(source.table)})`).all() as Array<{ name: string }>).map((c) => [
@@ -383,20 +425,33 @@ async function* rowsOf(job: Extract<WorkerJob, { kind: 'stage' }>, table: Analyt
         const picked = table.columns.map((column) => {
             const name = have.get(column.name.toLowerCase());
             if (!name && column.notNull) {
-                throw new JobError(`"${source.table}" has no column ${column.name}, which is NOT NULL here.`);
+                throw new JobError(
+                    `"${source.table}" has no column ${column.name}, which is NOT NULL here.`,
+                    400,
+                    'dataspace.append_from_column_required',
+                    { table: source.table, column: column.name },
+                );
             }
             return name;
         });
         const filter = source.where;
         const filterColumn = filter ? have.get(filter.column.toLowerCase()) : undefined;
         if (filter && !filterColumn) {
-            throw new JobError(`"${source.table}" has no column ${filter.column}.`);
+            throw new JobError(
+                `"${source.table}" has no column ${filter.column}.`,
+                400,
+                'dataspace.append_from_column_missing',
+                { table: source.table, column: filter.column },
+            );
         }
         // SQLite's own row id, under a name no column takes (one may be `rowid`).
         const rid = ['rowid', '_rowid_', 'oid'].find((name) => !have.has(name));
         if (!rid) {
             throw new JobError(
                 `"${source.table}" has columns rowid, _rowid_ and oid, so append-from can't read it in order.`,
+                400,
+                'dataspace.append_from_rowid_taken',
+                { table: source.table },
             );
         }
         // The first page has no cursor: a row id may be any signed 64-bit value.
@@ -465,20 +520,30 @@ async function stage(job: Extract<WorkerJob, { kind: 'stage' }>): Promise<{ part
                 count++;
                 const where = `Row ${count}`;
                 if (count > job.maxRows) {
-                    throw new JobError(`Send at most ${job.maxRows} rows per append.`, 413);
+                    throw new JobError(
+                        `Send at most ${job.maxRows} rows per append.`,
+                        413,
+                        'dataspace.append_too_many_rows',
+                        { max: job.maxRows },
+                    );
                 }
                 if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-                    throw new JobError(`${where} is not an object.`);
+                    throw new JobError(`${where} is not an object.`, 400, 'dataspace.row_not_object', { row: count });
                 }
                 const row = raw as Record<string, unknown>;
                 for (const key of Object.keys(row)) {
                     if (!known.has(key)) {
-                        throw new JobError(`${where}: "${key.slice(0, 63)}" is not a column of "${table.name}".`);
+                        throw new JobError(
+                            `${where}: "${key.slice(0, 63)}" is not a column of "${table.name}".`,
+                            400,
+                            'dataspace.row_column_unknown',
+                            { row: count, key: key.slice(0, 63), table: table.name },
+                        );
                     }
                 }
                 // Own keys only: a column named `constructor` left out is NULL.
                 const cells = table.columns.map((column) =>
-                    cellFor(column, Object.hasOwn(row, column.name) ? row[column.name] : undefined, where),
+                    cellFor(column, Object.hasOwn(row, column.name) ? row[column.name] : undefined, count),
                 );
                 const ms = partitionMs(table.columns[partitionColumn]!, cells[partitionColumn]!);
                 const partition = partitionOf(ms, table.partitionBy.grain);
@@ -489,7 +554,12 @@ async function stage(job: Extract<WorkerJob, { kind: 'stage' }>): Promise<{ part
                     seen.max = Math.max(seen.max, ms);
                 } else {
                     if (partitions.size >= MAX_APPEND_PARTITIONS) {
-                        throw new JobError(`One append touches at most ${MAX_APPEND_PARTITIONS} partitions.`, 413);
+                        throw new JobError(
+                            `One append touches at most ${MAX_APPEND_PARTITIONS} partitions.`,
+                            413,
+                            'dataspace.append_too_many_partitions',
+                            { max: MAX_APPEND_PARTITIONS },
+                        );
                     }
                     partitions.set(partition, { rows: 1, min: ms, max: ms });
                 }
@@ -514,7 +584,7 @@ async function stage(job: Extract<WorkerJob, { kind: 'stage' }>): Promise<{ part
             appender.closeSync();
         }
         if (!count) {
-            throw new JobError('Send at least one row.');
+            throw new JobError('Send at least one row.', 400, 'dataspace.append_no_rows');
         }
         const parts: StagedPart[] = [];
         for (const [partition, seen] of [...partitions].sort(([a], [b]) => a.localeCompare(b))) {
@@ -547,7 +617,11 @@ async function stage(job: Extract<WorkerJob, { kind: 'stage' }>): Promise<{ part
         if (error instanceof JobError) {
             throw error;
         }
-        throw new JobError(`The append failed: ${message(error).split('\n')[0]!.slice(0, 240)}`);
+        throw new JobError(
+            `The append failed: ${message(error).split('\n')[0]!.slice(0, 240)}`,
+            400,
+            'dataspace.analytics_append_failed',
+        );
     } finally {
         duck.close();
     }
@@ -600,15 +674,30 @@ async function namedTables(sql: string) {
                 if (parsed.error_type === 'parser') {
                     throw new JobError(
                         `The query doesn't parse: ${inner}${String(parsed.error_message).slice(0, 200)}`,
+                        400,
+                        'dataspace.analytics_query_parse',
                     );
                 }
-                throw new JobError(
-                    `Only one read-only SELECT (or WITH … SELECT) runs here${depth ? ', in query() too' : ''}: no PRAGMA, SET, ATTACH, COPY, INSTALL, LOAD, CREATE or EXPORT.`,
-                    403,
-                );
+                throw depth
+                    ? new JobError(
+                          'Only one read-only SELECT (or WITH … SELECT) runs here, in query() too: no PRAGMA, SET, ATTACH, COPY, INSTALL, LOAD, CREATE or EXPORT.',
+                          403,
+                          'dataspace.analytics_read_only_nested',
+                      )
+                    : new JobError(
+                          'Only one read-only SELECT (or WITH … SELECT) runs here: no PRAGMA, SET, ATTACH, COPY, INSTALL, LOAD, CREATE or EXPORT.',
+                          403,
+                          'dataspace.analytics_read_only',
+                      );
             }
             if (parsed.statements?.length !== 1) {
-                throw new JobError(`Send one statement at a time${depth ? ', in query() too' : ''}.`, 403);
+                throw depth
+                    ? new JobError(
+                          'Send one statement at a time, in query() too.',
+                          403,
+                          'dataspace.analytics_one_statement_nested',
+                      )
+                    : new JobError('Send one statement at a time.', 403, 'dataspace.sql_one_statement');
             }
             const indirect: Array<{ fn: string; args: unknown[]; scope: ReadonlySet<string> }> = [];
             // A name a WITH defines is that CTE, not a stored table, where
@@ -688,6 +777,8 @@ async function namedTables(sql: string) {
                     ) {
                         throw new JobError(
                             "query_table() takes its table names as constant strings here: query_table('facts') or query_table(['a', 'b']).",
+                            400,
+                            'dataspace.analytics_query_table_constant',
                         );
                     }
                     for (const value of listed as string[]) {
@@ -711,10 +802,19 @@ async function namedTables(sql: string) {
                 }
                 const text = args.length === 1 ? constantString(args[0]) : undefined;
                 if (text === undefined) {
-                    throw new JobError("query() takes one constant string here: query('SELECT … FROM facts').");
+                    throw new JobError(
+                        "query() takes one constant string here: query('SELECT … FROM facts').",
+                        400,
+                        'dataspace.analytics_query_constant',
+                    );
                 }
                 if (depth + 1 >= MAX_QUERY_DEPTH) {
-                    throw new JobError(`query() nests at most ${MAX_QUERY_DEPTH - 1} deep here.`);
+                    throw new JobError(
+                        `query() nests at most ${MAX_QUERY_DEPTH - 1} deep here.`,
+                        400,
+                        'dataspace.analytics_query_depth',
+                        { max: MAX_QUERY_DEPTH - 1 },
+                    );
                 }
                 await parse(text, depth + 1, around);
             }
@@ -753,6 +853,8 @@ function loadedType(declared: string, values: unknown[]) {
         }
         throw new JobError(
             'A transactional column mixes integers past 2^53 with fractions, which no DuckDB number holds exactly: keep them in separate columns, or store the column as text.',
+            400,
+            'dataspace.analytics_mixed_numbers',
         );
     }
     // Bytes in any column (SQLite keeps a BLOB even in a TEXT one) stay bytes.
@@ -859,6 +961,8 @@ async function query(job: Extract<WorkerJob, { kind: 'query' }>) {
                         throw new JobError(
                             `A transactional table is too large to join (more than ${job.joinMaxRows} rows or ${Math.round(job.joinMaxBytes / 1048576)} MB together): filter it in a view, or query it with POST …/query.`,
                             413,
+                            'dataspace.analytics_join_too_large',
+                            { rows: job.joinMaxRows, mb: Math.round(job.joinMaxBytes / 1048576) },
                         );
                     }
                     out.push(row);
@@ -969,12 +1073,22 @@ async function query(job: Extract<WorkerJob, { kind: 'query' }>) {
                 throw new JobError(
                     `The query ran longer than ${Math.round(job.timeoutMs / 1000)} s and was stopped. Narrow it (WHERE on the partition column, LIMIT) or aggregate less.`,
                     504,
+                    'dataspace.analytics_query_timeout',
+                    { seconds: Math.round(job.timeoutMs / 1000) },
                 );
             }
             if (/Permission Error|disabled by configuration/i.test(text)) {
-                throw new JobError('Not allowed: an analytical query reads this dataset’s tables only.', 403);
+                throw new JobError(
+                    'Not allowed: an analytical query reads this dataset’s tables only.',
+                    403,
+                    'dataspace.analytics_tables_only',
+                );
             }
-            throw new JobError(`The query failed: ${text.split('\n')[0]!.slice(0, 260)}`);
+            throw new JobError(
+                `The query failed: ${text.split('\n')[0]!.slice(0, 260)}`,
+                400,
+                'dataspace.analytics_query_failed',
+            );
         } finally {
             clearTimeout(timer);
         }
@@ -1046,6 +1160,8 @@ process.on('message', (raw: { id?: number; job?: WorkerJob; shutdown?: boolean }
                 ok: false,
                 status: error instanceof JobError ? error.status : 500,
                 error: message(error).slice(0, 400),
+                ...(error instanceof JobError && error.code ? { code: error.code } : {}),
+                ...(error instanceof JobError && errorParamsOf(error) ? { params: { ...errorParamsOf(error) } } : {}),
             } satisfies WorkerReply),
     );
 });

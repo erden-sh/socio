@@ -135,12 +135,12 @@ it('carries the first page of a learning container’s proposals only', async ()
             secureCookies: false,
         },
     };
-    const data = (await routeData(
+    const { initial: data } = (await routeData(
         '/learning',
         userServices(sources, async () => seed.admin),
         'learning',
     )) as {
-        open: { id: string; proposals: unknown[]; proposalsCursor?: string };
+        initial: { open: { id: string; proposals: unknown[]; proposalsCursor?: string } };
     };
     // The seed gives each container a year's 75 proposals.
     const all = seed.platform.learning.proposals(data.open.id);

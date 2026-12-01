@@ -5,8 +5,9 @@ import { safeFailure } from '@socio/foundation/observability/failures';
 import { withLengthFinish } from '@socio/foundation/turns/output-limit';
 import { withReasoningLifecycle } from '@socio/foundation/turns/reasoning-lifecycle';
 import { withNumberedToolCalls } from '@socio/foundation/turns/tool-call-args';
-import type { InferenceCapabilities } from '@socio/shared/inference';
-import { OPENAI_COMPATIBLE } from '@socio/shared/inference';
+import { withToolCallExtras } from '@socio/foundation/turns/tool-call-extras';
+import type { InferenceCapabilities, WireApi } from '@socio/shared/inference';
+import { DEFAULT_WIRE_API, OPENAI_COMPATIBLE, WIRE_APIS } from '@socio/shared/inference';
 import { withReasoningOutput } from '@socio/shared/reasoning-output';
 
 import type {
@@ -16,15 +17,18 @@ import type {
     ModelSettings,
     SettingsInferenceShape,
 } from './contract.js';
+import { openAIResponsesAdapter } from './openai-responses.js';
 import type { BackendFields } from './store.js';
 
 /** The completion cap of a Dot turn when the backend sets none. */
 export const DEFAULT_MAX_COMPLETION_TOKENS = 2200;
 
 /**
- * The model of an OpenAI-compatible endpoint: today's path (Chat
- * Completions through TanStack AI), unchanged. Without a key the SDK, which
- * needs one, gets a placeholder; keyless servers ignore it.
+ * The model of an OpenAI-compatible endpoint, on its wire API: the
+ * Responses API (`openAIResponsesAdapter`) unless it is `chat`, which is
+ * the Chat Completions path through TanStack AI as it always was. Without a
+ * key the SDK, which needs one, gets a placeholder; keyless servers ignore
+ * it.
  */
 export function openAICompatibleModel(endpoint: {
     source: InferenceModel['source'];
@@ -34,15 +38,46 @@ export function openAICompatibleModel(endpoint: {
     apiKey?: string;
     capabilities: InferenceCapabilities;
     titleModelOptions?: Record<string, unknown>;
+    /** Responses when absent. */
+    wireApi?: WireApi;
 }): InferenceModel {
     const { baseUrl, model, apiKey, capabilities } = endpoint;
+    const wireApi = endpoint.wireApi ?? DEFAULT_WIRE_API;
     const chatCompletions: ChatCompletionsEndpoint = {
         baseUrl,
         apiKey,
         model,
         maxCompletionTokens: capabilities.maxCompletionTokens,
         titleModelOptions: endpoint.titleModelOptions,
+        wireApi,
     };
+    const cap = capabilities.maxCompletionTokens ?? DEFAULT_MAX_COMPLETION_TOKENS;
+    if (wireApi === 'responses') {
+        return {
+            source: endpoint.source,
+            label: endpoint.label,
+            model,
+            capabilities,
+            // As on Chat Completions: a turn retries itself (`maxRetries: 0`).
+            // The reasoning a self-hosted server streams (vLLM's
+            // `reasoning_text`) is its raw thinking (CB-185).
+            adapter: (options) =>
+                withReasoningOutput(
+                    openAIResponsesAdapter({
+                        model,
+                        baseUrl,
+                        apiKey,
+                        maxRetries: options?.maxRetries ?? 1,
+                        // The reasoning before each tool call, kept with the run
+                        // for a turn that continues later (as Gemini's signatures).
+                        toolCallExtras: options?.toolCallExtras,
+                    }),
+                    'raw',
+                ),
+            modelOptions: { max_output_tokens: cap },
+            chatCompletions,
+        };
+    }
     return {
         source: endpoint.source,
         label: endpoint.label,
@@ -58,19 +93,25 @@ export function openAICompatibleModel(endpoint: {
                 withReasoningLifecycle(
                     withLengthFinish(
                         withNumberedToolCalls(
-                            openaiCompatibleText(model, {
-                                apiKey: apiKey || 'unused',
-                                baseURL: baseUrl,
-                                api: 'chat-completions',
-                                maxRetries: options?.maxRetries ?? 1,
-                            }),
+                            // Each tool call's provider data (Gemini's thought
+                            // signature), sent back with the call to this endpoint.
+                            withToolCallExtras(
+                                openaiCompatibleText(model, {
+                                    apiKey: apiKey || 'unused',
+                                    baseURL: baseUrl,
+                                    api: 'chat-completions',
+                                    maxRetries: options?.maxRetries ?? 1,
+                                }),
+                                baseUrl,
+                                options?.toolCallExtras,
+                            ),
                         ),
                     ),
                 ),
                 'raw',
             ),
         modelOptions: {
-            max_completion_tokens: capabilities.maxCompletionTokens ?? DEFAULT_MAX_COMPLETION_TOKENS,
+            max_completion_tokens: cap,
         },
         chatCompletions,
     };
@@ -86,6 +127,8 @@ export function backendFromSettings(settings: ModelSettings): BackendFields {
             baseUrl: settings.baseUrl,
             model: settings.model ?? '',
             ...(settings.titleModelOptions ? { titleModelOptions: settings.titleModelOptions } : {}),
+            // Not stored: a backend without an explicit choice follows
+            // OPENAI_WIRE_API, so the variable keeps applying to it.
         },
         capabilities: capabilitiesOf(settings),
         apiKey: settings.apiKey || null,
@@ -118,6 +161,7 @@ export function settingsInference(settings: ModelSettings): InferenceResolver {
                           apiKey: settings.apiKey,
                           capabilities: capabilitiesOf(settings),
                           titleModelOptions: settings.titleModelOptions,
+                          wireApi: settings.wireApi,
                       }),
                   }
                 : { ok: false, reason: 'not_configured' },
@@ -147,6 +191,10 @@ export const backendInput = z
         maxCompletionTokens: positive(1_000_000).nullable().optional(),
         contextWindow: z.number().int().min(1_024).max(10_000_000).nullable().optional(),
         titleModelOptions: z.record(z.string(), z.unknown()).nullable().optional(),
+        wireApi: z
+            .enum(WIRE_APIS as [WireApi, ...WireApi[]])
+            .nullable()
+            .optional(),
     })
     .strict();
 
@@ -159,6 +207,7 @@ export function fieldsOf(input: z.infer<typeof backendInput>, enabled: boolean):
             baseUrl: input.baseUrl,
             model: input.model,
             ...(input.titleModelOptions ? { titleModelOptions: input.titleModelOptions } : {}),
+            ...(input.wireApi ? { wireApi: input.wireApi } : {}),
         },
         capabilities: {
             acceptsImages: !!input.acceptsImages,
@@ -171,18 +220,40 @@ export function fieldsOf(input: z.infer<typeof backendInput>, enabled: boolean):
     };
 }
 
+/** What the Test says when a backend set to Responses has no `/responses`. */
+export const NO_RESPONSES_API = "This provider doesn't support the Responses API; set API to Chat completions.";
+
 /**
- * The operator's "Test": `GET <baseUrl>/models` with the key, 10 s at most.
- * Only ever run when an operator asks. Reports the status and whether the
- * model is listed; never the server's own text.
+ * The operator's "Test": `GET <baseUrl>/models` with the key, 10 s at most;
+ * on a backend set to Responses, then a tiny `POST <baseUrl>/responses`
+ * (16 output tokens at most, not stored), which says whether the provider
+ * has the Responses API. Only ever run when an operator asks. Reports the
+ * status and whether the model is listed; never the server's own text.
  */
 export async function probeBackend(
+    endpoint: { baseUrl: string; model: string; apiKey?: string; wireApi?: WireApi },
+    fetchImpl: typeof fetch,
+): Promise<{ ok: boolean; detail: string }> {
+    const models = await probeModels(endpoint, fetchImpl);
+    if (!models.ok || (endpoint.wireApi ?? DEFAULT_WIRE_API) !== 'responses') {
+        return models;
+    }
+    const responses = await probeResponses(endpoint, fetchImpl);
+    return responses.ok ? { ok: true, detail: `${models.detail} ${responses.detail}` } : responses;
+}
+
+const base = (baseUrl: string) => baseUrl.replace(/\/$/, '');
+const authorization = (apiKey?: string): Record<string, string> =>
+    apiKey ? { Authorization: `Bearer ${apiKey}` } : {};
+const refusedKey = (status: number) => `The server refused the key (HTTP ${status}).`;
+
+async function probeModels(
     endpoint: { baseUrl: string; model: string; apiKey?: string },
     fetchImpl: typeof fetch,
 ): Promise<{ ok: boolean; detail: string }> {
     try {
-        const response = await fetchImpl(`${endpoint.baseUrl.replace(/\/$/, '')}/models`, {
-            headers: endpoint.apiKey ? { Authorization: `Bearer ${endpoint.apiKey}` } : {},
+        const response = await fetchImpl(`${base(endpoint.baseUrl)}/models`, {
+            headers: authorization(endpoint.apiKey),
             signal: AbortSignal.timeout(10_000),
             redirect: 'error',
         });
@@ -191,7 +262,7 @@ export async function probeBackend(
                 ok: false,
                 detail:
                     response.status === 401 || response.status === 403
-                        ? `The server refused the key (HTTP ${response.status}).`
+                        ? refusedKey(response.status)
                         : `The server answered HTTP ${response.status}.`,
             };
         }
@@ -214,6 +285,48 @@ export async function probeBackend(
         return {
             ok: false,
             detail: `Could not reach the server (${safeFailure(error)}).`,
+        };
+    }
+}
+
+/** Statuses a server answers for a path it doesn't have. */
+const NO_ROUTE = new Set([404, 405, 501]);
+
+async function probeResponses(
+    endpoint: { baseUrl: string; model: string; apiKey?: string },
+    fetchImpl: typeof fetch,
+): Promise<{ ok: boolean; detail: string }> {
+    try {
+        const response = await fetchImpl(`${base(endpoint.baseUrl)}/responses`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...authorization(endpoint.apiKey) },
+            body: JSON.stringify({
+                model: endpoint.model,
+                input: 'Reply with OK.',
+                max_output_tokens: 16,
+                store: false,
+            }),
+            signal: AbortSignal.timeout(30_000),
+            redirect: 'error',
+        });
+        await response.body?.cancel().catch(() => {});
+        if (response.ok) {
+            return { ok: true, detail: 'The Responses API answers.' };
+        }
+        if (NO_ROUTE.has(response.status)) {
+            return { ok: false, detail: NO_RESPONSES_API };
+        }
+        return {
+            ok: false,
+            detail:
+                response.status === 401 || response.status === 403
+                    ? refusedKey(response.status)
+                    : `The Responses API answered HTTP ${response.status}. If this provider doesn't support it, set API to Chat completions.`,
+        };
+    } catch (error) {
+        return {
+            ok: false,
+            detail: `Could not reach the Responses API (${safeFailure(error)}).`,
         };
     }
 }

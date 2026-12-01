@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { nextTurn } from '@socio/data/events';
 import type { UnitOfWork } from '@socio/data/uow';
 import { endpointOf, type EndpointSource } from '@socio/foundation/inference/endpoints';
+import { oneShotReply, postOneShot, wireApiOf } from '@socio/foundation/inference/one-shot';
 import { failureDetail, reportFailure, safeFailure } from '@socio/foundation/observability/failures';
 import { ISSUE_COMPONENTS_MAX } from '@socio/shared/issues/issue-components';
 import {
@@ -322,33 +323,23 @@ export class AutoTriage {
         };
         let reply: unknown;
         try {
-            const response = await (this.deps.fetchImpl ?? ((...args) => fetch(...args)))(
-                `${endpoint.baseUrl.replace(/\/$/, '')}/chat/completions`,
+            const response = await postOneShot(
+                endpoint,
                 {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        Authorization: `Bearer ${endpoint.apiKey ?? ''}`,
-                    },
-                    signal: AbortSignal.timeout(TRIAGE_TIMEOUT_MS),
-                    body: JSON.stringify({
-                        ...endpoint.titleModelOptions,
-                        model: endpoint.model,
-                        max_completion_tokens: TRIAGE_MAX_TOKENS,
-                        messages: [
-                            { role: 'system', content: BRIEF },
-                            { role: 'user', content: triagePrompt(issue, choices) },
-                        ],
-                    }),
+                    ...endpoint.titleModelOptions,
+                    model: endpoint.model,
+                    max_completion_tokens: TRIAGE_MAX_TOKENS,
+                    messages: [
+                        { role: 'system', content: BRIEF },
+                        { role: 'user', content: triagePrompt(issue, choices) },
+                    ],
                 },
+                { fetchImpl: this.deps.fetchImpl, signal: AbortSignal.timeout(TRIAGE_TIMEOUT_MS) },
             );
             if (!response.ok) {
                 return fail('The model could not be reached.', `HTTP ${response.status}`);
             }
-            const body = (await response.json()) as {
-                choices?: { message?: { content?: unknown } }[];
-            };
-            reply = body.choices?.[0]?.message?.content;
+            reply = oneShotReply(await response.json(), wireApiOf(endpoint)).text;
         } catch (error) {
             return fail('The model could not be reached.', failureDetail(error));
         }

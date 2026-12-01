@@ -1,0 +1,18 @@
+{
+    "title": "Heading of the Telegram card in Settings › Telegram. Telegram is the messaging app's name: don't translate it.",
+    "loading": "Shown in the Telegram card while it loads whether the reader's Telegram account is linked.",
+    "linked": "The reader's Telegram account is linked to their Socio account (Telegram didn't give a username). Followed by the message string.",
+    "linked_named": "The reader's Telegram account is linked. {{username}} is their Telegram username, after the @; keep the @. Followed by the message string.",
+    "message": "After \"Linked.\": how to talk to the workspace's Telegram bot, whose name isn't known. A socio is one of Socio's AI agents (lowercase); the team's group is a Telegram group chat.",
+    "message_named": "After \"Linked.\": how to talk to the workspace's Telegram bot. {{bot}} is the bot's Telegram username, after the @; keep the @.",
+    "unlink": "Button that unlinks the reader's Telegram account from their Socio account.",
+    "status": "Telegram's bot isn't working on this server, for a reason not known to the app; the reader can't link an account now.",
+    "status_not-configured": "No Telegram bot is set up on this server, so the reader can't link an account.",
+    "status_connecting": "The server's Telegram bot is still connecting; linking works once it is online.",
+    "status_failed": "The server's Telegram bot couldn't connect to Telegram; linking doesn't work now.",
+    "open-hint": "Shown after the reader asked to link Telegram, above the button that opens the link. \"Start\" is the name of Telegram's own button in the bot's chat: use the word Telegram shows in your language. {{minutes}} is how long the link works.",
+    "open": "Button (a link) that opens the workspace's bot in Telegram, to finish linking. {{bot}} is the bot's Telegram username, after the @; keep the @.",
+    "intro": "Text in the Telegram card before the reader linked their account. Socios are Socio's AI agents (lowercase).",
+    "link": "Button that starts linking the reader's Telegram account: it makes a one-time link to open in Telegram.",
+    "failed": "Error when linking or unlinking Telegram failed and the server gave no reason."
+}

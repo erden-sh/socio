@@ -3,7 +3,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import { deletedWith } from '@socio/data/soft-delete';
 import { DATA_TOKEN_PREFIX } from '@socio/foundation/actors/redact';
 import { DataError } from '@socio/foundation/dataspace/data-error';
+import { withErrorParams } from '@socio/foundation/http/error-body';
 import type { ComputerExecEnv } from '@socio/foundation/turns/turn';
+import type { ErrorParams } from '@socio/shared/api-error';
 import { APPROVAL_CAPABILITIES } from '@socio/shared/approvals';
 import { jobEntryCommand } from '@socio/shared/job-entry';
 import {
@@ -34,18 +36,26 @@ import {
     type JobDataShape,
     type JobSettings,
     type JobsShape,
+    type ScheduleErrorCode,
 } from './contract.js';
 import type { Job, JobRunPatch, JobVersion } from './domain/repositories.js';
 import type { ScheduleData } from './services.js';
 import { runScript } from './startup-wait.js';
 
-/** A job problem the Dot or the user can act on (shown as is). */
+/**
+ * A job problem the Dot or the user can act on (shown as is). `code` is the
+ * answer's error code (docs/I18N.md, "Error codes"), and `params` the values
+ * its English names, kept off the error's enumerable fields (`withErrorParams`).
+ */
 export class JobError extends Error {
     constructor(
         message: string,
-        readonly status: 400 | 403 | 404 | 409 | 413 | 429 | 503 = 400,
+        readonly status: 400 | 403 | 404 | 409 | 413 | 429 | 503,
+        readonly code: ScheduleErrorCode,
+        params?: ErrorParams,
     ) {
         super(message);
+        withErrorParams(this, params);
     }
 }
 
@@ -130,10 +140,12 @@ export function checkJobFiles(
 ) {
     const paths = Object.keys(files);
     if (!paths.length) {
-        throw new JobError('Give the job’s files.');
+        throw new JobError('Give the job’s files.', 400, 'schedules.job_files_missing');
     }
     if (paths.length > settings.maxFiles) {
-        throw new JobError(`A job has at most ${settings.maxFiles} files.`);
+        throw new JobError(`A job has at most ${settings.maxFiles} files.`, 400, 'schedules.job_files_max', {
+            max: settings.maxFiles,
+        });
     }
     let total = 0;
     for (const path of paths) {
@@ -145,21 +157,34 @@ export function checkJobFiles(
         ) {
             throw new JobError(
                 `Invalid file path "${path.slice(0, 80)}": use relative paths of letters, digits, . _ and - (no spaces, .. or leading /).`,
+                400,
+                'schedules.job_file_path',
+                { path: path.slice(0, 80) },
             );
         }
         if (typeof files[path] !== 'string') {
-            throw new JobError(`The contents of ${path} must be text.`);
+            throw new JobError(`The contents of ${path} must be text.`, 400, 'schedules.job_file_text', { path });
         }
         if (files[path].length > 100_000) {
-            throw new JobError(`${path} is too long: at most 100,000 characters.`);
+            throw new JobError(`${path} is too long: at most 100,000 characters.`, 400, 'schedules.job_file_long', {
+                path,
+                max: 100_000,
+            });
         }
         total += Buffer.byteLength(files[path]);
     }
     if (total > settings.maxBytes) {
-        throw new JobError(`A job’s files total at most ${Math.round(settings.maxBytes / 1024)} KB.`, 413);
+        throw new JobError(
+            `A job’s files total at most ${Math.round(settings.maxBytes / 1024)} KB.`,
+            413,
+            'schedules.job_files_size',
+            { max: Math.round(settings.maxBytes / 1024) },
+        );
     }
     if (!Object.hasOwn(files, entry)) {
-        throw new JobError(`The files must include the entry, ${entry}.`);
+        throw new JobError(`The files must include the entry, ${entry}.`, 400, 'schedules.job_entry_missing', {
+            entry,
+        });
     }
     return paths.sort();
 }
@@ -368,7 +393,7 @@ export class JobService implements JobsShape {
     async owned(userId: string, jobId: string, dotId?: string) {
         const row = await this.jobRow(jobId);
         if (!row || row.userId !== userId || (dotId && row.dotId !== dotId)) {
-            throw new JobError('Job not found.', 404);
+            throw new JobError('Job not found.', 404, 'schedules.job_not_found');
         }
         return row;
     }
@@ -376,10 +401,10 @@ export class JobService implements JobsShape {
     private async prepare(userId: string, dotId: string, input: JobSaveInput): Promise<JobSavePayload> {
         const name = input.name.trim();
         if (!NAME.test(name)) {
-            throw new JobError('Name the job (1–80 characters).');
+            throw new JobError('Name the job (1–80 characters).', 400, 'schedules.job_name');
         }
         if (!JOB_ENTRIES.includes(input.entry)) {
-            throw new JobError('The entry is main.ts (Bun) or main.sh (bash).');
+            throw new JobError('The entry is main.ts (Bun) or main.sh (bash).', 400, 'schedules.job_entry');
         }
         if (
             !Number.isInteger(input.timeoutSeconds) ||
@@ -388,6 +413,9 @@ export class JobService implements JobsShape {
         ) {
             throw new JobError(
                 `The timeout is 5 to ${this.settings.maxTimeoutSeconds} seconds; it includes starting the computer.`,
+                400,
+                'schedules.job_timeout',
+                { max: this.settings.maxTimeoutSeconds },
             );
         }
         checkJobFiles(input.files, input.entry, this.settings);
@@ -396,6 +424,8 @@ export class JobService implements JobsShape {
             throw new JobError(
                 `The user has ${this.settings.maxJobsPerUser} jobs, the most allowed. Update an existing one instead.`,
                 429,
+                'schedules.jobs_max',
+                { max: this.settings.maxJobsPerUser },
             );
         }
         const visible = this.options.data.visible({ kind: 'dot', userId, dotId }, false);
@@ -413,6 +443,8 @@ export class JobService implements JobsShape {
                         throw new JobError(
                             `No dataset "${wanted.slice(0, 80)}" is available to this socio. data_list shows yours; the user grants others.`,
                             404,
+                            'schedules.job_dataset',
+                            { dataset: wanted.slice(0, 80) },
                         );
                     }
                     return match.scratch ? 'scratch' : match.row.id;
@@ -471,7 +503,7 @@ export class JobService implements JobsShape {
     /** Writes an approved version's files and records it (approval handler). */
     private async store(userId: string, dotId: string, raw: JobSavePayload, meta: { approvalId?: string }) {
         if (!this.options.workspace.dot(dotId)) {
-            throw new JobError('The socio no longer exists.', 404);
+            throw new JobError('The socio no longer exists.', 404, 'schedules.socio_gone');
         }
         // Checked again: a grant may be gone since the request.
         const payload = {
@@ -481,11 +513,15 @@ export class JobService implements JobsShape {
         // Deleted while the update waited (CB-64): its id is kept, so it can't
         // be saved again; the Dot saves a new job under the same name.
         if ((await this.withDeleted(payload.jobId))?.deletedAt) {
-            throw new JobError('This job was deleted. Save it again to make a new job.', 404);
+            throw new JobError(
+                'This job was deleted. Save it again to make a new job.',
+                404,
+                'schedules.job_deleted_save',
+            );
         }
         const current = await this.jobRow(payload.jobId);
         if (current && (current.userId !== userId || current.dotId !== dotId)) {
-            throw new JobError('Job not found.', 404);
+            throw new JobError('Job not found.', 404, 'schedules.job_not_found');
         }
         const version = (current?.version ?? 0) + 1;
         const folder = jobFolder(dotId, payload.jobId, version);
@@ -540,6 +576,8 @@ export class JobService implements JobsShape {
             throw new JobError(
                 `Saved job “${payload.name}” (${payload.jobId}) version ${version}, but its code couldn’t be stored: ${message(unstored)} job_inspect shows it; job_retry stores the approved code again and runs it.`,
                 503,
+                'schedules.job_code_unstored',
+                { name: payload.name, version },
             );
         }
         this.log(`Jobs: saved job=${payload.jobId} version=${version} dot=${dotId}`);
@@ -607,7 +645,7 @@ export class JobService implements JobsShape {
         await this.owned(userId, jobId);
         const cursor = await this.runRow(before);
         if (!cursor || cursor.jobId !== jobId) {
-            throw new JobError('Run not found.', 404);
+            throw new JobError('Run not found.', 404, 'schedules.run_not_found');
         }
         const { runs, moreRuns } = await this.page(jobId, limit, before);
         return { runs, more: moreRuns };
@@ -631,7 +669,7 @@ export class JobService implements JobsShape {
     async remove(userId: string, jobId: string, now = Date.now()) {
         const row = await this.owned(userId, jobId);
         if ([...this.active.values()].some((run) => run.jobId === jobId)) {
-            throw new JobError('Wait for the job’s run to finish first.', 409);
+            throw new JobError('Wait for the job’s run to finish first.', 409, 'schedules.job_running');
         }
         await this.jobsRepo.remove(jobId, userId, now);
         for (const file of this.options.data.listFiles({ kind: 'user', userId }, `dots/${row.dotId}/jobs/${jobId}/`)) {
@@ -655,7 +693,7 @@ export class JobService implements JobsShape {
     private async readFiles(row: Job, version: number) {
         const stored = await this.jobsRepo.version(row.id, version);
         if (!stored) {
-            throw new JobError('That version doesn’t exist.', 404);
+            throw new JobError('That version doesn’t exist.', 404, 'schedules.job_version_not_found');
         }
         const folder = jobFolder(row.dotId, row.id, version);
         const files: Record<string, string> = {};
@@ -673,6 +711,8 @@ export class JobService implements JobsShape {
                         ? `This job’s code (version ${version}, ${file.path}) is missing from storage. job_retry stores the approved code again.`
                         : `This job’s code (version ${version}) couldn’t be read from storage: ${message(error)} Try again; job_inspect shows its state.`,
                     gone ? 404 : 503,
+                    gone ? 'schedules.job_code_missing' : 'schedules.job_code_unreadable',
+                    { version },
                 );
             }
             files[file.path] = Buffer.from(data).toString('utf8');
@@ -681,6 +721,7 @@ export class JobService implements JobsShape {
             throw new JobError(
                 'This job’s files were changed outside job_save. job_retry stores the approved code again; job_save saves new code.',
                 409,
+                'schedules.job_code_changed',
             );
         }
         return files;
@@ -732,7 +773,7 @@ export class JobService implements JobsShape {
             const failed =
                 dotId && !(await this.withDeleted(jobId)) ? await this.failedSave(userId, jobId, dotId) : undefined;
             if (!failed) {
-                throw new JobError('Job not found.', 404);
+                throw new JobError('Job not found.', 404, 'schedules.job_not_found');
             }
             return {
                 jobId,
@@ -782,13 +823,15 @@ export class JobService implements JobsShape {
             const failed =
                 dotId && !(await this.withDeleted(jobId)) ? await this.failedSave(userId, jobId, dotId) : undefined;
             if (!failed) {
-                throw new JobError('Job not found.', 404);
+                throw new JobError('Job not found.', 404, 'schedules.job_not_found');
             }
             const named = await this.jobsRepo.named(userId, dotId!, failed.payload.name.trim());
             if (named && named.id !== jobId) {
                 throw new JobError(
                     `Another job named “${named.name}” was saved since. Save this code again with job_save.`,
                     409,
+                    'schedules.job_name_taken',
+                    { name: named.name },
                 );
             }
             await this.store(userId, dotId!, failed.payload, { approvalId: failed.id });
@@ -817,6 +860,7 @@ export class JobService implements JobsShape {
             throw new JobError(
                 'The approved code of this version isn’t on record. Save the job again with job_save; the user approves it.',
                 409,
+                'schedules.job_code_unapproved',
             );
         }
         const actor = { kind: 'dot' as const, userId: row.userId, dotId: row.dotId };
@@ -865,7 +909,7 @@ export class JobService implements JobsShape {
     async run(userId: string, runId: string, dotId?: string): Promise<JobRunView> {
         const row = await this.runRow(runId);
         if (!row || row.userId !== userId || (dotId && row.dotId !== dotId) || !(await this.jobRow(row.jobId))) {
-            throw new JobError('Run not found.', 404);
+            throw new JobError('Run not found.', 404, 'schedules.run_not_found');
         }
         return this.runView(row, true);
     }
@@ -1019,17 +1063,17 @@ export class JobService implements JobsShape {
     /** Throws the JobError a start would; returns the job otherwise. */
     async startable(userId: string, jobId: string, dotId?: string) {
         if (this.draining) {
-            throw new JobError('Socio is updating. Try again in a minute.', 503);
+            throw new JobError('Socio is updating. Try again in a minute.', 503, 'schedules.updating');
         }
         const job = await this.owned(userId, jobId, dotId);
         if (!this.options.workspace.dot(job.dotId)) {
-            throw new JobError('The job’s socio no longer exists.', 404);
+            throw new JobError('The job’s socio no longer exists.', 404, 'schedules.job_socio_gone');
         }
         if (this.options.workspace.dot(job.dotId)?.archivedAt) {
-            throw new JobError('The job’s socio is archived.', 409);
+            throw new JobError('The job’s socio is archived.', 409, 'schedules.job_socio_archived');
         }
         if (!this.options.computers().configured) {
-            throw new JobError('No computer service is configured.', 503);
+            throw new JobError('No computer service is configured.', 503, 'schedules.no_computers');
         }
         return job;
     }
@@ -1221,7 +1265,7 @@ export class JobService implements JobsShape {
         const finish = (patch: JobRunPatch) => this.update(id, { finishedAt: Date.now(), ...patch });
         try {
             if (!job) {
-                throw new JobError('The job was deleted.', 404);
+                throw new JobError('The job was deleted.', 404, 'schedules.job_deleted');
             }
             const version = (await this.jobsRepo.version(job.id, row.version))!;
             const deadline = startedAt + version.timeoutSeconds * 1000;

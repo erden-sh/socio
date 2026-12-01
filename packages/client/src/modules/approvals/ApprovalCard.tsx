@@ -6,15 +6,18 @@ import { autoReasonLine, type ApprovalView } from '@socio/shared/approvals';
 import { carryingOn, mustOpenFirst } from '@socio/shared/approvals-view';
 import { dateTimeFormat } from '@socio/shared/locale';
 
+import { useErrorText } from '../../i18n/error-text';
 import { inlinedOrOnDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
 import { useLiveTopic } from '../../lib/change-channel';
 import { LocalTime } from '../../lib/local-time';
 import { useLoaderSeed } from '../../lib/page-loader';
+import { useCodingBodyShown } from '../coding/CodingSessionCard';
 import { openAppPath } from '../pages/page-navigation';
 import { SocioAccessCardBody, useAllowLabel } from '../settings/SocioAccessCard';
 
 import { useReportApproval, type ApprovalRegistry } from './ApprovalBar';
+import { APPROVAL_CARD_NAMESPACES } from './card-namespaces';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -24,6 +27,7 @@ const date = (value: number) => dateTimeFormat().format(value);
 /** An approval request's state, with approve and deny. */
 export function useApproval(id: string, initial?: ApprovalView) {
     const { t } = useTranslation(['approvals.card']);
+    const errorText = useErrorText();
     const [view, setView] = useState<ApprovalView | undefined>(initial);
     const [error, setError] = useState('');
     const [busy, setBusy] = useState(false);
@@ -35,8 +39,8 @@ export function useApproval(id: string, initial?: ApprovalView) {
                     setView(next);
                     setError('');
                 })
-                .catch((e) => setError(e instanceof Error ? e.message : t('approvals.card:card.load-failed'))),
-        [id, t],
+                .catch((e) => setError(errorText(e, t('approvals.card:card.load-failed')))),
+        [id, t, errorText],
     );
     useEffect(() => {
         if (!initial) {
@@ -69,7 +73,7 @@ export function useApproval(id: string, initial?: ApprovalView) {
         try {
             setView(await api<ApprovalView>(`/approvals/${encodeURIComponent(id)}/${path}`, 'POST', body));
         } catch (e) {
-            setError(e instanceof Error ? e.message : t('approvals.card:card.save-failed'));
+            setError(errorText(e, t('approvals.card:card.save-failed')));
             void load();
         } finally {
             pending.current = false;
@@ -203,7 +207,7 @@ export function AutoReview({ view }: { view: ApprovalView }) {
  * (CB-58), and a chat follows that turn through `onContinuation`, called
  * once the turn runs (or ran) after a decision this card saw being made.
  */
-export const ApprovalCard = inlinedOrOnDemand(['approvals.card'], WordedApprovalCard);
+export const ApprovalCard = inlinedOrOnDemand(APPROVAL_CARD_NAMESPACES, WordedApprovalCard);
 
 function WordedApprovalCard({
     id,
@@ -227,6 +231,11 @@ function WordedApprovalCard({
     const statusLabel = useStatusLabel();
     const { view, error, busy, decide, undo, reload } = useApproval(id, initial);
     const waitHint = useId();
+    // A coding card's body loads its words on demand: no Allow before it
+    // shows. The composer's bar never allows a coding request (decidedOnCard),
+    // so its Deny keeps the request's own busy.
+    const bodyShown = useCodingBodyShown(view?.card);
+    const held = busy || !bodyShown;
     // In a chat, the composer's approval bar decides through this card (CB-66).
     useReportApproval(registry, id, view, busy, decide);
     const open = view?.status === 'pending';
@@ -310,7 +319,7 @@ function WordedApprovalCard({
                     <>
                         <Button
                             size="sm"
-                            disabled={busy || mustOpenFirst(view)}
+                            disabled={held || mustOpenFirst(view)}
                             aria-describedby={mustOpenFirst(view) ? waitHint : undefined}
                             onClick={() => void decide('approve').then(onDecided)}
                         >

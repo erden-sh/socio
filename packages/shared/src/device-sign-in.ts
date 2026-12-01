@@ -436,9 +436,52 @@ export const socialRedeemBodySchema = z
         platform: devicePlatformSchema,
         label: deviceLabelSchema.optional(),
         variant: appVariantSchema.optional(),
+        /**
+         * The app can take an email code (`socialCodeSentSchema`): send it only
+         * to a server whose manifest has `methods.socialEmailCode` (an older
+         * server refuses an unknown field). Without it, a sign-in that would
+         * need a code answers `not_linked`, as before.
+         */
+        emailCode: z.literal(true).optional(),
     })
     .strict();
 export type SocialRedeemBody = z.input<typeof socialRedeemBodySchema>;
+
+/**
+ * The redeem's other answer (202), for an app that sent `emailCode`: no
+ * account has linked this Google or Apple account, but one has its
+ * verified address, at a domain the provider isn't the authority for. A
+ * 6-digit code went to that account's address; the app asks for it and
+ * sends it to `code/verify` with this challenge and the same install id.
+ */
+export const SOCIAL_CODE_SENT = 'email_code_sent';
+export const socialChallengeSchema = z.string().length(43).regex(base64url);
+export const socialCodeSentSchema = z.object({
+    code: z.literal(SOCIAL_CODE_SENT),
+    challenge: socialChallengeSchema,
+    provider: socialProviderSchema,
+    /** The account's address, redacted: `a•••@example.com`. */
+    email: z.string(),
+    expiresAt: z.string(),
+});
+export type SocialCodeSent = z.infer<typeof socialCodeSentSchema>;
+/** Six digits, as typed. */
+export const socialEmailCodeSchema = z.string().regex(/^\d{6}$/);
+/**
+ * `POST /api/auth/device/social/code/verify`: the code, for the challenge,
+ * from the install that redeemed. Answers `deviceSignedInSchema` with the
+ * session cookie, as the redeem does; a wrong code is `code_invalid` (400),
+ * and after five, or once expired, `code_expired` (400).
+ */
+export const socialCodeVerifyBodySchema = z
+    .object({ challenge: socialChallengeSchema, code: socialEmailCodeSchema, installId: installIdSchema })
+    .strict();
+export type SocialCodeVerifyBody = z.input<typeof socialCodeVerifyBodySchema>;
+/** `POST /api/auth/device/social/code/resend`: a new code by email; answers `socialCodeResentSchema`. */
+export const socialCodeResendBodySchema = z
+    .object({ challenge: socialChallengeSchema, installId: installIdSchema })
+    .strict();
+export const socialCodeResentSchema = socialCodeSentSchema.omit({ code: true, challenge: true });
 
 /** `POST /api/auth/social/link`, signed in: links this Google or Apple account to the session's. */
 export const socialLinkBodySchema = z
@@ -502,7 +545,11 @@ export const workspaceManifestSchema = z.object({
     methods: z.object({
         password: z.boolean(),
         passkey: z.boolean(),
-        /** The system sign-in sheet. */
+        /**
+         * The system sign-in sheet: only while the web's sign-in has a way in
+         * the app lacks (a passkey or a sign-in provider). An app sees `false`
+         * as no sheet, and keeps its password form and codes.
+         */
         sheet: z.boolean(),
         signInCodes: z.enum(SIGN_IN_CODE_CHANNELS).nullable(),
         addDevice: z.boolean(),
@@ -512,6 +559,12 @@ export const workspaceManifestSchema = z.object({
          * them. Missing from a server before CB-570: none.
          */
         social: z.array(socialProviderSchema).default([]),
+        /**
+         * A Google or Apple sign-in may answer an email code (the redeem's
+         * `emailCode` flag): the server can send email. Missing from older
+         * servers: false, so don't send the flag.
+         */
+        socialEmailCode: z.boolean().default(false),
     }),
     serverVersion: z.string(),
     protocol: z.number().int().min(1),

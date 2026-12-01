@@ -111,7 +111,20 @@ const workspace = {
 } as unknown as WorkspaceState;
 
 /** The data words: names and text in the fixtures, and issue keys. */
-const FIXTURE_TEXT = ['Alpha', 'Gamma', 'Delta', 'Epsilon', 'Zeta', 'Theta', 'Iota', 'Kappa', 'Bob', 'Ada', 'CB'];
+const FIXTURE_TEXT = [
+    'https://lambda.example',
+    'Alpha',
+    'Gamma',
+    'Delta',
+    'Epsilon',
+    'Zeta',
+    'Theta',
+    'Iota',
+    'Kappa',
+    'Bob',
+    'Ada',
+    'CB',
+];
 /**
  * Words that aren't these modules': shared components' (a dialog's close
  * button), packages/shared's copy (the attachment hint, the auto review's
@@ -224,6 +237,22 @@ const approval = (id: string, fields: Partial<ApprovalView> = {}): ApprovalView 
     ...fields,
 });
 const pending = approval('ap1');
+// A socio's request for app access: its card body's words are `settings.shared`.
+const access = approval('ap3', {
+    card: {
+        kind: 'app_access',
+        socioName: 'Bob',
+        access: 'read',
+        minutes: 60,
+        app: { label: 'Delta', origin: 'https://lambda.example', owner: 'Ada', development: false },
+        allows: ['Iota'],
+        never: 'Theta',
+        visibleTo: null,
+        task: 'Gamma',
+        widens: false,
+        alwaysAsk: false,
+    },
+});
 const decided = approval('ap2', {
     status: 'approved',
     decidedVia: 'auto',
@@ -258,7 +287,7 @@ const approvals: ApprovalsState = {
             auto: { allowed: false, maxRisk: 'low', rules: [], undo: false },
         },
     ],
-    pending: [pending],
+    pending: [pending, access],
     recent: [decided],
     policies: [{ dotId: 'd1', capability: 'data.create_dataset', policy: 'auto' }],
     audit: (['requested', 'auto_approved', 'policy_changed'] as const).map((event, index) => ({
@@ -489,6 +518,17 @@ it.each(['/approvals', '/approvals/ap1'])('renders %s in en-XA with only its nam
     expect(untranslated(readable($('[data-slot="app-body"]')))).toEqual([]);
 });
 
+it.each(['/approvals', '/issues'])(
+    'titles %s by its module in en-XA, in the breadcrumb and the tab (modules, the root’s)',
+    async (path) => {
+        await open(path);
+        await settle(12);
+        const crumb = $('[data-slot="app-header"] [aria-current="page"]');
+        expect(crumb.textContent).toMatch(/^\[/);
+        expect(document.title).toMatch(/^\[/);
+    },
+);
+
 it('renders a socio’s home page panels in en-XA once their words load', async () => {
     served = [...ON_DEMAND, ...ELSEWHERE];
     await open('/dots/d1');
@@ -539,8 +579,17 @@ it('renders nothing on the server for what loads on demand, never its keys', () 
     expect(serverRender(<OpenIssuesWidget />)).toBe('');
     expect(serverRender(<ApprovalCard id="ap1" initial={pending} />)).toBe('');
     expect(serverRender(<ApprovalBar pending={[]} onShow={() => {}} />)).toBe('');
-    // Where a route inlines them, they render on the server too.
+    // With its own words but not a socio access request's (settings.shared),
+    // still nothing: never a key on the first render of a chat.
+    expect(serverRender(<ApprovalCard id="ap3" initial={access} />, ['approvals.card'])).toBe('');
+    // Where a route inlines them, they render on the server too, the access
+    // request's body in words, not keys.
     expect(serverRender(<ApprovalCard id="ap1" initial={pending} />, routes.approvals)).toContain(
         'data-slot="approval-card"',
     );
+    const card = document.createElement('div');
+    card.innerHTML = serverRender(<ApprovalCard id="ap3" initial={access} />, routes.approvals);
+    expect(card.querySelector('[data-slot="approval-card"]')).not.toBeNull();
+    expect(card.textContent).not.toMatch(/settings\.shared|access\.(wants|verb)/);
+    expect(untranslated(readable(card))).toEqual([]);
 });
