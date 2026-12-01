@@ -1,12 +1,12 @@
 import { Switch as ErdenSwitch } from '@erden-sh/ui/components/switch';
+import type { ComponentProps } from 'react';
 
-import { FOCUS_RING, withClassic } from './classic';
+import { useClassicLook } from './classic';
+import { ClassicSwitch } from './classic-parts';
 
 export * from '@erden-sh/ui/components/switch';
 
-// Socio's old switch classes, for the classic look (classic.tsx); its thumb is in styles/classic.css.
-export const Switch = withClassic(
-    ErdenSwitch,
-    `classic:shadow-xs classic:transition-all classic:ease-(--default-transition-timing-function) ${FOCUS_RING} classic:data-[state=unchecked]:border-transparent classic:data-[state=unchecked]:focus-visible:border-ring classic:data-[state=unchecked]:bg-input classic:dark:data-[state=unchecked]:bg-input/80`,
-    'Switch',
-);
+/** Under the Socio palette, Socio's old switch and its thumb. */
+export function Switch(props: ComponentProps<typeof ErdenSwitch>) {
+    return useClassicLook() ? <ClassicSwitch {...props} /> : <ErdenSwitch {...props} />;
+}

@@ -7,6 +7,6 @@ export * from '@erden-sh/ui/components/tabs';
 // Socio's old tab classes, for the classic look (classic.tsx).
 export const TabsTrigger = withClassic(
     ErdenTabsTrigger,
-    'classic:text-foreground/60 classic:dark:text-muted-foreground classic:transition-all',
+    'text-foreground/60 dark:text-muted-foreground transition-all',
     'TabsTrigger',
 );

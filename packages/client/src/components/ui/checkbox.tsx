@@ -1,12 +1,12 @@
 import { Checkbox as ErdenCheckbox } from '@erden-sh/ui/components/checkbox';
+import type { ComponentProps } from 'react';
 
-import { FOCUS_RING, INVALID_RING, withClassic } from './classic';
+import { useClassicLook } from './classic';
+import { ClassicCheckbox } from './classic-parts';
 
 export * from '@erden-sh/ui/components/checkbox';
 
-// Socio's old checkbox classes, for the classic look (classic.tsx).
-export const Checkbox = withClassic(
-    ErdenCheckbox,
-    `classic:border-input classic:shadow-xs classic:transition-shadow classic:ease-(--default-transition-timing-function) ${FOCUS_RING} ${INVALID_RING} classic:data-[state=checked]:border-primary`,
-    'Checkbox',
-);
+/** Under the Socio palette, Socio's old checkbox (indeterminate looks unchecked, with a check). */
+export function Checkbox(props: ComponentProps<typeof ErdenCheckbox>) {
+    return useClassicLook() ? <ClassicCheckbox {...props} /> : <ErdenCheckbox {...props} />;
+}

@@ -7,6 +7,8 @@ import type { DocumentAppearance } from '@socio/shared/web/web';
 
 import { ShellContext } from './shell-context';
 
+import { ClassicLook } from '@/components/ui/classic';
+
 export type ThemeChoice = ColorMode;
 type Scheme = Exclude<ThemeChoice, 'system'>;
 
@@ -114,7 +116,7 @@ export function ThemeProvider({
     return (
         <AppearanceSync.Provider value={setLive}>
             <ThemeContext.Provider value={{ choice, resolved, setAnonymousChoice: setAnonymous }}>
-                {children}
+                <ClassicLook.Provider value={active.themeId === 'socio'}>{children}</ClassicLook.Provider>
             </ThemeContext.Provider>
         </AppearanceSync.Provider>
     );

@@ -3,16 +3,20 @@ import {
     AvatarGroupCount as ErdenAvatarGroupCount,
     AvatarImage as ErdenAvatarImage,
 } from '@erden-sh/ui/components/avatar';
+import type { ComponentProps } from 'react';
 
-import { withClassic } from './classic';
+import { useClassicLook, withClassic } from './classic';
+import { ClassicAvatarFallback, ClassicAvatarGroupCount } from './classic-parts';
 
 export * from '@erden-sh/ui/components/avatar';
 
-// Socio's old avatar classes, for the classic look (classic.tsx).
-export const AvatarImage = withClassic(ErdenAvatarImage, 'classic:object-fill', 'AvatarImage');
-export const AvatarFallback = withClassic(
-    ErdenAvatarFallback,
-    'classic:rounded-full classic:font-normal',
-    'AvatarFallback',
-);
-export const AvatarGroupCount = withClassic(ErdenAvatarGroupCount, 'classic:font-normal', 'AvatarGroupCount');
+// Socio's old avatar parts, for the classic look (classic.tsx).
+export const AvatarImage = withClassic(ErdenAvatarImage, 'object-fill', 'AvatarImage');
+
+export function AvatarFallback(props: ComponentProps<typeof ErdenAvatarFallback>) {
+    return useClassicLook() ? <ClassicAvatarFallback {...props} /> : <ErdenAvatarFallback {...props} />;
+}
+
+export function AvatarGroupCount(props: ComponentProps<typeof ErdenAvatarGroupCount>) {
+    return useClassicLook() ? <ClassicAvatarGroupCount {...props} /> : <ErdenAvatarGroupCount {...props} />;
+}

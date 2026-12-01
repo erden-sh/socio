@@ -1,7 +1,7 @@
 /*
  * The classic Socio look (the default palette, `socio`) for the parts Erden
  * UI's components draw themselves, where Socio can't pass classes: dialog and
- * sheet overlays and close buttons, the switch's thumb, scroll areas, the
+ * sheet overlays, the phone sidebar's close button, scroll areas, the
  * command palette's search field, the phone sidebar and tooltips. Each rule
  * gives back the classes the old component had (components/ui/classic.tsx does the same for the parts Socio renders). The
  * `classic` layer comes after utilities, so these win over Erden UI's
@@ -15,9 +15,19 @@
         transition-timing-function: ease;
     }
 
-    /* Dialog and sheet close buttons: a ring with an offset on focus, no outline. */
-    button.absolute.top-4.right-4.rounded-xs.opacity-70 {
+    /*
+     * The phone sidebar's close button (Erden UI's sheet): a ring with an
+     * offset on focus, no outline, and the outline values style.css gives an
+     * unmarked button (hidden, as before).
+     */
+    [data-slot='sidebar'][data-mobile='true'] > button.absolute.top-4.right-4 {
         @apply ring-offset-background focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:outline-hidden;
+        @media not (forced-colors: active) {
+            &:focus-visible {
+                outline: 3px none #b8c4fa;
+                outline-offset: 3px;
+            }
+        }
     }
 
     /* The sidebar as a sheet on a phone: the old sheet curve, 200 ms both ways as the old sidebar set it. */
@@ -28,16 +38,10 @@
 
     /* Scroll areas: a ring on a focused viewport, a quiet thumb. */
     [data-slot='scroll-area-viewport'] {
-        @apply transition-[color,box-shadow] focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none;
+        @apply transition-[color,box-shadow] focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-1 focus-visible:outline-offset-0 focus-visible:outline-ring/50 focus-visible:[--tw-outline-style:none];
     }
     [data-slot='scroll-area-thumb'] {
         @apply bg-border hover:bg-border;
-    }
-
-    /* The switch's thumb: the page's background on light, ink on dark. */
-    [data-slot='switch-thumb'] {
-        @apply bg-background data-[state=checked]:bg-background data-[state=unchecked]:bg-background dark:data-[state=checked]:bg-primary-foreground dark:data-[state=unchecked]:bg-foreground;
-        --tw-ease: initial;
     }
 
     /* The command palette's search field had no focus ring. */

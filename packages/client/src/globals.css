@@ -36,11 +36,9 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 /*
- * The Socio palette (the default, or no palette at all): Socio's old
- * component classes over Erden UI's (components/ui/classic.tsx). Registered
- * after the built-in variants, so a classic: utility sorts after the one it
- * replaces, and with :where it adds no specificity, so a state such as
- * hover: or data-[state=checked]: still wins as it did.
+ * The Socio palette (the default, or no palette at all), for class strings
+ * Socio writes itself outside a component (components/form-fields.tsx); the
+ * components take their old classes from components/ui/classic.tsx.
  */
 @custom-variant classic (&:where(:root:not([data-theme]:not([data-theme='socio'])) *));
 
