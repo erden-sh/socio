@@ -51,6 +51,7 @@ import { LegacyConfig, LegacyModuleContext, LegacyStore, LegacyWorkspace } from 
 import type { CoreStore } from '../core-store.js';
 import { LegacyData } from '../dataspace.js';
 import { deviceEndHooks } from '../device-ends.js';
+import { serverText } from '../i18n.js';
 import { LegacyInference } from '../inference.js';
 import { LegacyMcpConnections } from '../mcp.js';
 import { LegacyNotifications } from '../notifications.js';
@@ -217,6 +218,8 @@ export function wireAccounts(auth: AuthSetup, edge: AppEdge) {
     );
     // CB-570: the app's Google and Apple sign-in, verified by the cloud connection.
     auth.provider.useSocialVerifier?.(Context.get(services, SocialVerification));
+    // Account email in each person's saved language (I18N.md §8).
+    auth.provider.useServerText?.(serverText((userId) => workspace.preferences(userId).locale));
     const deactivated = auth.provider.deactivatedUsers?.bind(auth.provider);
     if (deactivated) {
         workspace.useDeactivated(deactivated);

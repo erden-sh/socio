@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import type { OAuthOptions, Scope } from '@better-auth/oauth-provider';
 import type { BetterAuthPlugin } from 'better-auth';
 import type { Context, Hono } from 'hono';
+import { parse as parseCookies } from 'hono/utils/cookie';
 import { z } from 'zod';
 
 import { whenWritable } from '@socio/data/lock-probe';
@@ -26,6 +27,8 @@ import { requireAdmin } from '@socio/foundation/http/guards';
 import { clientAddress } from '@socio/foundation/http/network-trust';
 import { RateLimits } from '@socio/foundation/http/rate-limits';
 import { reportFailure, safeFailure } from '@socio/foundation/observability/failures';
+import { LOCALE_COOKIE } from '@socio/i18n/negotiate';
+import { SOURCE_LOCALE } from '@socio/i18n/registry';
 import {
     codeUsersInForce,
     sessionAllowed,
@@ -87,9 +90,11 @@ import {
 } from '@socio/shared/web-social';
 
 import { AgentGrantError, type GrantsShape } from '../agents/contract.js';
+import type { ServerTextShape } from '../i18n/contract.js';
 
 import { readStoredPolicy } from './access-policy-store.js';
 import { hasWayIn } from './access-policy.js';
+import { renderAccountMail, type AccountMail, type RenderedMail } from './account-mail.js';
 import { AccountTurns } from './account-turns.js';
 import { parseTrailBefore } from './accounts.js';
 import {
@@ -486,6 +491,16 @@ const accountRefusal = (words: string) => ({
     code: ACCOUNT_REFUSAL_CODES.get(words) ?? 'auth.account_refused',
 });
 
+/** An auth user's app user id (`appUserId`), when it has one. */
+const appUserIdOf = (user: object): string | undefined => {
+    const id = (user as { appUserId?: unknown }).appUserId;
+    return typeof id === 'string' && id ? id : undefined;
+};
+
+/** One cookie's value from a Cookie header. */
+const cookieValue = (header: string | null, name: string) =>
+    header ? (parseCookies(header, name)[name] ?? null) : null;
+
 /** What a "Make owner" step-up is bound to (CB-390): this account, under this name. */
 const ownerDigest = (account: Account) =>
     createHash('sha256')
@@ -566,10 +581,16 @@ export class BetterAuthProvider implements AuthProvider {
         private hasher: PasswordHasher | undefined,
         /** Connected agents (CB-90): the OAuth provider's options and the grants. */
         private agents: AgentAuthorization,
+        /** Account email's words, in each recipient's language (`useServerText` adds their preferences). */
+        private text: ServerTextShape,
     ) {
         this.cookies = new HostCookies(settings.secure, COOKIE_PREFIX);
         this.emailSender = mailer
-            ? emailSignInLinks(mailer, (userId) => this.accounts().find((entry) => entry.userId === userId))
+            ? emailSignInLinks(
+                  mailer,
+                  (userId) => this.accounts().find((entry) => entry.userId === userId),
+                  (userId, mail) => this.accountMail({ userId }, mail),
+              )
             : undefined;
         this.navigationPaths = [
             ...settings.providers.map(({ id }) => `/api/auth/callback/${id}`),
@@ -765,11 +786,19 @@ export class BetterAuthProvider implements AuthProvider {
                 ...(this.hasher ? { password: this.hasher } : {}),
                 ...(mailer
                     ? {
-                          sendResetPassword: async ({ user, token }) => {
+                          // Better Auth calls this for an existing account only,
+                          // after it has decided its answer (the same either way):
+                          // the language is looked up here, as the email goes out.
+                          sendResetPassword: async ({ user, token }, request) => {
                               await mailer.send({
                                   to: user.email,
-                                  subject: 'Reset your Socio password',
-                                  text: `Set a new password here (the link works for an hour):\n\n${settings.origin}${PASSWORD_LINK_PATH}?token=${token}\n\nIf you didn't ask for this, ignore this email.`,
+                                  ...this.accountMail(
+                                      { userId: appUserIdOf(user), request },
+                                      {
+                                          kind: 'passwordReset',
+                                          url: `${settings.origin}${PASSWORD_LINK_PATH}?token=${token}`,
+                                      },
+                                  ),
                               });
                           },
                       }
@@ -780,11 +809,13 @@ export class BetterAuthProvider implements AuthProvider {
                       emailVerification: {
                           sendOnSignUp: true,
                           autoSignInAfterVerification: true,
-                          sendVerificationEmail: async ({ user, url }) => {
+                          sendVerificationEmail: async ({ user, url }, request) => {
                               await mailer.send({
                                   to: user.email,
-                                  subject: 'Confirm your Socio email',
-                                  text: `Confirm your email address here:\n\n${url}`,
+                                  ...this.accountMail(
+                                      { userId: appUserIdOf(user), request },
+                                      { kind: 'verifyEmail', url },
+                                  ),
                               });
                           },
                       },
@@ -1866,6 +1897,11 @@ export class BetterAuthProvider implements AuthProvider {
             log: (line) => console.log(line),
             // An automatic link by email needs its notice to the person (social-auto-link.ts).
             mailer: () => this.mailer,
+            render: (to, mail) =>
+                this.accountMail(
+                    { userId: this.accounts().find((entry) => entry.email.toLowerCase() === to.toLowerCase())?.userId },
+                    mail,
+                ),
             origin: this.settings.origin,
         });
         return this.social;
@@ -4652,12 +4688,14 @@ export class BetterAuthProvider implements AuthProvider {
             : `${this.settings.origin}${PASSWORD_LINK_PATH}?token=${token}`;
         let emailed = false;
         if (this.mailer) {
-            emailed = await this.mailer
-                .send({
-                    to: user.email,
-                    subject: 'Your Socio account',
-                    text: `Set your password here (the link works for three days):\n\n${url}`,
-                })
+            const mailer = this.mailer;
+            emailed = await Promise.resolve()
+                .then(() =>
+                    mailer.send({
+                        to: user.email,
+                        ...this.accountMail({ userId: appUserIdOf(user) }, { kind: 'invite', url }),
+                    }),
+                )
                 .then(() => true)
                 .catch(() => false);
         }
@@ -4666,6 +4704,43 @@ export class BetterAuthProvider implements AuthProvider {
 
     onAccountChange(listener: (event: AccountEvent) => void | Promise<void>) {
         this.listeners.push(listener);
+    }
+
+    /**
+     * Account email's words over the people's saved languages (the
+     * composition's, once the workspace is open): before that, a preference
+     * isn't read, and email goes by the request's language or en-US.
+     */
+    useServerText(text: ServerTextShape) {
+        this.text = text;
+    }
+
+    /**
+     * An account email in its recipient's language: the account's saved
+     * one, else the request's (its `socio_locale` cookie, then its
+     * Accept-Language, as the web picks a page's), else en-US. Called only
+     * where the email is sent, never to decide an answer: the sends that a
+     * missing account must not tell apart happen after the answer is out
+     * (sign-in links and codes) or only once Better Auth has chosen its
+     * same answer (a password reset, an address check).
+     */
+    private accountMail(
+        who: { userId?: string | null; request?: Request | undefined },
+        mail: AccountMail,
+    ): RenderedMail {
+        const headers = who.request?.headers;
+        const locale = headers
+            ? this.text.localeForRequest(
+                  {
+                      cookie: cookieValue(headers.get('cookie'), LOCALE_COOKIE),
+                      acceptLanguage: headers.get('accept-language'),
+                  },
+                  who.userId,
+              )
+            : who.userId
+              ? this.text.localeFor(who.userId)
+              : SOURCE_LOCALE;
+        return renderAccountMail(this.text, locale, mail);
     }
 
     /** Demotion off admin. The app ends that person's plugin sessions and codes. */

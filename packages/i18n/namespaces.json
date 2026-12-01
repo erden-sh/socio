@@ -163,6 +163,10 @@
         "label": "Socios · Soul box and coding status",
         "where": "The box about a socio’s Soul in its settings dialog, and the line a chat shows while a socio starts a coding session."
     },
+    "emails": {
+        "label": "Emails · Sign-in and account email",
+        "where": "The emails Socio sends about the reader's account: sign-in links and codes, links to open the workspace in the app, password resets, invitations, confirming an email address, and the notices and codes for adding Google or Apple sign-in."
+    },
     "errors": {
         "label": "Errors · Messages from the server",
         "where": "Error messages the server sends when something you asked for can’t be done, shown in a toast, under a form or on a page: on Issues, Pages, Data, Media, Memories, Learning, Operations, the Ask a socio panel and chat name suggestions, and the sign-in, room and settings errors the app already names."

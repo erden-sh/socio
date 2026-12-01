@@ -2162,6 +2162,50 @@ export interface EnglishResources {
             working: 'Working on the coding session…';
         };
     };
+    emails: {
+        signInLink: {
+            subject: 'Your $t(common:product) sign-in link';
+            body_one: "Your $t(common:product) sign-in link (works once, for {{count}} minute; ignore it if you didn't ask for it):";
+            body_other: "Your $t(common:product) sign-in link (works once, for {{count}} minutes; ignore it if you didn't ask for it):";
+        };
+        signInCode: {
+            subject: 'Your $t(common:product) sign-in code';
+            intro: 'Your $t(common:product) sign-in code: {{code}}';
+            use_one: 'Only type this into the $t(common:product) app on your own device. It works once, for {{count}} minute.';
+            use_other: 'Only type this into the $t(common:product) app on your own device. It works once, for {{count}} minutes.';
+            open: 'Open in the $t(common:product) app:';
+        };
+        appLink: {
+            subject: 'Your workspace in the $t(common:product) app';
+            body: 'Open your workspace in the $t(common:product) app (install it first if you need to), then sign in there:';
+        };
+        passwordReset: {
+            subject: 'Reset your $t(common:product) password';
+            body: 'Set a new password here (the link works for an hour):';
+            ignore: "If you didn't ask for this, ignore this email.";
+        };
+        verifyEmail: {
+            subject: 'Confirm your $t(common:product) email';
+            body: 'Confirm your email address here:';
+        };
+        invite: {
+            subject: 'Your $t(common:product) account';
+            body: 'Set your password here (the link works for three days):';
+        };
+        socialLinked: {
+            subject: '{{provider}} sign-in was added to your $t(common:product) account';
+            added: '{{provider}} sign-in was added to your $t(common:product) account at {{origin}}.';
+            why: 'Someone signed in with a {{provider}} account that uses this email address, and {{provider}} confirmed the address, so it was linked to your account.';
+            remove: 'You can remove it under Settings → Account:';
+            contact: "If this wasn't you, contact an admin of your workspace.";
+        };
+        socialCode: {
+            subject: 'Your code to add {{provider}} sign-in to $t(common:product)';
+            enter: 'Enter this code to add {{provider}} sign-in to your $t(common:product) account at {{origin}}:';
+            expires_one: "It works for {{count}} minute. If this wasn't you, ignore this email.";
+            expires_other: "It works for {{count}} minutes. If this wasn't you, ignore this email.";
+        };
+    };
     errors: {
         already_left: 'You have already left this workspace.';
         already_linked_elsewhere: 'This account is linked to another person here.';

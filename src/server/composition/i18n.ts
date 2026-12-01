@@ -29,7 +29,7 @@ export function processI18nCatalog(env: NodeJS.ProcessEnv = process.env): I18nCa
  */
 export function serverText(
     preference: (userId: string) => string | null | undefined,
-    catalog: I18nCatalogShape = processI18nCatalog(),
+    catalog: Pick<I18nCatalogShape, 'manifest' | 'file'> = processI18nCatalog(),
 ): ServerTextShape {
     return createServerText({ catalog, preference, log: (line) => console.log(line) });
 }

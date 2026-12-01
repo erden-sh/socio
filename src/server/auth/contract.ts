@@ -41,6 +41,8 @@ import type { PersonAccess, PersonTrail, PersonTrailSource } from '@socio/shared
 import type { User } from '@socio/shared/types';
 import type { SignInView } from '@socio/shared/web/web';
 
+import type { ServerTextShape } from '../i18n/contract.js';
+
 export { SIGN_IN_LINK_SECONDS, type SignInLink } from '@socio/foundation/auth/sign-in-links';
 
 // ── Sign-in links ─────────────────────────────────────────────────────────
@@ -353,6 +355,8 @@ export interface AuthProvider {
     deviceRefusal?(request: Request): DeviceRefusalCode | null;
     /** Where the workspace's name comes from (its branding), for Add a device (CB-352). Better Auth only. */
     useWorkspaceName?(name: () => string): void;
+    /** Account email's words over the people's saved languages (I18N.md §8). Better Auth only. */
+    useServerText?(text: ServerTextShape): void;
     /** After a device signed in through a device endpoint (CB-352). Better Auth only. */
     onDeviceSignIn?(listener: (event: DeviceSignInEvent) => void | Promise<void>): void;
     /** The workspace's id, random and made once (CB-352). Better Auth only. */

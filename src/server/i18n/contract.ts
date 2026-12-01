@@ -50,7 +50,7 @@ export class I18nCatalog extends Context.Service<I18nCatalog, I18nCatalogShape>(
 // ── Text the server writes to people ─────────────────────────────────────
 
 /** The namespaces the server writes text from (`ServerTextShape`), never a page's. */
-export type ServerNamespace = 'notifications' | 'telegram.bot';
+export type ServerNamespace = 'notifications' | 'telegram.bot' | 'emails';
 
 /** A dictionary's dotted keys (`room.mention.title`). */
 type Leaves<T, Prefix extends string = ''> = {
@@ -86,8 +86,8 @@ export type TextFormat = 'plain' | 'html';
 export type ServerT = (key: ServerKey, values?: TextValues) => string;
 
 /**
- * Text the server writes to a person (notifications today; email, Telegram
- * and schedules' words next), in that person's language, never the
+ * Text the server writes to a person (notifications and account email today;
+ * Telegram and schedules' words next), in that person's language, never the
  * sender's or the server's.
  *
  * - **Whose language:** `localeFor(userId)` is the person's saved
@@ -109,6 +109,14 @@ export interface ServerTextShape {
      * first (Telegram's `language_code`), else en-US. Never en-XA.
      */
     negotiate(tags: readonly (string | null | undefined)[]): string;
+    /**
+     * The locale for a reply to a request, as the web picks a page's: the
+     * person's saved preference when `userId` names one, then the request's
+     * `socio_locale` cookie, then its Accept-Language negotiated over the
+     * offered locales, then en-US. For email sent before there is an account
+     * (or a preference) to go by.
+     */
+    localeForRequest(sources: Omit<LocaleSources, 'preference'>, userId?: string | null): string;
     /** `key` in `locale`, with `values`; escaped for `format` (default `html`). */
     t(locale: string, key: ServerKey, values?: TextValues, format?: TextFormat): string;
     /** `t` in this person's locale (`localeFor`), for `format` (default `html`). */

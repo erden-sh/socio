@@ -2,9 +2,13 @@ import type { Transporter } from 'nodemailer';
 
 import type { SmtpSettings } from './settings.js';
 
-/** Sends account email: password links and email verification. */
+/**
+ * Sends account email (account-mail.ts): sign-in links and codes, password
+ * links, email verification. `text` is the plain part, `html` the same
+ * words with every value escaped.
+ */
 export interface Mailer {
-    send(message: { to: string; subject: string; text: string }): Promise<void>;
+    send(message: { to: string; subject: string; text: string; html?: string }): Promise<void>;
 }
 
 /**
@@ -35,9 +39,9 @@ export function smtpMailer(settings: SmtpSettings): Mailer {
         });
     };
     return {
-        async send({ to, subject, text }) {
+        async send({ to, subject, text, html }) {
             transport ??= connect();
-            await (await transport).sendMail({ from: settings.from, to, subject, text });
+            await (await transport).sendMail({ from: settings.from, to, subject, text, ...(html ? { html } : {}) });
         },
     };
 }

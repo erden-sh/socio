@@ -7,6 +7,8 @@ import { nonPersonOwnerId } from '@socio/shared/data-types';
 import { isAdmin, normalizeRole, ROLES } from '@socio/shared/roles';
 import type { User } from '@socio/shared/types';
 
+import type { ServerTextShape } from '../i18n/contract.js';
+
 import { BetterAuthProvider, type AgentAuthorization, type PasswordHasher } from './better-auth.js';
 import type { AuthSetup as BaseAuthSetup } from './contract.js';
 import { smtpMailer, type Mailer } from './mailer.js';
@@ -68,6 +70,8 @@ export interface AuthOptions {
 export interface AuthSetupOptions extends AuthOptions {
     agents: AgentAuthorization;
     pluginScopes: Parameters<typeof betterAuthSettingsFromEnv>[4];
+    /** Account email's words (the composition's `serverText`). */
+    text: ServerTextShape;
 }
 
 /**
@@ -145,7 +149,14 @@ export function authSetupFromEnv(
         }
         const mailer = options.mailer ?? (settings.smtp ? smtpMailer(settings.smtp) : undefined);
         return {
-            provider: new BetterAuthProvider(settings, options.database, mailer, options.hasher, options.agents),
+            provider: new BetterAuthProvider(
+                settings,
+                options.database,
+                mailer,
+                options.hasher,
+                options.agents,
+                options.text,
+            ),
             secureCookies: settings.secure,
             warnings,
         };
