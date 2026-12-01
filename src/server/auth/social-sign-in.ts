@@ -3,7 +3,7 @@ import type { DatabaseSync } from 'node:sqlite';
 
 import type { AuthContext } from 'better-auth';
 
-import { untilWritable } from '@socio/data/lock-probe';
+import { whenWritable } from '@socio/data/lock-probe';
 import { RateLimits } from '@socio/foundation/http/rate-limits';
 import { sessionAllowed, type SavedAccessPolicy, type SignInMethodId } from '@socio/shared/access-policy';
 import {
@@ -606,9 +606,10 @@ export class SocialSignIn {
             // The code's email is the notice too: without it, nothing waits.
             const { pendingId, to, challenge, code: secret, expiresAt } = found.codeFor;
             if (!(await this.sendCode(provider, to, secret))) {
-                await untilWritable(this.db);
-                atomically(this.db, () =>
-                    this.db.prepare('DELETE FROM auth_social_pending_link WHERE id = ?').run(pendingId),
+                await whenWritable(this.db, () =>
+                    atomically(this.db, () =>
+                        this.db.prepare('DELETE FROM auth_social_pending_link WHERE id = ?').run(pendingId),
+                    ),
                 );
                 this.deps.log(`Social sign-in: no automatic ${provider} link (its code could not be sent).`);
                 return socialRefusal('not_linked');
@@ -641,32 +642,35 @@ export class SocialSignIn {
         ]);
         clearTimeout(timer);
         // The email took its time: wait for the write lock off the thread.
-        await untilWritable(this.db);
-        const made = atomically(this.db, (): SocialRefusal | null => {
-            const pending = this.db
-                .prepare('DELETE FROM auth_social_pending_link WHERE id = ? RETURNING expiresAt, linkEmail')
-                .get(pendingId) as { expiresAt: number; linkEmail: string | null } | undefined;
-            if (!sent) {
-                this.deps.log(`Social sign-in: no automatic ${provider} link (its notice could not be sent).`);
-                return socialRefusal('not_linked');
-            }
-            if (!pending || Number(pending.expiresAt) <= Date.now()) {
-                this.deps.log(`Social sign-in: no automatic ${provider} link (it expired while its notice went out).`);
-                return socialRefusal('not_linked');
-            }
-            // What may have changed while the email went out: the policy, the
-            // account (deactivated, its email, another link) and the subject.
-            if (!sessionAllowed(provider, this.deps.saved())) {
-                return socialRefusal('method_off');
-            }
-            const still = autoLinkAccount(this.db, providerId, to, checked.sub);
-            if (!still.ok || still.accountId !== accountId) {
-                this.deps.log(`Social sign-in: no automatic link (${still.ok ? 'account changed' : still.why}).`);
-                return socialRefusal('not_linked');
-            }
-            this.insertLink(accountId, providerId, checked.sub, pending.linkEmail ?? undefined);
-            return null;
-        });
+        const made = await whenWritable(this.db, () =>
+            atomically(this.db, (): SocialRefusal | null => {
+                const pending = this.db
+                    .prepare('DELETE FROM auth_social_pending_link WHERE id = ? RETURNING expiresAt, linkEmail')
+                    .get(pendingId) as { expiresAt: number; linkEmail: string | null } | undefined;
+                if (!sent) {
+                    this.deps.log(`Social sign-in: no automatic ${provider} link (its notice could not be sent).`);
+                    return socialRefusal('not_linked');
+                }
+                if (!pending || Number(pending.expiresAt) <= Date.now()) {
+                    this.deps.log(
+                        `Social sign-in: no automatic ${provider} link (it expired while its notice went out).`,
+                    );
+                    return socialRefusal('not_linked');
+                }
+                // What may have changed while the email went out: the policy, the
+                // account (deactivated, its email, another link) and the subject.
+                if (!sessionAllowed(provider, this.deps.saved())) {
+                    return socialRefusal('method_off');
+                }
+                const still = autoLinkAccount(this.db, providerId, to, checked.sub);
+                if (!still.ok || still.accountId !== accountId) {
+                    this.deps.log(`Social sign-in: no automatic link (${still.ok ? 'account changed' : still.why}).`);
+                    return socialRefusal('not_linked');
+                }
+                this.insertLink(accountId, providerId, checked.sub, pending.linkEmail ?? undefined);
+                return null;
+            }),
+        );
         if (made) {
             return made;
         }

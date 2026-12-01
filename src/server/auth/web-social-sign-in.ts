@@ -4,7 +4,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { BetterAuthPlugin } from 'better-auth';
 import { z } from 'zod';
 
-import { untilWritable } from '@socio/data/lock-probe';
+import { whenWritable } from '@socio/data/lock-probe';
 import { sessionAllowed, type SavedAccessPolicy } from '@socio/shared/access-policy';
 import type { SocialLink, SocialProvider } from '@socio/shared/device-sign-in';
 import {
@@ -189,18 +189,18 @@ export type WebSocialFinish =
 /** What the provider's page may send back as `?error=`: a closed list, anything else is a failure. */
 const RETURNED_ERRORS = new Set(['canceled', 'provider_unavailable', 'expired']);
 
+interface WebSocialSignInDeps {
+    db: () => DatabaseSync;
+    saved: () => SavedAccessPolicy;
+    verifier: () => SocialVerifier | undefined;
+    social: SocialSignIn;
+    origin: string;
+    log: (line: string) => void;
+    now?: () => number;
+}
+
 export class WebSocialSignIn {
-    constructor(
-        private readonly deps: {
-            db: () => DatabaseSync;
-            saved: () => SavedAccessPolicy;
-            verifier: () => SocialVerifier | undefined;
-            social: SocialSignIn;
-            origin: string;
-            log: (line: string) => void;
-            now?: () => number;
-        },
-    ) {}
+    constructor(private readonly deps: WebSocialSignInDeps) {}
 
     private get db() {
         return this.deps.db();
@@ -358,48 +358,84 @@ export class WebSocialSignIn {
             this.db
                 .prepare('UPDATE auth_social_web_nonce SET usedAt = ? WHERE nonceHash = ? AND usedAt IS NULL')
                 .run(this.now(), row.nonceHash);
-        // The writes below are synchronous: wait for the lock off the thread
-        // first (`untilWritable`), here and again after each await.
-        await untilWritable(this.db);
-        // One attempt per flow, taken before anything goes out: of two returns
-        // with one binding, one goes on; a refused redeem isn't tried again.
-        const taken = !!this.db
-            .prepare(
-                'UPDATE auth_social_web_nonce SET redeemStartedAt = ?, resultHash = ? WHERE nonceHash = ? AND redeemStartedAt IS NULL AND usedAt IS NULL AND expiresAt > ? RETURNING nonceHash',
-            )
-            .get(this.now(), input.result ? sha256(input.result) : null, row.nonceHash, this.now());
-        if (!taken) {
-            this.deps.log('Social sign-in: a website return was refused (its flow was taken already).');
-            return fail('nonce_invalid');
-        }
-        if (input.error !== undefined || !input.result) {
-            // The provider's page came back without a result: the flow is over.
-            claim();
-            const code = input.error && RETURNED_ERRORS.has(input.error) ? input.error : 'failed';
-            return fail(code as 'canceled' | 'provider_unavailable' | 'expired' | 'failed');
-        }
-        if (purpose === 'link' && (!session || session.sessionId !== row.sessionId)) {
-            spend();
-            this.deps.log('Social sign-in: a website link was refused (another session).');
-            return failLink('not_authorized');
-        }
-        if (!sessionAllowed(row.provider, this.deps.saved())) {
-            claim();
-            return fail('method_off');
-        }
-        const verifier = this.deps.verifier();
-        if (!verifier?.redeemWeb) {
-            spend();
-            return fail('provider_unavailable');
+        // Each run of synchronous writes below waits for the write lock off
+        // the thread first, and runs in the same stretch as the check that
+        // found it free (`whenWritable`).
+        let verifier: ReturnType<WebSocialSignInDeps['verifier']>;
+        const refused = await whenWritable(this.db, (): WebSocialFinish | null => {
+            // One attempt per flow, taken before anything goes out: of two returns
+            // with one binding, one goes on; a refused redeem isn't tried again.
+            const taken = !!this.db
+                .prepare(
+                    'UPDATE auth_social_web_nonce SET redeemStartedAt = ?, resultHash = ? WHERE nonceHash = ? AND redeemStartedAt IS NULL AND usedAt IS NULL AND expiresAt > ? RETURNING nonceHash',
+                )
+                .get(this.now(), input.result ? sha256(input.result) : null, row.nonceHash, this.now());
+            if (!taken) {
+                this.deps.log('Social sign-in: a website return was refused (its flow was taken already).');
+                return fail('nonce_invalid');
+            }
+            if (input.error !== undefined || !input.result) {
+                // The provider's page came back without a result: the flow is over.
+                claim();
+                const code = input.error && RETURNED_ERRORS.has(input.error) ? input.error : 'failed';
+                return fail(code as 'canceled' | 'provider_unavailable' | 'expired' | 'failed');
+            }
+            if (purpose === 'link' && (!session || session.sessionId !== row.sessionId)) {
+                spend();
+                this.deps.log('Social sign-in: a website link was refused (another session).');
+                return failLink('not_authorized');
+            }
+            if (!sessionAllowed(row.provider, this.deps.saved())) {
+                claim();
+                return fail('method_off');
+            }
+            verifier = this.deps.verifier();
+            if (!verifier?.redeemWeb) {
+                spend();
+                return fail('provider_unavailable');
+            }
+            return null;
+        });
+        if (refused) {
+            return refused;
         }
         let verdict: Awaited<ReturnType<NonNullable<SocialVerifier['redeemWeb']>>>;
         try {
-            verdict = await verifier.redeemWeb({ provider: row.provider, result: input.result });
+            verdict = await verifier!.redeemWeb!({ provider: row.provider, result: input.result! });
         } catch {
             verdict = { ok: false, code: 'provider_unavailable' };
         }
-        // Every path below writes at once (the sign-in's unit runs before its first await).
-        await untilWritable(this.db);
+        // Every path of `settle` writes before its first await (the sign-in's
+        // unit runs before the sign-in's own first await).
+        return whenWritable(this.db, () =>
+            this.settle({ row, verdict, purpose, session, next, address: input.address, claim, spend, fail, failLink }),
+        );
+    }
+
+    /** What a redeem's verdict ends in: the flow's link or sign-in, or why not. */
+    private async settle({
+        row,
+        verdict,
+        purpose,
+        session,
+        next,
+        address,
+        claim,
+        spend,
+        fail,
+        failLink,
+    }: {
+        row: Row;
+        verdict: Awaited<ReturnType<NonNullable<SocialVerifier['redeemWeb']>>>;
+        purpose: 'signin' | 'link';
+        session: { sessionId: string; accountId: string } | null;
+        next: string;
+        address: string | undefined;
+        claim: () => boolean;
+        spend: () => unknown;
+        fail: (code: WebSocialSignInError & Exclude<WebSocialLinkResult, 'linked'>) => WebSocialFinish;
+        failLink: (code: Exclude<WebSocialLinkResult, 'linked'>) => WebSocialFinish;
+    }): Promise<WebSocialFinish> {
         if (!verdict.ok) {
             spend();
             return fail(verdict.code === 'invalid_token' ? 'failed' : verdict.code);
@@ -439,7 +475,7 @@ export class WebSocialSignIn {
             row.provider,
             { sub: verdict.sub, ...statedEmail(verdict) },
             claim,
-            { via: 'web', bind: codeBinding, next, address: input.address ?? 'ip:unknown' },
+            { via: 'web', bind: codeBinding, next, address: address ?? 'ip:unknown' },
         );
         if (!found.ok) {
             const code = found.body.code;
@@ -469,12 +505,13 @@ export class WebSocialSignIn {
      * `again`. Called once the session cookie is set.
      */
     async issued(flow: string, sessionId: string) {
-        await untilWritable(this.db);
-        this.db
-            .prepare(
-                "UPDATE auth_social_web_nonce SET sessionHash = ? WHERE nonceHash = ? AND purpose = 'web-signin' AND usedAt IS NOT NULL AND sessionHash IS NULL",
-            )
-            .run(sha256(sessionId), flow);
+        await whenWritable(this.db, () =>
+            this.db
+                .prepare(
+                    "UPDATE auth_social_web_nonce SET sessionHash = ? WHERE nonceHash = ? AND purpose = 'web-signin' AND usedAt IS NOT NULL AND sessionHash IS NULL",
+                )
+                .run(sha256(sessionId), flow),
+        );
     }
 
     /**
@@ -577,7 +614,11 @@ export function webSocialPlugin(
         social: () => SocialSignIn;
         saved: () => SavedAccessPolicy;
         isBanned: (accountId: string) => boolean;
-        /** Resolves once the auth database's write lock is free (`untilWritable`), or after its wait. */
+        /**
+         * Resolves once the auth database's write lock is free, or after its
+         * wait (`whenWritable`). Only narrows the gap before Better Auth's
+         * insert, which runs after awaits of its own.
+         */
         writable: () => Promise<unknown>;
     },
 ) {
@@ -607,7 +648,9 @@ export function webSocialPlugin(
         }
         const internal = ctx.context.internalAdapter;
         let made: Awaited<ReturnType<typeof internal.createSession>> | null = null;
-        // The session's insert is a synchronous write too.
+        // The session's insert is a synchronous write too. Better Auth makes it
+        // after awaits of its own, so a unit of work queued meanwhile can still
+        // take the lock first: this narrows that gap, it doesn't close it.
         await deps.writable();
         try {
             made = await internal.createSession(done.accountId, false, { signInMethod: done.provider }, true);
