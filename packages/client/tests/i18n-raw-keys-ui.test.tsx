@@ -38,7 +38,8 @@ const page: PageI18n = {
         release: '1.0.0',
         locales: {
             'en-US': { coverage: 1, ns: { onboarding: { hash: 'h1', sourceHash: 'h1' } } },
-            'es-US': { coverage: 1, ns: { onboarding: { hash: 'h2', sourceHash: 'h2' } } },
+            // Sparse: its files may lack keys, which en-US's words must cover.
+            'es-US': { coverage: 0.2, ns: { onboarding: { hash: 'h2', sourceHash: 'h2' } } },
         },
     },
     resources: { 'en-US': Object.fromEntries(ROOT_NAMESPACES.map((ns) => [ns, dictionary(ns)])) },
@@ -275,26 +276,64 @@ it('tries again on the next page after a load that failed with nothing mounted t
     expect(rawKeysIn(host)).toEqual([]);
 });
 
-it('shows nothing where a locale’s file is sparse and en-US’s failed to load, never the missing keys', async () => {
-    stubFetch(async (url) =>
+// A sparse locale's file (es-US at 20%) has some of a namespace's words;
+// without en-US's behind it, the rest would show as keys.
+const SPARSE = { offer: { label: 'Primeros pasos' } };
+const enUsStates: [string, () => Promise<Response>][] = [
+    ['failed', () => Promise.reject(new TypeError('Failed to fetch'))],
+    ['answered empty', async () => Response.json({})],
+    ['still loading', () => new Promise<Response>(() => {})],
+];
+for (const [name, enUs] of enUsStates) {
+    it(`shows nothing where a locale’s file is sparse and en-US’s ${name}, never the missing keys`, async () => {
+        stubFetch((url) => (url.includes('/es-US/') ? Promise.resolve(Response.json(SPARSE)) : enUs()));
+        const i18n = pageInstance(structuredClone({ ...page, locale: 'es-US' }));
+        (i18n.services.backendConnector as unknown as { maxRetries: number }).maxRetries = 0;
+        act(() =>
+            root.render(
+                <I18nextProvider i18n={i18n}>
+                    <Title slot="sparse" />
+                </I18nextProvider>,
+            ),
+        );
+        await settle(i18n);
+        expect(requests.map((r) => r.url)).toEqual(
+            expect.arrayContaining(['/i18n/es-US/onboarding.h2.json', '/i18n/en-US/onboarding.h1.json']),
+        );
+        expect(i18n.getResourceBundle('es-US', 'onboarding')).toEqual(SPARSE);
+        expect(host.querySelector('[data-slot]')).toBeNull();
+        expect(rawKeysIn(host)).toEqual([]);
+    });
+}
+
+it('shows nothing for a sparse locale while en-US’s retry is on its way', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], shouldAdvanceTime: true });
+    let retrying = false;
+    stubFetch((url) =>
         url.includes('/es-US/')
-            ? Response.json({ offer: { label: 'Primeros pasos' } })
-            : Promise.reject(new TypeError('Failed to fetch')),
+            ? Promise.resolve(Response.json(SPARSE))
+            : retrying
+              ? new Promise<Response>(() => {})
+              : Promise.reject(new TypeError('Failed to fetch')),
     );
     const i18n = pageInstance(structuredClone({ ...page, locale: 'es-US' }));
     (i18n.services.backendConnector as unknown as { maxRetries: number }).maxRetries = 0;
-    act(() =>
-        root.render(
-            <I18nextProvider i18n={i18n}>
-                <Title slot="sparse" />
-            </I18nextProvider>,
-        ),
-    );
+    const show = () =>
+        act(() =>
+            root.render(
+                <I18nextProvider i18n={i18n}>
+                    <Title key={String(retrying)} slot="sparse" />
+                </I18nextProvider>,
+            ),
+        );
+    show();
     await settle(i18n);
-    expect(requests.map((r) => r.url)).toEqual(
-        expect.arrayContaining(['/i18n/es-US/onboarding.h2.json', '/i18n/en-US/onboarding.h1.json']),
-    );
-    expect(i18n.getResourceBundle('es-US', 'onboarding')).toEqual({ offer: { label: 'Primeros pasos' } });
+    // The next page retries; a component mounts while the retry is pending.
+    retrying = true;
+    await act(async () => vi.advanceTimersByTime(RETRY_AFTER_MS + 10));
+    act(() => retryFailedNamespaces(i18n));
+    show();
+    await settle(i18n);
     expect(host.querySelector('[data-slot]')).toBeNull();
     expect(rawKeysIn(host)).toEqual([]);
 });

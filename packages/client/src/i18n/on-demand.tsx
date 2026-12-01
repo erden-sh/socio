@@ -6,31 +6,27 @@ import { SOURCE_LOCALE } from '@socio/i18n/registry';
 
 import { useHydrated } from '../lib/client-only';
 
+import { isCompleteLocale } from './complete-locales';
+
 type Namespaces = Parameters<typeof useTranslation>[0];
 
 const nonEmpty = (bundle: unknown) => typeof bundle === 'object' && bundle !== null && Object.keys(bundle).length > 0;
 
 /**
- * Whether `ns` has words in this instance, for every key `t` may ask for.
- * en-US is the complete dictionary every language falls back to: its
- * words are enough. Without them, the page's language (or a fallback
- * before en-US) is enough only while en-US's own load didn't fail: a
- * locale's file may be sparse, and its missing keys would show as keys.
- * i18next calls a namespace ready once its load has *ended*, and a failed
- * load ends too (a proxy's sign-in redirect, a 404, bad JSON), so its
- * `ready` alone would let a component print its keys.
+ * Whether `ns` has words in this instance for every key `t` may ask for:
+ * en-US's (the complete dictionary every language falls back to), or a
+ * complete locale's (complete-locales.ts: en-XA, a locale at 100%). Any
+ * other locale's file may be sparse, so its words alone aren't enough:
+ * while en-US's are missing (still loading, retrying, failed or empty),
+ * its missing keys would show as keys. i18next's own `ready` is no guide:
+ * it is true once any language has the bundle, and once a load has
+ * *ended*, failed loads included.
  */
 export function hasWords(i18n: I18n, ns: string): boolean {
-    if (nonEmpty(i18n.getResourceBundle(SOURCE_LOCALE, ns))) {
-        return true;
-    }
-    const state = (i18n.services?.backendConnector as { state?: Record<string, number> } | undefined)?.state;
-    // -1: failed for good; 0: failed after the backend's retries (a network error).
-    const source = state?.[`${SOURCE_LOCALE}|${ns}`];
-    if (source === -1 || source === 0) {
-        return false;
-    }
-    return (i18n.languages ?? []).some((lng) => nonEmpty(i18n.getResourceBundle(lng, ns)));
+    return (
+        nonEmpty(i18n.getResourceBundle(SOURCE_LOCALE, ns)) ||
+        (i18n.languages ?? []).some((lng) => isCompleteLocale(i18n, lng) && nonEmpty(i18n.getResourceBundle(lng, ns)))
+    );
 }
 
 /** How long a namespace whose load failed waits before the next page, or a component mounting, tries it again. */

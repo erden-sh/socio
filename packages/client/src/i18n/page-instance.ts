@@ -8,6 +8,7 @@ import { createReactI18n } from '@socio/i18n/react';
 import { localeDir } from '@socio/i18n/registry';
 import type { PageI18n } from '@socio/shared/web/web';
 
+import { registerCoverage } from './complete-locales';
 import { trackLoadFailures } from './on-demand';
 
 /**
@@ -47,6 +48,9 @@ function create(page: PageI18n, inBrowser: boolean): I18n {
         ...(inBrowser && { backend: HttpBackend, backendOptions, drivesActiveLocale: true }),
     });
     manifests.set(instance, state);
+    registerCoverage(instance, (locale) =>
+        hasLocale(state.manifest, locale) ? state.manifest.locales[locale]!.coverage : undefined,
+    );
     return instance;
 }
 
