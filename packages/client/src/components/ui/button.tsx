@@ -7,7 +7,7 @@ export * from '@erden-sh/ui/components/button';
 
 /** Socio's old button classes, for the classic look (classic.tsx). */
 const classicButton = (variant?: string | null) =>
-    `classic:transition-all classic:ease-(--default-transition-timing-function) classic:motion-reduce:transition-all classic:motion-safe:active:scale-none ${FOCUS_RING} ${INVALID_RING}` +
+    `classic:transition-all classic:ease-(--default-transition-timing-function) classic:motion-safe:active:scale-none ${FOCUS_RING} ${INVALID_RING}` +
     (variant === 'destructive'
         ? ' classic:focus-visible:ring-destructive/20 classic:dark:focus-visible:ring-destructive/40'
         : '');

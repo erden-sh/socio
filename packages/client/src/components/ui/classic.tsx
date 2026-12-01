@@ -55,8 +55,8 @@ export function withClassic<C extends AnyComponent>(
  * an `ease-` token replaces its `ease-out` (the default curve where a
  * transition ran, `ease` where only an animation did) and
  * `[--tw-animation-duration:initial]` drops its animation lengths (back to the
- * transition duration, or tw-animate-css's default); under reduced motion the
- * old transitions and animations still ran.
+ * transition duration, or tw-animate-css's default). Under reduced motion
+ * style.css turns every animation and transition off, as it did before.
  */
 
 /** The old focus ring of buttons and fields (no outline: its width, offset and color as the browser and base styles left them). */
@@ -68,15 +68,15 @@ export const INVALID_RING = 'classic:aria-invalid:ring-destructive/20 classic:da
 
 /** A field's old transition (inputs, textareas, select triggers). */
 export const FIELD_TRANSITION =
-    'classic:transition-[color,box-shadow] classic:ease-(--default-transition-timing-function) classic:motion-reduce:transition-[color,box-shadow]';
+    'classic:transition-[color,box-shadow] classic:ease-(--default-transition-timing-function)';
 
 /** Popovers, menus, tooltips and select lists: the old 8 px slide and 95% zoom, at the default speed. */
 export const POPUP_ANIMATION =
-    'classic:data-[side=bottom]:slide-in-from-top-2 classic:data-[side=left]:slide-in-from-right-2 classic:data-[side=right]:slide-in-from-left-2 classic:data-[side=top]:slide-in-from-bottom-2 classic:data-[state=closed]:zoom-out-95 classic:data-[state=open]:zoom-in-95 classic:[--tw-animation-duration:initial] classic:data-[state=closed]:[--tw-animation-duration:initial] classic:ease-[ease] classic:motion-reduce:data-[state=closed]:animate-out classic:motion-reduce:data-[state=open]:animate-in';
+    'classic:data-[side=bottom]:slide-in-from-top-2 classic:data-[side=left]:slide-in-from-right-2 classic:data-[side=right]:slide-in-from-left-2 classic:data-[side=top]:slide-in-from-bottom-2 classic:data-[state=closed]:zoom-out-95 classic:data-[state=open]:zoom-in-95 classic:[--tw-animation-duration:initial] classic:data-[state=closed]:[--tw-animation-duration:initial] classic:ease-[ease]';
 
 /** Dialogs: rounded-lg, no height cap, 200 ms. */
 export const DIALOG_FRAME =
-    'classic:max-h-none classic:rounded-lg classic:duration-200 classic:[--tw-animation-duration:initial] classic:data-[state=closed]:[--tw-animation-duration:initial] classic:ease-[ease] classic:motion-reduce:data-[state=closed]:animate-out classic:motion-reduce:data-[state=open]:animate-in';
+    'classic:max-h-none classic:rounded-lg classic:duration-200 classic:[--tw-animation-duration:initial] classic:data-[state=closed]:[--tw-animation-duration:initial] classic:ease-[ease]';
 
 /** A dialog's content also scrolled with the page, not inside itself. */
 export const DIALOG_CONTENT = `${DIALOG_FRAME} classic:overflow-y-visible`;
