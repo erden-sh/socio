@@ -64,7 +64,7 @@ export function OwnerBadge({ person }: { person: { owner?: boolean } }) {
         return null;
     }
     return (
-        <Badge variant="outline" data-slot="owner-badge" title={t('settings.people:owner.title')}>
+        <Badge variant="outline" data-part="owner-badge" title={t('settings.people:owner.title')}>
             {t('settings.people:owner.badge')}
         </Badge>
     );

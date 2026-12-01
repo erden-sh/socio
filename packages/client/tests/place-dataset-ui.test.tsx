@@ -112,7 +112,7 @@ it.each([
             </ShellContext.Provider>,
         ),
     );
-    expect(!!host.querySelector('[data-slot="space-new-dataset"]')).toBe(shown);
+    expect(!!host.querySelector('[data-part="space-new-dataset"]')).toBe(shown);
 });
 
 const renderDialog = (mode: 'new' | 'existing', admin: boolean, onPlaced: (id: string) => void) =>

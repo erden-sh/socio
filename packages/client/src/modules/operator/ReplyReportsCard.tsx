@@ -200,7 +200,7 @@ export function ReplyReportsCard() {
                         <AlertDialogFooter>
                             <AlertDialogCancel>{t('operator.cloud:reports.confirm.cancel')}</AlertDialogCancel>
                             <Button
-                                data-slot="reply-reports-turn-on"
+                                data-part="reply-reports-turn-on"
                                 onClick={() => {
                                     setConfirming(false);
                                     void save(true);

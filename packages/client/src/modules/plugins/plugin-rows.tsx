@@ -111,10 +111,10 @@ export interface PluginBackups {
     history: PluginBackupHistoryEntry[];
 }
 
-const BADGES: Partial<Record<PluginBackupState, { slot: string; destructive: boolean }>> = {
-    not_backed_up: { slot: 'plugin-not-backed-up', destructive: true },
-    failing: { slot: 'plugin-backup-failing', destructive: true },
-    stale: { slot: 'plugin-backup-stale', destructive: false },
+const BADGES: Partial<Record<PluginBackupState, { part: string; destructive: boolean }>> = {
+    not_backed_up: { part: 'plugin-not-backed-up', destructive: true },
+    failing: { part: 'plugin-backup-failing', destructive: true },
+    stale: { part: 'plugin-backup-stale', destructive: false },
 };
 
 /** The badge for a plugin whose state isn't safely backed up (CB-458); nothing for one that is, or keeps none. */
@@ -126,7 +126,7 @@ export function BackupBadge({ backup }: { backup?: PluginBackupInfo }) {
     }
     const destructive = badge.destructive && !(backup.state === 'not_backed_up' && backup.declared);
     return (
-        <Badge variant={destructive ? 'destructive' : 'outline'} data-slot={badge.slot}>
+        <Badge variant={destructive ? 'destructive' : 'outline'} data-part={badge.part}>
             {t(`plugins:backup-badge.${backup.state as 'not_backed_up' | 'failing' | 'stale'}`)}
         </Badge>
     );

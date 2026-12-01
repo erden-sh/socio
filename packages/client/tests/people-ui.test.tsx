@@ -405,9 +405,9 @@ it('calls out expired invites, with a new password link as the resend', async ()
 
 it('keeps the workspace owner’s account to the owner, with an Owner badge', async () => {
     await open(admin);
-    const owners = () => [...table().querySelectorAll('[data-slot="owner-badge"]')].map((b) => b.closest('tr'));
+    const owners = () => [...table().querySelectorAll('[data-part="owner-badge"]')].map((b) => b.closest('tr'));
     expect(owners()).toEqual([row('Ana Ops')]);
-    expect(row('Ana Ops').querySelector('[data-slot="owner-badge"]')!.textContent).toBe('Owner');
+    expect(row('Ana Ops').querySelector('[data-part="owner-badge"]')!.textContent).toBe('Owner');
     expect(select('Role of Ana Ops').disabled).toBe(true);
     expect(select('Role of Ana Ops').title).toContain('only the owner can change it');
     expect(select('Role of Ben Admin').disabled).toBe(false);
@@ -486,11 +486,11 @@ it('previews a deactivation, keys first, and names the person on the button', as
     expect(preview.querySelector('h2')?.textContent).toBe('Deactivate Ben Admin?');
     const keys = preview.querySelector<HTMLElement>('[data-slot="impact-keys"]')!;
     expect(keys.textContent).toContain('2 service keys stop working.');
-    expect(keys.querySelector('[data-key="deploys"] [data-slot="last-live-key"]')?.textContent).toBe(
+    expect(keys.querySelector('[data-key="deploys"] [data-part="last-live-key"]')?.textContent).toBe(
         'CI’s only key: CI stops',
     );
     expect(keys.querySelector('[data-key="nightly"]')?.textContent).toContain('Board sync keeps another key');
-    expect(keys.querySelector('[data-key="nightly"] [data-slot="last-live-key"]')).toBeNull();
+    expect(keys.querySelector('[data-key="nightly"] [data-part="last-live-key"]')).toBeNull();
     const link = [...keys.querySelectorAll('a')].map((a) => [a.textContent, a.getAttribute('href')]);
     expect(link).toEqual([['Open CI', '/settings/people?tab=service-accounts&account=svc_ci']]);
     // Also ends: non-zero lines only, in order; then what stays theirs.

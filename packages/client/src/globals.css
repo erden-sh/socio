@@ -15,9 +15,15 @@
  */
 @layer theme, base, legacy, editor, components, utilities;
 
-/* Scan the client and the shared plugin UI (not docs, server, or tests). */
+/* Erden UI ships its own utilities and palette values. Keep Socio's generated
+ * utilities after them so app classes can extend the shared components. */
+@import '@erden-sh/ui/styles.css';
+
+/* Generate app and Erden UI utilities together so responsive variants sort
+ * after their unprefixed counterparts, including the sidebar’s hidden/md:flex. */
 @import 'tailwindcss' source('./');
 @source "../../plugin-ui";
+@source "../../../node_modules/@erden-sh/ui/dist/components";
 @import 'tw-animate-css';
 @import './styles/legacy-reset.css' layer(legacy);
 @import './style.css' layer(legacy);
@@ -26,143 +32,6 @@
 @import './styles/legacy-dark.css' layer(legacy);
 
 @custom-variant dark (&:where(.dark, .dark *));
-/*
- * Typing in a chat's composer on a touch screen, and how much room its
- * keyboard leaves (use-visible-height.ts, CB-155): what is above the
- * composer gives way. Tight is short too.
- */
-@custom-variant keyboard (&:where([data-keyboard-room] *));
-@custom-variant keyboard-short (&:where([data-keyboard-room='short'] *, [data-keyboard-room='tight'] *));
-@custom-variant keyboard-tight (&:where([data-keyboard-room='tight'] *));
-
-/*
- * Design tokens, seeded from the current chrome so nothing jumps. .dark is
- * on <html> when the theme (packages/client/src/shell/theme.tsx) resolves to dark.
- * Brand is the Socio mint (style.css .rail-brand span). Primary, the
- * fill under text (buttons, badges, today in a calendar), is a darker
- * shade of it in light, so white on it is 4.5:1 or more at rest, hovered,
- * pressed and disabled (packages/client/tests/theme-contrast.test.ts); accents that are
- * no text's background (rings, bars, the caret) keep the brand.
- */
-:root {
-    --radius: 0.6rem;
-    --brand: #438c81;
-    --brand-foreground: #ffffff;
-    --background: #ffffff;
-    --foreground: #242424;
-    --card: #ffffff;
-    --card-foreground: #242424;
-    --popover: #ffffff;
-    --popover-foreground: #242424;
-    --primary: #38766d;
-    --primary-foreground: var(--brand-foreground);
-    /* Hovered and pressed: darker still. Disabled: greyed, not faded, so
-     its words stay readable. */
-    --primary-hover: #2f665e;
-    --primary-disabled: #627572;
-    --secondary: #f1f1f1;
-    --secondary-foreground: #242424;
-    --muted: #f1f1f1;
-    --muted-foreground: #6b6b6b;
-    --accent: #f1f1f1;
-    --accent-foreground: #242424;
-    --destructive: #b2453a;
-    --border: #e7e7e7;
-    --input: #e7e7e7;
-    --ring: var(--brand);
-    --chart-1: #438c81;
-    --chart-2: #7689d3;
-    --chart-3: #da5636;
-    --chart-4: #b3d2c8;
-    --chart-5: #707070;
-    --sidebar: #f9f9f9;
-    --sidebar-foreground: #242424;
-    --sidebar-primary: var(--primary);
-    --sidebar-primary-foreground: var(--brand-foreground);
-    --sidebar-accent: #f1f1f1;
-    --sidebar-accent-foreground: #242424;
-    /* The sidebar's quieter words (a chat's socio, Show all): 4.5:1 on a
-     hovered or open row too. */
-    --sidebar-muted-foreground: #666666;
-    --sidebar-border: #e7e7e7;
-    --sidebar-ring: var(--brand);
-    /* The page chrome (CB-91), for every page frame: from the app header to
-     the page's heading, and from the heading to the page's content. */
-    --page-top: 1rem;
-    --page-gap: 1.25rem;
-    /* The voice call's surface (CallView), the same in light and dark. */
-    --call-from: #367a70;
-    --call-via: #1c544c;
-    --call-to: #133d37;
-    --call-end: #da5636;
-    /* A chat (ChatTranscript.tsx): the reader's own bubble and its words;
-     the pending look of a message not with the socio yet (sending or
-     queued: a dashed outline on a lighter tint, its words in foreground);
-     links in replies, in another person's bubble and on the pending tint. */
-    --user-bubble: #3d7e75;
-    --user-bubble-foreground: #ffffff;
-    --user-bubble-pending: #e9f2f0;
-    --user-bubble-pending-border: #3d7e75;
-    --chat-link: #357360;
-    /* The line over every view while all socios are paused (AppShell.tsx). */
-    --paused-banner: #f3eee4;
-    --paused-banner-foreground: #9b865e;
-    --paused-banner-border: #eae1d0;
-}
-@media (min-width: 48rem) {
-    :root {
-        --page-top: 1.5rem;
-        --page-gap: 1.5rem;
-    }
-}
-
-.dark {
-    /* The graphite ramp (CB-308): sidebar, page, card, raised, each a step
-     lighter, so surfaces separate without heavy borders. */
-    --brand: #7cc3b6;
-    --brand-foreground: #0e1a18;
-    /* Dark ink on the mint: 9:1, and 4.5:1 or more in every state. */
-    --primary: var(--brand);
-    --primary-hover: #8fd0c3;
-    --primary-disabled: #86a09b;
-    --background: #141415;
-    --foreground: #ededed;
-    --card: #19191b;
-    --card-foreground: #ededed;
-    --popover: #19191b;
-    --popover-foreground: #ededed;
-    --secondary: #232325;
-    --secondary-foreground: #ededed;
-    --muted: #232325;
-    --muted-foreground: #a1a1a6;
-    --accent: #232325;
-    --accent-foreground: #ededed;
-    --destructive: #e5675b;
-    --border: #2c2c2f;
-    --input: #36363a;
-    --chart-1: #7cc3b6;
-    --chart-2: #95a5e6;
-    --chart-3: #ec8466;
-    --chart-4: #c9e8dd;
-    --chart-5: #a1a1a6;
-    --sidebar: #0f0f10;
-    --sidebar-foreground: #ededed;
-    --sidebar-accent: #1d1d1f;
-    --sidebar-accent-foreground: #ededed;
-    --sidebar-muted-foreground: #a1a1a6;
-    --sidebar-border: #232325;
-    /* The chat's and the paused line's colors are all set here, even where
-     dark keeps light's (the own bubble and its words), so each theme's
-     value reads in its own block. */
-    --user-bubble: #3d7e75;
-    --user-bubble-foreground: #ffffff;
-    --user-bubble-pending: #1b2b28;
-    --user-bubble-pending-border: #6cbfb1;
-    --chat-link: #83c2ac;
-    --paused-banner: #2b2924;
-    --paused-banner-foreground: #b6a077;
-    --paused-banner-border: #3b362e;
-}
 
 @theme inline {
     /* The system stack style.css already uses; no web fonts are loaded. */
@@ -236,6 +105,15 @@
     }
 }
 
+/*
+ * Typing in a chat's composer on a touch screen, and how much room its
+ * keyboard leaves (use-visible-height.ts, CB-155): what is above the
+ * composer gives way. Tight is short too.
+ */
+@custom-variant keyboard (&:where([data-keyboard-room] *));
+@custom-variant keyboard-short (&:where([data-keyboard-room='short'] *, [data-keyboard-room='tight'] *));
+@custom-variant keyboard-tight (&:where([data-keyboard-room='tight'] *));
+
 @layer base {
     * {
         @apply border-border outline-ring/50;
@@ -250,11 +128,6 @@
     [role='button']:not([aria-disabled='true']) {
         cursor: pointer;
     }
-    /*
-   * No shadcn body colours (bg-background text-foreground): the page colours
-   * come from style.css's :root, and in dark from styles/legacy-dark.css,
-   * which points them at the same tokens.
-   */
     /*
    * Inside the shell the document itself never scrolls (CB-102): the shell
    * is as tall as what is visible (use-visible-height.ts) and its views

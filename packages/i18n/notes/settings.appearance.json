@@ -1,0 +1,21 @@
+{
+    "personal.title": "Heading of the Appearance card on the person's Profile page.",
+    "personal.description": "Text of the Appearance card explaining that the person's choices are saved to their account.",
+    "personal.theme": "Label for the person's choice of visual palette.",
+    "personal.inherit": "Option to follow the workspace palette. {{theme}} is the name of the current workspace palette.",
+    "personal.colorMode": "Label for the choice between light mode, dark mode and following the device.",
+    "workspace.title": "Heading of the Appearance card on the admins' General settings page.",
+    "workspace.description": "Explains who sees the workspace palette, namely people who follow it in their own Appearance card.",
+    "workspace.defaultTheme": "Label for the palette an admin chooses as the workspace default.",
+    "workspace.inherit": "Option to follow the product's default palette. Socio is the product name and {{theme}} is the name of its current default palette.",
+    "modes.light": "Option to always use the light color mode.",
+    "modes.dark": "Option to always use the dark color mode.",
+    "modes.system": "Option to follow the browser or device's light or dark preference.",
+    "themes.socio": "Name of the original Socio palette. Socio is the product name.",
+    "themes.indigo": "Name of the indigo palette named for the People Desk gallery.",
+    "themes.erden": "Name of the Erden palette. Erden is a brand name.",
+    "themes.erden-glass": "Name of the Erden palette with translucent surfaces. Erden is a brand name.",
+    "themes.cobalt": "Palette name referring to cobalt blue and pale ice.",
+    "themes.plum": "Palette name referring to plum purple and smoky grey.",
+    "themes.clay": "Palette name referring to warm clay and dark graphite."
+}

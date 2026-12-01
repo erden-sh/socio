@@ -4,15 +4,15 @@ import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-// The site's tokens (src/styles/tokens.css) are a copy of the web client's: its light :root and
-// its .dark set (packages/client/src/globals.css), the dark set under prefers-color-scheme here.
+// The site's tokens (src/styles/tokens.css) are a copy of Erden UI's base palette: its light :root and
+// its .dark set (@erden-sh/ui/styles.css), the dark set under prefers-color-scheme here.
 // The tone shades are Tailwind 4's, used as the client's shell/tones.ts uses them. This fails when
 // either side changes alone.
 
 const root = join(import.meta.dirname, '../../..');
 const read = (path: string) => readFileSync(join(root, path), 'utf8');
 const site = read('apps/site/src/styles/tokens.css');
-const client = read('packages/client/src/globals.css');
+const client = readFileSync(new URL(import.meta.resolve('@erden-sh/ui/styles.css')), 'utf8');
 
 /** The custom properties declared directly in the first block opened by `opener`. */
 function block(css: string, opener: RegExp): Map<string, string> {
@@ -32,14 +32,16 @@ function block(css: string, opener: RegExp): Map<string, string> {
     }
     const body = css.slice(open + 1, end).replace(/\/\*[\s\S]*?\*\//g, '');
     return new Map(
-        [...body.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)].map((match) => [match[1] ?? '', (match[2] ?? '').trim()]),
+        [...body.matchAll(/(--[\w-]+)\s*:\s*([^;]+)/g)].map((match) => [match[1] ?? '', (match[2] ?? '').trim()]),
     );
 }
 
 const siteLight = block(site, /^:root \{/m);
 const siteDark = block(site, /@media \(prefers-color-scheme: dark\) \{\s*:root \{/);
-const clientLight = block(client, /^:root \{/m);
-const clientDark = block(client, /^\.dark \{/m);
+const clientLight = block(client, /(?:^|})\s*:root\s*\{(?=[^{}]*--background:)/);
+const clientDark = block(client, /(?:^|})\s*\.dark\s*\{(?=[^{}]*--background:)/);
+const normalizeToken = (value?: string) =>
+    value?.replace(/^#([\da-f])([\da-f])([\da-f])$/i, '#$1$1$2$2$3$3').replace(/^\.(?=\d)/, '0.');
 
 /** The site's own tokens, which the client doesn't have. */
 const SITE_ONLY = new Set(['--canvas', '--shadow-sm', '--shadow-md', '--shadow-lg', '--ink-strong']);
@@ -78,7 +80,7 @@ describe('the tokens copied from the client', () => {
             if (SITE_ONLY.has(name) || TONE.test(name)) {
                 continue;
             }
-            expect(clientLight.get(name), `light ${name}`).toBe(value);
+            expect(normalizeToken(clientLight.get(name)), `light ${name}`).toBe(normalizeToken(value));
         }
     });
 
@@ -87,12 +89,12 @@ describe('the tokens copied from the client', () => {
             if (SITE_ONLY.has(name)) {
                 continue;
             }
-            expect(clientDark.get(name), `dark ${name}`).toBe(value);
+            expect(normalizeToken(clientDark.get(name)), `dark ${name}`).toBe(normalizeToken(value));
         }
         // Every dark token the client sets for a token the site copies, the site sets too.
         for (const name of siteLight.keys()) {
             if (clientDark.has(name)) {
-                expect(siteDark.get(name), `dark ${name}`).toBe(clientDark.get(name));
+                expect(normalizeToken(siteDark.get(name)), `dark ${name}`).toBe(normalizeToken(clientDark.get(name)));
             }
         }
     });

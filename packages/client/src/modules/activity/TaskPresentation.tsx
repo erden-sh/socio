@@ -50,7 +50,7 @@ export function Status({ task }: { task: Task }) {
     return (
         <Badge
             variant="secondary"
-            data-slot="task-status"
+            data-part="task-status"
             data-status={task.status}
             className={cn(
                 'gap-1.25 rounded-[5px] px-1.75 py-1 text-xs font-normal text-muted-foreground max-[700px]:px-1.25',

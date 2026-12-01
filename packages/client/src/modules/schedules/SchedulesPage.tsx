@@ -157,7 +157,7 @@ function Goals({ state, reload }: { state: SchedulesState; reload: () => void })
                     <div key={goal.id} data-goal={goal.id} className="grid gap-0.5">
                         <span className="font-medium">
                             {goal.threadId ? <Link to={`/chats/${goal.threadId}`}>{goal.title}</Link> : goal.title}{' '}
-                            <Badge variant="outline" data-slot="goal-status">
+                            <Badge variant="outline" data-part="goal-status">
                                 {words.goalStatus(goal.status)}
                             </Badge>
                         </span>
@@ -480,7 +480,7 @@ function ScheduleRowMenu({
 function StatusBadge({ schedule }: { schedule: ScheduleView }) {
     const words = useScheduleWords();
     return (
-        <Badge variant={STATUS_TONE[schedule.status]} data-slot="schedule-status">
+        <Badge variant={STATUS_TONE[schedule.status]} data-part="schedule-status">
             {words.status(schedule.status)}
         </Badge>
     );

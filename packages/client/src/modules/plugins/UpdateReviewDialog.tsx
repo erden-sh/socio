@@ -89,7 +89,7 @@ function UpdateReview({
                     <Button variant="ghost" disabled={busy} onClick={onClose}>
                         {t('plugins.dialogs:update.cancel')}
                     </Button>
-                    <Button disabled={busy} onClick={() => void confirm()} data-slot="plugin-update-confirm">
+                    <Button disabled={busy} onClick={() => void confirm()} data-part="plugin-update-confirm">
                         {busy ? t('plugins.dialogs:update.updating') : t('plugins.dialogs:update.update')}
                     </Button>
                 </DialogFooter>

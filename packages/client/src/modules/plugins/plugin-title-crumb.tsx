@@ -88,7 +88,7 @@ export function PluginTitleCrumb({ pluginId, name }: { pluginId: string; name: s
                     className="relative size-7 shrink-0 text-muted-foreground max-md:hidden pointer-coarse:after:absolute pointer-coarse:after:-inset-2"
                     aria-label={t('plugins.frame:open-tab')}
                     title={t('plugins.frame:open-tab')}
-                    data-slot="plugin-open-tab"
+                    data-part="plugin-open-tab"
                     onClick={action.open}
                 >
                     <ExternalLink />

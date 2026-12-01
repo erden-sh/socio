@@ -51,7 +51,7 @@ export function SocioPicker({
                     aria-label={t('rooms:picker.label')}
                     title={t('rooms:picker.title')}
                     className="size-11"
-                    data-slot="socio-picker"
+                    data-part="socio-picker"
                 >
                     <AtSign size={17} />
                 </ChatIconButton>

@@ -242,7 +242,7 @@ function DeactivateDialogBody({
                                             </span>
                                             {key.lastLiveKey ? (
                                                 <Badge
-                                                    data-slot="last-live-key"
+                                                    data-part="last-live-key"
                                                     className="border-destructive/40 bg-background text-destructive"
                                                 >
                                                     {t('settings.person-dialogs:deactivate.lastKey', {
@@ -385,7 +385,7 @@ function DeactivateDialogBody({
                     {owned.length > 0 && (
                         <Button
                             variant="destructive"
-                            data-slot="transfer-and-deactivate"
+                            data-part="transfer-and-deactivate"
                             disabled={busy || !impact || !!impact.refusal || !recipient}
                             onClick={() => void deactivate(to)}
                         >

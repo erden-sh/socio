@@ -256,7 +256,7 @@ function FlagCard({
                 {flag.stage === 'early-access' && (
                     <>
                         <EarlyAccessBadge />
-                        <Badge variant="secondary" data-slot="flag-experimental">
+                        <Badge variant="secondary" data-part="flag-experimental">
                             {t('settings.features:flag.experimental')}
                         </Badge>
                     </>

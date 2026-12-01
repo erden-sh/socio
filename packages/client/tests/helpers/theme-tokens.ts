@@ -2,26 +2,34 @@ import { readFileSync } from 'node:fs';
 
 import { expect } from 'vitest';
 
-// The theme's tokens as globals.css sets them: `:root` for light, and
+// The theme's tokens as the UI package sets them: `:root` for light, and
 // `.dark` laid over it for dark, as the browser resolves them.
 
-const css = readFileSync(new URL('../../src/globals.css', import.meta.url), 'utf8');
+const css = readFileSync(new URL(import.meta.resolve('@erden-sh/ui/styles.css')), 'utf8');
 
 /** A block's custom properties: `:root { … }` or `.dark { … }`. */
-function block(selector: string): Record<string, string> {
-    const start = css.indexOf(`\n${selector} {`);
-    expect(start, selector).toBeGreaterThanOrEqual(0);
-    const body = css.slice(start, css.indexOf('\n}', start));
-    return Object.fromEntries(
-        [...body.matchAll(/--([\w-]+):\s*([^;]+);/g)].map((match) => [match[1]!, match[2]!.trim()]),
-    );
+export function palette(selector: string): Theme {
+    const rules = css.matchAll(/([^{}]+)\{([^{}]*--background:[^{}]*)\}/g);
+    for (const [, selectors, body] of rules) {
+        if (
+            selectors!
+                .replaceAll(/['"]/g, '')
+                .split(',')
+                .some((name) => name.trim() === selector)
+        ) {
+            return Object.fromEntries(
+                [...body!.matchAll(/--([\w-]+):\s*([^;]+)/g)].map(([, name, value]) => [name, value!.trim()]),
+            );
+        }
+    }
+    throw new Error(`Missing Erden UI palette: ${selector}`);
 }
 
 export type Theme = Record<string, string>;
 
 /** Only what `.dark` itself sets, without what it inherits from `:root`. */
-export const darkBlock: Theme = block('.dark');
-export const light: Theme = block(':root');
+export const darkBlock: Theme = palette('.dark');
+export const light: Theme = palette(':root');
 export const dark: Theme = { ...light, ...darkBlock };
 export const themes = { light, dark };
 
@@ -30,7 +38,7 @@ export function color(theme: Theme, name: string): string {
     const value = theme[name];
     expect(value, name).toBeDefined();
     const ref = value!.match(/^var\(--([\w-]+)\)$/);
-    return ref ? color(theme, ref[1]!) : value!;
+    return ref ? color(theme, ref[1]!) : value!.replace(/^#([\da-f])([\da-f])([\da-f])$/i, '#$1$1$2$2$3$3');
 }
 
 const luminance = (hex: string) => {
@@ -50,7 +58,8 @@ export const contrast = (a: string, b: string) => {
 
 /** The `@theme inline` block, where a token becomes a Tailwind color. */
 export const themeInline = (() => {
-    const start = css.indexOf('\n@theme inline {');
+    const globals = readFileSync(new URL('../../src/globals.css', import.meta.url), 'utf8');
+    const start = globals.indexOf('\n@theme inline {');
     expect(start, '@theme inline').toBeGreaterThanOrEqual(0);
-    return css.slice(start, css.indexOf('\n}', start));
+    return globals.slice(start, globals.indexOf('\n}', start));
 })();

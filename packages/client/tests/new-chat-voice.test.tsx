@@ -110,17 +110,17 @@ async function renderNewChat(setupVoice: boolean | undefined) {
 
 it('shows the voice affordance on a new chat when voice is set up (CB-302)', async () => {
     const view = await renderNewChat(true);
-    expect(view.querySelector('[data-slot="new-chat-voice"]')).toBeTruthy();
+    expect(view.querySelector('[data-part="new-chat-voice"]')).toBeTruthy();
 });
 
 it('hides the voice affordance when voice is not set up (CB-302)', async () => {
     const view = await renderNewChat(false);
-    expect(view.querySelector('[data-slot="new-chat-voice"]')).toBeNull();
+    expect(view.querySelector('[data-part="new-chat-voice"]')).toBeNull();
 });
 
 it('tapping voice creates a conversation with the voice flag and no text (CB-302)', async () => {
     const view = await renderNewChat(true);
-    const button = view.querySelector<HTMLButtonElement>('[data-slot="new-chat-voice"]')!;
+    const button = view.querySelector<HTMLButtonElement>('[data-part="new-chat-voice"]')!;
     expect(button.disabled).toBe(false);
     await act(async () => {
         button.click();

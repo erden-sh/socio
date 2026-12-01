@@ -515,6 +515,10 @@
         "label": "Settings · Profile",
         "where": "The person's own Profile page in Settings: their name, passkeys, password, signing out everywhere, and leaving the workspace."
     },
+    "settings.appearance": {
+        "label": "Settings · Appearance",
+        "where": "The Appearance card on the person's Profile page for their personal palette and color mode, and the Workspace appearance card on the admins' General settings page for the workspace default palette."
+    },
     "settings.archived-chats": {
         "label": "Settings · Archived chats",
         "where": "The person's Archived chats page in Settings and its dialog listing the chats they hid from the sidebar, where they can unarchive or delete each one."

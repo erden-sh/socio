@@ -20,7 +20,7 @@ export function DotVisibilityBadge({ dot, className }: { dot: Pick<Dot, 'ownerId
         <Badge
             variant="secondary"
             className={className}
-            data-slot="dot-visibility-badge"
+            data-part="dot-visibility-badge"
             title="Only its owner sees and chats with this socio."
         >
             Personal

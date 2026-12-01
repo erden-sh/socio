@@ -235,7 +235,7 @@ const CASES: [string, string, string[] | typeof EVERYTHING][] = [
     ],
     // What the native app takes from the web client (its theme and its modules)
     // reruns the app's tests too (apps/mobile/turbo.json); the rest of the client doesn't.
-    // The public site copies the theme too (apps/site/turbo.json), so its tests rerun as well.
+    // The site uses the client's tone classes and reads the base palette from Erden UI.
     ...['packages/client/src/globals.css', 'packages/client/src/shell/tones.ts'].map(
         (path): [string, string, string[]] => [
             'client theme the app and the site read',
@@ -252,7 +252,7 @@ const CASES: [string, string, string[] | typeof EVERYTHING][] = [
                 TYPECHECK_MIXED,
                 MIXED,
                 '@socio/mobile#test',
-                '@socio/site#test',
+                ...(path.endsWith('tones.ts') ? ['@socio/site#test'] : []),
             ],
         ],
     ),

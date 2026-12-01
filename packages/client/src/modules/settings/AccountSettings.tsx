@@ -267,7 +267,7 @@ export function SocialLinks({ offered }: { offered: readonly SocialProvider[] })
                             <Button
                                 variant="outline"
                                 size="sm"
-                                data-slot={`unlink-${link.provider}`}
+                                data-part={`unlink-${link.provider}`}
                                 disabled={busy}
                                 onClick={async () => {
                                     setBusy(true);
@@ -298,7 +298,7 @@ export function SocialLinks({ offered }: { offered: readonly SocialProvider[] })
                             <Button
                                 key={provider}
                                 variant="outline"
-                                data-slot={`link-${provider}`}
+                                data-part={`link-${provider}`}
                                 disabled={busy}
                                 onClick={async () => {
                                     setBusy(true);

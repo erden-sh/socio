@@ -149,7 +149,7 @@ export function DotHome() {
                     <div className="flex flex-wrap gap-2">
                         {/* Anyone who uses it may read its Soul (CB-179). */}
                         <Button variant="outline" asChild>
-                            <Link to={`${dotPath(dot)}/soul`} data-slot="dot-home-soul">
+                            <Link to={`${dotPath(dot)}/soul`} data-part="dot-home-soul">
                                 <Sparkles />
                                 {t('chat.dot-home:soul')}
                             </Link>
@@ -165,7 +165,7 @@ export function DotHome() {
                         )}
                         {!dot.archivedAt && (
                             <Button asChild>
-                                <Link to={newChatPath(dot)} data-slot="dot-home-new-chat">
+                                <Link to={newChatPath(dot)} data-part="dot-home-new-chat">
                                     <Plus />
                                     {t('chat.dot-home:new-chat')}
                                 </Link>
@@ -399,11 +399,11 @@ function Dashboard({ dot, runs }: { dot: Dot; runs: ReturnType<typeof useDotPane
                 <SectionTitle id="dot-chats">{t('chat.dot-home:chats.title')}</SectionTitle>
                 <Tabs value={tab} onValueChange={pickTab} className="gap-3">
                     <TabsList aria-label={t('chat.dot-home:chats.tabs', { name: dot.name })}>
-                        <TabsTrigger value="active" data-slot="dot-chats-active">
+                        <TabsTrigger value="active" data-chat-tab="active">
                             {t('chat.dot-home:chats.active')}
                             <span className="text-xs text-muted-foreground">{active.length}</span>
                         </TabsTrigger>
-                        <TabsTrigger value="archived" data-slot="dot-chats-archived">
+                        <TabsTrigger value="archived" data-chat-tab="archived">
                             {t('chat.dot-home:chats.archived')}
                             <span className="text-xs text-muted-foreground">{archived.length}</span>
                         </TabsTrigger>

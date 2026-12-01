@@ -847,8 +847,8 @@ it.each(['eta', 'theta', 'missing'])('renders the admin page of plugin %s in en-
 
 it('opens the update review and Uninstall in en-XA, their words loaded on demand', async () => {
     await open('/settings/plugins/omega');
-    await until(() => !!document.querySelector('[data-slot="plugin-update"]'), 'the page');
-    await click($('[data-slot="plugin-update"]'));
+    await until(() => !!document.querySelector('[data-part="plugin-update"]'), 'the page');
+    await click($('[data-part="plugin-update"]'));
     await until(() => !!document.querySelector('[data-slot="plugin-update-review"]'), 'the update review');
     expect(fetched).toContain('plugins.dialogs');
     dialogsRead();

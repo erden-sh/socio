@@ -177,7 +177,7 @@ it('lists tasks, filters them and opens one in a card with its actions', async (
         expect.stringMatching(/Draft the checklist/),
     ]);
     expect(
-        [...host.querySelectorAll('[data-slot="task-status"]')].map((chip) => [
+        [...host.querySelectorAll('[data-part="task-status"]')].map((chip) => [
             chip.getAttribute('data-status'),
             chip.textContent,
         ]),

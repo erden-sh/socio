@@ -123,7 +123,7 @@ export function ConnectAgent() {
                                             {view.clientDomain}
                                         </span>
                                     ) : (
-                                        <Badge variant="destructive" data-slot="agent-unverified">
+                                        <Badge variant="destructive" data-part="agent-unverified">
                                             Unverified local app
                                         </Badge>
                                     )}

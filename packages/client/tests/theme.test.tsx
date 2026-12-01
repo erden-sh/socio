@@ -2,17 +2,23 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { act } from 'react';
+import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { createMemoryRouter, Outlet, RouterProvider, useLoaderData } from 'react-router';
 import { toast } from 'sonner';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+import type { ColorMode, ThemeId } from '@socio/shared/settings/appearance';
+import type { State, WorkspaceState } from '@socio/shared/types';
+import type { DocumentAppearance } from '@socio/shared/web/web';
 
 import { NavUser } from '@/components/nav-user';
 import { ThemeSegments } from '@/components/theme-toggle';
 import { DropdownMenu, DropdownMenuContent } from '@/components/ui/dropdown-menu';
 import { SidebarProvider } from '@/components/ui/sidebar';
 import { Toaster } from '@/components/ui/sonner';
-import { THEME_STORAGE_KEY, ThemeProvider, useThemeChoice } from '@/shell/theme';
+import { ShellContext, type Shell } from '@/shell/shell-context';
+import { THEME_STORAGE_KEY, ThemeProvider, useThemeChoice, useWorkspaceTheme } from '@/shell/theme';
 
 declare global {
     var IS_REACT_ACT_ENVIRONMENT: boolean;
@@ -52,6 +58,10 @@ afterEach(() => {
     localStorage.clear();
     html.className = '';
     html.style.colorScheme = '';
+    delete html.dataset.appearanceScope;
+    delete html.dataset.colorMode;
+    delete html.dataset.scheme;
+    delete html.dataset.theme;
 });
 
 let current: ReturnType<typeof useThemeChoice>;
@@ -155,6 +165,47 @@ it('offers the theme in the account menu', () => {
     expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('light');
 });
 
+it('offers color mode first and all Erden UI palettes in the account menu', () => {
+    const mutate = vi.fn<Shell['mutate']>().mockResolvedValue(true);
+    const user = { id: 'alice', name: 'Alice', role: 'admin' } as const;
+    const shell = {
+        workspace: { user, preferences: { themeId: 'cobalt' } },
+        state: { settings: { defaultThemeId: 'erden-glass' } },
+        mutate,
+    } as unknown as Shell;
+    mount(
+        <ShellContext.Provider value={shell}>
+            <SidebarProvider>
+                <NavUser user={user} onSwitchUser={() => {}} />
+            </SidebarProvider>
+        </ShellContext.Provider>,
+    );
+    keyDown(document.querySelector('[aria-label="Account: Alice"]')!, 'Enter');
+    keyDown(menuItem('menuitem', 'Theme')!, 'ArrowRight');
+
+    const options = [...document.querySelectorAll('[role="menuitemradio"]')].map((item) => item.textContent);
+    expect(options).toEqual([
+        'Light',
+        'Dark',
+        'System',
+        'Use workspace theme (Erden Glass)',
+        'Socio',
+        'People desk · Indigo',
+        'Erden',
+        'Erden Glass',
+        'Cobalt & Ice',
+        'Plum & Smoke',
+        'Clay & Graphite',
+    ]);
+    expect(menuItem('menuitemradio', 'Cobalt & Ice')!.getAttribute('aria-checked')).toBe('true');
+    act(() => menuItem('menuitemradio', 'Dark')!.click());
+    act(() => menuItem('menuitemradio', 'Plum & Smoke')!.click());
+    expect(mutate.mock.calls).toEqual([
+        ['/preferences', 'PATCH', { colorMode: 'dark' }],
+        ['/preferences', 'PATCH', { themeId: 'plum' }],
+    ]);
+});
+
 it('gives the toasts the theme', async () => {
     localStorage.setItem(THEME_STORAGE_KEY, 'dark');
     mount(<Toaster />);
@@ -183,4 +234,82 @@ it('themes the first paint from the stored choice (public/theme-init.js)', () =>
     expect(run('light', true)).toBe('light light');
     expect(run('dark', false)).toBe('dark dark');
     expect(run('purple', false)).toBe('light light');
+});
+
+it('applies the account’s saved mode at first paint and ignores another account’s browser choice', () => {
+    const source = readFileSync(join(import.meta.dirname, '../../../public/theme-init.js'), 'utf8');
+    localStorage.setItem(THEME_STORAGE_KEY, 'dark');
+    html.dataset.appearanceScope = 'account';
+    html.dataset.colorMode = 'light';
+    new Function(source)();
+    expect(html.dataset.scheme).toBe('light');
+
+    systemDark = false;
+    html.dataset.colorMode = 'system';
+    new Function(source)();
+    expect(html.dataset.scheme).toBe('light');
+
+    html.dataset.appearanceScope = 'browser';
+    new Function(source)();
+    expect(html.dataset.scheme).toBe('dark');
+});
+
+it('keeps a saved appearance when Help unmounts the shell, until signing in or out reloads it', async () => {
+    let rootAppearance: DocumentAppearance = {
+        themeId: 'erden-glass',
+        workspaceThemeId: 'erden-glass',
+        colorMode: 'light',
+        signedIn: true,
+    };
+    let save!: (preferences: { themeId: ThemeId; colorMode: ColorMode }) => void;
+    const state = { settings: {} } as unknown as State;
+    function Document() {
+        const { appearance } = useLoaderData<{ appearance: DocumentAppearance }>();
+        return (
+            <ThemeProvider appearance={appearance}>
+                <Outlet />
+            </ThemeProvider>
+        );
+    }
+    // The shell's part: it publishes the preferences its poll or a save brings.
+    function ShellPart() {
+        const [preferences, setPreferences] = useState<{ themeId?: ThemeId; colorMode?: ColorMode }>({
+            colorMode: 'light',
+        });
+        save = setPreferences;
+        const workspace = { user: { id: 'alice', name: 'Alice', role: 'admin' }, preferences } as WorkspaceState;
+        useWorkspaceTheme(state, workspace, false);
+        return null;
+    }
+    // Like the root's: no reload on a plain navigation.
+    const router = createMemoryRouter(
+        [
+            {
+                id: 'root',
+                path: '/',
+                loader: () => ({ appearance: rootAppearance }),
+                Component: Document,
+                children: [
+                    { index: true, Component: ShellPart },
+                    { path: 'docs', Component: () => null },
+                ],
+            },
+        ],
+        { hydrationData: { loaderData: { root: { appearance: rootAppearance } } } },
+    );
+    act(() => root.render(<RouterProvider router={router} />));
+    expect([html.dataset.theme, html.dataset.colorMode]).toEqual(['erden-glass', 'light']);
+
+    act(() => save({ themeId: 'plum', colorMode: 'dark' }));
+    expect([html.dataset.theme, html.dataset.colorMode, html.dataset.scheme]).toEqual(['plum', 'dark', 'dark']);
+
+    await act(() => router.navigate('/docs'));
+    expect([html.dataset.theme, html.dataset.colorMode, html.dataset.scheme]).toEqual(['plum', 'dark', 'dark']);
+    expect(html.classList.contains('dark')).toBe(true);
+    expect(html.dataset.appearanceScope).toBe('account');
+
+    // Signing out reloads the root's appearance, which replaces the kept one.
+    rootAppearance = { themeId: 'cobalt', workspaceThemeId: 'cobalt', colorMode: 'system', signedIn: false };
+    await act(() => router.revalidate());
+    expect([html.dataset.theme, html.dataset.appearanceScope]).toEqual(['cobalt', 'browser']);
 });

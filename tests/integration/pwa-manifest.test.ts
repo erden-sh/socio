@@ -42,7 +42,10 @@ it('lists each icon at the size its file is', () => {
 
 it("matches the page's light theme colour", () => {
     const root = readFileSync('packages/client/src/root.tsx', 'utf8');
+    const css = readFileSync(new URL(import.meta.resolve('@erden-sh/ui/styles.css')), 'utf8');
+    const palette = css.match(/:root\[data-theme=["']?erden-glass["']?\]\s*\{([^}]+)\}/)?.[1];
     for (const colour of [manifest.theme_color, manifest.background_color]) {
         expect(root).toContain(`content="${colour}"`);
+        expect(palette).toMatch(new RegExp(`--background:\\s*${colour}(?:;|$)`));
     }
 });

@@ -551,7 +551,7 @@ export function AppsPage() {
                                             className="size-8"
                                             aria-label={t('apps:card.report-label', { name: app.name })}
                                             title={t('apps:card.report')}
-                                            data-slot="app-report-issue"
+                                            data-part="app-report-issue"
                                             onClick={(event) =>
                                                 openReport(
                                                     { components: [`app:${app.id}`] },

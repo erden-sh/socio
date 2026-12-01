@@ -173,7 +173,7 @@ const setValue = (element: HTMLInputElement, value: string) => {
     Object.getOwnPropertyDescriptor(proto, 'value')!.set!.call(element, value);
     element.dispatchEvent(new Event('input', { bubbles: true }));
 };
-const openPicker = () => act(() => $('[data-slot="issue-components-add"]')!.click());
+const openPicker = () => act(() => $('[data-part="issue-components-add"]')!.click());
 const groups = () =>
     $$('[data-slot="issue-components-group"]').map((group) => [
         group.getAttribute('aria-label'),
@@ -284,7 +284,7 @@ it('picks components in groups with a search, owners and disabled plugins marked
 it('shows read-only chips with no picker when disabled', () => {
     render(<ComponentPicker value={['app:crm']} onChange={() => {}} options={options} labels={labels} disabled />);
     expect(chips()).toEqual(['app:crm']);
-    expect($('[data-slot="issue-components-add"]')).toBeNull();
+    expect($('[data-part="issue-components-add"]')).toBeNull();
     expect(byLabel('Remove Customer Desk')).toBeNull();
     act(() => root.unmount());
     root = createRoot(host);
@@ -463,7 +463,7 @@ it('lets admins edit components in the detail; members see chips', async () => {
     await openDetail(detail, alice, update as never);
     const field = () => $('[data-slot="issue-components-field"]')!;
     expect(chips(field())).toEqual(['app:crm@5', 'plugin:forms']);
-    await until(() => !($('[data-slot="issue-components-add"]') as HTMLButtonElement).disabled, 'the options');
+    await until(() => !($('[data-part="issue-components-add"]') as HTMLButtonElement).disabled, 'the options');
     // The deleted app is no longer an option but is removable.
     act(() => (byLabel('Remove Former CRM') as HTMLButtonElement).click());
     await until(() => update.mock.calls.length === 1, 'the change');
@@ -482,7 +482,7 @@ it('lets admins edit components in the detail; members see chips', async () => {
     const fields = $('[data-slot="issue-fields"]')!;
     expect(chips(fields)).toEqual(['app:crm@5', 'plugin:forms']);
     expect(fields.textContent).toContain('Former CRM');
-    expect($('[data-slot="issue-components-add"]')).toBeNull();
+    expect($('[data-part="issue-components-add"]')).toBeNull();
     expect(calls.some((call) => call.path === '/api/issues/components')).toBe(false);
 });
 
@@ -540,7 +540,7 @@ it('drafts nothing for a plugin the reader can’t pick, and sends no components
     render(<ReportIssue />, bob, '/plugins/secret');
     act(() => (byLabel('Report issue') as HTMLButtonElement).click());
     await until(() => !!reportForm(), 'the form');
-    await until(() => !($('[data-slot="issue-components-add"]') as HTMLButtonElement).disabled, 'the options');
+    await until(() => !($('[data-part="issue-components-add"]') as HTMLButtonElement).disabled, 'the options');
     expect(chips(reportForm()!)).toEqual([]);
     expect(reportForm()!.textContent).not.toContain('secret');
     act(() => setValue(reportForm()!.querySelector('input')!, 'Something broke'));

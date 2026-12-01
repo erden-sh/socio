@@ -260,10 +260,10 @@ it('skips dense board work for unrelated shell refreshes while updates, optimist
         // Card-local optimistic voting and the ensuing list update still reach the memoized board.
         renders.board = 0;
         renders.cards = 0;
-        await act(async () => card(2).querySelector<HTMLButtonElement>('[data-slot="issue-vote"]')!.click());
+        await act(async () => card(2).querySelector<HTMLButtonElement>('[data-part="issue-vote"]')!.click());
         expect(calls).toContain('POST /api/issues/2/vote');
-        expect(card(2).querySelector('[data-slot="issue-vote"]')?.getAttribute('aria-pressed')).toBe('true');
-        expect(card(2).querySelector('[data-slot="issue-vote"]')?.textContent).toContain('1');
+        expect(card(2).querySelector('[data-part="issue-vote"]')?.getAttribute('aria-pressed')).toBe('true');
+        expect(card(2).querySelector('[data-part="issue-vote"]')?.textContent).toContain('1');
         expect(renders.board).toBe(1);
         expect(renders.cards).toBe(1);
         await refreshes();

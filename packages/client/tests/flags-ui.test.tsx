@@ -164,12 +164,12 @@ it('splits the flags by stage: Optional features, Early access and In developmen
     await render(<FeaturesSection page="features" />);
     await settle();
     expect(cardsOn().map((card) => card.getAttribute('data-key'))).toEqual(['web-reads']);
-    expect(host.querySelector('[data-slot=early-access-badge]')).toBeNull();
+    expect(host.querySelector('[data-part=early-access-badge]')).toBeNull();
     await render(<FeaturesSection key="early" page="early-access" />);
     await settle();
     expect(cardsOn().map((card) => card.getAttribute('data-key'))).toEqual(['beta-board']);
-    expect(cardsOn()[0]!.querySelector('[data-slot=early-access-badge]')).not.toBeNull();
-    expect(cardsOn()[0]!.querySelector('[data-slot=flag-experimental]')?.textContent).toBe('Experimental');
+    expect(cardsOn()[0]!.querySelector('[data-part=early-access-badge]')).not.toBeNull();
+    expect(cardsOn()[0]!.querySelector('[data-part=flag-experimental]')?.textContent).toBe('Experimental');
     expect(host.textContent).toContain('people can’t turn them on for themselves');
     await render(<FeaturesSection key="dev" page="features-dev" />);
     await settle();
@@ -389,6 +389,6 @@ it('marks release highlights that are early-access features', async () => {
         />,
     );
     const items = host.querySelectorAll('[data-slot=release-highlights] li');
-    expect(items[0]!.querySelector('[data-slot=early-access-badge]')?.textContent).toBe('Early access');
-    expect(items[1]!.querySelector('[data-slot=early-access-badge]')).toBeNull();
+    expect(items[0]!.querySelector('[data-part=early-access-badge]')?.textContent).toBe('Early access');
+    expect(items[1]!.querySelector('[data-part=early-access-badge]')).toBeNull();
 });

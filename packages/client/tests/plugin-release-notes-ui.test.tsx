@@ -217,7 +217,7 @@ it('shows the modal once, with a section per updated plugin, and saves its dismi
     expect(section.textContent).toContain('Faster sync');
     // Nothing on screen names who runs the workspace.
     expect(dialog()!.textContent!.toLowerCase()).not.toContain('operator');
-    await act(async () => dialog()!.querySelector<HTMLElement>('[data-slot="whats-new-modal-close"]')!.click());
+    await act(async () => dialog()!.querySelector<HTMLElement>('[data-part="whats-new-modal-close"]')!.click());
     await settle();
     expect(dialog()).toBeNull();
     expect(seenPosts).toEqual([{ plugins: { bookings: '1.2.0' } }]);
@@ -237,7 +237,7 @@ it('renders a plugin’s notes sanitized: no raw HTML, no images, no script link
     modal = { apiVersion: 1, show: false, workspace: null, plugins: [] };
     await open();
     // The drawer: Help, then What's new.
-    const button = document.querySelector<HTMLButtonElement>('[data-slot="help-menu-button"]')!;
+    const button = document.querySelector<HTMLButtonElement>('[data-part="help-menu-button"]')!;
     expect(button.getAttribute('aria-label')).toBe('Help (new release)');
     await act(async () => button.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
     const item = document.querySelector<HTMLElement>('[data-slot="whats-new-button"]')!;

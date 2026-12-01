@@ -548,7 +548,7 @@ export function DatasetPage({
                                                 <Button
                                                     variant="outline"
                                                     size="sm"
-                                                    data-slot="table-history-toggle"
+                                                    data-part="table-history-toggle"
                                                     onClick={() =>
                                                         item.history
                                                             ? setHistoryOff(item.name)

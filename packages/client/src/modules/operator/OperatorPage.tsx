@@ -170,7 +170,7 @@ export function OperatorPage({
             <div className="flex items-start justify-between gap-4">
                 <p className="m-0 text-sm text-muted-foreground">{t('operator:intro')}</p>
                 {work?.environment === 'development' && (
-                    <Badge variant="outline" data-slot="environment-badge" title={t('operator:development.title')}>
+                    <Badge variant="outline" data-part="environment-badge" title={t('operator:development.title')}>
                         {t('operator:development.badge')}
                     </Badge>
                 )}

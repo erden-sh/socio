@@ -427,7 +427,7 @@ function NewConversation({ dot }: { dot: Dot }) {
                 conversation and the running chat starts the call. */}
                         {workspace.setup.voice && (
                             <ChatIconButton
-                                data-slot="new-chat-voice"
+                                data-part="new-chat-voice"
                                 aria-label={t('chat.composer:new.voice')}
                                 title={t('chat.composer:new.voice-hint')}
                                 disabled={!usable || busy}

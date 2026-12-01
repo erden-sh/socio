@@ -216,7 +216,7 @@ export function SpaceDatasetActions({ space, admin }: { space: Pick<Space, 'id' 
         <>
             <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                    <Button size="sm" variant="outline" data-slot="space-new-dataset">
+                    <Button size="sm" variant="outline" data-part="space-new-dataset">
                         <Sheet /> {t('spaces:dataset-menu.button')}
                     </Button>
                 </DropdownMenuTrigger>

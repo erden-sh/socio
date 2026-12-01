@@ -120,7 +120,7 @@ export function IssueToolbar({
                     variant={dotRequestsOnly(filters) ? 'secondary' : 'outline'}
                     size="sm"
                     className="h-8 gap-1.5 font-normal text-muted-foreground aria-pressed:text-foreground"
-                    data-slot="issue-dot-requests"
+                    data-part="issue-dot-requests"
                     aria-pressed={dotRequestsOnly(filters)}
                     title={t('issues:toolbar.dot-requests-hint')}
                     onClick={() => setFilters(toggleDotRequests)}

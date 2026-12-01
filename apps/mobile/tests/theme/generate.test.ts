@@ -21,7 +21,7 @@ import {
     type Theme,
 } from '../../scripts/generate-theme.mts';
 import { composite, oklchToRgb, parseColor, rgba, toHex, withContrast } from '../../scripts/theme/color.mts';
-import { readBlock, readTones } from '../../scripts/theme/sources.mts';
+import { px, readBlock, readTones } from '../../scripts/theme/sources.mts';
 
 // The generator (scripts/generate-theme.mts) and what it wrote: --check, the
 // files' agreement with each other and with the web, and uniwind's rule that
@@ -77,7 +77,7 @@ describe('--check', () => {
 
 describe('--check against a web that changed', () => {
     const committed = buildTheme();
-    /** The sources with globals.css or tones.ts replaced by an edited copy in the scratch folder. */
+    /** The sources with the published stylesheet or tones.ts replaced by an edited copy in the scratch folder. */
     let copies = 0;
     const edited = (name: 'globals' | 'tones', edit: (text: string) => string) => {
         copies += 1;
@@ -114,7 +114,7 @@ describe('--check against a web that changed', () => {
     });
 
     it('stops when the dark tokens leave .dark', () => {
-        const sources = edited('globals', (css) => css.replace(/\n\.dark \{/, '\nhtml.dark {'));
+        const sources = edited('globals', (css) => css.replace(/\.dark\s*\{(?=[^{}]*--background:)/, '\nhtml.dark {'));
         expect(() => buildTheme(sources)).toThrow(/No top-level ".dark \{" block/);
     });
 
@@ -190,7 +190,9 @@ describe('what the theme takes from the web', () => {
     const tones = readTones(readFileSync(SOURCES.tones, 'utf8'));
 
     it('carries every color token :root sets, in both schemes', () => {
-        const colors = Object.keys(root).filter((name) => !['radius', 'page-top', 'page-gap'].includes(name));
+        const colors = Object.keys(root).filter(
+            (name) => !name.startsWith('lightningcss-') && !['radius', 'page-top', 'page-gap'].includes(name),
+        );
         for (const scheme of SCHEMES) {
             expect(Object.keys(theme[scheme].colors).slice(0, colors.length)).toEqual(colors);
         }
@@ -231,7 +233,7 @@ describe('what the theme takes from the web', () => {
 
     it('takes the radius scale from @theme inline’s calc()s over Tailwind’s', () => {
         // --radius 0.6rem at 16 px: lg is the radius, sm/md/xl 4 px and 2 px off it.
-        expect(root.radius).toBe('0.6rem');
+        expect(px(root.radius!)).toBe(9.6);
         expect(theme.radius).toMatchObject({ sm: 5.6, md: 7.6, lg: 9.6, xl: 13.6 });
         // The rest are Tailwind's own.
         expect(tailwind['radius-2xl']).toBe('1rem');

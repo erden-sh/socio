@@ -760,7 +760,7 @@ it('toggles the socio requests lane as a label filter', () => {
         );
     }
     render(<Harness />);
-    const toggle = host.querySelector<HTMLButtonElement>('[data-slot="issue-dot-requests"]')!;
+    const toggle = host.querySelector<HTMLButtonElement>('[data-part="issue-dot-requests"]')!;
     expect(toggle.textContent).toBe('Socio requests1');
     expect(toggle.getAttribute('aria-pressed')).toBe('false');
     act(() => toggle.click());
@@ -779,7 +779,7 @@ it('shows a socio request’s demand on its card and row, and none on other issu
             selection={selection}
         />,
     );
-    const demand = (key: string) => host.querySelector(`[data-issue="${key}"] [data-slot="issue-demand"]`)?.textContent;
+    const demand = (key: string) => host.querySelector(`[data-issue="${key}"] [data-part="issue-demand"]`)?.textContent;
     expect(demand('CB-4')).toBe('3 asks');
     expect(demand('CB-5')).toBeUndefined();
     expect(host.querySelector('[data-issue="CB-4"]')?.textContent).toContain('Socio request');
@@ -792,7 +792,7 @@ it('shows a socio request’s demand on its card and row, and none on other issu
             selection={selection}
         />,
     );
-    expect(host.querySelector('[data-issue="CB-6"] [data-slot="issue-demand"]')?.textContent).toBe('1 ask');
+    expect(host.querySelector('[data-issue="CB-6"] [data-part="issue-demand"]')?.textContent).toBe('1 ask');
 });
 
 it('lists who asked in the detail, for members and admins alike', async () => {
@@ -822,7 +822,7 @@ it('lists who asked in the detail, for members and admins alike', async () => {
             'Scout for Bob',
             'Ledger for Alice',
         ]);
-        expect(document.body.querySelector('[data-slot="issue-demand"]')?.textContent).toBe('2 asks');
+        expect(document.body.querySelector('[data-part="issue-demand"]')?.textContent).toBe('2 asks');
         expect(document.body.textContent).toContain('Filed by Scout');
         act(() => root.unmount());
         root = createRoot(host);
@@ -952,7 +952,7 @@ it('shows votes on cards and rows and toggles the person’s own vote', async ()
         />,
     );
     const vote = (key: string) =>
-        host.querySelector<HTMLButtonElement>(`[data-issue="${key}"] [data-slot="issue-vote"]`)!;
+        host.querySelector<HTMLButtonElement>(`[data-issue="${key}"] [data-part="issue-vote"]`)!;
     expect(vote('CB-4').textContent).toBe('2');
     expect(vote('CB-4').getAttribute('aria-pressed')).toBe('true');
     expect(vote('CB-5').textContent).toBe('0');
@@ -1004,7 +1004,7 @@ it('shows a socio’s comment as the socio for the person, deletable by that per
     const comment = document.body.querySelector('[data-slot="issue-comment"]')!;
     expect(comment.textContent).toContain('Scout for Bob');
     expect([...comment.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Delete']);
-    expect(document.body.querySelector('[data-slot="issue-vote"]')?.textContent).toBe('4');
+    expect(document.body.querySelector('[data-part="issue-vote"]')?.textContent).toBe('4');
 });
 
 it('shows a connected agent’s filing, comment and history rows as the agent for the person (CB-90)', async () => {
@@ -1259,10 +1259,10 @@ it('shows the blockers on a card and the list, only while any is open', () => {
             selection={selection}
         />,
     );
-    const badge = host.querySelector('[data-issue="CB-7"] [data-slot="issue-blocked"]');
+    const badge = host.querySelector('[data-issue="CB-7"] [data-part="issue-blocked"]');
     expect(badge?.textContent).toBe('Blocked by 2');
     expect(badge?.getAttribute('title')).toBe('Waiting for 2 open issues');
-    expect(host.querySelector('[data-issue="CB-8"] [data-slot="issue-blocked"]')).toBeNull();
+    expect(host.querySelector('[data-issue="CB-8"] [data-part="issue-blocked"]')).toBeNull();
     act(() => root.unmount());
     root = createRoot(host);
     render(
@@ -1274,7 +1274,7 @@ it('shows the blockers on a card and the list, only while any is open', () => {
             selection={selection}
         />,
     );
-    expect(host.querySelector('[data-issue="CB-3"] [data-slot="issue-blocked"]')?.getAttribute('title')).toBe(
+    expect(host.querySelector('[data-issue="CB-3"] [data-part="issue-blocked"]')?.getAttribute('title')).toBe(
         'Waiting for 1 open issue',
     );
 });
@@ -1309,7 +1309,7 @@ it('lists what an issue waits for, blocks and is related to; admins change any l
         ['issue-blocks', 'true', 'CB-12Open|CB-12|Open|Release'],
         ['issue-related', 'true', 'CB-30Open|CB-30|Open|Similar crash'],
     ]);
-    expect(document.body.querySelector('[data-slot="issue-blocked"]')?.textContent).toBe('Blocked by 1');
+    expect(document.body.querySelector('[data-part="issue-blocked"]')?.textContent).toBe('Blocked by 1');
     // Each row's type, from this issue's side, and its removal.
     const kind = (key: string) => byLabel(`Link to ${key}`) as HTMLSelectElement | null;
     expect(['CB-4', 'CB-12', 'CB-30'].map((key) => kind(key)?.value)).toEqual(['blocked_by', 'blocks', 'related']);

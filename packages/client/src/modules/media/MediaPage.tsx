@@ -499,7 +499,7 @@ export function MediaPage({
                                                 size="icon"
                                                 className="size-7"
                                                 aria-label={t('media:earlier')}
-                                                data-slot="media-crumbs-more"
+                                                data-part="media-crumbs-more"
                                             >
                                                 <MoreHorizontal />
                                             </Button>

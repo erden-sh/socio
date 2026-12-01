@@ -2784,8 +2784,9 @@ first frame with data, from the cache alone:
 The app's colors and radius are the web's, generated rather than copied; its type is each
 platform's own (Type, below):
 
-- `scripts/generate-theme.mts` reads `packages/client/src/globals.css`, `shell/tones.ts` and Tailwind's
-  palette in the app's own `tailwindcss/theme.css`. It writes `src/theme/generated/theme.css` (uniwind's
+- `scripts/generate-theme.mts` reads the base palette from `@erden-sh/ui/styles.css`, the radius aliases
+  from the client's `globals.css`, `shell/tones.ts` and the app's own `tailwindcss/theme.css`.
+  It writes `src/theme/generated/theme.css` (uniwind's
   `@variant light` and `@variant dark`) and `theme.json` (the same values, for native views). Never edit
   them: after a change to any of those, run `node apps/mobile/scripts/generate-theme.mts` and commit
   both. `tests/theme/generate.test.ts` runs its `--check`, which fails while they are stale.

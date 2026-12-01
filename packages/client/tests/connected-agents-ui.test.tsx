@@ -93,7 +93,9 @@ it('shows an unverified local app with a warning, the scopes in words and the pe
     expect(calls[0].path).toBe(`/api/agent-consent?query=${encodeURIComponent(QUERY)}`);
     const text = host!.textContent!;
     expect(text).toContain('Claude Code wants to act for you');
-    expect(host!.querySelector('[data-slot="agent-unverified"]')?.textContent).toBe('Unverified local app');
+    expect(host!.querySelector('[data-part="agent-unverified"]')?.textContent).toBe('Unverified local app');
+    // A destructive Badge keeps its slot, which the palettes' destructive colors match.
+    expect(host!.querySelector('[data-part="agent-unverified"]')?.getAttribute('data-slot')).toBe('badge');
     expect(text).toContain('Any program there can claim to be Claude Code');
     expect(text).toContain('It will act as you, Ada');
     expect([...host!.querySelectorAll('[aria-label="What it may do"] li')].map((item) => item.textContent)).toEqual([
@@ -124,7 +126,7 @@ it('shows a verified domain prominently, and an admin’s refusal disables Appro
     });
     await until(() => !!host!.textContent?.includes('wants to act'), 'consent');
     expect(host!.querySelector('[data-slot="agent-domain"]')?.textContent).toBe('agents.example');
-    expect(host!.querySelector('[data-slot="agent-unverified"]')).toBeNull();
+    expect(host!.querySelector('[data-part="agent-unverified"]')).toBeNull();
     expect(host!.textContent).toContain('allow agents from claude.ai only');
     expect(button('Approve').disabled).toBe(true);
     expect(button('Deny').disabled).toBe(false);

@@ -292,7 +292,7 @@ export function SchedulePage({
                                 ) : (
                                     goal.title
                                 )}{' '}
-                                <Badge variant="outline" data-slot="goal-status">
+                                <Badge variant="outline" data-part="goal-status">
                                     {words.goalStatus(goal.status)}
                                 </Badge>
                             </div>

@@ -1,20 +1,24 @@
 import { Monitor, Moon, Sun, SunMoon, type LucideIcon } from 'lucide-react';
 import { DropdownMenu as DropdownMenuPrimitive } from 'radix-ui';
-import { useId } from 'react';
+import { useContext, useId } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
+import { isThemeId, resolveAppearance, THEME_IDS } from '@socio/shared/settings/appearance';
 
 import { onDemand } from '../i18n/on-demand';
 
 import {
     DropdownMenuGroup,
     DropdownMenuLabel,
+    DropdownMenuPortal,
     DropdownMenuRadioGroup,
     DropdownMenuRadioItem,
+    DropdownMenuSeparator,
     DropdownMenuSub,
     DropdownMenuSubContent,
     DropdownMenuSubTrigger,
 } from '@/components/ui/dropdown-menu';
+import { ShellContext } from '@/shell/shell-context';
 import { useThemeChoice, useThemeChoices, type ThemeChoice } from '@/shell/theme';
 
 const icons: Record<ThemeChoice, LucideIcon> = {
@@ -23,31 +27,12 @@ const icons: Record<ThemeChoice, LucideIcon> = {
     system: Monitor,
 };
 
-/** Light, Dark and System as radio items, the current one checked. */
-function ThemeChoices() {
-    const { choice, setChoice } = useThemeChoice();
-    const themeChoices = useThemeChoices();
-    return (
-        <DropdownMenuRadioGroup value={choice} onValueChange={(value) => setChoice(value as ThemeChoice)}>
-            {themeChoices.map(({ value, label }) => {
-                const Icon = icons[value];
-                return (
-                    <DropdownMenuRadioItem key={value} value={value}>
-                        <Icon />
-                        {label}
-                    </DropdownMenuRadioItem>
-                );
-            })}
-        </DropdownMenuRadioGroup>
-    );
-}
-
 /**
  * Light, Dark and System side by side in the header's Help menu
  * (CB-308): a segmented control of radio items, the current one raised.
  * Arrow keys move through them like the menu's other items.
  */
-export function ThemeSegments() {
+export function ThemeSegments({ label }: { label?: string } = {}) {
     const { t } = useTranslation(['shell.help']);
     const { choice, setChoice } = useThemeChoice();
     const themeChoices = useThemeChoices();
@@ -55,7 +40,7 @@ export function ThemeSegments() {
     return (
         <DropdownMenuGroup>
             <DropdownMenuLabel id={labelId} className="px-2 pt-1 pb-1 text-xs font-normal text-muted-foreground">
-                {t('shell.help:theme.title')}
+                {label ?? t('shell.help:theme.title')}
             </DropdownMenuLabel>
             <DropdownMenuRadioGroup
                 aria-labelledby={labelId}
@@ -84,9 +69,13 @@ export function ThemeSegments() {
     );
 }
 
-/** The account menu's Theme submenu, showing the current choice (once `shell.help` is in). */
-export const ThemeSubmenu = onDemand(['shell.help'], function ThemeSubmenu() {
-    const { t } = useTranslation(['shell.help']);
+/** The account menu's color mode and personal palette controls. */
+export const ThemeSubmenu = onDemand(['shell.help', 'settings.appearance'], function ThemeSubmenu() {
+    const { t } = useTranslation(['shell.help', 'settings.appearance']);
+    const shell = useContext(ShellContext);
+    const paletteLabelId = useId();
+    const personalTheme = shell?.workspace.preferences?.themeId;
+    const workspaceTheme = resolveAppearance({ defaultThemeId: shell?.state.settings.defaultThemeId }).themeId;
     const { choice } = useThemeChoice();
     const label = useThemeChoices().find((item) => item.value === choice)!.label;
     const Icon = choice === 'system' ? SunMoon : icons[choice];
@@ -97,9 +86,42 @@ export const ThemeSubmenu = onDemand(['shell.help'], function ThemeSubmenu() {
                 <span className="flex-1">{t('shell.help:theme.title')}</span>
                 <span className="text-xs text-muted-foreground">{label}</span>
             </DropdownMenuSubTrigger>
-            <DropdownMenuSubContent className="min-w-36">
-                <ThemeChoices />
-            </DropdownMenuSubContent>
+            <DropdownMenuPortal>
+                <DropdownMenuSubContent className="max-h-(--radix-dropdown-menu-content-available-height) min-w-64 overflow-y-auto">
+                    <ThemeSegments label={t('settings.appearance:personal.colorMode')} />
+                    {shell && (
+                        <>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuLabel
+                                id={paletteLabelId}
+                                className="text-xs font-normal text-muted-foreground"
+                            >
+                                {t('settings.appearance:personal.theme')}
+                            </DropdownMenuLabel>
+                            <DropdownMenuRadioGroup
+                                aria-labelledby={paletteLabelId}
+                                value={personalTheme ?? ''}
+                                onValueChange={(value) => {
+                                    if (value === '' || isThemeId(value)) {
+                                        void shell.mutate('/preferences', 'PATCH', { themeId: value || null });
+                                    }
+                                }}
+                            >
+                                <DropdownMenuRadioItem value="">
+                                    {t('settings.appearance:personal.inherit', {
+                                        theme: t(`settings.appearance:themes.${workspaceTheme}`),
+                                    })}
+                                </DropdownMenuRadioItem>
+                                {THEME_IDS.map((id) => (
+                                    <DropdownMenuRadioItem key={id} value={id}>
+                                        {t(`settings.appearance:themes.${id}`)}
+                                    </DropdownMenuRadioItem>
+                                ))}
+                            </DropdownMenuRadioGroup>
+                        </>
+                    )}
+                </DropdownMenuSubContent>
+            </DropdownMenuPortal>
         </DropdownMenuSub>
     );
 });
