@@ -273,6 +273,11 @@ export function listWorkspaces() {
     return store().registry.list();
 }
 
+/** The drawer's order as the person set it (CB-590): `ids` first to last, kept across launches. */
+export function reorderWorkspaces(ids: readonly string[]): Promise<void> {
+    return store().registry.setOrder(ids);
+}
+
 /** The app's document directory, the store's root, for the paths of workspace files (logos). */
 export function storeRoot(): string {
     return store().root;

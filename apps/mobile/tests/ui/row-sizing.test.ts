@@ -97,6 +97,9 @@ const FIXED_HEIGHTS: Record<string, readonly string[]> = {
     // An SF Symbol's square (CB-431).
     'screens/attachments.tsx': ['TRAY_TILE', 'TRAY_TILE', 'BUBBLE_PICTURE', 'BUBBLE_PICTURE', "'100%'"],
     'screens/confirm-workspace.tsx': ['96'],
+    // The drawer's reorder list (CB-590): its rows are placed by hand, so it is as tall as their
+    // slots, each a row's measured height (the text's size included) and the gap.
+    'screens/drawer-panel.tsx': ['Math.max(0, order.get().length * slot.get() - ROW_GAP)'],
     'screens/board.tsx': ['STATUS_RING.size'],
     // The header's Back: a chevron alone, a 44 pt target.
     'navigation/header-bar.tsx': ['BACK.height'],

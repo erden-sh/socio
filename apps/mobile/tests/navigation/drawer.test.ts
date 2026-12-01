@@ -21,9 +21,17 @@ import {
 import { nativeMenuItems } from '../../src/shell/native-menu';
 import {
     DRAWER_FOOTER,
+    dragSlot,
     drawerWorkspaces,
+    MOVE_DOWN,
+    MOVE_UP,
+    moveWorkspace,
     REMOVE_SECTION_TITLE,
     REMOVE_WORKSPACE,
+    REORDER_WORKSPACES,
+    reorderActions,
+    reorderHandleLabel,
+    reorderRowLabel,
     removeWorkspaceNote,
     removeWorkspaceQuestion,
     WORKSPACE_SETTINGS,
@@ -157,6 +165,9 @@ describe('a workspace row’s long-press menu (CB-573)', () => {
     it('offers the open workspace’s Settings, and Remove from this device on every row, in red', () => {
         expect(workspaceMenu({ active: true })).toEqual([WORKSPACE_SETTINGS, REMOVE_WORKSPACE]);
         expect(workspaceMenu({ active: false })).toEqual([REMOVE_WORKSPACE]);
+        // Reorder workspaces only with two or more (CB-590), before the destructive item.
+        expect(workspaceMenu({ active: true }, 3)).toEqual([WORKSPACE_SETTINGS, REORDER_WORKSPACES, REMOVE_WORKSPACE]);
+        expect(workspaceMenu({ active: false }, 2)).toEqual([REORDER_WORKSPACES, REMOVE_WORKSPACE]);
         expect(REMOVE_WORKSPACE.label).toBe('Remove from this device');
         const [settings, remove] = nativeMenuItems(workspaceMenu({ active: true }), 'ios');
         expect(settings).toMatchObject({ id: 'workspace-settings', title: 'Settings', image: 'gearshape' });
@@ -181,6 +192,7 @@ describe('a workspace row’s long-press menu (CB-573)', () => {
 
     it('wraps each row in the system’s long-press menu, its actions the row’s accessibility actions too', () => {
         const panel = read('screens/drawer-panel.tsx');
+        expect(panel).toContain('const actions = workspaceMenu(row, count);');
         expect(panel).toContain('<ActionMenu request={{ title: row.name, actions, onAction }} trigger="longPress">');
         expect(panel).toContain('onLongPress={LONG_PRESS_TO_MENU}');
         expect(panel).toContain('accessibilityActions={accessibilityActionsOf(actions)}');
@@ -198,6 +210,106 @@ describe('a workspace row’s long-press menu (CB-573)', () => {
         const signOut = read('platform/sign-out.ts');
         expect(signOut).toContain('const wasActive = (await store().registry.active()) === id;');
         expect(signOut).toContain('if (wasActive || (await store().registry.active()) === null) {');
+    });
+});
+
+describe('reordering the workspaces (CB-590)', () => {
+    it('lists them in the person’s order, the open one where it was put, rows an older build added after', () => {
+        const rows = drawerWorkspaces(
+            [
+                row('a', { lastUsed: 9, position: 2 }),
+                row('b', { lastUsed: 1, position: 0 }),
+                row('c', { lastUsed: 5, position: 1 }),
+                // An older build's rows: after, the open one first, then the most recent.
+                row('d', { lastUsed: 3, position: null }),
+                row('e', { lastUsed: 2 }),
+            ],
+            id('e'),
+            ROOT,
+        );
+        expect(rows.map((r) => [r.name, r.active])).toEqual([
+            ['Workspace b', false],
+            ['Workspace c', false],
+            ['Workspace a', false],
+            ['Workspace e', true],
+            ['Workspace d', false],
+        ]);
+        // The open one keeps its place.
+        const open = drawerWorkspaces(
+            [row('a', { position: 0 }), row('b', { position: 1, lastUsed: 99 })],
+            id('b'),
+            ROOT,
+        );
+        expect(open.map((r) => r.name)).toEqual(['Workspace a', 'Workspace b']);
+    });
+
+    it('moves one row, the others in their order, never past either end', () => {
+        const ids = ['a', 'b', 'c', 'd'];
+        expect(moveWorkspace(ids, 0, 2)).toEqual(['b', 'c', 'a', 'd']);
+        expect(moveWorkspace(ids, 3, 0)).toEqual(['d', 'a', 'b', 'c']);
+        expect(moveWorkspace(ids, 1, 1)).toEqual(ids);
+        expect(moveWorkspace(ids, 1, 9)).toEqual(['a', 'c', 'd', 'b']);
+        expect(moveWorkspace(ids, 2, -3)).toEqual(['c', 'a', 'b', 'd']);
+        expect(moveWorkspace([], 0, 1)).toEqual([]);
+        expect(ids).toEqual(['a', 'b', 'c', 'd']);
+    });
+
+    it('lands a drag on the slot its middle is over, within the list', () => {
+        expect(dragSlot(0, 0, 72, 4)).toBe(0);
+        expect(dragSlot(0, 35, 72, 4)).toBe(0);
+        expect(dragSlot(0, 37, 72, 4)).toBe(1);
+        expect(dragSlot(1, 150, 72, 4)).toBe(3);
+        expect(dragSlot(1, 900, 72, 4)).toBe(3);
+        expect(dragSlot(2, -900, 72, 4)).toBe(0);
+        expect(dragSlot(2, 50, 0, 4)).toBe(2);
+        expect(dragSlot(0, 50, 72, 0)).toBe(0);
+    });
+
+    it('gives a screen reader Move up and Move down, and says each row’s place', () => {
+        expect(reorderActions(0, 3)).toEqual([MOVE_DOWN]);
+        expect(reorderActions(1, 3)).toEqual([MOVE_UP, MOVE_DOWN]);
+        expect(reorderActions(2, 3)).toEqual([MOVE_UP]);
+        expect(reorderActions(0, 1)).toEqual([]);
+        expect(reorderHandleLabel({ name: 'Acme' })).toBe('Reorder Acme');
+        expect(reorderRowLabel({ name: 'Acme', host: 'acme.example.test' }, 1, 3)).toBe(
+            'Acme, acme.example.test, 2 of 3',
+        );
+        expect(nativeMenuItems([REORDER_WORKSPACES], 'ios')[0]).toMatchObject({
+            id: 'reorder-workspaces',
+            title: 'Reorder workspaces',
+            image: 'arrow.up.arrow.down',
+        });
+    });
+
+    it('enters an edit mode from the menu, with Done and handles, and keeps each landing in the registry', () => {
+        const panel = read('screens/drawer-panel.tsx');
+        expect(panel).toContain('} else if (name === REORDER_WORKSPACES.name) {\n            setReordering(true);');
+        expect(panel).toContain('label={REORDER_DONE}');
+        expect(panel).toContain('testID="reorder-done"');
+        expect(panel).toContain('testID={`reorder-handle-${row.host}`}');
+        expect(panel).toContain('reorderWorkspaces(ids)');
+        // The list holds still while a row is lifted; closing the drawer ends the edit mode.
+        expect(panel).toContain('scrollEnabled={!lifted}');
+        expect(panel).toMatch(/if \(!props\.open\) \{\n\s+setReordering\(false\);/);
+        expect(read('platform/active-scope.ts')).toContain('return store().registry.setOrder(ids);');
+    });
+
+    it('runs the drag on the UI thread: worklets made outside the React Compiler’s reach', () => {
+        const panel = read('screens/drawer-panel.tsx');
+        expect(panel).not.toContain('runOnJS');
+        expect(panel).toContain('onUpdate: callbacks.onUpdate,');
+        expect(panel).toContain('useAnimatedReaction(reaction.prepare, reaction.react);');
+        const gesture = read('screens/workspace-reorder-gesture.ts');
+        expect(gesture).toContain('export function reorderPanCallbacks(input: {');
+        for (const callback of ['onActivate', 'onUpdate', 'onDeactivate', 'prepare', 'react']) {
+            expect(gesture).toMatch(new RegExp(`${callback}: \\([^)]*\\)[^=]*=> \\{\\n\\s+'worklet';`));
+        }
+        // Only the order a release lands on goes back to React.
+        expect(gesture).toContain('scheduleOnRN(onDrop, order.slice());');
+        const rows = read('shell/workspaces.ts');
+        for (const name of ['moveWorkspace', 'dragSlot']) {
+            expect(rows).toMatch(new RegExp(`export function ${name}\\([^]*?\\{\\n {4}'worklet';`));
+        }
     });
 });
 

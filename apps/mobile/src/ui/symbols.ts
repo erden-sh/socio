@@ -90,6 +90,8 @@ export const SYMBOLS = {
     'git-pull-request': { sf: 'arrow.triangle.pull' },
     globe: { sf: 'globe' },
     'graduation-cap': { sf: 'graduationcap' },
+    // A row's drag handle (CB-590): iOS's reorder grabber, Material's drag indicator.
+    'grip-vertical': { sf: 'line.3.horizontal' },
     'heading-1': { sf: null },
     'heading-2': { sf: null },
     'heading-3': { sf: null },

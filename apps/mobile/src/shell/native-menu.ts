@@ -55,6 +55,7 @@ export const MENU_SYMBOLS: Readonly<Record<string, string>> = {
     'discard-draft': 'trash',
     'workspace-settings': 'gearshape',
     'remove-workspace': 'rectangle.portrait.and.arrow.right',
+    'reorder-workspaces': 'arrow.up.arrow.down',
 };
 
 /** The symbols' colors: the label's, and the destructive red. */
