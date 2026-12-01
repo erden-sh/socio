@@ -362,3 +362,11 @@ it('lets the updater accept a sealed pre-update backup', () => {
     );
     expect(request.backup.database).toBe('company-brain-20261130-120000.sqlite.sealed');
 });
+
+it('forwards the local backup settings into the stack’s app container', () => {
+    const compose = readFileSync(join(import.meta.dirname, '..', '.docker', 'compose.yml'), 'utf8');
+    expect(compose).toContain('BACKUP_KEEP: ${BACKUP_KEEP:-14}');
+    expect(compose).toContain('BACKUP_LOCAL_KEEP: ${BACKUP_LOCAL_KEEP:-3}');
+    // Empty means the default: sealed with a data key.
+    expect(compose).toContain('BACKUP_LOCAL_SEAL: ${BACKUP_LOCAL_SEAL:-}');
+});

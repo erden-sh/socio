@@ -28,6 +28,11 @@ services:
       # Scheduled backups (CB-63) on their own volume; /app isn't writable.
       BACKUP_DIR: /backups
       BACKUP_INTERVAL_HOURS: ${BACKUP_INTERVAL_HOURS:-24}
+      # Off-site snapshots kept; local runs kept (3 by default); local copies
+      # sealed with DATA_ENCRYPTION_KEY unless false (empty: on with a key).
+      BACKUP_KEEP: ${BACKUP_KEEP:-14}
+      BACKUP_LOCAL_KEEP: ${BACKUP_LOCAL_KEEP:-3}
+      BACKUP_LOCAL_SEAL: ${BACKUP_LOCAL_SEAL:-}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_POLLING: ${TELEGRAM_POLLING:-}
       TELEGRAM_ALLOWED_CHAT_IDS: ${TELEGRAM_ALLOWED_CHAT_IDS:-}
