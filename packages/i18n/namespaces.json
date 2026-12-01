@@ -695,6 +695,10 @@
         "label": "Settings · Telegram",
         "where": "Settings › Telegram: the card that links the reader's Telegram account to the workspace's Telegram bot, with its status and the one-time link."
     },
+    "telegram.bot": {
+        "label": "Telegram · Bot messages",
+        "where": "What the workspace's Telegram bot writes itself: how to link an account, replies to its commands, buttons, job progress, room topic notices, sign-in codes and links, and why a message wasn't answered."
+    },
     "voice": {
         "label": "Chat · Voice and dictation",
         "where": "A chat's voice call view, with its captions and buttons, and the dictation strip above the message box (listening, transcribing, choosing how to dictate), with their error messages."

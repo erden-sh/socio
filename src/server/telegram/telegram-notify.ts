@@ -1,3 +1,4 @@
+import { cutText } from '@socio/shared/graphemes';
 import type { NotificationTarget } from '@socio/shared/notifications';
 
 import type { ChannelResult, NotificationChannel, RenderedNotification } from '../notifications/contract.js';
@@ -112,6 +113,7 @@ export const textOf = (notification: RenderedNotification) =>
 /**
  * The text as a photo's caption: within `CAPTION_LIMIT`, the body cut
  * short ("…") before the title or the link is, so the link still opens.
+ * Cuts fall between graphemes: an emoji or a flag is never split.
  */
 export function captionOf(notification: RenderedNotification) {
     const text = textOf(notification);
@@ -119,12 +121,7 @@ export function captionOf(notification: RenderedNotification) {
         return text;
     }
     const { title, url } = notification;
-    const room = CAPTION_LIMIT - `${title}\n…\n\n${url}`.length;
-    return room > 0 ? `${title}\n${clip(notification.body, room)}…\n\n${url}` : clip(text, CAPTION_LIMIT);
+    // What the body may take, "…" included; Telegram counts UTF-16 units.
+    const room = CAPTION_LIMIT - `${title}\n\n\n${url}`.length;
+    return room > 1 ? `${title}\n${cutText(notification.body, room)}\n\n${url}` : cutText(text, CAPTION_LIMIT);
 }
-
-/** At most `max` UTF-16 units (as Telegram counts), never half a character. */
-const clip = (text: string, max: number) => {
-    const cut = text.slice(0, max);
-    return /[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut;
-};

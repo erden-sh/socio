@@ -50,7 +50,7 @@ export class I18nCatalog extends Context.Service<I18nCatalog, I18nCatalogShape>(
 // ── Text the server writes to people ─────────────────────────────────────
 
 /** The namespaces the server writes text from (`ServerTextShape`), never a page's. */
-export type ServerNamespace = 'notifications';
+export type ServerNamespace = 'notifications' | 'telegram.bot';
 
 /** A dictionary's dotted keys (`room.mention.title`). */
 type Leaves<T, Prefix extends string = ''> = {
@@ -103,6 +103,12 @@ export type ServerT = (key: ServerKey, values?: TextValues) => string;
 export interface ServerTextShape {
     /** The locale to write to this person in. */
     localeFor(userId: string): string;
+    /**
+     * The locale for someone who is no Socio person (an unlinked Telegram
+     * account): the best offered locale for these IETF tags, most wanted
+     * first (Telegram's `language_code`), else en-US. Never en-XA.
+     */
+    negotiate(tags: readonly (string | null | undefined)[]): string;
     /** `key` in `locale`, with `values`; escaped for `format` (default `html`). */
     t(locale: string, key: ServerKey, values?: TextValues, format?: TextFormat): string;
     /** `t` in this person's locale (`localeFor`), for `format` (default `html`). */

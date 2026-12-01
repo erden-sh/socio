@@ -10,18 +10,9 @@ import { ROOM_DISCLOSURE_VERSION, roomOwnerId, type RoomEvent } from '@socio/sha
 import { messageAuthor } from '@socio/shared/runs/socio-fields';
 import { SENDER_METADATA } from '@socio/shared/types';
 
-import {
-    QUEUED_REPLY,
-    TELEGRAM_INGRESS_PRIMED_AT_KEY,
-    TelegramChannel,
-} from '../src/server/telegram/telegram-channel.js';
+import { TELEGRAM_INGRESS_PRIMED_AT_KEY, TelegramChannel } from '../src/server/telegram/telegram-channel.js';
 import { bootstrapTelegramIngress } from '../src/server/telegram/telegram-ingress.js';
 import {
-    BIND_HOW_REPLY,
-    BIND_IN_TOPIC_REPLY,
-    TOPIC_CLOSED_REPLY,
-    TOPIC_NOT_MEMBER_REPLY,
-    TOPIC_UNLINKED_REPLY,
     addressesBot,
     bindCommandOf,
     forumTopicOf,
@@ -31,7 +22,16 @@ import {
 import { fakeTelegram, type FakeTelegram } from './fixtures/fake-telegram.js';
 import { roomsFixture, type Caller } from './fixtures/rooms.js';
 import { ScriptAgent } from './fixtures/script-agent.js';
+import { botEnglish } from './helpers/server-text.js';
 import { telegramServices } from './helpers/telegram-channel.js';
+
+/** The bot's words in en-US, as each test reads them. */
+const QUEUED_REPLY = botEnglish('telegram.bot:turn.queued');
+const BIND_HOW_REPLY = botEnglish('telegram.bot:bind.how');
+const BIND_IN_TOPIC_REPLY = botEnglish('telegram.bot:bind.in_topic');
+const TOPIC_CLOSED_REPLY = botEnglish('telegram.bot:topic.closed');
+const TOPIC_NOT_MEMBER_REPLY = botEnglish('telegram.bot:topic.not_member');
+const TOPIC_UNLINKED_REPLY = botEnglish('telegram.bot:topic.unlinked');
 
 // CB-214: a forum topic bound to a room is where socios work in a Telegram
 // group. Binding proves, in the topic, that one person holds both the
@@ -347,6 +347,28 @@ it('binds a topic only for a room admin who is also an admin of the group, with 
     expect((admins.body.commands as Array<{ command: string }>)[0]).toEqual(
         expect.objectContaining({ command: 'bind' }),
     );
+});
+
+it('links a room named A<b & *c_d* and tells a stranger why, as plain text, the name byte for byte', async () => {
+    const NAME = 'A<b & *c_d*';
+    const f = await fixture();
+    const made = await f.as('ada')('/rooms', 'POST', { dotId: f.company.id, title: NAME });
+    const { id: roomId } = (await made.json()) as { id: string };
+    await f.link('ada');
+    f.bot.admins.add(TG.ada);
+    const { command } = await codeFor(f.as('ada'), roomId);
+    const asked = f.say(TG.ada, command, 7);
+    const linked = await f.bot.waitFor(
+        (c) => c.method === 'sendMessage' && c.body.text === botEnglish('telegram.bot:bind.linked', { room: NAME }),
+    );
+    expect(String(linked.body.text)).toContain(`“${NAME}”`);
+    expect(linked.body.parse_mode).toBeUndefined();
+    expect(linked.body.reply_parameters).toEqual({ message_id: asked });
+    // Someone no one linked, their Telegram set to a language Socio doesn't offer: en-US.
+    f.say(UNLINKED, '@brain_bot hola', 7, { from: { id: UNLINKED, language_code: 'es' } as never });
+    const told = await answer(f.bot, TOPIC_UNLINKED_REPLY);
+    expect(told.body.text).toBe(TOPIC_UNLINKED_REPLY);
+    expect(told.body.parse_mode).toBeUndefined();
 });
 
 it('runs a member’s message in a bound topic as a room turn as them, and replies in the topic', async () => {

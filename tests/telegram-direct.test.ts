@@ -11,19 +11,11 @@ import type { LongRunView } from '@socio/shared/schedule-types';
 import { ApprovalError } from '../src/server/approvals/contract.js';
 import { approvalNotice } from '../src/server/approvals/notices.js';
 import { sqliteApprovals } from '../src/server/approvals/services.js';
+import { serverText } from '../src/server/composition/i18n.js';
 import { messageReactions } from '../src/server/context/reactions.js';
 import { skillsRepository } from '../src/server/skills/repository.js';
+import { TELEGRAM_INGRESS_PRIMED_AT_KEY, TelegramChannel } from '../src/server/telegram/telegram-channel.js';
 import {
-    TELEGRAM_INGRESS_PRIMED_AT_KEY,
-    TelegramChannel,
-    UNLINKED_REPLY,
-} from '../src/server/telegram/telegram-channel.js';
-import {
-    ALREADY_NEW_REPLY,
-    BUSY_SWITCH_REPLY,
-    NOTHING_RUNNING_REPLY,
-    NO_PROPOSALS_REPLY,
-    STOPPING_REPLY,
     dmBindingKey,
     dmCommand,
     telegramMenu,
@@ -36,9 +28,18 @@ import { fakeTelegram, type FakeTelegram } from './fixtures/fake-telegram.js';
 import { completion } from './fixtures/model-stream.js';
 import { ScriptAgent } from './fixtures/script-agent.js';
 import { LocalAgentRunner } from './helpers/runners.js';
+import { botEnglish } from './helpers/server-text.js';
 import { Store, WorkspaceStore } from './helpers/stores.js';
 import { telegramServices } from './helpers/telegram-channel.js';
 import { testDatabase } from './helpers/test-database.js';
+
+/** The bot's words in en-US, as each test reads them. */
+const UNLINKED_REPLY = botEnglish('telegram.bot:link.how');
+const ALREADY_NEW_REPLY = botEnglish('telegram.bot:direct.new');
+const BUSY_SWITCH_REPLY = botEnglish('telegram.bot:direct.busy');
+const NOTHING_RUNNING_REPLY = botEnglish('telegram.bot:direct.nothing');
+const NO_PROPOSALS_REPLY = botEnglish('telegram.bot:memories.none');
+const STOPPING_REPLY = botEnglish('telegram.bot:direct.stopping');
 
 const TOKEN = '123456:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef012';
 const DM = { id: 42, type: 'private' };
@@ -710,8 +711,8 @@ const run = (patch: Partial<LongRunView> = {}): LongRunView =>
     }) as LongRunView;
 
 it('lists the person’s jobs that run until done with /jobs, open ones first (CB-145, CB-122)', async () => {
-    expect(longRunLine('Import', run())).toBe('Import: running · 40 of 120 done · 2 failed');
-    expect(longRunLine('Import', run({ status: 'waiting', items: { total: 0 } as never }))).toBe(
+    expect(longRunLine('Import', run(), botEnglish)).toBe('Import: running · 40 of 120 done · 2 failed');
+    expect(longRunLine('Import', run({ status: 'waiting', items: { total: 0 } as never }), botEnglish)).toBe(
         'Import: waiting for its next batch · no items yet',
     );
     const services = {
@@ -748,7 +749,7 @@ it('lists the person’s jobs that run until done with /jobs, open ones first (C
             },
         },
     };
-    expect(await jobsReply(services, 'alice')).toBe(
+    expect(await jobsReply(services, 'alice', botEnglish)).toBe(
         [
             'Your jobs:',
             '- Import: running · 40 of 120 done · 2 failed',
@@ -757,8 +758,8 @@ it('lists the person’s jobs that run until done with /jobs, open ones first (C
             'Details: https://brain.example/schedules?tab=jobs',
         ].join('\n'),
     );
-    expect(await jobsReply(services, 'bob')).toMatch(/^None of your jobs/);
-    expect(await jobsReply({}, 'alice')).toBe('Jobs are not available here.');
+    expect(await jobsReply(services, 'bob', botEnglish)).toMatch(/^None of your jobs/);
+    expect(await jobsReply({}, 'alice', botEnglish)).toBe('Jobs are not available here.');
 
     const f = await fixture();
     await f.link('alice', 42);
@@ -781,6 +782,7 @@ it('keeps one progress message for a job started from a direct message, edited a
     const platform = {
         telegram: {
             status: 'online',
+            text: serverText(() => null),
             reaches: async () => reaches,
             sendDirect: async (chatId: string, text: string) => {
                 sentTexts.push([chatId, text]);
