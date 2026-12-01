@@ -19,6 +19,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
     activePreviews,
     buildArgs,
+    previewStates,
     buildContainerName,
     cappedWriter,
     hardening,
@@ -509,7 +510,16 @@ fi
 for last; do :; done
 case "$1" in
 version) echo 27.0.0 ;;
-ps) for name in $FAKE_LABELS; do echo "$name"; done ;;
+ps)
+    for name in $FAKE_LABELS; do echo "$name"; done
+    case "$*" in
+    *.Names*)
+        for file in "$objects"/socio-preview-*; do
+            [ -f "$file" ] || continue
+            case "\${file##*/}" in socio-preview-data-*) continue ;; esac
+            printf '%s\t%s\trunning\n' "$(cat "$file")" "\${file##*/}"
+        done ;;
+    esac ;;
 inspect)
     case "$*" in
     *State.Running*) if [ "$FAKE_MODE" = hang ]; then echo true; else echo false; fi ;;
@@ -517,7 +527,13 @@ inspect)
     *)
         if [ -f "$objects/$last" ]; then cat "$objects/$last"; else echo "Error: No such object: $last" >&2; exit 1; fi ;;
     esac ;;
-rm) rm -f "$objects/$last" ;;
+rm)
+    case "$FAKE_MODE:$last" in
+    build-stuck:socio-preview-build-*)
+        echo "Error response from daemon: cannot remove container /$last: could not kill: tried to kill container, but did not receive an exit event" >&2
+        exit 1 ;;
+    esac
+    rm -f "$objects/$last" ;;
 logs) ;;
 volume)
     case "$2" in
@@ -539,7 +555,7 @@ run)
         case "$1" in
         --env-file) n=$((n + 1)); cp "$2" "$FAKE_ROOT/captured/env-$n" ;;
         --name) name=$2 ;;
-        --label) label=\${2#*=} ;;
+        --label) [ -n "$label" ] || label=\${2#*=} ;;
         -v) case "$2" in *:/tools) tools=\${2%:/tools} ;; esac ;;
         esac
         shift
@@ -558,6 +574,10 @@ run)
             sleep 60
         fi ;;
     socio-preview-build-*)
+        if [ "$FAKE_MODE" = build-client-dies ] || [ "$FAKE_MODE" = build-stuck ]; then
+            # The client fails while the container keeps running.
+            exit 1
+        fi
         # A build that runs until it is stopped.
         echo started > "$FAKE_ROOT/build-started"
         sleep 60
@@ -790,9 +810,8 @@ exit 0
         expect(dockerLog().split(/^run --detach/m)[1]).toMatch(/^rm -f socio-preview-run-pr-7$/m);
     }, 30_000);
 
-    it('SIGTERM during a build stops and removes the build container before exiting', async () => {
-        const { start, dockerLog } = setup('ok');
-        // A branch to build: a repository of its own, which is also its remote.
+    /** A branch to build: a repository of its own, which is also its remote. */
+    const branchRepo = () => {
         const repo = join(root, 'repo');
         mkdirSync(repo);
         writeFileSync(join(repo, 'Dockerfile'), `FROM ${NODE_IMAGE} AS build\n`);
@@ -807,10 +826,48 @@ exit 0
         git('init', '-q', '-b', 'main');
         git('add', '.');
         git('commit', '-q', '-m', 'branch');
-        const building = start(/./, 'up', '--ref', 'main', '--no-seed', {
-            SOCIO_PREVIEW_REPO: repo,
-            SOCIO_PREVIEW_REMOTE: repo,
-        });
+        return { SOCIO_PREVIEW_REPO: repo, SOCIO_PREVIEW_REMOTE: repo };
+    };
+
+    it('removes a build container its docker client left running, before deleting anything', async () => {
+        const { start, dockerLog } = setup('build-client-dies');
+        const building = start(/./, 'up', '--ref', 'main', '--no-seed', branchRepo());
+        const result = await building.exited;
+        expect(result.status, result.stderr).toBe(1);
+        expect(result.stderr).toMatch(/The build failed \(exit 1\)/);
+        const after = dockerLog().split(/^run --rm --name socio-preview-build-main/m)[1] ?? '';
+        expect(after).toMatch(/^rm -f socio-preview-build-main$/m);
+        expect(existsSync(join(root, 'objects', 'socio-preview-build-main'))).toBe(false);
+    }, 30_000);
+
+    it('keeps the folders and says so when a left-behind build container can’t be removed', async () => {
+        const { start, cli } = setup('build-stuck');
+        const building = start(/./, 'up', '--ref', 'main', '--no-seed', branchRepo());
+        const result = await building.exited;
+        expect(result.status).toBe(1);
+        expect(result.stderr).toMatch(/couldn't be confirmed gone/);
+        expect(result.stderr).toMatch(/Could not confirm socio-preview-build-main is gone/);
+        // The build's folder is kept, and the container shows as that preview's, busy.
+        const kept = readdirSync(join(root, 'work', 'previews', 'main')).filter((file) => file.startsWith('build-'));
+        expect(kept).toHaveLength(1);
+        expect(existsSync(join(root, 'objects', 'socio-preview-build-main'))).toBe(true);
+        const listed = cli('ls');
+        expect(listed.stderr).toMatch(/Containers without a record .*main/);
+        expect(listed.stdout + listed.stderr).not.toMatch(/Waiting/);
+    }, 30_000);
+
+    it('up refuses a name whose earlier preview left a container behind', () => {
+        const { cli, object, dockerLog } = setup('ok');
+        object('socio-preview-build-main', 'main');
+        const result = cli('up', '--ref', 'main', '--name', 'main');
+        expect(result.status).toBe(2);
+        expect(result.stderr).toMatch(/left socio-preview-build-main behind/);
+        expect(dockerLog()).not.toMatch(/^(rm|run) /m);
+    });
+
+    it('SIGTERM during a build stops and removes the build container before exiting', async () => {
+        const { start, dockerLog } = setup('ok');
+        const building = start(/./, 'up', '--ref', 'main', '--no-seed', branchRepo());
         await until(() => existsSync(join(root, 'build-started')));
         building.child.kill('SIGTERM');
         const result = await building.exited;
@@ -1090,6 +1147,7 @@ describe('limits on every container', () => {
     const kinds = {
         tools: toolsArgs({
             key: 'abc123',
+            preview: 'pr-7',
             user: '1000:1000',
             image: NODE_IMAGE,
             staging: '/w/tools/.staging-x',
@@ -1273,5 +1331,41 @@ describe('the kernel lock', () => {
         await expect(acquireLock(file, { helpers: [['no-such-perl-here', []]] })).rejects.toThrow(
             /needs perl or python3/,
         );
+    });
+});
+
+describe('ls states', () => {
+    it('shows a lingering build or tool preparation as busy', () => {
+        const states = previewStates(
+            [
+                'pr-7\tsocio-preview-run-pr-7\trunning',
+                'pr-7\tsocio-preview-build-pr-7\trunning',
+                'feat\tsocio-preview-build-feat\trunning',
+                'feat\tsocio-preview-tools-abc\trunning',
+                'old\tsocio-preview-run-old\texited',
+                '',
+            ].join('\n'),
+        );
+        expect(states.get('pr-7')).toBe('running, busy (build)');
+        expect(states.get('feat')).toBe('busy (build), busy (tools)');
+        expect(states.get('old')).toBe('exited');
+        expect(states.has('')).toBe(false);
+    });
+
+    it('labels build and tool containers as the preview’s too', () => {
+        const settings = loadSettings({});
+        const build = buildArgs({ name: 'pr-7', user: '1:1', image: NODE_IMAGE, settings, commit: 'c', mounts: [] });
+        expect(build).toContain('sh.socio.preview=pr-7');
+        expect(build).toContain('sh.socio.preview.build=pr-7');
+        const tools = toolsArgs({
+            key: 'k1',
+            preview: 'pr-7',
+            user: '1:1',
+            image: NODE_IMAGE,
+            staging: '/s',
+            spec: 'pnpm@1.2.3',
+        });
+        expect(tools).toContain('sh.socio.preview=pr-7');
+        expect(tools).toContain('sh.socio.preview.tools=k1');
     });
 });

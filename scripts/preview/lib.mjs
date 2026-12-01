@@ -821,7 +821,7 @@ export function hardening({ user, cpus, memory, pids }) {
 }
 
 /** The tool-preparation container: the trusted image, pnpm's spec, the staging folder; nothing else. */
-export function toolsArgs({ key, user, image, staging, spec, corepack = COREPACK_VERSION }) {
+export function toolsArgs({ key, preview, user, image, staging, spec, corepack = COREPACK_VERSION }) {
     return [
         'run',
         '--rm',
@@ -829,6 +829,9 @@ export function toolsArgs({ key, user, image, staging, spec, corepack = COREPACK
         toolsContainerName(key),
         '--label',
         `${TOOLS_LABEL}=${key}`,
+        // The preview it prepares for: ls, the cap and down see it as that preview's.
+        '--label',
+        `${LABEL}=${preview}`,
         ...hardening({ user, cpus: '1', memory: '1g', pids: 512 }),
         '-e',
         'HOME=/tools/tmp',
@@ -860,6 +863,8 @@ export function buildArgs({ name, user, image, settings, commit, mounts }) {
         buildContainerName(name),
         '--label',
         `${BUILD_LABEL}=${name}`,
+        '--label',
+        `${LABEL}=${name}`,
         ...hardening({ user, cpus: settings.buildCpus, memory: settings.buildMemory, pids: settings.buildPids }),
         '-e',
         `APP_COMMIT=${commit}`,
@@ -934,4 +939,35 @@ export function cappedWriter(write, max, note = '\n[preview: output cut here; th
         written = max;
         cut = true;
     };
+}
+
+/**
+ * Each preview's state for `ls`, from `docker ps` lines `label\tnames\tstate`:
+ * its own container's state, `busy (build)` or `busy (tools)` when a build or
+ * tool-preparation container carries its label (a lingering one included),
+ * both when there are both, and `missing` for neither (left to the caller).
+ */
+export function previewStates(text) {
+    const found = new Map();
+    for (const line of String(text).split('\n')) {
+        const [name, container = '', state = ''] = line.trim().split('\t');
+        if (!name) {
+            continue;
+        }
+        const entry = found.get(name) ?? { run: undefined, busy: [] };
+        if (container.startsWith('socio-preview-build-')) {
+            entry.busy.push('build');
+        } else if (container.startsWith('socio-preview-tools-')) {
+            entry.busy.push('tools');
+        } else {
+            entry.run = state || 'unknown';
+        }
+        found.set(name, entry);
+    }
+    return new Map(
+        [...found].map(([name, { run, busy }]) => [
+            name,
+            [run, ...[...new Set(busy)].map((kind) => `busy (${kind})`)].filter(Boolean).join(', '),
+        ]),
+    );
 }

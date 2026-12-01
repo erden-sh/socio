@@ -125,6 +125,7 @@ export function hardening(limits: {
 }): string[];
 export function toolsArgs(options: {
     key: string;
+    preview: string;
     user: string;
     image: string;
     staging: string;
@@ -156,3 +157,4 @@ export function recheckPrunable(
 export function cappedWriter(write: (chunk: Buffer) => void, max: number, note?: string): (chunk: Buffer) => void;
 export function toolsContainerName(key: string): string;
 export const TOOLS_LABEL: string;
+export function previewStates(text: string): Map<string, string>;

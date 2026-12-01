@@ -58,6 +58,7 @@ import {
     previewName,
     ownership,
     pnpmSpec,
+    previewStates,
     printable,
     previewOrigins,
     publicUrlFor,
@@ -178,15 +179,31 @@ const paths = (ctx, name) => ({
 });
 
 /**
- * Runs a container that ends by itself (tool preparation, a build) without
- * blocking, so a signal can stop it: it is in `active` while it runs. Past
- * `timeoutMs` it is removed (and checked gone) and its docker client killed.
- * Resolves with `{ code, timedOut, removal }`, `removal` saying why the
- * container couldn't be confirmed gone.
+ * The containers this command created, from the moment each is registered
+ * (before its docker client starts) until its removal is confirmed by name
+ * and label, or the command ends successfully with it meant to run on (a
+ * preview's container, marked `persist`). One invariant, kept here:
+ *
+ *   nothing is deleted from disk for a container, and the lock is never
+ *   released, while a container this command created may still exist
+ *   without being meant to.
+ *
+ * runContainer confirms a finished tool-preparation or build container is
+ * gone whatever its docker client did (exit 0, nonzero, killed, lost
+ * connection); settleContainers does the same for everything left before
+ * the lock goes, on success, failure and signals alike.
+ */
+const active = new Map(); // `${kind}:${name}` -> { kind, name, child?, persist? }
+let cancelling = false;
+
+/**
+ * Runs a container without blocking, so a signal can stop it. Resolves once
+ * its docker client has ended and, unless `keep` (a preview's detached
+ * container), the container is confirmed gone: `{ code, timedOut, leftover }`,
+ * `leftover` saying why it couldn't be confirmed gone (it then stays tracked).
  */
 function runContainer({ kind, name, args, timeoutMs, write = () => {}, keep = false }) {
     return new Promise((done) => {
-        // Registered before it is launched: a signal from here on removes it by name and label.
         const key = `${kind}:${name}`;
         const entry = { kind, name };
         active.set(key, entry);
@@ -195,11 +212,9 @@ function runContainer({ kind, name, args, timeoutMs, write = () => {}, keep = fa
         child.stdout.on('data', write);
         child.stderr.on('data', write);
         let timedOut = false;
-        let removal;
         const timer = setTimeout(() => {
             timedOut = true;
             child.kill('SIGKILL');
-            removal = removeConfirmed(name, kind);
         }, timeoutMs);
         let settled = false;
         const finish = (code) => {
@@ -208,13 +223,19 @@ function runContainer({ kind, name, args, timeoutMs, write = () => {}, keep = fa
             }
             settled = true;
             clearTimeout(timer);
-            if (keep) {
-                // A detached container outlives its `docker run`: still ours to clean up on a signal.
-                active.set(key, { kind, name });
-            } else {
+            entry.child = undefined;
+            if (keep && code === 0 && !timedOut) {
+                // Launched: it runs on, still ours to remove if the command fails or is stopped.
+                entry.persist = true;
+                done({ code, timedOut, leftover: undefined });
+                return;
+            }
+            // Ended (or failed to launch): it must be gone, whatever the client said.
+            const leftover = removeConfirmed(name, kind, { settle: timedOut || code !== 0 });
+            if (!leftover) {
                 active.delete(key);
             }
-            done({ code, timedOut, removal });
+            done({ code, timedOut, leftover });
         };
         child.on('error', () => finish(1));
         child.on('close', (status) => finish(status ?? 1));
@@ -225,12 +246,14 @@ function runContainer({ kind, name, args, timeoutMs, write = () => {}, keep = fa
 const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
 /**
- * Removes one of the preview's objects and checks it is gone, three times a
- * second apart: a docker client killed just before may still have had it
- * created. Returns undefined when gone, else why not.
+ * Removes one of the preview's objects and confirms it is gone by name and
+ * label. With `settle` (its docker client was killed or failed, and might
+ * still have it created), it checks three times, a second apart. Returns
+ * undefined when gone, else why not.
  */
-function removeConfirmed(name, kind) {
-    for (let round = 0; round < 3; round++) {
+function removeConfirmed(name, kind, { settle = false } = {}) {
+    const rounds = settle ? 3 : 1;
+    for (let round = 0; round < rounds; round++) {
         if (round) {
             pause(1000);
         }
@@ -238,12 +261,46 @@ function removeConfirmed(name, kind) {
         if (failure) {
             return failure;
         }
-        const { who } = owner(name, kind);
+        const { who, result } = owner(name, kind);
         if (who !== 'absent') {
-            return `${KINDS[kind].object(name)} is still there (${who})`;
+            return who === 'failed'
+                ? `docker could not confirm ${KINDS[kind].object(name)} is gone: ${lastLine(result.stderr, result.status)}`
+                : `${KINDS[kind].object(name)} is still there`;
         }
     }
     return undefined;
+}
+
+/**
+ * Before the lock goes: every tracked container is removed and confirmed
+ * gone, except, after a success, the preview containers meant to run on.
+ * Returns what couldn't be confirmed gone (each reported, exit code 1); those
+ * keep the preview's label, so `ls`, the cap and `down` see them.
+ */
+function settleContainers({ succeeded, say = () => {} }) {
+    const left = [];
+    for (const [key, entry] of active) {
+        if (succeeded && entry.persist) {
+            active.delete(key);
+            continue;
+        }
+        entry.child?.kill('SIGKILL');
+        const failure = removeConfirmed(entry.name, entry.kind, { settle: true });
+        if (failure) {
+            left.push(failure);
+            console.error(`Could not confirm ${KINDS[entry.kind].object(entry.name)} is gone: ${printable(failure)}.`);
+        } else {
+            say(`Stopped and removed ${KINDS[entry.kind].object(entry.name)}.`);
+            active.delete(key);
+        }
+    }
+    if (left.length) {
+        console.error(
+            'It keeps the preview label: `pnpm preview ls` shows it as busy, and `pnpm preview down <name>` removes it.',
+        );
+        process.exitCode = 1;
+    }
+    return left;
 }
 
 /**
@@ -263,45 +320,34 @@ async function withLock(ctx, what, work) {
             cancel('SIGTERM');
         }
     });
+    let succeeded = false;
     try {
-        return await work();
+        const result = await work();
+        succeeded = true;
+        return result;
     } finally {
         done = true;
-        // The command is done with what it started (a failed one cleaned up already).
-        active.clear();
+        settleContainers({ succeeded, say: (line) => console.error(line) });
         await lock.release();
     }
 }
 
 /**
- * The containers this command started and hasn't finished with: a build in
- * progress, or a preview's container until the command that started it is
- * done. On SIGINT or SIGTERM (or a lost lock) they are removed, and checked
- * gone, before the command exits; the kernel lock then goes with the process.
+ * SIGINT, SIGTERM, SIGHUP or a lost lock: every container this command
+ * created is stopped, removed and confirmed gone, then the command exits
+ * (and the kernel lock with it).
  */
-const active = new Map(); // `${kind}:${name}` -> { kind, name, child? }
-let cancelling = false;
-
 function cancel(signal) {
     if (cancelling) {
         return;
     }
     cancelling = true;
-    let failed = false;
-    for (const { kind, name, child } of active.values()) {
-        child?.kill('SIGKILL');
-        const failure = removeConfirmed(name, kind);
-        if (!failure) {
-            console.error(`Stopped and removed ${KINDS[kind].object(name)}.`);
-        } else {
-            failed = true;
-            console.error(`Could not confirm ${KINDS[kind].object(name)} is gone: ${failure}.`);
-        }
-    }
-    if (active.size) {
+    const tracked = active.size;
+    const left = settleContainers({ succeeded: false, say: (line) => console.error(line) });
+    if (tracked) {
         console.error('`pnpm preview ls` shows what is left; `pnpm preview down <name>` removes a half-made preview.');
     }
-    process.exit(failed ? 1 : ({ SIGINT: 130, SIGHUP: 129 }[signal] ?? 143));
+    process.exit(left.length ? 1 : ({ SIGINT: 130, SIGHUP: 129 }[signal] ?? 143));
 }
 process.on('SIGINT', () => cancel('SIGINT'));
 process.on('SIGTERM', () => cancel('SIGTERM'));
@@ -437,7 +483,7 @@ function exportSource(source, dir) {
  * only then moves it into place. Builds can't write here, so one preview's
  * build can't plant a tool another runs.
  */
-async function prepareTools(ctx, image, pnpm) {
+async function prepareTools(ctx, image, pnpm, forPreview) {
     const dir = join(ctx.work, 'tools', toolsKey(image, pnpm.spec));
     if (isReady(dir)) {
         return dir;
@@ -453,14 +499,20 @@ async function prepareTools(ctx, image, pnpm) {
     const prepared = await runContainer({
         kind: 'tools',
         name: key,
-        args: toolsArgs({ key, user: `${uid}:${gid}`, image, staging, spec: pnpm.spec }),
+        args: toolsArgs({ key, preview: forPreview, user: `${uid}:${gid}`, image, staging, spec: pnpm.spec }),
         timeoutMs: 10 * 60_000,
         write: (chunk) => (output = `${output}${chunk}`.slice(-4000)),
     });
-    if (prepared.code !== 0) {
+    if (prepared.leftover) {
+        // Its container may still be writing here: keep the folder (the leftover is reported).
+        throw new Error(
+            `Preparing pnpm ${pnpm.version} left its container behind: ${prepared.leftover}. ${staging} is kept.`,
+        );
+    }
+    if (prepared.code !== 0 || prepared.timedOut) {
         rmSync(staging, { recursive: true, force: true });
         throw new Error(
-            `Preparing pnpm ${pnpm.version} failed (${prepared.timedOut ? `stopped after 10 minutes${prepared.removal ? `; ${prepared.removal}` : ''}` : `exit ${prepared.code}`}):\n${printable(output.trim())}`,
+            `Preparing pnpm ${pnpm.version} failed (${prepared.timedOut ? 'stopped after 10 minutes' : `exit ${prepared.code}`}):\n${printable(output.trim())}`,
         );
     }
     const cli = `corepack/v1/pnpm/${pnpm.version}/bin`;
@@ -532,7 +584,7 @@ async function build(ctx, name, source) {
     }
     const pnpm = pnpmSpec(readTreeFile(src, 'package.json'));
     await waitForLoad(ctx.settings);
-    const tools = await prepareTools(ctx, image, pnpm);
+    const tools = await prepareTools(ctx, image, pnpm, name);
     log(`Installing and building in ${image.split('@')[0]} (log: ${p.buildLog})…`);
     const uid = process.getuid?.() ?? 1000;
     const gid = process.getgid?.() ?? 1000;
@@ -557,10 +609,16 @@ async function build(ctx, name, source) {
     });
     closeSync(out);
     const code = built.code;
+    if (built.leftover) {
+        // The build may still be running in its folders: nothing is deleted.
+        throw new Error(
+            `The build container couldn't be confirmed gone (${built.leftover}); ${scratch} is kept. Its log: ${p.buildLog}`,
+        );
+    }
     if (built.timedOut) {
         rmSync(scratch, { recursive: true, force: true });
         throw new Error(
-            `The build ran past ${formatAge(ctx.settings.buildTimeoutMs)} (SOCIO_PREVIEW_BUILD_TIMEOUT) and was stopped${built.removal ? `, but ${built.removal}` : ''}. Its log: ${p.buildLog}`,
+            `The build ran past ${formatAge(ctx.settings.buildTimeoutMs)} (SOCIO_PREVIEW_BUILD_TIMEOUT) and was stopped and removed. Its log: ${p.buildLog}`,
         );
     }
     rmSync(src, { recursive: true, force: true });
@@ -850,7 +908,7 @@ function removeOwned(name, kind) {
 /** Removes the preview's objects of these kinds, in order, stopping at the first failure. */
 function removeOrThrow(name, ...kinds) {
     for (const kind of kinds) {
-        const failure = removeOwned(name, kind);
+        const failure = removeConfirmed(name, kind);
         if (failure) {
             throw new Error(
                 `Could not remove preview ${name}'s ${kind === 'data' ? 'data volume' : `${kind} container`}: ${failure}.`,
@@ -894,7 +952,8 @@ function createVolume(name) {
  */
 function removeEverything(ctx, name) {
     const p = paths(ctx, name);
-    const failures = ['build', 'run', 'data'].map((kind) => removeOwned(name, kind)).filter(Boolean);
+    // Confirmed gone by name and label before any of its files go.
+    const failures = ['build', 'run', 'data'].map((kind) => removeConfirmed(name, kind)).filter(Boolean);
     if (failures.length) {
         throw new Error(
             `Could not remove preview ${name}; its record and files are kept, so \`pnpm preview down ${name}\` can try again:\n- ${failures.join('\n- ')}`,
@@ -956,6 +1015,14 @@ async function up(ctx, target, options) {
         refuseExternal(ctx, name);
         if (existsSync(join(recordsDir(ctx.state), `${name}.json`))) {
             throw new UsageError(`Preview ${name} exists: update, reset or down it.`);
+        }
+        // A container or volume left from an earlier preview of this name may
+        // still use its folders: nothing is reused or replaced under it.
+        const left = ['run', 'build', 'data'].filter((kind) => owner(name, kind).who !== 'absent');
+        if (left.length) {
+            throw new UsageError(
+                `Preview ${name} left ${left.map((kind) => KINDS[kind].object(name)).join(', ')} behind: \`pnpm preview down ${name}\` first.`,
+            );
         }
         const records = readRecords(ctx.state, log);
         // Leftover containers whose record is gone count too.
@@ -1109,19 +1176,11 @@ async function down(ctx, name) {
 
 /** Each labeled container's state by preview name, or undefined when Docker can't say. */
 function states() {
-    const out = docker(['ps', '-a', '--filter', `label=${LABEL}`, '--format', `{{.Label "${LABEL}"}}\t{{.State}}`], {
-        allowFail: true,
-    });
-    if (out === undefined) {
-        return undefined;
-    }
-    return new Map(
-        out
-            .trim()
-            .split('\n')
-            .filter(Boolean)
-            .map((line) => line.split('\t')),
+    const out = docker(
+        ['ps', '-a', '--filter', `label=${LABEL}`, '--format', `{{.Label "${LABEL}"}}\t{{.Names}}\t{{.State}}`],
+        { allowFail: true },
     );
+    return out === undefined ? undefined : previewStates(out);
 }
 
 function ls(ctx, options) {
