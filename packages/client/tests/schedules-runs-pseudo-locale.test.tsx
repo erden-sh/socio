@@ -337,7 +337,22 @@ const detail = (extra: Partial<ScheduleDetail> = {}): ScheduleDetail => ({
     ...extra,
 });
 const DETAILS: Record<string, ScheduleDetail> = {
-    sc1: detail(),
+    // Its cadence in structured words, rendered in en-XA; `cadenceText`
+    // ('Lambda') is the English an older client shows instead.
+    sc1: detail({
+        cadenceWords: {
+            kind: 'cron',
+            times: {
+                kind: 'at',
+                times: [
+                    { hour: 9, minute: 0 },
+                    { hour: 17, minute: 30 },
+                ],
+            },
+            weekdays: [1, 2, 3, 4, 5],
+        },
+    }),
+    // From a server that sends no structured words: its English, as data.
     // A job's schedule, paused, with no next runs and no chat or approvals.
     sc2: detail({
         schedule: schedule('sc2', { kind: 'job', jobName: 'Kappa', status: 'paused', threadId: null }),
@@ -357,6 +372,7 @@ const DETAILS: Record<string, ScheduleDetail> = {
             intervalSeconds: 7200,
         }),
         cadenceText: null,
+        cadenceWords: null,
         goal: null,
     }),
 };
@@ -822,7 +838,12 @@ it('inlines each page’s words on its route, and loads the rest on demand', () 
         .filter((ns) => /^(schedules|runs|activity)(\.|$)/.test(ns));
     expect(own.filter((ns) => !inlined.has(ns)).sort()).toEqual(ON_DEMAND);
     expect(routes.schedules).toEqual(['schedules', 'schedules.list']);
-    expect(routes['schedules:schedule']).toEqual(['schedules', 'schedules.detail', 'schedules.purpose']);
+    expect(routes['schedules:schedule']).toEqual([
+        'schedules',
+        'schedules.cadence',
+        'schedules.detail',
+        'schedules.purpose',
+    ]);
     expect(routes.runs).toEqual(['runs', 'runs.summary']);
     expect(routes.activity).toEqual(['activity', 'schedules.purpose']);
 });
@@ -871,6 +892,15 @@ it.each(['sc1', 'sc2', 'sc3'])('renders a schedule’s page (%s) in en-XA', asyn
     await until(() => !!document.querySelector('[data-slot="schedule-facts"]'), 'the schedule');
     expect(untranslated(readable($('[data-slot="app-header"]'), HEADER_SKIP))).toEqual([]);
     expect(untranslated(readable($('[data-slot="schedule-page"]')))).toEqual([]);
+    const facts = $('[data-slot="schedule-facts"]').textContent ?? '';
+    if (id === 'sc1') {
+        // The structured words, not the English fallback.
+        expect(facts).not.toContain('Lambda');
+        expect(facts).toContain('09:00');
+        expect(facts).toContain('17:30');
+    } else if (id === 'sc2') {
+        expect(facts).toContain('Lambda');
+    }
 });
 
 it('says a schedule isn’t there in en-XA', async () => {

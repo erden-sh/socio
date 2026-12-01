@@ -72,7 +72,7 @@
     "spaces:radar": ["spaces.radar"],
     "spaces:settings": ["spaces.settings", "spaces.audience"],
     "schedules": ["schedules", "schedules.list"],
-    "schedules:schedule": ["schedules", "schedules.detail", "schedules.purpose"],
+    "schedules:schedule": ["schedules", "schedules.cadence", "schedules.detail", "schedules.purpose"],
     "runs": ["runs", "runs.summary"],
     "activity": ["activity", "schedules.purpose"],
     "data": ["dataspace", "dataspace.page"],

@@ -20,6 +20,7 @@
  */
 import { withErrorParams } from '@socio/foundation/http/error-body';
 import type { ErrorParams } from '@socio/shared/api-error';
+import type { CadenceCronTimes, CadenceWords } from '@socio/shared/schedules/cadence-words';
 
 export type Cadence =
     | {
@@ -37,6 +38,8 @@ export type Cadence =
           /** A fixed duration; `at` anchors the first run to a clock time. */
           kind: 'interval';
           text: string;
+          /** What the phrase counts in. */
+          unit: 'minute' | 'hour';
           everyMs: number;
           at?: ClockTime;
           /** `at :MM`: minutes past the hour, not a clock time. */
@@ -46,6 +49,8 @@ export type Cadence =
           /** Every N days (or 7N for weeks) at a clock time, on the wall clock. */
           kind: 'days';
           text: string;
+          /** What the phrase counts in (`every` is in days either way). */
+          unit: 'day' | 'week';
           every: number;
           at?: ClockTime;
           weekday?: number;
@@ -299,6 +304,7 @@ export function parseCadence(input: string): Cadence {
         return {
             kind: 'interval',
             text: `every ${count} minute${count === 1 ? '' : 's'}`,
+            unit: 'minute',
             everyMs: count * MINUTE,
         };
     }
@@ -307,6 +313,7 @@ export function parseCadence(input: string): Cadence {
         return {
             kind: 'interval',
             text: `every ${count === 1 ? '' : `${count} `}hour${count === 1 ? '' : 's'}${time ? ` at ${time.past ? `:${pad(time.at.minute)}` : clock(time.at)}` : ''}`,
+            unit: 'hour',
             everyMs: count * HOUR,
             ...(time ? { at: time.at, ...(time.past ? { pastHour: true } : {}) } : {}),
         };
@@ -320,6 +327,7 @@ export function parseCadence(input: string): Cadence {
     return {
         kind: 'days',
         text: `${label}${time ? ` at ${clock(time)}` : ''}`,
+        unit: unit === 'week' ? 'week' : 'day',
         every: days,
         ...(time ? { at: time } : {}),
         ...(day !== undefined ? { weekday: day } : {}),
@@ -640,4 +648,66 @@ export function cadenceInWords(text: string): string {
     const words = times.startsWith('at ') ? [days || 'every day', times, months] : [times, days, months];
     const said = words.filter(Boolean).join(' ');
     return said.charAt(0).toUpperCase() + said.slice(1);
+}
+
+/**
+ * The cadence as structured words (`CadenceWords`), for a client to put in
+ * the reader's language: the same decisions as `cadenceInWords`, whose
+ * English stays in the API beside it (tests/schedule-cadence-i18n.test.ts
+ * renders every kind in en-US and compares).
+ */
+export function cadenceWords(text: string): CadenceWords {
+    let cadence: Cadence;
+    try {
+        cadence = parseCadence(text);
+    } catch {
+        return { kind: 'text', text };
+    }
+    if (cadence.kind === 'interval') {
+        if (cadence.unit === 'minute') {
+            return { kind: 'minutes', every: cadence.everyMs / MINUTE };
+        }
+        return {
+            kind: 'hours',
+            every: cadence.everyMs / HOUR,
+            ...(cadence.at
+                ? cadence.pastHour
+                    ? { pastHour: cadence.at.minute }
+                    : { at: { hour: cadence.at.hour, minute: cadence.at.minute } }
+                : {}),
+        };
+    }
+    if (cadence.kind === 'days') {
+        const at = cadence.at ? { at: { hour: cadence.at.hour, minute: cadence.at.minute } } : {};
+        return cadence.unit === 'week'
+            ? {
+                  kind: 'weeks',
+                  every: cadence.every / 7,
+                  ...(cadence.weekday !== undefined ? { weekday: cadence.weekday } : {}),
+                  ...at,
+              }
+            : { kind: 'days', every: cadence.every, ...at };
+    }
+    const minutes = [...cadence.minute].sort((a, b) => a - b);
+    const hours = [...cadence.hour].sort((a, b) => a - b);
+    const allHours = hours.length === 24;
+    const minuteStep = stepOf(cadence.minute, 60);
+    const times: CadenceCronTimes | undefined =
+        allHours && minutes.length === 1
+            ? { kind: 'hourly', minute: minutes[0] }
+            : allHours && minuteStep
+              ? { kind: 'step', minutes: minuteStep }
+              : minutes.length * hours.length <= 4
+                ? { kind: 'at', times: hours.flatMap((hour) => minutes.map((minute) => ({ hour, minute }))) }
+                : undefined;
+    if (!times) {
+        return { kind: 'cron-text', cron: cadence.text };
+    }
+    return {
+        kind: 'cron',
+        times,
+        ...(cadence.dowAll ? {} : { weekdays: [...cadence.dow].sort((a, b) => a - b) }),
+        ...(cadence.domAll ? {} : { monthDays: [...cadence.dom].sort((a, b) => a - b) }),
+        ...(cadence.month.size === 12 ? {} : { months: [...cadence.month].sort((a, b) => a - b) }),
+    };
 }

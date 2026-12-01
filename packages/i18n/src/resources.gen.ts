@@ -8543,6 +8543,56 @@ export interface EnglishResources {
             failed: 'Could not add the comment.';
         };
     };
+    'schedules.cadence': {
+        clock: '{{at, datetime(hour: 2-digit; minute: 2-digit; hour12: false)}}';
+        list: {
+            two: '{{first}} and {{second}}';
+            more: '{{first}}, {{rest}}';
+        };
+        phrase: {
+            minutes_one: 'Every {{count}} minute';
+            minutes_other: 'Every {{count}} minutes';
+            hours_one: 'Every hour';
+            hours_other: 'Every {{count}} hours';
+            'hours-at_one': 'Every hour at {{time}}';
+            'hours-at_other': 'Every {{count}} hours at {{time}}';
+            'hours-past_one': 'Every hour at :{{minute}}';
+            'hours-past_other': 'Every {{count}} hours at :{{minute}}';
+            days_one: 'Every day';
+            days_other: 'Every {{count}} days';
+            'days-at_one': 'Every day at {{time}}';
+            'days-at_other': 'Every {{count}} days at {{time}}';
+            weeks_one: 'Every week';
+            weeks_other: 'Every {{count}} weeks';
+            'weeks-at_one': 'Every week at {{time}}';
+            'weeks-at_other': 'Every {{count}} weeks at {{time}}';
+            'weeks-on_one': 'Every week on {{day}}';
+            'weeks-on_other': 'Every {{count}} weeks on {{day}}';
+            'weeks-on-at_one': 'Every week on {{day}} at {{time}}';
+            'weeks-on-at_other': 'Every {{count}} weeks on {{day}} at {{time}}';
+        };
+        cron: {
+            at: '{{days}} at {{times}}';
+            'at-months': '{{days}} at {{times}} in {{months}}';
+            every: '{{times}}';
+            'every-days': '{{times}} {{days}}';
+            'every-months': '{{times}} in {{months}}';
+            'every-days-months': '{{times}} {{days}} in {{months}}';
+            hourly: 'every hour';
+            'hourly-past': 'every hour at :{{minute}}';
+            step_one: 'every minute';
+            step_other: 'every {{count}} minutes';
+            'every-day': 'every day';
+            weekdays: 'on weekdays';
+            'weekdays-at': 'every weekday';
+            named: 'on {{days}}';
+            'named-at': 'every {{days}}';
+            'month-days': 'on day {{days}} of the month';
+            'month-days-or-weekdays': 'on day {{days}} of the month or on weekdays';
+            'month-days-or-named': 'on day {{days}} of the month or on {{weekdays}}';
+            raw: 'Cron: {{cron}}';
+        };
+    };
     'schedules.detail': {
         'load-failed': 'Could not load the schedule.';
         missing: {

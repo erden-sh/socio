@@ -18,7 +18,7 @@ import { formatDuration } from '../runs/format';
 import { CancelScheduleDialog } from './CancelScheduleDialog';
 import { GoalComments } from './GoalComments';
 import { Purpose } from './Purpose';
-import { RunBadge, useScheduleWords, When } from './schedule-words';
+import { RunBadge, useCadenceText, useScheduleWords, When } from './schedule-words';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -89,6 +89,7 @@ export function SchedulePage({
     const { t } = useTranslation(['schedules.detail', 'schedules']);
     const failed = useFailed();
     const words = useScheduleWords();
+    const cadenceText = useCadenceText();
     const { scheduleId = '' } = useRouteParams();
     const [detail, setDetail] = useState<ScheduleDetail | undefined>(
         initial?.schedule.id === scheduleId ? initial : undefined,
@@ -338,7 +339,7 @@ export function SchedulePage({
                         <dl className="grid gap-3 text-sm">
                             <Fact label={t('schedules.detail:facts.socio')}>{socio}</Fact>
                             <Fact label={t('schedules.detail:facts.runs')}>
-                                {detail.cadenceText ??
+                                {cadenceText(detail) ??
                                     (schedule.intervalSeconds
                                         ? words.interval(schedule.intervalSeconds)
                                         : t('schedules.detail:facts.once'))}

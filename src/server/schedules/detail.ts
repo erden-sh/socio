@@ -14,7 +14,7 @@ import type { User } from '@socio/shared/types';
 import type { ApprovalsShape } from '../approvals/contract.js';
 import type { RunnerShape } from '../turns/contract.js';
 
-import { cadenceInWords, nextRun, parseCadence } from './cadence.js';
+import { cadenceInWords, cadenceWords, nextRun, parseCadence } from './cadence.js';
 import {
     type GoalsShape,
     type JobsShape,
@@ -198,6 +198,7 @@ export async function scheduleDetailView(
     return {
         schedule,
         cadenceText: schedule.cadence ? cadenceInWords(schedule.cadence) : null,
+        cadenceWords: schedule.cadence ? cadenceWords(schedule.cadence) : null,
         upcoming: upcoming(sources, schedule),
         approvals: schedule.dotId
             ? (await sources.approvals.policies(userId, schedule.dotId))
