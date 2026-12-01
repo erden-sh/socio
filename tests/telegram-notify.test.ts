@@ -8,6 +8,7 @@ import { CAPTION_LIMIT, captionOf, telegramNotificationChannel } from '../src/se
 import { fakeTelegram, type BotUpload, type FakeTelegram } from './fixtures/fake-telegram.js';
 import { PNG } from './fixtures/media.js';
 import { ScriptAgent } from './fixtures/script-agent.js';
+import { englishT } from './helpers/server-text.js';
 import { telegramServices } from './helpers/telegram-channel.js';
 import { makeTestRuntime } from './helpers/test-runtime.js';
 
@@ -109,7 +110,7 @@ it('sends the title, body and link as a direct message, without logging it', asy
     await f.channel.start();
     const logs = [vi.spyOn(console, 'log'), vi.spyOn(console, 'error'), vi.spyOn(console, 'warn')];
     const [target] = await f.notify.targets('alice');
-    const result = await f.notify.send('alice', target!, render(INPUT, 'message', ORIGIN));
+    const result = await f.notify.send('alice', target!, render(INPUT, 'message', ORIGIN, englishT));
     expect(result).toEqual({ outcome: 'sent' });
     const [sent] = calls(f.bot, 'sendMessage');
     expect(sent!.body).toMatchObject({ chat_id: ALICE_TG });
@@ -127,7 +128,11 @@ it('uploads an image as a photo with the text as its caption', async () => {
     await f.link('alice', ALICE_TG);
     await f.channel.start();
     const [target] = await f.notify.targets('alice');
-    const result = await f.notify.send('alice', target!, render({ ...INPUT, image: IMAGE }, 'message', ORIGIN));
+    const result = await f.notify.send(
+        'alice',
+        target!,
+        render({ ...INPUT, image: IMAGE }, 'message', ORIGIN, englishT),
+    );
     expect(result).toEqual({ outcome: 'sent' });
     expect(calls(f.bot, 'sendMessage')).toEqual([]);
     const [photo] = calls(f.bot, 'sendPhoto');
@@ -139,7 +144,7 @@ it('uploads an image as a photo with the text as its caption', async () => {
     expect(upload.bytes.equals(PNG)).toBe(true);
 
     // A long body is cut before the link is.
-    const long = render({ ...INPUT, message: 'x'.repeat(1500), image: IMAGE }, 'message', ORIGIN);
+    const long = render({ ...INPUT, message: 'x'.repeat(1500), image: IMAGE }, 'message', ORIGIN, englishT);
     await f.notify.send('alice', target!, long);
     const caption = String(calls(f.bot, 'sendPhoto')[1]!.body.caption);
     expect(caption.length).toBeLessThanOrEqual(CAPTION_LIMIT);
@@ -148,7 +153,7 @@ it('uploads an image as a photo with the text as its caption', async () => {
 });
 
 it('cuts a caption at Telegram’s limit, never inside a character', () => {
-    const emoji = render({ ...INPUT, message: '🙂'.repeat(600), image: IMAGE }, 'message', ORIGIN);
+    const emoji = render({ ...INPUT, message: '🙂'.repeat(600), image: IMAGE }, 'message', ORIGIN, englishT);
     const caption = captionOf(emoji);
     expect(caption.length).toBeLessThanOrEqual(CAPTION_LIMIT);
     expect(caption).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
@@ -160,7 +165,11 @@ it('sends neither the message nor the image in private mode', async () => {
     await f.link('alice', ALICE_TG);
     await f.channel.start();
     const [target] = await f.notify.targets('alice');
-    const result = await f.notify.send('alice', target!, render({ ...INPUT, image: IMAGE }, 'private', ORIGIN));
+    const result = await f.notify.send(
+        'alice',
+        target!,
+        render({ ...INPUT, image: IMAGE }, 'private', ORIGIN, englishT),
+    );
     expect(result).toEqual({ outcome: 'sent' });
     expect(calls(f.bot, 'sendPhoto')).toEqual([]);
     const sent = calls(f.bot, 'sendMessage');
@@ -176,7 +185,7 @@ it('reports a failed send, and a target that is no longer linked as gone', async
     await f.link('alice', ALICE_TG);
     await f.channel.start();
     const [target] = await f.notify.targets('alice');
-    const rendered = render(INPUT, 'message', ORIGIN);
+    const rendered = render(INPUT, 'message', ORIGIN, englishT);
     // Another Telegram account than the one linked now.
     expect(await f.notify.send('alice', { ...target!, id: '999' }, rendered)).toEqual({ outcome: 'gone' });
     await f.channel.stop();

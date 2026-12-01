@@ -179,8 +179,13 @@ export class CodingReports {
                 threadId: session.threadId,
                 trigger: 'job',
                 causeId: run.id,
-                title: run.state === 'done' ? 'Coding prompt finished' : 'Coding prompt ended',
-                message: `${session.repository}: ${(run.summary || run.error || '').slice(0, 300) || 'See the session.'}`,
+                // In the person's language; the repository and the agent's words as they are.
+                title: (t) => t(run.state === 'done' ? 'notifications:coding.finished' : 'notifications:coding.ended'),
+                message: (t) =>
+                    t('notifications:coding.message', {
+                        repository: session.repository,
+                        summary: (run.summary || run.error || '').slice(0, 300) || t('notifications:coding.noSummary'),
+                    }),
                 path: `/chats/${encodeURIComponent(session.threadId)}`,
             },
             notificationLimits(settings.settings(), this.parts.config.notificationLimits),

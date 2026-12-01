@@ -243,6 +243,10 @@
         "label": "Navigation · Feature descriptions and search commands",
         "where": "The one-line description of each feature on the Home page's list of features and in search (Ctrl K or ⌘K), with search's Go to and Open rows and the commands features add there, such as File an issue."
     },
+    "notifications": {
+        "label": "Notifications · Push, Telegram and in-app notices",
+        "where": "The notifications sent to the reader’s phones, browsers and Telegram, and the notices in the app while they use it: who sent each and its title, the private “needs you” text, room mentions, answers, reports and invitations, coding prompts, and the test from Settings."
+    },
     "onboarding": {
         "label": "Help · Guides offer and list",
         "where": "The box offering the Getting started guide on the home page, the dialog listing the product guides (from Help), and the notices when a guide’s progress can’t be saved or a guide isn’t available."

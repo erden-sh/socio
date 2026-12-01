@@ -14,6 +14,7 @@ import type {
     RenderedNotification,
 } from './contract.js';
 import type { NotificationRepositories, PushSubscriptionInput } from './domain/repositories.js';
+import { fitPushPayload } from './fit.js';
 
 /** Whether an endpoint is on an allowed push service. */
 export function allowedEndpoint(endpoint: string, settings: PushSettings) {
@@ -49,7 +50,9 @@ type VapidKeys = { publicKey: string; privateKey: string };
  * 8291) and signs the request with the server's key (VAPID, RFC 8292);
  * it goes out with `fetch`. The push services see the ciphertext, the
  * endpoint and the timing: the payload is the title, body, link and the
- * addresses of the icon and image (never the image).
+ * addresses of the icon and image (never the image). The title and body
+ * come rendered in the recipient's language (channel.ts), as plain text,
+ * and are cut to fit a phone's push (`fitPushPayload`).
  */
 export class PushChannel implements NotificationChannel, PushKeysShape {
     readonly id = 'push';
@@ -232,7 +235,8 @@ export class PushChannel implements NotificationChannel, PushKeysShape {
             await this.drop(row.id);
             return { outcome: 'gone' };
         }
-        const payload: PushPayload = {
+        // Within what a phone's push can carry, cut by whole graphemes (fit.ts).
+        const payload: PushPayload = fitPushPayload({
             kind: 'message',
             title: notification.title,
             body: notification.body,
@@ -240,7 +244,7 @@ export class PushChannel implements NotificationChannel, PushKeysShape {
             ...(notification.icon ? { icon: notification.icon } : {}),
             ...(notification.image ? { image: notification.image.url } : {}),
             ...(notification.tag ? { tag: notification.tag } : {}),
-        };
+        });
         const keys = await this.vapid();
         if (signal?.aborted) {
             return cancelled();

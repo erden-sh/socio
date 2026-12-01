@@ -40,6 +40,8 @@ import type {
 import type { Dot } from '@socio/shared/types';
 import type { UserPreferences } from '@socio/shared/voice/dictation';
 
+import type { ServerT } from '../i18n/contract.js';
+
 // ── Channels ─────────────────────────────────────────────────────────────
 
 /** An image to show with a notification, kept in the brain (images.ts). */
@@ -107,6 +109,15 @@ export interface NotificationContentInput {
 
 // ── Notices ──────────────────────────────────────────────────────────────
 
+/**
+ * A notice's title or message for one recipient: a string as it is (a
+ * socio's own words, which are never translated), or words the service
+ * writes in the recipient's language when it sends (`t`, plain text:
+ * `(t) => t('notifications:room.invite.title', { person })`). The sender's
+ * language never decides.
+ */
+export type NoticeText = string | ((t: ServerT) => string);
+
 /** One notification for one person, from a Dot's turn (tools.ts). */
 export interface NotifyInput {
     userId: string;
@@ -114,8 +125,8 @@ export interface NotifyInput {
     threadId: string;
     trigger: string;
     causeId: string | null;
-    title?: string;
-    message: string;
+    title?: NoticeText;
+    message: NoticeText;
     /** A path in the brain; the turn's chat when not given. */
     path?: string;
     image?: Omit<NotificationImage, 'url'>;
@@ -157,8 +168,8 @@ export interface PersonNotice {
     causeId: string | null;
     /** Who it is from, as the channels name it (the room, a socio). */
     from: string;
-    title: string;
-    message: string;
+    title: NoticeText;
+    message: NoticeText;
     path: string;
     icon?: string;
 }

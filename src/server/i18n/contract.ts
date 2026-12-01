@@ -11,11 +11,15 @@
  * Not here, on purpose:
  * - `loadI18nCatalog` (`catalog.ts`) and `i18nRoutes` (`routes.ts`): the
  *   composition's (`composition/i18n.ts`, `composition/http/i18n.ts`).
+ * - `createServerText` (`server-text.ts`): the composition builds the one
+ *   `ServerTextShape` and hands it to the features that write to people.
  */
 import { Context } from 'effect';
 
+import type { PluralCategory } from '@socio/i18n/keys';
 import type { I18nManifest } from '@socio/i18n/manifest';
 import type { LocaleSources } from '@socio/i18n/negotiate';
+import type { EnglishResources } from '@socio/i18n/resources.gen';
 import type { PageI18n } from '@socio/shared/web/web';
 
 /** One built namespace file, and its precompressed copies. */
@@ -42,3 +46,65 @@ export interface I18nCatalogShape {
 }
 
 export class I18nCatalog extends Context.Service<I18nCatalog, I18nCatalogShape>()('socio/i18n/I18nCatalog') {}
+
+// ── Text the server writes to people ─────────────────────────────────────
+
+/** The namespaces the server writes text from (`ServerTextShape`), never a page's. */
+export type ServerNamespace = 'notifications';
+
+/** A dictionary's dotted keys (`room.mention.title`). */
+type Leaves<T, Prefix extends string = ''> = {
+    [K in keyof T & string]: T[K] extends string ? `${Prefix}${K}` : Leaves<T[K], `${Prefix}${K}.`>;
+}[keyof T & string];
+
+/** A plural form's base key: `files_one` is `files`, called with `{ count }`. */
+type PluralBase<K extends string> = K extends `${infer Base}_${PluralCategory}` ? Base : K;
+
+/**
+ * A key the server may write, with its namespace (`notifications:test.title`),
+ * checked against the en-US source (`resources.gen.ts`).
+ */
+export type ServerKey = {
+    [N in ServerNamespace]: `${N}:${PluralBase<Leaves<EnglishResources[N]>>}`;
+}[ServerNamespace];
+
+/**
+ * A string's variables, and i18next's `count` (plurals) and `context`
+ * (`title`, `title_failed`).
+ */
+export type TextValues = { readonly count?: number; readonly context?: string } & Readonly<Record<string, unknown>>;
+
+/**
+ * How the text is used, which decides how variables are escaped:
+ * `plain` for text no one parses as markup (push, Telegram without a parse
+ * mode, the in-app notices React shows), `html` for HTML (email). Escaping
+ * text that isn't HTML would show a name like `A<b` as `A&lt;b`.
+ */
+export type TextFormat = 'plain' | 'html';
+
+/** `t` for one person or locale (`ServerTextShape.tFor`). */
+export type ServerT = (key: ServerKey, values?: TextValues) => string;
+
+/**
+ * Text the server writes to a person (notifications today; email, Telegram
+ * and schedules' words next), in that person's language, never the
+ * sender's or the server's.
+ *
+ * - **Whose language:** `localeFor(userId)` is the person's saved
+ *   preference (`user_preferences.locale`), then the workspace's default
+ *   when there is one, then en-US, among the locales Settings › Language
+ *   offers (and the pseudo-locale en-XA when named).
+ * - **Missing words:** a key the locale lacks is its fallback chain's,
+ *   ending in en-US, silently; a raw key is never returned.
+ * - **Escaping:** on (`html`) unless the call says `plain`.
+ * - Dictionaries come from the server's own build (dist/i18n), read once
+ *   per locale and cached.
+ */
+export interface ServerTextShape {
+    /** The locale to write to this person in. */
+    localeFor(userId: string): string;
+    /** `key` in `locale`, with `values`; escaped for `format` (default `html`). */
+    t(locale: string, key: ServerKey, values?: TextValues, format?: TextFormat): string;
+    /** `t` in this person's locale (`localeFor`), for `format` (default `html`). */
+    tFor(userId: string, format?: TextFormat): ServerT;
+}

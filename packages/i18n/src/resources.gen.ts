@@ -4656,6 +4656,51 @@ export interface EnglishResources {
             'getting-started': 'onboarding tour';
         };
     };
+    notifications: {
+        titled: '{{from}}: {{title}}';
+        private: {
+            title: '{{from}} needs you';
+            body: 'Open $t(common:product) to see why.';
+        };
+        app: {
+            from: '$t(common:product)';
+        };
+        test: {
+            title: 'Test notification';
+            message: 'This is a test from $t(common:product).';
+        };
+        room: {
+            someone: 'Someone';
+            socio: 'The socio';
+            open: 'Open the room to read it.';
+            mention: {
+                title: '{{person}} mentioned you';
+            };
+            report: {
+                title: '{{socio}} reported on a job';
+                open: 'Open the room to read the report.';
+            };
+            turn: {
+                title: '{{socio}} answered you';
+                failedTitle: '{{socio}} couldn’t finish';
+                open: 'Open the room to read the answer.';
+                failed: 'Your message didn’t get its answer. Open the room to try again.';
+            };
+            activity: {
+                title: '{{socio}} answered {{person}}';
+            };
+            invite: {
+                title: '{{person}} invited you';
+                message: 'Join the room “{{room}}” to read and write in it.';
+            };
+        };
+        coding: {
+            finished: 'Coding prompt finished';
+            ended: 'Coding prompt ended';
+            message: '{{repository}}: {{summary}}';
+            noSummary: 'See the session.';
+        };
+    };
     onboarding: {
         offer: {
             label: 'Getting started guide';
