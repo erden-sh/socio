@@ -11,7 +11,8 @@ import { afterEach, expect, it, vi } from 'vitest';
 
 import { createReactI18n, I18nextProvider } from '@socio/i18n/react';
 
-import { errorText, errorTranslator, useErrorText } from '../src/i18n/error-text';
+import { errorText, errorTranslator, loadErrorNamespaces, useErrorText } from '../src/i18n/error-text';
+import { RETRY_AFTER_MS } from '../src/i18n/on-demand';
 import { api, ApiError } from '../src/lib/api';
 
 declare global {
@@ -280,4 +281,28 @@ it('loads a namespace nobody asked for the first time a code misses it, and word
     await flush();
     expect(asked).toEqual(['es-419/errors.issues']);
     expect(container.textContent).toBe('No existe CB-12.');
+});
+
+it('tries a failed error namespace again only after RETRY_AFTER_MS, and words the error then', async () => {
+    const asked: string[] = [];
+    const served: Record<string, object> = {};
+    const i18n = browserInstance('es-419', served, asked);
+    const failed: string[] = [];
+    i18n.on('failedLoading', (lng: string, ns: string) => failed.push(`${lng}/${ns}`));
+    let now = 1_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    expect(await loadErrorNamespaces(i18n, ['errors.issues'])).toBe(true);
+    // Recorded as a failed load, like the page's others (on-demand.tsx), and no words: English.
+    expect(failed).toContain('es-419/errors.issues');
+    const translator = errorTranslator(i18n, i18n.t);
+    expect(errorText(missing, 'Could not save.', translator)).toBe('There is no CB-12.');
+    // Not again at once: a component rendering an error doesn't loop on a failing file.
+    expect(await loadErrorNamespaces(i18n, ['errors.issues'])).toBe(false);
+    expect(asked).toEqual(['es-419/errors.issues']);
+    // Later, the file is back: the next caller tries again, and the words show.
+    served['es-419/errors.issues'] = resources['es-419']['errors.issues'];
+    now += RETRY_AFTER_MS;
+    expect(await loadErrorNamespaces(i18n, ['errors.issues'])).toBe(true);
+    expect(asked).toEqual(['es-419/errors.issues', 'es-419/errors.issues']);
+    expect(errorText(missing, 'Could not save.', errorTranslator(i18n, i18n.t))).toBe('No existe CB-12.');
 });

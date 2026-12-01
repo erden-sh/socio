@@ -9,6 +9,7 @@ import { errorEntry, errorKey, type ErrorParams } from '@socio/shared/api-error'
 import { ApiError } from '../lib/api';
 
 import { betterAuthErrorKey } from './better-auth-errors';
+import { RETRY_AFTER_MS, trackLoadFailures } from './on-demand';
 import { browserPageInstance } from './page-instance';
 
 /** A feature with error messages of its own: `auth` for `errors.auth`, `common` for the codes from before. */
@@ -80,61 +81,90 @@ const translatedLanguages = (languages: readonly string[] | undefined) => {
     return (end === -1 ? (languages ?? []) : languages!.slice(0, end)).filter((lng) => lng !== 'cimode');
 };
 
-/** Each page instance's loads, by `<language>|<namespace>`: each is asked for once, and every caller waits on it. */
-const requested = new WeakMap<I18n, Map<string, Promise<void>>>();
-/** The loads that have finished, by the same keys. */
-const finished = new WeakMap<I18n, Set<string>>();
+/** One language's error namespace, in one page instance: its load, and how it ended. */
+interface ErrorLoad {
+    readonly promise: Promise<void>;
+    /** When it ended; undefined while it runs. */
+    ended?: number;
+    /** Whether it ended without words (a failed request: no bundle at all). */
+    failed?: boolean;
+}
+
+/** Each page instance's loads, by `<language>|<namespace>`. */
+const errorLoads = new WeakMap<I18n, Map<string, ErrorLoad>>();
+
+type Connector = {
+    backend?: unknown;
+    load?: (languages: string[], namespaces: string[], done: () => void) => void;
+    reload?: (languages: string[], namespaces: string[], done: () => void) => void;
+};
 
 /**
  * Loads error namespaces in the reader's translated languages only, never
  * en-US's (its words are the server's) and nothing for an en-US reader.
- * Asks for each language's namespace once a page, and every caller waits
- * for the same load, a second one too (a remounted component, StrictMode's
- * replayed effect). Resolves true once they're in or have failed, never
- * rejects: a failed one stays out, and its English shows. False at once
- * when every one had already finished: nothing new will arrive. In the browser only; the server's instance has no
- * backend.
+ * Each language's namespace loads once a page, and every caller waits for
+ * the same load (a remounted component, StrictMode's replayed effect). A
+ * load that fails is recorded with the page's other failed loads
+ * (on-demand.tsx), which the next page tries again, and a caller after
+ * RETRY_AFTER_MS tries it again too; until then its English shows.
+ * Resolves true once what it started or waited for has ended, never
+ * rejects; false at once when there was nothing to wait for. In the
+ * browser only; the server's instance has no backend.
  */
 export function loadErrorNamespaces(i18n: I18n, namespaces: readonly string[]): Promise<boolean> {
     const languages = translatedLanguages(i18n.languages);
-    const backend = (
-        i18n.services as
-            | { backendConnector?: { backend?: unknown; load?: (l: string[], n: string[], done: () => void) => void } }
-            | undefined
-    )?.backendConnector;
-    if (
-        typeof document === 'undefined' ||
-        !languages.length ||
-        !namespaces.length ||
-        !backend?.backend ||
-        !backend.load
-    ) {
+    const connector = (i18n.services as { backendConnector?: Connector } | undefined)?.backendConnector;
+    if (typeof document === 'undefined' || !languages.length || !namespaces.length || !connector?.backend) {
         return Promise.resolve(false);
     }
-    const loads = requested.get(i18n) ?? new Map<string, Promise<void>>();
-    requested.set(i18n, loads);
-    const done = finished.get(i18n) ?? new Set<string>();
-    finished.set(i18n, done);
-    const keys = languages.flatMap((lng) => namespaces.map((ns) => `${lng}|${ns}`));
-    if (keys.every((key) => done.has(key))) {
-        return Promise.resolve(false);
+    trackLoadFailures(i18n);
+    const loads = errorLoads.get(i18n) ?? new Map<string, ErrorLoad>();
+    errorLoads.set(i18n, loads);
+    const now = Date.now();
+    const waits: Promise<void>[] = [];
+    const fresh: string[] = [];
+    const again: string[] = [];
+    for (const ns of namespaces) {
+        for (const lng of languages) {
+            const load = loads.get(`${lng}|${ns}`);
+            if (!load) {
+                fresh.push(ns);
+            } else if (load.ended === undefined) {
+                waits.push(load.promise);
+            } else if (load.failed && now - load.ended >= RETRY_AFTER_MS) {
+                again.push(ns);
+            }
+        }
     }
-    const wanted = namespaces.filter((ns) => languages.some((lng) => !loads.has(`${lng}|${ns}`)));
-    if (wanted.length) {
-        const load = new Promise<void>((resolve) => {
+    const start = (list: string[], how: 'load' | 'reload') => {
+        const names = [...new Set(list)];
+        if (!names.length) {
+            return;
+        }
+        const promise = new Promise<void>((resolve) => {
             try {
-                backend.load!([...languages], wanted, () => resolve());
+                // i18next's connector skips a name whose load failed unless asked to reload it.
+                connector[how]!([...languages], names, () => resolve());
             } catch {
                 resolve();
             }
         });
-        const started = languages.flatMap((lng) => wanted.map((ns) => `${lng}|${ns}`));
-        for (const key of started) {
-            loads.set(key, load);
+        const started = names.flatMap((ns) => languages.map((lng) => ({ key: `${lng}|${ns}`, lng, ns })));
+        for (const { key } of started) {
+            loads.set(key, { promise });
         }
-        void load.then(() => started.forEach((key) => done.add(key)));
-    }
-    return Promise.all(keys.map((key) => loads.get(key)!)).then(() => true);
+        void promise.then(() => {
+            const ended = Date.now();
+            for (const { key, lng, ns } of started) {
+                // A file the locale doesn't have loads as {}: words or not, it ended well.
+                loads.set(key, { promise, ended, failed: !i18n.hasResourceBundle(lng, ns) });
+            }
+        });
+        waits.push(promise);
+    };
+    start(fresh, 'load');
+    start(again, 'reload');
+    return waits.length ? Promise.all(waits).then(() => true) : Promise.resolve(false);
 }
 
 /**
