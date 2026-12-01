@@ -44,6 +44,7 @@
         "release": "node --import tsx scripts/release.mjs",
         "release:check": "node --import tsx scripts/release.mjs --check",
         "smoke:ui": "node scripts/ui-smoke.mjs",
+        "preview": "node scripts/preview/preview.mjs",
         "bench:loaders": "node --import tsx scripts/loader-bench.mjs",
         "bench:compression": "node --import tsx scripts/compression-bench.mjs",
         "bench:search": "node --import tsx scripts/search-bench.mjs",
