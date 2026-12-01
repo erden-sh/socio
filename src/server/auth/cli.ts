@@ -14,7 +14,9 @@ import { localBackupFromEnv, localSealer } from '../backup/local-seal.js';
 import { authFromEnv } from '../composition/auth.js';
 import { openCoreStore } from '../composition/core-store.js';
 import { deviceEndHooks } from '../composition/device-ends.js';
+import { serverText } from '../composition/i18n.js';
 import { workspaceStoreParts } from '../composition/workspace-parts.js';
+import type { I18nCatalogShape } from '../i18n/contract.js';
 import { chatGptEndpointsFromEnv, chatGptKind } from '../inference/chatgpt-kind.js';
 import { claudeApiKeyKind } from '../inference/claude-api-key-kind.js';
 import { fakeByoKind } from '../inference/fake-byo.js';
@@ -31,6 +33,7 @@ import { accessPolicyLine, readStoredPolicy, resetStoredPolicy } from './access-
 import { accountLifecycle } from './accounts.js';
 import { BetterAuthProvider } from './better-auth.js';
 import type { OwnerChange } from './contract.js';
+import type { Mailer } from './mailer.js';
 import { ownerNotice } from './owner-notice.js';
 
 const USAGE =
@@ -106,6 +109,8 @@ export async function authCli(
     argv: string[],
     env: Record<string, string | undefined>,
     print: (line: string) => void = console.log,
+    /** Replaces SMTP mail and the build's dictionaries (tests). */
+    options: { mailer?: Mailer; catalog?: Pick<I18nCatalogShape, 'manifest' | 'file'> } = {},
 ) {
     const { positionals, values } = parseArgs({
         args: argv,
@@ -119,7 +124,10 @@ export async function authCli(
         },
     });
     const database = env.DATABASE_PATH ?? 'data/company-brain.sqlite';
-    const auth = authFromEnv(env, env.HOST ?? '127.0.0.1', { database });
+    const auth = authFromEnv(env, env.HOST ?? '127.0.0.1', {
+        database,
+        ...(options.mailer ? { mailer: options.mailer } : {}),
+    });
     if (!(auth.provider instanceof BetterAuthProvider)) {
         throw new Error('Set AUTH_PROVIDER=betterauth to manage accounts.');
     }
@@ -147,6 +155,21 @@ export async function authCli(
             }
         }
     });
+    // Account email in each person's saved language, as the server writes it.
+    provider.useServerText(
+        serverText((userId) => {
+            const connection = openDatabase(database);
+            const workspace = new WorkspaceStore(connection, workspaceStoreParts);
+            try {
+                return workspace.preferences(userId).locale;
+            } finally {
+                workspace.close();
+                if (connection.isOpen) {
+                    connection.close();
+                }
+            }
+        }, options.catalog),
+    );
     const linkLines = (link: { url: string; expiresAt: string }) =>
         print(`Password link (one use, until ${link.expiresAt}):\n${link.url}`);
     try {

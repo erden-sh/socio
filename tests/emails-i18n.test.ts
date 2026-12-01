@@ -7,14 +7,18 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { migrateDatabase } from '@socio/data/migrate';
+import { openDatabase } from '@socio/data/open';
 
 import type { createApp } from '../src/server/app.js';
 import { renderAccountMail, type AccountMail } from '../src/server/auth/account-mail.js';
 import type { BetterAuthProvider } from '../src/server/auth/better-auth.js';
+import { authCli } from '../src/server/auth/cli.js';
 import { authFromEnv } from '../src/server/composition/auth.js';
+import { workspaceStoreParts } from '../src/server/composition/workspace-parts.js';
 import { loadI18nCatalog } from '../src/server/i18n/catalog.js';
 import { createServerText } from '../src/server/i18n/server-text.js';
 import { schemas } from '../src/server/modules/index.js';
+import { WorkspaceStore } from '../src/server/workspace/workspace.js';
 
 import { makeTestRuntime } from './helpers/test-runtime.js';
 
@@ -51,6 +55,10 @@ const SPANISH = {
     passwordReset: {
         subject: 'Restablece tu contraseña de $t(common:product)',
         body: 'Elige una contraseña nueva aquí (el enlace sirve por una hora):',
+    },
+    invite: {
+        subject: 'Tu cuenta de $t(common:product)',
+        body: 'Elige tu contraseña aquí (el enlace sirve por tres días):',
     },
     verifyEmail: {
         subject: 'Confirma tu correo de $t(common:product)',
@@ -187,8 +195,8 @@ describe('renderAccountMail', () => {
                 "If you didn't ask for this, ignore this email.",
             ].join('\n\n'),
         );
-        const invite = render('es-419', { kind: 'invite', url: 'https://example.test/i' });
-        expect(invite.subject).toBe('Your Socio account');
+        const invite = render('es-419', { kind: 'appLink', url: 'https://example.test/a' });
+        expect(invite.subject).toBe('Your workspace in the Socio app');
         expect(render('pt-BR', { kind: 'verifyEmail', url: 'https://example.test/v' }).subject).toBe(
             'Confirm your Socio email',
         );
@@ -509,8 +517,44 @@ describe('account email over the routes', () => {
         const link = await provider.passwordLink(ana.id);
         expect(link.emailed).toBe(true);
         const mail = mails.slice(before).find((sent) => sent.to === 'ana@example.test')!;
-        // Not translated in the fixture: en-US's, never the key.
-        expect(mail.subject).toBe('Your Socio account');
-        expect(mail.text).toBe(`Set your password here (the link works for three days):\n\n${link.url}`);
+        expect(mail.subject).toBe('Tu cuenta de Socio');
+        expect(mail.text).toBe(`Elige tu contraseña aquí (el enlace sirve por tres días):\n\n${link.url}`);
     });
+});
+
+it('the auth command line emails a password link in the account’s saved language', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'emails-i18n-cli-'));
+    cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+    const path = join(dir, 'brain.sqlite');
+    const env = {
+        AUTH_PROVIDER: 'betterauth',
+        APP_ORIGIN: ORIGIN,
+        SESSION_SECRET: 'emails-i18n-secret-0123456789abcd',
+        DATABASE_PATH: path,
+        BACKUP_DIR: join(dir, 'backups'),
+    };
+    const mails: Mail[] = [];
+    const options = { mailer: { send: async (message: Mail) => void mails.push(message) }, catalog: fixtureCatalog() };
+    const run = (...args: string[]) => authCli(args, env, () => {}, options);
+    await run('create-user', '--email', 'ana@example.test', '--name', 'Ana');
+    await run('create-user', '--email', 'bob@example.test', '--name', 'Bob', '--role', 'member');
+    const connection = openDatabase(path);
+    const workspace = new WorkspaceStore(connection, workspaceStoreParts);
+    const userId = (
+        connection.prepare('SELECT appUserId FROM auth_user WHERE email = ?').get('ana@example.test') as {
+            appUserId: string;
+        }
+    ).appUserId;
+    workspace.setPreferences(userId, { locale: 'es-419' });
+    workspace.close();
+    if (connection.isOpen) {
+        connection.close();
+    }
+    mails.length = 0;
+    await run('password-link', '--email', 'ana@example.test');
+    await run('password-link', '--email', 'bob@example.test');
+    expect(mails.map((mail) => [mail.to, mail.subject])).toEqual([
+        ['ana@example.test', 'Tu cuenta de Socio'],
+        ['bob@example.test', 'Your Socio account'],
+    ]);
 });
