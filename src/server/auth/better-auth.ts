@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 
@@ -533,6 +534,8 @@ export class BetterAuthProvider implements AuthProvider {
     private adminRevokedListeners: ((userId: string) => void | Promise<void>)[] = [];
     private ownerListeners: ((change: OwnerChange) => void | Promise<void>)[] = [];
     private deviceSignInListeners: ((event: DeviceSignInEvent) => void | Promise<void>)[] = [];
+    /** Emails to start once the request Better Auth is answering has its answer (`sendAfterAnswer`). */
+    private afterAnswer = new AsyncLocalStorage<(() => void)[]>();
     /** The workspace's name as its branding shows it (the composition's). */
     private workspaceName?: () => string;
     private facts?: PeopleFacts;
@@ -786,11 +789,11 @@ export class BetterAuthProvider implements AuthProvider {
                 ...(this.hasher ? { password: this.hasher } : {}),
                 ...(mailer
                     ? {
-                          // Better Auth calls this for an existing account only,
-                          // after it has decided its answer (the same either way):
-                          // the language is looked up here, as the email goes out.
+                          // Better Auth calls this for an existing account only:
+                          // the email (its language too) goes once the answer is
+                          // out, so that answer takes as long for a missing one.
                           sendResetPassword: async ({ user, token }, request) => {
-                              await mailer.send({
+                              this.sendAfterAnswer('A password reset email failed', mailer, () => ({
                                   to: user.email,
                                   ...this.accountMail(
                                       { userId: appUserIdOf(user), request },
@@ -799,7 +802,7 @@ export class BetterAuthProvider implements AuthProvider {
                                           url: `${settings.origin}${PASSWORD_LINK_PATH}?token=${token}`,
                                       },
                                   ),
-                              });
+                              }));
                           },
                       }
                     : {}),
@@ -810,13 +813,13 @@ export class BetterAuthProvider implements AuthProvider {
                           sendOnSignUp: true,
                           autoSignInAfterVerification: true,
                           sendVerificationEmail: async ({ user, url }, request) => {
-                              await mailer.send({
+                              this.sendAfterAnswer('An email confirmation failed', mailer, () => ({
                                   to: user.email,
                                   ...this.accountMail(
                                       { userId: appUserIdOf(user), request },
                                       { kind: 'verifyEmail', url },
                                   ),
-                              });
+                              }));
                           },
                       },
                   }
@@ -2695,9 +2698,21 @@ export class BetterAuthProvider implements AuthProvider {
             if (ip) {
                 headers.set(CLIENT_IP_HEADER, ip);
             }
-            const response = this.withDeviceCookies(
-                this.cookies.response(await (await this.auth()).handler(new Request(forward, { headers }))),
-            );
+            // Emails Better Auth asks for while it answers wait for the answer
+            // (`sendAfterAnswer`): they start once its handler has returned.
+            const afterAnswer: (() => void)[] = [];
+            let answered: Response;
+            try {
+                const auth = await this.auth();
+                answered = await this.afterAnswer.run(afterAnswer, () =>
+                    auth.handler(new Request(forward, { headers })),
+                );
+            } finally {
+                for (const job of afterAnswer) {
+                    setImmediate(job);
+                }
+            }
+            const response = this.withDeviceCookies(this.cookies.response(answered));
             // Errors in the app's shape ({ error, code }), as the client expects;
             // OAuth's own (RFC 6749 section 5.2) for agents.
             if (
@@ -4713,6 +4728,29 @@ export class BetterAuthProvider implements AuthProvider {
      */
     useServerText(text: ServerTextShape) {
         this.text = text;
+    }
+
+    /**
+     * Sends an email once the answer is out: Better Auth calls
+     * the password reset's and the address check's senders for an existing
+     * account only, and would otherwise wait for them, the language's lookup
+     * and SMTP included, before it answers. A failure is logged, never thrown.
+     */
+    private sendAfterAnswer(failure: string, mailer: Mailer, message: () => Parameters<Mailer['send']>[0]) {
+        const send = () => {
+            Promise.resolve()
+                .then(() => mailer.send(message()))
+                .catch((error: unknown) => reportFailure(failure, [safeFailure(error)]));
+        };
+        // Within a request: after Better Auth's handler has returned its
+        // answer, the address check's 500 ms floor included. Elsewhere (its
+        // API called directly): on the next turn of the event loop.
+        const queue = this.afterAnswer.getStore();
+        if (queue) {
+            queue.push(send);
+        } else {
+            setImmediate(send);
+        }
     }
 
     /**

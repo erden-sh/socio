@@ -421,15 +421,16 @@ describe('account email over the routes', () => {
         }
     });
 
-    it('a password reset looks the language up only inside the email it sends', async () => {
+    it('a password reset looks the language up only once the answer is out', async () => {
         lookups.length = 0;
         await call('/api/auth/request-password-reset', { email: 'nobody@example.test', redirectTo: '/reset-password' });
         // No account: Better Auth sends nothing, so nothing is looked up.
         expect(lookups).toEqual([]);
         const before = mails.length;
         await call('/api/auth/request-password-reset', { email: 'cy@example.test', redirectTo: '/reset-password' });
+        expect(lookups).toEqual([]);
+        await mailTo('cy@example.test', before);
         expect(lookups).toEqual([appUserId('cy@example.test')]);
-        expect(mails.length).toBe(before + 1);
     });
 
     it('an address check: the same answer for a missing account and an unconfirmed one', async () => {
