@@ -3613,6 +3613,23 @@ export interface EnglishResources {
             policy_unchanged: 'Nothing to save: this is the policy in force.';
             policy_refused: 'This change to the access policy isn’t allowed.';
             mock_user_unknown: 'Unknown user.';
+            ba: {
+                invalid_email_or_password: 'Invalid email or password';
+                password_too_short: 'Password too short';
+                password_too_long: 'Password too long';
+                email_not_verified: 'Email not verified';
+                user_already_exists_use_another_email: 'User already exists. Use another email.';
+                failed_to_create_user: 'Failed to create user';
+                failed_to_create_session: 'Failed to create session';
+                invalid_token: 'Invalid token';
+                invalid_password: 'Invalid password';
+                credential_account_not_found: 'Credential account not found';
+                challenge_not_found: 'Challenge not found';
+                passkey_not_found: 'Passkey not found';
+                authentication_failed: 'Authentication failed';
+                failed_to_verify_registration: 'Failed to verify registration';
+                you_are_not_allowed_to_register_this_passkey: 'You are not allowed to register this passkey';
+            };
         };
         cloud: {
             sharing_invalid: 'Send { sharing: true } or { sharing: false }.';

@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import { useLocation, useNavigate } from 'react-router';
 
 import { useTranslation } from '@socio/i18n/react';
-import type { SignInMethods } from '@socio/shared/auth';
+import { DEACTIVATED_MESSAGE, type SignInMethods } from '@socio/shared/auth';
 import { DEFAULT_BRANDING, type Branding } from '@socio/shared/branding';
 import type { User } from '@socio/shared/types';
 import {
@@ -16,6 +16,7 @@ import {
 } from '@socio/shared/web-social';
 import type { SignInView } from '@socio/shared/web/web';
 
+import { useErrorText } from '../i18n/error-text';
 import { useRoleLabel } from '../i18n/roles';
 import { api, ApiError } from '../lib/api';
 import { useBrandingDocument } from '../lib/branding-meta';
@@ -53,6 +54,12 @@ import { Separator } from '@/components/ui/separator';
 import { cn } from '@/lib/utils';
 
 const message = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
+/**
+ * What a form shows under it: our own words, or a failed request, which
+ * `useErrorText` words at render, so its translation shows once the
+ * `errors` namespace is in.
+ */
+type Failure = { words: string } | { error: unknown };
 
 /**
  * The sign-in screen: the mock user picker in development, or the methods
@@ -224,10 +231,24 @@ function AccountSignIn({
 }) {
     const { t } = useTranslation(['shell.sign-in']);
     const signInError = useSignInError();
+    const errorText = useErrorText();
     const location = useLocation();
     const navigate = useNavigate();
     const query = new URLSearchParams(location.search);
-    const [error, setError] = useState(() => signInError(query.get('error'), query.get('error_description')));
+    // What failed: the words for an `?error=` on arrival, or a failed
+    // request, worded at render so its translation shows once it's in.
+    const [failure, setFailure] = useState<Failure | undefined>(() => {
+        const code = query.get('error');
+        // Deactivated (Better Auth's BANNED_USER, from a link): worded as
+        // the same refusal from a request is.
+        if (code === 'BANNED_USER') {
+            return { error: new ApiError(DEACTIVATED_MESSAGE, 403, code) };
+        }
+        const words = signInError(code, query.get('error_description'));
+        return words ? { words } : undefined;
+    });
+    const error =
+        failure && ('words' in failure ? failure.words : errorText(failure.error, t('shell.sign-in:errors.sign-in')));
     const [notice, setNotice] = useState(initialNotice);
     const [busy, setBusy] = useState(false);
     const [mode, setMode] = useState<'sign-in' | 'sign-up' | 'forgot' | 'link'>('sign-in');
@@ -259,13 +280,13 @@ function AccountSignIn({
         methods.providers.length > 0;
     const run = async (action: () => Promise<unknown>, after = onSignedIn) => {
         setBusy(true);
-        setError('');
+        setFailure(undefined);
         setNotice('');
         try {
             await action();
             after();
         } catch (e) {
-            setError(message(e, t('shell.sign-in:errors.sign-in')));
+            setFailure({ error: e });
         } finally {
             setBusy(false);
         }
@@ -669,9 +690,14 @@ function SignInWithLink({ token }: { token: string }) {
 /** `/reset-password?token=…`: choose a password, then sign in with it. */
 function SetPassword({ token, onDone }: { token: string; onDone: () => void }) {
     const { t } = useTranslation(['shell.sign-in']);
+    const errorText = useErrorText();
     const [password, setPassword] = useState('');
     const [repeat, setRepeat] = useState('');
-    const [error, setError] = useState('');
+    // Our words when the two differ, else the failed request, worded at render.
+    const [failure, setFailure] = useState<Failure>();
+    const error =
+        failure &&
+        ('words' in failure ? failure.words : errorText(failure.error, t('shell.sign-in:set-password.failed')));
     const [busy, setBusy] = useState(false);
     return (
         <main className={unlock}>
@@ -682,15 +708,15 @@ function SetPassword({ token, onDone }: { token: string; onDone: () => void }) {
                 onSubmit={async (e) => {
                     e.preventDefault();
                     if (password !== repeat) {
-                        return setError(t('shell.sign-in:set-password.differ'));
+                        return setFailure({ words: t('shell.sign-in:set-password.differ') });
                     }
                     setBusy(true);
-                    setError('');
+                    setFailure(undefined);
                     try {
                         await setPasswordFromLink(token, password);
                         onDone();
                     } catch (e) {
-                        setError(message(e, t('shell.sign-in:set-password.failed')));
+                        setFailure({ error: e });
                     } finally {
                         setBusy(false);
                     }
