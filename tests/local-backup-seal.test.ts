@@ -137,6 +137,14 @@ it('restores from a sealed local backup: the database and the userdata run', asy
     });
     // Never over something already there.
     await expect(openLocalBackup(KEYS, result.database, restored)).rejects.toThrow(/already exists/);
+    // A sealed dataset whose header is damaged fails the restore; it is never copied as it is.
+    const dataset = join(result.userdata, 'alice', 'datasets', 'ds1.sqlite.sealed');
+    const bytes = readFileSync(dataset);
+    bytes[0] ^= 0xff;
+    writeFileSync(dataset, bytes);
+    await expect(openLocalBackup(KEYS, result.userdata, join(w.dir, 'damaged-userdata'))).rejects.toThrow(/damaged/);
+    expect(existsSync(join(w.dir, 'damaged-userdata'))).toBe(false);
+    expect(existsSync(join(w.dir, 'damaged-userdata.partial'))).toBe(false);
 });
 
 it('still lists and restores a plaintext local backup from before sealing', async () => {

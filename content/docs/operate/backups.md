@@ -19,7 +19,7 @@ Successful runs produce `company-brain-YYYYMMDD-HHMMSS.sqlite.sealed` and matchi
 
 ## Sealed local backups and retention
 
-With `DATA_ENCRYPTION_KEY` set, the database copy and each dataset copy (`userdata-…/<user>/datasets/<id>.sqlite.sealed`) are sealed under the data key after their integrity check, in the same format as the off-site copy. The backup volume then holds no plaintext database, and the off-site copy sends these files as stored. The backup the migrations take at startup is sealed the same way.
+With `DATA_ENCRYPTION_KEY` set, the database copy (after its integrity check) and each dataset copy (`userdata-…/<user>/datasets/<id>.sqlite.sealed`) are sealed under the data key, in the same format as the off-site copy. The backup volume then holds no plaintext database, and the off-site copy sends these files as stored. The backup the migrations take at startup is sealed the same way.
 
 | Setting             | Default                | What it does                                                                                           |
 | ------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------ |

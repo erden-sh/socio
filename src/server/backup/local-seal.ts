@@ -154,7 +154,8 @@ export async function openLocalBackup(
         try {
             for (const file of filesUnder(input)) {
                 const from = join(input, ...file.split('/'));
-                const sealedDataset = file.endsWith(`.sqlite${SEALED_SUFFIX}`) && backupFileKind(from) === 'sealed';
+                // The name says sealed, so it must open: a damaged header fails, never copies as it is.
+                const sealedDataset = file.endsWith(`.sqlite${SEALED_SUFFIX}`);
                 const to = join(partial, ...(sealedDataset ? file.slice(0, -SEALED_SUFFIX.length) : file).split('/'));
                 mkdirSync(dirname(to), { recursive: true, mode: 0o700 });
                 if (sealedDataset) {
@@ -174,7 +175,8 @@ export async function openLocalBackup(
         return { kind: 'directory', opened, copied };
     }
     const kind = backupFileKind(input);
-    if (kind === 'sealed') {
+    // A `.sealed` name must open, whatever its first bytes say.
+    if (kind === 'sealed' || input.endsWith(SEALED_SUFFIX)) {
         await openSealed(keys, input, output);
         return { kind: 'file', opened: 1, copied: 0 };
     }
