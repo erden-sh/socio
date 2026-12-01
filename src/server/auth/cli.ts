@@ -10,6 +10,7 @@ import type { Role } from '@socio/shared/types';
 import { databaseRevocations } from '../actors/revocations.js';
 import { AgentGrants } from '../agents/grants.js';
 import { deleteAppSessionsOf } from '../apps/service.js';
+import { localBackupFromEnv, localSealer } from '../backup/local-seal.js';
 import { authFromEnv } from '../composition/auth.js';
 import { openCoreStore } from '../composition/core-store.js';
 import { deviceEndHooks } from '../composition/device-ends.js';
@@ -123,9 +124,13 @@ export async function authCli(
         throw new Error('Set AUTH_PROVIDER=betterauth to manage accounts.');
     }
     const provider = auth.provider;
+    const dataKeys = dataKeysFromEnv(env);
+    const local = localBackupFromEnv(env, { dataKey: !!dataKeys.current });
     bootDatabase(database, {
         backupDirectory: env.BACKUP_DIR ?? 'data/backups',
-        keep: Number(env.BACKUP_KEEP ?? 14),
+        keep: local.localKeep,
+        // As the server seals them (BACKUP_LOCAL_SEAL).
+        ...(local.sealLocal ? { seal: localSealer({ ...dataKeys, legacy: 'unused-for-backups' }) } : {}),
         log: print,
     });
     // Invites as the server makes them: an admin's saved switch over the

@@ -1,12 +1,23 @@
 // pnpm run backup: snapshot DATABASE_PATH and the users' data spaces
 // (USER_DATA_DIR, next to the database by default, and with S3 the
 // tenant's objects, mirrored incrementally) into BACKUP_DIR, keeping
-// BACKUP_KEEP of each, then the off-site copy when BACKUP_S3_ENDPOINT is
-// set. The app also does this on its own every BACKUP_INTERVAL_HOURS.
+// BACKUP_LOCAL_KEEP of each (3 by default), then the off-site copy when
+// BACKUP_S3_ENDPOINT is set, which keeps BACKUP_KEEP. With
+// DATA_ENCRYPTION_KEY the local database and dataset copies are sealed
+// under it (BACKUP_LOCAL_SEAL=false turns that off). The app also does
+// this on its own every BACKUP_INTERVAL_HOURS.
 //
-// pnpm run backup open <file.sealed> <output>: decrypts a file of the
-// off-site copy (the database or a dataset) with DATA_ENCRYPTION_KEY (or
-// DATA_ENCRYPTION_KEY_PREVIOUS).
+// pnpm run backup open <backup> <output>: a backup, ready to restore,
+// with DATA_ENCRYPTION_KEY (or DATA_ENCRYPTION_KEY_PREVIOUS): a sealed
+// file (a local database copy, or the off-site copy's database or a
+// dataset) opened into the file <output>; a plaintext database copy from
+// before sealing copied as it is; a `userdata-…` directory copied into
+// the directory <output> with its sealed datasets opened.
+//
+// pnpm run backup seal-local [--apply]: seals the plaintext local backups
+// taken before sealing, in place (local-seal.ts). Each is checked to open
+// to the same bytes before its plaintext is removed; a dry run (the
+// default) lists them.
 //
 // pnpm run backup fetch-ltx <directory> [lineage]: downloads the
 // continuous copy's files from the off-site copy (BACKUP_S3_*), opens them
@@ -35,7 +46,6 @@ import { objectKey } from '@socio/data/storage/keys';
 import { storageSettingsFromEnv } from '@socio/data/storage/settings';
 import { dataKeyIds, dataKeysFromEnv, parseDataKey } from '@socio/foundation/keys/data-keys';
 import { readKeyFromStdin } from '@socio/foundation/keys/key-input';
-import { openFile } from '@socio/foundation/keys/sealed-files';
 import { SecretBox } from '@socio/foundation/keys/secret-box';
 import { loadSecretFiles } from '@socio/foundation/keys/secret-files';
 
@@ -45,8 +55,8 @@ import { S3ObjectStore } from '../storage/s3-store.js';
 import { objectStores } from '../storage/services.js';
 
 import { fetchContinuousCopy, sampleContinuousCopy } from './backup-ltx.js';
-import { BACKUP_CONTEXT } from './backup-offsite.js';
-import { backupFailure, backupLine, backupSettingsFromEnv, runBackup } from './backup-service.js';
+import { backupFailure, backupLine, backupSettingsFromEnv, lock, runBackup } from './backup-service.js';
+import { openLocalBackup, sealLocalBackups } from './local-seal.js';
 import { renameUserCommand } from './rename-user.js';
 import { checkRecoveryKey } from './restore-drill.js';
 
@@ -70,15 +80,48 @@ try {
     const [command, input, output] = process.argv.slice(2);
     if (command === 'open') {
         if (!input || !output) {
-            throw new Error('Usage: backup-cli open <file.sealed> <output>.');
+            throw new Error('Usage: backup-cli open <backup> <output>.');
+        }
+        // A chunk at a time (CB-378): a database of any size opens in flat memory.
+        const opened = await openLocalBackup(keys.current ? keys : undefined, input, output);
+        console.log(
+            opened.kind === 'directory'
+                ? `Opened ${opened.opened} sealed dataset(s) and copied ${opened.copied} other file(s).`
+                : opened.opened
+                  ? 'Opened.'
+                  : 'Not sealed (taken before local backups were sealed): copied as it is.',
+        );
+    } else if (command === 'seal-local') {
+        const flags = process.argv.slice(3);
+        if (flags.some((flag) => flag !== '--apply' && flag !== '--dry-run')) {
+            throw new Error('Usage: backup-cli seal-local [--dry-run | --apply].');
         }
         if (!keys.current) {
-            throw new Error('Set DATA_ENCRYPTION_KEY to open it.');
+            throw new Error('Set DATA_ENCRYPTION_KEY: local backups are sealed with it.');
         }
-        const box = new SecretBox(keys, 'backups');
-        // A chunk at a time (CB-378): a database of any size opens in flat memory.
-        await openFile(box, input, output, BACKUP_CONTEXT);
-        console.log('Opened.');
+        const apply = flags.includes('--apply');
+        const { directory } = backupSettingsFromEnv(process.env, { dataKey: true });
+        // No backup runs meanwhile, in the app or by hand.
+        const release = apply ? lock(directory) : () => {};
+        try {
+            const result = await sealLocalBackups({ directory, keys, apply, log: (line) => console.log(line) });
+            if (!apply) {
+                console.log(
+                    result.found.length
+                        ? `${result.found.length} plaintext local backup file(s) to seal:\n${result.found.map((f) => `  ${f}`).join('\n')}\nRun again with --apply to seal them.`
+                        : 'No plaintext local backups: nothing to seal.',
+                );
+            } else {
+                console.log(
+                    `Sealed ${result.sealed.length} of ${result.found.length} file(s)${result.failed.length ? `; ${result.failed.length} kept as they are` : ''}.`,
+                );
+                if (result.failed.length) {
+                    process.exitCode = 1;
+                }
+            }
+        } finally {
+            release();
+        }
     } else if (command === 'fetch-ltx') {
         if (!input) {
             throw new Error('Usage: backup-cli fetch-ltx <directory> [lineage].');

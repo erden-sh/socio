@@ -1,4 +1,4 @@
-import { createReadStream } from 'node:fs';
+import { closeSync, createReadStream, fchmodSync, openSync, readSync, writeSync } from 'node:fs';
 import { open, rename, rm, type FileHandle } from 'node:fs/promises';
 
 import { SEALED_START, type SecretBox } from './secret-box.js';
@@ -58,6 +58,56 @@ export async function sealFile(box: SecretBox, input: string, output: string, co
         return size;
     } finally {
         await out.close();
+    }
+}
+
+/** `writeAll`, synchronously. */
+function writeAllSync(fd: number, data: Uint8Array, position?: number) {
+    let done = 0;
+    while (done < data.length) {
+        const written = writeSync(fd, data, done, data.length - done, position === undefined ? null : position + done);
+        if (written <= 0) {
+            throw Object.assign(new Error('A write stopped short.'), { code: 'EIO' });
+        }
+        done += written;
+    }
+}
+
+/**
+ * `sealFile`, synchronously: the same format, a chunk at a time, for the
+ * backup the migrations take at boot before anything else runs.
+ */
+export function sealFileSync(box: SecretBox, input: string, output: string, context: string): number {
+    const { start, cipher } = box.beginSeal(context);
+    const source = openSync(input, 'r');
+    try {
+        const out = openSync(output, 'w', 0o600);
+        try {
+            fchmodSync(out, 0o600);
+            writeAllSync(out, Buffer.concat([start, Buffer.alloc(TAG)]));
+            let size = start.length + TAG;
+            const chunk = Buffer.alloc(CHUNK);
+            for (
+                let read = readSync(source, chunk, 0, CHUNK, null);
+                read > 0;
+                read = readSync(source, chunk, 0, CHUNK, null)
+            ) {
+                const body = cipher.update(chunk.subarray(0, read));
+                writeAllSync(out, body);
+                size += body.length;
+            }
+            const last = cipher.final();
+            if (last.length) {
+                writeAllSync(out, last);
+                size += last.length;
+            }
+            writeAllSync(out, cipher.getAuthTag(), start.length);
+            return size;
+        } finally {
+            closeSync(out);
+        }
+    } finally {
+        closeSync(source);
     }
 }
 

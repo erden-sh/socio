@@ -277,7 +277,7 @@ export const FINISHED_PHASES: readonly UpdatePhase[] = ['succeeded', 'rolled_bac
 
 /** The pre-update backup the app took, by file names only. */
 export interface UpdateBackup {
-    /** `company-brain-YYYYMMDD-HHMMSS.sqlite`. */
+    /** `company-brain-YYYYMMDD-HHMMSS.sqlite.sealed`, or `.sqlite` when local backups aren't sealed. */
     database: string;
     /** `userdata-YYYYMMDD-HHMMSS`. */
     userdata: string;
