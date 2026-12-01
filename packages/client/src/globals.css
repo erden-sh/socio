@@ -19,9 +19,11 @@
  * utilities after them so app classes can extend the shared components. */
 @import '@erden-sh/ui/styles.css';
 
-/* Scan the client and the shared plugin UI (not docs, server, or tests). */
+/* Generate app and Erden UI utilities together so responsive variants sort
+ * after their unprefixed counterparts, including the sidebar’s hidden/md:flex. */
 @import 'tailwindcss' source('./');
 @source "../../plugin-ui";
+@source "../../../node_modules/@erden-sh/ui/dist/components";
 @import 'tw-animate-css';
 @import './styles/legacy-reset.css' layer(legacy);
 @import './style.css' layer(legacy);

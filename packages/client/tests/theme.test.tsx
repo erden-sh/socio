@@ -12,6 +12,7 @@ import { ThemeSegments } from '@/components/theme-toggle';
 import { DropdownMenu, DropdownMenuContent } from '@/components/ui/dropdown-menu';
 import { SidebarProvider } from '@/components/ui/sidebar';
 import { Toaster } from '@/components/ui/sonner';
+import { ShellContext, type Shell } from '@/shell/shell-context';
 import { THEME_STORAGE_KEY, ThemeProvider, useThemeChoice } from '@/shell/theme';
 
 declare global {
@@ -155,6 +156,47 @@ it('offers the theme in the account menu', () => {
     act(() => menuItem('menuitemradio', 'Light')!.click());
     expect(current.choice).toBe('light');
     expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('light');
+});
+
+it('offers color mode first and all Erden UI palettes in the account menu', () => {
+    const mutate = vi.fn<Shell['mutate']>().mockResolvedValue(true);
+    const user = { id: 'alice', name: 'Alice', role: 'admin' } as const;
+    const shell = {
+        workspace: { user, preferences: { themeId: 'cobalt' } },
+        state: { settings: { defaultThemeId: 'erden-glass' } },
+        mutate,
+    } as unknown as Shell;
+    mount(
+        <ShellContext.Provider value={shell}>
+            <SidebarProvider>
+                <NavUser user={user} onSwitchUser={() => {}} />
+            </SidebarProvider>
+        </ShellContext.Provider>,
+    );
+    keyDown(document.querySelector('[aria-label="Account: Alice"]')!, 'Enter');
+    keyDown(menuItem('menuitem', 'Theme')!, 'ArrowRight');
+
+    const options = [...document.querySelectorAll('[role="menuitemradio"]')].map((item) => item.textContent);
+    expect(options).toEqual([
+        'Light',
+        'Dark',
+        'System',
+        'Use workspace theme (Erden Glass)',
+        'Socio',
+        'People desk · Indigo',
+        'Erden',
+        'Erden Glass',
+        'Cobalt & Ice',
+        'Plum & Smoke',
+        'Clay & Graphite',
+    ]);
+    expect(menuItem('menuitemradio', 'Cobalt & Ice')!.getAttribute('aria-checked')).toBe('true');
+    act(() => menuItem('menuitemradio', 'Dark')!.click());
+    act(() => menuItem('menuitemradio', 'Plum & Smoke')!.click());
+    expect(mutate.mock.calls).toEqual([
+        ['/preferences', 'PATCH', { colorMode: 'dark' }],
+        ['/preferences', 'PATCH', { themeId: 'plum' }],
+    ]);
 });
 
 it('gives the toasts the theme', async () => {

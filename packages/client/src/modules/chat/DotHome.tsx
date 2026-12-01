@@ -399,11 +399,11 @@ function Dashboard({ dot, runs }: { dot: Dot; runs: ReturnType<typeof useDotPane
                 <SectionTitle id="dot-chats">{t('chat.dot-home:chats.title')}</SectionTitle>
                 <Tabs value={tab} onValueChange={pickTab} className="gap-3">
                     <TabsList aria-label={t('chat.dot-home:chats.tabs', { name: dot.name })}>
-                        <TabsTrigger value="active" data-slot="dot-chats-active">
+                        <TabsTrigger value="active" data-chat-tab="active">
                             {t('chat.dot-home:chats.active')}
                             <span className="text-xs text-muted-foreground">{active.length}</span>
                         </TabsTrigger>
-                        <TabsTrigger value="archived" data-slot="dot-chats-archived">
+                        <TabsTrigger value="archived" data-chat-tab="archived">
                             {t('chat.dot-home:chats.archived')}
                             <span className="text-xs text-muted-foreground">{archived.length}</span>
                         </TabsTrigger>

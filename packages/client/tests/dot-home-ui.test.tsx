@@ -331,7 +331,8 @@ it('shows only this person’s chats, goals, schedules, turns and filings with t
     // The tabs: Active, then Archived (linkable as ?tab=archived).
     const list = () => rows(host.querySelector('[role="tabpanel"][data-state="active"]'));
     expect(list()).toEqual([expect.stringContaining('Garden plan'), expect.stringContaining('Other chat')]);
-    const archivedTab = host.querySelector<HTMLElement>('[data-slot="dot-chats-archived"]')!;
+    const archivedTab = host.querySelector<HTMLElement>('[data-chat-tab="archived"]')!;
+    expect(archivedTab.dataset.slot).toBe('tabs-trigger');
     act(() => {
         archivedTab.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
     });

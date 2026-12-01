@@ -89,13 +89,22 @@ export function clientBoundaryProblems(pkg) {
         const report = (specifier, why) => problems.push(`${shown}: ${specifier} (${why})`);
         if (ASSET_FILE.test(file)) {
             for (const pattern of ASSET) {
-                for (const [, reference] of text.matchAll(pattern)) {
+                for (const [directive, reference] of text.matchAll(pattern)) {
                     if (!reference.startsWith('.')) {
                         continue;
                     }
                     const target = resolve(dirname(file), reference);
-                    // Tailwind reads classes from the plugin UI (globals.css).
-                    if (!inside(target, resolve(pkg)) && !inside(target, resolve(siblings, 'plugin-ui'))) {
+                    // Tailwind scans the declared Erden UI dependency from the root install, including in Docker.
+                    const erdenSource =
+                        shown === 'src/globals.css' &&
+                        directive.startsWith('@source') &&
+                        declared.has('@erden-sh/ui') &&
+                        target === resolve(pkg, '../../node_modules/@erden-sh/ui/dist/components');
+                    if (
+                        !inside(target, resolve(pkg)) &&
+                        !inside(target, resolve(siblings, 'plugin-ui')) &&
+                        !erdenSource
+                    ) {
                         report(reference, 'leaves the package');
                     }
                 }
