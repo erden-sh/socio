@@ -305,7 +305,7 @@ It starts the fake model (`tests/fixtures/serve-fake-model.ts`) on 4550 and one 
 build on 4351, 4352 and 4353 (`--ports` and `--model-port` pick others). Each server gets every setting
 from the script and nothing from the shell or a `.env`: PATH, its own database and backup folder in a
 temporary directory, Better Auth with `APP_ORIGIN=http://localhost:<port>`, and the fake model as its only
-provider. Each has `ada@example.test` (admin), `ben@example.test` (member), `cy@example.test`
+provider, on the default wire API (the Responses API, as production uses). Each has `ada@example.test` (admin), `ben@example.test` (member), `cy@example.test`
 (deactivated) and `opal@example.test` (operator), and is seeded through the API as Ada with the name
 "Workspace A" (B, C; Opal sets it as the branding's name too, which the app shows), the Space
 "A only", the chat "A: kickoff" with one turn ("A: smoke long", which gets the fake model's long answer)

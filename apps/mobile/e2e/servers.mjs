@@ -260,8 +260,6 @@ export function serverEnv({
         // POST /api/conversations needs (503 "Setup required" without one).
         OPENAI_BASE_URL: `http://127.0.0.1:${modelPort}/v1`,
         OPENAI_MODEL: 'fake-model',
-        // The fake model speaks Chat Completions only; unset would be the Responses API.
-        OPENAI_WIRE_API: 'chat',
         OPENAI_API_KEY: 'unused',
         TELEGRAM_BOT_TOKEN: '',
         ...(mail ? { SMTP_URL: `smtp://127.0.0.1:${mail.smtpPort}`, SMTP_FROM: 'socio@example.test' } : {}),

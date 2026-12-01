@@ -247,11 +247,11 @@ describe('servers.mjs', () => {
             DATABASE_PATH: join('/tmp/e2e/ws1', 'brain.sqlite'),
             BACKUP_DIR: join('/tmp/e2e/ws1', 'backups'),
             OPENAI_BASE_URL: 'http://127.0.0.1:4550/v1',
-            // The fake model has no Responses API.
-            OPENAI_WIRE_API: 'chat',
             OPENAI_API_KEY: 'unused',
             ROOMS_ENABLED: 'true',
         });
+        // The default wire API, the Responses API, as production uses.
+        expect(first.env).not.toHaveProperty('OPENAI_WIRE_API');
         // Built from scratch: no key from the shell.
         expect(Object.keys(first.env).filter((name) => /KEY|TOKEN/.test(name))).toEqual([
             'OPENAI_API_KEY',
