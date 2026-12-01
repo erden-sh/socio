@@ -846,6 +846,14 @@ describe('the same return completed twice', () => {
         const otherTo = new URL((await target(b, other, `r=${r}`))!);
         expect(otherTo.pathname).toBe('/later');
         expect(otherTo.searchParams.get('error')).toBe('social_nonce_invalid');
+        // The browser the flow signed in, with a binding cookie that names no
+        // flow (well-formed or not): a cookie that is there must name this flow.
+        for (const stray of ['A'.repeat(43), 'not-a-binding']) {
+            jar.cookies.set(BINDING, stray);
+            const strayTo = new URL((await target(b, jar, `r=${r}`))!);
+            expect(strayTo.searchParams.get('social_link')).toBe('nonce_invalid');
+            jar.cookies.delete(BINDING);
+        }
         // The browser the flow signed in, with another result: not this return.
         expect(await target(b, jar, 'r=x')).toBe(await target(b, other, 'r=x'));
         expect(redeems(b)).toBe(1);
@@ -1276,6 +1284,28 @@ describe('the automatic link by verified email', () => {
             expect(b.links()).toEqual([]);
             expect(b.sessions(ada.id)).toEqual({ n: 0 });
         }
+    });
+
+    it('waits off the thread for a write lock another unit took while the notice was out', async () => {
+        const b = await auto({ mailer: 'held' });
+        const ada = await b.account('ada@gmail.com', 'Ada');
+        const first = b.signInAs('google', 'google-sub-ada', vouched);
+        await b.mailAsked;
+        // Another connection takes the write lock while the email is out and
+        // commits from a timer, which runs only while the thread is free.
+        b.db.exec('BEGIN IMMEDIATE');
+        b.db.prepare('UPDATE auth_user SET name = name WHERE id = ?').run(ada.id);
+        let committed = false;
+        setTimeout(() => {
+            b.db.exec('COMMIT');
+            committed = true;
+        }, 50);
+        b.release(true);
+        const done = await first;
+        expect(committed).toBe(true);
+        expect(done.error).toBeNull();
+        expect(await b.signedIn(done.jar)).not.toBeNull();
+        expect(b.links()).toEqual([{ userId: ada.id, providerId: 'google-native', accountId: 'google-sub-ada' }]);
     });
 
     it('makes no link when the notice takes too long, nor when it is sent after', async () => {

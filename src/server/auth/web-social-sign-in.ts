@@ -339,7 +339,7 @@ export class WebSocialSignIn {
             next,
         });
         if (!row || row.usedAt !== null || row.redeemStartedAt !== null || row.expiresAt <= now) {
-            const again = this.again(row, input.result, session, now);
+            const again = this.again(row, input.binding !== undefined, input.result, session, now);
             if (again) {
                 this.deps.log('Social sign-in: a website return came again from the browser it signed in; sent on.');
                 return { ok: true, purpose: 'again', next: again.next };
@@ -484,18 +484,20 @@ export class WebSocialSignIn {
      * carries a live session, which is the very session the flow made
      * (`issued`), and the same result the flow redeemed; the flow is a
      * sign-in's and hasn't expired. The binding cookie, which the first
-     * answer cleared, is not needed; one that names another flow rules
-     * this one out. Nothing is redeemed or made: the browser is sent to the
+     * answer cleared, is not needed; one that is there must name this flow
+     * (one that names another flow, or none, rules it out). Nothing is redeemed or made: the browser is sent to the
      * flow's own `next`, checked when the flow started. Another browser, or
      * this one without that session, is refused as before.
      */
     private again(
         row: Row | undefined,
+        /** Whether the request carried a binding cookie at all. */
+        bindingGiven: boolean,
         result: string | undefined,
         session: { sessionId: string } | null,
         now: number,
     ): Row | undefined {
-        if (!session || !result) {
+        if (!session || !result || (bindingGiven && !row)) {
             return undefined;
         }
         const sessionHash = sha256(session.sessionId);

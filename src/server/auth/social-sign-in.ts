@@ -3,6 +3,7 @@ import type { DatabaseSync } from 'node:sqlite';
 
 import type { AuthContext } from 'better-auth';
 
+import { untilWritable } from '@socio/data/lock-probe';
 import { RateLimits } from '@socio/foundation/http/rate-limits';
 import { sessionAllowed, type SavedAccessPolicy, type SignInMethodId } from '@socio/shared/access-policy';
 import {
@@ -605,6 +606,7 @@ export class SocialSignIn {
             // The code's email is the notice too: without it, nothing waits.
             const { pendingId, to, challenge, code: secret, expiresAt } = found.codeFor;
             if (!(await this.sendCode(provider, to, secret))) {
+                await untilWritable(this.db);
                 atomically(this.db, () =>
                     this.db.prepare('DELETE FROM auth_social_pending_link WHERE id = ?').run(pendingId),
                 );
@@ -638,6 +640,8 @@ export class SocialSignIn {
             }),
         ]);
         clearTimeout(timer);
+        // The email took its time: wait for the write lock off the thread.
+        await untilWritable(this.db);
         const made = atomically(this.db, (): SocialRefusal | null => {
             const pending = this.db
                 .prepare('DELETE FROM auth_social_pending_link WHERE id = ? RETURNING expiresAt, linkEmail')
