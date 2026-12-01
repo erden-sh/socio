@@ -943,8 +943,8 @@ export function cappedWriter(write, max, note = '\n[preview: output cut here; th
 
 /**
  * Each preview's state for `ls`, from `docker ps` lines `label\tnames\tstate`:
- * its own container's state, `busy (build)` or `busy (tools)` when a build or
- * tool-preparation container carries its label (a lingering one included),
+ * its own container's state, `busy (build)`, `busy (tools)` or `busy (other)`
+ * when a build, tool-preparation or any other container carries its label,
  * both when there are both, and `missing` for neither (left to the caller).
  */
 export function previewStates(text) {
@@ -959,8 +959,11 @@ export function previewStates(text) {
             entry.busy.push('build');
         } else if (container.startsWith('socio-preview-tools-')) {
             entry.busy.push('tools');
-        } else {
+        } else if (container.startsWith('socio-preview-run-')) {
             entry.run = state || 'unknown';
+        } else {
+            // Anything else carrying the label: shown, so down's removing it is no surprise.
+            entry.busy.push('other');
         }
         found.set(name, entry);
     }

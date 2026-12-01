@@ -588,7 +588,7 @@ async function build(ctx, name, source) {
     log(`Installing and building in ${image.split('@')[0]} (log: ${p.buildLog})…`);
     const uid = process.getuid?.() ?? 1000;
     const gid = process.getgid?.() ?? 1000;
-    removeOrThrow(name, 'build');
+    requireFree(name, 'build');
     const started = Date.now();
     // The branch's scripts run in here: its output is kept up to 64 MB, and a
     // build that runs past SOCIO_PREVIEW_BUILD_TIMEOUT is stopped.
@@ -705,7 +705,7 @@ async function startContainer(ctx, record) {
         COPILOTKIT_TELEMETRY_DISABLED: 'true',
         COPILOTKIT_TELEMETRY_SAMPLE_RATE: '0',
     };
-    removeOrThrow(record.name, 'run');
+    requireFree(record.name, 'run');
     let output = '';
     const envFiles = [p.secrets, ...(record.modelEnv ? [writeModelEnv(ctx, record.name, record.modelEnv)] : [])];
     // Tracked before it is launched, and launched without blocking: a signal
@@ -905,15 +905,118 @@ function removeOwned(name, kind) {
         : undefined;
 }
 
-/** Removes the preview's objects of these kinds, in order, stopping at the first failure. */
-function removeOrThrow(name, ...kinds) {
-    for (const kind of kinds) {
-        const failure = removeConfirmed(name, kind);
-        if (failure) {
+/**
+ * Everything that carries the preview's label, found by listing (never by a
+ * list of names): `[{ type: 'container' | 'volume', object }]`, containers
+ * first. Throws when Docker can't list them, so no state is deleted then.
+ */
+function labeledObjects(name) {
+    const filter = `label=${LABEL}=${name}`;
+    const containers = dockerRaw(['ps', '-a', '--filter', filter, '--format', '{{.Names}}']);
+    const volumes = dockerRaw(['volume', 'ls', '--filter', filter, '--format', '{{.Name}}']);
+    for (const result of [containers, volumes]) {
+        if (result.status !== 0) {
             throw new Error(
-                `Could not remove preview ${name}'s ${kind === 'data' ? 'data volume' : `${kind} container`}: ${failure}.`,
+                `Docker could not list what carries ${LABEL}=${name} (${lastLine(result.stderr, result.status)}); nothing was changed.`,
             );
         }
+    }
+    const lines = (text) =>
+        text
+            .split('\n')
+            .map((line) => line.trim())
+            .filter(Boolean);
+    return [
+        ...lines(containers.stdout).map((object) => ({ type: 'container', object })),
+        ...lines(volumes.stdout).map((object) => ({ type: 'volume', object })),
+    ];
+}
+
+/** Whose a container or volume is, by its preview label: absent, ours, foreign or failed. */
+function objectOwner(type, object, name) {
+    const result = dockerRaw(
+        type === 'volume'
+            ? ['volume', 'inspect', '--format', `{{index .Labels "${LABEL}"}}`, object]
+            : ['inspect', '--type', 'container', '--format', `{{index .Config.Labels "${LABEL}"}}`, object],
+    );
+    return { who: ownership(result.status, result.stderr, result.stdout, name), result };
+}
+
+/** Removes one labeled object after checking it is the preview's, and confirms it is gone. Returns why not, or undefined. */
+function removeLabeled({ type, object }, name) {
+    const before = objectOwner(type, object, name);
+    if (before.who === 'absent') {
+        return undefined;
+    }
+    if (before.who !== 'ours') {
+        return before.who === 'foreign'
+            ? `${object} no longer carries ${LABEL}=${name}: not touched`
+            : `docker could not inspect ${object}: ${lastLine(before.result.stderr, before.result.status)}`;
+    }
+    const args = type === 'volume' ? ['volume', 'rm', '-f', object] : ['rm', '-f', object];
+    const removed = dockerRaw(args);
+    if (removalOutcome(removed.status, removed.stderr) === 'failed') {
+        return `docker ${args.join(' ')}: ${lastLine(removed.stderr, removed.status)}`;
+    }
+    const after = objectOwner(type, object, name);
+    return after.who === 'absent' ? undefined : `${object} is still there after removal (${after.who})`;
+}
+
+/**
+ * Removes everything carrying the preview's label (containers, then
+ * volumes, or only containers), each checked as the preview's and confirmed
+ * gone, then lists again to confirm nothing is left. Returns the failures.
+ */
+function removeAllLabeled(name, { volumes = true, keep = [] } = {}) {
+    let objects;
+    try {
+        objects = labeledObjects(name);
+    } catch (error) {
+        return [error.message];
+    }
+    const chosen = objects.filter(({ type, object }) => (volumes || type === 'container') && !keep.includes(object));
+    const failures = [];
+    for (const type of ['container', 'volume']) {
+        for (const item of chosen.filter((entry) => entry.type === type)) {
+            const failure = removeLabeled(item, name);
+            if (failure) {
+                failures.push(failure);
+            }
+        }
+        if (failures.length) {
+            return failures; // no volume goes while a container may still use it
+        }
+    }
+    try {
+        const left = labeledObjects(name).filter(
+            ({ type, object }) => (volumes || type === 'container') && !keep.includes(object),
+        );
+        return left.map(({ object }) => `${object} still carries ${LABEL}=${name}`);
+    } catch (error) {
+        return [error.message];
+    }
+}
+
+/** Throws the failures of a removal, naming the preview and what was kept. */
+function throwIfFailed(name, failures, kept) {
+    if (failures.length) {
+        throw new Error(`Could not remove what carries preview ${name}'s label (${kept}):\n- ${failures.join('\n- ')}`);
+    }
+}
+
+/**
+ * Before creating something under one of the names this command uses: the
+ * name must be free. Something there (a preview's leftover, or anything
+ * else) stops the command; it is never reused or replaced.
+ */
+function requireFree(name, kind) {
+    const { who, result } = owner(name, kind);
+    if (who !== 'absent') {
+        throw new Error(
+            who === 'failed'
+                ? `Docker could not check ${KINDS[kind].object(name)} (${lastLine(result.stderr, result.status)}).`
+                : `${KINDS[kind].object(name)} already exists (${who === 'ours' ? 'a leftover of this preview' : "not this preview's"}): \`pnpm preview down ${name}\` removes a leftover.`,
+        );
     }
 }
 
@@ -923,6 +1026,10 @@ function removeOrThrow(name, ...kinds) {
  * never be replaced under it.
  */
 function rotateSecrets(ctx, name) {
+    // No volume with its label, whatever its name, and its own volume name free.
+    if (labeledObjects(name).some(({ type }) => type === 'volume')) {
+        throw new Error(`A volume carrying ${LABEL}=${name} still exists, so its keys are kept.`);
+    }
     const { who, result } = owner(name, 'data');
     if (who !== 'absent') {
         throw new Error(
@@ -952,8 +1059,8 @@ function createVolume(name) {
  */
 function removeEverything(ctx, name) {
     const p = paths(ctx, name);
-    // Confirmed gone by name and label before any of its files go.
-    const failures = ['build', 'run', 'data'].map((kind) => removeConfirmed(name, kind)).filter(Boolean);
+    // Everything carrying its label, whatever its kind or name, confirmed gone before any of its files go.
+    const failures = removeAllLabeled(name);
     if (failures.length) {
         throw new Error(
             `Could not remove preview ${name}; its record and files are kept, so \`pnpm preview down ${name}\` can try again:\n- ${failures.join('\n- ')}`,
@@ -1018,11 +1125,15 @@ async function up(ctx, target, options) {
         }
         // A container or volume left from an earlier preview of this name may
         // still use its folders: nothing is reused or replaced under it.
-        const left = ['run', 'build', 'data'].filter((kind) => owner(name, kind).who !== 'absent');
+        const left = labeledObjects(name);
         if (left.length) {
             throw new UsageError(
-                `Preview ${name} left ${left.map((kind) => KINDS[kind].object(name)).join(', ')} behind: \`pnpm preview down ${name}\` first.`,
+                `Preview ${name} left ${left.map(({ object }) => object).join(', ')} behind: \`pnpm preview down ${name}\` first.`,
             );
+        }
+        // The names it will create must be free too (something without the label may hold one).
+        for (const kind of ['run', 'build', 'data']) {
+            requireFree(name, kind);
         }
         const records = readRecords(ctx.state, log);
         // Leftover containers whose record is gone count too.
@@ -1105,8 +1216,15 @@ async function update(ctx, name) {
         if (source.sha === record.sha && source.kind !== 'local') {
             log(`${name} is already on ${source.sha.slice(0, 9)}: rebuilding anyway.`);
         }
+        // Leftovers of an earlier command (a build or tool container) go first; the preview keeps running.
+        throwIfFailed(
+            name,
+            removeAllLabeled(name, { volumes: false, keep: [containerName(name)] }),
+            'Nothing was changed.',
+        );
         const built = await build(ctx, name, source);
-        removeOrThrow(name, 'run');
+        // Every container carrying its label is gone before its app folder is replaced; the data stays.
+        throwIfFailed(name, removeAllLabeled(name, { volumes: false }), 'Its app folder and data are kept.');
         swapApp(ctx, name, built);
         const next = makeRecord({
             ...record,
@@ -1126,8 +1244,8 @@ async function reset(ctx, name, options) {
     requireDocker();
     await withLock(ctx, `reset ${name}`, async () => {
         const record = requireRecord(ctx, name);
-        // Check both before changing anything: a volume that isn't this
-        // preview's, or that Docker can't inspect, stops the reset here.
+        // Before changing anything: the names reset will create again must
+        // not be held by something that isn't this preview's.
         for (const kind of ['run', 'data']) {
             const { who, result } = owner(name, kind);
             if (who === 'foreign' || who === 'failed') {
@@ -1136,14 +1254,13 @@ async function reset(ctx, name, options) {
                 );
             }
         }
-        removeOrThrow(name, 'run');
-        try {
-            removeOrThrow(name, 'data');
-        } catch (error) {
-            throw new Error(
-                `${error.message}\nIts data and keys are kept; \`pnpm preview update ${name}\` starts it again on them.`,
-            );
-        }
+        // Everything carrying its label: containers first (any kind), then volumes.
+        throwIfFailed(name, removeAllLabeled(name, { volumes: false }), 'Its data and keys are kept.');
+        throwIfFailed(
+            name,
+            removeAllLabeled(name),
+            `Its data and keys are kept; \`pnpm preview update ${name}\` starts it again on them.`,
+        );
         rotateSecrets(ctx, name);
         createVolume(name);
         const next = makeRecord({ ...record, updated: new Date().toISOString() });
@@ -1164,13 +1281,18 @@ async function down(ctx, name) {
         const known = !!readRecord(ctx.state, name);
         const p = paths(ctx, name);
         const leftovers =
-            [p.dir, p.secrets, p.credentials].some((path) => existsSync(path)) ||
-            ['run', 'build', 'data'].some((kind) => owner(name, kind).who !== 'absent');
+            [p.dir, p.secrets, p.credentials].some((path) => existsSync(path)) || labeledObjects(name).length > 0;
         if (!known && !leftovers) {
             throw new UsageError(`No preview "${name}" here: \`pnpm preview ls\` lists them.`);
         }
         removeEverything(ctx, name);
-        log(`Removed preview ${name}: its container, data and files.`);
+        log(`Removed preview ${name}: everything carrying its label, and its files.`);
+        // Not found by name, never removed by name: say what holds one of its names without its label.
+        for (const kind of ['run', 'build', 'data']) {
+            if (owner(name, kind).who === 'foreign') {
+                console.error(`${KINDS[kind].object(name)} exists without ${LABEL}=${name}: left alone.`);
+            }
+        }
     });
 }
 

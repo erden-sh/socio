@@ -511,14 +511,24 @@ for last; do :; done
 case "$1" in
 version) echo 27.0.0 ;;
 ps)
-    for name in $FAKE_LABELS; do echo "$name"; done
     case "$*" in
-    *.Names*)
-        for file in "$objects"/socio-preview-*; do
+    *label=sh.socio.preview=*)
+        # docker ps -a --filter label=sh.socio.preview=NAME --format {{.Names}}: containers only.
+        want=""
+        for arg in "$@"; do case "$arg" in label=sh.socio.preview=*) want=\${arg#label=sh.socio.preview=} ;; esac; done
+        for file in "$objects"/*; do
             [ -f "$file" ] || continue
-            case "\${file##*/}" in socio-preview-data-*) continue ;; esac
+            case "\${file##*/}" in socio-preview-data-*|*-vol) continue ;; esac
+            [ "$(cat "$file")" = "$want" ] && echo "\${file##*/}"
+        done ;;
+    *.Names*)
+        for name in $FAKE_LABELS; do echo "$name"; done
+        for file in "$objects"/*; do
+            [ -f "$file" ] || continue
+            case "\${file##*/}" in socio-preview-data-*|*-vol) continue ;; esac
             printf '%s\t%s\trunning\n' "$(cat "$file")" "\${file##*/}"
         done ;;
+    *) for name in $FAKE_LABELS; do echo "$name"; done ;;
     esac ;;
 inspect)
     case "$*" in
@@ -537,6 +547,14 @@ rm)
 logs) ;;
 volume)
     case "$2" in
+    ls)
+        # docker volume ls --filter label=sh.socio.preview=NAME --format {{.Name}}: volumes only.
+        want=""
+        for arg in "$@"; do case "$arg" in label=sh.socio.preview=*) want=\${arg#label=sh.socio.preview=} ;; esac; done
+        for file in "$objects"/socio-preview-data-* "$objects"/*-vol; do
+            [ -f "$file" ] || continue
+            [ "$(cat "$file")" = "$want" ] && echo "\${file##*/}"
+        done ;;
     inspect)
         if [ -f "$objects/$last" ]; then cat "$objects/$last"; else echo "Error response from daemon: volume $last not found" >&2; exit 1; fi ;;
     rm)
@@ -982,15 +1000,79 @@ exit 0
         expect(dockerLog()).not.toMatch(/^(rm|volume rm|run) /m);
     });
 
-    it('down leaves alone a container of the preview’s name without its label, and keeps the record', () => {
+    it('down leaves alone a container of the preview’s name without its label, and says so', () => {
         const { state, cli, object, dockerLog } = setup('ok');
         object('socio-preview-run-feature', 'feature-build');
         writeRecord(state, record({ name: 'feature', pr: null }));
         const result = cli('down', 'feature');
-        expect(result.status).toBe(1);
-        expect(result.stderr).toMatch(/socio-preview-run-feature exists without the label sh\.socio\.preview=feature/);
+        expect(result.status).toBe(0);
+        expect(result.stderr).toMatch(
+            /socio-preview-run-feature exists without sh\.socio\.preview=feature: left alone/,
+        );
         expect(dockerLog()).not.toMatch(/^rm -f socio-preview-run-feature$/m);
-        expect(readRecord(state, 'feature')).toBeDefined();
+        expect(existsSync(join(root, 'objects', 'socio-preview-run-feature'))).toBe(true);
+    });
+
+    it('down finds a leftover tools container by its label and removes it before the record', () => {
+        const { state, cli, object, dockerLog } = setup('ok');
+        object('socio-preview-tools-4a9c340841da04cffd2e', 'pr-7');
+        object('socio-preview-run-pr-7', 'pr-7');
+        object('socio-preview-data-pr-7', 'pr-7');
+        writeRecord(state, record());
+        const result = cli('down', '7');
+        expect(result.status, result.stderr).toBe(0);
+        expect(dockerLog()).toMatch(/^rm -f socio-preview-tools-4a9c340841da04cffd2e$/m);
+        expect(readdirSync(join(root, 'objects'))).toEqual([]);
+        expect(readRecord(state, 'pr-7')).toBeUndefined();
+    });
+
+    it('down removes an unknown container and volume that carry the label, whatever their names', () => {
+        const { state, cli, object } = setup('ok');
+        object('something-else', 'pr-7');
+        object('scratch-vol', 'pr-7');
+        object('not-ours', 'pr-8');
+        writeRecord(state, record());
+        const result = cli('down', '7');
+        expect(result.status, result.stderr).toBe(0);
+        expect(readdirSync(join(root, 'objects'))).toEqual(['not-ours']);
+        expect(readRecord(state, 'pr-7')).toBeUndefined();
+    });
+
+    it('down keeps the record and files when something carrying the label can’t be removed', () => {
+        const { state, cli, object } = setup('build-stuck');
+        object('socio-preview-build-pr-7', 'pr-7');
+        writeRecord(state, record());
+        mkdirSync(join(root, 'work', 'previews', 'pr-7', 'app'), { recursive: true });
+        const result = cli('down', '7');
+        expect(result.status).toBe(1);
+        expect(result.stderr).toMatch(/record and files are kept/);
+        expect(readRecord(state, 'pr-7')).toBeDefined();
+        expect(existsSync(join(root, 'work', 'previews', 'pr-7', 'app'))).toBe(true);
+    });
+
+    it('prune, reset, update and up all find leftovers by label', () => {
+        const { state, cli, object, dockerLog } = setup('ok');
+        // up: refuses a name whose leftovers carry its label, whatever they are called.
+        object('mystery', 'feat');
+        const up = cli('up', '--ref', 'main', '--name', 'feat');
+        expect(up.status).toBe(2);
+        expect(up.stderr).toMatch(/left mystery behind/);
+        // prune: removes a due preview's labeled extras before its record.
+        object('extra-for-pr-7', 'pr-7');
+        writeRecord(state, record({ created: new Date(Date.now() - 100 * HOUR).toISOString() }));
+        const pruned = cli('prune', '--no-gh');
+        expect(pruned.status, pruned.stderr).toBe(0);
+        expect(existsSync(join(root, 'objects', 'extra-for-pr-7'))).toBe(false);
+        expect(readRecord(state, 'pr-7')).toBeUndefined();
+        // reset: removes labeled extras (containers, then volumes) before new keys.
+        object('extra-for-pr-9', 'pr-9');
+        object('extra-pr-9-vol', 'pr-9');
+        writeRecord(state, record({ name: 'pr-9', pr: 9 }));
+        mkdirSync(join(root, 'work', 'previews', 'pr-9', 'app'), { recursive: true });
+        cli('reset', '9', '--no-seed');
+        expect(existsSync(join(root, 'objects', 'extra-for-pr-9'))).toBe(false);
+        expect(existsSync(join(root, 'objects', 'extra-pr-9-vol'))).toBe(false);
+        expect(dockerLog()).toMatch(/rm -f extra-for-pr-9[\s\S]*volume rm -f extra-pr-9-vol[\s\S]*volume create/);
     });
 });
 
@@ -1345,12 +1427,13 @@ describe('ls states', () => {
                 'feat\tsocio-preview-build-feat\trunning',
                 'feat\tsocio-preview-tools-abc\trunning',
                 'old\tsocio-preview-run-old\texited',
+                'old\tsomething-else\tcreated',
                 '',
             ].join('\n'),
         );
         expect(states.get('pr-7')).toBe('running, busy (build)');
         expect(states.get('feat')).toBe('busy (build), busy (tools)');
-        expect(states.get('old')).toBe('exited');
+        expect(states.get('old')).toBe('exited, busy (other)');
         expect(states.has('')).toBe(false);
     });
 
