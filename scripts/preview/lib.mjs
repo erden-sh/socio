@@ -327,6 +327,9 @@ export function loadSettings(env, fileValues = {}, cpus = 4) {
         host: get('SOCIO_PREVIEW_HOST') || 'localhost',
         publicUrl,
         remote: get('SOCIO_PREVIEW_REMOTE') || 'origin',
+        pids: number('SOCIO_PREVIEW_PIDS', 2048, 64),
+        buildPids: number('SOCIO_PREVIEW_BUILD_PIDS', 4096, 64),
+        buildTimeoutMs: parseDuration(get('SOCIO_PREVIEW_BUILD_TIMEOUT') || '45m'),
         cpus: get('SOCIO_PREVIEW_CPUS') || '4',
         memory: get('SOCIO_PREVIEW_MEMORY') || '4g',
         buildCpus: get('SOCIO_PREVIEW_BUILD_CPUS') || '4',
@@ -387,7 +390,8 @@ export function isRecord(value) {
  * when the preview isn't a PR's), then the rest. No secrets go in it.
  */
 export function makeRecord(fields) {
-    const record = { ...fields, pr: fields.pr ?? null };
+    // id: this preview's identity, so a later command can tell it from another of the same name.
+    const record = { ...fields, pr: fields.pr ?? null, id: fields.id ?? secret(9) };
     const ordered = Object.fromEntries(RECORD_KEYS.map((key) => [key, record[key]]));
     const rest = Object.fromEntries(Object.entries(record).filter(([key]) => !RECORD_KEYS.includes(key)));
     const result = { ...ordered, ...rest };
@@ -777,4 +781,150 @@ export function readTreeFile(root, name, max = 1024 * 1024) {
     } finally {
         closeSync(fd);
     }
+}
+
+/**
+ * Limits and hardening every container the command starts gets: its user,
+ * no capabilities, no new privileges, CPU, memory (swap included), a
+ * process limit (a fork bomb in a branch's scripts stops there, not at the
+ * host's process table) and capped Docker logs.
+ */
+export function hardening({ user, cpus, memory, pids }) {
+    for (const [key, value] of Object.entries({ user, cpus, memory, pids })) {
+        if (value === undefined || value === null || String(value) === '' || String(value) === '0') {
+            throw new Error(`A container needs a ${key} limit.`);
+        }
+    }
+    return [
+        '--user',
+        user,
+        '--cap-drop',
+        'ALL',
+        '--security-opt',
+        'no-new-privileges',
+        '--cpus',
+        String(cpus),
+        '--memory',
+        String(memory),
+        '--memory-swap',
+        String(memory),
+        '--pids-limit',
+        String(pids),
+        '--log-opt',
+        'max-size=10m',
+        '--log-opt',
+        'max-file=2',
+    ];
+}
+
+/** The tool-preparation container: the trusted image, pnpm's spec, the staging folder; nothing else. */
+export function toolsArgs({ user, image, staging, spec, corepack = COREPACK_VERSION }) {
+    return [
+        'run',
+        '--rm',
+        ...hardening({ user, cpus: '1', memory: '1g', pids: 512 }),
+        '-e',
+        'HOME=/tools/tmp',
+        '-e',
+        'npm_config_cache=/tools/tmp/npm-cache',
+        '-e',
+        'npm_config_update_notifier=false',
+        '-e',
+        'COREPACK_HOME=/tools/corepack',
+        '-e',
+        'COREPACK_ENABLE_DOWNLOAD_PROMPT=0',
+        '-e',
+        `PNPM_SPEC=${spec}`,
+        '-v',
+        `${staging}:/tools`,
+        image,
+        'sh',
+        '-c',
+        `npm install -g --prefix /tools/tmp/npm-global --no-fund --no-audit --ignore-scripts corepack@${corepack} >/dev/null && /tools/tmp/npm-global/bin/corepack install -g "$PNPM_SPEC"`,
+    ];
+}
+
+/** The build container: the branch's install and build scripts run here. */
+export function buildArgs({ name, user, image, settings, commit, mounts }) {
+    return [
+        'run',
+        '--rm',
+        '--name',
+        buildContainerName(name),
+        '--label',
+        `${BUILD_LABEL}=${name}`,
+        ...hardening({ user, cpus: settings.buildCpus, memory: settings.buildMemory, pids: settings.buildPids }),
+        '-e',
+        `APP_COMMIT=${commit}`,
+        ...mounts,
+        image,
+        'sh',
+        '/work/build.sh',
+    ];
+}
+
+/** The preview's own container: the built app read-only, its labeled volume, its port. */
+export function runArgs({ name, image, settings, port, app, envFiles, env }) {
+    return [
+        'run',
+        '--detach',
+        '--name',
+        containerName(name),
+        '--label',
+        `${LABEL}=${name}`,
+        '--restart',
+        'unless-stopped',
+        ...hardening({ user: '1000:1000', cpus: settings.cpus, memory: settings.memory, pids: settings.pids }),
+        '--publish',
+        `${settings.bind}:${port}:4310`,
+        '--volume',
+        `${volumeName(name)}:/home/node`,
+        '--volume',
+        `${app}:/app:ro`,
+        '--workdir',
+        '/app',
+        ...envFiles.flatMap((file) => ['--env-file', file]),
+        ...Object.entries(env).flatMap(([key, value]) => ['--env', `${key}=${value}`]),
+        image,
+        'node',
+        'dist/server/server/index.js',
+    ];
+}
+
+/**
+ * Whether a preview `prune` chose is still the same preview, and still due,
+ * right before it is removed (under the lock): another command, or a
+ * hand-edited record, may have replaced it since. Returns `{ reason }` to go
+ * ahead, or `{ skip }` with why not.
+ */
+export function recheckPrunable(chosen, current, options) {
+    if (!isRecord(current)) {
+        return { skip: 'its record is gone or is no longer one this command made' };
+    }
+    if ((current.id ?? null) !== (chosen.id ?? null) || current.created !== chosen.created) {
+        return { skip: 'it was replaced by another preview of the same name' };
+    }
+    const [again] = selectPrunable([current], options);
+    return again ? { reason: again.reason } : { skip: 'it is no longer due' };
+}
+
+/** Appends at most `max` bytes in all to a file descriptor; says once when the rest is dropped. */
+export function cappedWriter(write, max, note = '\n[preview: output cut here; the rest was not kept]\n') {
+    let written = 0;
+    let cut = false;
+    return (chunk) => {
+        if (cut) {
+            return;
+        }
+        const room = max - written;
+        if (chunk.length <= room) {
+            written += chunk.length;
+            write(chunk);
+            return;
+        }
+        write(chunk.subarray(0, room));
+        write(Buffer.from(note));
+        written = max;
+        cut = true;
+    };
 }

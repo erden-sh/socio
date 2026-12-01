@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import {
     chmodSync,
     existsSync,
@@ -18,7 +18,13 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import {
     activePreviews,
+    buildArgs,
     buildContainerName,
+    cappedWriter,
+    hardening,
+    recheckPrunable,
+    runArgs,
+    toolsArgs,
     chosenNameError,
     reservedName,
     isExternal,
@@ -61,6 +67,7 @@ import {
     writeRecord,
     type PreviewRecord,
 } from '../scripts/preview/lib.mjs';
+import { readJson } from '../scripts/preview/seed.mjs';
 
 // `pnpm preview` (scripts/preview/preview.mjs): the parts that need no
 // Docker, git or network, and the command itself against a stand-in
@@ -565,7 +572,37 @@ exit 0
         };
         const dockerLog = () =>
             existsSync(join(root, 'docker.log')) ? readFileSync(join(root, 'docker.log'), 'utf8') : '';
-        return { state, cli, object, dockerLog };
+        /** Starts the command without waiting; resolves once its output matches `ready`. */
+        const start = (ready: RegExp, ...args: string[]) => {
+            const child = spawn(
+                process.execPath,
+                [join(import.meta.dirname, '..', 'scripts', 'preview', 'preview.mjs'), ...args],
+                {
+                    env,
+                },
+            );
+            let stdout = '';
+            let stderr = '';
+            child.stdout.on('data', (chunk) => (stdout += chunk));
+            child.stderr.on('data', (chunk) => (stderr += chunk));
+            const exited = new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve) =>
+                child.on('close', (status) => resolve({ status, stdout, stderr })),
+            );
+            const waiting = new Promise<void>((resolve, reject) => {
+                const timer = setInterval(() => {
+                    if (ready.test(stdout)) {
+                        clearInterval(timer);
+                        resolve();
+                    }
+                }, 50);
+                void exited.then(() => {
+                    clearInterval(timer);
+                    reject(new Error(`exited before ${ready}: ${stdout}${stderr}`));
+                });
+            });
+            return { waiting, exited };
+        };
+        return { state, cli, object, dockerLog, start };
     };
     const record = (fields: Partial<PreviewRecord> = {}) =>
         makeRecord({
@@ -675,6 +712,62 @@ exit 0
         expect(result.stderr).toMatch(/Nothing was changed/);
         expect(readFileSync(file, 'utf8')).toMatch(/old-key/);
         expect(dockerLog()).not.toMatch(/^(rm|volume rm|run|volume create) /m);
+    });
+
+    it('prune keeps a preview that was replaced while it waited for the lock', async () => {
+        const { state, start, dockerLog } = setup('ok');
+        writeRecord(state, record({ name: 'pr-7', created: new Date(Date.now() - 100 * HOUR).toISOString() }));
+        // Another command holds the lock: this test process, which is alive.
+        mkdirSync(state, { recursive: true });
+        writeFileSync(join(state, 'lock'), `${process.pid} test\n`);
+        const pruning = start(/Waiting for another preview command/, 'prune', '--no-gh');
+        await pruning.waiting;
+        // Meanwhile pr-7 becomes an external record, then the lock is released.
+        const file = join(recordsDir(state), 'pr-7.json');
+        const external = JSON.stringify({ name: 'pr-7', port: 47100, url: 'https://preview-pr-7.example.com' });
+        writeFileSync(file, external);
+        rmSync(join(state, 'lock'));
+        const result = await pruning.exited;
+        expect(result.status).toBe(0);
+        expect(result.stdout).toMatch(/Kept pr-7: its record is gone or is no longer one this command made/);
+        expect(readFileSync(file, 'utf8')).toBe(external);
+        expect(dockerLog()).not.toMatch(/^(rm|volume rm) /m);
+    }, 20_000);
+
+    it('prune keeps a preview recreated under the same name while it waited', async () => {
+        const { state, start, dockerLog } = setup('ok');
+        writeRecord(state, record({ name: 'pr-7', created: new Date(Date.now() - 100 * HOUR).toISOString() }));
+        mkdirSync(state, { recursive: true });
+        writeFileSync(join(state, 'lock'), `${process.pid} test\n`);
+        const pruning = start(/Waiting for another preview command/, 'prune', '--no-gh');
+        await pruning.waiting;
+        writeRecord(state, record({ name: 'pr-7' })); // a new preview: new id, made now
+        rmSync(join(state, 'lock'));
+        const result = await pruning.exited;
+        expect(result.status).toBe(0);
+        expect(result.stdout).toMatch(/Kept pr-7: it was replaced by another preview of the same name/);
+        expect(readRecord(state, 'pr-7')).toBeDefined();
+        expect(dockerLog()).not.toMatch(/^(rm|volume rm) /m);
+    }, 20_000);
+
+    it('takes over a lock whose holder died, and leaves no lock behind', () => {
+        const { state, cli } = setup('absent');
+        writeRecord(state, record());
+        mkdirSync(state, { recursive: true });
+        // A pid that can't be running: above the kernel's pid_max.
+        writeFileSync(join(state, 'lock'), '4194399 dead\n');
+        const result = cli('down', '7');
+        expect(result.status).toBe(0);
+        expect(readdirSync(state).filter((file) => file.startsWith('lock'))).toEqual([]);
+    });
+
+    it('ls says states are unknown, and fails, when Docker doesn’t answer', () => {
+        const { state, cli } = setup('daemon-down');
+        writeRecord(state, record());
+        const result = cli('ls');
+        expect(result.status).toBe(1);
+        expect(result.stderr).toMatch(/states are unknown/);
+        expect(result.stdout).toMatch(/pr-7\s+#7\s+\S+\s+unknown/);
     });
 
     it('never takes the shared tools for a preview named tools', () => {
@@ -880,5 +973,126 @@ describe('one reading of a bare number', () => {
         expect(targetName('123')).toBe('pr-123');
         expect(parseArgs(['reset', '123']).target).toBe('pr-123');
         expect(parseArgs(['down', 'ref-123']).target).toBe('ref-123');
+    });
+});
+
+describe('limits on every container', () => {
+    const settings = loadSettings({}, {}, 8);
+    const kinds = {
+        tools: toolsArgs({
+            user: '1000:1000',
+            image: NODE_IMAGE,
+            staging: '/w/tools/.staging-x',
+            spec: 'pnpm@10.15.0',
+        }),
+        build: buildArgs({
+            name: 'pr-7',
+            user: '1000:1000',
+            image: NODE_IMAGE,
+            settings,
+            commit: 'abc',
+            mounts: ['-v', '/w/src:/work/src:ro'],
+        }),
+        run: runArgs({
+            name: 'pr-7',
+            image: NODE_IMAGE,
+            settings,
+            port: 47100,
+            app: '/w/previews/pr-7/app',
+            envFiles: ['/s/secrets/pr-7.env'],
+            env: { PORT: '4310' },
+        }),
+    };
+    const value = (args: string[], flag: string) => args[args.indexOf(flag) + 1];
+
+    for (const [kind, args] of Object.entries(kinds)) {
+        it(`limits and hardens the ${kind} container`, () => {
+            expect(Number(value(args, '--pids-limit'))).toBeGreaterThan(0);
+            expect(Number(value(args, '--pids-limit'))).toBeLessThanOrEqual(4096);
+            expect(Number(value(args, '--cpus'))).toBeGreaterThan(0);
+            expect(value(args, '--memory')).toMatch(/^\d+[kmg]$/);
+            expect(value(args, '--memory-swap')).toBe(value(args, '--memory'));
+            expect(value(args, '--cap-drop')).toBe('ALL');
+            expect(value(args, '--security-opt')).toBe('no-new-privileges');
+            expect(value(args, '--user')).toMatch(/^\d+:\d+$/);
+            expect(args.filter((arg) => arg.startsWith('max-'))).toEqual(['max-size=10m', 'max-file=2']);
+            expect(args.join(' ')).not.toMatch(/docker\.sock|--privileged|--network[= ]host/);
+            // The image is the trusted one, right where docker run expects it.
+            expect(args).toContain(NODE_IMAGE);
+        });
+    }
+
+    it('takes the preview’s process limits from the settings and refuses none', () => {
+        const custom = loadSettings({ SOCIO_PREVIEW_PIDS: '512', SOCIO_PREVIEW_BUILD_PIDS: '1024' });
+        expect(
+            value(
+                runArgs({ name: 'x', image: 'i', settings: custom, port: 1, app: '/a', envFiles: [], env: {} }),
+                '--pids-limit',
+            ),
+        ).toBe('512');
+        expect(
+            value(
+                buildArgs({ name: 'x', user: '1:1', image: 'i', settings: custom, commit: 'c', mounts: [] }),
+                '--pids-limit',
+            ),
+        ).toBe('1024');
+        expect(() => loadSettings({ SOCIO_PREVIEW_PIDS: '0' })).toThrow(/SOCIO_PREVIEW_PIDS/);
+        expect(() => hardening({ user: '1:1', cpus: '1', memory: '1g', pids: '' })).toThrow(/pids limit/);
+    });
+});
+
+describe('prune, again under the lock', () => {
+    const now = Date.parse('2026-12-01T12:00:00Z');
+    const old = makeRecord({
+        name: 'pr-7',
+        ref: 'x',
+        sha: 'a'.repeat(40),
+        port: 47100,
+        url: 'http://localhost:47100',
+        created: new Date(now - 100 * HOUR).toISOString(),
+        pr: 7,
+    });
+    const options = { now, ttlMs: 72 * HOUR };
+
+    it('goes ahead only for the same preview, still due', () => {
+        expect(recheckPrunable(old, { ...old }, options)).toEqual({ reason: 'older than 3d' });
+        expect(recheckPrunable(old, undefined, options).skip).toMatch(/gone/);
+        expect(recheckPrunable(old, { name: 'pr-7', port: 47100 }, options).skip).toMatch(
+            /no longer one this command made/,
+        );
+        expect(recheckPrunable(old, { ...old, id: 'other' }, options).skip).toMatch(/replaced/);
+        expect(recheckPrunable(old, { ...old, created: new Date(now).toISOString() }, options).skip).toMatch(
+            /replaced/,
+        );
+        const merged = recheckPrunable(
+            old,
+            { ...old },
+            { now, ttlMs: 1000 * HOUR, prStates: new Map([[7, 'MERGED']]) },
+        );
+        expect(merged).toEqual({ reason: 'PR #7 is merged' });
+        expect(recheckPrunable(old, { ...old }, { now, ttlMs: 1000 * HOUR }).skip).toMatch(/no longer due/);
+    });
+
+    it('gives every record an identity of its own', () => {
+        expect(old.id).toMatch(/^[\w-]{12}$/);
+        expect(makeRecord({ ...old, id: undefined }).id).not.toBe(old.id);
+        expect(makeRecord({ ...old }).id).toBe(old.id);
+    });
+});
+
+describe('output and answers from the branch', () => {
+    it('keeps at most the cap of a build’s output', () => {
+        const kept: Buffer[] = [];
+        const write = cappedWriter((chunk) => kept.push(chunk), 10, '[cut]');
+        write(Buffer.from('12345'));
+        write(Buffer.from('67890abc'));
+        write(Buffer.from('more'));
+        expect(Buffer.concat(kept).toString()).toBe('1234567890[cut]');
+    });
+
+    it('reads at most 4 MB of a preview’s answer', async () => {
+        expect(await readJson(new Response('{"ok":true}'))).toEqual({ ok: true });
+        expect(await readJson(new Response('x'.repeat(100)), 10)).toEqual({});
+        expect(await readJson(new Response('not json'))).toEqual({});
     });
 });

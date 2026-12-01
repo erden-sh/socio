@@ -31,6 +31,9 @@ export interface Settings {
     buildMemory: string;
     workDir: string | undefined;
     images: string[];
+    pids: number;
+    buildPids: number;
+    buildTimeoutMs: number;
 }
 
 export const COMMANDS: string[];
@@ -114,3 +117,39 @@ export function isExternal(value: unknown): boolean;
 export function readExternal(state: string): { name: string; port: number; url: string }[];
 export function reservedName(name: string): boolean;
 export function chosenNameError(name: string, raise?: boolean): string | undefined;
+export function hardening(limits: {
+    user: string;
+    cpus: string | number;
+    memory: string;
+    pids: string | number;
+}): string[];
+export function toolsArgs(options: {
+    user: string;
+    image: string;
+    staging: string;
+    spec: string;
+    corepack?: string;
+}): string[];
+export function buildArgs(options: {
+    name: string;
+    user: string;
+    image: string;
+    settings: Settings;
+    commit: string;
+    mounts: string[];
+}): string[];
+export function runArgs(options: {
+    name: string;
+    image: string;
+    settings: Settings;
+    port: number;
+    app: string;
+    envFiles: string[];
+    env: Record<string, string>;
+}): string[];
+export function recheckPrunable(
+    chosen: PreviewRecord,
+    current: unknown,
+    options: { now: number; ttlMs: number; prStates?: Map<number, string> },
+): { reason: string; skip?: undefined } | { skip: string; reason?: undefined };
+export function cappedWriter(write: (chunk: Buffer) => void, max: number, note?: string): (chunk: Buffer) => void;

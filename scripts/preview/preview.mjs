@@ -16,7 +16,10 @@ import { spawn, spawnSync } from 'node:child_process';
 import {
     chmodSync,
     closeSync,
+    constants as fsConstants,
     existsSync,
+    fstatSync,
+    linkSync,
     lstatSync,
     mkdirSync,
     mkdtempSync,
@@ -26,6 +29,7 @@ import {
     rmSync,
     statSync,
     writeFileSync,
+    writeSync,
 } from 'node:fs';
 import { createServer } from 'node:net';
 import { availableParallelism, loadavg } from 'node:os';
@@ -36,8 +40,10 @@ import {
     activePreviews,
     buildContainerName,
     buildImageFrom,
+    buildArgs,
     buildMounts,
     BUILD_LABEL,
+    cappedWriter,
     checkTree,
     chooseImage,
     COREPACK_VERSION,
@@ -63,11 +69,14 @@ import {
     readExternal,
     readRecords,
     readTreeFile,
+    recheckPrunable,
     recordsDir,
+    runArgs,
     removeRecord,
     secret,
     selectPrunable,
     stateDir,
+    toolsArgs,
     toolsKey,
     USAGE,
     UsageError,
@@ -84,10 +93,13 @@ const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const log = (line) => console.log(line);
 
 /** Runs a command; returns its stdout, or throws with its stderr's last lines. */
-function run(command, args, { input, cwd = repoRoot, quiet = false, allowFail = false } = {}) {
+function run(command, args, { input, cwd = repoRoot, quiet = false, allowFail = false, timeoutMs = 15 * 60_000 } = {}) {
+    // Nothing waits for ever: a hung git, gh or Docker call fails instead of holding the lock.
     const result = spawnSync(command, args, {
         cwd,
         input,
+        timeout: timeoutMs,
+        killSignal: 'SIGKILL',
         encoding: 'utf8',
         maxBuffer: 64 * 1024 * 1024,
         stdio: ['pipe', 'pipe', 'pipe'],
@@ -156,42 +168,105 @@ const paths = (ctx, name) => ({
  */
 async function withLock(ctx, what, work) {
     const file = join(ctx.state, 'lock');
+    // The lock appears whole: written to a file of our own first, then hard
+    // linked into place (link fails if a lock exists), so no one ever reads
+    // a half-written one. The token tells our lock from a later holder's.
+    const token = `${process.pid} ${secret(9)} ${what.replace(/\s+/g, ' ')}\n`;
+    const mine = join(ctx.state, `lock.${process.pid}.${secret(6)}`);
+    writeNew(mine, token, 0o600);
     const started = Date.now();
     let said = false;
-    for (;;) {
-        try {
-            const fd = openSync(file, 'wx', 0o600);
-            writeFileSync(fd, `${process.pid} ${what}\n`);
-            closeSync(fd);
-            break;
-        } catch (error) {
-            if (error.code !== 'EEXIST') {
-                throw error;
+    try {
+        for (;;) {
+            try {
+                linkSync(mine, file);
+                break;
+            } catch (error) {
+                if (error.code !== 'EEXIST') {
+                    throw error;
+                }
             }
-            const [pid] = readFileSync(file, 'utf8').split(' ');
-            if (!alive(Number(pid))) {
-                rmSync(file, { force: true });
+            const held = readLock(file);
+            if (!held) {
+                continue; // released meanwhile
+            }
+            if (!alive(held.pid)) {
+                breakStaleLock(file, held);
                 continue;
             }
             if (Date.now() - started > 60 * 60_000) {
-                throw new Error(`Another preview command (pid ${pid}) has held ${file} for an hour.`);
+                throw new Error(`Another preview command (pid ${held.pid}) has held ${file} for an hour.`);
             }
             if (!said) {
-                log(`Waiting for another preview command (pid ${pid}) to finish…`);
+                log(`Waiting for another preview command (pid ${held.pid}) to finish…`);
                 said = true;
             }
             await sleep(2000);
         }
+    } finally {
+        rmSync(mine, { force: true });
     }
-    const release = () => rmSync(file, { force: true });
-    process.once('SIGINT', () => {
+    // Only ever remove our own lock.
+    const release = () => {
+        if (readLock(file)?.text === token) {
+            rmSync(file, { force: true });
+        }
+    };
+    const onSignal = () => {
         release();
         process.exit(130);
-    });
+    };
+    process.once('SIGINT', onSignal);
+    process.once('SIGTERM', onSignal);
     try {
         return await work();
     } finally {
+        process.off('SIGINT', onSignal);
+        process.off('SIGTERM', onSignal);
         release();
+    }
+}
+
+/** The lock's holder: `{ pid, text, ino }`, or undefined when there is none. */
+function readLock(file) {
+    let fd;
+    try {
+        fd = openSync(file, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
+    } catch {
+        return undefined;
+    }
+    try {
+        const text = readFileSync(fd, 'utf8');
+        return { pid: Number.parseInt(text, 10), text, ino: fstatSync(fd).ino };
+    } finally {
+        closeSync(fd);
+    }
+}
+
+/**
+ * Takes away a lock whose holder died. The lock is renamed aside (atomic),
+ * then checked to be the one found dead; if another process had already
+ * replaced it with a live one, that one is put back.
+ */
+function breakStaleLock(file, held) {
+    const aside = `${file}.stale.${process.pid}.${secret(6)}`;
+    try {
+        renameSync(file, aside);
+    } catch {
+        return; // someone else moved it first
+    }
+    try {
+        if (lstatSync(aside).ino !== held.ino) {
+            try {
+                linkSync(aside, file);
+            } catch {
+                // A third command took the lock in that instant. Two commands may then run at
+                // once; it takes three starting together just as a holder dies, and each still
+                // removes only its own lock.
+            }
+        }
+    } finally {
+        rmSync(aside, { force: true });
     }
 }
 function alive(pid) {
@@ -347,38 +422,7 @@ async function prepareTools(ctx, image, pnpm) {
     log(`Preparing pnpm ${pnpm.version} for builds (once per version)…`);
     const uid = process.getuid?.() ?? 1000;
     const gid = process.getgid?.() ?? 1000;
-    docker([
-        'run',
-        '--rm',
-        '--user',
-        `${uid}:${gid}`,
-        '--cap-drop',
-        'ALL',
-        '--security-opt',
-        'no-new-privileges',
-        '--cpus',
-        '1',
-        '--memory',
-        '1g',
-        '-e',
-        'HOME=/tools/tmp',
-        '-e',
-        'npm_config_cache=/tools/tmp/npm-cache',
-        '-e',
-        'npm_config_update_notifier=false',
-        '-e',
-        'COREPACK_HOME=/tools/corepack',
-        '-e',
-        'COREPACK_ENABLE_DOWNLOAD_PROMPT=0',
-        '-e',
-        `PNPM_SPEC=${pnpm.spec}`,
-        '-v',
-        `${staging}:/tools`,
-        image,
-        'sh',
-        '-c',
-        `npm install -g --prefix /tools/tmp/npm-global --no-fund --no-audit --ignore-scripts corepack@${COREPACK_VERSION} >/dev/null && /tools/tmp/npm-global/bin/corepack install -g "$PNPM_SPEC"`,
-    ]);
+    docker(toolsArgs({ user: `${uid}:${gid}`, image, staging, spec: pnpm.spec }), { timeoutMs: 10 * 60_000 });
     const cli = `corepack/v1/pnpm/${pnpm.version}/bin`;
     try {
         // rm removes links themselves, never what they point to.
@@ -454,30 +498,20 @@ async function build(ctx, name, source) {
     const gid = process.getgid?.() ?? 1000;
     removeOrThrow(name, 'build');
     const started = Date.now();
+    // The branch's scripts run in here: its output is kept up to 64 MB, and a
+    // build that runs past SOCIO_PREVIEW_BUILD_TIMEOUT is stopped.
     const code = await new Promise((done) => {
         const out = openSync(p.buildLog, 'w');
+        const write = cappedWriter((chunk) => writeSync(out, chunk), 64 * 1024 * 1024);
         const child = spawn(
             'docker',
-            [
-                'run',
-                '--rm',
-                '--name',
-                buildContainerName(name),
-                '--label',
-                `${BUILD_LABEL}=${name}`,
-                '--user',
-                `${uid}:${gid}`,
-                '--cap-drop',
-                'ALL',
-                '--security-opt',
-                'no-new-privileges',
-                '--cpus',
-                ctx.settings.buildCpus,
-                '--memory',
-                ctx.settings.buildMemory,
-                '-e',
-                `APP_COMMIT=${source.sha.slice(0, 9)}`,
-                ...buildMounts({
+            buildArgs({
+                name,
+                user: `${uid}:${gid}`,
+                image,
+                settings: ctx.settings,
+                commit: source.sha.slice(0, 9),
+                mounts: buildMounts({
                     src,
                     app,
                     tmp,
@@ -485,14 +519,18 @@ async function build(ctx, name, source) {
                     tools,
                     script: join(here, 'build-in-container.sh'),
                 }),
-                image,
-                'sh',
-                '/work/build.sh',
-            ],
-            { stdio: ['ignore', out, out] },
+            }),
+            { stdio: ['ignore', 'pipe', 'pipe'] },
         );
+        child.stdout.on('data', write);
+        child.stderr.on('data', write);
+        const timer = setTimeout(() => {
+            write(Buffer.from(`\n[preview: stopped after ${formatAge(ctx.settings.buildTimeoutMs)}]\n`));
+            removeOwned(name, 'build');
+        }, ctx.settings.buildTimeoutMs);
         child.on('error', () => done(1));
         child.on('close', (status) => {
+            clearTimeout(timer);
             closeSync(out);
             done(status ?? 1);
         });
@@ -582,43 +620,17 @@ function startContainer(ctx, record) {
         COPILOTKIT_TELEMETRY_SAMPLE_RATE: '0',
     };
     removeOrThrow(record.name, 'run');
-    docker([
-        'run',
-        '--detach',
-        '--name',
-        containerName(record.name),
-        '--label',
-        `${LABEL}=${record.name}`,
-        '--restart',
-        'unless-stopped',
-        '--user',
-        '1000:1000',
-        '--cap-drop',
-        'ALL',
-        '--security-opt',
-        'no-new-privileges',
-        '--cpus',
-        ctx.settings.cpus,
-        '--memory',
-        ctx.settings.memory,
-        '--pids-limit',
-        '2048',
-        '--publish',
-        `${ctx.settings.bind}:${record.port}:4310`,
-        '--volume',
-        `${volumeName(record.name)}:/home/node`,
-        '--volume',
-        `${p.app}:/app:ro`,
-        '--workdir',
-        '/app',
-        '--env-file',
-        p.secrets,
-        ...(record.modelEnv ? ['--env-file', writeModelEnv(ctx, record.name, record.modelEnv)] : []),
-        ...Object.entries(env).flatMap(([key, value]) => ['--env', `${key}=${value}`]),
-        record.image,
-        'node',
-        'dist/server/server/index.js',
-    ]);
+    docker(
+        runArgs({
+            name: record.name,
+            image: record.image,
+            settings: ctx.settings,
+            port: record.port,
+            app: p.app,
+            envFiles: [p.secrets, ...(record.modelEnv ? [writeModelEnv(ctx, record.name, record.modelEnv)] : [])],
+            env,
+        }),
+    );
 }
 
 const localBase = (ctx, port) =>
@@ -682,7 +694,7 @@ function createOwner(ctx, record) {
             '--password-file',
             '/dev/stdin',
         ],
-        { input: `${password}\n`, quiet: true },
+        { input: `${password}\n`, quiet: true, timeoutMs: 2 * 60_000 },
     );
     const file = paths(ctx, record.name).credentials;
     const { local } = previewOrigins({ host: ctx.settings.host, port: record.port, publicUrl: record.publicUrl });
@@ -1045,11 +1057,14 @@ async function down(ctx, name) {
     });
 }
 
+/** Each labeled container's state by preview name, or undefined when Docker can't say. */
 function states() {
-    const out =
-        docker(['ps', '-a', '--filter', `label=${LABEL}`, '--format', `{{.Label "${LABEL}"}}\t{{.State}}`], {
-            allowFail: true,
-        }) ?? '';
+    const out = docker(['ps', '-a', '--filter', `label=${LABEL}`, '--format', `{{.Label "${LABEL}"}}\t{{.State}}`], {
+        allowFail: true,
+    });
+    if (out === undefined) {
+        return undefined;
+    }
     return new Map(
         out
             .trim()
@@ -1061,8 +1076,18 @@ function states() {
 
 function ls(ctx, options) {
     const records = readRecords(ctx.state, log);
-    const running = states();
-    const rows = records.map((record) => ({ ...record, state: running.get(record.name) ?? 'missing' }));
+    let running = states();
+    if (!running) {
+        // Not "missing": Docker didn't answer, so the states are unknown, and ls says so by its exit code.
+        console.error('Docker did not answer: container states are unknown.');
+        process.exitCode = 1;
+        running = new Map();
+    }
+    const unknown = process.exitCode === 1;
+    const rows = records.map((record) => ({
+        ...record,
+        state: running.get(record.name) ?? (unknown ? 'unknown' : 'missing'),
+    }));
     const orphans = [...running.keys()].filter((name) => !records.some((record) => record.name === name));
     if (orphans.length) {
         // On stderr, so `ls --json` stays JSON. They count against SOCIO_PREVIEW_MAX.
@@ -1146,8 +1171,20 @@ async function prune(ctx, options) {
             continue;
         }
         try {
-            await withLock(ctx, `prune ${record.name}`, async () => removeEverything(ctx, record.name));
-            log(`Removed ${record.name}: ${reason}.`);
+            await withLock(ctx, `prune ${record.name}`, async () => {
+                // Again, under the lock: the preview may have changed while prune waited.
+                const check = recheckPrunable(record, readRecord(ctx.state, record.name), {
+                    now: Date.now(),
+                    ttlMs,
+                    prStates: states,
+                });
+                if (check.skip) {
+                    log(`Kept ${record.name}: ${check.skip}.`);
+                    return;
+                }
+                removeEverything(ctx, record.name);
+                log(`Removed ${record.name}: ${check.reason} (chosen as: ${reason}).`);
+            });
         } catch (error) {
             console.error(printable(error.message));
             process.exitCode = 1;
