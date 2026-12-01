@@ -522,10 +522,13 @@ Signing in is `src/net/sign-in.ts` and `sign-in-copy.ts`, then
   `cancelled`, except iOS's `canceledLogin` (the person's Cancel, which comes with its words). Only a development Personal Team build uses the custom scheme (`socio-dev://auth-callback`);
   a preview or production one has no sheet. `tests/native-config.test.ts` holds each variant's config.
 - **Signing in through the sheet:** SignIn offers the ways `signInWays` (`src/net/sheet-sign-in.ts`)
-  gives by the manifest: Continue (the sheet) with `methods.sheet` in a build that has one, then the
-  password form unless `methods.password` is false, with a sign-in code between them (Sign-in codes,
-  below). Signing in again comes with no manifest, so SignIn reads it on mount (`signInManifest`; the
-  password form until it comes, or when it can't be read). Continue makes a PKCE verifier (32 random
+  gives by the manifest, laid out as the web's (CB-589): full-width buttons, then one "or" over the
+  password form unless `methods.password` is false. The sheet's button shows with `methods.sheet` in a
+  build that has one, worded as the web's (`sheetButtonLabel`): "Sign in with a passkey" above Google
+  and Apple with `methods.passkey`, else "Sign in with SSO" under them, with no explanation; a sign-in
+  code's button follows (Sign-in codes, below). Signing in again comes with no manifest, so SignIn
+  reads it on mount (`signInManifest`; the password form until it comes, or when it can't be read).
+  The sheet's button makes a PKCE verifier (32 random
   bytes, base64url), its S256 challenge and a state, keeps the pending flow (verifier, state, origin,
   variant, start time, name) as `socio.sheet` through `store.keys` (`src/data/sheet-flow.ts`) for
   `SHEET_PENDING_MS` (15 minutes: the request's 10 plus the code's 5, then abandoned), and opens the
@@ -609,7 +612,7 @@ Signing in is `src/net/sign-in.ts` and `sign-in-copy.ts`, then
   no email matching; Google signs in only an account that linked Google before, Apple likewise). SignIn
   shows the buttons `socialWays` (`src/net/social-sign-in.ts`) gives: what the manifest's `methods.social`
   offers that this build can carry out (`SOCIAL_BUILD`, `src/platform/social-sign-in.ts`; in a development build a typed test account stands in for both, `socialBuildWith`), Apple first,
-  then "or" over the other ways; none without a manifest. Apple is iOS only, in a build with the
+  then the other ways' buttons and one "or" over the password form; none without a manifest. Apple is iOS only, in a build with the
   entitlement (`extra.appleSignIn`: production and preview, never development or a Personal Team build),
   drawn with Apple's own button (`screens/social-buttons.tsx`); Google is Credential Manager on Android
   and Google's GoogleSignIn SDK on iOS, only in a build with the iOS client id (`extra.googleIosClientId`,

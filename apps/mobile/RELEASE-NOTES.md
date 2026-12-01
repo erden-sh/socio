@@ -19,6 +19,10 @@ Sign in with Google or Apple
 
 - Continue with Google or Apple when your Socio account uses a work email that isn't linked yet: Socio now emails a 6-digit code to your account's address, and the next screen says where it went (part of the address is hidden). Type or paste the code: it signs in as soon as the sixth digit is in, with no button. A wrong code empties the boxes and says how many tries are left. "Send a new code" waits 30 seconds after each email, and "Sign in another way" goes back to the other ways in.
 
+Sign in with a passkey
+
+- On the sign-in screen of a workspace that uses passkeys, "Sign in with a passkey" is now a full-width button above Continue with Apple and Google, as on the web, with no explanation under it. A workspace that signs in through its company's sign-in shows "Sign in with SSO" under Apple and Google instead. Check there is just one "or", between the buttons and the email and password, and that a workspace with neither shows no such button.
+
 Chats
 
 - On Android, tap a link to a page in a socio's reply (for example a page in one of your Spaces): it now opens the page in the app, as it does on iPhone. A link to another website still opens in the browser, and pressing and holding a reply still shows its menu.
