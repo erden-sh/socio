@@ -306,6 +306,37 @@ for (const [name, enUs] of enUsStates) {
     });
 }
 
+it('shows nothing for a locale at 100% through its fallbacks whose fallbacks failed, never the missing keys', async () => {
+    // es-US's own file is sparse; es-419's would fill it (coverage 1), but es-419's and en-US's fail.
+    stubFetch((url) =>
+        url.includes('/es-US/')
+            ? Promise.resolve(Response.json(SPARSE))
+            : Promise.reject(new TypeError('Failed to fetch')),
+    );
+    const complete = structuredClone({ ...page, locale: 'es-US' });
+    complete.manifest.locales['es-US']!.coverage = 1;
+    complete.manifest.locales['es-419'] = { coverage: 1, ns: { onboarding: { hash: 'h4', sourceHash: 'h4' } } };
+    const i18n = pageInstance(complete);
+    (i18n.services.backendConnector as unknown as { maxRetries: number }).maxRetries = 0;
+    act(() =>
+        root.render(
+            <I18nextProvider i18n={i18n}>
+                <Title slot="chain" />
+            </I18nextProvider>,
+        ),
+    );
+    await settle(i18n);
+    expect(requests.map((r) => r.url)).toEqual(
+        expect.arrayContaining([
+            '/i18n/es-US/onboarding.h2.json',
+            '/i18n/es-419/onboarding.h4.json',
+            '/i18n/en-US/onboarding.h1.json',
+        ]),
+    );
+    expect(host.querySelector('[data-slot]')).toBeNull();
+    expect(rawKeysIn(host)).toEqual([]);
+});
+
 it('shows nothing for a sparse locale while en-US’s retry is on its way', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], shouldAdvanceTime: true });
     let retrying = false;

@@ -2,11 +2,9 @@ import type { i18n as I18n } from 'i18next';
 import { useEffect, useState, type ComponentType } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
-import { SOURCE_LOCALE } from '@socio/i18n/registry';
+import { PSEUDO_LOCALE, SOURCE_LOCALE } from '@socio/i18n/registry';
 
 import { useHydrated } from '../lib/client-only';
-
-import { isCompleteLocale } from './complete-locales';
 
 type Namespaces = Parameters<typeof useTranslation>[0];
 
@@ -14,18 +12,20 @@ const nonEmpty = (bundle: unknown) => typeof bundle === 'object' && bundle !== n
 
 /**
  * Whether `ns` has words in this instance for every key `t` may ask for:
- * en-US's (the complete dictionary every language falls back to), or a
- * complete locale's (complete-locales.ts: en-XA, a locale at 100%). Any
- * other locale's file may be sparse, so its words alone aren't enough:
- * while en-US's are missing (still loading, retrying, failed or empty),
- * its missing keys would show as keys. i18next's own `ready` is no guide:
- * it is true once any language has the bundle, and once a load has
- * *ended*, failed loads included.
+ * en-US's (the complete dictionary every language falls back to), or the
+ * pseudo-locale's (en-XA, made from en-US whole). Any other locale's file
+ * may be sparse, even at 100% coverage, which counts what its fallbacks
+ * supply: its words alone aren't enough, and while en-US's are missing
+ * (still loading, retrying, failed or empty) its missing keys would show
+ * as keys. i18next's own `ready` is no guide: it is true once any
+ * language has the bundle, and once a load has *ended*, failed loads
+ * included.
  */
 export function hasWords(i18n: I18n, ns: string): boolean {
-    return (
-        nonEmpty(i18n.getResourceBundle(SOURCE_LOCALE, ns)) ||
-        (i18n.languages ?? []).some((lng) => isCompleteLocale(i18n, lng) && nonEmpty(i18n.getResourceBundle(lng, ns)))
+    // Only languages `t` reads now: after a switch to en-US, en-XA's words don't count.
+    const read = i18n.languages ?? [];
+    return [SOURCE_LOCALE, PSEUDO_LOCALE].some(
+        (lng) => read.includes(lng) && nonEmpty(i18n.getResourceBundle(lng, ns)),
     );
 }
 
