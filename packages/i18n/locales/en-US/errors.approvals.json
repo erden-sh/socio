@@ -1,0 +1,22 @@
+{
+    "unknown_capability": "Unknown approval capability.",
+    "policy_choice": "Choose manual, auto or bypass.",
+    "always_manual": "This capability requires your approval for every call.",
+    "never_auto": "This capability is never decided automatically.",
+    "guidance_length": "Keep the guidance under {{max, number}} characters.",
+    "limit_reached": "Too many requests are waiting for you already.",
+    "no_longer_standing": "This request no longer applies here.",
+    "not_found": "Approval request not found.",
+    "decide_in_socio": "Decide on its card in Socio.",
+    "expired": "This request expired.",
+    "open_details": "Open the full details in Socio before you approve this.",
+    "already_decided": "This request was already decided.",
+    "undo_auto_only": "Only actions approved automatically can be undone here.",
+    "undo_unsupported": "This kind of action can’t be undone.",
+    "already_undone": "This was already undone.",
+    "undo_failed": "The action couldn’t be undone.",
+    "no_details": "This request has no further details.",
+    "policy_input": "Choose a socio, a capability and manual, auto or bypass.",
+    "socio_not_found": "Socio not found.",
+    "decision_input": "Approve or deny."
+}

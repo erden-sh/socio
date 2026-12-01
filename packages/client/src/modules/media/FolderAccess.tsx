@@ -24,7 +24,7 @@ export const FolderAccess = onDemand(
     ['media.dialogs'],
     function FolderAccess({ folder, dots, onClose }: { folder: string; dots: readonly Dot[]; onClose: () => void }) {
         const { t } = useTranslation(['media.dialogs']);
-        const message = useErrorText();
+        const message = useErrorText(['media']);
         // The latest t and wording, for callbacks and effects that shouldn't run again when the language changes.
         const latestT = useRef(t);
         latestT.current = t;

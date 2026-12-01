@@ -1,0 +1,3 @@
+{
+    "sharing_invalid": "Operator › Cloud › AI reply reports: the request to turn sharing on or off was malformed (it must say true or false). Not caused by anything the person typed; shown inline on the card. Keep `{ sharing: true }` and `{ sharing: false }` as they are: they are the request body’s literal JSON."
+}

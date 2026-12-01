@@ -38,7 +38,7 @@ const ROLE_KEYS = {
  */
 export function SpaceSettings({ space }: { space: Space }) {
     const { t } = useTranslation(['spaces.settings']);
-    const errorText = useErrorText();
+    const errorText = useErrorText(['spaces']);
     const shell = useShell();
     const navigate = useNavigate();
     const [view, setView] = useState<SpacePeopleView>();
@@ -172,7 +172,7 @@ export function SpaceSettings({ space }: { space: Space }) {
  */
 function SpaceName({ space, onRenamed }: { space: Space; onRenamed: () => Promise<unknown> }) {
     const { t } = useTranslation(['spaces.settings']);
-    const errorText = useErrorText();
+    const errorText = useErrorText(['spaces']);
     const [name, setName] = useState(space.name);
     const [saving, setSaving] = useState(false);
     // Another tab, or a socio, renamed it: show the name in force.

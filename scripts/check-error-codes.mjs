@@ -1,7 +1,10 @@
 #!/usr/bin/env node
 // API errors carry a code (docs/I18N.md, "Error codes"): the web translates
-// `errors:<code>` and falls back to the English `error`. This guard finds each
-// error answer without one and fails on it.
+// it from its feature's namespace (`auth.consent_expired` is
+// `errors.auth:consent_expired`, a code from before is in `errors.common`)
+// and falls back to the English `error`. This guard finds each error answer
+// without one and fails on it; tests/error-codes.test.ts holds each feature's
+// codes to their en-US words and notes in that namespace.
 //
 // An error answer is a `.json(...)` call (`c.json`, `ctx.json`,
 // `Response.json`) whose first argument is an object literal with an `error`

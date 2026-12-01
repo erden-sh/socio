@@ -148,7 +148,7 @@ export function Chat({
     onComputer?: () => void;
 }) {
     const { t } = useTranslation(['chat', 'chat.composer', 'shell']);
-    const errorText = useErrorText();
+    const errorText = useErrorText(['turns', 'workspace']);
     const runErrorMessage = useRunErrorMessage();
     const inheritedModelLabel = useInheritedModelLabel();
     const { agent, isReady } = useAgent({

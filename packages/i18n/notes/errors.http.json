@@ -1,0 +1,10 @@
+{
+    "too_large": "Generic: what the app sent is larger than the server takes (most requests are limited to 1 MB). Shown as a toast or an inline error.",
+    "unknown_host": "The app was opened at an address this server isn't set up for, for example through a different domain name. Seen by integrations and developers rather than people.",
+    "mock_sign_in_local": "A development server with test sign-in was reached from another machine. Keep \"loopback\" as it is. Seen by integrations and developers rather than people.",
+    "json_required": "Generic: a request was sent in a format other than JSON. Keep \"application/json\" as it is: it is a content type. Seen by integrations and developers rather than people.",
+    "cross_origin": "Another website tried to call this server's API. Seen by integrations and developers rather than people.",
+    "cross_site": "A request came from another site, or a sibling subdomain, rather than the app itself. Seen by integrations and developers rather than people.",
+    "server_error": "Generic: something went wrong on the server that it has no more specific words for. Shown as a toast or an inline error; the advice is for whoever runs the server.",
+    "computer_refused": "A program running on a socio's computer called a part of the server that computers may not reach. Seen by socios and their programs rather than people."
+}

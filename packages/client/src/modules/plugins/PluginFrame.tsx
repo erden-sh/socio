@@ -117,7 +117,7 @@ function ServicePlugin({ plugin }: { plugin: PluginLauncherEntry }) {
     // The latest t, for the launch, which shouldn't run again when the language changes.
     const latestT = useRef(t);
     latestT.current = t;
-    const errorText = useErrorText();
+    const errorText = useErrorText(['plugins']);
     const { resolved } = useThemeChoice();
     const pluginIdStable = plugin.id;
     const origin = plugin.origin;

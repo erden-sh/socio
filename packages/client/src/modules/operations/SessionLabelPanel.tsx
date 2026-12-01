@@ -29,7 +29,7 @@ import { Skeleton } from '@/components/ui/skeleton';
  */
 export function SessionLabelPanel({ runId, timeZone }: { runId: string; timeZone: string }) {
     const { t } = useTranslation(['operations.themes', 'operations']);
-    const message = useErrorText();
+    const message = useErrorText(['operations']);
     const [view, setView] = useState<SessionLabelView>();
     const [intent, setIntent] = useState('');
     const [topics, setTopics] = useState<string[]>(['', '', '']);

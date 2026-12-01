@@ -5,7 +5,8 @@
 //
 //   node scripts/i18n-sync.mjs payload --commit <sha> --out <file> [--pull-requests <file>]
 //       Writes the import's body (en-US, the translations, the glossary, the context notes, each
-//       namespace's label and where it appears, and the state of the i18n/ pull requests) and prints its content hash, which leaves the
+//       namespace's label and where it appears, the keys that moved to another namespace, and the
+//       state of the i18n/ pull requests) and prints its content hash, which leaves the
 //       commit out: an import whose hash is unchanged has nothing new to send.
 //   node scripts/i18n-sync.mjs locales --export <file>
 //       Prints the locales the export has candidates for, one per line, and how many candidates
@@ -83,7 +84,7 @@ export function pullRequestStates(list) {
  * pseudo-locale), the context notes `packages/i18n/notes/<ns>.json` ({ key: note }, the folder
  * i18n-build checks), each namespace's label and where it appears (`packages/i18n/namespaces.json`,
  * { ns: { label, where } }, every entry, checked with i18n-build's rules; no field without the
- * file) and
+ * file), the keys that moved namespace (`packages/i18n/moves.json`, `movedKeys`) and
  * `packages/i18n/glossary/<locale>.json` ([{ term, translation, note, doNotTranslate }]).
  */
 export function importPayload({ commit, localesDir, i18nDir, pullRequests = [] }) {
@@ -123,8 +124,59 @@ export function importPayload({ commit, localesDir, i18nDir, pullRequests = [] }
             throw new Error(`namespaces.json would fail the import:\n${problems.join('\n')}`);
         }
     }
-    const content = { locales, context, ...(namespaces && { namespaces }), glossary, pullRequests };
+    // Keys that moved namespace, so the app moves their candidates (none without the file).
+    const movesFile = join(i18nDir, 'moves.json');
+    const moves = existsSync(movesFile) ? movedKeys(readJson(movesFile), locales[SOURCE_LOCALE]) : undefined;
+    const content = {
+        locales,
+        context,
+        ...(namespaces && { namespaces }),
+        ...(moves?.length && { moves }),
+        glossary,
+        pullRequests,
+    };
     return { body: { commit, ...content }, hash: createHash('sha256').update(JSON.stringify(content)).digest('hex') };
+}
+
+const PLURAL_KEY = /^(.+?)_(?:ordinal_)?(?:zero|one|two|few|many|other)$/u;
+
+/**
+ * The keys that moved to another namespace (`packages/i18n/moves.json`), key by key, for the app
+ * to move their candidates: `{ moves: [{ from, prefix, to }] }` moves each key `k` of en-US's `to`
+ * from `prefix + k` in `from`. A plural's forms are one key, their base. Throws on a rule that
+ * doesn't fit en-US, so the import isn't built.
+ */
+export function movedKeys(rules, english) {
+    if (!isObject(rules) || !Array.isArray(rules.moves)) {
+        throw new Error('moves.json must be { "moves": [{ "from", "prefix", "to" }] }');
+    }
+    const moves = [];
+    const seen = new Set();
+    for (const rule of rules.moves) {
+        if (
+            !isObject(rule) ||
+            !NAMESPACE.test(rule.from ?? '') ||
+            !NAMESPACE.test(rule.to ?? '') ||
+            rule.from === rule.to ||
+            typeof rule.prefix !== 'string' ||
+            !(rule.prefix === '' || KEY.test(rule.prefix))
+        ) {
+            throw new Error(`moves.json: ${JSON.stringify(rule)} needs from and to namespaces and a key prefix`);
+        }
+        if (!isObject(english?.[rule.to])) {
+            throw new Error(`moves.json: en-US has no namespace ${rule.to}`);
+        }
+        const keys = new Set([...flatten(english[rule.to]).keys()].map((key) => PLURAL_KEY.exec(key)?.[1] ?? key));
+        for (const key of [...keys].sort()) {
+            const from = `${rule.prefix}${key}`;
+            if (!KEY.test(from) || seen.has(`${rule.from}\u0000${from}`)) {
+                throw new Error(`moves.json: ${rule.from}:${from} can't move (a bad key, or moved twice)`);
+            }
+            seen.add(`${rule.from}\u0000${from}`);
+            moves.push({ from: { ns: rule.from, key: from }, to: { ns: rule.to, key } });
+        }
+    }
+    return moves;
 }
 
 // ── Export ────────────────────────────────────────────────────────────────

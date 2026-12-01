@@ -60,7 +60,7 @@ export function IssueLinks({
     refresh: () => Promise<void>;
 }) {
     const { t } = useTranslation(['issues.detail']);
-    const message = useErrorText();
+    const message = useErrorText(['issues']);
     const { issue } = detail;
     const links: Record<IssueLinkRelation, IssueLinkRef[]> = {
         blocked_by: detail.blockedBy ?? [],

@@ -169,7 +169,7 @@ function FieldEditor({
     reload: () => unknown;
 }) {
     const { t } = useTranslation(['dataspace.fields']);
-    const message = useErrorText();
+    const message = useErrorText(['dataspace', 'common']);
     const words = useFieldWords();
     const [kind, setKind] = useState(entry.kind);
     const [label, setLabel] = useState(entry.label === entry.field ? '' : entry.label);

@@ -308,7 +308,10 @@ if (args.includes('--write-types')) {
 }
 
 const summary = Object.entries(catalog.manifest.locales)
-    .map(([locale, entry]) => `${locale} ${Math.round(entry.coverage * 100)}%`)
+    .map(
+        ([locale, entry]) =>
+            `${locale} ${Math.round(entry.coverage * 100)}%${entry.missingEssential ? ` (${entry.missingEssential} essential to go)` : ''}`,
+    )
     .join(', ');
 if (check) {
     console.log(`i18n: ${catalog.files.length} dictionaries check out (${summary}).`);

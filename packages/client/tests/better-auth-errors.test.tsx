@@ -8,13 +8,15 @@ import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import enErrors from '@socio/i18n/locales/en-US/errors.json';
+import enAuthErrors from '@socio/i18n/locales/en-US/errors.auth.json';
+import enCommonErrors from '@socio/i18n/locales/en-US/errors.common.json';
 import enSignIn from '@socio/i18n/locales/en-US/shell.sign-in.json';
 import { createReactI18n, I18nextProvider } from '@socio/i18n/react';
+import { errorEntry } from '@socio/shared/api-error';
 import { DEACTIVATED_MESSAGE, type AuthSession } from '@socio/shared/auth';
 
 import { BETTER_AUTH_ERROR_KEYS, EXISTENCE_HIDING } from '../src/i18n/better-auth-errors';
-import { errorText } from '../src/i18n/error-text';
+import { errorText, errorTranslator } from '../src/i18n/error-text';
 import { ApiError } from '../src/lib/api';
 import { SignIn } from '../src/shell/SignIn';
 
@@ -24,21 +26,23 @@ declare global {
 
 /**
  * es-419 for the test only: placeholders marked as such, never the
- * dictionary's. The key's dots turn to slashes, so the page shows a
- * placeholder, not what looks like a raw key (tests/setup/raw-key-guard.ts).
+ * dictionary's, in each key's namespace. The key's dots turn to slashes, so
+ * the page shows a placeholder, not what looks like a raw key
+ * (tests/setup/raw-key-guard.ts).
  */
 const PLACEHOLDER = (key: string) => `[es-419 placeholder] ${key.replaceAll('.', '/')}`;
 const placeholders = (keys: Iterable<string>) => {
-    const tree: Record<string, unknown> = {};
-    for (const key of keys) {
+    const namespaces: Record<string, Record<string, unknown>> = {};
+    for (const full of keys) {
+        const { ns, key } = errorEntry(full)!;
         const parts = key.split('.');
-        let node = tree;
+        let node = (namespaces[ns] ??= {});
         for (const part of parts.slice(0, -1)) {
             node = (node[part] ??= {}) as Record<string, unknown>;
         }
-        node[parts.at(-1)!] = PLACEHOLDER(key);
+        node[parts.at(-1)!] = PLACEHOLDER(full);
     }
-    return tree;
+    return namespaces;
 };
 // Every listed key, and one for a code that isn't listed: it must not be used.
 const es419Errors = placeholders([...new Set(Object.values(BETTER_AUTH_ERROR_KEYS)), 'auth.ba.user_not_found']);
@@ -47,20 +51,15 @@ const instance = (locale: string) =>
     createReactI18n({
         locale,
         resources: {
-            'en-US': { errors: enErrors, 'shell.sign-in': enSignIn },
-            'es-419': { errors: es419Errors },
+            'en-US': { 'errors.auth': enAuthErrors, 'errors.common': enCommonErrors, 'shell.sign-in': enSignIn },
+            'es-419': es419Errors,
         } as never,
-        namespaces: ['errors', 'shell.sign-in'],
+        namespaces: ['errors.auth', 'errors.common', 'shell.sign-in'],
     });
 
 const translatorFor = (locale: string) => {
     const i18n = instance(locale);
-    const t = i18n.getFixedT(null, 'errors') as unknown as (key: string, options: object) => string;
-    return {
-        languages: i18n.languages,
-        lookup: (lng: string, key: string) => i18n.getResource(lng, 'errors', key),
-        translate: (key: string, params: object) => t(key, params),
-    };
+    return errorTranslator(i18n, i18n.t);
 };
 
 /** A Better Auth refusal as the server passes it on: its English, its code. */

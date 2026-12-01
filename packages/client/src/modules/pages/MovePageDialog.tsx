@@ -52,7 +52,7 @@ function MovePageConfirm({
     onMoved: (page: Page, moved: string[]) => void;
 }) {
     const { t } = useTranslation(['pages.dialogs', 'spaces.nav']);
-    const message = useErrorText();
+    const message = useErrorText(['pages']);
     const titleOf = (item: Pick<PageSummary, 'title'>) => item.title.trim() || t('spaces.nav:untitled-page');
     const targets = spaces.filter((space) => space.id !== page.spaceId);
     const [to, setTo] = useState('');

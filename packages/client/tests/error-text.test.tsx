@@ -1,14 +1,17 @@
+import type { BackendModule, ReadCallback } from 'i18next';
 // @vitest-environment jsdom
 // What a failed request shows (i18n/error-text.ts, docs/I18N.md "Error
-// codes"): `errors:<code>` with the server's params where the reader's locale
-// translates the code, the server's own English otherwise.
+// codes"): the code's words from its feature's namespace (`errors.<feature>`)
+// with the server's params where the reader's locale translates the code, the
+// server's own English otherwise: when the namespace failed to load, when it
+// lacks the key, and in en-US, which loads no error words at all.
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { createReactI18n, I18nextProvider } from '@socio/i18n/react';
 
-import { errorText, useErrorText } from '../src/i18n/error-text';
+import { errorText, errorTranslator, useErrorText } from '../src/i18n/error-text';
 import { api, ApiError } from '../src/lib/api';
 
 declare global {
@@ -17,32 +20,31 @@ declare global {
 
 const resources = {
     'en-US': {
-        errors: {
+        'errors.common': {
             draining: 'Socio is updating. Try again in a minute.',
             too_many_tries: 'Too many tries. Try again in a few minutes.',
-            issues: { blocker_not_found: 'There is no {{issue}}.', not_found: 'Issue not found.' },
         },
+        'errors.issues': { blocker_not_found: 'There is no {{issue}}.', not_found: 'Issue not found.' },
     },
     'es-419': {
-        errors: {
+        'errors.common': {
             draining: 'Socio se está actualizando. Inténtalo en un minuto.',
             too_many_tries: 'Demasiados intentos. Inténtalo en unos minutos.',
-            issues: { blocker_not_found: 'No existe {{issue}}.', unknown_field: 'Campo desconocido: {{fields}}.' },
         },
+        'errors.issues': { blocker_not_found: 'No existe {{issue}}.', unknown_field: 'Campo desconocido: {{fields}}.' },
     },
 };
 
 const instance = (locale: string) =>
-    createReactI18n({ locale, resources: resources as never, namespaces: ['common', 'errors'] });
+    createReactI18n({
+        locale,
+        resources: resources as never,
+        namespaces: ['common', 'errors.common', 'errors.issues'],
+    });
 
 const translatorFor = (locale: string) => {
     const i18n = instance(locale);
-    const t = i18n.getFixedT(null, 'errors') as unknown as (key: string, options: object) => string;
-    return {
-        languages: i18n.languages,
-        lookup: (lng: string, key: string) => i18n.getResource(lng, 'errors', key),
-        translate: (key: string, params: object) => t(key, params),
-    };
+    return errorTranslator(i18n, i18n.t);
 };
 
 const missing = new ApiError('There is no CB-12.', 404, 'issues.blocker_not_found', { issue: 'CB-12' });
@@ -115,7 +117,7 @@ afterEach(() => {
 });
 
 function Toast({ error }: { error: unknown }) {
-    const message = useErrorText();
+    const message = useErrorText(['issues']);
     return <p data-slot="toast">{message(error, 'Could not save.')}</p>;
 }
 
@@ -130,5 +132,138 @@ it('words an error in the reader’s language from a component', () => {
             </I18nextProvider>,
         ),
     );
+    expect(container.textContent).toBe('No existe CB-12.');
+});
+
+it('maps a code to its feature’s namespace, and the codes from before to errors.common', () => {
+    const translator = translatorFor('es-419');
+    const lookups: string[] = [];
+    const spy = {
+        ...translator,
+        lookup: (lng: string, ns: string, key: string) => (
+            lookups.push(`${lng} ${ns}:${key}`),
+            translator.lookup(lng, ns, key)
+        ),
+    };
+    errorText(missing, '', spy);
+    errorText(new ApiError('Socio is updating.', 503, 'draining'), '', spy);
+    expect(lookups).toEqual(['es-419 errors.issues:blocker_not_found', 'es-419 errors.common:draining']);
+});
+
+it('never shows a key or an empty message: a translation that comes back so shows the English', () => {
+    const translator = translatorFor('es-419');
+    expect(errorText(missing, 'Could not save.', { ...translator, translate: () => '' })).toBe('There is no CB-12.');
+    expect(errorText(missing, 'Could not save.', { ...translator, translate: (ns, key) => key })).toBe(
+        'There is no CB-12.',
+    );
+    expect(errorText(missing, 'Could not save.', { ...translator, translate: (ns, key) => `${ns}:${key}` })).toBe(
+        'There is no CB-12.',
+    );
+    // A code with a feature part no namespace could have, from a newer server.
+    expect(errorText(new ApiError('Odd.', 400, 'Odd-Feature.x'), '', translator)).toBe('Odd.');
+});
+
+/**
+ * A page instance as the browser's, with a backend that serves `served`
+ * (by `<lng>/<ns>`) and fails everything else, recording what was asked.
+ */
+function browserInstance(locale: string, served: Record<string, object>, asked: string[]) {
+    const backend: BackendModule = {
+        type: 'backend',
+        init: () => undefined,
+        read: (lng: string, ns: string, done: ReadCallback) => {
+            // The page's own words come as usual; only the error namespaces are recorded.
+            if (!ns.startsWith('errors.')) {
+                queueMicrotask(() => done(null, {}));
+                return;
+            }
+            asked.push(`${lng}/${ns}`);
+            const file = served[`${lng}/${ns}`];
+            queueMicrotask(() =>
+                file ? done(null, file as never) : done(new Error(`failed loading ${lng}/${ns}`), false),
+            );
+        },
+    };
+    return createReactI18n({
+        locale,
+        resources: { [locale]: { common: {} } } as never,
+        namespaces: ['common'],
+        backend,
+    });
+}
+
+const flush = async () => {
+    for (let i = 0; i < 5; i++) {
+        await act(async () => await new Promise((resolve) => setTimeout(resolve, 0)));
+    }
+};
+
+function render(i18n: ReturnType<typeof instance>, error: unknown, features: Parameters<typeof useErrorText>[0] = []) {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    const container = document.body.appendChild(document.createElement('div'));
+    const seen: unknown[] = [];
+    function Shown() {
+        const message = useErrorText(features);
+        seen.push(message);
+        return <p>{message(error, 'Could not save.')}</p>;
+    }
+    root = createRoot(container);
+    act(() =>
+        root!.render(
+            <I18nextProvider i18n={i18n}>
+                <Shown />
+            </I18nextProvider>,
+        ),
+    );
+    return { container, seen };
+}
+
+it('loads only the namespaces asked for, in the reader’s language, and translates once they are in', async () => {
+    const asked: string[] = [];
+    const i18n = browserInstance('es-419', { 'es-419/errors.issues': resources['es-419']['errors.issues'] }, asked);
+    const { container, seen } = render(i18n, missing, ['issues']);
+    expect(container.textContent).toBe('There is no CB-12.');
+    await flush();
+    expect(container.textContent).toBe('No existe CB-12.');
+    // Not en-US's words (the server's English is the source's), and nothing else.
+    expect(asked).toEqual(['es-419/errors.issues']);
+    // The same function on every render.
+    expect(new Set(seen).size).toBe(1);
+});
+
+it('loads nothing for an en-US reader, and shows the server’s words', async () => {
+    const asked: string[] = [];
+    const i18n = browserInstance('en-US', {}, asked);
+    const { container } = render(i18n, missing, ['issues', 'common']);
+    await flush();
+    expect(asked).toEqual([]);
+    expect(container.textContent).toBe('There is no CB-12.');
+});
+
+it('shows the server’s English when the namespace fails to load', async () => {
+    const asked: string[] = [];
+    const i18n = browserInstance('es-419', {}, asked);
+    const { container } = render(i18n, missing, ['issues']);
+    await flush();
+    expect(asked[0]).toBe('es-419/errors.issues');
+    expect(container.textContent).toBe('There is no CB-12.');
+    expect(container.textContent).not.toContain('blocker_not_found');
+});
+
+it('shows the server’s English when the loaded namespace lacks the key', async () => {
+    const i18n = browserInstance('es-419', { 'es-419/errors.issues': { not_found: 'No se encontró.' } }, []);
+    const { container } = render(i18n, missing, ['issues']);
+    await flush();
+    expect(i18n.getResource('es-419', 'errors.issues', 'not_found')).toBe('No se encontró.');
+    expect(container.textContent).toBe('There is no CB-12.');
+});
+
+it('loads a namespace nobody asked for the first time a code misses it, and words it then', async () => {
+    const asked: string[] = [];
+    const i18n = browserInstance('es-419', { 'es-419/errors.issues': resources['es-419']['errors.issues'] }, asked);
+    const { container } = render(i18n, missing);
+    expect(container.textContent).toBe('There is no CB-12.');
+    await flush();
+    expect(asked).toEqual(['es-419/errors.issues']);
     expect(container.textContent).toBe('No existe CB-12.');
 });

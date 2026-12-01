@@ -22,7 +22,7 @@ import { Checkbox } from '@/components/ui/checkbox';
  */
 export function CodingPlansSection() {
     const { t } = useTranslation(['coding.settings']);
-    const message = useErrorText();
+    const message = useErrorText(['coding', 'github']);
     const [view, setView] = useState<CodingOptionsView>();
     const [busy, setBusy] = useState(false);
     useEffect(() => {

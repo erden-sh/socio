@@ -1,0 +1,9 @@
+{
+    "input_invalid": "A scheduled research request was too short, too long, or repeats more often than once a minute. Shown where the request is written.",
+    "research_off": "A person created or ran a scheduled research request while an admin has turned research off in Settings.",
+    "conversation_required": "A person created a scheduled request without choosing the conversation its results go to.",
+    "conversation_not_owned": "A person chose a conversation for a scheduled request that isn't their own.",
+    "not_found": "A person opened or changed a scheduled request that doesn't exist or isn't theirs.",
+    "action_unknown": "The app asked to do something to a scheduled request other than run, pause or cancel. Seen by integrations and developers rather than people.",
+    "interval_invalid": "A person set how often a scheduled request repeats to less than a minute or more than a year. \"null\" means it doesn't repeat: keep it as it is."
+}

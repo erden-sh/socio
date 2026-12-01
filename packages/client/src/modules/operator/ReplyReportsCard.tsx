@@ -88,7 +88,7 @@ export function ReplyReportsCard() {
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
     // A refusal in the reader's words (`useErrorText`), else the server's English.
-    const errorText = useErrorText();
+    const errorText = useErrorText(['cloud']);
     const switchId = useId();
     const load = useCallback(
         () =>

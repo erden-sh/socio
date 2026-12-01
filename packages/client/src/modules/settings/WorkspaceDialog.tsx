@@ -59,7 +59,7 @@ export function WorkspaceDialog({
     const { t } = useTranslation(['settings', 'settings.dialogs', 'chat.model', 'spaces.audience']);
     // Its words in, never a failed load's keys (on-demand.tsx).
     const ready = useInlinedOrOnDemand(['settings', 'settings.dialogs', 'chat.model', 'spaces.audience']);
-    const message = useErrorText();
+    const message = useErrorText(['workspace', 'web']);
     const [name, setName] = useState(dialog.type === 'dot' ? (dialog.dot?.name ?? '') : '');
     const [text, setText] = useState(
         dialog.type === 'dot'

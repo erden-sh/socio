@@ -1,0 +1,12 @@
+{
+    "scope_denied": "Generic: the chat asked to send to, open or stop a conversation the person may not act in. Shown in the chat.",
+    "route_not_enabled": "The chat called a part of the conversation runtime that Socio doesn't serve. Seen by integrations and developers rather than people.",
+    "conversation_not_owned": "The chat sent to or opened a private conversation that isn't this person's with this socio (it was moved, or the link is old). Shown in the chat.",
+    "forged_note": "The chat sent a conversation containing an approval note the server didn't write, so it was refused. Shown in the chat.",
+    "no_question_waiting": "The chat answered a question the socio isn't asking (anymore). Shown in the chat.",
+    "message_too_long": "A person's chat message is longer than the server takes; the chat gives the text back. Shown in the chat.",
+    "message_not_text": "The chat sent a message that is neither text nor text with attachments. Shown in the chat.",
+    "attachments_outdated": "An old app sent attachments in a shape the server no longer takes. Shown in the chat.",
+    "attach_with_button": "A file was pasted into a chat message in a way the server doesn't take, rather than attached. Shown in the chat.",
+    "attachments_max": "A person attached too many files to one chat message. {{max}}: the most attachments one message may carry. Shown in the chat."
+}

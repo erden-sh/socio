@@ -34,7 +34,7 @@ const REFRESH_CHOICES = [0, 30, 60, 300, 900, 3600] as const;
  */
 export function DatasetViewBlock({ node, editor, updateAttributes, deleteNode, selected }: ReactNodeViewProps) {
     const { t } = useTranslation(['pages.editor']);
-    const message = useErrorText();
+    const message = useErrorText(['dataspace']);
     const page = useDatasetViewPage();
     const saved = nodeDraft(node.attrs);
     const editable = editor.isEditable;
@@ -266,7 +266,7 @@ function ViewEditor({
     onRemove: () => void;
 }) {
     const { t } = useTranslation(['pages.editor']);
-    const message = useErrorText();
+    const message = useErrorText(['dataspace']);
     const [draft, setDraft] = useState<ViewDraft>(saved);
     const [datasets, setDatasets] = useState<DatasetView[]>();
     const [loadError, setLoadError] = useState('');

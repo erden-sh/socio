@@ -70,7 +70,7 @@ export function useChatTitle(thread: Conversation) {
 /** Saves a new title: trimmed; empty or unchanged keeps the old one. */
 function useRename(thread: Conversation) {
     const { t } = useTranslation(['chat.menu']);
-    const errorText = useErrorText();
+    const errorText = useErrorText(['workspace', 'common']);
     const shell = useShell();
     return async (value: string) => {
         const title = value.trim().slice(0, MAX_CHAT_TITLE);
@@ -179,7 +179,7 @@ function useDeletion(id: string, active: boolean) {
  */
 function useDeleteChat() {
     const { t } = useTranslation(['chat.menu']);
-    const errorText = useErrorText();
+    const errorText = useErrorText(['workspace', 'common']);
     const shell = useShell();
     const navigate = useNavigate();
     const openChat = useMatch('/chats/:threadId')?.params.threadId;
@@ -254,7 +254,7 @@ function DeleteChatConfirm({
  */
 export function useArchiveChat() {
     const { t } = useTranslation(['chat.menu']);
-    const errorText = useErrorText();
+    const errorText = useErrorText(['workspace', 'common']);
     const shell = useShell();
     const navigate = useNavigate();
     const openChat = useMatch('/chats/:threadId')?.params.threadId;

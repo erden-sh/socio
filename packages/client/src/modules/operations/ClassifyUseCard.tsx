@@ -72,7 +72,7 @@ export function ClassifyUseCard({
     extra,
 }: ClassifyUseCardProps) {
     const { t } = useTranslation(['operations.labeling']);
-    const message = useErrorText();
+    const message = useErrorText(['classify']);
     const PATH = `/classify/uses/${use}`;
     const { timeZone } = useOpsSettings();
     const [view, setView] = useState<ClassifyUseView>();

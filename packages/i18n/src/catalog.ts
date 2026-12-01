@@ -1,7 +1,7 @@
 import { pluralRules } from '@socio/shared/locale';
 
 import { flatten, pluralForm, sourceHash, variablesOf, type Dictionary } from './keys.js';
-import type { I18nManifest, LocaleEntry } from './manifest.js';
+import { isEssentialNamespace, type I18nManifest, type LocaleEntry } from './manifest.js';
 import { pseudoDictionary } from './pseudo.js';
 import { LOCALES, PSEUDO_LOCALE, SOURCE_LOCALE, isSupportedLocale, resolutionChain } from './registry.js';
 import { sha256Hex } from './sha256.js';
@@ -199,6 +199,7 @@ export function buildCatalog(sources: Sources, release: string): Catalog {
             ns[name] = { hash, sourceHash: sourceHashes[name]! };
         }
         let covered = total;
+        let missingEssential = 0;
         if (locale !== SOURCE_LOCALE && locale !== PSEUDO_LOCALE) {
             const chain = resolutionChain(locale).filter((tag) => tag !== SOURCE_LOCALE);
             covered = 0;
@@ -210,11 +211,13 @@ export function buildCatalog(sources: Sources, release: string): Catalog {
                 for (const unit of units.units) {
                     if (translated.some((set) => set.has(unit))) {
                         covered++;
+                    } else if (isEssentialNamespace(name)) {
+                        missingEssential++;
                     }
                 }
             }
         }
-        locales[locale] = { coverage: share(covered, total), ns };
+        locales[locale] = { coverage: share(covered, total), missingEssential, ns };
     }
     return { manifest: { release, locales }, files };
 }

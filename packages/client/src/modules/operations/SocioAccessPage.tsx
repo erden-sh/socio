@@ -17,7 +17,7 @@ import { EndGrantDialog, GrantItem } from '../settings/SocioAccessSection';
  */
 export function SocioAccessPage() {
     const { t } = useTranslation(['operations.socio-access']);
-    const message = useErrorText();
+    const message = useErrorText(['operations', 'actors']);
     const [grants, setGrants] = useState<SocioGrantView[]>();
     const [ending, setEnding] = useState<SocioGrantView>();
     const [error, setError] = useState('');

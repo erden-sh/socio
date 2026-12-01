@@ -1,0 +1,13 @@
+{
+    "sign_in": "An API key or data token, not a signed-in person, opened the Ask a socio panel's conversation. Rarely seen; in the Ask a socio panel. \"socio\" is the product's word for an AI agent.",
+    "not_found": "The item the Ask a socio panel was opened for is unknown or the request named it wrongly. Shown in the Ask a socio panel.",
+    "choose_socio": "The Ask a socio panel sent no socio to ask. Shown in the panel. \"socio\" is the product's word for an AI agent.",
+    "invalid_json": "The Ask a socio panel's request was malformed; rarely seen. Shown in the panel.",
+    "unavailable": "The server failed to open the Ask a socio panel's conversation; trying again may work. Shown in the panel.",
+    "issue_not_found": "The issue the Ask a socio panel was opened for was deleted, or the person can't see it. Shown in the panel.",
+    "page_not_found": "The page the Ask a socio panel was opened for was deleted, or the person can't read it. Shown in the panel.",
+    "dataset_not_found": "The dataset the Ask a socio panel was opened for was deleted, or the person can't read it. Shown in the panel.",
+    "schedule_not_found": "The scheduled task the Ask a socio panel was opened for was deleted, or the person can't see it. Shown in the panel.",
+    "socio_not_found": "The socio picked in the Ask a socio panel is gone or belongs to someone else. \"Socio\" is the product's word for an AI agent.",
+    "socio_no_access": "The socio picked in the Ask a socio panel can't read the Space the item is in. \"socio\" is the product's word for an AI agent; \"Space\" is a product noun."
+}

@@ -1,0 +1,17 @@
+{
+    "lock_operator_only": "Settings › Features: an admin tried to lock a feature's setting; only the server's operator may.",
+    "not_found": "Settings › Features: an admin or operator changed a feature this deployment doesn't have (removed, or one in development).",
+    "not_in_deployment": "Settings › Features: an admin tried to change a feature this deployment doesn't offer (one still in development).",
+    "not_in_plan": "Settings › Features: an admin tried to turn on a feature that the workspace's plan (chosen by the server's operator) leaves out.",
+    "people_unknown": "Settings › Features: an admin turned a feature on for someone who isn't a person in this workspace (perhaps removed meanwhile).",
+    "plan_choice_invalid": "Platform: an operator set the workspace's plan with a request in the wrong shape.",
+    "plan_id_invalid": "Platform: an operator saved a plan (a set of features a workspace gets) with an id in the wrong shape. Keep the rule as it is: it is checked exactly.",
+    "plan_in_use": "Platform: an operator tried to remove a plan that a workspace still uses.",
+    "plan_invalid": "Platform: an operator saved a plan (a set of features a workspace gets) without a name, with a name that is too long, or without its features. {{max}}: the longest name allowed, in characters.",
+    "plan_not_found": "Platform: an operator chose or removed a plan (a set of features a workspace gets) that doesn't exist, perhaps removed in another tab.",
+    "rule_invalid": "Settings › Features: an admin or operator saved who a feature is on for in the wrong shape, or with too many people. {{max}}: the most people one feature can name.",
+    "server_locked": "Settings › Features: an admin tried to change a feature the server's operator locked.",
+    "sign_in": "A service key or data token tried to read or change Settings › Features; only a signed-in person may. Seen by integrations rather than people.",
+    "unknown_features": "Platform: an operator saved a plan naming features this deployment doesn't have. {{features}}: their internal keys, comma-separated, as they were sent (not translated).",
+    "unavailable": "Generic: a person opened something whose feature is off for them. This is the shared feature guard used by many features. Shown as a toast, an inline error or an error page."
+}

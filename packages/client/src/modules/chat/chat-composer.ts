@@ -171,7 +171,7 @@ export function runErrorMessage(error: Error, words: RunErrorWords) {
 /** `runErrorMessage` with the chat's words (chat.composer). */
 export function useRunErrorMessage() {
     const { t } = useTranslation(['chat.composer']);
-    const serverError = useErrorText();
+    const serverError = useErrorText(['turns']);
     return useCallback(
         (error: Error) =>
             runErrorMessage(error, {

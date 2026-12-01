@@ -34,7 +34,7 @@ function NewFolderForm({
     onCreate: (title: string) => Promise<unknown>;
 }) {
     const { t } = useTranslation(['pages.dialogs']);
-    const message = useErrorText();
+    const message = useErrorText(['pages']);
     const [name, setName] = useState('');
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');

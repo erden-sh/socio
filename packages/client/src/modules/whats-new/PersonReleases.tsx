@@ -22,7 +22,7 @@ export function PersonReleases({ userId, name }: { userId: string; name: string 
     const worded = useOnDemand(['whats-new']);
     const { t } = useTranslation(['whats-new']);
     const [seen, setSeen] = useState<Seen>();
-    const message = useErrorText();
+    const message = useErrorText(['updates']);
     // Why the load failed: put in words at render (useErrorText).
     const [error, setError] = useState<{ cause: unknown }>();
     useEffect(() => {

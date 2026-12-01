@@ -5,7 +5,9 @@ import { sourceHash } from '../src/keys.js';
 import {
     acceptsServerNamespace,
     eligibleLocales,
+    COVERAGE_GATE,
     explicitLocales,
+    isEssentialNamespace,
     languageSettingVisible,
     narrowManifest,
     offeredLocales,
@@ -128,7 +130,7 @@ describe('coverage, through the fallback chain', () => {
         // en-US has 6 units: product, greeting, files (one plural), nested.title, nested.body, title.
         expect(manifest.locales['es-419']!.coverage).toBe(Math.round((4 / 6) * 10000) / 10000);
         expect(manifest.locales['es-US']!.coverage).toBe(Math.round((5 / 6) * 10000) / 10000);
-        expect(manifest.locales['pt-BR']).toEqual({ coverage: 0, ns: {} });
+        expect(manifest.locales['pt-BR']).toEqual({ coverage: 0, missingEssential: 5, ns: {} });
         expect(manifest.locales['en-US']!.coverage).toBe(1);
         expect(manifest.locales['en-XA']!.coverage).toBe(1);
         const esUs = files.find((file) => file.locale === 'es-US')!;
@@ -189,6 +191,48 @@ describe('the manifest’s gate', () => {
         expect(eligibleLocales(later)).toEqual(['en-US', 'es-419', 'es-US']);
         // A cookie or preference may also name the pseudo-locale, for smoke checks.
         expect(explicitLocales(later)).toEqual(['en-US', 'es-419', 'es-US', 'en-XA']);
+    });
+
+    it('offers a locale only once every essential string is translated: common, shell, notifications and every errors.<feature>', () => {
+        const gate = (missingEssential: number | undefined): I18nManifest => ({
+            release: '1.0.0',
+            locales: { 'en-US': { coverage: 1, ns: {} }, 'es-419': { coverage: 0.99, missingEssential, ns: {} } },
+        });
+        expect(offeredLocales(gate(0))).toEqual(['en-US', 'es-419']);
+        expect(offeredLocales(gate(1))).toEqual(['en-US']);
+        // A manifest from before the rule has no count: the share alone decides.
+        expect(offeredLocales(gate(undefined))).toEqual(['en-US', 'es-419']);
+        for (const ns of ['common', 'shell', 'notifications', 'errors.common', 'errors.auth', 'errors.dataspace']) {
+            expect(isEssentialNamespace(ns), ns).toBe(true);
+        }
+        for (const ns of ['shell.sidebar', 'settings', 'errors', 'notifications.push', 'common.x']) {
+            expect(isEssentialNamespace(ns), ns).toBe(false);
+        }
+    });
+
+    it('counts what an essential namespace lacks through the chain, every errors.<feature> alike', () => {
+        const english = {
+            common: { product: 'Socio' },
+            'errors.auth': { code_invalid: 'Wrong code.' },
+            'errors.issues': { not_found: 'Issue not found.', gone: 'Gone.' },
+            settings: Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`line${i}`, `Line ${i}`])),
+        };
+        const translated = { ...english, 'errors.issues': { not_found: 'No se encontró.' } };
+        const { manifest } = buildCatalog({ 'en-US': english, 'es-419': translated }, '1.0.0');
+        // 103 of 104 strings: over the 95% share, yet one error message is missing.
+        expect(manifest.locales['es-419']!.coverage).toBeGreaterThan(COVERAGE_GATE);
+        expect(manifest.locales['es-419']!.missingEssential).toBe(1);
+        expect(manifest.locales['es-US']!.missingEssential).toBe(1);
+        expect(offeredLocales(manifest)).toEqual(['en-US']);
+        const complete = buildCatalog(
+            { 'en-US': english, 'es-419': { ...translated, 'errors.issues': { not_found: 'x', gone: 'y' } } },
+            '1.0.0',
+        ).manifest;
+        expect(complete.locales['es-419']!.missingEssential).toBe(0);
+        // es-US inherits es-419's words through its chain.
+        expect(offeredLocales(complete)).toEqual(['en-US', 'es-419', 'es-US']);
+        expect(manifest.locales['en-US']!.missingEssential).toBe(0);
+        expect(manifest.locales['en-XA']!.missingEssential).toBe(0);
     });
 
     it('narrows to a locale and its chain', () => {

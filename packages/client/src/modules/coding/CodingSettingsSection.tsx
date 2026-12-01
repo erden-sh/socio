@@ -53,7 +53,7 @@ export function CodingSettingsSection() {
     const latestT = useRef(t);
     latestT.current = t;
     // A failure in the reader's words (`useErrorText`): stable across renders.
-    const message = useErrorText();
+    const message = useErrorText(['coding', 'github']);
     const [state, setState] = useState<CodingSettingsState>();
     const [error, setError] = useState('');
     const load = useCallback(

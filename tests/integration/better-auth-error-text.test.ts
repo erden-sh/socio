@@ -9,14 +9,16 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { migrateDatabase } from '@socio/data/migrate';
 import { createReactI18n } from '@socio/i18n/react';
-import { readApiErrorBody } from '@socio/shared/api-error';
+import { errorEntry, readApiErrorBody } from '@socio/shared/api-error';
 import { DEACTIVATED_MESSAGE } from '@socio/shared/auth';
 
 import { BETTER_AUTH_ERROR_KEYS, EXISTENCE_HIDING } from '../../packages/client/src/i18n/better-auth-errors';
-import { errorText } from '../../packages/client/src/i18n/error-text';
+import { errorText, errorTranslator } from '../../packages/client/src/i18n/error-text';
 import { ApiError } from '../../packages/client/src/lib/api';
-import english from '../../packages/i18n/locales/en-US/errors.json' with { type: 'json' };
-import notes from '../../packages/i18n/notes/errors.json' with { type: 'json' };
+import englishAuth from '../../packages/i18n/locales/en-US/errors.auth.json' with { type: 'json' };
+import englishCommon from '../../packages/i18n/locales/en-US/errors.common.json' with { type: 'json' };
+import notesAuth from '../../packages/i18n/notes/errors.auth.json' with { type: 'json' };
+import notesCommon from '../../packages/i18n/notes/errors.common.json' with { type: 'json' };
 import type { createApp } from '../../src/server/app.js';
 import type { BetterAuthProvider } from '../../src/server/auth/better-auth.js';
 import { authFromEnv } from '../../src/server/composition/auth.js';
@@ -30,8 +32,18 @@ import { makeTestRuntime } from '../helpers/test-runtime.js';
 // stranger could, worded by the client in en-US and es-419.
 
 type Dictionary = { [key: string]: string | Dictionary };
-const lookup = (tree: Dictionary, key: string): unknown =>
-    key.split('.').reduce<unknown>((node, part) => (node as Dictionary | undefined)?.[part], tree);
+/** The en-US namespaces the sign-in screens' codes are in (errorEntry), and their notes. */
+const english: Record<string, Dictionary> = { 'errors.auth': englishAuth, 'errors.common': englishCommon };
+const notes: Record<string, Record<string, string>> = { 'errors.auth': notesAuth, 'errors.common': notesCommon };
+/** An error key's en-US words, from its namespace. */
+const lookup = (full: string): unknown => {
+    const { ns, key } = errorEntry(full)!;
+    return key.split('.').reduce<unknown>((node, part) => (node as Dictionary | undefined)?.[part], english[ns]);
+};
+const noted = (full: string) => {
+    const { ns, key } = errorEntry(full)!;
+    return Object.hasOwn(notes[ns] ?? {}, key);
+};
 
 /** Better Auth's codes, as the installed version names them, with their English. */
 const BETTER_AUTH: Readonly<Record<string, string>> = {
@@ -46,31 +58,27 @@ const BETTER_AUTH: Readonly<Record<string, string>> = {
  * dictionary's (which may not have these keys yet).
  */
 const PLACEHOLDER = (key: string) => `[es-419 placeholder] ${key}`;
-const es419 = (): Dictionary => {
-    const tree: Dictionary = {};
-    for (const key of new Set(Object.values(BETTER_AUTH_ERROR_KEYS))) {
+const es419 = (): Record<string, Dictionary> => {
+    const namespaces: Record<string, Dictionary> = {};
+    for (const full of new Set(Object.values(BETTER_AUTH_ERROR_KEYS))) {
+        const { ns, key } = errorEntry(full)!;
         const parts = key.split('.');
-        let node = tree;
+        let node = (namespaces[ns] ??= {});
         for (const part of parts.slice(0, -1)) {
             node = (node[part] ??= {}) as Dictionary;
         }
-        node[parts.at(-1)!] = PLACEHOLDER(key);
+        node[parts.at(-1)!] = PLACEHOLDER(full);
     }
-    return tree;
+    return namespaces;
 };
 
 const translatorFor = (locale: string) => {
     const i18n = createReactI18n({
         locale,
-        resources: { 'en-US': { errors: english }, 'es-419': { errors: es419() } } as never,
-        namespaces: ['errors'],
+        resources: { 'en-US': english, 'es-419': es419() } as never,
+        namespaces: Object.keys(english),
     });
-    const t = i18n.getFixedT(null, 'errors') as unknown as (key: string, options: object) => string;
-    return {
-        languages: i18n.languages,
-        lookup: (lng: string, key: string) => i18n.getResource(lng, 'errors', key),
-        translate: (key: string, params: object) => t(key, params),
-    };
+    return errorTranslator(i18n, i18n.t);
 };
 
 /** The client's error for a server's answer, as `api()` makes it. */
@@ -84,12 +92,12 @@ describe("the client's list of Better Auth's codes", () => {
         const codes = Object.keys(BETTER_AUTH_ERROR_KEYS);
         expect(codes.filter((code) => !(code in BETTER_AUTH))).toEqual([]);
         const keys = [...new Set(Object.values(BETTER_AUTH_ERROR_KEYS))];
-        expect(keys.filter((key) => typeof lookup(english as Dictionary, key) !== 'string')).toEqual([]);
-        expect(keys.filter((key) => !(key in notes))).toEqual([]);
+        expect(keys.filter((key) => typeof lookup(key) !== 'string')).toEqual([]);
+        expect(keys.filter((key) => !noted(key))).toEqual([]);
     });
 
     it('has every auth.ba key in use, and no other', () => {
-        const ba = Object.keys((english as { auth: { ba: Dictionary } }).auth.ba).map((key) => `auth.ba.${key}`);
+        const ba = Object.keys(englishAuth.ba).map((key) => `auth.ba.${key}`);
         const used = new Set(Object.values(BETTER_AUTH_ERROR_KEYS).filter((key) => key.startsWith('auth.ba.')));
         expect(ba.sort()).toEqual([...used].sort());
     });
@@ -100,7 +108,7 @@ describe("the client's list of Better Auth's codes", () => {
                 continue;
             }
             const code = key.slice('auth.ba.'.length).toUpperCase();
-            expect(lookup(english as Dictionary, key), key).toBe(BETTER_AUTH[code]);
+            expect(lookup(key), key).toBe(BETTER_AUTH[code]);
         }
     });
 

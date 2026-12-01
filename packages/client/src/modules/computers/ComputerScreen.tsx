@@ -39,7 +39,7 @@ export function ComputerScreen({
     const latestT = useRef(t);
     latestT.current = t;
     // A failure in the reader's words: stable, so the polling doesn't restart.
-    const message = useErrorText();
+    const message = useErrorText(['computers']);
     const [screen, setScreen] = useState<z.infer<typeof screenSchema>>();
     const [screenError, setScreenError] = useState('');
     useEffect(() => {

@@ -85,7 +85,7 @@ export const dayOf = (value: string) => {
  */
 export function usePricing() {
     const { t } = useTranslation(['operations.cost']);
-    const message = useErrorText();
+    const message = useErrorText(['operations']);
     const [view, setView] = useState<PricingView>();
     const [error, setError] = useState('');
     const reload = useCallback(

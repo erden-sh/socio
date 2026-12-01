@@ -63,7 +63,7 @@ export function BackendEditor({
     backend?: InferenceBackendView;
 }) {
     const { t } = useTranslation(['operator.backend']);
-    const message = useErrorText();
+    const message = useErrorText(['inference']);
     const navigate = useNavigate();
     const initial = backend && inputOf(backend);
     const [label, setLabel] = useState(initial?.label ?? '');

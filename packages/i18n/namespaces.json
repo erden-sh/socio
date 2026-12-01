@@ -167,9 +167,213 @@
         "label": "Emails · Sign-in and account email",
         "where": "The emails Socio sends about the reader's account: sign-in links and codes, links to open the workspace in the app, password resets, invitations, confirming an email address, and the notices and codes for adding Google or Apple sign-in."
     },
-    "errors": {
-        "label": "Errors · Messages from the server",
-        "where": "Error messages the server sends when something you asked for can’t be done, shown in a toast, under a form or on a page: on Issues, Pages, Data, Media, Memories, Learning, Operations, the Ask a socio panel and chat name suggestions, and the sign-in, room and settings errors the app already names."
+    "errors.access": {
+        "label": "Errors · Admin only",
+        "where": "The message shown when a member asks for something only admins may do, in Settings, Platform, Spaces, People and other admin screens, as a toast or inline error."
+    },
+    "errors.actors": {
+        "label": "Errors · Socio access for apps",
+        "where": "Error messages for socio access requests that mini apps and plugins make (asking to act as a socio for a while), shown in the app or plugin that asked and on the Approvals page."
+    },
+    "errors.agents": {
+        "label": "Errors · Connected agents",
+        "where": "Error messages in Account › Connected agents and Admin › Connected agents: connecting, limiting or disconnecting an outside agent such as Claude Code."
+    },
+    "errors.api": {
+        "label": "Errors · Unknown request",
+        "where": "The message shown when the app asks the server for an address it does not have, such as an older or newer app during an update. Rarely seen."
+    },
+    "errors.approvals": {
+        "label": "Errors · Approvals",
+        "where": "Error messages on the Approvals page and request cards: approving or denying a request, and choosing how each kind of action is approved."
+    },
+    "errors.apps": {
+        "label": "Errors · Apps",
+        "where": "Error messages on the Apps page and in an open app: building, promoting, sharing, rolling back and deleting the small web apps socios build."
+    },
+    "errors.ask": {
+        "label": "Errors · Ask a socio",
+        "where": "Error messages in the Ask a socio panel, opened from the header, when a question cannot be asked or answered."
+    },
+    "errors.auth": {
+        "label": "Errors · Sign-in and accounts",
+        "where": "Error messages on the sign-in screen, in invite and password reset links, on the connected agents consent screen and in Settings › Account and Profile: codes, passwords, passkeys and linked accounts."
+    },
+    "errors.backup": {
+        "label": "Errors · Backups",
+        "where": "Error messages in Settings › Service setup when an admin starts a restore drill or checks a recovery key."
+    },
+    "errors.bundle": {
+        "label": "Errors · Bundles",
+        "where": "Error messages on the Platform page’s Bundles card, when an operator imports or exports a bundle."
+    },
+    "errors.chat-name-suggestions": {
+        "label": "Errors · Chat name suggestions",
+        "where": "Error messages on the suggested-name card in a chat, when the person accepts or dismisses a suggested name."
+    },
+    "errors.classify": {
+        "label": "Errors · Classifiers",
+        "where": "Error messages in Operations settings when an admin sets up or tests the classifiers that label failures, intents, themes and learning."
+    },
+    "errors.cloud": {
+        "label": "Errors · Cloud connection",
+        "where": "Error messages on the Platform page’s Cloud connection card, such as turning AI reply reports on or off."
+    },
+    "errors.coding": {
+        "label": "Errors · Coding",
+        "where": "Error messages in Settings › Coding (plans, repositories and sandboxes) and on a coding session’s card in a chat."
+    },
+    "errors.common": {
+        "label": "Errors · Shared messages",
+        "where": "Error messages from before codes were named by feature, shared by sign-in, rooms, chats, Data, domains and updates: shown in a toast, under a form or on the sign-in screen wherever a request fails."
+    },
+    "errors.computers": {
+        "label": "Errors · Socio computer",
+        "where": "Error messages in a socio’s Computer panel: its browser, files and terminal, and starting or stopping the computer."
+    },
+    "errors.context": {
+        "label": "Errors · Reactions and queued messages",
+        "where": "Error messages in a chat when the person reacts to a message, pins one or queues and steers messages while a socio works."
+    },
+    "errors.dataspace": {
+        "label": "Errors · Data",
+        "where": "Error messages on the Data pages: datasets, tables, fields, rows, views, imports, shared areas and retention, and what socios and apps do with them."
+    },
+    "errors.docs": {
+        "label": "Errors · Help center",
+        "where": "Error messages in the help center, such as a search that is too long."
+    },
+    "errors.domains": {
+        "label": "Errors · Domains",
+        "where": "Error messages on the Platform page’s Domains card, when an operator adds or removes a host name."
+    },
+    "errors.dots": {
+        "label": "Errors · Socios admin",
+        "where": "Error messages on the admins’ Socios pages: one socio’s settings, use and audit."
+    },
+    "errors.flags": {
+        "label": "Errors · Features",
+        "where": "Error messages in Settings › Features, and the message shown when a feature is turned off for this person or workspace."
+    },
+    "errors.gateway": {
+        "label": "Errors · Model gateway",
+        "where": "Error messages from the server’s model gateway, which apps, plugins and socios call to reach AI models. Mostly seen by integrations and developers."
+    },
+    "errors.github": {
+        "label": "Errors · GitHub",
+        "where": "Error messages in Settings › GitHub and in coding sessions that push branches and open pull requests with the GitHub App."
+    },
+    "errors.http": {
+        "label": "Errors · Request checks",
+        "where": "Generic messages when a request is refused before any feature sees it: too large, from an untrusted network, or malformed. Shown as a toast or inline error."
+    },
+    "errors.i18n": {
+        "label": "Errors · Translation files",
+        "where": "The message shown when the app asks for a translation file this server does not ship. Rarely seen."
+    },
+    "errors.inference": {
+        "label": "Errors · AI subscriptions and backends",
+        "where": "Error messages in Account › Inference (a person’s own AI subscriptions and keys) and the Platform page’s inference backends, including ChatGPT sign-in."
+    },
+    "errors.issues": {
+        "label": "Errors · Issues",
+        "where": "Error messages on the Issues pages, an issue’s details, comments, links, votes and attachments, and the header’s Report issue dialog."
+    },
+    "errors.learning": {
+        "label": "Errors · Learning",
+        "where": "Error messages on the Learning pages: reviewing proposals and saving a socio’s scope settings."
+    },
+    "errors.mcp": {
+        "label": "Errors · MCP connections",
+        "where": "Error messages in Settings › MCP connections and from the MCP servers socios use. Some are seen only by integrations and developers."
+    },
+    "errors.media": {
+        "label": "Errors · Media",
+        "where": "Error messages on the Media page and when attaching files in a chat: uploads, folders, sharing and previews."
+    },
+    "errors.memory": {
+        "label": "Errors · Memories",
+        "where": "Error messages on the Memories page and its dialogs: a socio’s memories, episodes and profile."
+    },
+    "errors.notifications": {
+        "label": "Errors · Notifications",
+        "where": "Error messages in Settings › Notifications, such as turning on push notifications in this browser or removing a device, and when in-app notices are marked as seen."
+    },
+    "errors.operations": {
+        "label": "Errors · Operations",
+        "where": "Error messages on the Operations pages: dashboards, filters, costs, transcripts and labels."
+    },
+    "errors.operator": {
+        "label": "Errors · Platform",
+        "where": "Error messages on the Platform page for operators, such as stopping all running work on a development server."
+    },
+    "errors.pages": {
+        "label": "Errors · Pages",
+        "where": "Error messages in a Space’s pages: opening, editing, moving, deleting and reviewing pages, and their covers."
+    },
+    "errors.plugins": {
+        "label": "Errors · Plugins",
+        "where": "Error messages on the Plugins pages and in an open plugin: installing, configuring and running plugins, and their data."
+    },
+    "errors.rooms": {
+        "label": "Errors · Rooms",
+        "where": "Error messages in rooms, the chats a team shares with its socios, such as marking a room as read."
+    },
+    "errors.runs": {
+        "label": "Errors · Runs",
+        "where": "Error messages on the Runs page, which lists what socios ran and how it went."
+    },
+    "errors.schedules": {
+        "label": "Errors · Schedules and goals",
+        "where": "Error messages on the Schedules and Activity pages, a job’s panel and a socio’s goals: times, repeats, comments and plans."
+    },
+    "errors.service-accounts": {
+        "label": "Errors · Service accounts",
+        "where": "Error messages in Account › Service accounts, when an admin creates, changes or deletes one."
+    },
+    "errors.settings": {
+        "label": "Errors · Settings",
+        "where": "Error messages in Settings when an admin saves a value the server does not accept."
+    },
+    "errors.skills": {
+        "label": "Errors · Chat skills",
+        "where": "Error messages in Settings › Chat skills, the skill import and a chat’s skill menu."
+    },
+    "errors.souls": {
+        "label": "Errors · Soul",
+        "where": "Error messages on a socio’s Soul page, its persona: role, standing instructions, voice, values and working style."
+    },
+    "errors.spaces": {
+        "label": "Errors · Spaces",
+        "where": "Error messages in the sidebar’s Space menu, a Space’s People and memory panels, and Settings › Deleted spaces."
+    },
+    "errors.tasks": {
+        "label": "Errors · Scheduled requests",
+        "where": "Error messages where a person writes a scheduled research request in a chat, such as one that is too short or repeats too often."
+    },
+    "errors.telegram": {
+        "label": "Errors · Telegram",
+        "where": "Error messages when a person links Telegram to themselves in Settings or to a room."
+    },
+    "errors.turns": {
+        "label": "Errors · Chat turns",
+        "where": "Error messages in a chat when the person sends to, opens or stops a conversation."
+    },
+    "errors.updates": {
+        "label": "Errors · Updates",
+        "where": "Error messages on the Platform page’s Updates card, in release notes and What’s new, and in a person’s releases in Settings › People."
+    },
+    "errors.web": {
+        "label": "Errors · Web identity",
+        "where": "Error messages in a socio’s settings when its web identity, how it appears to websites, is saved."
+    },
+    "errors.workspace": {
+        "label": "Errors · Chats, calls and socios",
+        "where": "Error messages about chats, calls and socios: a chat or voice call that is gone, a model no longer offered, and the New socio and Edit socio forms. Shown in a chat, a call or a socio’s settings."
+    },
+    "errors.workspace-secrets": {
+        "label": "Errors · Secrets",
+        "where": "Error messages in Settings › Secrets, when an admin adds, changes or deletes a secret."
     },
     "help": {
         "label": "Help · Account menu item",

@@ -11,6 +11,7 @@ import {
     checkCandidate,
     importPayload,
     keyPath,
+    movedKeys,
     removeKey,
     pullRequestStates,
     sparseParent,
@@ -72,6 +73,70 @@ describe('the import', () => {
             Object.keys((body.locales as Record<string, object>)['en-US']).sort(),
         );
         expect(namespaces['chat.composer']).toEqual({ label: expect.any(String), where: expect.any(String) });
+    });
+
+    it('sends the keys that moved namespace, key by key, so the app moves their candidates', () => {
+        const dir = setup({
+            'locales/en-US/errors.auth.json': { code_invalid: 'Wrong code.', ba: { invalid_token: 'Invalid token' } },
+            'locales/en-US/errors.common.json': {
+                not_found: 'Not found.',
+                files_one: 'One file',
+                files_other: 'Files',
+            },
+            'moves.json': {
+                moves: [
+                    { from: 'errors', prefix: 'auth.', to: 'errors.auth' },
+                    { from: 'errors', prefix: '', to: 'errors.common' },
+                ],
+            },
+        });
+        const { body } = importPayload({ commit: 'abcdef1', localesDir: join(dir, 'locales'), i18nDir: dir });
+        expect(body.moves).toEqual([
+            {
+                from: { ns: 'errors', key: 'auth.ba.invalid_token' },
+                to: { ns: 'errors.auth', key: 'ba.invalid_token' },
+            },
+            { from: { ns: 'errors', key: 'auth.code_invalid' }, to: { ns: 'errors.auth', key: 'code_invalid' } },
+            { from: { ns: 'errors', key: 'files' }, to: { ns: 'errors.common', key: 'files' } },
+            { from: { ns: 'errors', key: 'not_found' }, to: { ns: 'errors.common', key: 'not_found' } },
+        ]);
+    });
+
+    it('refuses a move that doesn’t fit en-US, so the import isn’t built', () => {
+        const english = { 'errors.auth': { a: 'A' } };
+        expect(() => movedKeys({ moves: [{ from: 'errors', prefix: 'auth.', to: 'errors.gone' }] }, english)).toThrow(
+            /no namespace errors.gone/,
+        );
+        expect(() => movedKeys({ moves: [{ from: 'errors', to: 'errors.auth' }] }, english)).toThrow(/key prefix/);
+        expect(() => movedKeys({ moves: [{ from: 'errors.auth', prefix: '', to: 'errors.auth' }] }, english)).toThrow();
+        expect(() =>
+            movedKeys(
+                {
+                    moves: [
+                        { from: 'errors', prefix: '', to: 'errors.auth' },
+                        { from: 'errors', prefix: '', to: 'errors.auth' },
+                    ],
+                },
+                english,
+            ),
+        ).toThrow(/moved twice/);
+        expect(() => movedKeys([], english)).toThrow();
+    });
+
+    it('sends the repository’s own moves: every en-US key of every errors namespace, once', () => {
+        const i18nDir = join(import.meta.dirname, '../packages/i18n');
+        const { body } = importPayload({ commit: 'abcdef1', localesDir: join(i18nDir, 'locales'), i18nDir });
+        const moves = body.moves as { from: { ns: string; key: string }; to: { ns: string; key: string } }[];
+        expect(moves.length).toBeGreaterThan(1000);
+        expect(new Set(moves.map((move) => move.from.key)).size).toBe(moves.length);
+        expect(moves).toContainEqual({
+            from: { ns: 'errors', key: 'auth.consent_expired' },
+            to: { ns: 'errors.auth', key: 'consent_expired' },
+        });
+        expect(moves).toContainEqual({
+            from: { ns: 'errors', key: 'BANNED_USER' },
+            to: { ns: 'errors.common', key: 'BANNED_USER' },
+        });
     });
 
     it('sends en-US, the translations, the context notes, the namespaces and the glossary, and hashes all but the commit', () => {

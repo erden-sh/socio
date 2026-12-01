@@ -1,0 +1,17 @@
+{
+    "sign_in": "Sign in to the app to manage features.",
+    "not_found": "There is no such feature.",
+    "plan_id_invalid": "A plan id is lowercase letters, digits and dashes.",
+    "plan_invalid": "Give the plan a name (up to {{max, number}} characters) and say which features it includes.",
+    "unknown_features": "No such feature: {{features}}.",
+    "plan_not_found": "There is no such plan.",
+    "plan_in_use": "A workspace is on this plan: move it to another first.",
+    "plan_choice_invalid": "Choose a plan, or none.",
+    "rule_invalid": "Choose who it is on for: everyone, or up to {{max, number}} people and some roles.",
+    "not_in_deployment": "Not available in this deployment.",
+    "server_locked": "Set by this server’s configuration: admins can’t change it.",
+    "not_in_plan": "Set by this server’s configuration: not part of this workspace’s plan.",
+    "lock_operator_only": "Only an operator can lock a feature.",
+    "people_unknown": "Choose people from this workspace.",
+    "unavailable": "This feature isn’t available to you."
+}

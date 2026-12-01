@@ -89,7 +89,7 @@ export function useOpsSettingsState(): OpsSettingsState {
  */
 export function useOpsAnswer<T>(path: string | null) {
     const { t } = useTranslation(['operations']);
-    const message = useErrorText();
+    const message = useErrorText(['operations']);
     const [answer, setAnswer] = useState<{ path: string; data: T }>();
     const [error, setError] = useState('');
     const [loading, setLoading] = useState(false);

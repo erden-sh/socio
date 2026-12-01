@@ -31,7 +31,7 @@ import { Input } from '@/components/ui/input';
  * (`useErrorText`, docs/I18N.md "Error codes"), else `fallback`.
  */
 function useFailed() {
-    const message = useErrorText();
+    const message = useErrorText(['flags']);
     return (e: unknown, fallback: string) => toast.error(message(e, fallback));
 }
 

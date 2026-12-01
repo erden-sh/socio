@@ -47,7 +47,7 @@ const failed = (e: unknown, fallback: string) => toast.error(e instanceof Error 
  * translated, the rest show its English.
  */
 function useFailed() {
-    const message = useErrorText();
+    const message = useErrorText(['auth', 'common']);
     return useCallback((e: unknown, fallback: string) => toast.error(message(e, fallback)), [message]);
 }
 // The shared native select (components/form-fields.tsx, CB-258), here too

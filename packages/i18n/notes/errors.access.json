@@ -1,0 +1,3 @@
+{
+    "admin_only": "Generic: a member asked for something only admins may do. This is the shared admin guard used by many features (Settings, Platform, Spaces, People, Features…), so keep it general. Shown as a toast or an inline error."
+}

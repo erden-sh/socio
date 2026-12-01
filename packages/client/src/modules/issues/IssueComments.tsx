@@ -69,7 +69,7 @@ export function IssueComments({
     deleteAttachment: (file: IssueAttachment) => void;
 }) {
     const { t } = useTranslation(['issues.detail']);
-    const message = useErrorText();
+    const message = useErrorText(['issues']);
     const uploadProblems = useUploadProblems();
     const number = detail.issue.number;
     const [text, setText] = useState('');
@@ -193,7 +193,7 @@ function CommentItem({
     deleteAttachment: (file: IssueAttachment) => void;
 }) {
     const { t } = useTranslation(['issues.detail']);
-    const message = useErrorText();
+    const message = useErrorText(['issues']);
     const authorName = useAuthorName();
     const [editing, setEditing] = useState<string>();
     const [confirming, setConfirming] = useState(false);

@@ -132,7 +132,7 @@ export function DatasetPage({
     initial?: DatasetDetail | null;
 } = {}) {
     const { t } = useTranslation(['dataspace', 'dataspace.dataset']);
-    const message = useErrorText();
+    const message = useErrorText(['dataspace', 'common']);
     // The latest t and wording, for callbacks and effects that shouldn't run again when the language changes.
     const latestT = useRef(t);
     latestT.current = t;
@@ -806,7 +806,7 @@ const DeleteRowDialog = onDemand(
         deleted: () => Promise<unknown>;
     }) {
         const { t } = useTranslation(['dataspace.dialogs']);
-        const message = useErrorText();
+        const message = useErrorText(['dataspace', 'common']);
         return (
             <ConfirmDelete
                 title={t('dataspace.dialogs:delete-row.title')}
@@ -882,7 +882,7 @@ const DeleteDatasetDialog = onDemand(
         deleted: () => void;
     }) {
         const { t } = useTranslation(['dataspace.dialogs']);
-        const message = useErrorText();
+        const message = useErrorText(['dataspace', 'common']);
         const context = plugin ? (shared ? 'workspace-shared' : 'workspace') : shared ? 'shared' : undefined;
         return (
             <AlertDialog open onOpenChange={(open) => !open && onClose()}>

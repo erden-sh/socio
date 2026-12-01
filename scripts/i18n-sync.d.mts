@@ -34,6 +34,12 @@ export function importPayload(options: {
     i18nDir: string;
     pullRequests?: PullRequestState[];
 }): { body: Record<string, unknown> & { commit: string }; hash: string };
+/** A key that moved namespace, for the app to move its candidates. */
+export interface MovedKey {
+    from: { ns: string; key: string };
+    to: { ns: string; key: string };
+}
+export function movedKeys(rules: unknown, english: Record<string, unknown> | undefined): MovedKey[];
 export function removeKey(tree: Record<string, unknown>, key: string): void;
 export function keyPath(english: Record<string, unknown>, key: string): string[];
 export function withheldIds(exported: unknown): string[];

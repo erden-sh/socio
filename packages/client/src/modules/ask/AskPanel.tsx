@@ -170,7 +170,7 @@ export function AskPanel({
     onLeave: () => void;
 }) {
     const { t } = useTranslation(['ask']);
-    const message = useErrorText();
+    const message = useErrorText(['ask']);
     // The latest t and wording, for the lookup, which shouldn't run again when the language changes.
     const latestT = useRef(t);
     latestT.current = t;

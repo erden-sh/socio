@@ -1,0 +1,10 @@
+{
+    "too_large": "Request is too large.",
+    "unknown_host": "Unrecognized host.",
+    "mock_sign_in_local": "Mock sign-in works only on this machine (loopback).",
+    "json_required": "Use application/json.",
+    "cross_origin": "Cross-origin requests are not allowed.",
+    "cross_site": "Cross-site requests are not allowed.",
+    "server_error": "The server could not complete this request. Check server logs and database access.",
+    "computer_refused": "Not available from a socio’s computer."
+}

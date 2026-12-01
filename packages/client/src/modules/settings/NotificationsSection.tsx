@@ -188,7 +188,7 @@ async function subscribeHere(pushKey: string, refusals: { denied: string; notAll
 export function NotificationsSection({ telegram }: { telegram: boolean }) {
     const { t } = useTranslation(['settings.notifications']);
     const { workspace, mutate } = useShell();
-    const errorText = useErrorText();
+    const errorText = useErrorText(['notifications']);
     const [answer, setAnswer] = useState<ChannelsAnswer>();
     const [error, setError] = useState('');
     const [busy, setBusy] = useState('');

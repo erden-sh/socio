@@ -1,0 +1,3 @@
+{
+    "query_too_long": "Docs: the search box sent a query over 128 characters, so the search was refused. Shown where the docs search shows its results, if at all."
+}

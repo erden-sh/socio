@@ -35,7 +35,7 @@ type DotPatch = Partial<Pick<Dot, 'name' | 'researchAllowed' | 'memoryAllowed' |
  */
 function useSaveDot() {
     const { t } = useTranslation(['chat.menu']);
-    const errorText = useErrorText();
+    const errorText = useErrorText(['workspace']);
     const shell = useShell();
     return async (dot: Dot, patch: DotPatch) => {
         const next = { ...dot, ...patch };
@@ -135,7 +135,7 @@ export function DotMenu({
     onLeave: () => void;
 }) {
     const { t } = useTranslation(['chat.menu']);
-    const errorText = useErrorText();
+    const errorText = useErrorText(['workspace']);
     const ready = useOnDemand(['chat.menu']);
     const shell = useShell();
     const navigate = useNavigate();

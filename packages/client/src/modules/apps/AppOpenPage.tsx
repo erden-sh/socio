@@ -16,7 +16,7 @@ import { launchUrl } from './launch';
  */
 export function AppOpenPage() {
     const { t } = useTranslation(['apps.open']);
-    const message = useErrorText();
+    const message = useErrorText(['apps']);
     const { appId = '' } = useParams();
     const [params] = useSearchParams();
     // Put in words at render, in the reader's language.

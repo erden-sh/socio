@@ -89,7 +89,7 @@ export function ComputerPanel({ dot }: { dot: Dot }) {
     const latestT = useRef(t);
     latestT.current = t;
     // A failure in the reader's words: stable, so `refresh` keeps its identity.
-    const errorText = useErrorText();
+    const errorText = useErrorText(['computers']);
     const [tab, setTab] = useState<Tab>('browser');
     // The socio's coding sandboxes (CB-239), with the flag on.
     const coding = useFlag('coding-sessions');

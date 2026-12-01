@@ -157,7 +157,7 @@ export function ReleasesPage({ tag }: { tag?: string }) {
     const [loading, setLoading] = useState(false);
     const [failed, setFailed] = useState(false);
     // The server's error in the reader's language; the latest, so the first page doesn't load again.
-    const message = useErrorText();
+    const message = useErrorText(['updates']);
     const latestMessage = useRef(message);
     latestMessage.current = message;
     // A page on its way: a second loadMore before it lands asks nothing.

@@ -1,0 +1,13 @@
+{
+    "connection_failed": "This connection could not be completed.",
+    "backend_invalid": "Enter a name, an http(s) base URL and a model; limits are positive whole numbers.",
+    "backend_not_found": "Backend not found.",
+    "settings_invalid": "Invalid settings.",
+    "kind_not_found": "Not found.",
+    "not_connected": "Not connected.",
+    "api_key_missing": "Give your Anthropic API key to connect.",
+    "kind_unknown": "Unknown inference kind: {{kind}}.",
+    "model_unknown": "Unknown model for {{kind}}: {{model}}.",
+    "kind_not_allowed": "This kind of connection is not allowed.",
+    "chatgpt_sign_in_failed": "Connecting your ChatGPT plan didn’t work. Try again."
+}

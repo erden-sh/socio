@@ -1,0 +1,16 @@
+{
+    "invalid_zone": "The page told the server it showed the note of a moved time zone but sent no valid zone. Rarely seen (malformed request), on the Memories page.",
+    "invalid_search": "A search of the person’s episodes (what socios remember of past chats) was too long. Seen on the Memories page, in Episodes.",
+    "episode_not_found": "The episode (a socio’s memory of a past chat) the person tried to delete doesn’t exist or isn’t theirs. Seen on the Memories page, in Episodes.",
+    "invalid_text": "A memory the person added or edited is empty or too long. Seen in the Memories page’s memory dialog. {{max}} is the longest a memory may be.",
+    "profile_field_too_long": "One of the fields in the person’s profile (what socios know about them) is longer than allowed. Seen in the Memories page’s profile dialog.",
+    "invalid_time_zone": "The time zone the person typed in their profile isn’t a time zone name. Seen in the Memories page’s profile dialog. Keep the examples Europe/Madrid and America/New_York as they are.",
+    "not_found": "The memory the person edited, approved, confirmed or forgot doesn’t exist or isn’t theirs. Seen on the Memories page.",
+    "entry_not_found": "The Space memory entry (shared knowledge of a Space) someone acted on doesn’t exist in that Space. Seen in a Space’s Memory tab. “Space” is a product noun: don’t translate it.",
+    "proposal_not_waiting": "An editor tried to approve or reject a Space memory proposal that was already approved, rejected or withdrawn. Seen in a Space’s Memory tab.",
+    "entry_changed": "A proposed change to a Space memory entry can’t apply: the entry changed or was retired after it was proposed. Seen in a Space’s Memory tab.",
+    "duplicate_entry": "Someone proposed a Space memory entry with the same words as one already in use or waiting for review. Seen in a Space’s Memory tab. “Space” is a product noun: don’t translate it.",
+    "entry_in_use": "An editor tried to delete a Space memory entry that is still in use; it must be retired first. Seen in a Space’s Memory tab.",
+    "entries_full": "An editor tried to add a Space memory entry, but the Space already has the most entries in use it can. Seen in a Space’s Memory tab. {{max}} is the limit. “Space” is a product noun: don’t translate it.",
+    "proposals_full": "Someone proposed a Space memory entry, but the Space already has the most proposals waiting for review it can. Seen in a Space’s Memory tab, and by socios proposing entries. {{max}} is the limit. “Space” is a product noun: don’t translate it."
+}

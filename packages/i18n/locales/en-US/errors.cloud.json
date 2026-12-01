@@ -1,0 +1,3 @@
+{
+    "sharing_invalid": "Send { sharing: true } or { sharing: false }."
+}

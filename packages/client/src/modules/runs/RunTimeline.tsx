@@ -220,7 +220,7 @@ function RunTimelineView({
 }) {
     const { t } = useTranslation(['runs.trace', 'runs.summary']);
     const words = useSummaryWords();
-    const errorText = useErrorText();
+    const errorText = useErrorText(['runs']);
     const [view, setView] = useState<RunTraceView>();
     const [error, setError] = useState('');
     useEffect(() => {

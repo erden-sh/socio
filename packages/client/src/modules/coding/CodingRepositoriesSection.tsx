@@ -79,7 +79,7 @@ function RepositoryCard({
     onChange: (view: CodingRepositoriesView) => void;
 }) {
     const { t } = useTranslation(['coding.repositories']);
-    const message = useErrorText();
+    const message = useErrorText(['coding', 'github']);
     const id = repository.repository.replace(/[^A-Za-z0-9]/g, '-');
     const name = repository.repository;
     const path = `/gateway/repositories/${name}`;
@@ -297,7 +297,7 @@ function LimitsForm({
     onChange: (view: CodingRepositoriesView) => void;
 }) {
     const { t } = useTranslation(['coding.repositories']);
-    const message = useErrorText();
+    const message = useErrorText(['coding', 'github']);
     const keys = LIMIT_KEYS;
     const auto = useAutosave(
         Object.fromEntries(keys.map((key) => [key, String(view.limits[key])])) as Record<keyof CodingGitLimits, string>,
@@ -370,7 +370,7 @@ function LimitsForm({
 
 export function CodingRepositoriesSection() {
     const { t } = useTranslation(['coding.repositories']);
-    const message = useErrorText();
+    const message = useErrorText(['coding', 'github']);
     // Its words load on demand (below the fold), while its own request runs.
     const ready = useOnDemand(['coding.repositories']);
     const [view, setView] = useState<CodingRepositoriesView>();

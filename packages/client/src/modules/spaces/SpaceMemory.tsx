@@ -76,7 +76,7 @@ type Editing =
  */
 export function SpaceMemory({ space }: { space: Space }) {
     const { t } = useTranslation(['spaces.memory']);
-    const errorText = useErrorText();
+    const errorText = useErrorText(['spaces', 'memory']);
     const [state, setState] = useState<SpaceMemoryState>();
     const [missing, setMissing] = useState(false);
     const [editing, setEditing] = useState<Editing>();
@@ -495,7 +495,7 @@ function EntryEditor({
 /** An entry's versions, newest first, with who proposed and approved each. */
 function EntryHistory({ path, onClose }: { path: string; onClose: () => void }) {
     const { t } = useTranslation(['spaces.memory']);
-    const errorText = useErrorText();
+    const errorText = useErrorText(['spaces', 'memory']);
     const [versions, setVersions] = useState<SpaceMemoryView[]>();
     const [error, setError] = useState('');
     useEffect(() => {

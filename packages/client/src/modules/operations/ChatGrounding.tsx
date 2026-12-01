@@ -42,7 +42,7 @@ export function ChatGrounding({ threadId, via }: { threadId: string; via: string
 
 function Refs({ threadId, via }: { threadId: string; via: string }) {
     const { t } = useTranslation(['operations.chat-grounding', 'operations']);
-    const message = useErrorText();
+    const message = useErrorText(['operations']);
     const ready = useOnDemand(['operations.chat-grounding']);
     const { timeZone } = useOpsSettings();
     const [answer, setAnswer] = useState<OpsChatGrounding | null>();

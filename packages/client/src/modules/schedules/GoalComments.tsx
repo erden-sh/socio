@@ -19,7 +19,7 @@ import { Textarea } from '@/components/ui/textarea';
  */
 export function GoalComments({ goal, dotName, onPosted }: { goal: GoalView; dotName: string; onPosted: () => void }) {
     const { t } = useTranslation(['schedules']);
-    const errorText = useErrorText();
+    const errorText = useErrorText(['schedules']);
     const [draft, setDraft] = useState('');
     const [busy, setBusy] = useState(false);
     const open = goal.status === 'active' || goal.status === 'paused';

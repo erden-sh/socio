@@ -1,0 +1,7 @@
+{
+    "sign_in": "A key or an app's token, not a signed-in person, asked for notification settings. Seen by integrations, not in the app.",
+    "push_subscription_invalid": "The browser sent push notification details Socio can't read, when turning on push in Settings › Notifications.",
+    "push_service_refused": "The browser's push service isn't on the server's list, when turning on push in Settings › Notifications.",
+    "push_subscription_not_found": "The device someone removed from push notifications was already gone, in Settings › Notifications.",
+    "notices_invalid": "Marking in-app notices as seen failed; rarely seen."
+}

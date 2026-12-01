@@ -164,7 +164,7 @@ export function ReportIssueMenuItem({ moduleId }: SlotProps['header.menu']) {
 
 function ReportDialog({ draft }: { draft: ReportDraft }) {
     const { t } = useTranslation(['issues.report']);
-    const message = useErrorText();
+    const message = useErrorText(['issues']);
     const terms = useIssueTerms();
     const uploadProblems = useUploadProblems();
     const navigate = useNavigate();

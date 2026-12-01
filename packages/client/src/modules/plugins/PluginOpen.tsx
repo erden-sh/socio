@@ -18,7 +18,7 @@ import { Button } from '@/components/ui/button';
  */
 export function PluginOpen({ plugin }: { plugin: PluginLauncherEntry }) {
     const { t } = useTranslation(['plugins.frame']);
-    const errorText = useErrorText();
+    const errorText = useErrorText(['plugins']);
     const [error, setError] = useState<string>();
     const [opened, setOpened] = useState(false);
     const launched = useRef<string | undefined>(undefined);

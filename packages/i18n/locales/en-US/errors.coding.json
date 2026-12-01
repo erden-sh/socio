@@ -1,0 +1,18 @@
+{
+    "settings_not_json": "Send the settings as JSON.",
+    "setting_unknown": "Unknown setting: {{setting}}.",
+    "registries_invalid": "Give the registries as name=host entries.",
+    "registries_rejected": "Check the registries: at most the allowed number, each a name=host entry, none listed twice.",
+    "registries_empty": "List at least one registry, or go back to the default.",
+    "retention_out_of_range": "Keep workspaces {{min, number}} to {{max, number}} days.",
+    "socio_missing": "Name a socio.",
+    "session_not_found": "No such session.",
+    "control_unknown": "Unknown control.",
+    "access_ended": "This session’s access ended, so it was stopped.",
+    "host_not_running": "This session’s agent host is not running.",
+    "steer_message_missing": "Steering needs a message.",
+    "rollback_turn_missing": "Rollback needs a turn to roll back to.",
+    "fork_turn_missing": "Fork needs a turn to fork from.",
+    "session_ended": "This session has ended ({{reason}}).",
+    "control_refused": "The session refused this control."
+}

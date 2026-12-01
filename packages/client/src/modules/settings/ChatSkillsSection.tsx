@@ -29,7 +29,7 @@ import { Textarea } from '@/components/ui/textarea';
 
 /** `toast.error` of a failed request, in the reader's language (`useErrorText`). */
 function useFailed() {
-    const errorText = useErrorText();
+    const errorText = useErrorText(['skills']);
     return useCallback((error: unknown, fallback: string) => toast.error(errorText(error, fallback)), [errorText]);
 }
 

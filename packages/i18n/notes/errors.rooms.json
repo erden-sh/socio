@@ -1,0 +1,3 @@
+{
+    "read_turn_invalid": "Marking a room as read sent a turn number that isn't one; rarely seen."
+}

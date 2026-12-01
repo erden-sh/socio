@@ -33,7 +33,7 @@ export function NameSuggestionCard({
     onSettled?: () => void;
 }) {
     const { t } = useTranslation(['chat.composer']);
-    const message = useErrorText();
+    const message = useErrorText(['chat-name-suggestions']);
     const [editing, setEditing] = useState(false);
     const [draft, setDraft] = useState(suggestion.suggestedName);
     const [busy, setBusy] = useState(false);

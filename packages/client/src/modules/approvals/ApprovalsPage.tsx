@@ -79,7 +79,7 @@ export function ApprovalsPage({
     initial?: ApprovalsState;
 } = {}) {
     const { t } = useTranslation(['approvals', 'approvals.card']);
-    const errorText = useErrorText();
+    const errorText = useErrorText(['approvals', 'actors']);
     const statusLabel = useStatusLabel();
     const shell = useShell();
     const [params, setParams] = useSearchParams();

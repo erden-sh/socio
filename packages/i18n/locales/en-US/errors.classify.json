@@ -1,0 +1,19 @@
+{
+    "no_use": "There is no such use.",
+    "no_failure": "There is no such failure, or its turn is still running.",
+    "no_session": "There is no such session, or its turn is still running.",
+    "settings_invalid": "Send enabled as true or false, provider as workspace, threshold from 0.5 to 0.99, perDay as a whole number from 0 to 10000 and, for intent, labels as 2 to 16 distinct lowercase values with hints; null goes back to the server’s.",
+    "labels_intent_only": "Only intent has a list of labels.",
+    "eval_running": "An evaluation is already running.",
+    "eval_refused": "The evaluation can’t start.",
+    "provider_not_set_up": "The provider isn’t set up: the workspace needs a default shared model.",
+    "golden_small_failures": "The golden set has {{count, number}} admin labels; an evaluation needs at least {{min, number}}. Label more Unclassified failures in Reliability.",
+    "golden_small_learning": "The golden set has {{count, number}} admin labels; an evaluation needs at least {{min, number}}. Label more conversations in Learning’s triage list.",
+    "golden_small_sessions": "The golden set has {{count, number}} admin labels; an evaluation needs at least {{min, number}}. Review more sessions in Operations → Themes.",
+    "level_invalid": "Send level as turn or tool.",
+    "failure_label_invalid": "Send level as turn or tool, and label as one of {{labels}}.",
+    "failure_sorted": "The rules already sort this failure; labels apply only to Unclassified ones.",
+    "sessions_query_invalid": "Send use as intent or themes, limit from 1 to {{max, number}}, and cursor as a list gave it.",
+    "intent_invalid": "Send value as one of {{values}}.",
+    "themes_invalid": "Send topics as 1 to {{max, number}} topics of at most {{chars, number}} characters, and outcome as one of {{outcomes}}."
+}

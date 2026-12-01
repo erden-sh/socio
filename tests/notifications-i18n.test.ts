@@ -83,7 +83,8 @@ const PORTUGUESE = {
 
 /**
  * A catalog over these dictionaries, built in memory as the server builds
- * its own, with every locale offered (as one past the coverage gate is);
+ * its own, with every locale offered (as one past the coverage gate is,
+ * its essential namespaces complete);
  * `file` counts the reads.
  */
 function fixtureCatalog(options: { offered?: boolean } = {}) {
@@ -107,7 +108,10 @@ function fixtureCatalog(options: { offered?: boolean } = {}) {
     const everyOffered = {
         ...manifest,
         locales: Object.fromEntries(
-            Object.entries(manifest.locales).map(([tag, entry]) => [tag, { ...entry, coverage: 1 }]),
+            Object.entries(manifest.locales).map(([tag, entry]) => [
+                tag,
+                { ...entry, coverage: 1, missingEssential: 0 },
+            ]),
         ),
     };
     return {

@@ -103,8 +103,10 @@ const HEADER_ON_DEMAND = ['issues.slots', 'ask', 'onboarding', 'learning.widget'
 // demand, as does the Ask panel.
 const LIVE_CHAT = ['chat', 'chat.composer', 'chat.model', 'chat.trace', 'voice'];
 // Shared words the shell loads on demand: the role under the sidebar's name,
-// and a failed request's (the sign-in screen's refusals).
-const SHARED = ['roles', 'errors'];
+// and a failed request's (the sign-in screen's refusals, errors.auth and
+// errors.common; every errors.<feature> loads on demand).
+const SHARED = ['roles'];
+const loadsOnDemand = (ns: string) => SHARED.includes(ns) || ns.startsWith('errors.');
 // Another module's words a chat loads on demand: the approval cards' and a
 // socio access request's (the Approvals pages inline them).
 const CHAT_ELSEWHERE = ['approvals.card', 'settings.shared'];
@@ -125,7 +127,7 @@ const manifest = {
                             LIVE_CHAT.includes(ns) ||
                             CHAT_ELSEWHERE.includes(ns) ||
                             MODULES_ELSEWHERE.includes(ns) ||
-                            SHARED.includes(ns),
+                            loadsOnDemand(ns),
                     )
                     .map((ns) => [ns, { hash: 'test', sourceHash: 'test' }]),
             ),
@@ -256,7 +258,7 @@ beforeEach(() => {
             return ON_DEMAND.includes(file[1]!) ||
                 HEADER_ON_DEMAND.includes(file[1]!) ||
                 LIVE_CHAT.includes(file[1]!) ||
-                SHARED.includes(file[1]!) ||
+                loadsOnDemand(file[1]!) ||
                 MODULES_ELSEWHERE.includes(file[1]!)
                 ? Response.json(pseudo(file[1]!))
                 : new Response('', { status: 404 });
@@ -525,7 +527,7 @@ it('loads a chat’s namespaces together with its data when navigating to it, ne
     expect($('[data-slot="app-body"] textarea')).not.toBeNull();
     // Only the chat's loader runs (the root's and the shell's hold), and what
     // the page loads on demand (the live chat's, its call's and dictation's,
-    // the reactions', the approval cards', a room's) starts with it: no namespace is asked for after its data.
+    // the reactions', the approval cards', a room's, the chat's error messages but errors.workspace, which Home's socio menu loaded) starts with it: no namespace is asked for after its data.
     expect(events.filter((event) => event.startsWith('data'))).toEqual(['data3 asked', 'data3 answered']);
     const answered = events.indexOf('data3 answered');
     const namespaces = events.filter((event) => event.startsWith('namespace'));
@@ -534,6 +536,10 @@ it('loads a chat’s namespaces together with its data when navigating to it, ne
         'namespace chat.composer',
         'namespace chat.model',
         'namespace chat.report',
+        'namespace errors.common',
+        'namespace errors.context',
+        'namespace errors.skills',
+        'namespace errors.turns',
         'namespace rooms',
         'namespace settings.shared',
         'namespace voice',

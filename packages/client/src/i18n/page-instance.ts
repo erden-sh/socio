@@ -71,6 +71,9 @@ function logMissingKeys() {
 /** The browser's page instance, once the page has made it (one a page). */
 let browserInstance: I18n | undefined;
 
+/** The browser's page instance, once the page has made it; undefined on the server. */
+export const browserPageInstance = (): I18n | undefined => browserInstance;
+
 /** A page's instance: in the browser it loads more and drives `@socio/shared/locale`; on the server it doesn't. */
 export function pageInstance(page: PageI18n): I18n {
     const inBrowser = typeof document !== 'undefined';

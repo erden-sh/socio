@@ -120,7 +120,7 @@ export function MediaPage({
     initial?: MediaSeed;
 } = {}) {
     const { t } = useTranslation(['media']);
-    const message = useErrorText();
+    const message = useErrorText(['media']);
     // The latest t and wording, for callbacks and effects that shouldn't run again when the language changes.
     const latestT = useRef(t);
     latestT.current = t;
@@ -731,7 +731,7 @@ const MediaDialogs = onDemand(
         reload: () => void;
     }) {
         const { t } = useTranslation(['media.dialogs']);
-        const message = useErrorText();
+        const message = useErrorText(['media']);
         const movable = tree.filter((path) => path !== 'dots/');
         switch (dialog.kind) {
             case 'move':

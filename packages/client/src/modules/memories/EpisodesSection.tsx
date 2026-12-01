@@ -38,7 +38,7 @@ export function EpisodesSection({
     chat: (id: string | null) => { id: string; title: string } | undefined;
 }) {
     const { t } = useTranslation(['memories.episodes']);
-    const message = useErrorText();
+    const message = useErrorText(['memory']);
     const latestT = useRef(t);
     latestT.current = t;
     const latestMessage = useRef(message);

@@ -41,7 +41,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 
 /** A failed request's toast, in the reader's language; the same function across renders. */
 function useFailed() {
-    const message = useErrorText();
+    const message = useErrorText(['apps']);
     return useCallback((e: unknown, fallback: string) => toast.error(message(e, fallback)), [message]);
 }
 

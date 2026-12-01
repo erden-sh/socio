@@ -54,7 +54,7 @@ function DeleteSpaceConfirm({
     onDeleted: () => void | Promise<void>;
 }) {
     const { t } = useTranslation(['spaces.dialogs']);
-    const errorText = useErrorText();
+    const errorText = useErrorText(['spaces']);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
     const [typed, setTyped] = useState('');

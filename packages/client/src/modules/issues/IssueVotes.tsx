@@ -29,7 +29,7 @@ export function VoteButton({
     className?: string;
 }) {
     const { t } = useTranslation(['issues']);
-    const message = useErrorText();
+    const message = useErrorText(['issues']);
     const current = { votes: issue.votes ?? 0, voted: !!issue.voted };
     const from = `${current.votes}|${current.voted}`;
     // What a click showed, until the issue itself changes.

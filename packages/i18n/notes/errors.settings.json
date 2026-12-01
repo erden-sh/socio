@@ -1,0 +1,8 @@
+{
+    "invalid": "Settings: an admin saved settings the server doesn't accept (a value out of range, or a wrong shape).",
+    "branding_admin_only": "Settings: a member tried to change the workspace's branding (name, logo, colors).",
+    "keys_unavailable": "Settings › Transcription: an admin entered an API key on a server that can't store keys.",
+    "key_needs_https": "Settings › Transcription: an admin set an API key for a service whose address doesn't start with https. Keep \"https\" as it is.",
+    "transcription_url_changed": "Settings › Transcription: another admin, or another tab, changed the transcription service's address while this admin was entering its key.",
+    "transcription_url_missing": "Settings › Transcription: an admin entered an API key before setting the transcription service's address."
+}

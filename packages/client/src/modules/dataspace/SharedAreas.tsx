@@ -171,7 +171,7 @@ const DeleteSharedItem = onDemand(
         reload: () => Promise<unknown>;
     }) {
         const { t } = useTranslation(['dataspace.dialogs']);
-        const message = useErrorText();
+        const message = useErrorText(['dataspace', 'common']);
         return (
             <ConfirmDelete
                 title={t('dataspace.dialogs:shared-delete.title', { name: label })}

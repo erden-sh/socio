@@ -165,7 +165,7 @@ function ActionBody({
 }) {
     const { t } = useTranslation(['settings.shared']);
     const kb = useSize();
-    const errorText = useErrorText();
+    const errorText = useErrorText(['actors']);
     const [full, setFull] = useState<string>();
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');

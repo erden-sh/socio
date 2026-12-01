@@ -19,7 +19,7 @@ import { Switch } from '@/components/ui/switch';
  */
 export function PriceSyncSetting() {
     const { t } = useTranslation(['operations.settings', 'operations']);
-    const message = useErrorText();
+    const message = useErrorText(['operations']);
     const [sync, setSync] = useState<PriceSyncView>();
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');

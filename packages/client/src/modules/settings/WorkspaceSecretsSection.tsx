@@ -35,7 +35,7 @@ import { Input } from '@/components/ui/input';
 
 /** `toast.error` of a failed request, in the reader's language (`useErrorText`). */
 function useFailed() {
-    const errorText = useErrorText();
+    const errorText = useErrorText(['workspace-secrets']);
     return useCallback((error: unknown, fallback: string) => toast.error(errorText(error, fallback)), [errorText]);
 }
 // 16 px below md, so iOS doesn't zoom in on focus (CB-96).

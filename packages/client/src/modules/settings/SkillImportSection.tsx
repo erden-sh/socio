@@ -40,7 +40,7 @@ export function skillImportDiff(before: string, after: string) {
 /** Import is an explicit preview followed by applying those exact bytes. */
 export function SkillImportSection({ onSaved }: { onSaved: () => Promise<void> }) {
     const { t } = useTranslation(['settings.chat-skills']);
-    const errorText = useErrorText();
+    const errorText = useErrorText(['skills']);
     const [source, setSource] = useState<SkillImportSource>({
         url: '',
         ref: 'main',

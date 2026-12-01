@@ -58,7 +58,7 @@ export function IssuesPage({
     openIssue?: IssueDetail;
 } = {}) {
     const { t } = useTranslation(['issues', 'issues.terms']);
-    const message = useErrorText();
+    const message = useErrorText(['issues']);
     const { workspace, admin } = useShell();
     const user = workspace.user;
     const navigate = useNavigate();

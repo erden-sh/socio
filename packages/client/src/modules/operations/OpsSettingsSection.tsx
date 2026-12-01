@@ -21,7 +21,7 @@ import { Input } from '@/components/ui/input';
  */
 export function OpsSettingsSection() {
     const { t } = useTranslation(['operations.settings', 'operations']);
-    const message = useErrorText();
+    const message = useErrorText(['operations']);
     const { settings, saved } = useOpsSettings();
     const [zone, setZone] = useState('');
     const [busy, setBusy] = useState(false);

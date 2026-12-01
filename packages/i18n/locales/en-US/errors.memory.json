@@ -1,0 +1,16 @@
+{
+    "invalid_zone": "Send the zone shown.",
+    "invalid_search": "Search with up to 300 characters.",
+    "episode_not_found": "Episode not found.",
+    "invalid_text": "Memory must be between 1 and {{max, number}} characters.",
+    "profile_field_too_long": "A profile field is too long.",
+    "invalid_time_zone": "Time zone must be a time zone name, like Europe/Madrid or America/New_York.",
+    "not_found": "Memory not found.",
+    "entry_not_found": "Entry not found.",
+    "proposal_not_waiting": "That proposal is no longer waiting.",
+    "entry_changed": "The entry changed since this was proposed, or was retired: read it again.",
+    "duplicate_entry": "This Space already has that entry, in use or waiting.",
+    "entry_in_use": "Retire the entry before deleting it.",
+    "entries_full": "This Space has {{max, number}} entries in use: retire some first.",
+    "proposals_full": "{{max, number}} proposals already wait in this Space: its editors review those first."
+}

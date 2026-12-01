@@ -219,7 +219,7 @@ function SoulEditor({
 export function SoulPage() {
     const { t } = useTranslation(['chat.soul']);
     // A failure, in the reader's language (`useErrorText`); the same function every render.
-    const failure = useErrorText();
+    const failure = useErrorText(['souls']);
     const { dotId = '' } = useParams();
     const shell = useShell();
     const [view, setView] = useState<SoulView | null>();

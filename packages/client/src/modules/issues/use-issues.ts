@@ -65,7 +65,7 @@ export function useIssues() {
     const [components, setComponents] = useState<ComponentLabels>({});
     // The last load's failure, worded at render in the reader's language.
     const [failure, setFailure] = useState<{ error: unknown }>();
-    const errorText = useErrorText();
+    const errorText = useErrorText(['issues']);
     const [version, setVersion] = useState(0);
     const pending = useRef(new Map<number, IssueChange>());
     // The list's tag: a poll with no change is a 304 (api.ts).

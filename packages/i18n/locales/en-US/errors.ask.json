@@ -1,0 +1,13 @@
+{
+    "sign_in": "Sign in to the app to ask a socio.",
+    "not_found": "Not found.",
+    "choose_socio": "Choose a socio.",
+    "invalid_json": "Invalid JSON request.",
+    "unavailable": "Could not open this conversation. Retry.",
+    "issue_not_found": "Issue not found.",
+    "page_not_found": "Page not found.",
+    "dataset_not_found": "Dataset not found.",
+    "schedule_not_found": "Schedule not found.",
+    "socio_not_found": "Socio not found.",
+    "socio_no_access": "Choose a socio with access to this Space."
+}
