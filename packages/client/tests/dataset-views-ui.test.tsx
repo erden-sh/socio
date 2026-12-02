@@ -28,6 +28,8 @@ import {
     filterFrom,
     fromZonedInput,
     readFilter,
+    toDisplay,
+    toStored,
     toZonedInput,
 } from '../src/modules/dataspace/views/view-model';
 import { FieldsEditor, FilterEditor, GroupEditor, SortEditor } from '../src/modules/dataspace/views/ViewEditors';
@@ -221,6 +223,66 @@ it('filters a number in the units people read: dollars for an amount stored in c
         ],
     });
     expect([...host.querySelectorAll('[data-part="filter-unit"]')].map((e) => e.textContent)).toEqual(['$', '%']);
+});
+
+it('keeps a saved condition that reads as unfinished, and each condition’s own values when another is removed', () => {
+    // `is_not ''` is a filter the server takes: adding a condition never drops it.
+    const changes: Array<FilterNode | undefined> = [];
+    render(
+        <FilterEditor
+            filter={{ all: [{ field: 'title', op: 'is_not', value: '' }] }}
+            fields={FIELDS}
+            users={{}}
+            onChange={(f) => changes.push(f)}
+        />,
+    );
+    click(button('Add condition', host)!);
+    expect(changes).toEqual([]);
+    type(control<HTMLInputElement>('Value of condition 2', host), 'a');
+    const made = changes.at(-1) as { all: unknown[] };
+    expect(made.all).toHaveLength(2);
+    expect(made.all[0]).toEqual({ field: 'title', op: 'is_not', value: '' });
+    expect(made.all[1]).toMatchObject({ value: 'a' });
+
+    // Typed lists: removing the first condition leaves the second's own values in its box.
+    const tags = field('tags', { kind: 'multi_select' });
+    const listChanges: Array<FilterNode | undefined> = [];
+    render(
+        <FilterEditor
+            filter={{
+                all: [
+                    { field: 'tags', op: 'has_any_of', value: ['red'] },
+                    { field: 'tags', op: 'has_any_of', value: ['blue'] },
+                ],
+            }}
+            fields={[...FIELDS, tags]}
+            users={{}}
+            onChange={(f) => listChanges.push(f)}
+        />,
+    );
+    click(button('Remove condition 1', host)!);
+    const box = control<HTMLTextAreaElement>('Value of condition 1', host);
+    expect(box.value).toBe('blue');
+    act(() => {
+        box.focus();
+        box.blur();
+    });
+    expect(listChanges.at(-1)).toEqual({ all: [{ field: 'tags', op: 'has_any_of', value: ['blue'] }] });
+});
+
+it('converts numbers exactly: untouched without a unit, by a shifted decimal point with one', () => {
+    const plain = field('n', { kind: 'number' });
+    const cents = field('price', { kind: 'currency', settings: { currency: 'USD', minorUnits: true } });
+    const share = field('share', { kind: 'percent' });
+    expect(toStored(plain, 1234567890123456)).toBe(1234567890123456);
+    expect(toDisplay(plain, 1234567890123456)).toBe(1234567890123456);
+    expect(toStored(plain, 0.1 + 0.2)).toBe(0.1 + 0.2);
+    expect(toStored(cents, 0.29)).toBe(29);
+    expect(toStored(cents, 1234567890123.45)).toBe(123456789012345);
+    expect(toDisplay(cents, 123456789012345)).toBe(1234567890123.45);
+    expect(toStored(share, 7)).toBe(0.07);
+    expect(toDisplay(share, 0.07)).toBe(7);
+    expect(toDisplay(share, 0.125)).toBe(12.5);
 });
 
 it('filters a date and time in the viewer’s zone, and keeps it as UTC', () => {

@@ -257,6 +257,9 @@ function ConditionValue({
         const text = Array.isArray(row.value) ? row.value.map(shown).join('\n') : '';
         return (
             <textarea
+                // Its text is its own while typed; a new value for the condition (another
+                // condition in its place, a reset) starts it over.
+                key={text}
                 aria-label={label}
                 aria-describedby={adornment ? unitId : undefined}
                 className={`${fieldClass} min-h-16`}
@@ -363,14 +366,15 @@ export function FilterEditor({
                 {rows.map((row, index) => {
                     const field = fields.find((f) => f.field === row.field);
                     const n = index + 1;
+                    // An edit makes the condition the person's: it is judged finished or not from then on.
                     const set = (next: ConditionRow) =>
                         update(
                             match,
-                            rows.map((r, i) => (i === index ? next : r)),
+                            rows.map((r) => (r === row ? { ...next, id: row.id, saved: false } : r)),
                         );
                     return (
                         <li
-                            key={index}
+                            key={row.id ?? index}
                             className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.5fr)_auto] items-start gap-1"
                             data-slot="filter-condition"
                             data-complete={isComplete(row)}
@@ -424,7 +428,7 @@ export function FilterEditor({
                                 onClick={() =>
                                     update(
                                         match,
-                                        rows.filter((_, i) => i !== index),
+                                        rows.filter((r) => r !== row),
                                     )
                                 }
                             >

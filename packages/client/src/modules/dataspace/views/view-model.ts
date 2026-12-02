@@ -24,7 +24,17 @@ export interface ConditionRow {
     field: string;
     op: FilterOp;
     value?: FilterValue;
+    /** Stable while the editor is open, whatever is added or removed around it. */
+    id?: string;
+    /**
+     * As saved, untouched in this editor: kept as it is even when it reads as unfinished
+     * (an `is_not ''` the server takes), never dropped by an edit elsewhere.
+     */
+    saved?: boolean;
 }
+
+let conditionIds = 0;
+const conditionId = () => `c${++conditionIds}`;
 
 /**
  * A filter as the editor reads it: a flat list of conditions joined by
@@ -63,7 +73,7 @@ export function readFilter(filter: FilterNode | undefined): FilterReading {
     }
     if (isCondition(filter)) {
         return editableValue(filter.value)
-            ? { nested: false, match: 'all', rows: [{ ...filter }] }
+            ? { nested: false, match: 'all', rows: [{ ...filter, id: conditionId(), saved: true }] }
             : { nested: true, why: 'values' };
     }
     const match: Match = 'all' in filter ? 'all' : 'any';
@@ -74,11 +84,18 @@ export function readFilter(filter: FilterNode | undefined): FilterReading {
     if (!nodes.every((node) => editableValue((node as FilterCondition).value))) {
         return { nested: true, why: 'values' };
     }
-    return { nested: false, match, rows: nodes.map((node) => ({ ...(node as FilterCondition) })) };
+    return {
+        nested: false,
+        match,
+        rows: nodes.map((node) => ({ ...(node as FilterCondition), id: conditionId(), saved: true })),
+    };
 }
 
 /** Whether a condition has every value its operator takes. */
 export function isComplete(row: ConditionRow): boolean {
+    if (row.saved) {
+        return true;
+    }
     const shape = OP_VALUE_SHAPE[row.op];
     const v = row.value;
     switch (shape) {
@@ -133,7 +150,7 @@ export const groupableFields = (fields: readonly FieldDisplay[]) =>
 
 /** A new condition on a field: its first operator, no value yet. */
 export function newCondition(field: FieldDisplay): ConditionRow {
-    return { field: field.field, op: operatorsOf(field)[0] ?? 'is_not_empty' };
+    return { field: field.field, op: operatorsOf(field)[0] ?? 'is_not_empty', id: conditionId() };
 }
 
 /** A condition moved to another operator: the value stays when it still fits the operator's shape. */
@@ -225,31 +242,49 @@ export function asNewView(view: ViewDefinition, name: string, visibility: 'perso
  * filter in what they read; the filter holds the stored value.
  */
 export function numberScale(field: Pick<FieldDisplay, 'kind' | 'settings'>): number {
+    return 10 ** scaleDigits(field);
+}
+
+/** The scale as a power of ten: stored = typed × 10^digits (-2 for a percent). */
+function scaleDigits(field: Pick<FieldDisplay, 'kind' | 'settings'>): number {
     if (field.kind === 'percent') {
-        return 0.01;
+        return -2;
     }
     if (field.kind === 'currency' && field.settings.minorUnits && field.settings.currency) {
         try {
-            const digits = numberFormat({ style: 'currency', currency: field.settings.currency }).resolvedOptions()
-                .maximumFractionDigits;
-            return 10 ** (digits ?? 2);
+            return (
+                numberFormat({ style: 'currency', currency: field.settings.currency }).resolvedOptions()
+                    .maximumFractionDigits ?? 2
+            );
         } catch {
-            return 100;
+            return 2;
         }
     }
-    return 1;
+    return 0;
 }
 
-/** A value as typed (display units) to the value stored; minor units are whole. */
+/**
+ * A number with its decimal point moved `digits` places, exactly as written: the
+ * nearest number to the shifted decimal, not a product that picks up float error.
+ */
+function shifted(value: number, digits: number): number {
+    if (digits === 0 || !Number.isFinite(value)) {
+        return value;
+    }
+    const [mantissa, exponent = '0'] = String(value).split('e');
+    return Number(`${mantissa}e${Number(exponent) + digits}`);
+}
+
+/** A value as typed (display units) to the value stored; minor units are whole. No unit, no change. */
 export function toStored(field: Pick<FieldDisplay, 'kind' | 'settings'>, typed: number): number {
-    const scale = numberScale(field);
-    const stored = typed * scale;
-    return field.kind === 'currency' && scale > 1 ? Math.round(stored) : Number(stored.toPrecision(15));
+    const digits = scaleDigits(field);
+    const stored = shifted(typed, digits);
+    return field.kind === 'currency' && digits > 0 ? Math.round(stored) : stored;
 }
 
-/** A stored value as people read and type it. */
+/** A stored value as people read and type it, unrounded. No unit, no change. */
 export function toDisplay(field: Pick<FieldDisplay, 'kind' | 'settings'>, stored: number): number {
-    return Number((stored / numberScale(field)).toPrecision(15));
+    return shifted(stored, -scaleDigits(field));
 }
 
 /** What sits beside a number input: the currency's symbol, `%`, or the field's unit. */
