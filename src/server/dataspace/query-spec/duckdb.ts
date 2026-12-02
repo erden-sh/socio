@@ -216,5 +216,7 @@ export const DUCKDB: Dialect = {
         }
         return `(${sql})`;
     },
+    // DuckDB's plain sum and avg of DOUBLE aren't compensated; fsum and favg are.
+    total: (op, int) => (int ? op : op === 'sum' ? 'fsum' : 'favg'),
     orderTerm: (term) => (term.endsWith(' DESC') ? `${term} NULLS LAST` : `${term} NULLS FIRST`),
 };

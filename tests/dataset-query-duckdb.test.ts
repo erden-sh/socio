@@ -798,6 +798,75 @@ describe('analytical tables through the compiler only (decision 5)', () => {
         }
     }, 60_000);
 
+    it('compares integers at the 64-bit bounds exactly, as SQLite does', async () => {
+        const rows = [
+            { id: 1, paid_at: '2026-01-10T12:00:00Z', amount: '9223372036854775807' },
+            { id: 2, paid_at: '2026-01-10T12:00:00Z', amount: '-9223372036854775808' },
+        ];
+        const a = await specFixture([TABLE(rows)], { now: () => NOW });
+        const b = await specFixture([TABLE(rows)], { now: () => NOW }, {}, { engine: 'duckdb' });
+        try {
+            for (const value of [2 ** 63, -(2 ** 63), 2 ** 64, -(2 ** 64)]) {
+                for (const op of ['eq', 'neq', 'gt', 'lt', 'gte', 'lte']) {
+                    const spec = {
+                        measures: [{ name: 'n', op: 'count' }],
+                        filter: { all: [{ field: 'amount', op, value }] },
+                    };
+                    const [x, y] = [await a.run(spec), await b.run(spec)];
+                    expect(comparable(y), `${op} ${value}`).toEqual(comparable(x));
+                }
+            }
+            const lt = await b.run({
+                measures: [{ name: 'n', op: 'count' }],
+                filter: { all: [{ field: 'amount', op: 'lt', value: 2 ** 63 }] },
+            });
+            expect(lt.rows[0]!.values.n).toBe(2);
+        } finally {
+            a.close();
+            b.close();
+        }
+    }, 60_000);
+
+    it("sums and averages floating point with SQLite's compensation", async () => {
+        // 1e16 + 1 - 1e16: 1 compensated, 0 by plain addition.
+        const rows = [
+            { id: 1, paid_at: '2026-01-10T12:00:00Z', seats: 1e16 },
+            { id: 2, paid_at: '2026-02-10T12:00:00Z', seats: 1 },
+            { id: 3, paid_at: '2026-03-10T12:00:00Z', seats: -1e16 },
+        ];
+        const spec = {
+            measures: [
+                { name: 'total', op: 'sum', field: 'seats' },
+                { name: 'mean', op: 'avg', field: 'seats' },
+                { name: 'large', expr: 10_000_000_000_000_000 },
+            ],
+            totals: true,
+        };
+        const running = {
+            time: { field: 'paid_at', bucket: 'month' },
+            window: { between: ['2026-01-01', '2026-03-31'] },
+            measures: [
+                { name: 'total', op: 'sum', field: 'seats' },
+                { name: 'balance', running: { of: 'total' } },
+            ],
+            timeZone: NY,
+        };
+        const a = await specFixture([TABLE(rows)], { now: () => NOW });
+        const b = await specFixture([TABLE(rows)], { now: () => NOW }, {}, { engine: 'duckdb' });
+        try {
+            const [x, y] = [await a.run(spec), await b.run(spec)];
+            expect(x.rows[0]!.values.total).toBe(1);
+            expect(y.rows[0]!.values.large).toBe(10_000_000_000_000_000);
+            expect(comparable(y)).toEqual(comparable(x));
+            const [p, q] = [await a.run(running), await b.run(running)];
+            expect(p.rows.at(-1)!.values.balance).toBe(1);
+            expect(comparable(q)).toEqual(comparable(p));
+        } finally {
+            a.close();
+            b.close();
+        }
+    }, 60_000);
+
     it("promotes derived arithmetic to floating point in SQLite's order", async () => {
         // 1e16 + 3 stays an integer; adding 0.0 after it turns REAL; so 3, not 4.
         const spec = {

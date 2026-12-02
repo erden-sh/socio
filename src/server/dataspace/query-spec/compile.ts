@@ -901,7 +901,8 @@ class Compiler {
     /** A derived measure's arithmetic over its inputs' columns: each one named once, never inlined. */
     private exprSql(e: MeasureExpr): string {
         if (typeof e === 'number') {
-            return this.b.bind(e);
+            // Floating point, as SQLite binds it, even alone (a whole number binds as an integer in DuckDB).
+            return this.d.real(this.b.bind(e));
         }
         if (typeof e === 'string') {
             return this.inputCol(e);
@@ -944,17 +945,16 @@ class Compiler {
         const m = this.byName.get(name)!;
         const int =
             'op' in m
-                ? m.op === 'count' ||
-                  m.op === 'count_distinct' ||
-                  (m.op !== 'avg' &&
-                      !!m.field &&
-                      NUMBER_KINDS.includes(this.kindOf(m.field)) &&
-                      this.refs.typeOf(m.field) === 'INTEGER')
+                ? m.op === 'count' || m.op === 'count_distinct' || (m.op !== 'avg' && this.integerField(m.field))
                 : 'running' in m
                   ? this.measureInt(m.running.of)
                   : this.exprInt(m.expr);
         this.ints.set(name, int);
         return int;
+    }
+    /** Whether a field holds exact integers: a number kind over an INTEGER column. */
+    private integerField(field: string | undefined): boolean {
+        return !!field && NUMBER_KINDS.includes(this.kindOf(field)) && this.refs.typeOf(field) === 'INTEGER';
     }
     /** A measure's level: base measures 0, any other one past every measure it reads (checkSpec refuses cycles). */
     private levels = new Map<string, number>();
@@ -1025,6 +1025,9 @@ class Compiler {
                         return `count(CASE WHEN ${when} AND ${value} IS NOT NULL THEN 1 END)`;
                     case 'count_distinct':
                         return `count(DISTINCT CASE WHEN ${when} THEN ${value} END)`;
+                    case 'sum':
+                    case 'avg':
+                        return `${this.d.total(m.op, this.integerField(m.field))}(CASE WHEN ${when} THEN ${value} END)`;
                     default:
                         return `${m.op}(CASE WHEN ${when} THEN ${value} END)`;
                 }
@@ -1240,7 +1243,7 @@ class Compiler {
                             ? `c_b >= ${this.b.bind(keyFrom(start))}`
                             : `c_b >= ${this.b.bind(bucketStart(start, bucket!))}`;
                 const value = gate === '1' ? of : `CASE WHEN ${gate} THEN ${of} END`;
-                return `sum(${value}) OVER (${partition.length ? `PARTITION BY ${partition.join(', ')} ` : ''}ORDER BY ${orderBy.map(this.d.orderTerm).join(', ')} ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)`;
+                return `${this.d.total('sum', this.measureInt(m.running.of))}(${value}) OVER (${partition.length ? `PARTITION BY ${partition.join(', ')} ` : ''}ORDER BY ${orderBy.map(this.d.orderTerm).join(', ')} ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)`;
             };
             const unverifiedCol: Record<string, string> = verified ? { c_unv: 'c_unv' } : {};
             blocks.push(

@@ -170,6 +170,7 @@ export const SQLITE: Dialect = {
         `${name}(c_b, c_i) AS (SELECT ${first}, 0 WHERE ${first} IS NOT NULL UNION ALL SELECT ${nextBucket('c_b', bucket)}, c_i + 1 FROM ${name} WHERE ${nextBucket('c_b', bucket)} <= ${last} LIMIT ${max + 1})`,
     same: (a, b) => `${a} IS ${b}`,
     real: (x) => `(${x}) * 1.0`,
+    total: (op) => op,
     arith: (op, parts) => `(${parts.map((p) => p.sql).join({ add: ' + ', sub: ' - ', mul: ' * ' }[op])})`,
     orderTerm: (term) => term,
 };

@@ -74,6 +74,12 @@ export interface Dialect {
      * are floating point (bound constants are REAL in SQLite).
      */
     arith(op: 'add' | 'sub' | 'mul', parts: Array<{ sql: string; int: boolean }>): string;
+    /**
+     * The aggregate for a sum or an average (also a running sum): over
+     * floating-point values, one with SQLite's compensated summation, so
+     * 1e16 + 1 - 1e16 is 1, not 0.
+     */
+    total(op: 'sum' | 'avg', int: boolean): string;
     /** One ORDER BY term with SQLite's null order (nulls first ascending, last descending). */
     orderTerm(term: string): string;
 }
