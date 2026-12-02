@@ -770,6 +770,65 @@ describe('analytical tables through the compiler only (decision 5)', () => {
         }
     }, 60_000);
 
+    it('compares integers past 2^53 exactly, as SQLite does', async () => {
+        // 2^53 + 1 is not a JS number: written as text, stored as an integer, compared with 2^53.
+        const rows = [
+            { id: 1, paid_at: '2026-01-10T12:00:00Z', amount: '9007199254740993' },
+            { id: 2, paid_at: '2026-01-10T12:00:00Z', amount: 9_007_199_254_740_992 },
+        ];
+        const a = await specFixture([TABLE(rows)], { now: () => NOW });
+        const b = await specFixture([TABLE(rows)], { now: () => NOW }, {}, { engine: 'duckdb' });
+        try {
+            for (const op of ['eq', 'neq', 'gt', 'lt', 'gte', 'lte']) {
+                const spec = {
+                    measures: [{ name: 'n', op: 'count' }],
+                    filter: { all: [{ field: 'amount', op, value: 9_007_199_254_740_992 }] },
+                };
+                const [x, y] = [await a.run(spec), await b.run(spec)];
+                expect(comparable(y), op).toEqual(comparable(x));
+            }
+            const eq = await b.run({
+                measures: [{ name: 'n', op: 'count' }],
+                filter: { all: [{ field: 'amount', op: 'eq', value: 9_007_199_254_740_992 }] },
+            });
+            expect(eq.rows[0]!.values.n).toBe(1);
+        } finally {
+            a.close();
+            b.close();
+        }
+    }, 60_000);
+
+    it("promotes derived arithmetic to floating point in SQLite's order", async () => {
+        // 1e16 + 3 stays an integer; adding 0.0 after it turns REAL; so 3, not 4.
+        const spec = {
+            measures: [
+                { name: 'hi', op: 'max', field: 'amount' },
+                { name: 'lo', op: 'min', field: 'amount' },
+                { name: 'n', op: 'count' },
+                { name: 'mixed', expr: { add: ['hi', 'n', 'lo', 0] } },
+                { name: 'early', expr: { add: [0.5, 'hi', 'lo'] } },
+                { name: 'product', expr: { mul: [50000, 50000] } },
+                { name: 'scaled', expr: { mul: ['n', 1e20] } },
+            ],
+        };
+        const rows = [
+            { id: 1, paid_at: '2026-01-10T12:00:00Z', amount: 10_000_000_000_000_000 },
+            { id: 2, paid_at: '2026-01-10T12:00:00Z', amount: -10_000_000_000_000_000 },
+            { id: 3, paid_at: '2026-01-10T12:00:00Z', amount: 0 },
+        ];
+        const a = await specFixture([TABLE(rows)], { now: () => NOW });
+        const b = await specFixture([TABLE(rows)], { now: () => NOW }, {}, { engine: 'duckdb' });
+        try {
+            const [x, y] = [await a.run(spec), await b.run(spec)];
+            expect(x.rows[0]!.values.mixed).toBe(3);
+            expect(y.rows[0]!.values.product).toBe(2_500_000_000);
+            expect(comparable(y)).toEqual(comparable(x));
+        } finally {
+            a.close();
+            b.close();
+        }
+    }, 60_000);
+
     it('runs under the analytical row limit, and keeps the totals first when cut short', async () => {
         const many = Array.from({ length: 40 }, (_, i) => ({
             paid_at: `2026-0${(i % 9) + 1}-10T12:00:00Z`,

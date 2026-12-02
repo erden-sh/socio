@@ -200,12 +200,21 @@ export const DUCKDB: Dialect = {
     },
     same: (a, b) => `${a} IS NOT DISTINCT FROM ${b}`,
     real: (x) => `CAST(${x} AS DOUBLE)`,
-    // Integers as HUGEINT: exact, as SQLite's, and no BIGINT overflow (a max
-    // of 5e9 squared; past BIGINT, where SQLite turns to REAL, the runner
-    // answers a number, `shapeResult`); anything else as DOUBLE.
+    // In SQLite's order, left to right: a step of two integers as HUGEINT,
+    // exact as SQLite's and never a BIGINT overflow (a max of 5e9 squared;
+    // past BIGINT, where SQLite turns to REAL, the runner answers a number,
+    // `shapeResult`); a step with any other operand, and every step after
+    // it, as DOUBLE. So 1e16 + 1 - 1e16 + 0.0 is 1, as in SQLite, not 0.
     arith(op, parts) {
-        const type = parts.every((p) => p.int) ? 'HUGEINT' : 'DOUBLE';
-        return `(${parts.map((p) => `CAST(${p.sql} AS ${type})`).join({ add: ' + ', sub: ' - ', mul: ' * ' }[op])})`;
+        const sign = { add: ' + ', sub: ' - ', mul: ' * ' }[op];
+        let int = parts[0]!.int;
+        let sql = `CAST(${parts[0]!.sql} AS ${int ? 'HUGEINT' : 'DOUBLE'})`;
+        for (const part of parts.slice(1)) {
+            int = int && part.int;
+            const type = int ? 'HUGEINT' : 'DOUBLE';
+            sql = `(CAST(${sql} AS ${type})${sign}CAST(${part.sql} AS ${type}))`;
+        }
+        return `(${sql})`;
     },
     orderTerm: (term) => (term.endsWith(' DESC') ? `${term} NULLS LAST` : `${term} NULLS FIRST`),
 };

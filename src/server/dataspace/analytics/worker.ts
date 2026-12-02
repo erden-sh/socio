@@ -1020,10 +1020,18 @@ async function query(job: Extract<WorkerJob, { kind: 'query' }>) {
         try {
             const prepared = await duck.connection.prepare(job.sql);
             if (job.numbersAsDouble) {
-                // A whole number would bind as an integer: 1e20 past BIGINT, or two INTEGERs whose product overflows.
-                job.params.forEach((value, i) =>
-                    typeof value === 'number' ? prepared.bindDouble(i + 1, value) : prepared.bindValue(i + 1, value),
-                );
+                // Whole numbers within BIGINT bind as BIGINT, so INTEGER columns
+                // compare exactly (2^53 + 1 is not 2^53); the rest (1e20,
+                // fractions) as DOUBLE, never as an integer type that overflows.
+                job.params.forEach((value, i) => {
+                    if (typeof value !== 'number') {
+                        prepared.bindValue(i + 1, value);
+                    } else if (Number.isInteger(value) && Math.abs(value) < 2 ** 63) {
+                        prepared.bindBigInt(i + 1, BigInt(value));
+                    } else {
+                        prepared.bindDouble(i + 1, value);
+                    }
+                });
             } else if (job.params.length) {
                 prepared.bind(job.params as Parameters<typeof prepared.bind>[0]);
             }
