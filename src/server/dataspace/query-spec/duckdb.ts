@@ -108,7 +108,8 @@ export const DUCKDB: Dialect = {
     },
     dayOf(c, type) {
         if (type === 'DATE' || type === 'TIMESTAMP') {
-            return `strftime(${c}, ${DAY})`;
+            // Years 0100 on, as `cellDay` and SQLite read stored days.
+            return `CASE WHEN year(${c}) >= 100 THEN strftime(${c}, ${DAY}) END`;
         }
         if (NUMERIC.has(type)) {
             return `CASE WHEN abs(${c}) <= 8.64e15 THEN strftime(epoch_ms(CAST(floor(${c}) AS BIGINT)), ${DAY}) END`;
@@ -199,7 +200,12 @@ export const DUCKDB: Dialect = {
     },
     same: (a, b) => `${a} IS NOT DISTINCT FROM ${b}`,
     real: (x) => `CAST(${x} AS DOUBLE)`,
-    // BIGINT arithmetic overflows (a max of 5e9 squared) where SQLite gives a REAL.
-    operand: (x) => `CAST(${x} AS DOUBLE)`,
+    // Integers as HUGEINT: exact, as SQLite's, and no BIGINT overflow (a max
+    // of 5e9 squared; past BIGINT, where SQLite turns to REAL, the runner
+    // answers a number, `shapeResult`); anything else as DOUBLE.
+    arith(op, parts) {
+        const type = parts.every((p) => p.int) ? 'HUGEINT' : 'DOUBLE';
+        return `(${parts.map((p) => `CAST(${p.sql} AS ${type})`).join({ add: ' + ', sub: ' - ', mul: ' * ' }[op])})`;
+    },
     orderTerm: (term) => (term.endsWith(' DESC') ? `${term} NULLS LAST` : `${term} NULLS FIRST`),
 };

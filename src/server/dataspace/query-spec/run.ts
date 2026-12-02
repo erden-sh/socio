@@ -326,6 +326,14 @@ export class SpecRunner {
     }
 }
 
+/** Integer text outside SQLite's 64-bit integers. */
+function beyondInt64(text: string) {
+    return (
+        /^-?\d+$/.test(text) &&
+        (BigInt(text) > 9_223_372_036_854_775_807n || BigInt(text) < -9_223_372_036_854_775_808n)
+    );
+}
+
 const scalar = (v: CellValue | undefined): SpecCell =>
     v === undefined || v === null ? null : typeof v === 'object' ? null : v;
 
@@ -340,7 +348,13 @@ export function shapeResult(
     const index = new Map(raw.columns.map((c, i) => [c, i]));
     const get = (row: CellValue[], column: string) => {
         const i = index.get(column);
-        return i === undefined ? null : scalar(row[i]);
+        const value = i === undefined ? null : scalar(row[i]);
+        // DuckDB keeps integer measures exact past BIGINT (HUGEINT), where
+        // SQLite has turned to REAL: a number there too. Within BIGINT,
+        // both answer exact text past 2^53.
+        return plan.engine === 'duckdb' && typeof value === 'string' && /^c_[rx]\d/.test(column) && beyondInt64(value)
+            ? Number(value)
+            : value;
     };
     const windowInfo = (w: { label: string; range: ClosedRange | null }) =>
         w.range

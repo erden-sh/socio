@@ -33,7 +33,8 @@ import { testDatabase } from './test-database.js';
 
 export interface SpecTable {
     name: string;
-    columns: Array<{ name: string; type: ColumnType; primaryKey?: boolean }>;
+    /** `analyticalType`: the column's type in the analytical copy, when not the usual match (`DATE` for a text day). */
+    columns: Array<{ name: string; type: ColumnType; primaryKey?: boolean; analyticalType?: string }>;
     rows: Array<Record<string, unknown>>;
     settings?: FieldSetting[];
 }
@@ -80,7 +81,10 @@ export async function specFixture(
         const dataset = space.createDataset(WORKSPACE_OWNER_ID, { name: 'Acme events' });
         const path = space.datasetPath({ id: dataset.id, ownerUserId: WORKSPACE_OWNER_ID });
         for (const table of tables) {
-            const columns = table.columns.map((c) => ({ name: c.name, type: ANALYTICAL_TYPES[c.type] ?? c.type }));
+            const columns = table.columns.map((c) => ({
+                name: c.name,
+                type: c.analyticalType ?? ANALYTICAL_TYPES[c.type] ?? c.type,
+            }));
             space.engine.createAnalyticalTable(path, {
                 table: table.name,
                 kind: 'analytical',
@@ -132,7 +136,7 @@ export async function specFixture(
     for (const table of tables) {
         await space.write(socio, dataset.id, {
             op: 'create_table',
-            input: { table: table.name, columns: table.columns },
+            input: { table: table.name, columns: table.columns.map(({ analyticalType: _, ...c }) => c) },
         });
         for (let i = 0; i < table.rows.length; i += 500) {
             await space.write(socio, dataset.id, {

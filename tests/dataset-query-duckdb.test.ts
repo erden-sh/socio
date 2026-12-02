@@ -25,6 +25,7 @@ const SETTINGS: FieldSetting[] = [
     { column: 'amount', kind: 'currency', settings: { currency: 'USD', minorUnits: true } },
     { column: 'event_on', kind: 'date' },
     { column: 'inferred_on', kind: 'date' },
+    { column: 'held_on', kind: 'date' },
     {
         column: 'kind',
         kind: 'select',
@@ -75,6 +76,8 @@ const TABLE = (rows: Array<Record<string, unknown>>): SpecTable => ({
         { name: 'tags', type: 'JSON' },
         { name: 'fee', type: 'NUMERIC' },
         { name: 'labels', type: 'TEXT' },
+        // A day: text in SQLite, a native DATE in the analytical copy.
+        { name: 'held_on', type: 'TEXT', analyticalType: 'DATE' },
     ],
     rows: rows.map((r, i) => ({ id: i + 1, ...r })),
     settings: SETTINGS,
@@ -96,6 +99,7 @@ const ROWS: Array<Record<string, unknown>> = [
         amount: 10,
         kind: 'charge',
         description: 'Event ticket',
+        held_on: '0099-01-01',
         fee: 12.34,
         labels: 'vip',
         matched: false,
@@ -129,6 +133,7 @@ const ROWS: Array<Record<string, unknown>> = [
         amount: 7,
         kind: 'charge',
         description: 'Workshop',
+        held_on: '0100-01-01',
         fee: 20,
         labels: '["vip","new"]',
         matched: true,
@@ -163,6 +168,7 @@ const ROWS: Array<Record<string, unknown>> = [
         amount: 55,
         kind: 'charge',
         description: 'Leap day',
+        held_on: '2024-02-29',
         fee: 0.5,
         labels: '',
         payer: 'ada',
@@ -429,6 +435,16 @@ const AGGREGATES: Array<[string, Record<string, unknown>]> = [
         },
     ],
     [
+        'native DATE days by year, years before 0100 left out',
+        {
+            time: { field: 'held_on', bucket: 'year' },
+            measures: [count, { name: 'first', op: 'min', field: 'held_on' }],
+            fill: false,
+            totals: true,
+        },
+    ],
+    ['groups by a native DATE', { groupBy: [{ field: 'held_on' }], measures: [count] }],
+    [
         'decimals: sums, averages and groups by step',
         {
             groupBy: [{ field: 'fee', bucket: { step: 10 } }],
@@ -521,6 +537,10 @@ const FILTERS: Array<Record<string, unknown>> = [
     { field: 'labels', op: 'is_empty' },
     { field: 'fee', op: 'gte', value: 12.34 },
     { field: 'fee', op: 'is_empty' },
+    // A native DATE before year 0100 is no day, as stored text isn't.
+    { field: 'held_on', op: 'is_not_empty' },
+    { field: 'held_on', op: 'before', value: '2000-01-01' },
+    { field: 'held_on', op: 'between', value: ['0100-01-01', '2024-12-31'] },
     // Whole numbers past BIGINT bind as numbers, as in SQLite.
     { field: 'seats', op: 'lt', value: 1e20 },
     { field: 'amount', op: 'gt', value: -1e20 },
@@ -722,13 +742,31 @@ describe('analytical tables through the compiler only (decision 5)', () => {
         const rows = [{ paid_at: '2026-01-10T12:00:00Z', amount: 5_000_000_000 }];
         const a = await specFixture([TABLE(rows)], { now: () => NOW });
         const b = await specFixture([TABLE(rows)], { now: () => NOW }, {}, { engine: 'duckdb' });
+        // Integers stay exact where SQLite keeps them exact: 1e16 + 1 - 1e16 is 1, not 0.
+        const exact = {
+            measures: [
+                { name: 'largest', op: 'max', field: 'amount' },
+                { name: 'n', op: 'count' },
+                { name: 'square', expr: { mul: ['largest', 'largest'] } },
+                { name: 'one', expr: { sub: [{ add: ['square', 'n'] }, 'square'] } },
+                { name: 'scaled', expr: { mul: ['largest', 2] } },
+            ],
+        };
+        const small = [{ paid_at: '2026-01-10T12:00:00Z', amount: 100_000_000 }];
+        const c = await specFixture([TABLE(small)], { now: () => NOW });
+        const d = await specFixture([TABLE(small)], { now: () => NOW }, {}, { engine: 'duckdb' });
         try {
             const [x, y] = [await a.run(spec), await b.run(spec)];
             expect(y.rows[0]!.values.squared).toBe(25_000_000_000_000_000_000);
             expect(comparable(y)).toEqual(comparable(x));
+            const [p, q] = [await c.run(exact), await d.run(exact)];
+            expect(p.rows[0]!.values.one).toBe(1);
+            expect(comparable(q)).toEqual(comparable(p));
         } finally {
             a.close();
             b.close();
+            c.close();
+            d.close();
         }
     }, 60_000);
 

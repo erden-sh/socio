@@ -907,18 +907,54 @@ class Compiler {
             return this.inputCol(e);
         }
         const [op, args] = Object.entries(e)[0] as [string, MeasureExpr[]];
-        const parts = args.map((x) => this.d.operand(this.exprSql(x)));
+        const parts = args.map((x) => this.exprSql(x));
         switch (op) {
             case 'add':
-                return `(${parts.join(' + ')})`;
             case 'sub':
-                return `(${parts[0]} - ${parts[1]})`;
             case 'mul':
-                return `(${parts.join(' * ')})`;
+                return this.d.arith(
+                    op,
+                    parts.map((sql, i) => ({ sql, int: this.exprInt(args[i]!) })),
+                );
             default:
                 // Null on zero.
-                return `(CASE WHEN ${parts[1]} = 0 THEN NULL ELSE ${this.d.real(parts[0])} / ${parts[1]} END)`;
+                return `(CASE WHEN ${parts[1]} = 0 THEN NULL ELSE ${this.d.real(parts[0]!)} / ${parts[1]} END)`;
         }
+    }
+    /** Whether an expression is an exact integer: see `Dialect.arith`. */
+    private exprInt(e: MeasureExpr): boolean {
+        if (typeof e === 'number') {
+            return false;
+        }
+        if (typeof e === 'string') {
+            return this.measureInt(e);
+        }
+        const [op, args] = Object.entries(e)[0] as [string, MeasureExpr[]];
+        return op !== 'div' && args.every((x) => this.exprInt(x));
+    }
+    private ints = new Map<string, boolean>();
+    /** Whether a measure is an exact integer: counts, sums and extremes of INTEGER columns, and integer arithmetic over them. */
+    private measureInt(name: string): boolean {
+        const known = this.ints.get(name);
+        if (known !== undefined) {
+            return known;
+        }
+        // A placeholder first, so a (refused) cycle can't recurse.
+        this.ints.set(name, false);
+        const m = this.byName.get(name)!;
+        const int =
+            'op' in m
+                ? m.op === 'count' ||
+                  m.op === 'count_distinct' ||
+                  (m.op !== 'avg' &&
+                      !!m.field &&
+                      NUMBER_KINDS.includes(this.kindOf(m.field)) &&
+                      this.refs.typeOf(m.field) === 'INTEGER')
+                : 'running' in m
+                  ? this.measureInt(m.running.of)
+                  : this.exprInt(m.expr);
+        this.ints.set(name, int);
+        return int;
     }
     /** A measure's level: base measures 0, any other one past every measure it reads (checkSpec refuses cycles). */
     private levels = new Map<string, number>();
@@ -1241,7 +1277,10 @@ class Compiler {
                         ...Object.fromEntries(g.filter((x) => by.includes(x)).map((x) => [x, `z.${x}`])),
                         ...Object.fromEntries(this.measures.map((_, i) => [`c_r${i}`, `z.c_r${i}`])),
                         ...(verified
-                            ? { c_unv: 'z.c_unv', ...Object.fromEntries(baseIdx.map((i) => [`c_x${i}`, `z.c_x${i}`])) }
+                            ? {
+                                  c_unv: 'z.c_unv',
+                                  ...Object.fromEntries(baseIdx.map((i) => [`c_x${i}`, `z.c_x${i}`])),
+                              }
                             : {}),
                         ...(kind === 0 && this.timeFields().length > 1
                             ? {

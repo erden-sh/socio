@@ -68,10 +68,12 @@ export interface Dialect {
     /** A number as a floating-point one, for division. */
     real(x: string): string;
     /**
-     * An operand of a derived measure's arithmetic: SQLite turns an integer
-     * overflow into a REAL by itself; DuckDB must be given floating point.
+     * A derived measure's addition, subtraction or multiplication. `int`
+     * operands are exact integers (counts, sums and extremes of INTEGER
+     * columns, and arithmetic over them), as SQLite keeps them; the rest
+     * are floating point (bound constants are REAL in SQLite).
      */
-    operand(x: string): string;
+    arith(op: 'add' | 'sub' | 'mul', parts: Array<{ sql: string; int: boolean }>): string;
     /** One ORDER BY term with SQLite's null order (nulls first ascending, last descending). */
     orderTerm(term: string): string;
 }
