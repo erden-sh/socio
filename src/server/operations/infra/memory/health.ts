@@ -1,5 +1,15 @@
 import { bucketStarts, type OpsFilters } from '@socio/shared/operations/operations';
 import {
+    DATA_QUERY_ENGINES,
+    dataSourceMark,
+    type DataQueryEngine,
+    type DataQueryNumbers,
+    type DataQueryOutcome,
+    type DataSourceKind,
+    type DataSourceRow,
+    type DataSourcesFacts,
+} from '@socio/shared/operations/operations-data-sources';
+import {
     GOAL_STATES,
     HEALTH_REASONING_KINDS,
     HEALTH_TOP,
@@ -75,7 +85,24 @@ export interface GoalFact extends Owned {
 }
 export type LongRunFact = Omit<HealthLongRunRow, 'socioName'>;
 
+/** A dataset query, as `f_data_query` keeps it (CB-452), with its dataset's name as `d_dataset` has it. */
+export interface DataQueryFact {
+    startedAt: number;
+    sourceKind: DataSourceKind;
+    sourceRef: string;
+    engine: DataQueryEngine;
+    totalMs: number;
+    rows: number;
+    bytes: number | null;
+    outcome: DataQueryOutcome;
+    cached: boolean;
+    /** Answers from the cache this row counts; 1 for a query that ran. */
+    runs: number;
+    dataset?: string | null;
+}
+
 export interface HealthMemoryFacts {
+    dataQueries?: readonly DataQueryFact[];
     rounds?: readonly RoundFact[];
     tools?: readonly ToolFact[];
     jobRuns?: readonly JobRunFact[];
@@ -457,6 +484,11 @@ export class MemoryHealth {
                         value: Math.max(0, run.startedAt - run.dueAt!),
                     }));
                 break;
+            case 'data_query':
+                points = (this.facts.dataQueries ?? [])
+                    .filter((run) => !run.cached && inRange(run.startedAt, start, window.to))
+                    .map((run) => ({ at: run.startedAt, value: run.totalMs }));
+                break;
         }
         // Assign each point to its bucket the way the analytics store does — by an
         // ASOF match on the shared bucket starts, not by re-bucketing the point's
@@ -472,6 +504,64 @@ export class MemoryHealth {
             const values = groups.get(at)!.sort((a, b) => a - b);
             return { at, n: values.length, p95: quantile(values, 0.95) };
         });
+    }
+
+    /** As the store's `dataSources`: the whole workspace's, whatever the filters. */
+    dataSources({ window }: OpsScope): DataSourcesFacts {
+        const runs = (this.facts.dataQueries ?? []).filter((run) => inRange(run.startedAt, window.from, window.to));
+        const numbers = (list: readonly DataQueryFact[]): DataQueryNumbers => {
+            const ran = list.filter((run) => !run.cached);
+            const sum = (items: readonly DataQueryFact[]) => items.reduce((total, run) => total + run.runs, 0);
+            const most = (values: (number | null)[]) => {
+                const known = values.filter((value): value is number => value !== null);
+                return known.length ? Math.max(...known) : null;
+            };
+            return {
+                ...spread(ran.map((run) => run.totalMs)),
+                n: sum(ran),
+                cached: sum(list.filter((run) => run.cached)),
+                errors: sum(list.filter((run) => run.outcome !== 'ok')),
+                timeouts: sum(list.filter((run) => run.outcome === 'timeout')),
+                maxRows: most(list.map((run) => run.rows)),
+                maxBytes: most(list.map((run) => run.bytes)),
+            };
+        };
+        const groups = new Map<string, DataQueryFact[]>();
+        for (const run of runs) {
+            const key = JSON.stringify([run.sourceRef, run.engine]);
+            groups.set(key, [...(groups.get(key) ?? []), run]);
+        }
+        const hourFrom = window.to - 3_600_000;
+        const sources = [...groups.values()].map((list): DataSourceRow => {
+            const first = list[0]!;
+            const slash = first.sourceRef.indexOf('/');
+            const dataset = first.sourceKind === 'dataset' && slash > 0;
+            const row = numbers(list);
+            const lastHour = list.filter((run) => run.startedAt >= hourFrom);
+            return {
+                key: first.sourceRef,
+                kind: first.sourceKind,
+                engine: first.engine,
+                dataset: dataset ? (list.find((run) => run.dataset)?.dataset ?? null) : null,
+                table: dataset ? first.sourceRef.slice(slash + 1) : null,
+                ...row,
+                mark: dataSourceMark(row.p95, {
+                    queries: lastHour.filter((run) => !run.cached).reduce((total, run) => total + run.runs, 0),
+                    errors: lastHour.filter((run) => run.outcome !== 'ok').reduce((total, run) => total + run.runs, 0),
+                }),
+            };
+        });
+        const text = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+        sources.sort(
+            (a, b) => (b.p95 ?? -1) - (a.p95 ?? -1) || b.n - a.n || text(a.key, b.key) || text(a.engine, b.engine),
+        );
+        return {
+            engines: DATA_QUERY_ENGINES.map((engine) => ({
+                engine,
+                ...numbers(runs.filter((run) => run.engine === engine)),
+            })),
+            sources: sources.slice(0, HEALTH_TOP),
+        };
     }
 
     schedules(scope: OpsScope, request: OpsPageRequest) {

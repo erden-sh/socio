@@ -5,6 +5,14 @@ import { useTranslation } from '@socio/i18n/react';
 import { formatNumber } from '@socio/shared/locale';
 import { opsSearch } from '@socio/shared/operations/operations';
 import {
+    DATA_QUERY_ENGINES,
+    DATA_SOURCE_P95_BUDGET_MS,
+    type DataEngineRow,
+    type DataQueryEngine,
+    type DataSourceRow,
+    type OpsDataSources,
+} from '@socio/shared/operations/operations-data-sources';
+import {
     GOAL_STATES,
     HEALTH_METRICS,
     type HealthFacts,
@@ -23,10 +31,11 @@ import { SeriesChart } from '../../components/charts/SeriesChart';
 import { InfiniteList } from '../../components/infinite-list/InfiniteList';
 import { useCursorList } from '../../components/infinite-list/use-cursor-list';
 import { onDemand } from '../../i18n/on-demand';
+import { useFlag } from '../../shell/flags';
 import { megabytes } from '../settings/setup-lines';
 
 import { formatWhen, useOpsFormat } from './format';
-import { formatAgo, formatMs, formatShare } from './health-format';
+import { formatAgo, formatBytes, formatMs, formatShare } from './health-format';
 import { opsPath } from './sections';
 import { useOpsAnswer, useOpsQuery, useOpsSettings } from './use-ops';
 
@@ -103,6 +112,8 @@ const SOURCES = [
     'cost',
     // Rooms (CB-218).
     'work_cycles',
+    // Dataset queries' timings (CB-452).
+    'data_queries',
 ] as const;
 const isSource = (id: string): id is (typeof SOURCES)[number] => (SOURCES as readonly string[]).includes(id);
 
@@ -421,6 +432,131 @@ function Latency({ facts }: { facts: HealthFacts | null }) {
                         <Skeleton className="h-24 w-full" />
                     )}
                 </div>
+            </div>
+        </Section>
+    );
+}
+
+/** A source's name as people know it: its dataset and table, else its ref. */
+function sourceLabel(row: DataSourceRow) {
+    return row.dataset && row.table ? `${row.dataset} · ${row.table}` : row.key;
+}
+
+function EngineStats({ engine, row }: { engine: DataQueryEngine; row: DataEngineRow | undefined }) {
+    const { t } = useTranslation(['operations.health-numbers']);
+    const name = t(`operations.health-numbers:data-sources.engine.${engine}`);
+    return (
+        <>
+            <Stat
+                id={`data-${engine}-p95`}
+                label={t('operations.health-numbers:data-sources.p95', { engine: name })}
+                value={formatMs(row?.p95)}
+                tone={row?.p95 != null && row.p95 > DATA_SOURCE_P95_BUDGET_MS ? 'alert' : undefined}
+                hint={
+                    row && row.n + row.cached
+                        ? t('operations.health-numbers:data-sources.spread', {
+                              p50: formatMs(row.p50),
+                              count: row.n,
+                              cached: row.cached,
+                          })
+                        : t('operations.health-numbers:none-in-range')
+                }
+            />
+            <Stat
+                id={`data-${engine}-errors`}
+                label={t('operations.health-numbers:data-sources.errors', { engine: name })}
+                value={count(row?.errors)}
+                tone={row?.errors ? 'alert' : undefined}
+                hint={row ? t('operations.health-numbers:data-sources.timeouts', { n: row.timeouts }) : undefined}
+            />
+        </>
+    );
+}
+
+/**
+ * Dataset queries (CB-452, decision 6): time, runs and failures per
+ * engine, and the slowest sources, marked when over the p95 budget or
+ * failing in the range's last hour. The whole workspace's, whatever the
+ * filters: no one who asked is recorded. Behind `data-source-timings`.
+ */
+function DataSources() {
+    const { t } = useTranslation(['operations.health-numbers']);
+    const { search } = useOpsQuery();
+    const answer = useOpsAnswer<OpsDataSources>(`/operations/health/data-sources${search}`);
+    const facts = answer.data?.facts;
+    const max = Math.max(0, ...(facts?.sources ?? []).map((row) => row.p95 ?? 0));
+    return (
+        <Section
+            slot="ops-health-data-sources"
+            title={t('operations.health-numbers:data-sources.title')}
+            description={t('operations.health-numbers:data-sources.description')}
+        >
+            <Stats label={t('operations.health-numbers:data-sources.stats')}>
+                {DATA_QUERY_ENGINES.map((engine) => (
+                    <EngineStats
+                        key={engine}
+                        engine={engine}
+                        row={facts?.engines.find((row) => row.engine === engine)}
+                    />
+                ))}
+            </Stats>
+            <div className="grid content-start gap-1">
+                <h3 className="m-0 text-sm font-medium">{t('operations.health-numbers:data-sources.slowest')}</h3>
+                {!answer.data ? (
+                    <Skeleton className="h-24 w-full" />
+                ) : facts?.sources.length ? (
+                    <ul
+                        aria-label={t('operations.health-numbers:data-sources.slowest')}
+                        className={cn('m-0 grid list-none divide-y p-0', answer.stale && 'opacity-60')}
+                    >
+                        {facts.sources.map((row) => (
+                            <BarRow
+                                key={`${row.key}:${row.engine}`}
+                                label={
+                                    <span data-slot="ops-health-data-source" className="flex items-center gap-2">
+                                        <span className="min-w-0 truncate">{sourceLabel(row)}</span>
+                                        <Badge variant="outline">
+                                            {t(`operations.health-numbers:data-sources.engine.${row.engine}`)}
+                                        </Badge>
+                                        {row.mark && (
+                                            <Badge variant="destructive">
+                                                {t(`operations.health-numbers:data-sources.mark.${row.mark}`)}
+                                            </Badge>
+                                        )}
+                                    </span>
+                                }
+                                value={row.p95 ?? 0}
+                                max={max}
+                                detail={
+                                    <>
+                                        {t('operations.health-numbers:data-sources.row', {
+                                            p50: formatMs(row.p50),
+                                            p95: formatMs(row.p95),
+                                            n: row.n,
+                                            cached: row.cached,
+                                        })}
+                                        {' · '}
+                                        {t('operations.health-numbers:data-sources.largest', {
+                                            rows: row.maxRows ?? 0,
+                                            bytes: formatBytes(row.maxBytes),
+                                        })}
+                                        {row.errors ? (
+                                            <span className={ALERT}>
+                                                {' '}
+                                                ·{' '}
+                                                {t('operations.health-numbers:data-sources.row-failed', {
+                                                    n: row.errors,
+                                                })}
+                                            </span>
+                                        ) : null}
+                                    </>
+                                }
+                            />
+                        ))}
+                    </ul>
+                ) : (
+                    <Empty>{t('operations.health-numbers:data-sources.empty')}</Empty>
+                )}
             </div>
         </Section>
     );
@@ -1134,9 +1270,11 @@ const HealthNumbers = onDemand(['operations.health-numbers'], Numbers);
 
 function Numbers({ facts }: { facts: HealthFacts | null }) {
     const { t } = useTranslation(['operations.health-numbers']);
+    const dataSources = useFlag('data-source-timings');
     return (
         <>
             <Latency facts={facts} />
+            {dataSources && <DataSources />}
             <Section
                 slot="ops-health-tokens"
                 title={t('operations.health-numbers:tokens.title')}

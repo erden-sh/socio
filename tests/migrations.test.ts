@@ -218,6 +218,7 @@ it('gives a fresh database and a release-1 database the same schema, keeping its
         '2 resource samples and hourly rollups',
         '3 resource scopes for computers',
         '4 model prices and cost pools',
+        '5 data query runs',
     ]);
     expect(
         prodDb
@@ -538,6 +539,8 @@ it('gives a fresh database and a release-1 database the same schema, keeping its
         // CB-451: plugin needs bound to workspace datasets (data 13).
         ['data_plugin_bindings', 0],
         ['data_plugin_budgets', 0],
+        // CB-452: dataset queries' timings (operations 5).
+        ['data_query_runs', 0],
         ['dispatch_run_events', 0],
         ['dispatch_runs', 0],
         ['dispatch_settings', 0],

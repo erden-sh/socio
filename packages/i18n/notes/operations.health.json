@@ -85,5 +85,6 @@
     "apps.attempt": "Which recovery attempt this is, of the most allowed.",
     "apps.last-error": "{{error}} is the error message, untranslated.",
     "apps.admins-told": "When admins were told about the failing app; {{ago}} how long ago in words.",
-    "apps.last-recovered": "{{ago}} is how long ago in words."
+    "apps.last-recovered": "{{ago}} is how long ago in words.",
+    "freshness.source.data_queries": "Timings of queries that read datasets (tables of data): how long, how many rows, failures."
 }

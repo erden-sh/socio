@@ -29,7 +29,8 @@
             "tool_duration": "Tool call time",
             "turn_queue": "Turn queue time",
             "job_wait": "Job queue wait",
-            "schedule_late": "Schedule lateness"
+            "schedule_late": "Schedule lateness",
+            "data_query": "Dataset query time"
         },
         "chart-title": "{{metric}}, p95",
         "chart": "Chart",
@@ -161,5 +162,28 @@
         "trigger-gap": "Older turns are credited to the chat’s owner.",
         "dueAt": "Scheduled runs with a due time",
         "dueAt-gap": "Older runs didn’t record when they came due, so lateness skips them."
+    },
+    "data-sources": {
+        "title": "Data sources",
+        "description": "How long dataset queries take, how often they fail, and the slowest sources, for the whole workspace whatever the filters. Times are of queries that ran; answers from the cache are counted apart. A source is marked when its p95 is over 5 seconds or more than 1 in 20 of its queries failed in the range’s last hour.",
+        "stats": "Dataset queries",
+        "engine": {
+            "sqlite": "SQLite",
+            "duckdb": "DuckDB"
+        },
+        "p95": "{{engine}} queries, p95",
+        "errors": "{{engine}} failed queries",
+        "spread_one": "p50 {{p50}} · {{count, number}} query · {{cached, number}} from cache",
+        "spread_other": "p50 {{p50}} · {{count, number}} queries · {{cached, number}} from cache",
+        "timeouts": "{{n, number}} timed out",
+        "slowest": "Slowest sources",
+        "row": "p50 {{p50}} · p95 {{p95}} · {{n, number}} ran · {{cached, number}} from cache",
+        "largest": "largest {{rows, number}} rows, {{bytes}}",
+        "row-failed": "{{n, number}} failed",
+        "mark": {
+            "slow": "Slow",
+            "failing": "Failing"
+        },
+        "empty": "No dataset queries in this range."
     }
 }

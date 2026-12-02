@@ -16,6 +16,7 @@ import {
     AccessAuditLive,
     AnalyticsLive,
     AnalyticsNudgeLive,
+    DataQueryTimingsLive,
     OperationsDatabase,
     ResourcesLive,
     RunSourceLive,
@@ -98,8 +99,9 @@ const ModulePortsLive = Layer.mergeAll(
 /**
  * Operations' steps of the graph, in the graph's order:
  * `resourcePolicy` provides `OperationsConfig`, `Resources` (and the
- * notifications' and pages' `LegacyResourcePolicy` over it), `AccessAudit`
- * and `RunSource` over the workspace's connection; `analytics` the client
+ * notifications' and pages' `LegacyResourcePolicy` over it), `AccessAudit`,
+ * `RunSource` and the data space's `DataQueryTimings` (CB-452) over the
+ * workspace's connection; `analytics` the client
  * (`Analytics`, `AnalyticsStore`), unset unless configured, with the
  * module's ports (`ModulePortsLive`); `nudge` the
  * analytics nudge on each finished turn.
@@ -113,7 +115,7 @@ export const operationsLayers = {
         }),
     ).pipe(
         Layer.provideMerge(ResourcesLive),
-        Layer.provideMerge(Layer.mergeAll(AccessAuditLive, RunSourceLive)),
+        Layer.provideMerge(Layer.mergeAll(AccessAuditLive, RunSourceLive, DataQueryTimingsLive)),
         Layer.provide(DatabaseFromWorkspace),
         Layer.provideMerge(OperationsConfigLive),
     ),

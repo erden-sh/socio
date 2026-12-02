@@ -2,6 +2,11 @@ import { z } from 'zod';
 
 import { OPS_PAGE_LIMIT } from '@socio/shared/operations/operations';
 import {
+    DATA_QUERY_ENGINES,
+    DATA_SOURCE_KINDS,
+    type DataSourcesFacts,
+} from '@socio/shared/operations/operations-data-sources';
+import {
     GOAL_STATES,
     HEALTH_COVERAGE,
     HEALTH_METRICS,
@@ -53,6 +58,13 @@ export function healthQueries<S extends z.ZodRawShape, C extends z.ZodTypeAny>(s
             [K in T[number]]: typeof count;
         };
     const text = z.string().nullable();
+    const numbers = spread.extend({
+        cached: count,
+        errors: count,
+        timeouts: count,
+        maxRows: count.nullable(),
+        maxBytes: count.nullable(),
+    });
     return {
         /** `OpsReader.health(scope)`: null until the store has data. */
         health: {
@@ -133,6 +145,28 @@ export function healthQueries<S extends z.ZodRawShape, C extends z.ZodTypeAny>(s
                 .strict()
                 .nullable(),
         },
+        /** `OpsReader.dataSources(scope)` (CB-452): null until the store has data; the whole workspace's. */
+        dataSources: {
+            params: z.object(scope).strict(),
+            answer: z
+                .object({
+                    engines: z.array(numbers.extend({ engine: z.enum(DATA_QUERY_ENGINES) }).strict()),
+                    sources: z.array(
+                        numbers
+                            .extend({
+                                key: z.string(),
+                                kind: z.enum(DATA_SOURCE_KINDS),
+                                engine: z.enum(DATA_QUERY_ENGINES),
+                                dataset: text,
+                                table: text,
+                                mark: z.enum(['slow', 'failing']).nullable(),
+                            })
+                            .strict(),
+                    ),
+                })
+                .strict()
+                .nullable(),
+        },
         /** `OpsReader.healthSeries(scope, metric)`: every bucket of the window. */
         healthSeries: {
             params: z.object({ ...scope, metric: z.enum(HEALTH_METRICS) }).strict(),
@@ -205,6 +239,12 @@ export function healthQueries<S extends z.ZodRawShape, C extends z.ZodTypeAny>(s
 export interface HealthReader {
     /** Health's numbers over the window; null when the store has no data. */
     health(scope: OpsScope): Promise<HealthFacts | null>;
+    /**
+     * Dataset queries' timings per engine and the slowest sources (CB-452),
+     * the whole workspace's whatever the filters (no one is recorded); null
+     * when the store has no data.
+     */
+    dataSources(scope: OpsScope): Promise<DataSourcesFacts | null>;
     /** A metric's p95 per bucket, every bucket present (null when empty). */
     healthSeries(scope: OpsScope, metric: HealthMetric): Promise<HealthPoint[]>;
     /** Schedules failing, paused or overdue now, last changed first. */

@@ -34,6 +34,7 @@ const NO_TURNS_YET = [
     // CB-191's: nothing read yet, but the database file is measured.
     { source: 'data_audit', watermark: null },
     { source: 'data_dataset_days', watermark: null },
+    { source: 'data_queries', watermark: null },
     { source: 'dimensions', watermark: null },
     { source: 'dot_requests', watermark: null },
     // Items filed from turns (CB-194): none yet.

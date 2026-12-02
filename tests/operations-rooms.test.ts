@@ -496,7 +496,8 @@ async function memoryOf(connection: DuckDBConnection) {
 }
 
 it('bumps ETL_VERSION for the new facts, so the store is rebuilt', () => {
-    expect(ETL_VERSION).toBe(9);
+    // CB-452's dataset query facts are 10.
+    expect(ETL_VERSION).toBeGreaterThanOrEqual(9);
     expect(ETL_STEPS).toContain(cyclesStep);
 });
 

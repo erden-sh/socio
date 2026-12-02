@@ -17,6 +17,7 @@ import { Context, Effect, Layer } from 'effect';
 
 import { sqliteData } from '@socio/data/open';
 
+import { DataQueryTimings } from '../dataspace/contract.js';
 import { WorkspaceSettings } from '../settings/contract.js';
 import { Runner, type RunnerShape } from '../turns/contract.js';
 
@@ -31,7 +32,9 @@ import {
     RunSource,
     type OperationsConfigShape,
 } from './contract.js';
+import { DataQueryRecorder } from './data-query-timings.js';
 import { sqliteOperationsRepositories } from './infra/sqlite/access-log.js';
+import { SqliteDataQueryRuns } from './infra/sqlite/data-query-runs.js';
 import { sqliteSourceReader } from './infra/sqlite/source-reader.js';
 import { resourcesOver } from './retention.js';
 
@@ -59,6 +62,21 @@ export const RunSourceLive = Layer.effect(
     RunSource,
     Effect.gen(function* () {
         return RunSource.of(sqliteSourceReader(yield* OperationsDatabase));
+    }),
+);
+
+/**
+ * The data space's `DataQueryTimings` port (CB-452): query spec runs'
+ * timings, queued in memory and written to `data_query_runs` on the app's
+ * connection a moment later, off each query's path.
+ */
+export const DataQueryTimingsLive = Layer.effect(
+    DataQueryTimings,
+    Effect.gen(function* () {
+        const recorder = new DataQueryRecorder(new SqliteDataQueryRuns(yield* OperationsDatabase), {
+            log: (line) => console.warn(line),
+        });
+        return { record: (run) => recorder.record(run) };
     }),
 );
 

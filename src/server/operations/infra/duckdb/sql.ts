@@ -77,8 +77,19 @@ export function rollupFilters(sql: Sql, filters: OpsFilters) {
     ];
 }
 
+/**
+ * Where "all time" starts: the oldest turn, message or dataset query
+ * (CB-452), so a workspace whose first record is a query still sees it.
+ */
 export async function earliest(connection: DuckDBConnection) {
-    return (await factSpan(connection))?.lo ?? null;
+    const [row] = await rows<{ lo: number | null }>(
+        connection,
+        `SELECT min(t) AS lo FROM (
+      SELECT min(started_at) AS t FROM f_turn
+      UNION ALL SELECT min(sent_at) FROM f_message
+      UNION ALL SELECT min(started_at) FROM f_data_query)`,
+    );
+    return row?.lo == null ? null : Number(row.lo);
 }
 
 /** The oldest and newest fact times, if there are facts. */

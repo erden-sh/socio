@@ -20,6 +20,7 @@ import type {
     OpsValueFacts,
 } from '@socio/shared/operations/operations-activity';
 import type { OpsCost } from '@socio/shared/operations/operations-cost';
+import type { DataSourcesFacts } from '@socio/shared/operations/operations-data-sources';
 import type {
     HealthFacts,
     HealthLongRunRow,
@@ -225,6 +226,8 @@ export type OpsReaderQueries = [
     Holds<Same<OpsQueryAnswer<'turns'>, OpsPage<OpsTurnRow>>>,
     Holds<Same<OpsQueryParams<'health'>, OpsScope>>,
     Holds<Same<OpsQueryAnswer<'health'>, HealthFacts | null>>,
+    Holds<Same<OpsQueryParams<'dataSources'>, OpsScope>>,
+    Holds<Same<OpsQueryAnswer<'dataSources'>, DataSourcesFacts | null>>,
     Holds<Same<OpsQueryParams<'healthSeries'>, OpsScope & { metric: HealthMetric }>>,
     Holds<Same<OpsQueryAnswer<'healthSeries'>, HealthPoint[]>>,
     Holds<Same<OpsQueryParams<'healthSchedules'>, OpsScope & OpsPageRequest>>,

@@ -14,6 +14,7 @@ import {
     type OpsValueFacts,
 } from '@socio/shared/operations/operations-activity';
 import type { OpsCost } from '@socio/shared/operations/operations-cost';
+import type { DataSourcesFacts } from '@socio/shared/operations/operations-data-sources';
 import type { OpsChatGrounding, OpsGrounding } from '@socio/shared/operations/operations-grounding';
 import type { HealthFacts, HealthMetric, HealthPoint } from '@socio/shared/operations/operations-health';
 import type {
@@ -304,6 +305,17 @@ export class AnalyticsOpsReader implements OpsReader {
     async health(scope: OpsScope): Promise<HealthFacts | null> {
         try {
             return await this.analytics.query('health', scope);
+        } catch (error) {
+            if (!this.notAnswering(error)) {
+                throw error;
+            }
+            return null;
+        }
+    }
+
+    async dataSources(scope: OpsScope): Promise<DataSourcesFacts | null> {
+        try {
+            return await this.analytics.query('dataSources', scope);
         } catch (error) {
             if (!this.notAnswering(error)) {
                 throw error;
