@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowUp, Plus, X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
 import { DATE_KINDS, NUMBER_KINDS } from '@socio/shared/dataset-query/kinds';
@@ -23,9 +23,12 @@ import {
     groupableFields,
     isComplete,
     newCondition,
+    numberAdornment,
     operatorsOf,
     readFilter,
     sortableFields,
+    toDisplay,
+    toStored,
     withMoved,
     withOperator,
     withShown,
@@ -56,6 +59,7 @@ function ConditionValue({
     onChange: (row: ConditionRow) => void;
 }) {
     const { t } = useTranslation(['dataspace.views']);
+    const unitId = useId();
     const shape = OP_VALUE_SHAPE[row.op];
     const kind = field.kind;
     const set = (value: FilterValue | undefined) =>
@@ -177,9 +181,34 @@ function ConditionValue({
         );
     }
     const type = number ? 'number' : date ? 'date' : 'text';
+    // Numbers are typed and shown as people read them (dollars, percent) and kept as stored (cents, fractions).
     const parse = (text: string): string | number | undefined =>
-        text === '' ? undefined : number ? (Number.isFinite(Number(text)) ? Number(text) : undefined) : text;
-    const shown = (item: unknown) => (typeof item === 'string' || typeof item === 'number' ? String(item) : '');
+        text === ''
+            ? undefined
+            : number
+              ? Number.isFinite(Number(text))
+                  ? toStored(field, Number(text))
+                  : undefined
+              : text;
+    const shown = (item: unknown) =>
+        typeof item === 'number' && number
+            ? String(toDisplay(field, item))
+            : typeof item === 'string' || typeof item === 'number'
+              ? String(item)
+              : '';
+    const adornment = number ? numberAdornment(field) : undefined;
+    // The currency's symbol, `%` or the unit, beside the input and read with it.
+    const withUnit = (input: React.ReactElement) =>
+        adornment ? (
+            <span className="flex min-w-0 items-center gap-1">
+                <span id={unitId} className="text-sm text-muted-foreground" data-part="filter-unit">
+                    {adornment}
+                </span>
+                {input}
+            </span>
+        ) : (
+            input
+        );
     if (shape === 'pair') {
         const pair = Array.isArray(row.value) ? row.value : [];
         const setEnd = (end: 0 | 1, text: string) => {
@@ -189,21 +218,27 @@ function ConditionValue({
         };
         return (
             <span className="flex flex-wrap items-center gap-1">
-                <input
-                    type={type}
-                    aria-label={t('dataspace.views:filter.from-of', { label })}
-                    className={fieldClass}
-                    value={shown(pair[0])}
-                    onChange={(event) => setEnd(0, event.target.value)}
-                />
+                {withUnit(
+                    <input
+                        type={type}
+                        aria-label={t('dataspace.views:filter.from-of', { label })}
+                        aria-describedby={adornment ? unitId : undefined}
+                        className={`${fieldClass} min-w-0`}
+                        value={shown(pair[0])}
+                        onChange={(event) => setEnd(0, event.target.value)}
+                    />,
+                )}
                 <span>{t('dataspace.views:filter.and')}</span>
-                <input
-                    type={type}
-                    aria-label={t('dataspace.views:filter.to-of', { label })}
-                    className={fieldClass}
-                    value={shown(pair[1])}
-                    onChange={(event) => setEnd(1, event.target.value)}
-                />
+                {withUnit(
+                    <input
+                        type={type}
+                        aria-label={t('dataspace.views:filter.to-of', { label })}
+                        aria-describedby={adornment ? unitId : undefined}
+                        className={`${fieldClass} min-w-0`}
+                        value={shown(pair[1])}
+                        onChange={(event) => setEnd(1, event.target.value)}
+                    />,
+                )}
             </span>
         );
     }
@@ -213,6 +248,7 @@ function ConditionValue({
         return (
             <textarea
                 aria-label={label}
+                aria-describedby={adornment ? unitId : undefined}
                 className={`${fieldClass} min-h-16`}
                 placeholder={t('dataspace.views:filter.one-per-line')}
                 defaultValue={text}
@@ -226,14 +262,15 @@ function ConditionValue({
             />
         );
     }
-    return (
+    return withUnit(
         <input
             type={type}
             aria-label={label}
-            className={fieldClass}
+            aria-describedby={adornment ? unitId : undefined}
+            className={`${fieldClass} min-w-0 flex-1`}
             value={shown(row.value)}
             onChange={(event) => set(parse(event.target.value))}
-        />
+        />,
     );
 }
 

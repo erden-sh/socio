@@ -175,6 +175,42 @@ it('builds a filter from finished conditions only, by each field’s kind', () =
     expect(changes.at(-1)).toEqual({ any: [{ field: 'amount', op: 'gte', value: 100 }] });
 });
 
+it('filters a number in the units people read: dollars for an amount stored in cents, percent for a fraction', () => {
+    const cents = field('price', {
+        kind: 'currency',
+        fallback: 'number',
+        settings: { currency: 'USD', minorUnits: true },
+    });
+    const share = field('share', { kind: 'percent', fallback: 'number' });
+    const changes: Array<FilterNode | undefined> = [];
+    render(
+        <FilterEditor
+            filter={{ all: [{ field: 'price', op: 'gte', value: 250050 }] }}
+            fields={[cents, share]}
+            users={{}}
+            onChange={(f) => changes.push(f)}
+        />,
+    );
+    const value = control<HTMLInputElement>('Value of condition 1', host);
+    // Stored 250050 cents reads as 2500.5 dollars, with the currency's symbol beside it.
+    expect(value.value).toBe('2500.5');
+    expect(host.querySelector('[data-part="filter-unit"]')!.textContent).toBe('$');
+    expect(document.getElementById(value.getAttribute('aria-describedby')!)!.textContent).toBe('$');
+    type(value, '10000');
+    expect(changes.at(-1)).toEqual({ all: [{ field: 'price', op: 'gte', value: 1000000 }] });
+    click(button('Add condition', host)!);
+    type(control<HTMLSelectElement>('Field of condition 2', host), 'share');
+    type(control<HTMLSelectElement>('Operator of condition 2', host), 'gt');
+    type(control<HTMLInputElement>('Value of condition 2', host), '12.5');
+    expect(changes.at(-1)).toEqual({
+        all: [
+            { field: 'price', op: 'gte', value: 1000000 },
+            { field: 'share', op: 'gt', value: 0.125 },
+        ],
+    });
+    expect([...host.querySelectorAll('[data-part="filter-unit"]')].map((e) => e.textContent)).toEqual(['$', '%']);
+});
+
 it('leaves a filter with groups inside it, or from a newer version, as it is', () => {
     const nested: FilterNode = {
         all: [{ field: 'title', op: 'contains', value: 'a' }, { any: [{ field: 'done', op: 'is', value: true }] }],
@@ -551,6 +587,36 @@ it('keeps a late answer to a save or a draft from changing the view on screen', 
     await until(() => calls.some((c) => c.method === 'PUT' && c.path.endsWith('/views/mine/draft')), 'its draft');
     const draft = calls.find((c) => c.method === 'PUT' && c.path.endsWith('/views/mine/draft'))!;
     expect(draft.body).toMatchObject({ baseVersion: 1, definition: { id: 'mine', name: 'My deals' } });
+});
+
+it('sends draft writes one after another, and a reset waits for every one still out', async () => {
+    stubRoutes();
+    replies['PUT /api/data/datasets/d1/tables/deals/views/v1/draft'] = [
+        { status: 200, body: { schema: 1, draft: { definition: view(), baseVersion: 3, updatedAt: 2 } } },
+    ];
+    render(<TableView datasetId="d1" table="deals" />);
+    await until(() => !!host.querySelector('tbody tr[data-key]'), 'rows');
+    click(button('Fields', host)!);
+    await until(() => !!document.querySelector('[data-slot="fields-editor"]'), 'the fields editor');
+    const drafts = () => calls.filter((c) => c.method === 'PUT' && c.path.endsWith('/views/v1/draft'));
+    // The first write stalls on the server.
+    let releaseFirst = () => {};
+    held['PUT /api/data/datasets/d1/tables/deals/views/v1/draft'] = new Promise((r) => (releaseFirst = r));
+    click(button('Move Stage up')!);
+    await until(() => drafts().length === 1, 'the first write');
+    // A second edit's write waits its turn behind the first.
+    click(button('Move Amount up')!);
+    await act(() => new Promise((resolve) => setTimeout(resolve, 600)));
+    expect(drafts()).toHaveLength(1);
+    // Reset now: nothing is deleted while a write is still out, and the queued one is never sent.
+    click(button('Reset', host)!);
+    await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+    expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
+    releaseFirst();
+    await until(() => calls.some((c) => c.method === 'DELETE' && c.path.endsWith('/views/v1/draft')), 'the reset');
+    const order = calls.filter((c) => c.path.endsWith('/views/v1/draft')).map((c) => c.method);
+    expect(order).toEqual(['PUT', 'DELETE']);
+    await until(() => !host.querySelector('[data-slot="draft-bar"]'), 'the view as saved');
 });
 
 it('shows a count total as a plain number, whatever its field', () => {

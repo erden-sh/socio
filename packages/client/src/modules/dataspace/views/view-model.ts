@@ -11,6 +11,7 @@ import type { FilterCondition, FilterNode, FilterValue, QueryGroup, QuerySort } 
 import type { FieldDisplay, NewViewDefinition } from '@socio/shared/dataset-views/contract';
 import type { ViewDefinition, ViewField } from '@socio/shared/dataset-views/definition';
 import { isFieldKind } from '@socio/shared/dataset-views/fallback';
+import { numberFormat } from '@socio/shared/locale';
 
 /** The implicit view's id in every route. */
 export const DEFAULT_VIEW = 'default';
@@ -188,4 +189,55 @@ export const withSort = (sorts: readonly QuerySort[], index: number, sort: Query
 export function asNewView(view: ViewDefinition, name: string, visibility: 'personal' | 'dataset'): NewViewDefinition {
     const { id: _id, version: _version, ...rest } = view;
     return { ...rest, name, visibility };
+}
+
+/**
+ * How a number field's stored value relates to what people read and type,
+ * the same scale `formatCell` uses: a currency in minor units is stored in
+ * cents (or the currency's smallest unit), a percent as a fraction. People
+ * filter in what they read; the filter holds the stored value.
+ */
+export function numberScale(field: Pick<FieldDisplay, 'kind' | 'settings'>): number {
+    if (field.kind === 'percent') {
+        return 0.01;
+    }
+    if (field.kind === 'currency' && field.settings.minorUnits && field.settings.currency) {
+        try {
+            const digits = numberFormat({ style: 'currency', currency: field.settings.currency }).resolvedOptions()
+                .maximumFractionDigits;
+            return 10 ** (digits ?? 2);
+        } catch {
+            return 100;
+        }
+    }
+    return 1;
+}
+
+/** A value as typed (display units) to the value stored; minor units are whole. */
+export function toStored(field: Pick<FieldDisplay, 'kind' | 'settings'>, typed: number): number {
+    const scale = numberScale(field);
+    const stored = typed * scale;
+    return field.kind === 'currency' && scale > 1 ? Math.round(stored) : Number(stored.toPrecision(15));
+}
+
+/** A stored value as people read and type it. */
+export function toDisplay(field: Pick<FieldDisplay, 'kind' | 'settings'>, stored: number): number {
+    return Number((stored / numberScale(field)).toPrecision(15));
+}
+
+/** What sits beside a number input: the currency's symbol, `%`, or the field's unit. */
+export function numberAdornment(field: Pick<FieldDisplay, 'kind' | 'settings'>): string | undefined {
+    if (field.kind === 'percent') {
+        return '%';
+    }
+    if (field.kind === 'currency' && field.settings.currency) {
+        try {
+            return numberFormat({ style: 'currency', currency: field.settings.currency })
+                .formatToParts(0)
+                .find((part) => part.type === 'currency')?.value;
+        } catch {
+            return field.settings.currency;
+        }
+    }
+    return field.settings.unit || undefined;
 }

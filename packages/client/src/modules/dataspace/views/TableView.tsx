@@ -223,14 +223,14 @@ export const TableView = onDemand(
         }, []);
         // Each opening of a view: a write's answer for an earlier one changes nothing on screen.
         const opened = useRef(0);
-        // Each draft write, and the last one sent: a reset or a save waits for it and
-        // makes its answer obsolete, so a draft never comes back after them.
+        // Each draft write, and the queue of them: a reset or a save waits for the whole
+        // queue and makes what is in it obsolete, so a draft never comes back after them.
         const draftSeq = useRef(0);
         const draftWrite = useRef<Promise<unknown>>(Promise.resolve());
         /**
          * Before a save or a reset, which send the definition themselves: forgets a
-         * waiting edit, makes a draft write still out obsolete, and waits for it to land
-         * first, so the server takes them in order.
+         * waiting edit, makes every draft write still queued or out obsolete, and waits
+         * for them all, so the server takes the save or reset last.
          */
         const settleDrafts = async () => {
             clearTimeout(draftTimer.current);
@@ -362,11 +362,17 @@ export const TableView = onDemand(
             const run = () => {
                 const seq = ++draftSeq.current;
                 const epoch = opened.current;
-                draftWrite.current = send<ViewDraftSaved>(routes.draft(id), 'PUT', {
-                    schema: DATASET_VIEWS_SCHEMA,
-                    definition: next,
-                    baseVersion,
-                }).then(({ status, data }) => {
+                // Draft writes go one after another, so the server takes them in order; one a
+                // later edit, a reset or a save has replaced before its turn isn't sent at all.
+                const write = async () => {
+                    if (seq !== draftSeq.current) {
+                        return;
+                    }
+                    const { status, data } = await send<ViewDraftSaved>(routes.draft(id), 'PUT', {
+                        schema: DATASET_VIEWS_SCHEMA,
+                        definition: next,
+                        baseVersion,
+                    });
                     // A reset or a save came after it: theirs is what counts.
                     if (seq !== draftSeq.current) {
                         return;
@@ -383,6 +389,9 @@ export const TableView = onDemand(
                     }
                     setDefinition((before) => before && { ...before, draft: data.draft });
                     void readRows(id);
+                };
+                draftWrite.current = draftWrite.current.then(write).catch(() => {
+                    toast.error(latest.current.t('dataspace.views:draft-failed'));
                 });
             };
             pendingDraft.current = run;
