@@ -34,41 +34,36 @@ name: dataset-views
     text: '.*${SPACE_A}.*'
 - extendedWaitUntil:
     visible:
-      text: 'Room bookings'
+      text: '.*Room bookings.*'
     timeout: 30000
 - tapOn:
-    text: 'Room bookings'
+    text: '.*Room bookings.*'
 - extendedWaitUntil:
     visible:
-      text: 'Largest first'
+      text: '.*Largest first.*'
     timeout: 30000
 - takeScreenshot: dataset-views-dataset
 - tapOn:
-    text: 'Largest first'
+    text: '.*Largest first.*'
 - extendedWaitUntil:
     visible:
       id: dataset-table
     timeout: 30000
 - takeScreenshot: dataset-views-first-page
-- scrollUntilVisible:
-    element:
-      text: '200 rows.*'
-    direction: DOWN
-    timeout: 60000
-- scrollUntilVisible:
-    element:
-      text: '240 rows'
-    direction: DOWN
-    timeout: 60000
+- runFlow:
+    file: common/scroll-to.yaml
+    env:
+      TEXT: '240 rows'
+      UP: 'false'
 - takeScreenshot: dataset-views-all-pages
 # A cell edit: refused in words while the server serves none.
-- scrollUntilVisible:
-    element:
-      id: dataset-table-sticky
-    direction: UP
-    timeout: 60000
+- runFlow:
+    file: common/scroll-to.yaml
+    env:
+      TEXT: 'Show as.*'
+      UP: 'true'
 - tapOn:
-    id: dataset-table-sticky
+    text: ".*'s booking [0-9]+"
     index: 0
 - extendedWaitUntil:
     visible:
@@ -86,12 +81,19 @@ name: dataset-views
 - takeScreenshot: dataset-views-cell-edit
 - runFlow: common/close-sheet.yaml
 # A draft, then Ada on the web saves the view first: the phone's save conflicts.
-- tapOn:
-    id: dataset-options
-- tapOn:
-    id: dataset-options-fields
-- tapOn:
-    id: dataset-field-day-shown
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - tapOn:
+          id: dataset-options
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn: 'Filter and sort'
+- tapOn: 'Fields'
+- tapOn: 'Show day'
 - runFlow: common/close-sheet.yaml
 - extendedWaitUntil:
     visible:
@@ -119,8 +121,8 @@ name: dataset-views
     timeout: 15000
 - takeScreenshot: dataset-views-conflict-kept
 # The saved view read to its end again: what the offline flow opens.
-- scrollUntilVisible:
-    element:
-      text: '240 rows'
-    direction: DOWN
-    timeout: 60000
+- runFlow:
+    file: common/scroll-to.yaml
+    env:
+      TEXT: '240 rows'
+      UP: 'false'
