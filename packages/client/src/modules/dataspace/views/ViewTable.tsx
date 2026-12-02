@@ -57,6 +57,7 @@ export function ViewTable({
     rows,
     groups,
     totals,
+    totalOps,
     users,
     files,
     busy,
@@ -69,15 +70,21 @@ export function ViewTable({
     rows: readonly ViewRow[];
     groups?: readonly ViewGroup[];
     totals?: Record<string, Cell>;
+    /** Each total's operation: a count reads as a plain number, whatever its field. */
+    totalOps?: Record<string, string>;
     users: Record<string, ViewUser>;
     files: Record<string, ViewFile>;
     busy?: boolean;
 }) {
     const { t } = useTranslation(['dataspace.views']);
     const text = useCellText(users, files);
-    // A sum, average, minimum or maximum reads as its field does; a count as a plain number.
-    const totalText = (value: Cell | undefined, field: FieldDisplay) =>
-        NUMERIC.has(field.kind) || typeof value !== 'number' ? text(value, field) : formatNumber(value);
+    // A sum, average, minimum or maximum reads as its field does; a count (`count`,
+    // `filled`, `empty`) as a plain number.
+    const totalText = (value: Cell | undefined, field: FieldDisplay) => {
+        const op = totalOps?.[field.field];
+        const counts = op === 'count' || op === 'filled' || op === 'empty' || !NUMERIC.has(field.kind);
+        return counts && typeof value === 'number' ? formatNumber(value) : text(value, field);
+    };
     const table = useRef<HTMLTableElement>(null);
     // The cell that takes the Tab stop: [row, column] among the body's rows.
     const [active, setActive] = useState<[number, number]>([0, 0]);

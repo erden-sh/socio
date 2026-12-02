@@ -20,6 +20,7 @@ import { TableView } from '../src/modules/dataspace/views/TableView';
 import { fieldEntries, filterFrom, readFilter } from '../src/modules/dataspace/views/view-model';
 import { FieldsEditor, FilterEditor, GroupEditor, SortEditor } from '../src/modules/dataspace/views/ViewEditors';
 import { ViewSwitcher } from '../src/modules/dataspace/views/ViewSwitcher';
+import { ViewTable } from '../src/modules/dataspace/views/ViewTable';
 
 // The table view of a dataset (CB-451, step 8): the view switcher,
 // the filter, sort, grouping and fields editors built on the query spec,
@@ -493,6 +494,94 @@ it('sends an edit made just before leaving the view, and drops rows that come fo
     await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
     expect(host.querySelector('[data-view-id="mine"]')!.getAttribute('aria-selected')).toBe('true');
     expect(host.querySelector('tbody tr[data-key]')).toBeNull();
+});
+
+it('keeps a late answer to a save or a draft from changing the view on screen', async () => {
+    stubRoutes();
+    const mine = view({ id: 'mine', name: 'My deals', visibility: 'personal', version: 1 });
+    replies['GET /api/data/datasets/d1/tables/deals/views/mine'] = [
+        { status: 200, body: { schema: 1, view: mine, skipped: [], fields: FIELDS } },
+    ];
+    replies['POST /api/data/datasets/d1/tables/deals/views/mine/rows'] = [
+        { status: 200, body: page({ viewId: 'mine', viewVersion: 1, rows: [row(7)] }) },
+    ];
+    replies['PUT /api/data/datasets/d1/tables/deals/views/v1/draft'] = [
+        { status: 200, body: { schema: 1, draft: { definition: view(), baseVersion: 3, updatedAt: 2 } } },
+    ];
+    render(<TableView datasetId="d1" table="deals" />);
+    await until(() => !!host.querySelector('tbody tr[data-key]'), 'rows');
+    const fieldsTool = () => button('Fields', host)!;
+
+    // A draft write still out when Reset is chosen: the reset waits for it, and its answer changes nothing.
+    let releaseDraft = () => {};
+    held['PUT /api/data/datasets/d1/tables/deals/views/v1/draft'] = new Promise((r) => (releaseDraft = r));
+    click(fieldsTool());
+    await until(() => !!document.querySelector('[data-slot="fields-editor"]'), 'the fields editor');
+    click(button('Move Stage up')!);
+    await until(() => calls.some((c) => c.method === 'PUT' && c.path.endsWith('/views/v1/draft')), 'the draft write');
+    click(button('Reset', host)!);
+    await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+    expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
+    releaseDraft();
+    await until(() => calls.some((c) => c.method === 'DELETE' && c.path.endsWith('/views/v1/draft')), 'the reset');
+    await until(() => !host.querySelector('[data-slot="draft-bar"]'), 'the view as saved');
+    await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+    expect(host.querySelector('[data-slot="draft-bar"]')).toBeNull();
+
+    // A save still out when the person opens another view: its answer leaves that view alone.
+    held['PUT /api/data/datasets/d1/tables/deals/views/v1/draft'] = Promise.resolve();
+    click(button('Move Stage up')!);
+    await until(() => !!host.querySelector('[data-slot="draft-bar"]'), 'the draft bar');
+    let releaseSave = () => {};
+    held['PUT /api/data/datasets/d1/tables/deals/views/v1'] = new Promise((r) => (releaseSave = r));
+    replies['PUT /api/data/datasets/d1/tables/deals/views/v1'] = [
+        { status: 200, body: { schema: 1, view: { ...view(), version: 4 } } },
+    ];
+    click(button('Save for everyone', host)!);
+    await until(() => calls.some((c) => c.method === 'PUT' && c.path.endsWith('/views/v1')), 'the save');
+    click(host.querySelector('[data-view-id="mine"]')!);
+    await until(() => !!host.querySelector('[data-key=\'"k7"\']'), 'the other view');
+    releaseSave();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(host.querySelector('[data-view-id="mine"]')!.getAttribute('aria-selected')).toBe('true');
+    expect(host.querySelector('[data-key=\'"k7"\']')).not.toBeNull();
+    click(fieldsTool());
+    await until(() => !!document.querySelector('[data-slot="fields-editor"]'), 'the fields editor');
+    click(button('Move Stage up')!);
+    await until(() => calls.some((c) => c.method === 'PUT' && c.path.endsWith('/views/mine/draft')), 'its draft');
+    const draft = calls.find((c) => c.method === 'PUT' && c.path.endsWith('/views/mine/draft'))!;
+    expect(draft.body).toMatchObject({ baseVersion: 1, definition: { id: 'mine', name: 'My deals' } });
+});
+
+it('shows a count total as a plain number, whatever its field', () => {
+    const amount = FIELDS.find((f) => f.field === 'amount')!;
+    const done = FIELDS.find((f) => f.field === 'done')!;
+    render(
+        <ViewTable
+            label="Totals"
+            fields={[amount, done]}
+            entries={[]}
+            rows={[]}
+            totals={{ amount: 3, done: 2 }}
+            totalOps={{ amount: 'count', done: 'filled' }}
+            users={{}}
+            files={{}}
+        />,
+    );
+    expect([...host.querySelectorAll('tfoot td')].map((td) => td.textContent)).toEqual(['Totals 3', '2']);
+    render(
+        <ViewTable
+            label="Totals"
+            fields={[amount]}
+            entries={[]}
+            rows={[]}
+            totals={{ amount: 3 }}
+            totalOps={{ amount: 'sum' }}
+            users={{}}
+            files={{}}
+        />,
+    );
+    expect(host.querySelector('tfoot td')!.textContent).toBe('Totals $3.00');
 });
 
 it('saves a reader’s change as a new personal view, and resets a draft', async () => {

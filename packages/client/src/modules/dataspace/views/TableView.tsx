@@ -221,10 +221,22 @@ export const TableView = onDemand(
             pendingDraft.current = undefined;
             run?.();
         }, []);
-        /** Forgets a waiting edit: a save or a reset sends the definition itself. */
-        const dropDraft = () => {
+        // Each opening of a view: a write's answer for an earlier one changes nothing on screen.
+        const opened = useRef(0);
+        // Each draft write, and the last one sent: a reset or a save waits for it and
+        // makes its answer obsolete, so a draft never comes back after them.
+        const draftSeq = useRef(0);
+        const draftWrite = useRef<Promise<unknown>>(Promise.resolve());
+        /**
+         * Before a save or a reset, which send the definition themselves: forgets a
+         * waiting edit, makes a draft write still out obsolete, and waits for it to land
+         * first, so the server takes them in order.
+         */
+        const settleDrafts = async () => {
             clearTimeout(draftTimer.current);
             pendingDraft.current = undefined;
+            draftSeq.current++;
+            await draftWrite.current;
         };
 
         const fail = useCallback((status: number, data: unknown, fallback: string) => {
@@ -294,6 +306,7 @@ export const TableView = onDemand(
         const open = useCallback(
             async (id: string) => {
                 flushDraft();
+                opened.current++;
                 showing.current = id;
                 // A rows read still out for the view left is dropped when it comes.
                 turn.current++;
@@ -347,15 +360,21 @@ export const TableView = onDemand(
             const id = viewId;
             const baseVersion = definition.draft?.baseVersion ?? definition.view.version;
             const run = () => {
-                void send<ViewDraftSaved>(routes.draft(id), 'PUT', {
+                const seq = ++draftSeq.current;
+                const epoch = opened.current;
+                draftWrite.current = send<ViewDraftSaved>(routes.draft(id), 'PUT', {
                     schema: DATASET_VIEWS_SCHEMA,
                     definition: next,
                     baseVersion,
                 }).then(({ status, data }) => {
+                    // A reset or a save came after it: theirs is what counts.
+                    if (seq !== draftSeq.current) {
+                        return;
+                    }
                     if (status === 200) {
                         markDraft(id, true);
                     }
-                    if (showing.current !== id) {
+                    if (opened.current !== epoch) {
                         return;
                     }
                     if (status !== 200) {
@@ -377,8 +396,12 @@ export const TableView = onDemand(
             if (!viewId || !definition) {
                 return;
             }
-            dropDraft();
+            const epoch = opened.current;
+            await settleDrafts();
             const { status, data } = await send(routes.draft(viewId), 'DELETE');
+            if (opened.current !== epoch) {
+                return;
+            }
             if (status !== 200) {
                 fail(status, data, latest.current.t('dataspace.views:reset-failed'));
                 return;
@@ -394,8 +417,9 @@ export const TableView = onDemand(
             if (!viewId || !definition || !working) {
                 return;
             }
-            dropDraft();
+            const epoch = opened.current;
             setSaving(true);
+            await settleDrafts();
             const { status, data } = await send<ViewSaved | ViewConflict>(routes.view(viewId), 'PUT', {
                 schema: DATASET_VIEWS_SCHEMA,
                 definition: working,
@@ -403,6 +427,11 @@ export const TableView = onDemand(
                 ...(over ? { overwrite: true } : {}),
             });
             setSaving(false);
+            if (opened.current !== epoch) {
+                // Saved, or refused, for a view the person has left: only the list changes.
+                void loadList();
+                return;
+            }
             if (status === 409 && codeOf(data) === 'view_conflict') {
                 setConflict(data as ViewConflict);
                 return;
@@ -426,8 +455,13 @@ export const TableView = onDemand(
                 return;
             }
             const current = conflict.current;
+            const epoch = opened.current;
             setConflict(undefined);
+            await settleDrafts();
             await send(routes.draft(viewId), 'DELETE');
+            if (opened.current !== epoch) {
+                return;
+            }
             setDefinition({ ...definition, view: current, draft: undefined });
             setWorking(current);
             markDraft(viewId, false);
@@ -438,7 +472,7 @@ export const TableView = onDemand(
             if (!viewId || !working) {
                 return;
             }
-            dropDraft();
+            await settleDrafts();
             const hasDraft = !!definition?.draft || list?.views.find((v) => v.id === viewId)?.hasDraft;
             const { status, data } = await send<ViewSaved>(routes.views, 'POST', {
                 schema: DATASET_VIEWS_SCHEMA,
@@ -591,6 +625,7 @@ export const TableView = onDemand(
                     rows={rows?.rows ?? []}
                     groups={rows?.page.groups}
                     totals={rows?.page.totals}
+                    totalOps={working?.totals}
                     users={rows?.page.users ?? {}}
                     files={rows?.page.files ?? {}}
                     busy={loading}
