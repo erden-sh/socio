@@ -181,13 +181,59 @@ describe('the recorder', () => {
         ]);
     });
 
-    it('writes at once when its batch is full', () => {
+    it('writes on the next turn when its batch is full, never inside record', async () => {
         const store = memoryStore();
         const recorder = new DataQueryRecorder(store, { batch: 2, flushMs: 60_000 });
         recorder.record(run());
-        expect(store.written).toHaveLength(0);
         recorder.record(run({ engine: 'duckdb' }));
+        expect(store.written).toHaveLength(0);
+        await new Promise((resolve) => setTimeout(resolve, 0));
         expect(store.written).toHaveLength(2);
+    });
+
+    it('counts rows whose write is still waiting against its queue', async () => {
+        const lines: string[] = [];
+        let release = () => undefined as void;
+        const held = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        const batches: number[] = [];
+        const recorder = new DataQueryRecorder(
+            {
+                append: (list) => {
+                    batches.push(list.length);
+                    return held;
+                },
+            },
+            { log: (line) => lines.push(line), batch: 2, maxQueued: 4, flushMs: 60_000 },
+        );
+        const turn = () => new Promise((resolve) => setTimeout(resolve, 0));
+        for (let i = 0; i < 100; i += 1) {
+            recorder.record(run());
+            await turn();
+        }
+        // The writer is blocked: two batches of two wait, and the rest are dropped.
+        expect(batches).toEqual([2, 2]);
+        release();
+        await held;
+        await turn();
+        recorder.record(run());
+        recorder.record(run());
+        await turn();
+        expect(batches).toEqual([2, 2, 2]);
+        expect(lines).toEqual(['data query timings: dropped 96 while writes fell behind']);
+    });
+
+    it('writes to SQLite only after record returns', async () => {
+        const db = testDatabase();
+        cleanup.push(() => db.close());
+        const store = new SqliteDataQueryRuns(db);
+        const recorder = new DataQueryRecorder(store, { batch: 1, flushMs: 60_000 });
+        const count = () => (db.prepare('SELECT count(*) AS n FROM data_query_runs').get() as { n: number }).n;
+        recorder.record(run());
+        expect(count()).toBe(0);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(count()).toBe(1);
     });
 });
 
@@ -486,7 +532,16 @@ describe('the data_queries step', () => {
         expect(left?.n).toBe(14);
         expect(Number(left?.lo)).toBeGreaterThanOrEqual(T0 + 12 * HOUR);
         const [hours] = await rows<{ lo: number }>(connection, 'SELECT min(hour_at) AS lo FROM r_data_query_hourly');
-        expect(Number(hours?.lo)).toBeGreaterThanOrEqual(T0);
+        // No hour before the cutoff's own keeps totals for facts that are gone.
+        expect(Number(hours?.lo)).toBeGreaterThanOrEqual(T0 + 12 * HOUR);
+        const [totals] = await rows<{ hourly: number; daily: number; facts: number }>(
+            connection,
+            `SELECT (SELECT sum(queries + cached) FROM r_data_query_hourly)::INTEGER AS hourly,
+              (SELECT sum(queries + cached) FROM r_data_query_daily)::INTEGER AS daily,
+              (SELECT sum(runs) FROM f_data_query)::INTEGER AS facts`,
+        );
+        expect(totals).toEqual({ hourly: totals?.facts, daily: totals?.facts, facts: totals?.facts });
+        expect(totals?.facts).toBeGreaterThan(0);
         const [day] = await rows<{ queries: number }>(
             connection,
             `SELECT sum(queries)::INTEGER AS queries FROM r_data_query_daily WHERE source_ref = 'ds_a/payments'`,

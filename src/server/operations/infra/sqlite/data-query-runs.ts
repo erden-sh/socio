@@ -2,7 +2,7 @@ import type { DatabaseSync } from 'node:sqlite';
 
 import { lt } from 'drizzle-orm';
 
-import { sqliteData, writeSoon } from '@socio/data/open';
+import { sqliteData } from '@socio/data/open';
 import type { DataQueryRun } from '@socio/shared/operations/operations-data-sources';
 
 import { dataQueryRuns } from './schema.js';
@@ -17,12 +17,17 @@ const CHUNK = 200;
 export class SqliteDataQueryRuns {
     constructor(private db: DatabaseSync) {}
 
-    /** Queued behind another chain's unit of work if one is open; a failure is logged there, never thrown. */
-    append(rows: readonly DataQueryRunRow[]) {
+    /**
+     * At once when the connection is free, else queued behind the open unit
+     * of work (like `writeSoon`). The promise settles when the rows are
+     * written or the write failed, so the recorder can count them until then.
+     */
+    append(rows: readonly DataQueryRunRow[]): Promise<void> {
         if (!rows.length) {
-            return;
+            return Promise.resolve();
         }
-        writeSoon(this.db, 'data query runs', () => {
+        const { uow } = sqliteData(this.db);
+        const work = () => {
             const db = sqliteData(this.db).uow.executor();
             for (let i = 0; i < rows.length; i += CHUNK) {
                 db.insert(dataQueryRuns)
@@ -47,7 +52,12 @@ export class SqliteDataQueryRuns {
                     )
                     .run();
             }
-        });
+        };
+        if (uow.writable) {
+            work();
+            return Promise.resolve();
+        }
+        return uow.transact(work, { label: 'data query runs' }).then(() => undefined);
     }
 
     /** Drops rows started before `before`: the ETL read them long ago. */

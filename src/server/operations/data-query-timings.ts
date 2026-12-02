@@ -4,9 +4,13 @@ import type { DataQueryRunRow } from './infra/sqlite/data-query-runs.js';
 
 const MINUTE = 60_000;
 
-/** Where the rows go: `SqliteDataQueryRuns` on the app's connection. */
+/**
+ * Where the rows go: `SqliteDataQueryRuns` on the app's connection. A
+ * promise it returns settles when the rows are written (or failed); until
+ * then they count against the recorder's queue.
+ */
 export interface DataQueryRunStore {
-    append(rows: readonly DataQueryRunRow[]): void;
+    append(rows: readonly DataQueryRunRow[]): void | Promise<unknown>;
 }
 
 export interface DataQueryRecorderOptions {
@@ -16,16 +20,18 @@ export interface DataQueryRecorderOptions {
     flushMs?: number;
     /** Rows held before a write starts at once. */
     batch?: number;
-    /** Rows held at most while writes fall behind; more are dropped and counted. */
+    /** Rows held at most, queued here or handed to the store and not yet written; more are dropped and counted. */
     maxQueued?: number;
 }
 
 /**
  * Dataset queries' timings for Operations (CB-452, decision 6), kept off
  * the query's path: `record` only queues the run in memory, and a timer
- * writes the queue to `data_query_runs` a moment later in one queued write
- * (`writeSoon`), so a slow or failing write never holds up or fails a
- * query. A query that ran is one row; answers from the cache are added up
+ * writes the queue to `data_query_runs` a moment later in one queued
+ * write, so a slow or failing write never holds up or fails a query. A
+ * full batch only brings the timer forward: no write runs inside `record`.
+ * Rows the store hasn't finished writing still count against `maxQueued`,
+ * so a busy database can't make them pile up. A query that ran is one row; answers from the cache are added up
  * per minute and source into one row with `runs` (doc 8.5: a per-minute
  * tally, not one row each). A query over 5 s is logged as it happens,
  * `data slow query source=<ref> ms=<n> rows=<n> bytes=<n>`.
@@ -34,6 +40,10 @@ export class DataQueryRecorder {
     private rows: DataQueryRunRow[] = [];
     private tallies = new Map<string, DataQueryRunRow>();
     private timer: ReturnType<typeof setTimeout> | undefined;
+    /** The timer is the batch's: due at once, not after `flushMs`. */
+    private soon = false;
+    /** Rows handed to the store whose write hasn't settled. */
+    private pending = 0;
     private dropped = 0;
     private readonly log: (line: string) => void;
     private readonly flushMs: number;
@@ -56,7 +66,7 @@ export class DataQueryRecorder {
             if (run.cached) {
                 this.tally(run);
             } else {
-                if (this.rows.length + this.tallies.size >= this.maxQueued) {
+                if (this.held() >= this.maxQueued) {
                     this.dropped += 1;
                     return;
                 }
@@ -67,22 +77,19 @@ export class DataQueryRecorder {
                     );
                 }
             }
-            if (this.rows.length + this.tallies.size >= this.batch) {
-                this.flush();
-            } else {
-                this.schedule();
-            }
+            this.schedule(this.rows.length + this.tallies.size >= this.batch);
         } catch {
             this.dropped += 1;
         }
     }
 
-    /** Writes what is queued now. */
+    /** Hands what is queued to the store now. */
     flush() {
         if (this.timer) {
             clearTimeout(this.timer);
             this.timer = undefined;
         }
+        this.soon = false;
         const rows = [...this.rows, ...this.tallies.values()];
         this.rows = [];
         this.tallies.clear();
@@ -93,12 +100,29 @@ export class DataQueryRecorder {
         if (!rows.length) {
             return;
         }
-        try {
-            this.store.append(rows);
-        } catch (error) {
+        const failed = (error: unknown) =>
             this.log(
                 `data query timings: writing ${rows.length} failed (${error instanceof Error ? error.name : 'unknown'})`,
             );
+        this.pending += rows.length;
+        const settled = () => {
+            this.pending -= rows.length;
+        };
+        let written: void | Promise<unknown>;
+        try {
+            written = this.store.append(rows);
+        } catch (error) {
+            settled();
+            failed(error);
+            return;
+        }
+        if (written instanceof Promise) {
+            written.then(settled, (error: unknown) => {
+                settled();
+                failed(error);
+            });
+        } else {
+            settled();
         }
     }
 
@@ -118,7 +142,7 @@ export class DataQueryRecorder {
             kept.truncated ||= run.truncated;
             return;
         }
-        if (this.rows.length + this.tallies.size >= this.maxQueued) {
+        if (this.held() >= this.maxQueued) {
             this.dropped += 1;
             return;
         }
@@ -127,14 +151,26 @@ export class DataQueryRecorder {
         this.tallies.set(key, { ...rest, startedAt: minute, readMs: 0, totalMs: 0, outcome: 'ok', runs: 1 });
     }
 
-    private schedule() {
-        if (this.timer) {
+    private held() {
+        return this.rows.length + this.tallies.size + this.pending;
+    }
+
+    /** `now`: the batch is full, so the write comes on the next turn of the event loop. */
+    private schedule(now: boolean) {
+        if (this.timer && (this.soon || !now)) {
             return;
         }
-        this.timer = setTimeout(() => {
-            this.timer = undefined;
-            this.flush();
-        }, this.flushMs);
+        if (this.timer) {
+            clearTimeout(this.timer);
+        }
+        this.soon = now;
+        this.timer = setTimeout(
+            () => {
+                this.timer = undefined;
+                this.flush();
+            },
+            now ? 0 : this.flushMs,
+        );
         this.timer.unref?.();
     }
 }
