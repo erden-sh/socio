@@ -1,16 +1,10 @@
-import { Fragment, useRef, useState, type KeyboardEvent } from 'react';
+import { useRef, useState, type KeyboardEvent } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
 import type { Cell, FieldDisplay, ViewFile, ViewGroup, ViewRow, ViewUser } from '@socio/shared/dataset-views/contract';
 import type { ViewField } from '@socio/shared/dataset-views/definition';
 import { fieldShowsAs } from '@socio/shared/dataset-views/fallback';
-import {
-    UNKNOWN_OPTION,
-    UNKNOWN_PERSON,
-    FILE_NOT_AVAILABLE,
-    formatCell,
-    isChecked,
-} from '@socio/shared/dataset-views/format';
+import { formatCell, isChecked } from '@socio/shared/dataset-views/format';
 import { activeLocale, dateTimeFormat, formatNumber } from '@socio/shared/locale';
 
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -21,23 +15,25 @@ export const viewerTimeZone = () => dateTimeFormat().resolvedOptions().timeZone 
 /** A cell as the viewer reads it, through the shared `formatCell`, its fixed words translated. */
 export function useCellText(users: Record<string, ViewUser>, files: Record<string, ViewFile>) {
     const { t } = useTranslation(['dataspace.views']);
-    const words: Record<string, string> = {
-        [UNKNOWN_OPTION]: t('dataspace.views:cell.unknown-option'),
-        [UNKNOWN_PERSON]: t('dataspace.views:cell.unknown-person'),
-        [FILE_NOT_AVAILABLE]: t('dataspace.views:cell.file-not-available'),
+    // Put in for each value as it is formatted, before a list is joined; text that
+    // merely reads like one of them is the person's data and stays as it is.
+    const words = {
+        unknownOption: t('dataspace.views:cell.unknown-option'),
+        unknownPerson: t('dataspace.views:cell.unknown-person'),
+        fileNotAvailable: t('dataspace.views:cell.file-not-available'),
     };
     return (value: Cell | undefined, field: FieldDisplay): string => {
         const shows = fieldShowsAs(field);
         if (shows.known && shows.kind === 'checkbox') {
             return isChecked(value) ? t('dataspace.views:cell.yes') : t('dataspace.views:cell.no');
         }
-        const text = formatCell(value ?? null, field, {
+        return formatCell(value ?? null, field, {
             locale: activeLocale(),
             timeZone: viewerTimeZone(),
             users,
             files,
+            words,
         });
-        return words[text] ?? text;
     };
 }
 
@@ -94,6 +90,16 @@ export function ViewTable({
         Math.min(active[1], Math.max(fields.length - 1, 0)),
     ];
     const groupOf = new Map((groups ?? []).map((g) => [g.key, g]));
+    // Runs of rows in one group (one run of them all when there are no groups).
+    const runs: Array<{ group: ViewRow['group']; start: number; rows: ViewRow[] }> = [];
+    rows.forEach((row, index) => {
+        const last = runs.at(-1);
+        if (last && (!groups || last.group === row.group)) {
+            last.rows.push(row);
+        } else {
+            runs.push({ group: row.group, start: index, rows: [row] });
+        }
+    });
     const focus = (row: number, column: number) => {
         const nextRow = Math.max(0, Math.min(rows.length - 1, row));
         const nextColumn = Math.max(0, Math.min(fields.length - 1, column));
@@ -137,56 +143,61 @@ export function ViewTable({
                         })}
                     </TableRow>
                 </TableHeader>
-                <TableBody onKeyDown={keyDown}>
-                    {!rows.length && (
+                {!rows.length && (
+                    <TableBody onKeyDown={keyDown}>
                         <TableRow>
                             <TableCell colSpan={Math.max(fields.length, 1)} className="text-muted-foreground">
                                 {busy ? t('dataspace.views:loading') : t('dataspace.views:no-rows')}
                             </TableCell>
                         </TableRow>
-                    )}
-                    {rows.map((row, index) => {
-                        const group = row.group;
-                        const starts = groups && (index === 0 || rows[index - 1]!.group !== group);
-                        const info = group !== undefined ? groupOf.get(group) : undefined;
-                        return (
-                            <Fragment key={`${row.group ?? ''}|${row.key}`}>
-                                {starts && (
-                                    <TableRow data-slot="view-group" className="bg-muted/50 hover:bg-muted/50">
-                                        <TableHead scope="rowgroup" colSpan={fields.length} className="font-medium">
-                                            {info?.label ?? group ?? t('dataspace.views:no-value')}{' '}
-                                            <span className="font-normal text-muted-foreground">
-                                                {t('dataspace.views:group-count', { count: info?.count ?? 0 })}
-                                            </span>
-                                        </TableHead>
-                                    </TableRow>
-                                )}
-                                <TableRow data-key={row.key}>
-                                    {fields.map((field, column) => {
-                                        const value = text(row.values[field.field], field);
-                                        const wrap = entry.get(field.field)?.wrap;
-                                        return (
-                                            <TableCell
-                                                key={field.field}
-                                                data-cell={`${index}:${column}`}
-                                                tabIndex={index === r && column === c ? 0 : -1}
-                                                onFocus={() => setActive([index, column])}
-                                                className={[
-                                                    wrap ? 'whitespace-normal break-words' : 'max-w-72 truncate',
-                                                    NUMERIC.has(field.kind) ? 'text-right tabular-nums' : '',
-                                                    'outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset',
-                                                ].join(' ')}
-                                                title={wrap ? undefined : value}
-                                            >
-                                                {value}
-                                            </TableCell>
-                                        );
-                                    })}
+                    </TableBody>
+                )}
+                {/* Each group its own row group, its label scoping only its rows; the cells
+                    are numbered across them all, so the keys move from one group to the next. */}
+                {runs.map((run) => {
+                    const info = run.group !== undefined ? groupOf.get(run.group) : undefined;
+                    return (
+                        <TableBody key={`${run.group ?? ''}|${run.start}`} onKeyDown={keyDown}>
+                            {groups && (
+                                <TableRow data-slot="view-group" className="bg-muted/50 hover:bg-muted/50">
+                                    <TableHead scope="rowgroup" colSpan={fields.length} className="font-medium">
+                                        {info?.label ?? run.group ?? t('dataspace.views:no-value')}{' '}
+                                        <span className="font-normal text-muted-foreground">
+                                            {t('dataspace.views:group-count', { count: info?.count ?? 0 })}
+                                        </span>
+                                    </TableHead>
                                 </TableRow>
-                            </Fragment>
-                        );
-                    })}
-                </TableBody>
+                            )}
+                            {run.rows.map((row, offset) => {
+                                const index = run.start + offset;
+                                return (
+                                    <TableRow key={`${row.group ?? ''}|${row.key}`} data-key={row.key}>
+                                        {fields.map((field, column) => {
+                                            const value = text(row.values[field.field], field);
+                                            const wrap = entry.get(field.field)?.wrap;
+                                            return (
+                                                <TableCell
+                                                    key={field.field}
+                                                    data-cell={`${index}:${column}`}
+                                                    tabIndex={index === r && column === c ? 0 : -1}
+                                                    onFocus={() => setActive([index, column])}
+                                                    className={[
+                                                        wrap ? 'whitespace-normal break-words' : 'max-w-72 truncate',
+                                                        NUMERIC.has(field.kind) ? 'text-right tabular-nums' : '',
+                                                        'outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset',
+                                                    ].join(' ')}
+                                                    title={wrap ? undefined : value}
+                                                >
+                                                    {value}
+                                                </TableCell>
+                                            );
+                                        })}
+                                    </TableRow>
+                                );
+                            })}
+                        </TableBody>
+                    );
+                })}
                 {totals && (
                     <TableFooter>
                         <TableRow>

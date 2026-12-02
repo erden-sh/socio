@@ -36,6 +36,12 @@ export interface FormatContext {
     timeZone: string;
     users?: Record<string, ViewUser>;
     files?: Record<string, ViewFile>;
+    /**
+     * The fixed words in the viewer's language, put in for each value before
+     * a list is joined; English (the constants above) by default. Only these
+     * stand-ins are replaced: text that merely reads the same is data.
+     */
+    words?: { unknownOption?: string; unknownPerson?: string; fileNotAvailable?: string };
 }
 
 type FormatField = Pick<FieldDisplay, 'kind' | 'fallback' | 'settings'>;
@@ -269,22 +275,22 @@ export function formatCell(value: Cell | unknown, field: FormatField, ctx: Forma
             return formatInstant(value, field, ctx, locale);
         case 'select': {
             const options = field.settings.options ?? [];
-            return options.find((o) => o.id === value)?.label ?? UNKNOWN_OPTION;
+            return options.find((o) => o.id === value)?.label ?? ctx.words?.unknownOption ?? UNKNOWN_OPTION;
         }
         case 'multi_select': {
             const options = field.settings.options ?? [];
             return cellItems(value)
-                .map((id) => options.find((o) => o.id === id)?.label ?? UNKNOWN_OPTION)
+                .map((id) => options.find((o) => o.id === id)?.label ?? ctx.words?.unknownOption ?? UNKNOWN_OPTION)
                 .join(', ');
         }
         case 'person':
         case 'people':
             return cellItems(value)
-                .map((id) => ctx.users?.[String(id)]?.name ?? UNKNOWN_PERSON)
+                .map((id) => ctx.users?.[String(id)]?.name ?? ctx.words?.unknownPerson ?? UNKNOWN_PERSON)
                 .join(', ');
         case 'file':
             return cellItems(value)
-                .map((id) => ctx.files?.[String(id)]?.name ?? FILE_NOT_AVAILABLE)
+                .map((id) => ctx.files?.[String(id)]?.name ?? ctx.words?.fileNotAvailable ?? FILE_NOT_AVAILABLE)
                 .join(', ');
         case 'json':
             return json(value);

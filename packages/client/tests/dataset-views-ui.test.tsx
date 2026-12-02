@@ -1,8 +1,12 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import { createReactI18n, I18nextProvider } from '@socio/i18n/react';
 import type { FilterNode, QueryGroup, QuerySort } from '@socio/shared/dataset-query/spec';
 import {
     diffViews,
@@ -10,6 +14,7 @@ import {
     type ViewConflict,
     type ViewDefinitionResponse,
     type ViewListResponse,
+    type ViewRow,
     type ViewRowsPage,
     type ViewSummary,
 } from '@socio/shared/dataset-views/contract';
@@ -1044,6 +1049,95 @@ it('keeps an edit saved at once as a draft when the save meets a conflict', asyn
     ]);
 });
 
+it('keeps the rows and the cursor when a page can’t be read for the connection, so it can be tried again', async () => {
+    stubRoutes();
+    render(<TableView datasetId="d1" table="deals" />);
+    await until(() => !!host.querySelector('tbody tr[data-key]'), 'rows');
+    const rowsRead = () => calls.filter((c) => c.path.endsWith('/views/v1/rows'));
+    // The connection drops for the next page.
+    Object.defineProperty(held, 'POST /api/data/datasets/d1/tables/deals/views/v1/rows', {
+        get: () => Promise.reject(new Error('offline')),
+        configurable: true,
+    });
+    click(button('Load more', host)!);
+    await until(() => rowsRead().length === 2, 'the next page asked');
+    await until(() => !button('Load more', host)!.disabled, 'Load more again');
+    expect(host.querySelectorAll('tbody tr[data-key]')).toHaveLength(2);
+    // Back online: the same cursor reads the page.
+    delete held['POST /api/data/datasets/d1/tables/deals/views/v1/rows'];
+    click(button('Load more', host)!);
+    await until(() => host.querySelectorAll('tbody tr[data-key]').length === 3, 'the next page');
+    expect(rowsRead().map((c) => c.body)).toEqual([
+        { schema: 1 },
+        { schema: 1, cursor: 'c.1' },
+        { schema: 1, cursor: 'c.1' },
+    ]);
+});
+
+it('puts its words in for each value of a cell, never for data that reads the same, and gives each group its own row group', async () => {
+    const english = JSON.parse(
+        readFileSync(join(import.meta.dirname, '../../i18n/locales/en-US/dataspace.views.json'), 'utf8'),
+    ) as { cell: Record<string, string> };
+    const i18n = createReactI18n({
+        locale: 'en-US',
+        resources: {
+            'en-US': {
+                'dataspace.views': {
+                    ...english,
+                    cell: { ...english.cell, 'unknown-option': 'Option gone', 'unknown-person': 'Someone gone' },
+                },
+            },
+        },
+        namespaces: ['dataspace.views'],
+    });
+    const tags = field('tags', {
+        kind: 'multi_select',
+        settings: {
+            options: [
+                { id: 'a', label: 'Unknown option', color: 'gray' },
+                { id: 'b', label: 'Won', color: 'green' },
+            ],
+        },
+    });
+    const owner = field('owner', { kind: 'people' });
+    const rowOf = (key: string, group: string, values: Record<string, unknown>) =>
+        ({ key: JSON.stringify(key), stamp: 'g1.1', group, values }) as ViewRow;
+    render(
+        <I18nextProvider i18n={i18n}>
+            <ViewTable
+                label="Tags"
+                fields={[tags, owner]}
+                entries={[]}
+                rows={[
+                    rowOf('k1', 'x', { tags: ['gone', 'b'], owner: ['ada', 'zed'] }),
+                    rowOf('k2', 'x', { tags: ['a'], owner: ['ada'] }),
+                    rowOf('k3', 'y', { tags: ['b'], owner: [] }),
+                ]}
+                groups={[
+                    { key: 'x', label: 'X', count: 2, next: null, folded: false },
+                    { key: 'y', label: 'Y', count: 1, next: null, folded: false },
+                ]}
+                users={{ ada: { name: 'Ada', avatar: null, active: true } }}
+                files={{}}
+            />
+        </I18nextProvider>,
+    );
+    const cell = (at: string) => host.querySelector(`[data-cell="${at}"]`)!.textContent;
+    expect(cell('0:0')).toBe('Option gone, Won');
+    expect(cell('0:1')).toBe('Ada, Someone gone');
+    // An option named like the stand-in is the person's data.
+    expect(cell('1:0')).toBe('Unknown option');
+    // One row group per group, its header first; the keys move from one to the next.
+    const bodies = [...host.querySelectorAll('tbody')];
+    expect(bodies).toHaveLength(2);
+    expect(bodies.map((b) => b.querySelector('th[scope="rowgroup"]')!.textContent)).toEqual(['X 2 rows', 'Y 1 row']);
+    expect(bodies.map((b) => b.querySelectorAll('tr[data-key]').length)).toEqual([2, 1]);
+    const second = host.querySelector<HTMLElement>('[data-cell="1:0"]')!;
+    act(() => second.focus());
+    key(second, 'ArrowDown');
+    expect(document.activeElement).toBe(host.querySelector('[data-cell="2:0"]'));
+});
+
 it('shows a count total as a plain number, whatever its field', () => {
     const amount = FIELDS.find((f) => f.field === 'amount')!;
     const done = FIELDS.find((f) => f.field === 'done')!;
@@ -1139,10 +1233,23 @@ it('saves a reader’s change as a new personal view, and resets a draft', async
     expect((create.body!.definition as ViewDefinition).query).toEqual({ sort: [{ field: 'due', dir: 'desc' }] });
     await until(() => calls.some((c) => c.path.endsWith('/views/v9')), 'the new view');
 
-    // Back on the shared view, Reset drops the draft.
+    // Back on the shared view, Reset drops the draft, and reads the view again: someone
+    // saved it meanwhile (a filter added), and the editors show that, not the opening's copy.
+    const withDraft = replies['GET /api/data/datasets/d1/tables/deals/views/v1']![0]!;
+    const savedSince = view({ version: 4, query: { filter: { field: 'stage', op: 'is', value: 'won' } } });
+    replies['GET /api/data/datasets/d1/tables/deals/views/v1'] = [
+        withDraft,
+        {
+            status: 200,
+            body: { schema: 1, view: savedSince, skipped: [], fields: FIELDS } satisfies ViewDefinitionResponse,
+        },
+    ];
     click(host.querySelector('[data-view-id="v1"]')!);
     await until(() => !!host.querySelector('[data-slot="draft-bar"]'), 'the draft again');
+    const filterTool = () => host.querySelector('[data-tool="Filter"]')!.textContent!.trim();
+    expect(filterTool()).toBe('Filter');
     click(button('Reset', host)!);
     await until(() => calls.some((c) => c.method === 'DELETE' && c.path.endsWith('/views/v1/draft')), 'the reset');
     await until(() => !host.querySelector('[data-slot="draft-bar"]'), 'the view as saved');
+    await until(() => filterTool() === 'Filter1', 'the view as saved now');
 });

@@ -93,6 +93,9 @@ function bumpDraft(key: string) {
     return seq;
 }
 
+/** A request the connection failed: read as a failed answer, with the caller's own message. */
+const OFFLINE = { status: 0, data: undefined as never };
+
 /** A refusal as the error `api()` would throw, for `useErrorText`. */
 function refusal(status: number, data: unknown) {
     const body = readApiErrorBody(data);
@@ -246,11 +249,17 @@ export const TableView = onDemand(
         // is taken meanwhile (it would be wiped by that answer).
         const [busy, setBusy] = useState(false);
         const busyNow = useRef(false);
-        const whileBusy = async (work: () => Promise<void>) => {
+        const whileBusy = async (
+            work: () => Promise<void>,
+            failed: 'dataspace.views:reset-failed' | 'dataspace.views:save-failed',
+        ) => {
             busyNow.current = true;
             setBusy(true);
             try {
                 await work();
+            } catch {
+                // The connection failed: nothing was changed on screen, and it can be tried again.
+                toast.error(latest.current.t(failed));
             } finally {
                 busyNow.current = false;
                 setBusy(false);
@@ -301,10 +310,11 @@ export const TableView = onDemand(
 
         const loadList = useCallback(async () => {
             const mine = scope.current;
+            // A connection that fails reads as a failed answer.
             const { status, data } = await send<ViewListResponse>(
                 `${routes.views}?schema=${DATASET_VIEWS_SCHEMA}`,
                 'GET',
-            );
+            ).catch(() => OFFLINE);
             if (mine !== scope.current) {
                 return undefined;
             }
@@ -326,11 +336,13 @@ export const TableView = onDemand(
                 }
                 const mine = ++turn.current;
                 setLoading(true);
+                // A connection that fails reads as a failed answer: loading ends, the error
+                // shows, and the rows and cursor stay, so Load more can be tried again.
                 const { status, data } = await send<ViewRowsPage>(
                     `${routes.rowsPage(id)}?timeZone=${encodeURIComponent(viewerTimeZone())}`,
                     'POST',
                     { schema: DATASET_VIEWS_SCHEMA, ...(cursor ? { cursor } : {}) },
-                );
+                ).catch(() => OFFLINE as { status: number; data: ViewRowsPage });
                 if (mine !== turn.current || showing.current !== id) {
                     return;
                 }
@@ -396,7 +408,7 @@ export const TableView = onDemand(
                 const { status, data } = await send<ViewDefinitionResponse>(
                     `${routes.view(id)}?schema=${DATASET_VIEWS_SCHEMA}`,
                     'GET',
-                );
+                ).catch(() => OFFLINE as { status: number; data: ViewDefinitionResponse });
                 // An earlier opening's answer, even of this same view, would wipe edits made since.
                 if (opened.current !== epoch) {
                     return;
@@ -503,10 +515,10 @@ export const TableView = onDemand(
                 fail(status, data, latest.current.t('dataspace.views:reset-failed'));
                 return;
             }
-            setDefinition({ ...definition, draft: undefined });
-            setWorking(definition.view);
             markDraft(viewId, false);
-            await readRows(viewId);
+            // Read the view again: someone may have saved it since it was opened, and the
+            // editors and the rows must both show it as it is now.
+            await open(viewId);
         };
 
         /** Saves the draft as the view; `over` is keep mine after a conflict, over the version now stored. */
@@ -614,11 +626,11 @@ export const TableView = onDemand(
             await open(data.view.id);
         };
 
-        const reset = () => whileBusy(resetNow);
-        const save = (over?: ViewDefinition) => whileBusy(() => saveNow(over));
-        const takeTheirs = () => whileBusy(takeTheirsNow);
+        const reset = () => whileBusy(resetNow, 'dataspace.views:reset-failed');
+        const save = (over?: ViewDefinition) => whileBusy(() => saveNow(over), 'dataspace.views:save-failed');
+        const takeTheirs = () => whileBusy(takeTheirsNow, 'dataspace.views:reset-failed');
         const saveAsNew = (name: string, visibility: 'personal' | 'dataset') =>
-            whileBusy(() => saveAsNewNow(name, visibility));
+            whileBusy(() => saveAsNewNow(name, visibility), 'dataspace.views:save-failed');
 
         if (failed) {
             return (
