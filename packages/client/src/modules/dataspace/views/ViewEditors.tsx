@@ -229,24 +229,26 @@ function ConditionValue({
         return (
             <span className="flex flex-wrap items-center gap-1">
                 {withUnit(
-                    <input
+                    <TypedInput
                         type={type}
                         aria-label={t('dataspace.views:filter.from-of', { label })}
                         aria-describedby={adornment ? unitId : undefined}
                         className={`${fieldClass} min-w-0`}
                         value={shown(pair[0])}
-                        onChange={(event) => setEnd(0, event.target.value)}
+                        reads={(text) => shown(parse(text))}
+                        onText={(text) => setEnd(0, text)}
                     />,
                 )}
                 <span>{t('dataspace.views:filter.and')}</span>
                 {withUnit(
-                    <input
+                    <TypedInput
                         type={type}
                         aria-label={t('dataspace.views:filter.to-of', { label })}
                         aria-describedby={adornment ? unitId : undefined}
                         className={`${fieldClass} min-w-0`}
                         value={shown(pair[1])}
-                        onChange={(event) => setEnd(1, event.target.value)}
+                        reads={(text) => shown(parse(text))}
+                        onText={(text) => setEnd(1, text)}
                     />,
                 )}
             </span>
@@ -276,14 +278,51 @@ function ConditionValue({
         );
     }
     return withUnit(
-        <input
+        <TypedInput
             type={type}
             aria-label={label}
             aria-describedby={adornment ? unitId : undefined}
             className={`${fieldClass} min-w-0 flex-1`}
             value={shown(row.value)}
-            onChange={(event) => set(parse(event.target.value))}
+            reads={(text) => shown(parse(text))}
+            onText={(text) => set(parse(text))}
         />,
+    );
+}
+
+/**
+ * A value input whose text is its own while typed: `1.` or `-` (on the way to `1.05` or
+ * `-0.5`) stays as typed, not replaced by the value it reads as so far. A value from
+ * elsewhere (a reset, another view) that the text doesn't read as replaces the text.
+ */
+function TypedInput({
+    value,
+    reads,
+    onText,
+    ...props
+}: Omit<React.InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange'> & {
+    value: string;
+    /** What a text shows once read, to compare with `value`. */
+    reads: (text: string) => string;
+    onText: (text: string) => void;
+}) {
+    const [text, setText] = useState(value);
+    const [was, setWas] = useState(value);
+    if (was !== value) {
+        setWas(value);
+        if (reads(text) !== value) {
+            setText(value);
+        }
+    }
+    return (
+        <input
+            {...props}
+            value={text}
+            onChange={(event) => {
+                setText(event.target.value);
+                onText(event.target.value);
+            }}
+        />
     );
 }
 

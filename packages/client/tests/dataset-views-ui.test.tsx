@@ -226,6 +226,45 @@ it('filters a number in the units people read: dollars for an amount stored in c
     expect([...host.querySelectorAll('[data-part="filter-unit"]')].map((e) => e.textContent)).toEqual(['$', '%']);
 });
 
+it('keeps a number as typed, key by key: decimal zeros and a minus sign on the way stay', () => {
+    const cents = field('price', {
+        kind: 'currency',
+        fallback: 'number',
+        settings: { currency: 'USD', minorUnits: true },
+    });
+    const changes: Array<FilterNode | undefined> = [];
+    render(
+        <FilterEditor
+            filter={{ field: 'price', op: 'gte', value: 500 }}
+            fields={[cents]}
+            users={{}}
+            onChange={(f) => changes.push(f)}
+        />,
+    );
+    const value = control<HTMLInputElement>('Value of condition 1', host);
+    expect(value.value).toBe('5');
+    for (const text of ['', '1', '1.0', '1.05']) {
+        type(value, text);
+        expect(value.value).toBe(text);
+    }
+    expect(changes.at(-1)).toEqual({ all: [{ field: 'price', op: 'gte', value: 105 }] });
+    for (const text of ['', '-0', '-0.5']) {
+        type(value, text);
+        expect(value.value).toBe(text);
+    }
+    expect(changes.at(-1)).toEqual({ all: [{ field: 'price', op: 'gte', value: -50 }] });
+    // A value from elsewhere (a reset) replaces the text.
+    render(
+        <FilterEditor
+            filter={{ field: 'price', op: 'gte', value: 700 }}
+            fields={[cents]}
+            users={{}}
+            onChange={(f) => changes.push(f)}
+        />,
+    );
+    expect(control<HTMLInputElement>('Value of condition 1', host).value).toBe('7');
+});
+
 it('keeps a saved condition that reads as unfinished, and each condition’s own values when another is removed', () => {
     // `is_not ''` is a filter the server takes: adding a condition never drops it.
     const changes: Array<FilterNode | undefined> = [];
