@@ -4,7 +4,8 @@ import { join } from 'node:path';
 
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { getI18n, setI18n } from 'react-i18next';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 
 import { createReactI18n, I18nextProvider } from '@socio/i18n/react';
 import type { FilterNode, QueryGroup, QuerySort } from '@socio/shared/dataset-query/spec';
@@ -22,10 +23,16 @@ import type { ViewDefinition } from '@socio/shared/dataset-views/definition';
 
 import { ConflictDialog } from '../src/modules/dataspace/views/ConflictDialog';
 import { TableView } from '../src/modules/dataspace/views/TableView';
-import { fieldEntries, filterFrom, readFilter } from '../src/modules/dataspace/views/view-model';
+import {
+    fieldEntries,
+    filterFrom,
+    fromZonedInput,
+    readFilter,
+    toZonedInput,
+} from '../src/modules/dataspace/views/view-model';
 import { FieldsEditor, FilterEditor, GroupEditor, SortEditor } from '../src/modules/dataspace/views/ViewEditors';
 import { ViewSwitcher } from '../src/modules/dataspace/views/ViewSwitcher';
-import { ViewTable } from '../src/modules/dataspace/views/ViewTable';
+import { ViewTable, viewerTimeZone } from '../src/modules/dataspace/views/ViewTable';
 
 // The table view of a dataset (CB-451, step 8): the view switcher,
 // the filter, sort, grouping and fields editors built on the query spec,
@@ -214,6 +221,37 @@ it('filters a number in the units people read: dollars for an amount stored in c
         ],
     });
     expect([...host.querySelectorAll('[data-part="filter-unit"]')].map((e) => e.textContent)).toEqual(['$', '%']);
+});
+
+it('filters a date and time in the viewer’s zone, and keeps it as UTC', () => {
+    // Read and written in a zone, through its daylight-saving change.
+    expect(toZonedInput('2026-12-01T12:30:00Z', 'America/New_York')).toBe('2026-12-01T07:30');
+    expect(toZonedInput('2026-07-01T12:30:00Z', 'America/New_York')).toBe('2026-07-01T08:30');
+    expect(fromZonedInput('2026-12-01T07:30', 'America/New_York')).toBe('2026-12-01T12:30:00.000Z');
+    expect(fromZonedInput('2026-07-01T08:30', 'America/New_York')).toBe('2026-07-01T12:30:00.000Z');
+    // Text without an offset is UTC, as SQLite writes it; a value that isn't an instant shows nothing.
+    expect(toZonedInput('2026-12-01 12:30:00', 'UTC')).toBe('2026-12-01T12:30');
+    expect(toZonedInput('today', 'UTC')).toBe('');
+    expect(fromZonedInput('', 'UTC')).toBeUndefined();
+
+    const at = field('at', { kind: 'datetime' });
+    const changes: Array<FilterNode | undefined> = [];
+    render(
+        <FilterEditor
+            filter={{ field: 'at', op: 'before', value: '2026-12-01T12:30:00Z' }}
+            fields={[...FIELDS, at]}
+            users={{}}
+            onChange={(f) => changes.push(f)}
+        />,
+    );
+    const input = control<HTMLInputElement>('Value of condition 1', host);
+    expect(input.type).toBe('datetime-local');
+    const zone = viewerTimeZone();
+    expect(input.value).toBe(toZonedInput('2026-12-01T12:30:00Z', zone));
+    type(input, '2026-12-02T09:15');
+    expect(changes.at(-1)).toEqual({
+        all: [{ field: 'at', op: 'before', value: fromZonedInput('2026-12-02T09:15', zone) }],
+    });
 });
 
 it('leaves a filter with groups inside it, a value it has no control for, or from a newer version, as it is', () => {
@@ -1100,6 +1138,9 @@ it('puts its words in for each value of a cell, never for data that reads the sa
     const english = JSON.parse(
         readFileSync(join(import.meta.dirname, '../../i18n/locales/en-US/dataspace.views.json'), 'utf8'),
     ) as { cell: Record<string, string> };
+    // Its own words for the stand-ins; the app's instance is put back after (creating one replaces it).
+    const appI18n = getI18n();
+    onTestFinished(() => setI18n(appI18n));
     const i18n = createReactI18n({
         locale: 'en-US',
         resources: {
@@ -1214,6 +1255,53 @@ it('takes theirs as the view is saved now, and keeps the choice when the connect
     const filterTool = () => host.querySelector('[data-tool="Filter"]')!.textContent!.trim();
     await until(() => filterTool() === 'Filter1', 'the view as saved now');
     expect(host.querySelector('[data-slot="draft-bar"]')).toBeNull();
+});
+
+it('sends an edit made just before a reset that fails to the draft after all', async () => {
+    stubRoutes();
+    replies['PUT /api/data/datasets/d1/tables/deals/views/v1/draft'] = [
+        { status: 200, body: { schema: 1, draft: { definition: view(), baseVersion: 3, updatedAt: 2 } } },
+    ];
+    replies['DELETE /api/data/datasets/d1/tables/deals/views/v1/draft'] = [
+        { status: 500, body: { error: 'Something went wrong.' } },
+    ];
+    render(<TableView datasetId="d1" table="deals" />);
+    await until(() => !!host.querySelector('tbody tr[data-key]'), 'rows');
+    click(button('Fields', host)!);
+    await until(() => !!document.querySelector('[data-slot="fields-editor"]'), 'the fields editor');
+    const writes = () =>
+        calls
+            .filter((c) => c.path.endsWith('/views/v1/draft'))
+            .map((c) => [c.method, (c.body?.definition as ViewDefinition | undefined)?.fields[0]?.field]);
+    // An edit, then Reset before the edit's pause is over; the server refuses the reset.
+    click(button('Move Stage up')!);
+    click(button('Reset', host)!);
+    await until(() => writes().length === 2, 'the edit after the refused reset');
+    expect(writes()).toEqual([
+        ['DELETE', undefined],
+        ['PUT', 'stage'],
+    ]);
+    expect(host.querySelector('[data-slot="draft-bar"]')).not.toBeNull();
+    // The same when the connection fails.
+    Object.defineProperty(held, 'DELETE /api/data/datasets/d1/tables/deals/views/v1/draft', {
+        get: () => Promise.reject(new Error('offline')),
+        configurable: true,
+    });
+    click(button('Move Amount up')!);
+    click(button('Reset', host)!);
+    await until(() => writes().length === 4, 'the edit after the failed reset');
+    expect(writes().slice(2)).toEqual([
+        ['DELETE', undefined],
+        ['PUT', 'stage'],
+    ]);
+    expect(
+        (
+            calls.filter((c) => c.method === 'PUT' && c.path.endsWith('/views/v1/draft')).at(-1)!.body!
+                .definition as ViewDefinition
+        ).fields
+            .map((f) => f.field)
+            .slice(0, 3),
+    ).toEqual(['stage', 'amount', 'title']);
 });
 
 it('shows a count total as a plain number, whatever its field', () => {

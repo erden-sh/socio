@@ -11,7 +11,7 @@ import type { FilterCondition, FilterNode, FilterValue, QueryGroup, QuerySort } 
 import type { FieldDisplay, NewViewDefinition } from '@socio/shared/dataset-views/contract';
 import type { ViewDefinition, ViewField } from '@socio/shared/dataset-views/definition';
 import { isFieldKind } from '@socio/shared/dataset-views/fallback';
-import { numberFormat } from '@socio/shared/locale';
+import { dateTimeFormat, numberFormat } from '@socio/shared/locale';
 
 /** The implicit view's id in every route. */
 export const DEFAULT_VIEW = 'default';
@@ -267,4 +267,74 @@ export function numberAdornment(field: Pick<FieldDisplay, 'kind' | 'settings'>):
         }
     }
     return field.settings.unit || undefined;
+}
+
+// Date and time filter values -------------------------------------------------
+
+/** An instant's wall clock in `timeZone`. */
+function wallClock(ms: number, timeZone: string) {
+    const parts = dateTimeFormat(
+        {
+            timeZone,
+            hourCycle: 'h23',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+        },
+        'en-US',
+    ).formatToParts(new Date(ms));
+    const part = (type: Intl.DateTimeFormatPartTypes) => Number(parts.find((p) => p.type === type)?.value);
+    return {
+        year: part('year'),
+        month: part('month'),
+        day: part('day'),
+        hour: part('hour'),
+        minute: part('minute'),
+        second: part('second'),
+    };
+}
+
+/** A stored instant as ms: text without an offset is UTC (as SQLite writes it, and as `formatCell` reads it). */
+function instantOf(value: unknown): number | undefined {
+    if (typeof value === 'number') {
+        return Number.isFinite(value) ? value : undefined;
+    }
+    if (typeof value !== 'string') {
+        return undefined;
+    }
+    const text = value.trim().replace(' ', 'T');
+    const withZone = /T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(text) ? `${text}Z` : text;
+    const ms = Date.parse(withZone);
+    return Number.isFinite(ms) ? ms : undefined;
+}
+
+/** A stored instant as a `datetime-local` value in the viewer's zone (`''` for a value that isn't one). */
+export function toZonedInput(value: unknown, timeZone: string): string {
+    const ms = instantOf(value);
+    if (ms === undefined) {
+        return '';
+    }
+    const w = wallClock(ms, timeZone);
+    const pad = (n: number, width = 2) => String(n).padStart(width, '0');
+    return `${pad(w.year, 4)}-${pad(w.month)}-${pad(w.day)}T${pad(w.hour)}:${pad(w.minute)}`;
+}
+
+/** A `datetime-local` value, read in the viewer's zone, as a UTC ISO string. */
+export function fromZonedInput(text: string, timeZone: string): string | undefined {
+    const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(text);
+    if (!m) {
+        return undefined;
+    }
+    const wall = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6] ?? 0));
+    // The zone's offset at that moment; twice, for a time near a daylight-saving change.
+    const offset = (ms: number) => {
+        const w = wallClock(ms, timeZone);
+        return Date.UTC(w.year, w.month - 1, w.day, w.hour, w.minute, w.second) - ms;
+    };
+    let utc = wall - offset(wall);
+    utc = wall - offset(utc);
+    return new Date(utc).toISOString();
 }

@@ -20,6 +20,7 @@ import { fieldClass } from '../format';
 import {
     filterFrom,
     filterableFields,
+    fromZonedInput,
     groupableFields,
     isComplete,
     newCondition,
@@ -29,6 +30,7 @@ import {
     sortableFields,
     toDisplay,
     toStored,
+    toZonedInput,
     withMoved,
     withOperator,
     withShown,
@@ -37,6 +39,7 @@ import {
     type FilterReading,
     type Match,
 } from './view-model';
+import { viewerTimeZone } from './ViewTable';
 
 import { Button } from '@/components/ui/button';
 
@@ -181,7 +184,9 @@ function ConditionValue({
             </span>
         );
     }
-    const type = number ? 'number' : date ? 'date' : 'text';
+    // A `datetime` is an instant: typed and shown in the viewer's zone, kept as UTC.
+    const instant = kind === 'datetime';
+    const type = number ? 'number' : instant ? 'datetime-local' : date ? 'date' : 'text';
     // Numbers are typed and shown as people read them (dollars, percent) and kept as stored (cents, fractions).
     const parse = (text: string): string | number | undefined =>
         text === ''
@@ -190,13 +195,17 @@ function ConditionValue({
               ? Number.isFinite(Number(text))
                   ? toStored(field, Number(text))
                   : undefined
-              : text;
+              : instant
+                ? fromZonedInput(text, viewerTimeZone())
+                : text;
     const shown = (item: unknown) =>
-        typeof item === 'number' && number
-            ? String(toDisplay(field, item))
-            : typeof item === 'string' || typeof item === 'number'
-              ? String(item)
-              : '';
+        instant
+            ? toZonedInput(item, viewerTimeZone())
+            : typeof item === 'number' && number
+              ? String(toDisplay(field, item))
+              : typeof item === 'string' || typeof item === 'number'
+                ? String(item)
+                : '';
     const adornment = number ? numberAdornment(field) : undefined;
     // The currency's symbol, `%` or the unit, beside the input and read with it.
     const withUnit = (input: React.ReactElement) =>

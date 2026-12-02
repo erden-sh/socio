@@ -450,6 +450,43 @@ export const TableView = onDemand(
             );
 
         /** An edit: shown at once, saved as the person's draft when the edits pause, then the rows again. */
+        /** Queues `next` as view `id`'s draft, after every write to that view already queued. */
+        const queueDraft = (id: string, next: ViewDefinition, baseVersion: number) => {
+            const key = keyOf(id);
+            const seq = bumpDraft(key);
+            const epoch = opened.current;
+            // Draft writes go one after another, so the server takes them in order; one a
+            // later edit, a reset or a save has replaced before its turn isn't sent at all.
+            const write = async () => {
+                if (seq !== draftSeqs.get(key)) {
+                    return;
+                }
+                const { status, data } = await send<ViewDraftSaved>(routes.draft(id), 'PUT', {
+                    schema: DATASET_VIEWS_SCHEMA,
+                    definition: next,
+                    baseVersion,
+                });
+                // A reset or a save came after it: theirs is what counts.
+                if (seq !== draftSeqs.get(key)) {
+                    return;
+                }
+                if (status === 200) {
+                    markDraft(id, true);
+                }
+                if (opened.current !== epoch) {
+                    return;
+                }
+                if (status !== 200) {
+                    fail(status, data, latest.current.t('dataspace.views:draft-failed'));
+                    return;
+                }
+                setDefinition((before) => before && { ...before, draft: data.draft });
+                void readRows(id);
+            };
+            void queueWrite(key, write).catch(() => {
+                toast.error(latest.current.t('dataspace.views:draft-failed'));
+            });
+        };
         const edit = (next: ViewDefinition) => {
             if (!viewId || !definition || busyNow.current) {
                 return;
@@ -458,42 +495,7 @@ export const TableView = onDemand(
             clearTimeout(draftTimer.current);
             const id = viewId;
             const baseVersion = definition.draft?.baseVersion ?? definition.view.version;
-            const key = keyOf(id);
-            const run = () => {
-                const seq = bumpDraft(key);
-                const epoch = opened.current;
-                // Draft writes go one after another, so the server takes them in order; one a
-                // later edit, a reset or a save has replaced before its turn isn't sent at all.
-                const write = async () => {
-                    if (seq !== draftSeqs.get(key)) {
-                        return;
-                    }
-                    const { status, data } = await send<ViewDraftSaved>(routes.draft(id), 'PUT', {
-                        schema: DATASET_VIEWS_SCHEMA,
-                        definition: next,
-                        baseVersion,
-                    });
-                    // A reset or a save came after it: theirs is what counts.
-                    if (seq !== draftSeqs.get(key)) {
-                        return;
-                    }
-                    if (status === 200) {
-                        markDraft(id, true);
-                    }
-                    if (opened.current !== epoch) {
-                        return;
-                    }
-                    if (status !== 200) {
-                        fail(status, data, latest.current.t('dataspace.views:draft-failed'));
-                        return;
-                    }
-                    setDefinition((before) => before && { ...before, draft: data.draft });
-                    void readRows(id);
-                };
-                void queueWrite(key, write).catch(() => {
-                    toast.error(latest.current.t('dataspace.views:draft-failed'));
-                });
-            };
+            const run = () => queueDraft(id, next, baseVersion);
             pendingDraft.current = run;
             draftTimer.current = setTimeout(() => {
                 pendingDraft.current = undefined;
@@ -506,13 +508,28 @@ export const TableView = onDemand(
                 return;
             }
             const epoch = opened.current;
-            settleDrafts(viewId);
-            const { status, data } = await queueWrite(keyOf(viewId), () => send(routes.draft(viewId), 'DELETE'));
-            if (opened.current !== epoch) {
+            const id = viewId;
+            // The edit on screen, and whether a write of it is waiting or queued: the reset
+            // makes those obsolete, so if it fails the edit is queued again.
+            const kept = working;
+            const baseVersion = definition.draft?.baseVersion ?? definition.view.version;
+            const unsent = !!pendingDraft.current || viewWrites.has(keyOf(id));
+            settleDrafts(id);
+            // A connection that fails reads as a refusal.
+            const { status, data } = await queueWrite(keyOf(id), () =>
+                send(routes.draft(id), 'DELETE').catch(() => OFFLINE),
+            );
+            if (status !== 200) {
+                // The draft still stands: the edit made just before goes to it after all.
+                if (unsent && kept) {
+                    queueDraft(id, kept, baseVersion);
+                }
+                if (opened.current === epoch) {
+                    fail(status, data, latest.current.t('dataspace.views:reset-failed'));
+                }
                 return;
             }
-            if (status !== 200) {
-                fail(status, data, latest.current.t('dataspace.views:reset-failed'));
+            if (opened.current !== epoch) {
                 return;
             }
             markDraft(viewId, false);
