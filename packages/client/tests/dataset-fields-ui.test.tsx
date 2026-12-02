@@ -90,7 +90,8 @@ async function until(check: () => boolean, what: string) {
     throw new Error(`Timed out waiting for ${what}: ${document.body.textContent}`);
 }
 
-const render = (table = 'deals') => act(() => root.render(<FieldsPanel datasetId="d 1" table={table} />));
+const render = (table = 'deals', onSaved?: () => void) =>
+    act(() => root.render(<FieldsPanel datasetId="d 1" table={table} onSaved={onSaved} />));
 const control = <T extends HTMLElement>(label: string) => host.querySelector<T>(`[aria-label="${label}"]`)!;
 const type = (element: HTMLInputElement | HTMLSelectElement, value: string) =>
     act(() => {
@@ -113,7 +114,8 @@ it('shows nothing to people who may only read the dataset', async () => {
 });
 
 it('offers the kinds the column takes and saves with the version it was opened at', async () => {
-    render();
+    let saved = 0;
+    render('deals', () => saved++);
     await until(() => !!host.querySelector('[data-slot="dataset-fields"]'), 'the panel');
     expect([...control<HTMLSelectElement>('Kind of deals.id').options].map((option) => option.textContent)).toEqual([
         'Text',
@@ -146,8 +148,9 @@ it('offers the kinds the column takes and saves with the version it was opened a
     });
     const added = (save!.body!.settings as { options: Array<{ id: string }> }).options[1]!.id;
     expect(added).toMatch(/^opt_/);
-    // The panel reads the fields again after a save.
+    // The panel reads the fields again after a save, and tells the page (its table view reads them too).
     await until(() => calls.filter((call) => call.method === 'GET').length === 2, 'the reload');
+    expect(saved).toBe(1);
 });
 
 it('asks before removing options rows use, then confirms', async () => {

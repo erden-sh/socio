@@ -252,7 +252,16 @@ function SaveAsNewDialog({
  */
 export const TableView = onDemand(
     ['dataspace.views'],
-    function TableView({ datasetId, table }: { datasetId: string; table: string }) {
+    function TableView({
+        datasetId,
+        table,
+        fieldsSaved = 0,
+    }: {
+        datasetId: string;
+        table: string;
+        /** Counts field-settings saves on this page: each reads the list and the open view again. */
+        fieldsSaved?: number;
+    }) {
         const { t } = useTranslation(['dataspace.views']);
         const message = useErrorText(['dataspace', 'common']);
         const latest = useRef({ t, message });
@@ -473,6 +482,21 @@ export const TableView = onDemand(
                 leave();
             };
         }, [loadList, open, leave]);
+
+        // A field's settings saved on this page (units, options): the editors must read values by
+        // the new settings before taking another edit, so the list and the open view are read
+        // again (a waiting edit is sent first, and the reopening waits for it).
+        const fieldsSeen = useRef(fieldsSaved);
+        useEffect(() => {
+            if (fieldsSaved === fieldsSeen.current) {
+                return;
+            }
+            fieldsSeen.current = fieldsSaved;
+            void loadList();
+            if (showing.current) {
+                void open(showing.current);
+            }
+        }, [fieldsSaved, loadList, open]);
 
         const markDraft = (id: string, hasDraft: boolean) =>
             setList(

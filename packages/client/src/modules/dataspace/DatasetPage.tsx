@@ -146,6 +146,8 @@ export function DatasetPage({
     const placeUnder = useFlag('datasets-in-spaces');
     // A table's saved views instead of its raw rows (CB-451, step 8), with the flag on.
     const tableViews = useFlag('dataset-views');
+    // Field settings saved on this page: the table view reads its fields again.
+    const [fieldsSaved, setFieldsSaved] = useState(0);
     const navigate = useNavigate();
     const seed = initial?.dataset.id === datasetId ? initial : undefined;
     const [detail, setDetail] = useState<DatasetDetail | undefined>(seed);
@@ -600,7 +602,12 @@ export function DatasetPage({
                                     </div>
                                 ))}
                             {tableViews && table && !selectedAnalytical && (
-                                <TableView key={`${datasetId}/${table}`} datasetId={datasetId} table={table} />
+                                <TableView
+                                    key={`${datasetId}/${table}`}
+                                    datasetId={datasetId}
+                                    table={table}
+                                    fieldsSaved={fieldsSaved}
+                                />
                             )}
                             {page && (
                                 <ResultTable
@@ -648,7 +655,9 @@ export function DatasetPage({
                 </Card>
                 {/* The Fields panel (CB-451): the dataset's page is what its
           item in a Space opens; only people who may write it see it. */}
-                {placeUnder && owner && table && <FieldsPanel datasetId={datasetId} table={table} />}
+                {placeUnder && owner && table && (
+                    <FieldsPanel datasetId={datasetId} table={table} onSaved={() => setFieldsSaved((n) => n + 1)} />
+                )}
                 <Card>
                     <CardHeader>
                         <CardTitle>{t('dataspace.dataset:query.title')}</CardTitle>

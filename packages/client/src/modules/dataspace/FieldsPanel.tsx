@@ -110,7 +110,16 @@ function refusal(status: number, data: unknown) {
  */
 export const FieldsPanel = onDemand(
     ['dataspace.fields'],
-    function FieldsPanel({ datasetId, table }: { datasetId: string; table: string }) {
+    function FieldsPanel({
+        datasetId,
+        table,
+        onSaved,
+    }: {
+        datasetId: string;
+        table: string;
+        /** A field's settings were saved (the table view on this page reads its fields again). */
+        onSaved?: () => void;
+    }) {
         const { t } = useTranslation(['dataspace.fields']);
         const path = local(viewRoutes(datasetId, table).fields);
         // The answer with the path it was read for: one that comes back after
@@ -145,6 +154,7 @@ export const FieldsPanel = onDemand(
                             table={table}
                             entry={entry}
                             reload={load}
+                            onSaved={onSaved}
                         />
                     ))}
                 </CardContent>
@@ -162,11 +172,13 @@ function FieldEditor({
     table,
     entry,
     reload,
+    onSaved,
 }: {
     datasetId: string;
     table: string;
     entry: FieldSettingEntry;
     reload: () => unknown;
+    onSaved?: () => void;
 }) {
     const { t } = useTranslation(['dataspace.fields']);
     const message = useErrorText(['dataspace', 'common']);
@@ -211,6 +223,7 @@ function FieldEditor({
             if (status === 200) {
                 setInUse(undefined);
                 toast.success(t('dataspace.fields:saved', { name: label.trim() || entry.field }));
+                onSaved?.();
                 await reload();
             } else if (status === 409 && data.code === 'options_in_use') {
                 setInUse(data as unknown as OptionsInUse);

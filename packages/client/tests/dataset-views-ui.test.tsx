@@ -1455,6 +1455,54 @@ it('drops an edit still waiting when the session ends, and reopens a view whose 
     expect(host.querySelectorAll('tbody tr[data-key]')).toHaveLength(1);
 });
 
+it('reads a field’s new units when its settings are saved on the page, before the next edit', async () => {
+    stubRoutes();
+    const filtered = view({ query: { filter: { field: 'amount', op: 'gte', value: 1250 } } });
+    replies['GET /api/data/datasets/d1/tables/deals/views/v1'] = [
+        {
+            status: 200,
+            body: { schema: 1, view: filtered, skipped: [], fields: FIELDS } satisfies ViewDefinitionResponse,
+        },
+    ];
+    replies['PUT /api/data/datasets/d1/tables/deals/views/v1/draft'] = [
+        { status: 200, body: { schema: 1, draft: { definition: filtered, baseVersion: 3, updatedAt: 2 } } },
+    ];
+    render(<TableView datasetId="d1" table="deals" fieldsSaved={0} />);
+    await until(() => !!host.querySelector('tbody tr[data-key]'), 'rows');
+    const openFilter = async () => {
+        click(host.querySelector('[data-tool="Filter"]')!);
+        await until(() => !!document.querySelector('[data-slot="filter-editor"]'), 'the filter editor');
+    };
+    await openFilter();
+    expect(control<HTMLInputElement>('Value of condition 1').value).toBe('1250');
+    // Amount is now kept in cents (the Fields panel saved it): the view reads its fields again.
+    const cents = FIELDS.map((f) =>
+        f.field === 'amount' ? { ...f, settings: { currency: 'USD', minorUnits: true } } : f,
+    );
+    replies['GET /api/data/datasets/d1/tables/deals/views/v1'] = [
+        {
+            status: 200,
+            body: { schema: 1, view: filtered, skipped: [], fields: cents } satisfies ViewDefinitionResponse,
+        },
+    ];
+    const reads = calls.filter((c) => c.method === 'GET' && c.path.endsWith('/views/v1')).length;
+    render(<TableView datasetId="d1" table="deals" fieldsSaved={1} />);
+    await until(
+        () => calls.filter((c) => c.method === 'GET' && c.path.endsWith('/views/v1')).length === reads + 1,
+        'the view read again',
+    );
+    await until(() => !!host.querySelector('tbody tr[data-key]'), 'rows again');
+    if (!document.querySelector('[data-slot="filter-editor"]')) {
+        await openFilter();
+    }
+    expect(control<HTMLInputElement>('Value of condition 1').value).toBe('12.5');
+    type(control<HTMLInputElement>('Value of condition 1'), '10');
+    await until(() => calls.some((c) => c.method === 'PUT' && c.path.endsWith('/views/v1/draft')), 'the draft');
+    expect(calls.find((c) => c.method === 'PUT' && c.path.endsWith('/views/v1/draft'))!.body).toMatchObject({
+        definition: { query: { filter: { all: [{ field: 'amount', op: 'gte', value: 1000 }] } } },
+    });
+});
+
 it('shows a count total as a plain number, whatever its field', () => {
     const amount = FIELDS.find((f) => f.field === 'amount')!;
     const done = FIELDS.find((f) => f.field === 'done')!;
