@@ -1,0 +1,597 @@
+import {
+    type RowLookup,
+    sameJson,
+    VIEW_READ_LIMITS,
+    type ViewDefinitionResponse,
+    type ViewFile,
+    type ViewIndexRequest,
+    type ViewListResponse,
+    type ViewRow,
+    type ViewRowsPage,
+    type ViewRowsRequest,
+    type ViewUser,
+} from '@socio/shared/dataset-views/contract';
+import type { ViewDefinition, ViewLayout } from '@socio/shared/dataset-views/definition';
+import { readViewDefinition } from '@socio/shared/dataset-views/fallback';
+import { DATASET_VIEWS_SCHEMA } from '@socio/shared/dataset-views/schema';
+import { lookupBatches, planReconcile } from '@socio/shared/dataset-views/sync';
+
+import type { StoredViewPages, ViewPages } from './view-pages';
+import { type TableRef, type ViewSource, ViewSourceError, viewUrls } from './view-source';
+
+// One dataset view as a screen reads it (CB-469 step 8): its table's list, its
+// definition (with the person's draft) and its rows, page by page, through a
+// `ViewSource`, kept in the stored pages (view-pages.ts) when it has them.
+// - **Opening** shows the stored copy at once (offline too, with its time),
+//   then reads the list and the definition (conditional: a 304 is the stored
+//   copy) and, when the definition and the first read are the stored ones,
+//   reconciles the stored rows by the view's index: a paged `{ key, stamp }`
+//   list as deep as the copy holds, rows whose stamp moved and new keys
+//   looked up 500 at a time, the rest kept as they are, keys no longer listed
+//   dropped. Never a full resync. Anything else reads the first page.
+// - **Paging** follows the signed keyset cursor (`next`) a page at a time,
+//   appending; a cursor the view outlived (`409 cursor_stale`) reopens the
+//   view and its rows together, from the top.
+// - Servers at step 8 read rows of the table layout only (`LIVE_LAYOUTS`), and
+//   of no analytical table: those open with their definition and say so,
+//   rather than ask for rows the server refuses.
+// No React Native: tests/sync runs it under Node.
+
+/** The layouts whose rows a workspace serves (step 8: the table). The fixtures read every one. */
+export const LIVE_LAYOUTS: readonly string[] = ['table'];
+
+/** Why a view's rows aren't read on the phone: an analytical table, or a layout the server doesn't read yet. */
+export type ViewUnavailable = 'analytical' | 'layout';
+
+export interface ViewReadState {
+    /** The view it reads (the list's last-used one until it is known). */
+    readonly viewId: string | null;
+    readonly list: ViewListResponse | null;
+    readonly definition: ViewDefinitionResponse | null;
+    /** Every page read so far, merged: the first page's groups and totals, every row, the last `next`. */
+    readonly page: ViewRowsPage | null;
+    /** Where what shows came from: nothing yet, the stored copy, or the server. */
+    readonly from: 'none' | 'stored' | 'live';
+    /** When the stored copy shown was kept (the phone's clock). */
+    readonly storedAt: number | null;
+    /** The first read, or a reconcile, is in flight. */
+    readonly opening: boolean;
+    /** The next page: idle, being read, or refused (try again). */
+    readonly more: 'idle' | 'loading' | 'failed';
+    readonly unavailable: ViewUnavailable | null;
+    /** The last read's failure: shown alone with no copy, over the copy with one. */
+    readonly error: ViewSourceError | null;
+    /** What the last reconcile did, for the screen's notes and the tests. */
+    readonly reconciled: { readonly kept: number; readonly fetched: number; readonly dropped: number } | null;
+}
+
+export interface ViewReaderOptions {
+    readonly source: ViewSource;
+    /** The stored pages, or none (the dev preview's fixtures keep nothing). */
+    readonly pages?: ViewPages | null;
+    readonly ref: TableRef;
+    /** The view to read; null opens the table's last-used one. */
+    readonly viewId: string | null;
+    /** The device's zone: a stored copy read in another is read again. */
+    readonly timeZone: string;
+    /** The first page's read for a definition (`firstRequest`, src/shell/dataset-view.ts). */
+    readonly request: (view: ViewDefinition, layout: ViewLayout) => ViewRowsRequest;
+    readonly now?: () => number;
+    readonly onError?: (error: unknown) => void;
+}
+
+export interface ViewReader {
+    state(): ViewReadState;
+    subscribe(listener: () => void): () => void;
+    /** The stored copy, then the server: reconciled when it can be, else the first page. */
+    open(): Promise<void>;
+    /** The list, the definition and the first page again, from the server (after a draft, a save). */
+    reload(): Promise<void>;
+    /** The next page, appended; a stale cursor reopens the view from the top. */
+    more(): Promise<void>;
+    /** A written row in place of the one held (a cell edit, Take theirs), with its names and files. */
+    patchRow(row: ViewRow, names?: { users?: Record<string, ViewUser>; files?: Record<string, ViewFile> }): void;
+    close(): void;
+}
+
+const INITIAL: ViewReadState = {
+    viewId: null,
+    list: null,
+    definition: null,
+    page: null,
+    from: 'none',
+    storedAt: null,
+    opening: false,
+    more: 'idle',
+    unavailable: null,
+    error: null,
+    reconciled: null,
+};
+
+const effectiveOf = (definition: ViewDefinitionResponse) => definition.draft?.definition ?? definition.view;
+
+/** The same definition, draft and fields as stored: its rows may be reconciled rather than read again. */
+const sameDefinition = (a: ViewDefinitionResponse, b: ViewDefinitionResponse) =>
+    sameJson(a.view, b.view) && sameJson(a.draft ?? null, b.draft ?? null) && sameJson(a.fields, b.fields);
+
+const asError = (error: unknown) =>
+    error instanceof ViewSourceError
+        ? error
+        : new ViewSourceError('failed', error instanceof Error ? error.message : String(error));
+
+/** Rows the same as keyed: one key per group (a multi-value row comes once per group). */
+const rowId = (row: ViewRow) => `${row.group ?? ''}\u0000${row.key}`;
+
+/** Appends a later page's rows and names to the pages read so far. */
+export function appendPage(held: ViewRowsPage, next: ViewRowsPage): ViewRowsPage {
+    const seen = new Set(held.rows.map(rowId));
+    return {
+        ...held,
+        rows: [...held.rows, ...next.rows.filter((row) => !seen.has(rowId(row)))],
+        users: { ...held.users, ...next.users },
+        files: { ...held.files, ...next.files },
+        next: next.next,
+        truncated: held.truncated || next.truncated,
+    };
+}
+
+/** What a later page sends: its cursor, with the first read's size and range (never `around`). */
+export function laterRequest(first: ViewRowsRequest, cursor: string): ViewRowsRequest {
+    return {
+        schema: DATASET_VIEWS_SCHEMA,
+        cursor,
+        ...(first.limit === undefined ? {} : { limit: first.limit }),
+        ...(first.range === undefined ? {} : { range: first.range }),
+        ...(first.group === undefined ? {} : { group: first.group }),
+        ...(first.useDraft === undefined ? {} : { useDraft: first.useDraft }),
+    };
+}
+
+/** Whether a view's rows are read here: an analytical table's aren't, nor a layout the server can't read. */
+export function unavailableOf(
+    source: Pick<ViewSource, 'live'>,
+    list: Pick<ViewListResponse, 'table'>,
+    view: Pick<ViewDefinition, 'layout'>,
+): ViewUnavailable | null {
+    if (!source.live) {
+        return null;
+    }
+    if (list.table.analytical) {
+        return 'analytical';
+    }
+    return LIVE_LAYOUTS.includes(view.layout) ? null : 'layout';
+}
+
+/**
+ * Reconciles stored rows with the view's index (steps 2 to 4 of shared's sync): the index as deep
+ * as the copy holds, paged by its cursor; rows whose stamp moved and keys not held looked up in
+ * batches of 500; every other row kept as stored. The index's `next` at that depth is the rows'
+ * cursor there, so paging goes on from it.
+ */
+export async function reconcileRows(
+    source: ViewSource,
+    ref: TableRef,
+    viewId: string,
+    request: ViewRowsRequest,
+    held: readonly ViewRow[],
+): Promise<{
+    rows: ViewRow[];
+    next: string | null;
+    datasetToken: string | null;
+    looked: Pick<RowLookup, 'users' | 'files'>;
+    kept: number;
+    fetched: number;
+    dropped: number;
+}> {
+    const depth = Math.min(held.length, VIEW_READ_LIMITS.indexEntries);
+    const entries: Array<{ key: string; stamp: string }> = [];
+    let next: string | null = null;
+    let datasetToken: string | null = null;
+    const { cursor: _cursor, limit: _limit, ...open } = request;
+    let indexRequest: ViewIndexRequest = { ...open, schema: DATASET_VIEWS_SCHEMA, limit: depth };
+    for (;;) {
+        const page = await source.index(ref, viewId, indexRequest);
+        entries.push(...page.entries);
+        datasetToken = page.datasetToken;
+        next = page.next;
+        if (next === null || entries.length >= depth) {
+            break;
+        }
+        // Later index pages go by their cursor alone: `around` opens only the first.
+        indexRequest = {
+            schema: DATASET_VIEWS_SCHEMA,
+            cursor: next,
+            limit: depth - entries.length,
+            ...(request.range === undefined ? {} : { range: request.range }),
+            ...(request.useDraft === undefined ? {} : { useDraft: request.useDraft }),
+        };
+    }
+    const plan = planReconcile(held, entries);
+    const fetched = new Map<string, ViewRow>();
+    const looked: { users: Record<string, ViewUser>; files: Record<string, ViewFile> } = { users: {}, files: {} };
+    for (const keys of lookupBatches(plan.fetch)) {
+        const answer = await source.lookup(ref, keys);
+        for (const row of answer.rows) {
+            fetched.set(row.key, row);
+        }
+        Object.assign(looked.users, answer.users);
+        Object.assign(looked.files, answer.files);
+    }
+    const byKey = new Map(held.map((row) => [row.key, row]));
+    const keep = new Set(plan.keep);
+    const rows: ViewRow[] = [];
+    const seen = new Set<string>();
+    for (const key of plan.order) {
+        if (seen.has(key)) {
+            continue;
+        }
+        seen.add(key);
+        const row = keep.has(key) ? byKey.get(key) : fetched.get(key);
+        if (row !== undefined) {
+            rows.push(row);
+        }
+    }
+    return {
+        rows,
+        next,
+        datasetToken,
+        looked,
+        kept: plan.keep.length,
+        fetched: fetched.size,
+        dropped: plan.drop.length,
+    };
+}
+
+export function createViewReader(options: ViewReaderOptions): ViewReader {
+    const { source, ref, timeZone } = options;
+    const pages = options.pages ?? null;
+    const now = options.now ?? Date.now;
+    const onError = options.onError ?? (() => {});
+    let state: ViewReadState = { ...INITIAL, viewId: options.viewId };
+    let request: ViewRowsRequest | null = null;
+    let listTag: string | null = null;
+    let definitionTag: string | null = null;
+    /** Each open and reload is a new run: an answer from an earlier one is dropped. */
+    let run = 0;
+    let closed = false;
+    const listeners = new Set<() => void>();
+
+    const set = (change: Partial<ViewReadState>) => {
+        if (closed) {
+            return;
+        }
+        state = { ...state, ...change };
+        for (const listener of [...listeners]) {
+            listener();
+        }
+    };
+
+    const tagOf = (path: string) => source.tags?.get(path)?.etag ?? null;
+
+    function keep() {
+        const { list, definition, page, viewId } = state;
+        if (pages === null || list === null || definition === null || page === null || viewId === null) {
+            return;
+        }
+        if (request === null) {
+            return;
+        }
+        const stored: StoredViewPages = {
+            v: 1,
+            timeZone,
+            request,
+            list,
+            listTag,
+            definition,
+            definitionTag,
+            page,
+            storedAt: now(),
+        };
+        pages.put(ref, viewId, stored).catch(onError);
+    }
+
+    function keepList(list: ViewListResponse) {
+        if (pages !== null) {
+            pages.putList(ref, { v: 1, kind: 'list', list, listTag, storedAt: now() }).catch(onError);
+        }
+    }
+
+    /** Seeds the source's ETags with a stored copy's, so an unchanged list or definition is a 304. */
+    function seed(stored: StoredViewPages, viewId: string) {
+        const urls = viewUrls(ref);
+        if (source.tags !== undefined) {
+            if (stored.listTag !== null && source.tags.get(urls.list) === undefined) {
+                source.tags.set(urls.list, stored.listTag, stored.list);
+            }
+            if (stored.definitionTag !== null && source.tags.get(urls.definition(viewId)) === undefined) {
+                source.tags.set(urls.definition(viewId), stored.definitionTag, stored.definition);
+            }
+        }
+    }
+
+    /** The list and the definition from the server, the view resolved; null when the run is over. */
+    async function readHead(mine: number) {
+        const urls = viewUrls(ref);
+        const list = await source.list(ref);
+        listTag = tagOf(urls.list);
+        if (mine !== run) {
+            return null;
+        }
+        keepList(list);
+        const viewId = state.viewId ?? list.lastUsedViewId;
+        const definition = await source.definition(ref, viewId);
+        definitionTag = tagOf(urls.definition(viewId));
+        return mine === run ? { list, viewId, definition } : null;
+    }
+
+    /** The first page, from the server. */
+    async function readFirst(mine: number, viewId: string, first: ViewRowsRequest) {
+        const page = await source.rows(ref, viewId, first);
+        if (mine === run) {
+            request = first;
+            set({ page, from: 'live', storedAt: null, opening: false, more: 'idle', error: null, reconciled: null });
+            keep();
+        }
+    }
+
+    /** The head read, then the rows: reconciled from `stored` when it can be, else the first page. */
+    async function readLive(mine: number, stored: StoredViewPages | null) {
+        const head = await readHead(mine);
+        if (head === null) {
+            return;
+        }
+        const { list, viewId, definition } = head;
+        const effective = effectiveOf(definition);
+        const unavailable = unavailableOf(source, list, effective);
+        if (unavailable !== null) {
+            request = null;
+            set({ viewId, list, definition, page: null, from: 'live', opening: false, unavailable, error: null });
+            return;
+        }
+        const first = options.request(effective, readViewDefinition(effective, 'phone').layout);
+        set({ viewId, list, definition, unavailable: null });
+        const reconcilable =
+            stored !== null &&
+            stored.page.rows.length > 0 &&
+            sameJson(stored.request, first) &&
+            sameDefinition(stored.definition, definition) &&
+            // A grouped view sends a multi-value row once per group, which the index doesn't say.
+            (effective.query.groupBy ?? []).length === 0;
+        if (!reconcilable) {
+            await readFirst(mine, viewId, first);
+            return;
+        }
+        let result: Awaited<ReturnType<typeof reconcileRows>>;
+        try {
+            result = await reconcileRows(source, ref, viewId, first, stored.page.rows);
+        } catch (error) {
+            const failed = asError(error);
+            // An index the server can't give (no stamps, too long a key): read the view again.
+            if (failed.kind === 'no-stamps' || failed.kind === 'too-large') {
+                await readFirst(mine, viewId, first);
+                return;
+            }
+            throw failed;
+        }
+        if (mine !== run) {
+            return;
+        }
+        let meta: ViewRowsPage = stored.page;
+        const changed = result.fetched > 0 || result.dropped > 0 || result.rows.length !== stored.page.rows.length;
+        // Totals and groups count every matching row: once any row changed, the first page's are read again.
+        if (changed && (stored.page.totals !== undefined || stored.page.groups !== undefined)) {
+            const fresh = await source.rows(ref, viewId, first);
+            if (mine !== run) {
+                return;
+            }
+            meta = {
+                ...fresh,
+                users: { ...stored.page.users, ...fresh.users },
+                files: { ...stored.page.files, ...fresh.files },
+            };
+        }
+        request = first;
+        set({
+            page: {
+                ...meta,
+                rows: result.rows,
+                next: result.next,
+                datasetToken: result.datasetToken ?? meta.datasetToken,
+                users: { ...meta.users, ...result.looked.users },
+                files: { ...meta.files, ...result.looked.files },
+            },
+            from: 'live',
+            storedAt: null,
+            opening: false,
+            more: 'idle',
+            error: null,
+            reconciled: { kept: result.kept, fetched: result.fetched, dropped: result.dropped },
+        });
+        keep();
+    }
+
+    async function failedRun(mine: number, error: unknown) {
+        if (mine !== run) {
+            return;
+        }
+        const failed = asError(error);
+        if (failed.kind === 'gone' && pages !== null && state.viewId !== null) {
+            pages.drop(ref, state.viewId).catch(onError);
+            set({ page: null, from: 'none', storedAt: null });
+        }
+        if (failed.kind === 'analytical') {
+            set({ opening: false, unavailable: 'analytical', page: null, error: null });
+            return;
+        }
+        // A stored copy stays shown, with its time, whatever the read said (offline, the server away).
+        set({ opening: false, error: failed });
+    }
+
+    async function reload() {
+        const mine = ++run;
+        set({ opening: true, error: null });
+        try {
+            const head = await readHead(mine);
+            if (head === null) {
+                return;
+            }
+            const { list, viewId, definition } = head;
+            const effective = effectiveOf(definition);
+            const unavailable = unavailableOf(source, list, effective);
+            set({ viewId, list, definition, unavailable });
+            if (unavailable !== null) {
+                request = null;
+                set({ page: null, from: 'live', opening: false, error: null });
+                return;
+            }
+            await readFirst(mine, viewId, options.request(effective, readViewDefinition(effective, 'phone').layout));
+        } catch (error) {
+            await failedRun(mine, error);
+        }
+    }
+
+    return {
+        state: () => state,
+        subscribe(listener) {
+            listeners.add(listener);
+            return () => listeners.delete(listener);
+        },
+        async open() {
+            const mine = ++run;
+            set({ opening: true, error: null });
+            let stored: StoredViewPages | null = null;
+            try {
+                if (pages !== null) {
+                    let viewId = state.viewId;
+                    let storedList = null;
+                    if (viewId === null) {
+                        storedList = await pages.readList(ref);
+                        viewId = storedList?.list.lastUsedViewId ?? null;
+                    }
+                    const copy = viewId === null ? null : await pages.read(ref, viewId);
+                    if (mine !== run) {
+                        return;
+                    }
+                    if (copy !== null && viewId !== null && copy.timeZone === timeZone) {
+                        stored = copy;
+                        seed(copy, viewId);
+                        listTag = copy.listTag;
+                        definitionTag = copy.definitionTag;
+                        request = copy.request;
+                        set({
+                            viewId,
+                            list: copy.list,
+                            definition: copy.definition,
+                            page: copy.page,
+                            from: 'stored',
+                            storedAt: copy.storedAt,
+                        });
+                    } else if (storedList !== null) {
+                        set({ list: storedList.list });
+                    }
+                }
+            } catch (error) {
+                // A copy that can't be read is no copy: the server's answer comes next.
+                onError(error);
+            }
+            try {
+                await readLive(mine, stored);
+            } catch (error) {
+                await failedRun(mine, error);
+            }
+        },
+        reload,
+        async more() {
+            const { page, viewId, more } = state;
+            if (page === null || page.next === null || viewId === null || request === null || more === 'loading') {
+                return;
+            }
+            const mine = run;
+            set({ more: 'loading' });
+            try {
+                const next = await source.rows(ref, viewId, laterRequest(request, page.next));
+                if (mine !== run || state.page !== page) {
+                    return;
+                }
+                set({ page: appendPage(page, next), more: 'idle' });
+                keep();
+            } catch (error) {
+                const failed = asError(error);
+                if (mine !== run) {
+                    return;
+                }
+                if (failed.kind === 'cursor-stale') {
+                    // The view changed since its first page: its definition and rows again, together.
+                    set({ more: 'idle' });
+                    await reload();
+                    return;
+                }
+                set({ more: 'failed', error: failed });
+            }
+        },
+        patchRow(row, names = {}) {
+            const { page } = state;
+            if (page === null) {
+                return;
+            }
+            set({
+                page: {
+                    ...page,
+                    rows: page.rows.map((r) =>
+                        r.key === row.key ? { ...row, ...(r.group === undefined ? {} : { group: r.group }) } : r,
+                    ),
+                    users: { ...page.users, ...names.users },
+                    files: { ...page.files, ...names.files },
+                },
+            });
+            keep();
+        },
+        close() {
+            closed = true;
+            run++;
+            listeners.clear();
+        },
+    };
+}
+
+/** A table's views as the dataset's screen lists them: the server's, else the stored copy. */
+export interface ViewListRead {
+    readonly list: ViewListResponse | null;
+    readonly from: 'live' | 'stored' | 'none';
+    readonly storedAt: number | null;
+    readonly error: ViewSourceError | null;
+}
+
+/**
+ * Reads a table's list of views and keeps it; when the server doesn't answer, the stored copy
+ * (offline, with its time). A server without the routes shows none, whatever is stored, and a
+ * dataset the person no longer reads drops every stored view of it.
+ */
+export async function readViewList(
+    source: ViewSource,
+    pages: ViewPages | null,
+    ref: TableRef,
+    now: () => number = Date.now,
+): Promise<ViewListRead> {
+    try {
+        const list = await source.list(ref);
+        if (pages !== null) {
+            const listTag = source.tags?.get(viewUrls(ref).list)?.etag ?? null;
+            await pages.putList(ref, { v: 1, kind: 'list', list, listTag, storedAt: now() });
+        }
+        return { list, from: 'live', storedAt: null, error: null };
+    } catch (error) {
+        const failed = asError(error);
+        if (pages === null || failed.kind === 'not-served') {
+            return { list: null, from: 'none', storedAt: null, error: failed };
+        }
+        if (failed.kind === 'gone' || failed.kind === 'refused') {
+            await pages.dropDataset(ref.datasetId);
+            return { list: null, from: 'none', storedAt: null, error: failed };
+        }
+        const stored = await pages.readList(ref);
+        return stored === null
+            ? { list: null, from: 'none', storedAt: null, error: failed }
+            : { list: stored.list, from: 'stored', storedAt: stored.storedAt, error: failed };
+    }
+}

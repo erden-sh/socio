@@ -4,9 +4,7 @@ import { Alert, View } from 'react-native';
 
 import type {
     ViewConflict,
-    ViewDefinitionResponse,
     ViewFile,
-    ViewListResponse,
     ViewRow,
     ViewRowsPage,
     ViewUser,
@@ -14,7 +12,6 @@ import type {
     RowWritten,
 } from '@socio/shared/dataset-views/contract';
 import type { CalendarMode, ViewDefinition, ViewLayout } from '@socio/shared/dataset-views/definition';
-import { readViewDefinition } from '@socio/shared/dataset-views/fallback';
 import { cellItems, formatCell } from '@socio/shared/dataset-views/format';
 import { MODULE_IDS } from '@socio/shared/modules';
 
@@ -23,6 +20,14 @@ import { useHasWorkspaceScope } from '../live';
 import { useNativeBar } from '../navigation/native-bar';
 import { datasetFieldsAction, datasetNewRowAction } from '../navigation/tabs';
 import { shareCsv } from '../platform/share-file';
+import {
+    footerLine,
+    pageMore,
+    type PageMore,
+    readErrorCopy,
+    storedLine,
+    unavailableCopy,
+} from '../shell/dataset-reads';
 import {
     boardView,
     calendarEntries,
@@ -51,6 +56,7 @@ import {
     withFile,
 } from '../shell/dataset-writes';
 import { moduleEntry } from '../shell/modules';
+import type { ViewReadState } from '../sync/view-reader';
 import { type Refused, type TableRef, type ViewSource, ViewSourceError } from '../sync/view-source';
 import { Banner, Button, Screen, Text, usePullToRefresh } from '../ui';
 import { EmptyState } from '../ui/empty-state';
@@ -69,7 +75,7 @@ import {
 } from './dataset-layouts';
 import { useDatasetUpload, useKnownPeople, usePeople } from './dataset-pickers';
 import { type EditState, type OptionsTab, OptionsSheetBody, RecordSheetBody, ViewsSheetBody } from './dataset-sheets';
-import { datasetFormat, useViewSource } from './dataset-source';
+import { datasetFormat, useViewReader, useViewSource } from './dataset-source';
 import { useRouteSheet } from './route-sheet';
 import { StatusBanners } from './shell-parts';
 
@@ -107,18 +113,6 @@ export function DatasetViewScreen({ route }: StaticScreenProps<Params>) {
     return useHasWorkspaceScope() ? <DatasetView params={route.params} /> : null;
 }
 
-/** A page with a written row in place of the one it had (a cell edit, Take theirs), and its names. */
-function withWritten(page: ViewRowsPage, row: ViewRow, written: Pick<RowWritten, 'users' | 'files'>): ViewRowsPage {
-    return {
-        ...page,
-        rows: page.rows.map((r) =>
-            r.key === row.key ? { ...row, ...(r.group === undefined ? {} : { group: r.group }) } : r,
-        ),
-        users: { ...page.users, ...written.users },
-        files: { ...page.files, ...written.files },
-    };
-}
-
 function DatasetView({ params }: { params: Params }) {
     const navigation = useNavigation();
     const preview = params.preview === true;
@@ -127,17 +121,29 @@ function DatasetView({ params }: { params: Params }) {
     const ref: TableRef = { datasetId, table };
     const { format, today } = datasetFormat(preview);
 
-    const [list, setList] = useState<ViewListResponse | null>(null);
-    const [viewId, setViewId] = useState<string | null>(params.viewId ?? null);
-    const [definition, setDefinition] = useState<ViewDefinitionResponse | null>(null);
-    const [page, setPage] = useState<ViewRowsPage | null>(null);
+    const [pickedView, setViewId] = useState<string | null>(params.viewId ?? null);
     const [columnRows, setColumnRows] = useState<{ key: string | null; rows: readonly ViewRow[] } | null>(null);
-    const [error, setError] = useState<string | null>(null);
+    const [sheetError, setError] = useState<string | null>(null);
     const [reload, setReload] = useState(0);
     // View state on the device, never a draft (CB-451).
     const [focusKey, setFocusKey] = useState<string | null | undefined>(undefined);
     const [mode, setMode] = useState<CalendarMode | null>(params.mode ?? null);
     const [day, setDay] = useState(params.day ?? today);
+    // The view, its definition and every page read (view-reader.ts): stored first, then reconciled.
+    const { reader, state: read } = useViewReader({
+        source,
+        ref,
+        viewId: pickedView,
+        readKey: `${mode ?? ''}/${day}`,
+        request: (effective, layout) => {
+            const opening = mode ?? phoneCalendarOpening(effective);
+            return firstRequest(effective, layout, layout === 'calendar' ? calendarRange(opening, day) : null);
+        },
+    });
+    const { list, definition, page } = read;
+    const viewId = read.viewId ?? pickedView;
+    const stored = storedLine(read, format.timeZone);
+    const error = sheetError ?? (read.page === null && read.unavailable === null ? readError(read) : null);
     const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
     const [asList, setAsList] = useState(false);
     const [sheet, setSheet] = useState<'views' | 'options' | null>(null);
@@ -160,57 +166,25 @@ function DatasetView({ params }: { params: Params }) {
     const people = usePeople(source, wantPeople);
     const uploads = useDatasetUpload(source, datasetId);
 
-    // Back from New row or the field settings: read the view again.
+    // Back from New row or the field settings: the view reconciled with what changed.
     const focused = useRef(false);
     useEffect(
         () =>
             navigation.addListener('focus', () => {
                 if (focused.current) {
+                    void reader?.open();
                     setReload((n) => n + 1);
                 }
                 focused.current = true;
             }),
-        [navigation],
+        [navigation, reader],
     );
-
-    useEffect(() => {
-        let live = true;
-        source
-            .list({ datasetId, table })
-            .then((answer) => {
-                if (live) {
-                    setList(answer);
-                    setViewId((current) => current ?? answer.lastUsedViewId);
-                }
-            })
-            .catch((failure: unknown) => live && setError(wordError(failure)));
-        return () => {
-            live = false;
-        };
-    }, [source, datasetId, table, reload]);
-
-    useEffect(() => {
-        if (viewId === null) {
-            return;
-        }
-        let live = true;
-        (async () => {
-            const answer = await source.definition({ datasetId, table }, viewId);
-            const effective = answer.draft?.definition ?? answer.view;
-            const layout = readViewDefinition(effective, 'phone').layout;
-            const opening = mode ?? phoneCalendarOpening(effective);
-            const range = layout === 'calendar' ? calendarRange(opening, day) : null;
-            const rows = await source.rows({ datasetId, table }, viewId, firstRequest(effective, layout, range));
-            if (live) {
-                setDefinition(answer);
-                setPage(rows);
-                setError(null);
-            }
-        })().catch((failure: unknown) => live && setError(wordError(failure)));
-        return () => {
-            live = false;
-        };
-    }, [source, datasetId, table, viewId, reload, mode, day]);
+    /** The definition and the first page again (a draft, a save, a reset): pages read before are stale. */
+    const readAgain = () => {
+        setError(null);
+        void reader?.reload();
+        setReload((n) => n + 1);
+    };
 
     const view = definition === null ? null : (definition.draft?.definition ?? definition.view);
     const shownPage =
@@ -284,7 +258,7 @@ function DatasetView({ params }: { params: Params }) {
         if (result.outcome === 'refused') {
             refusedAlert('Your change wasn’t kept', result);
         }
-        setReload((n) => n + 1);
+        readAgain();
     };
 
     const saveCell = async (key: string, field: string, from: unknown, to: WriteCell) => {
@@ -295,8 +269,7 @@ function DatasetView({ params }: { params: Params }) {
             setEdit({ kind: 'idle' });
             setCellConflict(null);
             merge(result.written);
-            setPage((held) => (held === null ? held : withWritten(held, result.written.row, result.written)));
-            setReload((n) => n + 1);
+            reader?.patchRow(result.written.row, result.written);
             return;
         }
         if (result.outcome === 'conflict') {
@@ -318,8 +291,7 @@ function DatasetView({ params }: { params: Params }) {
             setEdit({ kind: 'idle' });
             const takeTheirs = () => {
                 setCellConflict(null);
-                setPage((held) => (held === null ? held : withWritten(held, conflict.row, conflict)));
-                setReload((n) => n + 1);
+                reader?.patchRow(conflict.row, conflict);
             };
             if (recordKey === key) {
                 setCellConflict(shown);
@@ -345,7 +317,7 @@ function DatasetView({ params }: { params: Params }) {
             Alert.alert('Not saved', message);
         }
         if (result.code === 'row_gone') {
-            setReload((n) => n + 1);
+            void reader?.open();
         }
     };
 
@@ -356,7 +328,7 @@ function DatasetView({ params }: { params: Params }) {
                 refusedAlert('Not reset', result);
             }
             setViewConflict(null);
-            setReload((n) => n + 1);
+            readAgain();
         }
     };
 
@@ -379,7 +351,7 @@ function DatasetView({ params }: { params: Params }) {
         if (result.outcome === 'saved') {
             setViewConflict(null);
             setNotice(held.definition.visibility === 'personal' ? 'View saved.' : 'Saved for everyone.');
-            setReload((n) => n + 1);
+            readAgain();
         } else if (result.outcome === 'conflict') {
             setViewConflict(result.conflict);
         } else if (viewConflict !== null) {
@@ -409,7 +381,6 @@ function DatasetView({ params }: { params: Params }) {
             setViewConflict(null);
             setNotice(`Saved as “${result.saved.view.name}”.`);
             setViewId(result.saved.view.id);
-            setReload((n) => n + 1);
         } else {
             setSaveAsNew({ ...saveAsNew, error: refusalCopy(result) });
         }
@@ -651,7 +622,12 @@ function DatasetView({ params }: { params: Params }) {
         return () => clearTimeout(timer);
     }, [notice]);
 
-    const refreshControl = usePullToRefresh(async () => setReload((n) => n + 1));
+    // Pull to refresh reconciles what is shown (the index, then only what changed), every page read kept.
+    const refreshControl = usePullToRefresh(async () => {
+        setError(null);
+        setReload((n) => n + 1);
+        await reader?.open();
+    });
     const toggle = (key: string) => {
         const next = new Set(expanded);
         if (!next.delete(key)) {
@@ -667,16 +643,35 @@ function DatasetView({ params }: { params: Params }) {
 
     return (
         <View testID="dataset-view-screen" className="flex-1 bg-screen" collapsable={false}>
-            <Screen edges={['right', 'bottom', 'left']} refreshControl={refreshControl}>
+            <Screen
+                edges={['right', 'bottom', 'left']}
+                refreshControl={refreshControl}
+                onNearEnd={() => {
+                    if (pageMore(read) === 'more') {
+                        void reader?.more();
+                    }
+                }}
+            >
                 <StatusBanners />
                 {error !== null ? (
                     <EmptyState headline="This view didn’t open" line={error} testID="dataset-view-error" />
+                ) : read.unavailable !== null && list !== null ? (
+                    <EmptyState
+                        headline={unavailableCopy(read.unavailable, view?.layout ?? 'table').headline}
+                        line={unavailableCopy(read.unavailable, view?.layout ?? 'table').line}
+                        testID="dataset-view-unavailable"
+                    />
                 ) : opened === null || shownPage === null || list === null || view === null ? (
                     <Text variant="subheadline" tone="muted" className="py-8 text-center">
                         Opening the view…
                     </Text>
                 ) : (
                     <>
+                        {stored === null ? null : (
+                            <Banner tone="info" testID="dataset-view-stored">
+                                {stored}
+                            </Banner>
+                        )}
                         {opened.notes.map((note) => (
                             <Banner key={note} tone="info" testID="dataset-view-note">
                                 {note}
@@ -793,9 +788,12 @@ function DatasetView({ params }: { params: Params }) {
                                 onToday: () => setDay(today),
                             }}
                         />
-                        <Text variant="footnote" tone="muted" className="text-center" testID="dataset-view-count">
-                            {`${shownPage.rows.length} ${shownPage.rows.length === 1 ? 'row' : 'rows'}${shownPage.truncated ? ', more on the next read' : ''}`}
-                        </Text>
+                        <PageFooter
+                            rows={shownPage.rows.length}
+                            truncated={shownPage.truncated}
+                            more={pageMore(read)}
+                            onMore={() => void reader?.more()}
+                        />
                     </>
                 )}
             </Screen>
@@ -833,16 +831,12 @@ function problemLine(refused: Refused): string | null {
 }
 
 function wordError(error: unknown): string {
-    if (error instanceof ViewSourceError) {
-        if (error.kind === 'not-served') {
-            return 'This server doesn’t serve dataset views yet. Update Socio on the server to open them here.';
-        }
-        if (error.kind === 'refused') {
-            return 'You can’t read this table.';
-        }
-        return error.message;
-    }
-    return 'Couldn’t reach the server. Pull to try again.';
+    return error instanceof ViewSourceError ? readErrorCopy(error) : readErrorCopy(null);
+}
+
+/** Why the view shows nothing, when nothing is stored either. */
+function readError(read: ViewReadState): string | null {
+    return read.opening || read.error === null ? null : readErrorCopy(read.error);
 }
 
 function Layout(props: {
@@ -996,4 +990,24 @@ function BoardMoves(props: {
         );
     };
     return <>{props.children(wrap)}</>;
+}
+
+/** Under the rows: how many show, and the next page's button (what a scroll near the end reads too). */
+function PageFooter(props: { rows: number; truncated: boolean; more: PageMore; onMore: () => void }) {
+    const { more } = props;
+    return (
+        <View className="items-center gap-2" testID="dataset-view-footer">
+            <Text variant="footnote" tone="muted" className="text-center" testID="dataset-view-count">
+                {footerLine(props.rows, props.truncated, more)}
+            </Text>
+            {more === 'more' || more === 'failed' ? (
+                <Button
+                    label={more === 'failed' ? 'Try again' : 'Load more rows'}
+                    variant="ghost"
+                    onPress={props.onMore}
+                    testID="dataset-view-more"
+                />
+            ) : null}
+        </View>
+    );
 }

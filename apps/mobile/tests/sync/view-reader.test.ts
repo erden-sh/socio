@@ -1,0 +1,458 @@
+import { afterEach, describe, expect, it } from 'vitest';
+
+import type {
+    ViewDefinitionResponse,
+    ViewIndexRequest,
+    ViewListResponse,
+    ViewRow,
+    ViewRowsPage,
+    ViewRowsRequest,
+} from '@socio/shared/dataset-views/contract';
+import type { ViewDefinition } from '@socio/shared/dataset-views/definition';
+import { TABLE_FIXTURE } from '@socio/shared/dataset-views/fixtures/index';
+
+import { firstRequest } from '../../src/shell/dataset-view';
+import { createViewPages, type StoredViewPages, type ViewPages } from '../../src/sync/view-pages';
+import { appendPage, createViewReader, laterRequest, readViewList, type ViewReader } from '../../src/sync/view-reader';
+import { createViewTags, type TableRef, type ViewSource, ViewSourceError, viewUrls } from '../../src/sync/view-source';
+
+import { syncSetup } from './helpers';
+
+// One dataset view as the screen reads it (CB-469 step 8), against a paging
+// fake of the view routes and a real cache.db for the stored pages: pages
+// follow the signed cursor and append; a stale cursor reopens the view and its
+// rows together; a reopen shows the stored pages at once and reconciles them by
+// the index (only changed and new keys looked up), never a full resync; offline
+// keeps the stored copy with its time; analytical tables and layouts the server
+// doesn't read yet open without rows.
+
+type Setup = Awaited<ReturnType<typeof syncSetup>>;
+const open: Setup[] = [];
+const readers: ViewReader[] = [];
+afterEach(async () => {
+    for (const reader of readers.splice(0)) {
+        reader.close();
+    }
+    for (const s of open.splice(0)) {
+        await s.close().catch(() => {});
+    }
+});
+
+const REF: TableRef = { datasetId: 'ds 1', table: 'bookings' };
+const VIEW: ViewDefinition = {
+    ...TABLE_FIXTURE.definition.view,
+    id: 'v_big',
+    query: { sort: [{ field: 'title', dir: 'asc' }] },
+    totals: undefined,
+    version: 1,
+};
+
+const pad = (n: number) => String(n).padStart(4, '0');
+const rowAt = (n: number, stamp = n + 1): ViewRow => ({
+    key: JSON.stringify(`b${pad(n)}`),
+    stamp: `g1.${stamp}`,
+    values: { title: `Booking ${pad(n)}`, amount: n },
+});
+
+/** The view routes over `count` rows, by keyset: a cursor names its offset and the view version it was read at. */
+function pagingServer(count: number) {
+    let rows = Array.from({ length: count }, (_, n) => rowAt(n));
+    let version = 1;
+    let analytical = false;
+    let layout = 'table';
+    let down = false;
+    const calls: Array<{ route: string; request?: unknown }> = [];
+    const view = () => ({ ...VIEW, version, layout });
+    const offsetOf = (cursor: string | undefined) => {
+        if (cursor === undefined) {
+            return 0;
+        }
+        const [, at, offset] = cursor.split(':');
+        if (Number(at) !== version) {
+            throw new ViewSourceError(
+                'cursor-stale',
+                'The view changed since this page was read.',
+                409,
+                'cursor_stale',
+            );
+        }
+        return Number(offset);
+    };
+    const offline = () => {
+        if (down) {
+            throw new ViewSourceError('offline', 'Network request failed');
+        }
+    };
+    const page = (request: ViewRowsRequest): ViewRowsPage => {
+        const from = offsetOf(request.cursor);
+        const limit = request.limit ?? 100;
+        const slice = rows.slice(from, from + limit);
+        return {
+            ...TABLE_FIXTURE.page,
+            viewId: VIEW.id,
+            viewVersion: version,
+            draftUsed: false,
+            rows: slice,
+            totals: undefined,
+            next: from + limit < rows.length ? `c:${version}:${from + limit}` : null,
+            truncated: false,
+            at: 1,
+        };
+    };
+    const source: ViewSource = {
+        live: true,
+        tags: createViewTags(),
+        async list(): Promise<ViewListResponse> {
+            offline();
+            calls.push({ route: 'list' });
+            return {
+                ...TABLE_FIXTURE.list,
+                table: { ...TABLE_FIXTURE.list.table, analytical },
+                views: [{ ...TABLE_FIXTURE.list.views[0]!, id: VIEW.id, version, layout }],
+                lastUsedViewId: VIEW.id,
+            };
+        },
+        async definition(): Promise<ViewDefinitionResponse> {
+            offline();
+            calls.push({ route: 'definition' });
+            return { ...TABLE_FIXTURE.definition, view: view() };
+        },
+        async rows(_ref, _viewId, request) {
+            offline();
+            calls.push({ route: 'rows', request });
+            return page(request);
+        },
+        async index(_ref, viewId, request: ViewIndexRequest) {
+            offline();
+            calls.push({ route: 'index', request });
+            const from = offsetOf(request.cursor);
+            const limit = request.limit ?? 5000;
+            const slice = rows.slice(from, from + limit);
+            return {
+                schema: 1,
+                viewId,
+                viewVersion: version,
+                datasetToken: 'g1.999',
+                entries: slice.map((row) => ({ key: row.key, stamp: row.stamp ?? '' })),
+                next: from + limit < rows.length ? `c:${version}:${from + limit}` : null,
+            };
+        },
+        async lookup(_ref, keys) {
+            offline();
+            calls.push({ route: 'lookup', request: keys });
+            const wanted = new Set(keys);
+            return {
+                schema: 1,
+                token: 'g1.999',
+                rows: rows.filter((row) => wanted.has(row.key)),
+                users: {},
+                files: {},
+            };
+        },
+    } as unknown as ViewSource;
+    return {
+        source,
+        calls,
+        set rows(next: ViewRow[]) {
+            rows = next;
+        },
+        get rows() {
+            return rows;
+        },
+        bump() {
+            version++;
+        },
+        analytical(on: boolean) {
+            analytical = on;
+        },
+        layout(next: string) {
+            layout = next;
+        },
+        down(on: boolean) {
+            down = on;
+        },
+    };
+}
+
+async function storedPages(): Promise<ViewPages> {
+    const s = await syncSetup();
+    open.push(s);
+    return createViewPages({ db: s.db, fetch: s.authed });
+}
+
+function reader(source: ViewSource, pages: ViewPages | null, timeZone = 'America/New_York') {
+    const made = createViewReader({
+        source,
+        pages,
+        ref: REF,
+        viewId: VIEW.id,
+        timeZone,
+        request: (view, layout) => firstRequest(view, layout, null),
+        now: () => 1_800_000_000_000,
+    });
+    readers.push(made);
+    return made;
+}
+
+const keysOf = (made: ViewReader) => made.state().page?.rows.map((row) => row.key) ?? [];
+
+describe('paging a view', () => {
+    it('reads the first page, then follows the cursor a page at a time to the end', async () => {
+        const server = pagingServer(250);
+        const made = reader(server.source, null);
+        await made.open();
+        expect(made.state()).toMatchObject({ from: 'live', opening: false, error: null });
+        expect(keysOf(made)).toHaveLength(100);
+        await made.more();
+        await made.more();
+        expect(keysOf(made)).toEqual(server.rows.map((row) => row.key));
+        expect(made.state().page?.next).toBeNull();
+        // At the end, more asks nothing.
+        const asked = server.calls.length;
+        await made.more();
+        expect(server.calls).toHaveLength(asked);
+        const later = server.calls.filter((c) => c.route === 'rows').slice(1);
+        expect(later.map((c) => c.request)).toEqual([
+            { schema: 1, cursor: 'c:1:100', limit: 100 },
+            { schema: 1, cursor: 'c:1:200', limit: 100 },
+        ]);
+    });
+
+    it('sends a later page its cursor with the first read’s size and range, never around', () => {
+        expect(laterRequest({ schema: 1, around: 'today', limit: 50 }, 'c1')).toEqual({
+            schema: 1,
+            cursor: 'c1',
+            limit: 50,
+        });
+        expect(laterRequest({ schema: 1, range: { from: '2026-11-01', to: '2026-11-30' } }, 'c2')).toEqual({
+            schema: 1,
+            cursor: 'c2',
+            range: { from: '2026-11-01', to: '2026-11-30' },
+        });
+    });
+
+    it('appends a page once per key and group, keeping the first page’s totals and groups', () => {
+        const first = { ...TABLE_FIXTURE.page, rows: [rowAt(0), rowAt(1)], next: 'c', totals: { amount: 1 } };
+        const merged = appendPage(first, { ...TABLE_FIXTURE.page, rows: [rowAt(1), rowAt(2)], next: null });
+        expect(merged.rows.map((row) => row.key)).toEqual([rowAt(0).key, rowAt(1).key, rowAt(2).key]);
+        expect(merged.totals).toEqual({ amount: 1 });
+        expect(merged.next).toBeNull();
+    });
+
+    it('reopens the view and its rows together when a cursor went stale', async () => {
+        const server = pagingServer(250);
+        const made = reader(server.source, null);
+        await made.open();
+        await made.more();
+        expect(keysOf(made)).toHaveLength(200);
+        server.bump();
+        server.calls.length = 0;
+        await made.more();
+        expect(server.calls.map((c) => c.route)).toEqual(['rows', 'list', 'definition', 'rows']);
+        expect(server.calls[3]?.request).toEqual({ schema: 1, limit: 100 });
+        expect(made.state()).toMatchObject({ more: 'idle', error: null, from: 'live' });
+        expect(made.state().definition?.view.version).toBe(2);
+        expect(keysOf(made)).toHaveLength(100);
+    });
+
+    it('says a page that didn’t come, and tries again', async () => {
+        const server = pagingServer(250);
+        const made = reader(server.source, null);
+        await made.open();
+        server.down(true);
+        await made.more();
+        expect(made.state()).toMatchObject({ more: 'failed', error: { kind: 'offline' } });
+        expect(keysOf(made)).toHaveLength(100);
+        server.down(false);
+        await made.more();
+        expect(made.state().more).toBe('idle');
+        expect(keysOf(made)).toHaveLength(200);
+    });
+});
+
+describe('stored pages and reconcile', () => {
+    it('keeps every page read, and reopens offline on them with their time', async () => {
+        const pages = await storedPages();
+        const server = pagingServer(250);
+        const first = reader(server.source, pages);
+        await first.open();
+        await first.more();
+        await pages.flush();
+        first.close();
+
+        server.down(true);
+        const again = reader(server.source, pages);
+        await again.open();
+        expect(again.state()).toMatchObject({
+            from: 'stored',
+            storedAt: 1_800_000_000_000,
+            opening: false,
+            error: { kind: 'offline' },
+        });
+        expect(keysOf(again)).toEqual(server.rows.slice(0, 200).map((row) => row.key));
+        expect(again.state().list?.views[0]?.id).toBe(VIEW.id);
+    });
+
+    it('reconciles a reopen by the index as deep as it holds: only changed and new keys are looked up', async () => {
+        const pages = await storedPages();
+        const server = pagingServer(250);
+        const first = reader(server.source, pages);
+        await first.open();
+        await first.more();
+        await pages.flush();
+        first.close();
+
+        // Elsewhere: two rows changed, one deleted, one new in the first 200.
+        const rows = [...server.rows];
+        rows[3] = { ...rowAt(3, 900), values: { title: 'Booking 0003', amount: 33 } };
+        rows[150] = rowAt(150, 901);
+        rows.splice(10, 1);
+        rows.splice(20, 0, { key: '"b0019a"', stamp: 'g1.902', values: { title: 'Booking 0019a', amount: 0 } });
+        server.rows = rows;
+        server.calls.length = 0;
+
+        const again = reader(server.source, pages);
+        await again.open();
+        const routes = server.calls.map((c) => c.route);
+        expect(routes).toEqual(['list', 'definition', 'index', 'lookup']);
+        expect(server.calls[2]?.request).toEqual({ schema: 1, limit: 200 });
+        expect(server.calls[3]?.request).toEqual(['"b0003"', '"b0019a"', '"b0150"']);
+        expect(again.state().reconciled).toEqual({ kept: 197, fetched: 3, dropped: 1 });
+        expect(keysOf(again)).toEqual(rows.slice(0, 200).map((row) => row.key));
+        expect(again.state().page?.rows[3]?.values.amount).toBe(33);
+        // Paging goes on from the index's cursor at that depth.
+        expect(again.state().page?.next).toBe('c:1:200');
+        await again.more();
+        expect(keysOf(again)).toEqual(rows.map((row) => row.key));
+    });
+
+    it('reads the first page again when the definition changed, or the copy was read in another zone', async () => {
+        const pages = await storedPages();
+        const server = pagingServer(250);
+        const first = reader(server.source, pages);
+        await first.open();
+        await pages.flush();
+        first.close();
+
+        server.bump();
+        server.calls.length = 0;
+        const changed = reader(server.source, pages);
+        await changed.open();
+        expect(server.calls.map((c) => c.route)).toEqual(['list', 'definition', 'rows']);
+        await pages.flush();
+        changed.close();
+
+        server.calls.length = 0;
+        const elsewhere = reader(server.source, pages, 'Europe/Madrid');
+        await elsewhere.open();
+        expect(server.calls.map((c) => c.route)).toEqual(['list', 'definition', 'rows']);
+    });
+
+    it('seeds the source’s ETags from the stored copy, so an unchanged list or definition is a 304', async () => {
+        const pages = await storedPages();
+        const stored: StoredViewPages = {
+            v: 1,
+            timeZone: 'UTC',
+            request: { schema: 1, limit: 100 },
+            list: TABLE_FIXTURE.list,
+            listTag: 'W/"l1"',
+            definition: TABLE_FIXTURE.definition,
+            definitionTag: 'W/"d1"',
+            page: TABLE_FIXTURE.page,
+            storedAt: 5,
+        };
+        await pages.put(REF, VIEW.id, stored);
+        const tags = createViewTags();
+        const source = { ...pagingServer(1).source, tags };
+        const made = reader(
+            { ...source, list: () => Promise.reject(new ViewSourceError('offline', 'x')) },
+            pages,
+            'UTC',
+        );
+        await made.open();
+        expect(tags.get(viewUrls(REF).list)?.etag).toBe('W/"l1"');
+        expect(tags.get(viewUrls(REF).definition(VIEW.id))?.etag).toBe('W/"d1"');
+    });
+
+    it('drops a stored view the server says is gone', async () => {
+        const pages = await storedPages();
+        const server = pagingServer(10);
+        const first = reader(server.source, pages);
+        await first.open();
+        await pages.flush();
+        first.close();
+        const gone = reader(
+            {
+                ...server.source,
+                definition: () =>
+                    Promise.reject(new ViewSourceError('gone', 'View not found.', 404, 'dataspace.view_not_found')),
+            },
+            pages,
+        );
+        await gone.open();
+        expect(gone.state()).toMatchObject({ page: null, error: { kind: 'gone' } });
+        await pages.flush();
+        expect(await pages.read(REF, VIEW.id)).toBeNull();
+    });
+});
+
+describe('what a workspace doesn’t read yet', () => {
+    it('opens an analytical table’s view without asking for rows', async () => {
+        const server = pagingServer(10);
+        server.analytical(true);
+        const made = reader(server.source, null);
+        await made.open();
+        expect(made.state()).toMatchObject({ unavailable: 'analytical', page: null, error: null });
+        expect(server.calls.map((c) => c.route)).toEqual(['list', 'definition']);
+    });
+
+    it('opens a layout the server doesn’t read rows of as unavailable, the fixtures’ every layout as usual', async () => {
+        const server = pagingServer(10);
+        server.layout('board');
+        const made = reader(server.source, null);
+        await made.open();
+        expect(made.state()).toMatchObject({ unavailable: 'layout' });
+        expect(server.calls.some((c) => c.route === 'rows')).toBe(false);
+        const preview = reader({ ...server.source, live: false }, null);
+        await preview.open();
+        expect(preview.state().unavailable).toBeNull();
+    });
+
+    it('takes an analytical refusal of a read as unavailable, not as an error', async () => {
+        const server = pagingServer(10);
+        const made = reader(
+            {
+                ...server.source,
+                rows: () =>
+                    Promise.reject(new ViewSourceError('analytical', 'analytical', 400, 'dataspace.view_analytical')),
+            },
+            null,
+        );
+        await made.open();
+        expect(made.state()).toMatchObject({ unavailable: 'analytical', error: null });
+    });
+});
+
+describe('a table’s list of views', () => {
+    it('keeps the list, shows the stored one offline, and none from a server without the routes', async () => {
+        const pages = await storedPages();
+        const server = pagingServer(1);
+        expect(await readViewList(server.source, pages, REF, () => 7)).toMatchObject({ from: 'live' });
+        await pages.flush();
+        server.down(true);
+        expect(await readViewList(server.source, pages, REF)).toMatchObject({
+            from: 'stored',
+            storedAt: 7,
+            error: { kind: 'offline' },
+        });
+        const notServed = {
+            ...server.source,
+            list: () => Promise.reject(new ViewSourceError('not-served', 'x', 404, 'flags.unavailable')),
+        };
+        expect(await readViewList(notServed, pages, REF)).toMatchObject({ list: null, from: 'none' });
+        const gone = { ...server.source, list: () => Promise.reject(new ViewSourceError('gone', 'x', 404, 'x')) };
+        expect(await readViewList(gone, pages, REF)).toMatchObject({ list: null });
+        await pages.flush();
+        expect(await pages.readList(REF)).toBeNull();
+    });
+});

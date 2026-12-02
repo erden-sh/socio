@@ -10,6 +10,7 @@ import { cx } from './cx';
 import type { EmptyFill } from './empty-state';
 import { GroupedPage, useGroupedColor } from './grouped';
 import { keyboardFollow, keyboardScroll } from './keyboard-scroll';
+import { nearEnd, type ScrollMetrics } from './near-end';
 import { fillCovers, keyboardInset, uikitInsets } from './screen-insets';
 
 // A screen's frame: the scheme's screen color edge to edge, its content inside
@@ -52,6 +53,8 @@ export interface ScreenProps {
     readonly keyboardAware?: boolean;
     /** How far it has scrolled (its content offset), for a bar whose title comes in on scroll. */
     readonly onScrollY?: (y: number) => void;
+    /** Called as a scroll comes near the content's end (`nearEnd`): the next page of a long list. */
+    readonly onNearEnd?: () => void;
     /** An inset grouped page: the system's grouped background, its sections' rows on the grouped cell color. */
     readonly grouped?: boolean;
     /** Pull to refresh: a `RefreshControl` from `usePullToRefresh`, for a page that syncs. */
@@ -79,6 +82,7 @@ export function Screen({
     edges = ALL_EDGES,
     keyboardAware = true,
     onScrollY,
+    onNearEnd,
     grouped = false,
     refreshControl,
     barKeyboard,
@@ -124,12 +128,16 @@ export function Screen({
                     // first in the screen's first-child chain; set it here so it never depends on that.
                     // Under a native bar, UIKit insets it by the bar too (CB-420).
                     contentInsetAdjustmentBehavior={uikit || !edges.includes('bottom') ? 'automatic' : 'never'}
-                    {...(onScrollY === undefined
+                    {...(onScrollY === undefined && onNearEnd === undefined
                         ? {}
                         : {
                               scrollEventThrottle: 32,
-                              onScroll: (event: { nativeEvent: { contentOffset: { y: number } } }) =>
-                                  onScrollY(event.nativeEvent.contentOffset.y),
+                              onScroll: (event: { nativeEvent: ScrollMetrics }) => {
+                                  onScrollY?.(event.nativeEvent.contentOffset.y);
+                                  if (onNearEnd !== undefined && nearEnd(event.nativeEvent)) {
+                                      onNearEnd();
+                                  }
+                              },
                           })}
                 >
                     {children}

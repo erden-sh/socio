@@ -94,6 +94,65 @@ describe('the live view source', () => {
         });
     });
 
+    it('sends the device’s zone with every rows and index read, and none with the GETs', async () => {
+        const { fetch, sent } = fakeFetch((path) =>
+            path.includes('/index') ? json(TABLE_FIXTURE.sync!.index) : json(TABLE_FIXTURE.page),
+        );
+        const source = createLiveViewSource({ fetch, timeZone: 'America/Argentina/Buenos_Aires' });
+        await source.rows(ref, 'v_table', { schema: 1, limit: 100 });
+        await source.index(ref, 'v_table', { schema: 1, limit: 4 });
+        expect(sent.map((s) => s.path)).toEqual([
+            '/api/data/datasets/ds%201/tables/bookings/views/v_table/rows?timeZone=America%2FArgentina%2FBuenos_Aires',
+            '/api/data/datasets/ds%201/tables/bookings/views/v_table/index?timeZone=America%2FArgentina%2FBuenos_Aires',
+        ]);
+        expect(viewUrls(ref).list).toBe('/api/data/datasets/ds%201/tables/bookings/views?schema=1');
+    });
+
+    it('words every refused read by its status and code, never its text', async () => {
+        const kindOf = async (status: number, body: unknown) => {
+            const source = createLiveViewSource({ fetch: fakeFetch(() => json(body, status)).fetch });
+            return source.rows(ref, 'v_table', { schema: 1 }).then(
+                () => null,
+                (error: ViewSourceError) => [error.kind, error.code],
+            );
+        };
+        // The flag off answers as if the routes weren't there; a server before step 8 has no code.
+        expect(await kindOf(404, { error: 'This feature isn’t available to you.', code: 'flags.unavailable' })).toEqual(
+            ['not-served', 'flags.unavailable'],
+        );
+        expect(await kindOf(404, { error: 'View not found.', code: 'dataspace.view_not_found' })).toEqual([
+            'gone',
+            'dataspace.view_not_found',
+        ]);
+        expect(await kindOf(400, { error: 'x', code: 'dataspace.view_analytical', params: { table: 't' } })).toEqual([
+            'analytical',
+            'dataspace.view_analytical',
+        ]);
+        expect(await kindOf(400, { error: 'x', code: 'invalid', problems: [{ path: '$', message: 'x' }] })).toEqual([
+            'invalid',
+            'invalid',
+        ]);
+        for (const code of [
+            'dataspace.view_row_too_large',
+            'dataspace.view_index_incomplete',
+            'dataspace.view_key_too_long',
+        ]) {
+            expect(await kindOf(413, { error: 'x', code })).toEqual(['too-large', code]);
+        }
+        expect(await kindOf(400, { error: 'x', code: 'dataspace.view_no_stamps' })).toEqual([
+            'no-stamps',
+            'dataspace.view_no_stamps',
+        ]);
+        expect(await kindOf(403, { error: 'x', code: 'read_only' })).toEqual(['refused', 'read_only']);
+        expect(await kindOf(500, { error: 'x' })).toEqual(['failed', null]);
+        const offline = createLiveViewSource({
+            fetch: async () => {
+                throw new TypeError('Network request failed');
+            },
+        });
+        await expect(offline.list(ref)).rejects.toMatchObject({ kind: 'offline' });
+    });
+
     it('edits a cell as compare-and-set on shared’s route, a 409 bringing the conflict whole', async () => {
         const [edited] = WRITE_FIXTURES.rowWritten;
         const [conflict] = WRITE_FIXTURES.cellConflict;

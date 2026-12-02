@@ -166,8 +166,34 @@ export interface DatasetUpload {
 /** The field settings a save sends: `schema` is the source's. */
 export type FieldSave = Omit<FieldSettingsRequest, 'schema'>;
 
-/** Why a read failed, in terms a screen can word. */
-export type ViewSourceErrorKind = 'not-served' | 'cursor-stale' | 'refused' | 'failed';
+/**
+ * Why a read failed, in terms a screen can word:
+ * - `not-served`: a 404 with no code of the data routes' (a server before step 8, or the
+ *   `dataset-views` flag off: `flags.unavailable`);
+ * - `gone`: a 404 the data routes coded (`dataspace.view_not_found`, a dataset the person
+ *   no longer reads);
+ * - `cursor-stale`: `409 cursor_stale`, the view changed since its first page: read it again
+ *   from the top, its definition with it;
+ * - `analytical`: `dataspace.view_analytical`, an analytical table's views read no rows yet;
+ * - `invalid`: a 400 the read can't be sent as (`invalid`, a layout the server doesn't read yet);
+ * - `too-large`: a 413 (`dataspace.view_row_too_large`, `…view_index_incomplete`,
+ *   `…view_key_too_long`);
+ * - `no-stamps`: an index of a table without a key (`dataspace.view_no_stamps`): read it again;
+ * - `refused`: 403;
+ * - `offline`: no answer at all;
+ * - `failed`: anything else.
+ */
+export type ViewSourceErrorKind =
+    | 'not-served'
+    | 'gone'
+    | 'cursor-stale'
+    | 'analytical'
+    | 'invalid'
+    | 'too-large'
+    | 'no-stamps'
+    | 'refused'
+    | 'offline'
+    | 'failed';
 
 export class ViewSourceError extends Error {
     override name = 'ViewSourceError';
@@ -175,9 +201,25 @@ export class ViewSourceError extends Error {
         readonly kind: ViewSourceErrorKind,
         message: string,
         readonly status: number | null = null,
+        /** The server's `code`, when it sent one. */
+        readonly code: string | null = null,
     ) {
         super(message);
     }
+}
+
+/** The ETags a live source sends back: kept in memory, or seeded from a stored copy (view-pages.ts). */
+export interface ViewTags {
+    get(path: string): { readonly etag: string; readonly body: unknown } | undefined;
+    set(path: string, etag: string, body: unknown): void;
+}
+
+export function createViewTags(): ViewTags {
+    const held = new Map<string, { etag: string; body: unknown }>();
+    return {
+        get: (path) => held.get(path),
+        set: (path, etag, body) => void held.set(path, { etag, body }),
+    };
 }
 
 /** Which table of which dataset. */
@@ -189,6 +231,8 @@ export interface TableRef {
 export interface ViewSource {
     /** Whether this source reads the workspace (false: the fixtures). */
     readonly live: boolean;
+    /** The GETs' ETags, for a stored copy to keep and seed (the live source's only). */
+    readonly tags?: ViewTags;
     list(ref: TableRef): Promise<ViewListResponse>;
     definition(ref: TableRef, viewId: string): Promise<ViewDefinitionResponse>;
     rows(ref: TableRef, viewId: string, request: ViewRowsRequest): Promise<ViewRowsPage>;
@@ -225,12 +269,19 @@ export interface ViewSource {
     exportCsv(ref: TableRef, viewId: string, options: { useDraft?: boolean; name: string }): Promise<ExportResult>;
 }
 
-/** The view routes' URLs as the phone sends them: shared's `viewRoutes`, with the GETs' query strings. */
-export function viewUrls({ datasetId, table }: TableRef) {
+/**
+ * The view routes' URLs as the phone sends them: shared's `viewRoutes`, with the GETs' query
+ * strings, and the rows' and index's `timeZone` (the device's IANA zone: relative dates resolve in
+ * it, and a cursor holds to the zone its first page was read in).
+ */
+export function viewUrls({ datasetId, table }: TableRef, timeZone?: string) {
     const routes = viewRoutes(datasetId, table);
     const schema = `schema=${DATASET_VIEWS_SCHEMA}`;
+    const zone = timeZone === undefined ? '' : `?timeZone=${encodeURIComponent(timeZone)}`;
     return {
         ...routes,
+        rowsRead: (viewId: string) => `${routes.rowsPage(viewId)}${zone}`,
+        indexRead: (viewId: string) => `${routes.index(viewId)}${zone}`,
         list: `${routes.views}?${schema}`,
         definition: (viewId: string) => `${routes.view(viewId)}?${schema}`,
         changesSince: (since: string) => `${routes.changes}?since=${encodeURIComponent(since)}&${schema}`,
@@ -276,20 +327,42 @@ export function safeFileName(name: string): string {
 
 const NOT_SERVED = 'This server doesn’t serve dataset views yet.';
 
+/** The data routes' own codes: a 404 with one is the view or dataset gone, not the route. */
+const DATA_CODE = /^dataspace\./;
+
+/** What a refused read is, by its status and `code` alone (never the server's text). */
+export function readErrorOf(error: HttpError): ViewSourceError {
+    const { status, code = null } = error;
+    const kind: ViewSourceErrorKind =
+        status === 404
+            ? code !== null && DATA_CODE.test(code)
+                ? 'gone'
+                : 'not-served'
+            : status === 409 && code === 'cursor_stale'
+              ? 'cursor-stale'
+              : code === 'dataspace.view_analytical'
+                ? 'analytical'
+                : code === 'dataspace.view_no_stamps'
+                  ? 'no-stamps'
+                  : status === 413
+                    ? 'too-large'
+                    : status === 400 && code === 'invalid'
+                      ? 'invalid'
+                      : status === 403
+                        ? 'refused'
+                        : 'failed';
+    return new ViewSourceError(kind, kind === 'not-served' ? NOT_SERVED : error.message, status, code);
+}
+
 async function failure(error: unknown): Promise<never> {
     if (error instanceof HttpError) {
-        if (error.status === 404) {
-            throw new ViewSourceError('not-served', NOT_SERVED, 404);
-        }
-        if (error.status === 409 && error.code === 'cursor_stale') {
-            throw new ViewSourceError('cursor-stale', error.message, 409);
-        }
-        throw new ViewSourceError(error.status === 403 ? 'refused' : 'failed', error.message, error.status);
+        throw readErrorOf(error);
     }
     if (error instanceof ViewSourceError) {
         throw error;
     }
-    throw new ViewSourceError('failed', error instanceof Error ? error.message : String(error));
+    // No answer: the request never reached the server, or its body broke off.
+    throw new ViewSourceError('offline', error instanceof Error ? error.message : String(error));
 }
 
 /** A failed answer as `Refused`: its code, else the phone's for the status. */
@@ -343,16 +416,24 @@ function parsed<T, R>(schema: Schema<T>, status: number, body: unknown, then: (v
 export interface LiveViewSourceOptions {
     readonly fetch: AuthedFetch;
     readonly signal?: AbortSignal;
+    /** The device's IANA zone, sent with every rows and index read (`?timeZone=`). */
+    readonly timeZone?: string;
+    /** Where the GETs' ETags are kept; in memory by default. */
+    readonly tags?: ViewTags;
 }
 
 type Answer = { readonly ok: true; readonly status: number; readonly body: unknown; readonly response: Response };
 
 /** The contract's routes on the workspace (step 8 and later). */
-export function createLiveViewSource({ fetch, signal }: LiveViewSourceOptions): ViewSource {
-    const held = new Map<string, { etag: string; body: unknown }>();
+export function createLiveViewSource({
+    fetch,
+    signal,
+    timeZone,
+    tags = createViewTags(),
+}: LiveViewSourceOptions): ViewSource {
     async function get(path: string): Promise<unknown> {
         try {
-            const copy = held.get(path);
+            const copy = tags.get(path);
             const response = await fetch(
                 path,
                 copy === undefined ? undefined : { headers: { 'if-none-match': copy.etag } },
@@ -366,7 +447,7 @@ export function createLiveViewSource({ fetch, signal }: LiveViewSourceOptions): 
             const body = await readJson(response, signal);
             const etag = response.headers.get('etag');
             if (etag !== null) {
-                held.set(path, { etag, body });
+                tags.set(path, etag, body);
             }
             return body;
         } catch (error) {
@@ -420,14 +501,17 @@ export function createLiveViewSource({ fetch, signal }: LiveViewSourceOptions): 
 
     return {
         live: true,
+        tags,
         list: async (ref) => viewListResponse.parse(await get(viewUrls(ref).list)),
         definition: async (ref, viewId) => viewDefinitionResponse.parse(await get(viewUrls(ref).definition(viewId))),
         rows: async (ref, viewId, request) =>
             viewRowsPage.parse(
-                await post(viewUrls(ref).rowsPage(viewId), { ...request, schema: DATASET_VIEWS_SCHEMA }),
+                await post(viewUrls(ref, timeZone).rowsRead(viewId), { ...request, schema: DATASET_VIEWS_SCHEMA }),
             ),
         index: async (ref, viewId, request) =>
-            viewIndexPage.parse(await post(viewUrls(ref).index(viewId), { ...request, schema: DATASET_VIEWS_SCHEMA })),
+            viewIndexPage.parse(
+                await post(viewUrls(ref, timeZone).indexRead(viewId), { ...request, schema: DATASET_VIEWS_SCHEMA }),
+            ),
         lookup: async (ref, keys) =>
             rowLookup.parse(await post(viewUrls(ref).lookup, { schema: DATASET_VIEWS_SCHEMA, keys: [...keys] })),
         changes: async (ref, since) => rowChanges.parse(await get(viewUrls(ref).changesSince(since))),
