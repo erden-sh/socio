@@ -67,6 +67,12 @@ export const INTAKE_CARDS_TABLE = '_intake_cards';
 export const STAMP_SEQ_TABLE = '_stamp_seq';
 export const STAMP_GENERATIONS_TABLE = '_stamp_generations';
 export const STAMPS_PREFIX = '_stamps_';
+/**
+ * The rows people added from a view by `createId` (CB-451): a replay
+ * within a day answers the row it made. Written in the same transaction
+ * as the row, so a crash never leaves one without the other.
+ */
+export const STAMP_CREATES_TABLE = '_stamp_creates';
 /** Every write transaction takes the next stamp once, before its first change. */
 export const STAMP_BUMP = `UPDATE ${STAMP_SEQ_TABLE} SET value = value + 1 WHERE id = 1`;
 

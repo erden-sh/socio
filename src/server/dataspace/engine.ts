@@ -51,6 +51,15 @@ import {
 } from './analytics/declare.js';
 import type { BatchOutcome, BatchRun, QueryRunner } from './query-runner.js';
 import {
+    NothingWritten,
+    applyCellEdit,
+    applyRowCreate,
+    type CellEdit,
+    type CellEditOutcome,
+    type RowCreate,
+    type RowCreateOutcome,
+} from './row-edits.js';
+import {
     DELETED_PREFIX,
     HISTORY_PREFIX,
     INTAKE_CARDS_TABLE,
@@ -2004,6 +2013,54 @@ export class DatasetEngine {
             },
             options,
         );
+    }
+    /**
+     * One cell of one row as a compare-and-set (CB-451, a person's edit in a
+     * view, `row-edits.ts`): written as `writer`'s write only while the cell
+     * still holds what the client read. An edit that writes nothing (the
+     * row gone, the cell already at its value, or changed since) rolls back
+     * and takes no stamp.
+     */
+    editCell(path: string, table: string, edit: CellEdit, maxBytes: number, options: WriteOptions = {}) {
+        try {
+            return this.write(
+                path,
+                maxBytes,
+                (db, as) => {
+                    this.requireTable(db, table);
+                    return applyCellEdit(db, as, table, edit, this.rowidAlias(db, table));
+                },
+                options,
+            );
+        } catch (error) {
+            if (error instanceof NothingWritten) {
+                return error.outcome as CellEditOutcome;
+            }
+            throw error;
+        }
+    }
+    /**
+     * A person's new row (CB-451, `row-edits.ts`), as `writer`'s write: a
+     * taken key, or a create id that made a row within its day, writes
+     * nothing.
+     */
+    createRow(path: string, table: string, create: RowCreate, maxBytes: number, options: WriteOptions = {}) {
+        try {
+            return this.write(
+                path,
+                maxBytes,
+                (db, as) => {
+                    this.requireTable(db, table);
+                    return applyRowCreate(db, as, table, create, this.rowidAlias(db, table));
+                },
+                options,
+            );
+        } catch (error) {
+            if (error instanceof NothingWritten) {
+                return error.outcome as RowCreateOutcome;
+            }
+            throw error;
+        }
     }
     /**
      * Deletes a table (CB-229): it is renamed `_deleted_<at>_<name>` in the
