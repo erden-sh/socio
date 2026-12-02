@@ -1501,6 +1501,32 @@ it('drops an edit still waiting when the session ends, and reopens a view whose 
     expect(host.querySelectorAll('tbody tr[data-key]')).toHaveLength(1);
 });
 
+it('opens a view again when someone saved it between its definition and its first rows', async () => {
+    stubRoutes();
+    const plain = replies['GET /api/data/datasets/d1/tables/deals/views/v1']![0]!;
+    replies['GET /api/data/datasets/d1/tables/deals/views/v1'] = [
+        plain,
+        {
+            status: 200,
+            body: {
+                schema: 1,
+                view: view({ version: 4, query: { filter: { field: 'stage', op: 'is', value: 'won' } } }),
+                skipped: [],
+                fields: FIELDS,
+            } satisfies ViewDefinitionResponse,
+        },
+    ];
+    // Version 3 is read, then the rows come from version 4 (saved in between).
+    replies['POST /api/data/datasets/d1/tables/deals/views/v1/rows'] = [
+        { status: 200, body: page({ viewVersion: 4, rows: [row(1)] }) },
+        { status: 200, body: page({ viewVersion: 4, rows: [row(1)] }) },
+    ];
+    render(<TableView datasetId="d1" table="deals" />);
+    const filterTool = () => host.querySelector('[data-tool="Filter"]')?.textContent?.trim();
+    await until(() => filterTool() === 'Filter1' && !!host.querySelector('tbody tr[data-key]'), 'version 4, as one');
+    expect(calls.filter((c) => c.method === 'GET' && c.path.split('?')[0]!.endsWith('/views/v1'))).toHaveLength(2);
+});
+
 it('reads a field’s new units when its settings are saved on the page, before the next edit', async () => {
     stubRoutes();
     const filtered = view({ query: { filter: { field: 'amount', op: 'gte', value: 1250 } } });

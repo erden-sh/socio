@@ -363,9 +363,13 @@ export const TableView = onDemand(
         }, [routes]);
 
         // `open`, for a rows read that finds the view changed (it is defined after `readRows`).
-        const reopen = useRef<(id: string) => Promise<void>>(undefined);
+        const reopen = useRef<(id: string, retried?: boolean) => Promise<void>>(undefined);
+        /**
+         * Reads a page of rows. A first page carries `shown`, the definition the editors show:
+         * the stored version, and whether the person's draft is in it.
+         */
         const readRows = useCallback(
-            async (id: string, cursor?: string) => {
+            async (id: string, cursor?: string, shown?: { version: number; draft: boolean; retried?: boolean }) => {
                 // A read for a view already left (after a save's await, say) must not take
                 // the turn from the view on screen, or both answers are dropped.
                 if (showing.current !== id) {
@@ -399,6 +403,14 @@ export const TableView = onDemand(
                     return;
                 }
                 const read = parsed.data;
+                // Saved by someone else between the definition and the rows: the rows were read
+                // by a definition the editors don't show. Open both again, together (once: a
+                // second mismatch is shown as read rather than reopened again and again).
+                if (shown && !shown.retried && !shown.draft && !read.draftUsed && read.viewVersion !== shown.version) {
+                    toast.info(latest.current.t('dataspace.views:changed'));
+                    void reopen.current?.(id, true);
+                    return;
+                }
                 // A later page carries only its own rows' names and no groups or totals:
                 // keep the first page's, add the names, and take the new cursor.
                 setRows((before) =>
@@ -420,7 +432,7 @@ export const TableView = onDemand(
         );
 
         const open = useCallback(
-            async (id: string) => {
+            async (id: string, retried?: boolean) => {
                 flushDraft();
                 const epoch = ++opened.current;
                 showing.current = id;
@@ -459,7 +471,11 @@ export const TableView = onDemand(
                 }
                 setDefinition(parsed.data);
                 setWorking(parsed.data.draft?.definition ?? parsed.data.view);
-                await readRows(id);
+                await readRows(id, undefined, {
+                    version: parsed.data.view.version,
+                    draft: parsed.data.draft !== undefined,
+                    retried,
+                });
             },
             [routes, readRows, fail, flushDraft, keyOf],
         );
@@ -640,7 +656,7 @@ export const TableView = onDemand(
             if (opened.current !== epoch) {
                 return;
             }
-            await readRows(viewId);
+            await readRows(viewId, undefined, { version: saved.version, draft: false });
         };
 
         /** Take theirs: drop the draft and show the view as it is now. */
