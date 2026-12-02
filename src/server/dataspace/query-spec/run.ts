@@ -147,6 +147,8 @@ export class SpecRunner {
         body: SpecRunBody,
         surface: SpecQueryTiming['surface'] = 'view',
         asker: SpecQueryTiming['asker'] = 'person',
+        /** The time relative dates resolve at, when a caller fixed it (a dataset view's paged read, CB-451). */
+        at?: number,
     ): Promise<SpecResult | SpecRunRefusal> {
         const started = this.now();
         const input = withParams(body.spec, body.params);
@@ -204,7 +206,7 @@ export class SpecRunner {
             fields: specFields(table.columns, settings),
             table: { name: table.name, columns: table.columns },
             timeZone,
-            now: started,
+            now: at ?? started,
             me: userId,
             people,
             ...(engine === 'duckdb' ? { dialect: DUCKDB } : {}),
@@ -433,7 +435,7 @@ export function shapeResult(
                 values[g.name] = groupValue(g, scalar(row[keyCount + plan.fields.length + i]));
             });
             const keyValues = row.slice(0, keyCount).map((v) => scalar(v) as KeyValue);
-            const key = plan.keys.length ? rowKey(keyValues) : rowidKey(Number(keyValues[0]));
+            const key = plan.keys.length ? rowKey(keyValues) : rowidKey(keyValues[0] as number | string);
             return { key, values };
         });
         const count = raw.rows.length ? Number(raw.rows[0]![raw.columns.length - 1] ?? 0) : 0;

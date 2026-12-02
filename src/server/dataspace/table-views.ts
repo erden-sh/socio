@@ -1,0 +1,1310 @@
+/**
+ * Dataset views, table layout (CB-451, build step 8): the routes of the
+ * native view contract (`@socio/shared/dataset-views/contract`) over one
+ * table of a dataset, for the person asking.
+ *
+ * - **Definitions** live in the app database (`data_views`): shared views
+ *   (`dataset`), saved by people who may write the dataset, and anyone's
+ *   personal views. Every table also has the implicit `default` view,
+ *   never stored. A person's draft of a view is theirs alone
+ *   (`data_view_drafts`). Saving refuses (every problem, with its path);
+ *   loading forgives (a part that no longer fits its table is skipped and
+ *   listed in `skipped`).
+ * - **Saving for everyone** is a version check: a save from an older
+ *   version answers `409 view_conflict` with the current definition and
+ *   `diffViews`; nothing is merged and nothing is overwritten silently.
+ * - **Rows** compile through the query spec compiler (`compileSpec`) and run
+ *   through the data space's read-only query as the person, so their own
+ *   access always applies. Pages go by keyset on the view's order then
+ *   the key, with cursors this server signs; every row carries its stamp.
+ *
+ * Only the table layout reads rows here; other layouts, cell edits, new
+ * rows and exports are later steps.
+ */
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+
+import { DataError } from '@socio/foundation/dataspace/data-error';
+import type { CellValue, QueryResult, TableInfo } from '@socio/shared/data-types';
+import { NUMBER_KINDS, type FieldKind, type FieldSetting } from '@socio/shared/dataset-query/kinds';
+import type { SpecResult } from '@socio/shared/dataset-query/result';
+import type { FilterNode, QueryMeasure, QuerySpec, SpecProblem } from '@socio/shared/dataset-query/spec';
+import { QUERY_SPEC_LIMITS, specPath } from '@socio/shared/dataset-query/spec';
+import {
+    diffViews,
+    rowLookupRequest,
+    rowsLimit,
+    VIEW_READ_LIMITS,
+    VIEW_WRITE_CODES,
+    viewCreateRequest,
+    viewDraftRequest,
+    viewIndexRequest,
+    viewRowsRequest,
+    viewSaveRequest,
+    type Cell,
+    type FieldDisplay,
+    type InvalidWrite,
+    type RowLookup,
+    type ViewConflict,
+    type ViewDefinitionResponse,
+    type ViewDraftSaved,
+    type ViewGroup,
+    type ViewIndexPage,
+    type ViewListResponse,
+    type ViewRights,
+    type ViewRow,
+    type ViewRowsPage,
+    type ViewSaved,
+    type ViewSummary,
+    type ViewUser,
+    type WriteRefusal,
+} from '@socio/shared/dataset-views/contract';
+import {
+    VIEW_TOTAL_OPS,
+    viewDefinition,
+    viewDefinitionProblems,
+    type ViewDefinition,
+    type ViewQuery,
+} from '@socio/shared/dataset-views/definition';
+import { UNKNOWN_OPTION } from '@socio/shared/dataset-views/format';
+import { resolveCompact, visibleFields } from '@socio/shared/dataset-views/presentation';
+import {
+    answerSchema,
+    DATASET_VIEWS_SCHEMA,
+    parseRowKey,
+    parseStamp,
+    rowidKey,
+    rowKey,
+    type KeyValue,
+} from '@socio/shared/dataset-views/schema';
+import { canonicalJson } from '@socio/shared/jcs';
+
+import type { StoredDraft, StoredView, ViewRepository } from './domain/repositories.js';
+import { checkSpec, specFields } from './query-spec/check.js';
+import { compileSpec, type AfterValue, type SqlParam } from './query-spec/compile.js';
+import { identifier } from './sql.js';
+
+/** The implicit view's id, in every route. */
+export const DEFAULT_VIEW_ID = 'default';
+const DEFAULT_VIEW_NAME = 'All rows';
+
+/** One table as the person asking may see it. */
+export interface ViewTable {
+    dataset: { id: string; name: string; spaceId: string | null; version: number };
+    table: TableInfo;
+    /** Every field in column order, then (for people who may save) settings whose column is gone. */
+    fields: FieldDisplay[];
+    /** The field settings the spec compiler reads. */
+    settings: FieldSetting[];
+    rights: ViewRights;
+}
+
+/** What the views read and write, always as the person asking. */
+export interface TableViewSources {
+    /** The table, through `DataSpace.readable` (the data space's own 404 otherwise). */
+    table(userId: string, datasetId: string, table: string): ViewTable;
+    /** The data space's read-only query as the person, capped at `maxRows` (and its own caps). */
+    query(userId: string, datasetId: string, sql: string, params: SqlParam[], maxRows: number): Promise<QueryResult>;
+    /** Some live rows' stamps by wire key, and the sync token they were read at. */
+    stamps(
+        datasetId: string,
+        table: string,
+        keys: ReadonlyArray<readonly KeyValue[]>,
+    ): {
+        token: string;
+        stamps: Map<string, string>;
+        /** The key columns in key order: a row key's values come in this order. */
+        keys: string[];
+        /** The table's rowid alias; none for a WITHOUT ROWID table. */
+        rowid?: string;
+    };
+    /** An aggregate spec run as the person (`POST /api/data/specs/run`'s runner), relative dates as of `at`. */
+    aggregate(userId: string, spec: QuerySpec, timeZone: string, at: number): Promise<SpecResult>;
+    /** The workspace's people, deactivated ones too. */
+    people(): ReadonlyArray<{ id: string; name: string; active: boolean }>;
+    audit(
+        userId: string,
+        datasetId: string,
+        action: string,
+        outcome: 'ok' | 'denied',
+        target: string,
+        detail?: string,
+    ): void;
+    /** The key cursors are signed with. */
+    cursorKey: Uint8Array;
+    now?(): number;
+}
+
+/** A refusal in the contract's shape (`WriteRefusal`, `InvalidWrite`, `ViewConflict`), with its status. */
+export class ViewRefusal extends Error {
+    constructor(
+        readonly status: 400 | 403 | 404 | 409,
+        readonly body: WriteRefusal,
+    ) {
+        super(body.error);
+        this.name = 'ViewRefusal';
+    }
+}
+
+const invalid = (problems: SpecProblem[]): ViewRefusal =>
+    new ViewRefusal(400, {
+        error: problems[0]?.message ?? 'Invalid request.',
+        code: VIEW_WRITE_CODES.invalid,
+        problems: problems.map((p) => ({ path: p.path, message: p.message })),
+    } satisfies InvalidWrite);
+
+/** Zod's issues as problems with JSON paths, under `prefix` (`$.definition`). */
+const issues = (error: { issues: ReadonlyArray<{ path: PropertyKey[]; message: string }> }): SpecProblem[] =>
+    error.issues.map((issue) => ({ path: specPath(issue.path as Array<string | number>), message: issue.message }));
+const under = (prefix: string, problems: SpecProblem[]) =>
+    problems.map((p) => ({ ...p, path: `${prefix}${p.path.slice(1)}` }));
+
+const notFound = () => new DataError('View not found.', 404, 'dataspace.view_not_found');
+/**
+ * A row's wire key: its key values (`rowKey`) when they name it; its rowid
+ * (`r:<n>`) when they can't: a NULL key value (SQLite lets rows share one,
+ * and changes leave them to full reads), binary data, an integer past 2^53
+ * (it reads back as text, so it would name a text key too), or a key too
+ * long to send back. Such rows have no stamp; a lookup reads them by rowid.
+ * `types` are the key values' SQLite types (`typeof()`).
+ */
+function rowName(keyed: boolean, values: readonly KeyValue[], rowid: unknown, types: readonly unknown[]): string {
+    // A binary key value reaches the wire as { $blob: true }: it names no one row.
+    if (
+        keyed &&
+        values.every(
+            (v, i) => v !== null && typeof v !== 'object' && !(typeof v === 'string' && types[i] === 'integer'),
+        )
+    ) {
+        const key = rowKey(values as KeyValue[]);
+        if (key.length <= VIEW_READ_LIMITS.key) {
+            return key;
+        }
+    }
+    // A rowid past 2^53 reads back as its digits (an INTEGER PRIMARY KEY is the rowid).
+    if (
+        typeof rowid !== 'number' &&
+        typeof rowid !== 'bigint' &&
+        !(typeof rowid === 'string' && /^-?\d+$/.test(rowid))
+    ) {
+        // Only a WITHOUT ROWID table (whose keys are never NULL) gets here.
+        throw new DataError(
+            'A row’s key can’t be sent (it is too long, or binary data): a view can’t name the row.',
+            413,
+            'dataspace.view_key_too_long',
+        );
+    }
+    return rowidKey(rowid as number | bigint | string);
+}
+
+/**
+ * A measure name the query doesn't already use for a grouping or its
+ * segment (a spec refuses a measure named as either): `base`, else `base_1`…
+ */
+function freeName(base: string, query: ViewQuery): string {
+    const taken = new Set<string>([
+        ...(query.groupBy ?? []).flatMap((g) => ('field' in g ? [g.field] : [])),
+        ...[query.segments ?? []].flat().map((segment) => segment.name),
+    ]);
+    let name = base;
+    for (let i = 1; taken.has(name); i++) {
+        name = `${base}_${i}`;
+    }
+    return name;
+}
+
+/** Whether a field's column is declared BLOB (a binary key has kind `id`, not `blob`). */
+const binary = (t: ViewTable, name: string) =>
+    t.table.columns.some((c) => c.name === name && c.type.toUpperCase() === 'BLOB');
+
+/** A field a view can show: a live column that holds no binary data, by kind or by type. */
+const showable = (t: ViewTable, f: FieldDisplay) => !f.missing && f.kind !== 'blob' && !binary(t, f.field);
+
+/** A table with no key whose columns hide every rowid alias: nothing names its rows. */
+const noRowid = (t: ViewTable) =>
+    new DataError(
+        `“${t.table.name}” has no key and its columns hide the rowid: a view can’t tell its rows apart.`,
+        400,
+        'dataspace.view_no_rowid',
+        { table: t.table.name },
+    );
+/** `409 cursor_stale`: the definition changed since the page; the client reads from the top. */
+const stale = () =>
+    new ViewRefusal(409, {
+        error: 'The view changed since this page was read: read it again from the top.',
+        code: 'cursor_stale',
+    });
+
+/** A blob never leaves the server. */
+const cell = (value: CellValue | undefined): Cell =>
+    value === undefined ? null : value !== null && typeof value === 'object' ? { $blob: true } : value;
+
+// Cursors ------------------------------------------------------------------------
+
+/** What a cursor holds: whose read of which view it continues, and the last row's sort values. */
+interface CursorState {
+    user: string;
+    dataset: string;
+    table: string;
+    view: string;
+    version: number;
+    /** The effective definition's hash: another one makes the cursor stale. */
+    hash: string;
+    /** The sync token of the read's first page: every page answers it. */
+    token: string;
+    /** The read's first page's time: relative dates resolve the same on every page. */
+    now: number;
+    after: AfterValue[];
+}
+
+const isAfterValue = (x: unknown) =>
+    x === null ||
+    typeof x === 'string' ||
+    typeof x === 'number' ||
+    (typeof x === 'object' &&
+        Object.keys(x).length === 1 &&
+        ((typeof (x as { blob?: unknown }).blob === 'string' &&
+            /^(?:[0-9a-f]{2})*$/.test((x as { blob: string }).blob)) ||
+            (typeof (x as { int?: unknown }).int === 'string' && /^-?\d{1,19}$/.test((x as { int: string }).int))));
+
+const b64 = (bytes: Uint8Array | string) => Buffer.from(bytes).toString('base64url');
+
+function signCursor(key: Uint8Array, state: CursorState): string {
+    const body = b64(
+        JSON.stringify([
+            state.user,
+            state.dataset,
+            state.table,
+            state.view,
+            state.version,
+            state.hash,
+            state.token,
+            state.now,
+            state.after,
+        ]),
+    );
+    return `${body}.${b64(createHmac('sha256', key).update(body).digest())}`;
+}
+
+/** A cursor this server signed, or undefined for anything else. */
+function readCursor(key: Uint8Array, text: string): CursorState | undefined {
+    const dot = text.indexOf('.');
+    if (dot < 1) {
+        return undefined;
+    }
+    const body = text.slice(0, dot);
+    const sent = Buffer.from(text.slice(dot + 1), 'base64url');
+    const mac = createHmac('sha256', key).update(body).digest();
+    if (sent.length !== mac.length || !timingSafeEqual(sent, mac)) {
+        return undefined;
+    }
+    try {
+        const v = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as unknown;
+        if (
+            !Array.isArray(v) ||
+            v.length !== 9 ||
+            !v.slice(0, 4).every((x) => typeof x === 'string') ||
+            !Number.isInteger(v[4]) ||
+            typeof v[5] !== 'string' ||
+            typeof v[6] !== 'string' ||
+            !Number.isSafeInteger(v[7]) ||
+            !Array.isArray(v[8]) ||
+            !v[8].every(isAfterValue)
+        ) {
+            return undefined;
+        }
+        const [user, dataset, table, view, version, hash, token, now, after] = v as [
+            string,
+            string,
+            string,
+            string,
+            number,
+            string,
+            string,
+            number,
+            AfterValue[],
+        ];
+        return { user, dataset, table, view, version, hash, token, now, after };
+    } catch {
+        return undefined;
+    }
+}
+
+// The service --------------------------------------------------------------------
+
+/** A view as resolved for one person: its definition, their draft of it, and the stored row. */
+interface Resolved {
+    view: ViewDefinition;
+    stored?: StoredView;
+    draft?: StoredDraft;
+}
+
+/** The query a definition runs, with the parts that no longer fit skipped. */
+interface Effective {
+    query: ViewQuery;
+    totals: Array<[string, string]>;
+    skipped: Array<{ path: string; message: string }>;
+}
+
+export class TableViews {
+    private now: () => number;
+
+    constructor(
+        private repo: ViewRepository,
+        private sources: TableViewSources,
+    ) {
+        this.now = sources.now ?? Date.now;
+    }
+
+    /** `GET …/views`: the table's fields, the person's rights and the views they can see. */
+    list(userId: string, datasetId: string, table: string, schema: unknown): ViewListResponse {
+        const t = this.sources.table(userId, datasetId, table);
+        const drafts = new Set(this.repo.draftsOf(t.dataset.id, t.table.name, userId).map((d) => d.viewId));
+        const summary = (view: ViewDefinition): ViewSummary => ({
+            id: view.id,
+            name: view.name,
+            layout: view.layout,
+            visibility: view.visibility,
+            version: view.version,
+            hasDraft: drafts.has(view.id),
+        });
+        const stored = this.visible(t, userId);
+        const views = [
+            summary(this.defaultView(t)),
+            ...stored.filter((v) => v.visibility === 'dataset').map((v) => summary(this.loaded(t, v))),
+            ...stored.filter((v) => v.visibility === 'personal').map((v) => summary(this.loaded(t, v))),
+        ];
+        const last = this.repo.lastUsed(userId, t.dataset.id, t.table.name);
+        return {
+            schema: answerSchema(schema),
+            dataset: t.dataset,
+            table: {
+                name: t.table.name,
+                title: t.table.name,
+                hasKey: t.table.columns.some((c) => c.primaryKey),
+                analytical: t.table.kind === 'analytical',
+            },
+            rights: t.rights,
+            fields: t.fields,
+            views,
+            lastUsedViewId: last && views.some((v) => v.id === last) ? last : DEFAULT_VIEW_ID,
+        };
+    }
+
+    /** `GET …/views/:viewId`: one view, the person's draft of it, and what was skipped. */
+    get(userId: string, datasetId: string, table: string, viewId: string, schema: unknown): ViewDefinitionResponse {
+        const t = this.sources.table(userId, datasetId, table);
+        const { view, draft } = this.resolve(t, userId, viewId);
+        return {
+            schema: answerSchema(schema),
+            view,
+            ...(draft
+                ? {
+                      draft: {
+                          definition: draft.definition,
+                          baseVersion: draft.baseVersion,
+                          updatedAt: draft.updatedAt,
+                      },
+                  }
+                : {}),
+            skipped: this.effective(t, view).skipped,
+            fields: t.fields,
+        };
+    }
+
+    /** `POST …/views/:viewId/rows`: one page of the view's rows, as the person. */
+    async rows(
+        userId: string,
+        datasetId: string,
+        table: string,
+        viewId: string,
+        raw: unknown,
+        timeZone: string,
+    ): Promise<ViewRowsPage> {
+        const parsed = viewRowsRequest.safeParse(raw);
+        if (!parsed.success) {
+            throw invalid(issues(parsed.error));
+        }
+        const body = parsed.data;
+        const read = this.prepare(userId, datasetId, table, viewId, body, timeZone);
+        const limit = rowsLimit(read.def.layout, body.limit);
+        const page = await this.page(read, limit, false);
+        const fields = read.t.fields.filter((f) => !f.missing);
+        const shown = visibleFields(read.def, fields);
+        const byName = new Map(fields.map((f) => [f.field, f]));
+        const first = !body.cursor;
+        const [totals, groups] = first
+            ? await Promise.all([this.totals(read, userId), this.groups(read, userId)])
+            : [undefined, undefined];
+        if (first) {
+            this.repo.usedSoon(userId, read.t.dataset.id, read.t.table.name, read.view.id, this.now());
+        }
+        return {
+            schema: answerSchema(body.schema),
+            viewId: read.view.id,
+            viewVersion: read.view.version,
+            draftUsed: read.draftUsed,
+            datasetToken: page.token,
+            fields: shown.map((name) => byName.get(name)!),
+            compact: resolveCompact(read.def, fields),
+            rows: page.rows,
+            ...(groups ? { groups } : {}),
+            ...(totals ? { totals } : {}),
+            users: this.users(page.rows, fields),
+            files: {},
+            next: page.next,
+            truncated: page.truncated,
+            at: this.now(),
+        };
+    }
+
+    /** `POST …/views/:viewId/index`: a span's keys and stamps in view order. */
+    async index(
+        userId: string,
+        datasetId: string,
+        table: string,
+        viewId: string,
+        raw: unknown,
+        timeZone: string,
+    ): Promise<ViewIndexPage> {
+        const parsed = viewIndexRequest.safeParse(raw);
+        if (!parsed.success) {
+            throw invalid(issues(parsed.error));
+        }
+        const body = parsed.data;
+        const read = this.prepare(userId, datasetId, table, viewId, body, timeZone);
+        if (!read.t.table.columns.some((c) => c.primaryKey)) {
+            throw new DataError(
+                'A table without a primary key has no row stamps: read the view again instead.',
+                400,
+                'dataspace.view_no_stamps',
+            );
+        }
+        const limit = Math.min(body.limit ?? VIEW_READ_LIMITS.indexEntries, VIEW_READ_LIMITS.indexEntries);
+        const page = await this.page(read, limit, true);
+        if (page.truncated) {
+            // An index that stops short reads as complete: a client would drop live rows.
+            throw new DataError(
+                'This view’s order holds values too large to page by: sort it by a shorter field to keep it offline.',
+                413,
+                'dataspace.view_index_incomplete',
+            );
+        }
+        return {
+            schema: answerSchema(body.schema),
+            viewId: read.view.id,
+            viewVersion: read.view.version,
+            datasetToken: page.token,
+            // A row written while it was read has no stamp to trust: an empty one, so the client fetches it.
+            entries: page.rows.map((row) => ({ key: row.key, stamp: row.stamp ?? '' })),
+            next: page.next,
+        };
+    }
+
+    /** `POST …/rows/lookup`: the current rows for up to 500 keys, all fields. */
+    async lookup(userId: string, datasetId: string, table: string, raw: unknown): Promise<RowLookup> {
+        const parsed = rowLookupRequest.safeParse(raw);
+        if (!parsed.success) {
+            throw invalid(issues(parsed.error));
+        }
+        const t = this.sources.table(userId, datasetId, table);
+        this.requireTransactional(t);
+        // Key values in key order, as rows, stamps and changes name them.
+        const { token, keys: keyCols, rowid } = this.sources.stamps(t.dataset.id, t.table.name, []);
+        if (!keyCols.length && !rowid) {
+            throw noRowid(t);
+        }
+        const problems: SpecProblem[] = [];
+        const wanted = parsed.data.keys.flatMap((key, i) => {
+            const read = parseRowKey(key);
+            // A rowid key names a keyed table's row whose key holds a NULL (as reads send it).
+            const fits = read && ('rowid' in read ? !keyCols.length || !!rowid : read.values.length === keyCols.length);
+            if (!fits) {
+                problems.push({ path: `$.keys[${i}]`, message: 'Not a row key of this table, as a read sent it.' });
+                return [];
+            }
+            return [read];
+        });
+        if (problems.length) {
+            throw invalid(problems);
+        }
+        const columns = t.table.columns.map((c) => c.name);
+        // The rowid alias the columns leave free (a column may be named rowid).
+        const rowidColumn = rowid ? identifier(rowid, 'column') : '';
+        const keySelect = [
+            ...keyCols.map((k) => identifier(k, 'column')),
+            ...(!keyCols.length || rowid ? [rowidColumn] : []),
+        ];
+        const width = keySelect.length;
+        // Every asked-for row or none: a key left out reads as a deleted row. A
+        // read the query caps cut short is asked again in halves, down to one key.
+        const read = async (part: typeof wanted): Promise<ViewRow[]> => {
+            const params: SqlParam[] = [];
+            const bind = (v: KeyValue) => {
+                params.push(typeof v === 'boolean' ? Number(v) : v);
+                return `?${params.length}`;
+            };
+            const where = part.map((key) =>
+                'rowid' in key
+                    ? // A rowid past 2^53 comes as digits: a checked integer literal, as SQLite's INTEGER.
+                      `${rowidColumn} = ${typeof key.rowid === 'string' ? key.rowid : bind(key.rowid)}`
+                    : // `=`: a NULL key value names no one row.
+                      `(${keyCols.map((k, i) => `${identifier(k, 'column')} = ${bind(key.values[i]!)}`).join(' AND ')})`,
+            );
+            // The key values' types last: an integer past 2^53 reads back as text.
+            const types = keyCols.map((k) => `typeof(${identifier(k, 'column')})`);
+            const sql = `SELECT ${[...keySelect, ...columns.map((c) => identifier(c, 'column')), ...types].join(', ')} FROM ${identifier(t.table.name, 'table')} WHERE ${where.join(' OR ')}`;
+            const result = await this.sources.query(userId, t.dataset.id, sql, params, VIEW_READ_LIMITS.lookupKeys);
+            if (result.truncated) {
+                if (part.length === 1) {
+                    throw new DataError(
+                        'A row is larger than one read sends: read it in Data instead.',
+                        413,
+                        'dataspace.view_row_too_large',
+                    );
+                }
+                const half = Math.ceil(part.length / 2);
+                return [...(await read(part.slice(0, half))), ...(await read(part.slice(half)))];
+            }
+            return result.rows.map((row) => {
+                const keyValues = row.slice(0, keyCols.length).map((v) => cell(v) as KeyValue);
+                return {
+                    key: rowName(
+                        keyCols.length > 0,
+                        keyValues,
+                        rowid || !keyCols.length ? row[width - 1] : undefined,
+                        row.slice(width + columns.length),
+                    ),
+                    stamp: null,
+                    values: Object.fromEntries(columns.map((c, i) => [c, cell(row[width + i])])),
+                };
+            });
+        };
+        const rows = await read(wanted);
+        const stamped = this.stamp(t, token, rows);
+        const fields = t.fields.filter((f) => !f.missing);
+        return {
+            schema: answerSchema(parsed.data.schema),
+            token,
+            rows: stamped,
+            users: this.users(stamped, fields),
+            files: {},
+        };
+    }
+
+    // Writes ---------------------------------------------------------------------
+
+    /** `PUT …/views/:viewId/draft`: the person's draft, whole. */
+    saveDraft(userId: string, datasetId: string, table: string, viewId: string, raw: unknown): ViewDraftSaved {
+        const parsed = viewDraftRequest.safeParse(raw);
+        if (!parsed.success) {
+            throw invalid(issues(parsed.error));
+        }
+        const t = this.sources.table(userId, datasetId, table);
+        this.resolve(t, userId, viewId);
+        const definition = this.checked(t, { ...parsed.data.definition, version: parsed.data.baseVersion }, viewId);
+        const draft: StoredDraft = {
+            datasetId: t.dataset.id,
+            tableName: t.table.name,
+            viewId,
+            userId,
+            definition,
+            baseVersion: parsed.data.baseVersion,
+            updatedAt: this.now(),
+        };
+        this.repo.saveDraftNow(draft);
+        return {
+            schema: answerSchema(parsed.data.schema),
+            draft: { definition, baseVersion: draft.baseVersion, updatedAt: draft.updatedAt },
+        };
+    }
+
+    /** `DELETE …/views/:viewId/draft`: back to the view as saved. */
+    deleteDraft(userId: string, datasetId: string, table: string, viewId: string) {
+        const t = this.sources.table(userId, datasetId, table);
+        this.resolve(t, userId, viewId);
+        this.repo.deleteDraftNow(t.dataset.id, t.table.name, viewId, userId);
+        return { ok: true as const };
+    }
+
+    /** `POST …/views`: a new view, personal, or shared for people who may save shared views. */
+    create(userId: string, datasetId: string, table: string, raw: unknown): ViewSaved {
+        const parsed = viewCreateRequest.safeParse(raw);
+        if (!parsed.success) {
+            throw invalid(issues(parsed.error));
+        }
+        const t = this.sources.table(userId, datasetId, table);
+        const id = `v_${randomBytes(12).toString('base64url')}`;
+        const definition = this.checked(t, { ...parsed.data.definition, id, version: 1 }, id);
+        if (definition.visibility === 'dataset' && !t.rights.saveShared) {
+            throw this.readOnly(t);
+        }
+        const at = this.now();
+        this.repo.insertNow({
+            id,
+            datasetId: t.dataset.id,
+            tableName: t.table.name,
+            ownerUserId: userId,
+            visibility: definition.visibility as StoredView['visibility'],
+            definition,
+            version: 1,
+            updatedBy: userId,
+            createdAt: at,
+            updatedAt: at,
+        });
+        if (parsed.data.fromDraft) {
+            this.repo.deleteDraftNow(t.dataset.id, t.table.name, parsed.data.fromDraft, userId);
+        }
+        this.sources.audit(
+            userId,
+            t.dataset.id,
+            'view_create',
+            'ok',
+            this.target(t, definition),
+            definition.visibility,
+        );
+        return { schema: answerSchema(parsed.data.schema), view: definition };
+    }
+
+    /**
+     * `PUT …/views/:viewId`: saves a view while it is still at
+     * `baseVersion`, else `409 view_conflict` with the difference. The
+     * person's draft of it goes once it saves.
+     */
+    save(userId: string, datasetId: string, table: string, viewId: string, raw: unknown): ViewSaved {
+        if (viewId === DEFAULT_VIEW_ID) {
+            throw invalid([{ path: '$', message: 'The default view isn’t saved: save it as a new view.' }]);
+        }
+        const parsed = viewSaveRequest.safeParse(raw);
+        if (!parsed.success) {
+            throw invalid(issues(parsed.error));
+        }
+        const t = this.sources.table(userId, datasetId, table);
+        const { stored } = this.resolve(t, userId, viewId);
+        const request = parsed.data;
+        const changesVisibility = request.definition.visibility !== stored!.visibility;
+        if (
+            (stored!.visibility === 'dataset' && !t.rights.saveShared) ||
+            (changesVisibility && (stored!.ownerUserId !== userId || !t.rights.saveShared))
+        ) {
+            throw this.readOnly(t);
+        }
+        const mine = this.checked(t, { ...request.definition, version: request.baseVersion }, viewId);
+        const conflict = (current: StoredView) => {
+            this.sources.audit(userId, t.dataset.id, 'view_save', 'denied', this.target(t, mine), 'view_conflict');
+            const theirs = this.loaded(t, current);
+            const person = this.sources.people().find((p) => p.id === current.updatedBy);
+            return new ViewRefusal(409, {
+                error: 'Someone saved this view since you opened it. Keep yours, take theirs, or save yours as a new view.',
+                code: VIEW_WRITE_CODES.viewConflict,
+                current: theirs,
+                diff: diffViews(mine, theirs),
+                savedBy: current.updatedBy,
+                savedAt: current.updatedAt,
+                users: person ? { [person.id]: { name: person.name, avatar: null, active: person.active } } : {},
+            } satisfies ViewConflict);
+        };
+        if (stored!.version !== request.baseVersion) {
+            throw conflict(stored!);
+        }
+        const at = this.now();
+        const saved = this.repo.saveNow(
+            viewId,
+            {
+                definition: mine,
+                visibility: mine.visibility as StoredView['visibility'],
+                updatedBy: userId,
+                updatedAt: at,
+            },
+            request.baseVersion,
+        );
+        if (!saved) {
+            const now = this.repo.get(t.dataset.id, t.table.name, viewId);
+            if (!now) {
+                throw notFound();
+            }
+            throw conflict(now);
+        }
+        this.repo.deleteDraftNow(t.dataset.id, t.table.name, viewId, userId);
+        this.sources.audit(
+            userId,
+            t.dataset.id,
+            'view_save',
+            'ok',
+            this.target(t, mine),
+            `version ${request.baseVersion + 1}${request.overwrite ? `; overwrote version ${request.baseVersion}` : ''}`,
+        );
+        return {
+            schema: answerSchema(request.schema),
+            view: this.loaded(t, this.repo.get(t.dataset.id, t.table.name, viewId)!),
+        };
+    }
+
+    // Definitions ------------------------------------------------------------------
+
+    /** The implicit view: every field a view can show, in column order, by key. */
+    private defaultView(t: ViewTable): ViewDefinition {
+        return {
+            schema: DATASET_VIEWS_SCHEMA,
+            id: DEFAULT_VIEW_ID,
+            dataset: t.dataset.id,
+            table: t.table.name,
+            name: DEFAULT_VIEW_NAME,
+            layout: 'table',
+            query: {},
+            fields: t.fields.filter((f) => showable(t, f)).map((f) => ({ field: f.field })),
+            options: {},
+            visibility: 'dataset',
+            version: 0,
+        };
+    }
+
+    /** The table's stored views this person may see: shared ones and their own. */
+    private visible(t: ViewTable, userId: string) {
+        return this.repo
+            .forTable(t.dataset.id, t.table.name)
+            .filter((v) => v.visibility === 'dataset' || v.ownerUserId === userId);
+    }
+
+    /**
+     * A stored view as it is answered: its own id, place and version, and a
+     * column added to the table since it was saved listed last, hidden, so a
+     * new column never surprises its readers.
+     */
+    private loaded(t: ViewTable, stored: StoredView): ViewDefinition {
+        const listed = new Set(stored.definition.fields.map((f) => f.field));
+        const added = t.fields.filter((f) => showable(t, f) && !listed.has(f.field));
+        return {
+            ...stored.definition,
+            id: stored.id,
+            dataset: t.dataset.id,
+            table: t.table.name,
+            visibility: stored.visibility,
+            version: stored.version,
+            fields: [...stored.definition.fields, ...added.map((f) => ({ field: f.field, hidden: true }))],
+        };
+    }
+
+    private resolve(t: ViewTable, userId: string, viewId: string): Resolved {
+        const draft = this.repo.draftsOf(t.dataset.id, t.table.name, userId).find((d) => d.viewId === viewId);
+        if (viewId === DEFAULT_VIEW_ID) {
+            return { view: this.defaultView(t), ...(draft ? { draft } : {}) };
+        }
+        const stored = this.visible(t, userId).find((v) => v.id === viewId);
+        if (!stored) {
+            throw notFound();
+        }
+        return { view: this.loaded(t, stored), stored, ...(draft ? { draft } : {}) };
+    }
+
+    private readOnly(t: ViewTable) {
+        return new ViewRefusal(403, {
+            error: `Only people who may write “${t.dataset.name}” save its views for everyone. Save it as your own view instead.`,
+            code: VIEW_WRITE_CODES.readOnly,
+        });
+    }
+
+    private target(t: ViewTable, view: ViewDefinition) {
+        return `${t.dataset.name}.${t.table.name}: ${view.name}`;
+    }
+
+    /**
+     * A definition a write sent, checked whole ("saving refuses"): its shape,
+     * the rules between its parts, that it is this route's, and that every
+     * part fits the table. Every problem, with its path under `$.definition`.
+     */
+    private checked(t: ViewTable, input: ViewDefinition, viewId: string): ViewDefinition {
+        const shape = viewDefinition.safeParse(input);
+        if (!shape.success) {
+            throw invalid(under('$.definition', issues(shape.error)));
+        }
+        const view = shape.data as ViewDefinition;
+        // The rules between its parts, and below, how it fits the table: every problem at once.
+        const problems: SpecProblem[] = under('$.definition', viewDefinitionProblems(shape.data));
+        const problem = (path: string, message: string) => problems.push({ path: `$.definition${path}`, message });
+        if (view.id !== viewId) {
+            problem('.id', 'The view’s id must be the one in the address.');
+        }
+        if (view.dataset !== t.dataset.id) {
+            problem('.dataset', 'The view’s dataset must be the one in the address.');
+        }
+        if (view.table !== t.table.name) {
+            problem('.table', 'The view’s table must be the one in the address.');
+        }
+        if (view.layout !== 'table') {
+            problem('.layout', `A ${view.layout} view comes with a later release; save it as a table.`);
+        }
+        const byName = new Map(t.fields.filter((f) => !f.missing).map((f) => [f.field, f]));
+        view.fields.forEach((f, i) => {
+            const field = byName.get(f.field);
+            if (!field) {
+                problem(`.fields[${i}].field`, `Table "${t.table.name}" has no field "${f.field}".`);
+            } else if (!showable(t, field)) {
+                problem(`.fields[${i}].field`, `"${f.field}" holds binary data, which views never show.`);
+            }
+        });
+        if (view.options.titleField !== undefined && !byName.has(view.options.titleField)) {
+            problem('.options.titleField', `Table "${t.table.name}" has no field "${view.options.titleField}".`);
+        }
+        const spec = checkSpec(this.spec(t, view.query), { table: t.table, settings: t.settings });
+        if (!spec.ok) {
+            problems.push(
+                ...under(
+                    '$.definition.query',
+                    spec.problems.filter((p) => !p.path.startsWith('$.source')),
+                ),
+            );
+        }
+        for (const [name, op] of Object.entries(view.totals ?? {})) {
+            const message = this.totalProblem(t, byName.get(name), name, op);
+            if (message) {
+                problem(specPath(['totals', name]).slice(1), message);
+            }
+        }
+        if (problems.length) {
+            throw invalid(problems);
+        }
+        return view;
+    }
+
+    private totalProblem(t: ViewTable, field: FieldDisplay | undefined, name: string, op: string): string | undefined {
+        if (!field || field.kind === 'blob' || binary(t, field.field)) {
+            return `No field "${name}" to total.`;
+        }
+        if (!(VIEW_TOTAL_OPS as readonly string[]).includes(op)) {
+            return `"${op}" is not a column total.`;
+        }
+        if (['sum', 'avg', 'min', 'max'].includes(op) && !NUMBER_KINDS.includes(field.kind as FieldKind)) {
+            return `A ${op} totals a number field; "${name}" is ${field.kind}.`;
+        }
+        return undefined;
+    }
+
+    private spec(t: ViewTable, query: ViewQuery, extra: Partial<QuerySpec> = {}): QuerySpec {
+        const { filter, sort, groupBy, segments } = query;
+        return {
+            source: { dataset: t.dataset.id, table: t.table.name },
+            ...(filter ? { filter } : {}),
+            ...(sort ? { sort } : {}),
+            ...(groupBy ? { groupBy } : {}),
+            ...(segments ? { segments } : {}),
+            ...extra,
+        } as QuerySpec;
+    }
+
+    /**
+     * What a definition runs ("loading forgives"): a part that no longer
+     * fits the table (a dropped field, an operator its kind no longer takes)
+     * is skipped and listed, and the rest applies.
+     */
+    private effective(t: ViewTable, view: ViewDefinition): Effective {
+        const skipped: Effective['skipped'] = [];
+        const query: ViewQuery = { ...view.query };
+        for (let round = 0; round < 4; round++) {
+            const check = checkSpec(this.spec(t, query), { table: t.table, settings: t.settings });
+            if (check.ok) {
+                break;
+            }
+            const drop = { sort: new Set<number>(), groupBy: new Set<number>() };
+            for (const p of check.problems) {
+                const m = /^\$\.(filter|sort|groupBy|segments)(?:\[(\d+)\])?/.exec(p.path);
+                const part = m?.[1] as 'filter' | 'sort' | 'groupBy' | 'segments' | undefined;
+                if (!part || round === 3) {
+                    // Nothing narrower to leave out: the whole query.
+                    skipped.push({ path: '$.query', message: p.message });
+                    return { query: {}, totals: this.fittingTotals(t, view, skipped), skipped };
+                }
+                if ((part === 'sort' || part === 'groupBy') && m![2] !== undefined) {
+                    drop[part].add(Number(m![2]));
+                    skipped.push({ path: `$.query.${part}[${m![2]}]`, message: p.message });
+                } else if (query[part] !== undefined) {
+                    delete query[part];
+                    skipped.push({ path: `$.query.${part}`, message: p.message });
+                }
+            }
+            if (query.sort) {
+                query.sort = query.sort.filter((_, i) => !drop.sort.has(i));
+            }
+            if (query.groupBy) {
+                query.groupBy = query.groupBy.filter(
+                    (g, i) => !drop.groupBy.has(i) && (query.segments !== undefined || !('segment' in g)),
+                );
+            }
+        }
+        return { query, totals: this.fittingTotals(t, view, skipped), skipped };
+    }
+
+    private fittingTotals(t: ViewTable, view: ViewDefinition, skipped: Effective['skipped']): Array<[string, string]> {
+        const byName = new Map(t.fields.filter((f) => !f.missing).map((f) => [f.field, f]));
+        return Object.entries(view.totals ?? {}).filter(([name, op]) => {
+            const message = this.totalProblem(t, byName.get(name), name, op);
+            if (message) {
+                skipped.push({ path: specPath(['totals', name]), message });
+            }
+            return !message;
+        });
+    }
+
+    // Reading rows -------------------------------------------------------------------
+
+    private requireTransactional(t: ViewTable) {
+        if (t.table.kind === 'analytical') {
+            throw new DataError(
+                `“${t.table.name}” is an analytical table: its views don’t read rows yet.`,
+                400,
+                'dataspace.view_analytical',
+                { table: t.table.name },
+            );
+        }
+    }
+
+    /** A rows or index read's view, definition, query and cursor, checked. */
+    private prepare(
+        userId: string,
+        datasetId: string,
+        table: string,
+        viewId: string,
+        body: { useDraft?: boolean; cursor?: string; group?: string | null },
+        timeZone: string,
+    ) {
+        const t = this.sources.table(userId, datasetId, table);
+        this.requireTransactional(t);
+        const { view, draft } = this.resolve(t, userId, viewId);
+        const draftUsed = body.useDraft !== false && !!draft;
+        const def = draftUsed ? { ...draft!.definition, version: view.version } : view;
+        if (def.layout !== 'table') {
+            throw invalid([{ path: '$', message: `A ${def.layout} view reads its rows with a later release.` }]);
+        }
+        if (body.group !== undefined) {
+            throw invalid([{ path: '$.group', message: 'A table reads all its groups at once; leave out group.' }]);
+        }
+        const effective = this.effective(t, def);
+        const { token: now, keys, rowid } = this.sources.stamps(t.dataset.id, t.table.name, []);
+        if (!keys.length && !rowid) {
+            throw noRowid(t);
+        }
+        // What a cursor's sort values mean: the definition as it applies now
+        // (what loading skipped included), the table's columns and how rows
+        // are named, and what the
+        // compiler orders by besides it (option order, people's names). Any
+        // change makes a cursor stale rather than skip or repeat rows.
+        const ordered = [...(effective.query.sort ?? []), ...(effective.query.groupBy ?? [])].flatMap((term) =>
+            'field' in term ? [term.field] : [],
+        );
+        const byPerson = t.fields.some(
+            (f) => ordered.includes(f.field) && (f.kind === 'person' || f.kind === 'people'),
+        );
+        const hash = b64(
+            createHash('sha256')
+                .update(
+                    canonicalJson({
+                        def: { ...def, version: 0 },
+                        query: effective.query,
+                        columns: t.table.columns.map((c) => [c.name, c.type, c.primaryKey]),
+                        keys,
+                        rowid: rowid ?? null,
+                        draftUsed,
+                        timeZone,
+                        settings: t.settings,
+                        ...(byPerson ? { people: this.sources.people().map((p) => [p.id, p.name]) } : {}),
+                    }),
+                )
+                .digest(),
+        ).slice(0, 22);
+        let after: AfterValue[] | undefined;
+        // Read before the rows: a write after it is in the next changes read.
+        let before = now;
+        // "Today" and other relative dates as the read's first page resolved them.
+        let at = this.now();
+        if (body.cursor) {
+            const cursor = readCursor(this.sources.cursorKey, body.cursor);
+            if (
+                !cursor ||
+                cursor.user !== userId ||
+                cursor.dataset !== t.dataset.id ||
+                cursor.table !== t.table.name ||
+                cursor.view !== view.id
+            ) {
+                throw new DataError(
+                    'cursor is not one this view’s read answered; send its next as it was.',
+                    400,
+                    'dataspace.cursor_invalid',
+                );
+            }
+            if (cursor.version !== view.version || cursor.hash !== hash) {
+                throw stale();
+            }
+            after = cursor.after;
+            // The read goes on from its first page's token: a write since is in
+            // the changes after it, not left out of every page.
+            before = cursor.token;
+            at = cursor.now;
+        }
+        return { t, view, def, draftUsed, effective, hash, after, userId, timeZone, before, keys, rowid, at };
+    }
+
+    /** One page of a view's rows by keyset, with stamps and the token read at. */
+    private async page(read: ReturnType<TableViews['prepare']>, limit: number, keysOnly: boolean) {
+        const { t, effective, userId } = read;
+        const spec = this.spec(t, effective.query, { timeZone: read.timeZone });
+        const check = checkSpec(spec, { table: t.table, settings: t.settings });
+        if (!check.ok || !check.spec) {
+            throw invalid(under('$.query', check.problems));
+        }
+        const { before, keys, rowid } = read;
+        const compile = (after?: AfterValue[]) =>
+            compileSpec({
+                spec: check.spec!,
+                fields: specFields(t.table.columns, t.settings),
+                table: { name: t.table.name, columns: t.table.columns },
+                keys,
+                timeZone: read.timeZone,
+                now: read.at,
+                me: userId,
+                people: this.sources.people(),
+                page: { limit, ...(after ? { after } : {}), keysOnly, ...(rowid ? { rowid } : {}) },
+            });
+        // A cursor holds one value per sort term: any other count is from another order.
+        if (read.after && read.after.length !== compile().plan.orderTerms) {
+            throw stale();
+        }
+        const compiled = compile(read.after);
+        const result = await this.sources.query(userId, t.dataset.id, compiled.sql, compiled.params, limit + 1);
+        const plan = compiled.plan;
+        const keyCount = Math.max(plan.keys.length, 1);
+        const fields = keysOnly ? [] : plan.fields;
+        const order = plan.orderTerms ?? 0;
+        // The plan's groups end with segments shown as columns: a row's group is the first grouping's.
+        const group = read.effective.query.groupBy?.length ? plan.groups[0] : undefined;
+        const more = result.rows.length > limit;
+        const kept = more ? result.rows.slice(0, limit) : result.rows;
+        const rows: ViewRow[] = kept.map((row) => {
+            const keyValues = row.slice(0, keyCount).map((v) => cell(v) as KeyValue);
+            const out: ViewRow = {
+                // A keyed page's order ends with the rowid (`rowid`): its last value.
+                key: rowName(
+                    plan.keys.length > 0,
+                    keyValues,
+                    // The rowid is the last sort value, before the sort values' types.
+                    plan.keys.length ? (rowid ? row.at(-1 - order) : undefined) : keyValues[0],
+                    // The key terms' types: just before the rowid's, at the end of the types.
+                    row.slice(row.length - (rowid ? 1 : 0) - plan.keys.length, row.length - (rowid ? 1 : 0)),
+                ),
+                stamp: null,
+                values: Object.fromEntries(fields.map((f, i) => [f.name, cell(row[keyCount + i])])),
+            };
+            if (group) {
+                const v = row[keyCount + fields.length];
+                out.group =
+                    v === null || v === undefined
+                        ? null
+                        : group.labels && typeof v === 'number'
+                          ? (group.labels[v] ?? null)
+                          : group.checkbox
+                            ? String(v === 1 || v === true)
+                            : String(v);
+            }
+            return out;
+        });
+        let next: string | null = null;
+        let truncated = false;
+        const last = kept.at(-1);
+        if (last && (more || result.truncated)) {
+            // Binary sort values (a BLOB key) go in the cursor as hex; integers past
+            // 2^53 (read back as text) as their digits, to compare as INTEGERs again.
+            const types = last.slice(last.length - order);
+            const values = last
+                .slice(last.length - 2 * order, last.length - order)
+                .map((v, i) =>
+                    v !== null && typeof v === 'object' && '$blob' in v
+                        ? { blob: Buffer.from(v.$blob, 'base64').toString('hex') }
+                        : typeof v === 'string' && types[i] === 'integer'
+                          ? { int: v }
+                          : v,
+                );
+            if (values.every(isAfterValue)) {
+                const cursor = signCursor(this.sources.cursorKey, {
+                    user: userId,
+                    dataset: t.dataset.id,
+                    table: t.table.name,
+                    view: read.view.id,
+                    version: read.view.version,
+                    hash: read.hash,
+                    token: before,
+                    now: read.at,
+                    after: values as AfterValue[],
+                });
+                if (cursor.length <= VIEW_READ_LIMITS.cursor) {
+                    next = cursor;
+                } else {
+                    truncated = true;
+                }
+            } else {
+                // A sort value no cursor can hold: the read stops here.
+                truncated = true;
+            }
+        } else if (!last && result.truncated) {
+            // Its first row is larger than one read sends: nothing to go on after.
+            truncated = true;
+        }
+        return { rows: this.stamp(t, before, rows), next, truncated, token: before };
+    }
+
+    /**
+     * The rows' stamps. Read after the rows, so a stamp newer than the
+     * token read before them may name a write the rows don't hold: it is
+     * left out (null), and the next changes read sends that row again.
+     */
+    private stamp(t: ViewTable, before: string, rows: ViewRow[]): ViewRow[] {
+        if (!rows.length || !t.table.columns.some((c) => c.primaryKey)) {
+            return rows;
+        }
+        const keys = rows.map((row) => {
+            const read = parseRowKey(row.key);
+            return read && 'values' in read ? read.values : [];
+        });
+        const { token, stamps } = this.sources.stamps(t.dataset.id, t.table.name, keys);
+        const was = parseStamp(before);
+        const now = parseStamp(token);
+        const trusted = (stamp: string) => {
+            if (token === before) {
+                return true;
+            }
+            const s = parseStamp(stamp);
+            return (
+                !!was &&
+                !!now &&
+                !!s &&
+                was.generation === now.generation &&
+                (s.generation !== now.generation || s.value <= was.value)
+            );
+        };
+        return rows.map((row) => {
+            const stamp = stamps.get(row.key);
+            return { ...row, stamp: stamp && trusted(stamp) ? stamp : null };
+        });
+    }
+
+    /** Column totals over every matching row (first page only). */
+    private async totals(
+        read: ReturnType<TableViews['prepare']>,
+        userId: string,
+    ): Promise<Record<string, Cell> | undefined> {
+        const totals = read.effective.totals;
+        if (!totals.length) {
+            return undefined;
+        }
+        const names = totals.map((_, i) => freeName(`t${i}`, read.effective.query));
+        const measures: QueryMeasure[] = totals.map(([field, op], i) => {
+            const name = names[i]!;
+            const where = (o: 'is_empty' | 'is_not_empty'): FilterNode => ({ field, op: o });
+            return op === 'count'
+                ? { name, op: 'count' }
+                : op === 'filled'
+                  ? { name, op: 'count', where: where('is_not_empty') }
+                  : op === 'empty'
+                    ? { name, op: 'count', where: where('is_empty') }
+                    : { name, op: op as 'sum' | 'avg' | 'min' | 'max', field };
+        });
+        // Totals are of every matching row: no grouping, and no order to sort by.
+        // A spec takes so many measures: more go in further specs.
+        const { groupBy: _groupBy, sort: _sort, ...query } = read.effective.query;
+        const values: Record<string, unknown> = {};
+        for (let i = 0; i < measures.length; i += QUERY_SPEC_LIMITS.measures) {
+            const result = await this.sources.aggregate(
+                userId,
+                this.spec(read.t, query, {
+                    measures: measures.slice(i, i + QUERY_SPEC_LIMITS.measures),
+                    timeZone: read.timeZone,
+                }),
+                read.timeZone,
+                read.at,
+            );
+            Object.assign(values, result.rows[0]?.values ?? {});
+        }
+        return Object.fromEntries(
+            totals.map(([field, op], i) => {
+                const v = values[names[i]!] ?? null;
+                return [field, v === null && ['count', 'filled', 'empty'].includes(op) ? 0 : (v as Cell)];
+            }),
+        );
+    }
+
+    /** A grouped table's groups, in order, with their counts (first page only). */
+    private async groups(read: ReturnType<TableViews['prepare']>, userId: string): Promise<ViewGroup[] | undefined> {
+        const groupBy = read.effective.query.groupBy;
+        if (!groupBy?.length) {
+            return undefined;
+        }
+        const first = groupBy[0]!;
+        const count = freeName('n', { ...read.effective.query, groupBy: [first] });
+        const result = await this.sources.aggregate(
+            userId,
+            this.spec(
+                read.t,
+                { ...read.effective.query, sort: undefined, groupBy: [first] },
+                {
+                    measures: [{ name: count, op: 'count' }],
+                    timeZone: read.timeZone,
+                },
+            ),
+            read.timeZone,
+            read.at,
+        );
+        if (result.truncated) {
+            // More groups than one read counts: none rather than some that look like all.
+            // The rows still carry their group.
+            return undefined;
+        }
+        const column = result.columns.find((c) => c.role === 'group' || c.role === 'segment');
+        const field = 'field' in first ? read.t.fields.find((f) => f.field === first.field) : undefined;
+        const people = new Map(this.sources.people().map((p) => [p.id, p.name]));
+        return result.rows.map((row) => {
+            const v = column ? row.values[column.name] : null;
+            const key = v === null || v === undefined ? null : String(v);
+            let label = key ?? `No ${field?.label ?? 'value'}`;
+            if (key !== null && field?.kind === 'select') {
+                label = field.settings.options?.find((o) => o.id === key)?.label ?? UNKNOWN_OPTION;
+            } else if (key !== null && field?.kind === 'person') {
+                label = people.get(key) ?? key;
+            } else if (key !== null && field?.kind === 'checkbox') {
+                label = key === 'true' ? 'Checked' : 'Not checked';
+            }
+            return { key, label, count: Number(row.values[count] ?? 0), next: null, folded: false };
+        });
+    }
+
+    /** Names for the people the rows' person fields hold. */
+    private users(rows: readonly ViewRow[], fields: readonly FieldDisplay[]): Record<string, ViewUser> {
+        const personFields = fields.filter((f) => f.kind === 'person' || f.kind === 'people').map((f) => f.field);
+        if (!personFields.length || !rows.length) {
+            return {};
+        }
+        const ids = new Set<string>();
+        for (const row of rows) {
+            for (const name of personFields) {
+                const v = row.values[name];
+                if (typeof v === 'string' && v.startsWith('[')) {
+                    try {
+                        const items: unknown = JSON.parse(v);
+                        if (Array.isArray(items)) {
+                            items.filter((x): x is string => typeof x === 'string').forEach((x) => ids.add(x));
+                        }
+                    } catch {
+                        // Not a list: not a person id either.
+                    }
+                } else if (typeof v === 'string' && v) {
+                    ids.add(v);
+                } else if (Array.isArray(v)) {
+                    v.filter((x): x is string => typeof x === 'string').forEach((x) => ids.add(x));
+                }
+            }
+        }
+        const out: Record<string, ViewUser> = {};
+        for (const person of this.sources.people()) {
+            if (ids.has(person.id)) {
+                out[person.id] = { name: person.name, avatar: null, active: person.active };
+            }
+        }
+        return out;
+    }
+}

@@ -469,7 +469,10 @@ export function compareRowKeys(a: string, b: string): number {
     const x = parseRowKey(a);
     const y = parseRowKey(b);
     if (x && y && 'rowid' in x && 'rowid' in y) {
-        return Math.sign(x.rowid - y.rowid);
+        // Rowids past 2^53 come as digits: compare them as 64-bit integers.
+        const p = BigInt(x.rowid);
+        const q = BigInt(y.rowid);
+        return p < q ? -1 : p > q ? 1 : 0;
     }
     if (x && y && 'values' in x && 'values' in y) {
         for (let i = 0; i < Math.min(x.values.length, y.values.length); i++) {

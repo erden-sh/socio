@@ -1,0 +1,115 @@
+import { and, asc, eq, isNull } from 'drizzle-orm';
+
+import type { DeletedStamp } from '../../contract.js';
+import type { StoredDraft, StoredView, ViewRepository } from '../../domain/repositories.js';
+
+import { SqliteRepository } from './base.js';
+import { dataViewDrafts, dataViewRecent, dataViews } from './schema.js';
+
+const v = dataViews;
+const d = dataViewDrafts;
+const r = dataViewRecent;
+
+/** Table names compare as SQLite's do: without regard to case (the columns are NOCASE). */
+const liveOn = (datasetId: string, table: string) =>
+    and(eq(v.datasetId, datasetId), eq(v.tableName, table), isNull(v.deletedAt));
+
+/** Dataset views (CB-451): saved by version, soft-deleted with their dataset; drafts and last use per person. */
+export class SqliteViews extends SqliteRepository implements ViewRepository {
+    forTable(datasetId: string, table: string): StoredView[] {
+        return this.db
+            .select({
+                id: v.id,
+                datasetId: v.datasetId,
+                tableName: v.tableName,
+                ownerUserId: v.ownerUserId,
+                visibility: v.visibility,
+                definition: v.definition,
+                version: v.version,
+                updatedBy: v.updatedBy,
+                createdAt: v.createdAt,
+                updatedAt: v.updatedAt,
+            })
+            .from(v)
+            .where(liveOn(datasetId, table))
+            .orderBy(asc(v.createdAt), asc(v.id))
+            .all();
+    }
+
+    get(datasetId: string, table: string, id: string): StoredView | undefined {
+        return this.forTable(datasetId, table).find((view) => view.id === id);
+    }
+
+    insertNow(view: StoredView) {
+        this.db.insert(v).values(view).run();
+    }
+
+    saveNow(
+        id: string,
+        change: Pick<StoredView, 'definition' | 'visibility' | 'updatedBy' | 'updatedAt'>,
+        baseVersion: number,
+    ) {
+        const { changes } = this.db
+            .update(v)
+            .set({ ...change, version: baseVersion + 1 })
+            .where(and(eq(v.id, id), eq(v.version, baseVersion), isNull(v.deletedAt)))
+            .run();
+        return Number(changes) > 0;
+    }
+
+    deleteForDatasetNow(datasetId: string, stamp: DeletedStamp) {
+        this.db
+            .update(v)
+            .set({ deletedAt: stamp.at, deletedBy: stamp.by, deletedWith: `dataset:${datasetId}` })
+            .where(and(eq(v.datasetId, datasetId), isNull(v.deletedAt)))
+            .run();
+    }
+
+    draftsOf(datasetId: string, table: string, userId: string): StoredDraft[] {
+        return this.db
+            .select()
+            .from(d)
+            .where(and(eq(d.datasetId, datasetId), eq(d.tableName, table), eq(d.userId, userId)))
+            .all();
+    }
+
+    saveDraftNow(draft: StoredDraft) {
+        this.db
+            .insert(d)
+            .values(draft)
+            .onConflictDoUpdate({
+                target: [d.datasetId, d.tableName, d.viewId, d.userId],
+                set: { definition: draft.definition, baseVersion: draft.baseVersion, updatedAt: draft.updatedAt },
+            })
+            .run();
+    }
+
+    deleteDraftNow(datasetId: string, table: string, viewId: string, userId: string) {
+        const { changes } = this.db
+            .delete(dataViewDrafts)
+            .where(and(eq(d.datasetId, datasetId), eq(d.tableName, table), eq(d.viewId, viewId), eq(d.userId, userId)))
+            .run();
+        return Number(changes) > 0;
+    }
+
+    lastUsed(userId: string, datasetId: string, table: string) {
+        return this.db
+            .select({ viewId: r.viewId })
+            .from(r)
+            .where(and(eq(r.userId, userId), eq(r.datasetId, datasetId), eq(r.tableName, table)))
+            .get()?.viewId;
+    }
+
+    usedSoon(userId: string, datasetId: string, table: string, viewId: string, at: number) {
+        this.soon('data view used', () => {
+            this.db
+                .insert(r)
+                .values({ userId, datasetId, tableName: table, viewId, usedAt: at })
+                .onConflictDoUpdate({
+                    target: [r.userId, r.datasetId, r.tableName],
+                    set: { viewId, usedAt: at },
+                })
+                .run();
+        });
+    }
+}

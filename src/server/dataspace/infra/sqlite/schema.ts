@@ -3,6 +3,7 @@ import { primaryKey, sqliteTable } from 'drizzle-orm/sqlite-core';
 import { enumText, id, int, json, ms, str } from '@socio/data/columns.sqlite';
 import type { StorageDriver } from '@socio/data/object-store';
 import type { GrantAccess } from '@socio/shared/data-types';
+import type { ViewDefinition } from '@socio/shared/dataset-views/definition';
 import type { FieldSettingsValues } from '@socio/shared/dataset-views/field-settings';
 
 /**
@@ -196,6 +197,51 @@ export const dataFieldSettings = sqliteTable(
     (table) => [primaryKey({ columns: [table.datasetId, table.tableName, table.columnName] })],
 );
 
+/** Saved dataset views (CB-451): a table's shared and personal views, saved by version. */
+export const dataViews = sqliteTable('data_views', {
+    id: id().primaryKey(),
+    datasetId: id().notNull(),
+    tableName: str().notNull(),
+    ownerUserId: str().notNull(),
+    visibility: enumText(['personal', 'dataset']).notNull(),
+    definition: json<ViewDefinition>().notNull(),
+    version: int().notNull(),
+    updatedBy: str().notNull(),
+    createdAt: ms().notNull(),
+    updatedAt: ms().notNull(),
+    deletedAt: ms(),
+    deletedBy: str(),
+    deletedWith: str(),
+});
+
+/** A person's draft of a view (CB-451), `default` included. */
+export const dataViewDrafts = sqliteTable(
+    'data_view_drafts',
+    {
+        datasetId: id().notNull(),
+        tableName: str().notNull(),
+        viewId: str().notNull(),
+        userId: str().notNull(),
+        definition: json<ViewDefinition>().notNull(),
+        baseVersion: int().notNull(),
+        updatedAt: ms().notNull(),
+    },
+    (table) => [primaryKey({ columns: [table.datasetId, table.tableName, table.viewId, table.userId] })],
+);
+
+/** The view each person last opened per table (CB-451). */
+export const dataViewRecent = sqliteTable(
+    'data_view_recent',
+    {
+        userId: str().notNull(),
+        datasetId: id().notNull(),
+        tableName: str().notNull(),
+        viewId: str().notNull(),
+        usedAt: ms().notNull(),
+    },
+    (table) => [primaryKey({ columns: [table.userId, table.datasetId, table.tableName] })],
+);
+
 /** Every table the data space's migrations make, for the drift test. */
 export const dataTables = [
     dataDatasets,
@@ -209,4 +255,7 @@ export const dataTables = [
     dataApiTokens,
     dataIntakeTokens,
     dataIntakeCards,
+    dataViews,
+    dataViewDrafts,
+    dataViewRecent,
 ] as const;

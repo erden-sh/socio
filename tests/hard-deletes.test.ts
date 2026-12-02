@@ -171,6 +171,9 @@ const TABLES: Record<string, string> = {
     page_search: 'the search copy of a live page; a deleted page leaves it',
     page_use: 'a page’s freshness from use, an aggregate; goes with the page',
     page_use_days: 'daily page-use aggregates; configurable 400-day default, 0 keeps history (CB-193)',
+    // CB-451: a person's draft of a dataset view, reset by them or gone once
+    // they save it; the saved view itself is only ever soft-deleted.
+    data_view_drafts: 'a person’s working copy of a dataset view: reset, or saved (CB-451)',
     page_search_daily:
         'search timing aggregates without query text; forever by default, configurable retention (CB-193)',
     // CB-180: the owner's decision. A person deletes their episodes for

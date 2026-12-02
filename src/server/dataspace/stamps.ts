@@ -281,6 +281,39 @@ export function wireKey(stored: string): string | undefined {
     }
 }
 
+/**
+ * The stamps of some live rows of a keyed table, by their wire key (a
+ * view's page, CB-451), read in the caller's read transaction. A key that
+ * names no live row, or one the wire can't name, has none.
+ */
+export function readRowStamps(
+    db: DatabaseSync,
+    table: string,
+    keys: ReadonlyArray<readonly KeyValue[]>,
+): Map<string, string> {
+    const out = new Map<string, string>();
+    const columns = keyColumns(db, table);
+    if (!columns.length || !hasTable(db, stampsTable(table))) {
+        return out;
+    }
+    const statement = db.prepare(
+        `SELECT s.key, s.stamp, g.generation FROM ${quoted(table)} r JOIN ${quoted(stampsTable(table))} s ON s.key = ${keyOf('r', columns)} AND s.deleted = 0 JOIN ${STAMP_GENERATIONS_TABLE} g ON g.id = s.gen WHERE ${columns.map((name) => `r.${quoted(name)} = ?`).join(' AND ')}`,
+    );
+    for (const values of keys) {
+        if (values.length !== columns.length || values.some((value) => value === null)) {
+            continue;
+        }
+        const found = statement.get(...values.map((value) => (typeof value === 'boolean' ? Number(value) : value))) as
+            | { key: string; stamp: number; generation: string }
+            | undefined;
+        const key = found && wireKey(String(found.key));
+        if (found && key !== undefined) {
+            out.set(key, formatStamp(String(found.generation), Number(found.stamp)));
+        }
+    }
+    return out;
+}
+
 /** Where a paged changes read goes on from: the last row it sent, by stamp and key. */
 interface ChangesCursor {
     generation: string;

@@ -81,6 +81,11 @@ import type { Dialect } from './dialect.js';
 import { SQLITE } from './sqlite.js';
 
 export type SqlParam = string | number | null;
+/**
+ * A page's after-value: a bound value; a binary one as hex (a key may be a
+ * BLOB); or an integer past 2^53 as its digits, which JavaScript can't hold.
+ */
+export type AfterValue = SqlParam | { blob: string } | { int: string };
 
 export interface CompileInput {
     /** A spec `checkSpec` passed. */
@@ -95,6 +100,18 @@ export interface CompileInput {
     me: string;
     /** People by id, to sort a person field by name. */
     people?: ReadonlyArray<{ id: string; name: string }>;
+    /**
+     * A view's page (rows only, CB-451): at most `limit + 1` rows after
+     * `after`, a previous row's sort values (`orderTerms` of them, in the
+     * order the plan's `orderTerms` counts), by keyset; `keysOnly` leaves
+     * the fields out. Each row then ends with its own sort values.
+     * `rowid` (the table's rowid alias) ends a keyed table's order, since
+     * SQLite lets rows share a NULL key: the order then names one row.
+     * SQLite only.
+     */
+    page?: { limit: number; after?: AfterValue[]; keysOnly?: boolean; rowid?: string };
+    /** The key columns in key order (`PRAGMA table_info`'s `pk`); default: in column order. */
+    keys?: readonly string[];
     /** The engine the statement is for: SQLite (the default) or DuckDB. */
     dialect?: Dialect;
 }
@@ -147,6 +164,8 @@ export interface Plan {
     coverage?: string[];
     /** Base measures, in `measures` order, by their index there. */
     baseMeasures: number[];
+    /** A page's rows end with this many sort values (`CompileInput.page`). */
+    orderTerms?: number;
 }
 
 export interface CompiledSpec {
@@ -716,9 +735,14 @@ class Compiler {
     private head(where: string) {
         const t = identifier(this.input.table.name, 'table');
         const keys = this.keyColumns();
+        const rowid = this.input.page?.rowid;
+        // A page goes by the table's rowid alias: a column may be named rowid.
         const keyCols = keys.length
             ? keys.map((k, i) => `t.${identifier(k, 'column')} AS k${i}`)
-            : [`${this.d.rowKey} AS k0`];
+            : [`${rowid ? `t.${identifier(rowid, 'column')}` : this.d.rowKey} AS k0`];
+        if (keys.length && rowid) {
+            keyCols.push(`t.${identifier(rowid, 'column')} AS k_r`);
+        }
         const { q0, q1, q2 } = this.refs.layers((ms) => this.zoneOffset(ms));
         return [
             `q0 AS (SELECT ${[...keyCols, ...q0].join(', ')} FROM ${t} AS t)`,
@@ -736,7 +760,9 @@ class Compiler {
     }
 
     private keyColumns() {
-        return this.input.table.columns.filter((c) => c.primaryKey).map((c) => c.name);
+        return this.input.keys
+            ? [...this.input.keys]
+            : this.input.table.columns.filter((c) => c.primaryKey).map((c) => c.name);
     }
 
     /** The condition that a row's day falls in a range (no range: every row). */
@@ -790,19 +816,41 @@ class Compiler {
         }
         const keys = this.keyColumns();
         order.push(...(keys.length ? keys.map((_, i) => `k${i}`) : ['k0']));
+        const page = this.input.page;
+        if (keys.length && page?.rowid) {
+            order.push('k_r');
+        }
         const select = [
             ...(keys.length ? keys.map((_, i) => `k${i}`) : ['k0']),
-            ...shown.map((f) => {
-                const raw = this.refs.raw(f.name);
-                const cell = this.d.shown(raw, this.refs.typeOf(f.name));
-                return cell === raw ? raw : `${cell} AS ${raw}`;
-            }),
+            ...(page?.keysOnly
+                ? []
+                : shown.map((f) => {
+                      const raw = this.refs.raw(f.name);
+                      const cell = this.d.shown(raw, this.refs.typeOf(f.name));
+                      return cell === raw ? raw : `${cell} AS ${raw}`;
+                  })),
             ...groups.map((_, i) => `c_g${i}`),
             ...segmentCols.map((_, i) => `c_s${this.segments.findIndex((s) => s.name === segmentCols[i]!.name)}`),
-            'count(*) OVER () AS c_n',
+            ...(page ? [] : ['count(*) OVER () AS c_n']),
         ];
+        let after = '';
+        let limit = '';
+        if (page && this.d.engine !== 'sqlite') {
+            // Keyset paging reads SQLite's types and literals (CB-451).
+            throw new Error('A view page compiles for SQLite only.');
+        }
+        if (page) {
+            const terms = order.map((t) =>
+                t.endsWith(' DESC') ? { e: t.slice(0, -5), desc: true } : { e: t, desc: false },
+            );
+            select.push(...terms.map((t, i) => `${t.e} AS c_o${i}`));
+            // Each sort value's SQLite type: an integer past 2^53 reads back as text.
+            select.push(...terms.map((t, i) => `typeof(${t.e}) AS c_y${i}`));
+            after = page.after ? ` AND ${this.keyset(terms, page.after)}` : '';
+            limit = ` LIMIT ${this.b.bind(page.limit + 1)}`;
+        }
         const head = this.head(where);
-        const sql = `WITH ${head.join(',\n')}\nSELECT ${select.join(', ')} FROM q3 WHERE ${this.inRange(range)} ORDER BY ${order.map(this.d.orderTerm).join(', ')}`;
+        const sql = `WITH ${head.join(',\n')}\nSELECT ${select.join(', ')} FROM q3 WHERE ${this.inRange(range)}${after} ORDER BY ${order.map(this.d.orderTerm).join(', ')}${limit}`;
         return {
             sql,
             params: this.b.params,
@@ -822,8 +870,49 @@ class Compiler {
                 subtotals: false,
                 verified: false,
                 baseMeasures: [],
+                ...(page ? { orderTerms: order.length } : {}),
             },
         };
+    }
+
+    /**
+     * The rows after a previous row's sort values, as `ORDER BY` puts
+     * them (SQLite's: null first ascending, last descending), nested so it
+     * grows with the terms, not their square.
+     */
+    private keyset(terms: Array<{ e: string; desc: boolean }>, after: AfterValue[]): string {
+        if (after.length !== terms.length) {
+            throw new Error('A page goes on after one value per sort term.');
+        }
+        let out = '0';
+        for (let i = terms.length - 1; i >= 0; i--) {
+            const { e, desc } = terms[i]!;
+            const value = after[i]!;
+            // Binary data and integers past 2^53 can't be bound here: checked literals
+            // compare as SQLite's BLOBs and 64-bit INTEGERs do.
+            let literal: string | undefined;
+            if (value !== null && typeof value === 'object') {
+                if ('blob' in value && /^(?:[0-9a-f]{2})*$/.test(value.blob)) {
+                    literal = `X'${value.blob}'`;
+                } else if ('int' in value && /^-?\d{1,19}$/.test(value.int)) {
+                    literal = value.int;
+                } else {
+                    throw new Error('A binary after-value is lowercase hex; an integer one, its digits.');
+                }
+            }
+            const v = literal ?? (value as SqlParam);
+            const at = () => literal ?? this.b.bind(v);
+            const past =
+                v === null
+                    ? desc
+                        ? '0'
+                        : `${e} IS NOT NULL`
+                    : desc
+                      ? `(${e} < ${at()} OR ${e} IS NULL)`
+                      : `${e} > ${at()}`;
+            out = i === terms.length - 1 ? past : `(${past} OR (${e} IS ${v === null ? 'NULL' : at()} AND ${out}))`;
+        }
+        return out;
     }
 
     // Aggregates ----------------------------------------------------------------------

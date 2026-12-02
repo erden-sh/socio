@@ -118,23 +118,54 @@ export function rowKey(values: KeyValue | readonly KeyValue[]): string {
     return canonicalJson(values);
 }
 
-/** The key of a row of a table without a primary key. */
-export function rowidKey(rowid: number): string {
-    if (!Number.isSafeInteger(rowid)) {
-        throw new RangeError(`Not a rowid: ${rowid}.`);
+/**
+ * A rowid as a row key holds it: a number when it is a safe integer, else
+ * its decimal digits (SQLite rowids are signed 64-bit; ids past 2^53, as
+ * imported data often has, don't fit a JavaScript number).
+ */
+export type Rowid = number | string;
+
+const INT64_MIN = BigInt('-9223372036854775808');
+const INT64_MAX = BigInt('9223372036854775807');
+
+/** A signed 64-bit integer as a BigInt, or undefined for anything else. */
+function int64(rowid: number | bigint | string): bigint | undefined {
+    if (typeof rowid === 'number') {
+        return Number.isSafeInteger(rowid) ? BigInt(rowid) : undefined;
     }
-    return `r:${rowid}`;
+    if (typeof rowid === 'string' && !/^-?\d{1,20}$/.test(rowid)) {
+        return undefined;
+    }
+    const value = BigInt(rowid);
+    return value >= INT64_MIN && value <= INT64_MAX ? value : undefined;
 }
 
 /**
- * A row key read back: the key value(s), or the rowid. Undefined for a
- * string that is neither (a client never builds keys; it only reads the
- * ones it was sent).
+ * The key of a row by its rowid (a table without a primary key, or a row
+ * its key can't name): `r:<digits>`, for any signed 64-bit rowid, given as
+ * a safe number, a BigInt or its digits.
  */
-export function parseRowKey(key: string): { values: KeyValue[] } | { rowid: number } | undefined {
+export function rowidKey(rowid: number | bigint | string): string {
+    const value = int64(rowid);
+    if (value === undefined) {
+        throw new RangeError(`Not a rowid: ${String(rowid)}.`);
+    }
+    return `r:${value}`;
+}
+
+/**
+ * A row key read back: the key value(s), or the rowid (a number when it is
+ * safe, else its digits: see `Rowid`). Undefined for a string that is
+ * neither (a client never builds keys; it only reads the ones it was sent).
+ */
+export function parseRowKey(key: string): { values: KeyValue[] } | { rowid: Rowid } | undefined {
     if (key.startsWith('r:')) {
-        const rowid = Number(key.slice(2));
-        return /^r:-?\d+$/.test(key) && Number.isSafeInteger(rowid) ? { rowid } : undefined;
+        const value = /^r:-?\d+$/.test(key) ? int64(key.slice(2)) : undefined;
+        if (value === undefined) {
+            return undefined;
+        }
+        const safe = value >= BigInt(Number.MIN_SAFE_INTEGER) && value <= BigInt(Number.MAX_SAFE_INTEGER);
+        return { rowid: safe ? Number(value) : value.toString() };
     }
     try {
         const value: unknown = JSON.parse(key);

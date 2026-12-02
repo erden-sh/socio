@@ -433,6 +433,17 @@ export const REFERENCES: Reference[] = [
     // A column's field setting (CB-451) goes with its dataset; who last saved it is history.
     owns('data_field_settings', 'datasetId', 'datasets'),
     history('data_field_settings', 'updatedBy', 'users'),
+    // Dataset views (CB-451) go with their dataset; a person's own views,
+    // drafts and last-opened view go with them; shared views stay, naming
+    // who made and last saved them.
+    owns('data_views', 'datasetId', 'datasets'),
+    owns('data_views', 'ownerUserId', 'users', "visibility='personal'"),
+    history('data_views', 'updatedBy', 'users'),
+    history('data_views', 'deletedBy', 'users'),
+    owns('data_view_drafts', 'datasetId', 'datasets'),
+    owns('data_view_drafts', 'userId', 'users'),
+    owns('data_view_recent', 'datasetId', 'datasets'),
+    owns('data_view_recent', 'userId', 'users'),
     owns('data_files', 'ownerUserId', 'owners'),
     history('data_files', 'createdByDotId', 'socios'),
     history('data_files', 'deletedBy', 'users'),
@@ -541,6 +552,8 @@ export const NESTED: Nested[] = [
     { table: 'workspace_secret_versions', column: 'secretId', parent: 'workspace_secrets', key: 'id' },
     { table: 'workspace_secret_grants', column: 'secretId', parent: 'workspace_secrets', key: 'id' },
     { table: 'workspace_secret_flags', column: 'secretId', parent: 'workspace_secrets', key: 'id' },
+    { table: 'data_view_drafts', column: 'viewId', parent: 'data_views', key: 'id' },
+    { table: 'data_view_recent', column: 'viewId', parent: 'data_views', key: 'id' },
     { table: 'coding_runs', column: 'sessionId', parent: 'coding_sessions', key: 'id' },
     { table: 'coding_denials', column: 'sessionId', parent: 'coding_sessions', key: 'id' },
     { table: 'coding_thread_events', column: 'sessionId', parent: 'coding_sessions', key: 'id' },

@@ -9,6 +9,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { z, ZodError } from 'zod';
 
 import { DataError } from '@socio/foundation/dataspace/data-error';
+import { requireFlag, type FlagGate } from '@socio/foundation/flags/guard';
 import type { AppEnv, DataTokenScope } from '@socio/foundation/http/app-env';
 import { conditionalJson } from '@socio/foundation/http/conditional';
 import { errorParamsOf } from '@socio/foundation/http/error-body';
@@ -21,6 +22,7 @@ import { DATA_API_TOKENS_PATH, dataApiTokenCreateBody, type DataApiScope } from 
 import { INTAKE_TOKENS_PATH, intakeRowsBody, intakeTokenCreateBody } from '@socio/shared/dataspace/intake-tokens';
 import { type DataApiOperation } from '@socio/shared/dataspace/operations';
 import { isAdmin } from '@socio/shared/roles';
+import { ianaTimeZone } from '@socio/shared/time-zone';
 
 import type { ActorActionsShape, ActorsShape } from '../actors/contract.js';
 import type { SpacesShape } from '../workspace/contract.js';
@@ -32,6 +34,7 @@ import { BatchExpectationError } from './query-runner.js';
 import { SpecRunner } from './query-spec/run.js';
 import { validateSpec } from './query-spec/validate.js';
 import type { DataSpace } from './space.js';
+import { ViewRefusal } from './table-views.js';
 import { DatasetViews } from './views.js';
 
 /**
@@ -52,6 +55,8 @@ export type DataRoutesPlatform = {
     >;
     /** The change counters its conditional answers read (CB-451). */
     readonly counters: DataCountersShape;
+    /** Whether a flag is on for a person: the dataset views' routes need `dataset-views`. */
+    readonly flags: FlagGate;
     /** Where query spec runs' timings go (Operations' `data_query_runs`, CB-452); none records nothing. */
     readonly timings?: DataQueryTimingsShape;
 };
@@ -444,6 +449,10 @@ export function dataRoutes(
             }
             return c.json(result ?? { ok: true });
         } catch (error) {
+            // The dataset views' refusals, in the view contract's shape (CB-451).
+            if (error instanceof ViewRefusal) {
+                return c.json(error.body, error.status);
+            }
             if (error instanceof DataError) {
                 const params = errorParamsOf(error);
                 return c.json(
@@ -756,6 +765,65 @@ export function dataRoutes(
                 ...space.changesFor(c.get('user').id, param(c, 'id'), param(c, 'table'), since, cursor || undefined),
             }));
         }),
+    );
+    // Dataset views (CB-451, table layout): saved views of a table, shared
+    // and personal, their drafts, and their rows by keyset with signed
+    // cursors and row stamps, as the person asking (`table-views.ts`).
+    // Behind `dataset-views`: off, they answer as absent.
+    const tableViews = space.tableViews;
+    const viewsGate = requireFlag(platform.flags, 'dataset-views');
+    const tablePath = '/data/datasets/:id/tables/:table';
+    for (const path of [`${tablePath}/views`, `${tablePath}/views/*`, `${tablePath}/rows/lookup`]) {
+        app.use(path, userOnly, viewsGate);
+    }
+    const viewBody = bodyLimit({
+        maxSize: 256 * 1024,
+        onError: (c) => c.json({ error: 'Send a smaller view.', code: 'dataspace.view_too_large' }, 413),
+    });
+    const json = (c: Context<AppEnv>) => c.req.json().catch(() => null) as Promise<unknown>;
+    const ids = (c: Context<AppEnv>) => [c.get('user').id, param(c, 'id'), param(c, 'table')] as const;
+    const zone = (c: Context<AppEnv>) => ianaTimeZone(c.req.query('timeZone')) ?? 'UTC';
+    app.get(
+        `${tablePath}/views`,
+        handle((c) => conditionalJson(c, () => tableViews.list(...ids(c), c.req.query('schema')))),
+    );
+    app.post(
+        `${tablePath}/views`,
+        viewBody,
+        handle(async (c) => c.json(tableViews.create(...ids(c), await json(c)), 201)),
+    );
+    app.get(
+        `${tablePath}/views/:viewId`,
+        handle((c) => conditionalJson(c, () => tableViews.get(...ids(c), param(c, 'viewId'), c.req.query('schema')))),
+    );
+    app.put(
+        `${tablePath}/views/:viewId`,
+        viewBody,
+        handle(async (c) => tableViews.save(...ids(c), param(c, 'viewId'), await json(c))),
+    );
+    app.post(
+        `${tablePath}/views/:viewId/rows`,
+        viewBody,
+        handle(async (c) => tableViews.rows(...ids(c), param(c, 'viewId'), await json(c), zone(c))),
+    );
+    app.post(
+        `${tablePath}/views/:viewId/index`,
+        viewBody,
+        handle(async (c) => tableViews.index(...ids(c), param(c, 'viewId'), await json(c), zone(c))),
+    );
+    app.put(
+        `${tablePath}/views/:viewId/draft`,
+        viewBody,
+        handle(async (c) => tableViews.saveDraft(...ids(c), param(c, 'viewId'), await json(c))),
+    );
+    app.delete(
+        `${tablePath}/views/:viewId/draft`,
+        handle((c) => tableViews.deleteDraft(...ids(c), param(c, 'viewId'))),
+    );
+    app.post(
+        `${tablePath}/rows/lookup`,
+        viewBody,
+        handle(async (c) => tableViews.lookup(...ids(c), await json(c))),
     );
     // Field settings (CB-451): every field of a table with
     // its kind and settings, for whoever may read the dataset (the Fields
