@@ -335,11 +335,12 @@ it('resolves relative dates as the read’s first page did, past midnight', asyn
         [
             { name: 'id', type: 'TEXT', primaryKey: true },
             { name: 'at', type: 'DATETIME' },
+            { name: 'n', type: 'INTEGER' },
         ],
         [
-            { id: 'a1', at: '2026-12-01T10:00:00Z' },
-            { id: 'a2', at: '2026-12-01T11:00:00Z' },
-            { id: 'b1', at: '2026-12-02T10:00:00Z' },
+            { id: 'a1', at: '2026-12-01T10:00:00Z', n: 1 },
+            { id: 'a2', at: '2026-12-01T11:00:00Z', n: 2 },
+            { id: 'b1', at: '2026-12-02T10:00:00Z', n: 10 },
         ],
     );
     const made = f.space.tableViews.create('u_ana', f.dataset.id, 't', {
@@ -350,10 +351,11 @@ it('resolves relative dates as the read’s first page did, past midnight', asyn
             table: 't',
             name: 'Today',
             layout: 'table',
-            query: { filter: { field: 'at', op: 'is', value: 'today' } },
-            fields: [{ field: 'id' }, { field: 'at' }],
+            query: { filter: { field: 'at', op: 'is', value: 'today' }, groupBy: [{ field: 'n' }] },
+            fields: [{ field: 'id' }, { field: 'at' }, { field: 'n' }],
             options: {},
             visibility: 'personal',
+            totals: { n: 'sum' },
         },
     });
     const read = (cursor?: string) =>
@@ -365,8 +367,23 @@ it('resolves relative dates as the read’s first page did, past midnight', asyn
             { schema: 1, limit: 1, ...(cursor ? { cursor } : {}) },
             'UTC',
         );
+    // Midnight passes between the first page's rows and its totals and group
+    // counts: they are still of the rows' day.
+    const sources = (f.space.tableViews as unknown as { sources: { aggregate: (...a: unknown[]) => unknown } }).sources;
+    const aggregate = sources.aggregate;
+    sources.aggregate = (...args: unknown[]) => {
+        vi.setSystemTime(Date.parse('2026-12-02T00:00:30Z'));
+        return aggregate(...args);
+    };
     const first = await read();
+    sources.aggregate = aggregate;
+    vi.setSystemTime(Date.parse('2026-12-01T23:59:30Z'));
     expect(first.rows.map((r) => r.key)).toEqual(['"a1"']);
+    expect(first.totals).toEqual({ n: 3 });
+    expect(first.groups?.map((g) => [g.key, g.count])).toEqual([
+        ['1', 1],
+        ['2', 1],
+    ]);
     vi.setSystemTime(Date.parse('2026-12-02T00:01:00Z'));
     const second = await read(first.next!);
     expect([second.rows.map((r) => r.key), second.next]).toEqual([['"a2"'], null]);

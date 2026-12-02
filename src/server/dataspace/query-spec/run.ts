@@ -135,6 +135,8 @@ export class SpecRunner {
         userId: string,
         body: SpecRunBody,
         surface: SpecQueryTiming['surface'] = 'view',
+        /** The time relative dates resolve at, when a caller fixed it (a dataset view's paged read, CB-451). */
+        at?: number,
     ): Promise<SpecResult | SpecRunRefusal> {
         const started = this.now();
         const input = withParams(body.spec, body.params);
@@ -190,7 +192,7 @@ export class SpecRunner {
             fields: specFields(table.columns, settings),
             table: { name: table.name, columns: table.columns },
             timeZone,
-            now: started,
+            now: at ?? started,
             me: userId,
             people,
         });

@@ -117,8 +117,8 @@ export interface TableViewSources {
         /** The table's rowid alias; none for a WITHOUT ROWID table. */
         rowid?: string;
     };
-    /** An aggregate spec run as the person (`POST /api/data/specs/run`'s runner). */
-    aggregate(userId: string, spec: QuerySpec, timeZone: string): Promise<SpecResult>;
+    /** An aggregate spec run as the person (`POST /api/data/specs/run`'s runner), relative dates as of `at`. */
+    aggregate(userId: string, spec: QuerySpec, timeZone: string, at: number): Promise<SpecResult>;
     /** The workspace's people, deactivated ones too. */
     people(): ReadonlyArray<{ id: string; name: string; active: boolean }>;
     audit(
@@ -1204,6 +1204,7 @@ export class TableViews {
                     timeZone: read.timeZone,
                 }),
                 read.timeZone,
+                read.at,
             );
             Object.assign(values, result.rows[0]?.values ?? {});
         }
@@ -1234,6 +1235,7 @@ export class TableViews {
                 },
             ),
             read.timeZone,
+            read.at,
         );
         if (result.truncated) {
             // More groups than one read counts: none rather than some that look like all.

@@ -515,8 +515,8 @@ export class DataSpace implements DataSpaceShape {
             table: (userId, id, table) => this.viewTable(userId, id, table),
             query: (userId, id, sql, params, maxRows) => this.query({ kind: 'user', userId }, id, sql, params, maxRows),
             stamps: (id, table, keys) => this.engine.rowStamps(this.datasetPath(this.row(id)!), table, keys),
-            aggregate: async (userId, spec, timeZone) => {
-                const answer = await aggregates.run(userId, { spec, timeZone });
+            aggregate: async (userId, spec, timeZone, at) => {
+                const answer = await aggregates.run(userId, { spec, timeZone }, 'view', at);
                 if ('ok' in answer) {
                     throw new DataError(answer.problems[0]?.message ?? 'Invalid view.', 400, 'dataspace.spec_problems');
                 }
