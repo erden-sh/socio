@@ -199,12 +199,19 @@ export function checkWriteCell(
     }
 }
 
-/** A value as a compare-and-set compares it: true and false as 1 and 0, JSON text as what it holds. */
-function comparable(value: unknown): unknown {
+/** Kinds whose cells hold a list or JSON: their text compares as the JSON it holds. */
+const STRUCTURED_KINDS = new Set(['multi_select', 'people', 'file', 'json']);
+
+/**
+ * A value as a compare-and-set compares it: true and false as 1 and 0,
+ * and, in a field of a structured kind, JSON text as what it holds. Text
+ * of any other kind compares exactly (`[1,2]` is not `[1, 2]`).
+ */
+function comparable(value: unknown, structured: boolean): unknown {
     if (typeof value === 'boolean') {
         return value ? 1 : 0;
     }
-    if (typeof value === 'string' && /^\s*[[{]/.test(value)) {
+    if (structured && typeof value === 'string' && /^\s*[[{]/.test(value)) {
         try {
             return JSON.parse(value) as unknown;
         } catch {
@@ -214,9 +221,10 @@ function comparable(value: unknown): unknown {
     return value === undefined ? null : value;
 }
 
-/** Whether two cells hold the same value, as JSON values (a list read as JSON text matches the list). */
-export function sameCell(a: unknown, b: unknown): boolean {
-    return sameJson(comparable(a), comparable(b));
+/** Whether two cells of a field hold the same value, as JSON values (a list read as JSON text matches the list). */
+export function sameCell(a: unknown, b: unknown, kind: string): boolean {
+    const structured = STRUCTURED_KINDS.has(kind);
+    return sameJson(comparable(a, structured), comparable(b, structured));
 }
 
 const pad = (n: number) => String(n).padStart(2, '0');

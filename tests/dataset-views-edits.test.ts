@@ -243,6 +243,18 @@ it('edits a cell as a compare-and-set: the stamp moves, changes see it, history 
         }),
     );
 
+    // Text compares exactly, even when it looks like JSON.
+    await json(f.alice(f.routes.row('3'), 'PATCH', { schema: 1, field: 'title', from: 'Plan the week', to: '[1,2]' }));
+    const spaced = await json<RowWritten>(
+        f.alice(f.routes.row('3'), 'PATCH', { schema: 1, field: 'title', from: '[1,2]', to: '[1, 2]' }),
+    );
+    expect(spaced.row.values.title).toBe('[1, 2]');
+    const stale = await json<CellConflict>(
+        f.alice(f.routes.row('3'), 'PATCH', { schema: 1, field: 'title', from: '[1,2]', to: 'x' }),
+        409,
+    );
+    expect(stale.current).toBe('[1, 2]');
+
     // Row history keeps each replaced row with the person who replaced it.
     const history = f.platform.data.withHistoryRows(f.dataset.id, 'tasks');
     expect(history.filter((h) => h.values.id === 1).map((h) => [h.actor, h.values.status])).toEqual([
@@ -252,7 +264,7 @@ it('edits a cell as a compare-and-set: the stamp moves, changes see it, history 
     const audit = f.platform.data
         .auditFor('alice', { datasetId: f.dataset.id })
         .filter((a) => a.action === 'update_cell');
-    expect(audit).toHaveLength(4);
+    expect(audit).toHaveLength(6);
     expect(audit[0]).toMatchObject({ outcome: 'ok', actorKind: 'user', actorId: 'alice' });
 
     // A row deleted since: 404 row_gone.
@@ -382,16 +394,16 @@ it('adds a person’s row with defaults, a required check, key_taken and a repla
     expect(taken.code).toBe('key_taken');
 });
 
-it('assigns only a rowid key: a BIGINT key, or a WITHOUT ROWID table’s, must be sent', async () => {
+it('assigns only a rowid key: a BIGINT key, a DESC one or a WITHOUT ROWID table’s must be sent', async () => {
     const f = await fixture();
     // Tables made with SQL (an imported file): their keys aren't SQLite's rowid.
     const data = f.platform.data as unknown as { row(id: string): { id: string; ownerUserId: string } };
     const db = new DatabaseSync(f.platform.data.datasetPath(data.row(f.dataset.id)));
     db.exec(
-        'CREATE TABLE items (id BIGINT PRIMARY KEY, label TEXT); CREATE TABLE pairs (id INTEGER PRIMARY KEY, label TEXT) WITHOUT ROWID;',
+        'CREATE TABLE items (id BIGINT PRIMARY KEY, label TEXT); CREATE TABLE pairs (id INTEGER PRIMARY KEY, label TEXT) WITHOUT ROWID; CREATE TABLE ranks (id INTEGER PRIMARY KEY DESC, label TEXT);',
     );
     db.close();
-    for (const table of ['items', 'pairs']) {
+    for (const table of ['items', 'pairs', 'ranks']) {
         const routes = viewRoutes(f.dataset.id, table);
         const missing = invalidWrite.parse(
             await json<InvalidWrite>(f.alice(routes.rows, 'POST', { schema: 1, values: { label: 'New' } }), 400),

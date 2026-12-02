@@ -162,6 +162,8 @@ export interface TableViewSources {
             | { op: 'edit_cell'; table: string; edit: CellEdit }
             | { op: 'create_row'; table: string; create: RowCreate },
     ): CellEditOutcome | RowCreateOutcome;
+    /** Whether the table's primary key is SQLite's rowid, assigned to a new row that leaves it out. */
+    keyIsRowid(datasetId: string, table: string): boolean;
     /** Whether a socio exists (a person field's `socio:<id>`). */
     socio(id: string): boolean;
     /** The key cursors are signed with. */
@@ -699,8 +701,8 @@ export class TableViews {
                 ref,
                 field: field.field,
                 to: checked.stored,
-                holds: (current) => sameCell(current, checked.stored),
-                matches: (current) => sameCell(current, body.from),
+                holds: (current) => sameCell(current, checked.stored, field.kind),
+                matches: (current) => sameCell(current, body.from, field.kind),
             },
         }) as CellEditOutcome;
         if (outcome.kind === 'gone') {
@@ -739,13 +741,9 @@ export class TableViews {
         this.requireRowWrites(t);
         const byName = new Map(t.fields.filter((f) => !f.missing).map((f) => [f.field, f]));
         const keyColumns = t.table.columns.filter((c) => c.primaryKey);
-        // Only a single column declared exactly INTEGER PRIMARY KEY, in a rowid
-        // table, is SQLite's rowid and assigned when left out: not a BIGINT
-        // key, and not one of a WITHOUT ROWID table (which has no rowid).
-        const assigned =
-            keyColumns.length === 1 &&
-            keyColumns[0]!.type.trim().toUpperCase() === 'INTEGER' &&
-            !!this.sources.stamps(t.dataset.id, t.table.name, []).rowid;
+        // Only a key that is SQLite's rowid is assigned when left out (not a
+        // BIGINT key, a DESC one or a WITHOUT ROWID table's): SQLite says which.
+        const assigned = keyColumns.length === 1 && this.sources.keyIsRowid(t.dataset.id, t.table.name);
         const people = this.peopleCheck();
         const problems: SpecProblem[] = [];
         const values: Record<string, unknown> = {};

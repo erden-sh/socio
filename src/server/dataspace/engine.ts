@@ -2015,6 +2015,26 @@ export class DatasetEngine {
         );
     }
     /**
+     * Whether a table's primary key is SQLite's rowid (CB-451): a new row
+     * that leaves it out is given one. Only a single `INTEGER PRIMARY KEY`
+     * of a rowid table is, and then SQLite keeps no index for the key; a
+     * `BIGINT` key, an `INTEGER PRIMARY KEY DESC` and a WITHOUT ROWID
+     * table's key each have one, and are never assigned.
+     */
+    keyIsRowid(path: string, table: string): boolean {
+        return this.read(path, (db) => {
+            this.requireTable(db, table);
+            const keys = keyColumns(db, table);
+            const withoutRowid = !!(
+                db.prepare('SELECT wr FROM pragma_table_list WHERE schema=? AND name=?').get('main', table) as
+                    | { wr: number }
+                    | undefined
+            )?.wr;
+            const keyIndex = db.prepare("SELECT 1 FROM pragma_index_list(?) WHERE origin = 'pk'").get(table);
+            return keys.length === 1 && !withoutRowid && !keyIndex;
+        });
+    }
+    /**
      * One cell of one row as a compare-and-set (CB-451, a person's edit in a
      * view, `row-edits.ts`): written as `writer`'s write only while the cell
      * still holds what the client read. An edit that writes nothing (the

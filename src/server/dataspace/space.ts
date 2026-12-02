@@ -539,6 +539,7 @@ export class DataSpace implements DataSpaceShape {
                 }),
             writeRow: (userId, id, write) => this.writeViewRow(userId, id, write),
             socio: (id) => !!options.workspace.dot(id),
+            keyIsRowid: (id, table) => this.engine.keyIsRowid(this.datasetPath(this.row(id)!), table),
             cursorKey: Buffer.from(hkdfSync('sha256', legacy, 'socio', 'dataset view cursors v1', 32)),
         });
         // A deactivated person's socios' tokens open nothing (CB-528).
