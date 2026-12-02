@@ -35,6 +35,7 @@ import {
 import { FieldsEditor, FilterEditor, GroupEditor, SortEditor } from '../src/modules/dataspace/views/ViewEditors';
 import { ViewSwitcher } from '../src/modules/dataspace/views/ViewSwitcher';
 import { ViewTable, viewerTimeZone } from '../src/modules/dataspace/views/ViewTable';
+import { forgetSessionMemory } from '../src/shell/auth-channel';
 
 // The table view of a dataset (CB-451, step 8): the view switcher,
 // the filter, sort, grouping and fields editors built on the query spec,
@@ -1364,6 +1365,51 @@ it('sends an edit made just before a reset that fails to the draft after all', a
             .map((f) => f.field)
             .slice(0, 3),
     ).toEqual(['stage', 'amount', 'title']);
+});
+
+it('never sends a write queued before a sign-out, and edits by the open view’s own field settings', async () => {
+    stubRoutes();
+    // The list's copy of Amount predates its minor units; the view as opened has them.
+    const cents = FIELDS.map((f) =>
+        f.field === 'amount' ? { ...f, settings: { currency: 'USD', minorUnits: true } } : f,
+    );
+    replies['GET /api/data/datasets/d1/tables/deals/views/v1'] = [
+        {
+            status: 200,
+            body: {
+                schema: 1,
+                view: view({ query: { filter: { field: 'amount', op: 'gte', value: 1250 } } }),
+                skipped: [],
+                fields: cents,
+            } satisfies ViewDefinitionResponse,
+        },
+    ];
+    replies['PUT /api/data/datasets/d1/tables/deals/views/v1/draft'] = [
+        { status: 200, body: { schema: 1, draft: { definition: view(), baseVersion: 3, updatedAt: 2 } } },
+    ];
+    render(<TableView datasetId="d1" table="deals" />);
+    await until(() => !!host.querySelector('tbody tr[data-key]'), 'rows');
+    click(host.querySelector('[data-tool="Filter"]')!);
+    await until(() => !!document.querySelector('[data-slot="filter-editor"]'), 'the filter editor');
+    expect(control<HTMLInputElement>('Value of condition 1').value).toBe('12.5');
+
+    // A draft write stalls, a reset waits behind it, and the person signs out.
+    const drafts = () => calls.filter((c) => c.method === 'PUT' && c.path.endsWith('/views/v1/draft'));
+    let releaseFirst = () => {};
+    held['PUT /api/data/datasets/d1/tables/deals/views/v1/draft'] = new Promise((r) => (releaseFirst = r));
+    type(control<HTMLInputElement>('Value of condition 1'), '13');
+    await until(() => drafts().length === 1, 'the first write');
+    expect(drafts()[0]!.body).toMatchObject({
+        definition: { query: { filter: { all: [{ field: 'amount', op: 'gte', value: 1300 }] } } },
+    });
+    // A reset waits behind it (a draft write would be skipped anyway; a reset or save must be too).
+    click(button('Reset', host)!);
+    await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+    expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
+    forgetSessionMemory();
+    releaseFirst();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+    expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
 });
 
 it('shows a count total as a plain number, whatever its field', () => {

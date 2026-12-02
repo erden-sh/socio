@@ -24,6 +24,7 @@ import { useErrorText } from '../../../i18n/error-text';
 import { onDemand } from '../../../i18n/on-demand';
 import { ApiError, UNREADABLE_RESPONSE } from '../../../lib/api';
 import { postWrite } from '../../../lib/change-channel';
+import { forgetOnSignOut } from '../../../shell/auth-channel';
 import { fieldClass } from '../format';
 
 import { ConflictDialog } from './ConflictDialog';
@@ -75,8 +76,30 @@ const viewWrites = new Map<string, Promise<unknown>>();
 /** Per view, the latest draft write: one a later edit, a reset or a save replaced isn't sent. */
 const draftSeqs = new Map<string, number>();
 
+/**
+ * Each signed-in session: a write queued in one is never sent in the next (another
+ * person may have signed in, with their own cookie), even one chained behind a write
+ * that stalled. The shell forgets the queue on sign-out.
+ */
+let session = 0;
+forgetOnSignOut(() => {
+    session++;
+    viewWrites.clear();
+    draftSeqs.clear();
+});
+
+/** A write dropped because the session it was queued in has ended. */
+class SessionEnded extends Error {}
+const ended = (error: unknown) => error instanceof SessionEnded;
+
 function queueWrite<T>(key: string, work: () => Promise<T>): Promise<T> {
-    const run = (viewWrites.get(key) ?? Promise.resolve()).then(work);
+    const queuedIn = session;
+    const run = (viewWrites.get(key) ?? Promise.resolve()).then(() => {
+        if (queuedIn !== session) {
+            throw new SessionEnded();
+        }
+        return work();
+    });
     const tail = run.catch(() => undefined);
     viewWrites.set(key, tail);
     void tail.then(() => {
@@ -257,9 +280,12 @@ export const TableView = onDemand(
             setBusy(true);
             try {
                 await work();
-            } catch {
+            } catch (error) {
                 // The connection failed: nothing was changed on screen, and it can be tried again.
-                toast.error(latest.current.t(failed));
+                // (After a sign-out there is nothing to say.)
+                if (!ended(error)) {
+                    toast.error(latest.current.t(failed));
+                }
             } finally {
                 busyNow.current = false;
                 setBusy(false);
@@ -483,8 +509,10 @@ export const TableView = onDemand(
                 setDefinition((before) => before && { ...before, draft: data.draft });
                 void readRows(id);
             };
-            void queueWrite(key, write).catch(() => {
-                toast.error(latest.current.t('dataspace.views:draft-failed'));
+            void queueWrite(key, write).catch((error: unknown) => {
+                if (!ended(error)) {
+                    toast.error(latest.current.t('dataspace.views:draft-failed'));
+                }
             });
         };
         const edit = (next: ViewDefinition) => {
@@ -663,7 +691,8 @@ export const TableView = onDemand(
         }
         const summary = list.views.find((v) => v.id === viewId);
         const reading = working ? readViewDefinition(working, 'web') : undefined;
-        const fields = list.fields;
+        // The open view's field metadata, read with it (a field's settings may have changed since the list).
+        const fields = definition?.fields ?? list.fields;
         const entries = working ? fieldEntries(working, fields) : [];
         const dirty = !!definition?.draft || (!!working && !!definition && working !== definition.view);
         const canSave = viewId !== DEFAULT_VIEW && (summary?.visibility === 'personal' || list.rights.saveShared);
