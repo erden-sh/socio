@@ -199,5 +199,7 @@ export const DUCKDB: Dialect = {
     },
     same: (a, b) => `${a} IS NOT DISTINCT FROM ${b}`,
     real: (x) => `CAST(${x} AS DOUBLE)`,
+    // BIGINT arithmetic overflows (a max of 5e9 squared) where SQLite gives a REAL.
+    operand: (x) => `CAST(${x} AS DOUBLE)`,
     orderTerm: (term) => (term.endsWith(' DESC') ? `${term} NULLS LAST` : `${term} NULLS FIRST`),
 };

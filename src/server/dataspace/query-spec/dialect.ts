@@ -67,6 +67,11 @@ export interface Dialect {
     same(a: string, b: string): string;
     /** A number as a floating-point one, for division. */
     real(x: string): string;
+    /**
+     * An operand of a derived measure's arithmetic: SQLite turns an integer
+     * overflow into a REAL by itself; DuckDB must be given floating point.
+     */
+    operand(x: string): string;
     /** One ORDER BY term with SQLite's null order (nulls first ascending, last descending). */
     orderTerm(term: string): string;
 }

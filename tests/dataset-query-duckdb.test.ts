@@ -708,6 +708,30 @@ describe('analytical tables through the compiler only (decision 5)', () => {
         }
     }, 60_000);
 
+    it('multiplies measures past BIGINT as SQLite does, never overflowing', async () => {
+        const spec = {
+            measures: [
+                { name: 'largest', op: 'max', field: 'amount' },
+                { name: 'squared', expr: { mul: ['largest', 'largest'] } },
+                { name: 'sum', expr: { add: ['squared', 'squared'] } },
+                { name: 'gap', expr: { sub: ['largest', 'squared'] } },
+                { name: 'ratio', expr: { div: ['squared', 'largest'] } },
+            ],
+            totals: true,
+        };
+        const rows = [{ paid_at: '2026-01-10T12:00:00Z', amount: 5_000_000_000 }];
+        const a = await specFixture([TABLE(rows)], { now: () => NOW });
+        const b = await specFixture([TABLE(rows)], { now: () => NOW }, {}, { engine: 'duckdb' });
+        try {
+            const [x, y] = [await a.run(spec), await b.run(spec)];
+            expect(y.rows[0]!.values.squared).toBe(25_000_000_000_000_000_000);
+            expect(comparable(y)).toEqual(comparable(x));
+        } finally {
+            a.close();
+            b.close();
+        }
+    }, 60_000);
+
     it('runs under the analytical row limit, and keeps the totals first when cut short', async () => {
         const many = Array.from({ length: 40 }, (_, i) => ({
             paid_at: `2026-0${(i % 9) + 1}-10T12:00:00Z`,

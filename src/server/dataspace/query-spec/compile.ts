@@ -907,7 +907,7 @@ class Compiler {
             return this.inputCol(e);
         }
         const [op, args] = Object.entries(e)[0] as [string, MeasureExpr[]];
-        const parts = args.map((x) => this.exprSql(x));
+        const parts = args.map((x) => this.d.operand(this.exprSql(x)));
         switch (op) {
             case 'add':
                 return `(${parts.join(' + ')})`;
