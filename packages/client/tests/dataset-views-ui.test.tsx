@@ -310,6 +310,37 @@ it('keeps a saved condition that reads as unfinished, and each condition’s own
     expect(listChanges.at(-1)).toEqual({ all: [{ field: 'tags', op: 'has_any_of', value: ['blue'] }] });
 });
 
+it('keeps a typed list as each key is typed, so closing the popover with Escape (no blur) loses nothing', () => {
+    const tags = field('tags', { kind: 'multi_select' });
+    const changes: Array<FilterNode | undefined> = [];
+    render(
+        <FilterEditor
+            filter={{ field: 'tags', op: 'has_any_of', value: ['red'] }}
+            fields={[...FIELDS, tags]}
+            users={{}}
+            onChange={(f) => changes.push(f)}
+        />,
+    );
+    const box = control<HTMLTextAreaElement>('Value of condition 1', host);
+    const typeText = (text: string) =>
+        act(() => {
+            Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box, text);
+            box.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+    typeText('blue');
+    expect(changes.at(-1)).toEqual({ all: [{ field: 'tags', op: 'has_any_of', value: ['blue'] }] });
+    // A new line on the way to the next value stays as typed.
+    typeText('blue\n');
+    expect(box.value).toBe('blue\n');
+    typeText('blue\ngreen');
+    expect(changes.at(-1)).toEqual({ all: [{ field: 'tags', op: 'has_any_of', value: ['blue', 'green'] }] });
+    // The popover goes (Escape removes it without a blur): the edit was already sent.
+    const sent = changes.length;
+    render(<p>Closed</p>);
+    expect(changes).toHaveLength(sent);
+    expect(changes.at(-1)).toEqual({ all: [{ field: 'tags', op: 'has_any_of', value: ['blue', 'green'] }] });
+});
+
 it('converts numbers exactly: untouched without a unit, by a shifted decimal point with one', () => {
     const plain = field('n', { kind: 'number' });
     const cents = field('price', { kind: 'currency', settings: { currency: 'USD', minorUnits: true } });

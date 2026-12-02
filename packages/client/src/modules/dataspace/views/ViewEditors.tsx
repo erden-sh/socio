@@ -255,23 +255,25 @@ function ConditionValue({
         );
     }
     if (shape === 'list') {
-        // A list of typed values, one per line.
+        // A list of typed values, one per line, kept as each key is typed (a popover closed
+        // with Escape never blurs it, so nothing waits for the blur).
         const text = Array.isArray(row.value) ? row.value.map(shown).join('\n') : '';
+        const itemsOf = (typed: string) =>
+            typed
+                .split('\n')
+                .map((line) => parse(line.trim()))
+                .filter((x): x is string | number => x !== undefined);
         return (
-            <textarea
-                // Its text is its own while typed; a new value for the condition (another
-                // condition in its place, a reset) starts it over.
-                key={text}
+            <TypedInput
+                multiline
                 aria-label={label}
                 aria-describedby={adornment ? unitId : undefined}
                 className={`${fieldClass} min-h-16`}
                 placeholder={t('dataspace.views:filter.one-per-line')}
-                defaultValue={text}
-                onBlur={(event) => {
-                    const items = event.target.value
-                        .split('\n')
-                        .map((line) => parse(line.trim()))
-                        .filter((x): x is string | number => x !== undefined);
+                value={text}
+                reads={(typed) => itemsOf(typed).map(shown).join('\n')}
+                onText={(typed) => {
+                    const items = itemsOf(typed);
                     set(items.length ? items : undefined);
                 }}
             />
@@ -299,12 +301,18 @@ function TypedInput({
     value,
     reads,
     onText,
+    multiline,
     ...props
-}: Omit<React.InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange'> & {
+}: Omit<
+    React.InputHTMLAttributes<HTMLInputElement> & React.TextareaHTMLAttributes<HTMLTextAreaElement>,
+    'value' | 'onChange'
+> & {
     value: string;
     /** What a text shows once read, to compare with `value`. */
     reads: (text: string) => string;
     onText: (text: string) => void;
+    /** A textarea, one value per line. */
+    multiline?: boolean;
 }) {
     const [text, setText] = useState(value);
     const [was, setWas] = useState(value);
@@ -314,15 +322,14 @@ function TypedInput({
             setText(value);
         }
     }
-    return (
-        <input
-            {...props}
-            value={text}
-            onChange={(event) => {
-                setText(event.target.value);
-                onText(event.target.value);
-            }}
-        />
+    const change = (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+        setText(event.target.value);
+        onText(event.target.value);
+    };
+    return multiline ? (
+        <textarea {...(props as React.TextareaHTMLAttributes<HTMLTextAreaElement>)} value={text} onChange={change} />
+    ) : (
+        <input {...(props as React.InputHTMLAttributes<HTMLInputElement>)} value={text} onChange={change} />
     );
 }
 
