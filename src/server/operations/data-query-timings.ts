@@ -22,6 +22,8 @@ export interface DataQueryRecorderOptions {
     batch?: number;
     /** Rows held at most, queued here or handed to the store and not yet written; more are dropped and counted. */
     maxQueued?: number;
+    /** The clock that says when a minute's cache tally is complete. */
+    now?: () => number;
 }
 
 /**
@@ -31,9 +33,12 @@ export interface DataQueryRecorderOptions {
  * write, so a slow or failing write never holds up or fails a query. A
  * full batch only brings the timer forward: no write runs inside `record`.
  * Rows the store hasn't finished writing still count against `maxQueued`,
- * so a busy database can't make them pile up. A query that ran is one row; answers from the cache are added up
- * per minute and source into one row with `runs` (doc 8.5: a per-minute
- * tally, not one row each). A query over 5 s is logged as it happens,
+ * so a busy database can't make them pile up. A query that ran is one
+ * row; answers from the cache are added up per minute and source into one
+ * row with `runs` (doc 8.5: a per-minute tally, not one row each), kept in
+ * memory until that minute is over so every write of it adds to the same
+ * row. Only a process that stops mid-minute writes a minute in two rows;
+ * the rollups add `runs`, so the totals are the same. A query over 5 s is logged as it happens,
  * `data slow query source=<ref> ms=<n> rows=<n> bytes=<n>`.
  */
 export class DataQueryRecorder {
@@ -49,6 +54,7 @@ export class DataQueryRecorder {
     private readonly flushMs: number;
     private readonly batch: number;
     private readonly maxQueued: number;
+    private readonly now: () => number;
 
     constructor(
         private store: DataQueryRunStore,
@@ -58,6 +64,7 @@ export class DataQueryRecorder {
         this.flushMs = options.flushMs ?? 2_000;
         this.batch = options.batch ?? 500;
         this.maxQueued = options.maxQueued ?? 10_000;
+        this.now = options.now ?? Date.now;
     }
 
     /** Never throws: a timing that can't be kept is dropped, never the query. */
@@ -77,22 +84,42 @@ export class DataQueryRecorder {
                     );
                 }
             }
-            this.schedule(this.rows.length + this.tallies.size >= this.batch);
+            // Tallies of the running minute wait for it to end, so only runs fill a batch.
+            this.schedule(this.rows.length >= this.batch);
         } catch {
             this.dropped += 1;
         }
     }
 
-    /** Hands what is queued to the store now. */
+    /** Hands what is queued to the store now: the runs, and the tallies of minutes that are over. */
     flush() {
+        this.write(false);
+    }
+
+    /** Stops the timer, writing everything queued, the running minute's tallies too. */
+    close() {
+        this.write(true);
+    }
+
+    private write(all: boolean) {
         if (this.timer) {
             clearTimeout(this.timer);
             this.timer = undefined;
         }
         this.soon = false;
-        const rows = [...this.rows, ...this.tallies.values()];
+        const open = Math.floor(this.now() / MINUTE) * MINUTE;
+        const done: DataQueryRunRow[] = [];
+        for (const [key, tally] of this.tallies) {
+            if (all || tally.startedAt < open) {
+                done.push(tally);
+                this.tallies.delete(key);
+            }
+        }
+        const rows = [...this.rows, ...done];
         this.rows = [];
-        this.tallies.clear();
+        if (this.tallies.size) {
+            this.schedule(false);
+        }
         if (this.dropped) {
             this.log(`data query timings: dropped ${this.dropped} while writes fell behind`);
             this.dropped = 0;
@@ -124,11 +151,6 @@ export class DataQueryRecorder {
         } else {
             settled();
         }
-    }
-
-    /** Stops the timer, writing what is queued. */
-    close() {
-        this.flush();
     }
 
     private tally(run: DataQueryRun) {

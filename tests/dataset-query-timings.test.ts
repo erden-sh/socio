@@ -191,6 +191,29 @@ describe('the recorder', () => {
         expect(store.written).toHaveLength(2);
     });
 
+    it('keeps a minute of cache answers in one row across writes, and writes it once the minute is over', () => {
+        const store = memoryStore();
+        let clock = NOW + 10_000;
+        const recorder = new DataQueryRecorder(store, { flushMs: 60_000, now: () => clock });
+        recorder.record(run({ startedAt: NOW + 5_000, cached: true }));
+        recorder.flush();
+        recorder.record(run({ startedAt: NOW + 20_000, cached: true }));
+        recorder.record(run({ startedAt: NOW + 30_000 }));
+        recorder.flush();
+        // The query that ran is written; the running minute's tally waits.
+        expect(store.written.map((r) => [r.cached, r.runs])).toEqual([[false, 1]]);
+        clock = NOW + 61_000;
+        recorder.record(run({ startedAt: NOW + 61_000, cached: true }));
+        recorder.flush();
+        expect(store.written.map((r) => [r.cached, r.startedAt, r.runs])).toEqual([
+            [false, NOW + 30_000, 1],
+            [true, NOW, 2],
+        ]);
+        // Closing writes the running minute's tally too.
+        recorder.close();
+        expect(store.written.map((r) => [r.cached, r.startedAt, r.runs]).at(-1)).toEqual([true, NOW + 60_000, 1]);
+    });
+
     it('counts rows whose write is still waiting against its queue', async () => {
         const lines: string[] = [];
         let release = () => undefined as void;
@@ -517,6 +540,49 @@ describe('the data_queries step', () => {
         const series = await queries.healthSeries({ ...scope(), metric: 'data_query' });
         expect(series.find((point) => point.at === T0 + 2 * HOUR)).toEqual({ at: T0 + 2 * HOUR, n: 1, p95: 12 });
         expect(plain(await memory.healthSeries(scope(), 'data_query'))).toEqual(plain(series));
+    });
+
+    it('starts "all time" at the first dataset query when it comes before any turn or message', async () => {
+        const db = testDatabase();
+        new SqliteDataQueryRuns(db).append([
+            row(T0 + 3 * HOUR, { totalMs: 40 }),
+            row(T0 + 5 * HOUR, { totalMs: 60, engine: 'duckdb' }),
+        ]);
+        const connection = await duckStore();
+        await etl(db, connection, T0 + DAY, [dataQueriesStep]);
+        const queries = duckOpsQueries(connection);
+        const memory = new MemoryOpsReader({
+            health: {
+                dataQueries: [T0 + 3 * HOUR, T0 + 5 * HOUR].map((at, i) => ({
+                    startedAt: at,
+                    sourceKind: 'dataset' as const,
+                    sourceRef: 'ds_a/payments',
+                    engine: i ? ('duckdb' as const) : ('sqlite' as const),
+                    totalMs: i ? 60 : 40,
+                    rows: 5,
+                    bytes: 400,
+                    outcome: 'ok' as const,
+                    cached: false,
+                    runs: 1,
+                })),
+            },
+        });
+        expect((await queries.status({})).earliest).toBe(T0 + 3 * HOUR);
+        expect((await memory.status()).earliest).toBe(T0 + 3 * HOUR);
+        // All time: no `from`, so the start is the earliest record.
+        const allTime = scope(T0 + 3 * HOUR, T0 + 6 * HOUR);
+        allTime.window.from = null;
+        const series = await queries.healthSeries({ ...allTime, metric: 'data_query' });
+        expect(series.filter((point) => point.n > 0).map((point) => [point.at, point.n])).toEqual([
+            [T0 + 3 * HOUR, 1],
+            [T0 + 5 * HOUR, 1],
+        ]);
+        expect(plain(await memory.healthSeries(allTime, 'data_query'))).toEqual(plain(series));
+        const sources = await queries.dataSources(scope((await queries.status({})).earliest!, T0 + 6 * HOUR));
+        expect(sources!.engines.map((engine) => [engine.engine, engine.n])).toEqual([
+            ['sqlite', 1],
+            ['duckdb', 1],
+        ]);
     });
 
     it('drops facts and rollups past factDays with the others', async () => {

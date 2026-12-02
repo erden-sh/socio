@@ -139,6 +139,8 @@ export class MemoryOpsReader implements OpsReader {
     private readonly state: OpsState;
     private readonly asOf: number | null;
     private readonly healthFacts: MemoryHealth;
+    /** Dataset queries' start times (CB-452): "all time" starts at the oldest of these too. */
+    private readonly dataQueryTimes: number[];
     private readonly use: MemoryActivity;
     private readonly knowledgeFacts: MemoryKnowledge;
     private readonly grounded: MemoryGrounding;
@@ -156,6 +158,7 @@ export class MemoryOpsReader implements OpsReader {
         this.reliable = new MemoryReliability(tools);
         this.healthFacts = new MemoryHealth(() => this.turnFacts, facts.health ?? {});
         const health = facts.health ?? {};
+        this.dataQueryTimes = (health.dataQueries ?? []).map((run) => run.startedAt);
         this.knowledgeFacts = new MemoryKnowledge(facts.knowledge ?? {});
         this.grounded = new MemoryGrounding(facts.grounding?.refs ?? [], () => this.turnFacts, facts.knowledge ?? {});
         this.issueRuns = facts.grounding?.issueRuns ?? [];
@@ -194,6 +197,7 @@ export class MemoryOpsReader implements OpsReader {
         const times = [
             ...this.turnFacts.map((turn) => turn.startedAt),
             ...this.messageFacts.map((message) => message.at),
+            ...this.dataQueryTimes,
         ];
         return this.state === 'ready' && times.length ? times.reduce((a, b) => Math.min(a, b)) : null;
     }
