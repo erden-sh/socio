@@ -308,7 +308,7 @@ export function FilterEditor({
     onChange: (filter: FilterNode | undefined) => void;
 }) {
     const { t } = useTranslation(['dataspace.views']);
-    const reading: FilterReading = readOnly ? { nested: true, why: 'groups' } : readFilter(filter);
+    const reading: FilterReading = readOnly ? { nested: true, why: 'groups' } : readFilter(filter, fields);
     const [match, setMatch] = useState<Match>(reading.nested ? 'all' : reading.match);
     const [rows, setRows] = useState<ConditionRow[]>(reading.nested ? [] : reading.rows);
     const sent = useRef(JSON.stringify(filter ?? null));
@@ -317,13 +317,13 @@ export function FilterEditor({
         const text = JSON.stringify(filter ?? null);
         if (text !== sent.current) {
             sent.current = text;
-            const next = readFilter(filter);
+            const next = readFilter(filter, fields);
             if (!next.nested) {
                 setMatch(next.match);
                 setRows(next.rows);
             }
         }
-    }, [filter]);
+    }, [filter, fields]);
     if (reading.nested) {
         return (
             <p className="text-sm text-muted-foreground" data-slot="filter-read-only">

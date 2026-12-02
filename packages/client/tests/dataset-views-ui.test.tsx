@@ -8,7 +8,7 @@ import { getI18n, setI18n } from 'react-i18next';
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 
 import { createReactI18n, I18nextProvider } from '@socio/i18n/react';
-import type { FilterNode, QueryGroup, QuerySort } from '@socio/shared/dataset-query/spec';
+import type { FilterCondition, FilterNode, QueryGroup, QuerySort } from '@socio/shared/dataset-query/spec';
 import {
     diffViews,
     type FieldDisplay,
@@ -292,8 +292,8 @@ it('filters a date and time in the viewer’s zone, and keeps it as UTC', () => 
     expect(toZonedInput('2026-07-01T12:30:00Z', 'America/New_York')).toBe('2026-07-01T08:30');
     expect(fromZonedInput('2026-12-01T07:30', 'America/New_York')).toBe('2026-12-01T12:30:00.000Z');
     expect(fromZonedInput('2026-07-01T08:30', 'America/New_York')).toBe('2026-07-01T12:30:00.000Z');
-    // Text without an offset is UTC, as SQLite writes it; a value that isn't an instant shows nothing.
-    expect(toZonedInput('2026-12-01 12:30:00', 'UTC')).toBe('2026-12-01T12:30');
+    // Text without an offset is the viewer's wall clock, as the server's queries read it.
+    expect(toZonedInput('2026-12-01 12:30:00', 'America/New_York')).toBe('2026-12-01T12:30');
     expect(toZonedInput('today', 'UTC')).toBe('');
     expect(fromZonedInput('', 'UTC')).toBeUndefined();
 
@@ -315,6 +315,52 @@ it('filters a date and time in the viewer’s zone, and keeps it as UTC', () => 
     expect(changes.at(-1)).toEqual({
         all: [{ field: 'at', op: 'before', value: fromZonedInput('2026-12-02T09:15', zone) }],
     });
+});
+
+it('reads a saved datetime filter as the server does: no offset is wall time, a whole day or today is kept as set', () => {
+    const at = field('at', { kind: 'datetime' });
+    const due = field('due2', { kind: 'date' });
+    const fields = [...FIELDS, at, due];
+    const changes: Array<FilterNode | undefined> = [];
+    // A cutoff saved without an offset shows as typed, and an edit to its minutes keeps the hour.
+    render(
+        <FilterEditor
+            filter={{ field: 'at', op: 'before', value: '2026-11-20T10:00' }}
+            fields={fields}
+            users={{}}
+            onChange={(f) => changes.push(f)}
+        />,
+    );
+    const input = control<HTMLInputElement>('Value of condition 1', host);
+    expect(input.value).toBe('2026-11-20T10:00');
+    type(input, '2026-11-20T10:30');
+    const zone = viewerTimeZone();
+    expect(changes.at(-1)).toEqual({
+        all: [{ field: 'at', op: 'before', value: fromZonedInput('2026-11-20T10:30', zone) }],
+    });
+    expect(toZonedInput(fromZonedInput('2026-11-20T10:30', zone), zone)).toBe('2026-11-20T10:30');
+    // A whole day or `today` has no control here: kept as set, never cleared by an edit.
+    for (const kept of [
+        { field: 'at', op: 'on_or_after', value: '2026-11-20' },
+        { field: 'at', op: 'is', value: 'today' },
+        { field: 'at', op: 'between', value: ['2026-11-01T00:00', 'today'] },
+        { field: 'due2', op: 'is', value: 'today' },
+    ] as FilterCondition[]) {
+        expect(readFilter({ all: [kept] }, fields)).toEqual({ nested: true, why: 'values' });
+    }
+    expect(readFilter({ field: 'due2', op: 'is', value: '2026-11-20' }, fields).nested).toBe(false);
+    expect(readFilter({ field: 'at', op: 'is', value: '2026-11-20T10:00:00Z' }, fields).nested).toBe(false);
+    const kept: string[] = [];
+    render(
+        <FilterEditor
+            filter={{ field: 'at', op: 'is', value: 'today' }}
+            fields={fields}
+            users={{}}
+            onChange={(f) => kept.push(JSON.stringify(f))}
+        />,
+    );
+    expect(host.querySelector('[data-slot="filter-read-only"]')).not.toBeNull();
+    expect(kept).toEqual([]);
 });
 
 it('leaves a filter with groups inside it, a value it has no control for, or from a newer version, as it is', () => {

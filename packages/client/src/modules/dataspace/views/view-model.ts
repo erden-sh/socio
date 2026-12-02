@@ -50,11 +50,15 @@ export type FilterReading =
  * Whether the editor has a control for a condition's value: a literal, a list of them,
  * "Me", or a relative range. Anything else (a calendar period, a dashboard parameter, a
  * token from a newer version) would be lost on the next edit, so the filter is kept as set.
+ * On a date or datetime field, a text value must be one its input shows: a day on a date
+ * field, a date and time on a datetime field (not `today`, nor a whole day on a datetime).
  */
-function editableValue(value: unknown): boolean {
+function editableValue(value: unknown, kind?: string): boolean {
+    const text = (v: string) => (kind === 'date' ? DAY.test(v) : kind === 'datetime' ? WALL_TIME.test(v) : true);
     const one = (v: unknown) =>
         v === null ||
-        ['string', 'number', 'boolean'].includes(typeof v) ||
+        (typeof v === 'string' && text(v)) ||
+        ['number', 'boolean'].includes(typeof v) ||
         (typeof v === 'object' && !Array.isArray(v) && Object.keys(v as object).join() === '$me');
     if (value === undefined || one(value)) {
         return true;
@@ -68,12 +72,18 @@ function editableValue(value: unknown): boolean {
 const isCondition = (node: FilterNode): node is FilterCondition =>
     typeof node === 'object' && node !== null && 'field' in node;
 
-export function readFilter(filter: FilterNode | undefined): FilterReading {
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+/** A date and time, as the server's queries read it: no offset is the viewer's wall clock. */
+const WALL_TIME = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?$/;
+
+/** A filter as the editor reads it; with `fields`, values are checked against their field's kind. */
+export function readFilter(filter: FilterNode | undefined, fields?: readonly FieldDisplay[]): FilterReading {
+    const kindFor = (field: string) => fields?.find((f) => f.field === field)?.kind;
     if (!filter) {
         return { nested: false, match: 'all', rows: [] };
     }
     if (isCondition(filter)) {
-        return editableValue(filter.value)
+        return editableValue(filter.value, kindFor(filter.field))
             ? { nested: false, match: 'all', rows: [{ ...filter, id: conditionId(), saved: true }] }
             : { nested: true, why: 'values' };
     }
@@ -93,7 +103,7 @@ export function readFilter(filter: FilterNode | undefined): FilterReading {
     if (!(nodes as FilterNode[]).every(isCondition)) {
         return { nested: true, why: 'groups' };
     }
-    if (!(nodes as FilterCondition[]).every((node) => editableValue(node.value))) {
+    if (!(nodes as FilterCondition[]).every((node) => editableValue(node.value, kindFor(node.field)))) {
         return { nested: true, why: 'values' };
     }
     return {
@@ -344,24 +354,25 @@ function wallClock(ms: number, timeZone: string) {
     };
 }
 
-/** A stored instant as ms: text without an offset is UTC (as SQLite writes it, and as `formatCell` reads it). */
-function instantOf(value: unknown): number | undefined {
-    if (typeof value === 'number') {
-        return Number.isFinite(value) ? value : undefined;
-    }
-    if (typeof value !== 'string') {
-        return undefined;
-    }
-    const text = value.trim().replace(' ', 'T');
-    const withZone = /T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(text) ? `${text}Z` : text;
-    const ms = Date.parse(withZone);
-    return Number.isFinite(ms) ? ms : undefined;
-}
-
-/** A stored instant as a `datetime-local` value in the viewer's zone (`''` for a value that isn't one). */
+/**
+ * A datetime filter value as a `datetime-local` value in the viewer's zone (`''` for a value that
+ * isn't one). As the server's queries read it, text without an offset is already the viewer's wall
+ * clock (unlike a cell, where it is UTC); text with one, or a number (ms), is an instant.
+ */
 export function toZonedInput(value: unknown, timeZone: string): string {
-    const ms = instantOf(value);
-    if (ms === undefined) {
+    let ms: number;
+    if (typeof value === 'number') {
+        ms = value;
+    } else if (typeof value === 'string' && WALL_TIME.test(value.trim())) {
+        const text = value.trim().replace(' ', 'T');
+        if (!/(Z|[+-]\d{2}:\d{2})$/.test(text)) {
+            return text.slice(0, 16);
+        }
+        ms = Date.parse(text);
+    } else {
+        return '';
+    }
+    if (!Number.isFinite(ms)) {
         return '';
     }
     const w = wallClock(ms, timeZone);
