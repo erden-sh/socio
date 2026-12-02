@@ -207,6 +207,13 @@ function freeName(base: string, query: ViewQuery): string {
     return name;
 }
 
+/** Whether a field's column is declared BLOB (a binary key has kind `id`, not `blob`). */
+const binary = (t: ViewTable, name: string) =>
+    t.table.columns.some((c) => c.name === name && c.type.toUpperCase() === 'BLOB');
+
+/** A field a view can show: a live column that holds no binary data, by kind or by type. */
+const showable = (t: ViewTable, f: FieldDisplay) => !f.missing && f.kind !== 'blob' && !binary(t, f.field);
+
 /** A table with no key whose columns hide every rowid alias: nothing names its rows. */
 const noRowid = (t: ViewTable) =>
     new DataError(
@@ -738,7 +745,7 @@ export class TableViews {
             name: DEFAULT_VIEW_NAME,
             layout: 'table',
             query: {},
-            fields: t.fields.filter((f) => !f.missing && f.kind !== 'blob').map((f) => ({ field: f.field })),
+            fields: t.fields.filter((f) => showable(t, f)).map((f) => ({ field: f.field })),
             options: {},
             visibility: 'dataset',
             version: 0,
@@ -759,7 +766,7 @@ export class TableViews {
      */
     private loaded(t: ViewTable, stored: StoredView): ViewDefinition {
         const listed = new Set(stored.definition.fields.map((f) => f.field));
-        const added = t.fields.filter((f) => !f.missing && f.kind !== 'blob' && !listed.has(f.field));
+        const added = t.fields.filter((f) => showable(t, f) && !listed.has(f.field));
         return {
             ...stored.definition,
             id: stored.id,
@@ -825,7 +832,7 @@ export class TableViews {
             const field = byName.get(f.field);
             if (!field) {
                 problem(`.fields[${i}].field`, `Table "${t.table.name}" has no field "${f.field}".`);
-            } else if (field.kind === 'blob') {
+            } else if (!showable(t, field)) {
                 problem(`.fields[${i}].field`, `"${f.field}" holds binary data, which views never show.`);
             }
         });
@@ -842,7 +849,7 @@ export class TableViews {
             );
         }
         for (const [name, op] of Object.entries(view.totals ?? {})) {
-            const message = this.totalProblem(byName.get(name), name, op);
+            const message = this.totalProblem(t, byName.get(name), name, op);
             if (message) {
                 problem(specPath(['totals', name]).slice(1), message);
             }
@@ -853,8 +860,8 @@ export class TableViews {
         return view;
     }
 
-    private totalProblem(field: FieldDisplay | undefined, name: string, op: string): string | undefined {
-        if (!field || field.kind === 'blob') {
+    private totalProblem(t: ViewTable, field: FieldDisplay | undefined, name: string, op: string): string | undefined {
+        if (!field || field.kind === 'blob' || binary(t, field.field)) {
             return `No field "${name}" to total.`;
         }
         if (!(VIEW_TOTAL_OPS as readonly string[]).includes(op)) {
@@ -923,7 +930,7 @@ export class TableViews {
     private fittingTotals(t: ViewTable, view: ViewDefinition, skipped: Effective['skipped']): Array<[string, string]> {
         const byName = new Map(t.fields.filter((f) => !f.missing).map((f) => [f.field, f]));
         return Object.entries(view.totals ?? {}).filter(([name, op]) => {
-            const message = this.totalProblem(byName.get(name), name, op);
+            const message = this.totalProblem(t, byName.get(name), name, op);
             if (message) {
                 skipped.push({ path: specPath(['totals', name]), message });
             }

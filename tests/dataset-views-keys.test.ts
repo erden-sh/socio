@@ -316,7 +316,26 @@ it('names rows with binary keys by rowid, and pages past them', async () => {
         }
         cursor = page.next;
     }
-    expect(rows.map((r) => r.values.name)).toEqual(['one', 'two', 'three']);
+    expect(rows.map((r) => r.values)).toEqual([{ name: 'one' }, { name: 'two' }, { name: 'three' }]);
+    // The binary key isn't a field a view shows, nor one it may list.
+    const page = await f.space.tableViews.rows('u_ana', f.dataset.id, 't5', 'default', { schema: 1 }, 'UTC');
+    expect(page.fields.map((x) => x.field)).toEqual(['name']);
+    expect(() =>
+        f.space.tableViews.create('u_ana', f.dataset.id, 't5', {
+            schema: 1,
+            definition: {
+                schema: 1,
+                dataset: f.dataset.id,
+                table: 't5',
+                name: 'With k',
+                layout: 'table',
+                query: {},
+                fields: [{ field: 'k' }, { field: 'name' }],
+                options: {},
+                visibility: 'personal',
+            },
+        }),
+    ).toThrow(/binary data/);
     const keys = rows.map((r) => r.key);
     expect(new Set(keys).size).toBe(3);
     expect(keys.every((k) => /^r:\d+$/.test(k))).toBe(true);
