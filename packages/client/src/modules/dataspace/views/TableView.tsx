@@ -212,6 +212,20 @@ export const TableView = onDemand(
         // The view on screen: an answer for one the person has left is dropped.
         const showing = useRef<string>(undefined);
         const draftTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+        // The edit waiting for the pause before it is saved as a draft, ready to send.
+        const pendingDraft = useRef<() => void>(undefined);
+        /** Sends a waiting edit now (leaving the view, or the page): an edit is never lost. */
+        const flushDraft = useCallback(() => {
+            clearTimeout(draftTimer.current);
+            const run = pendingDraft.current;
+            pendingDraft.current = undefined;
+            run?.();
+        }, []);
+        /** Forgets a waiting edit: a save or a reset sends the definition itself. */
+        const dropDraft = () => {
+            clearTimeout(draftTimer.current);
+            pendingDraft.current = undefined;
+        };
 
         const fail = useCallback((status: number, data: unknown, fallback: string) => {
             toast.error(latest.current.message(refusal(status, data), fallback));
@@ -240,7 +254,7 @@ export const TableView = onDemand(
                     'POST',
                     { schema: DATASET_VIEWS_SCHEMA, ...(cursor ? { cursor } : {}) },
                 );
-                if (mine !== turn.current) {
+                if (mine !== turn.current || showing.current !== id) {
                     return;
                 }
                 setLoading(false);
@@ -257,9 +271,20 @@ export const TableView = onDemand(
                     return;
                 }
                 const read = parsed.data;
+                // A later page carries only its own rows' names and no groups or totals:
+                // keep the first page's, add the names, and take the new cursor.
                 setRows((before) =>
                     cursor && before
-                        ? { page: read, rows: [...before.rows, ...read.rows] }
+                        ? {
+                              page: {
+                                  ...before.page,
+                                  next: read.next,
+                                  truncated: read.truncated,
+                                  users: { ...before.page.users, ...read.users },
+                                  files: { ...before.page.files, ...read.files },
+                              },
+                              rows: [...before.rows, ...read.rows],
+                          }
                         : { page: read, rows: read.rows },
                 );
             },
@@ -268,9 +293,14 @@ export const TableView = onDemand(
 
         const open = useCallback(
             async (id: string) => {
-                clearTimeout(draftTimer.current);
+                flushDraft();
                 showing.current = id;
+                // A rows read still out for the view left is dropped when it comes.
+                turn.current++;
+                setLoading(false);
                 setViewId(id);
+                setDefinition(undefined);
+                setWorking(undefined);
                 setRows(undefined);
                 const { status, data } = await send<ViewDefinitionResponse>(
                     `${routes.view(id)}?schema=${DATASET_VIEWS_SCHEMA}`,
@@ -288,7 +318,7 @@ export const TableView = onDemand(
                 setWorking(parsed.data.draft?.definition ?? parsed.data.view);
                 await readRows(id);
             },
-            [routes, readRows, fail],
+            [routes, readRows, fail, flushDraft],
         );
 
         useEffect(() => {
@@ -298,8 +328,8 @@ export const TableView = onDemand(
             setRows(undefined);
             setFailed(false);
             void loadList().then((answer) => answer && open(answer.lastUsedViewId));
-            return () => clearTimeout(draftTimer.current);
-        }, [loadList, open]);
+            return () => flushDraft();
+        }, [loadList, open, flushDraft]);
 
         const markDraft = (id: string, hasDraft: boolean) =>
             setList(
@@ -316,7 +346,7 @@ export const TableView = onDemand(
             clearTimeout(draftTimer.current);
             const id = viewId;
             const baseVersion = definition.draft?.baseVersion ?? definition.view.version;
-            draftTimer.current = setTimeout(() => {
+            const run = () => {
                 void send<ViewDraftSaved>(routes.draft(id), 'PUT', {
                     schema: DATASET_VIEWS_SCHEMA,
                     definition: next,
@@ -335,6 +365,11 @@ export const TableView = onDemand(
                     setDefinition((before) => before && { ...before, draft: data.draft });
                     void readRows(id);
                 });
+            };
+            pendingDraft.current = run;
+            draftTimer.current = setTimeout(() => {
+                pendingDraft.current = undefined;
+                run();
             }, DRAFT_DELAY_MS);
         };
 
@@ -342,7 +377,7 @@ export const TableView = onDemand(
             if (!viewId || !definition) {
                 return;
             }
-            clearTimeout(draftTimer.current);
+            dropDraft();
             const { status, data } = await send(routes.draft(viewId), 'DELETE');
             if (status !== 200) {
                 fail(status, data, latest.current.t('dataspace.views:reset-failed'));
@@ -359,7 +394,7 @@ export const TableView = onDemand(
             if (!viewId || !definition || !working) {
                 return;
             }
-            clearTimeout(draftTimer.current);
+            dropDraft();
             setSaving(true);
             const { status, data } = await send<ViewSaved | ViewConflict>(routes.view(viewId), 'PUT', {
                 schema: DATASET_VIEWS_SCHEMA,
@@ -403,7 +438,7 @@ export const TableView = onDemand(
             if (!viewId || !working) {
                 return;
             }
-            clearTimeout(draftTimer.current);
+            dropDraft();
             const hasDraft = !!definition?.draft || list?.views.find((v) => v.id === viewId)?.hasDraft;
             const { status, data } = await send<ViewSaved>(routes.views, 'POST', {
                 schema: DATASET_VIEWS_SCHEMA,

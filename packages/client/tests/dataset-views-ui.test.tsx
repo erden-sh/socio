@@ -284,6 +284,8 @@ it('shows a conflict part by part and offers the three choices', async () => {
 
 let calls: Array<{ method: string; path: string; body?: Record<string, unknown> }>;
 let replies: Record<string, Array<{ status: number; body: unknown }>>;
+/** Per route: an answer held back until released. */
+let held: Record<string, Promise<void>>;
 
 const page = (patch: Partial<ViewRowsPage>): ViewRowsPage => ({
     schema: 1,
@@ -309,6 +311,7 @@ const row = (n: number) => ({
 
 function stubRoutes() {
     calls = [];
+    held = {};
     const list: ViewListResponse = {
         schema: 1,
         dataset: { id: 'd1', name: 'Sales', spaceId: 's1', version: 1 },
@@ -323,14 +326,23 @@ function stubRoutes() {
         'GET /api/data/datasets/d1/tables/deals/views': [{ status: 200, body: list }],
         'GET /api/data/datasets/d1/tables/deals/views/v1': [{ status: 200, body: definition }],
         'POST /api/data/datasets/d1/tables/deals/views/v1/rows': [
-            { status: 200, body: page({ rows: [row(1), row(2)], next: 'c.1', totals: { amount: 3000 } }) },
-            { status: 200, body: page({ rows: [row(3)] }) },
+            {
+                status: 200,
+                body: page({
+                    rows: [row(1), row(2)],
+                    next: 'c.1',
+                    totals: { amount: 3000 },
+                    users: { ada: { name: 'Ada', avatar: null, active: true } },
+                }),
+            },
+            { status: 200, body: page({ rows: [row(3)], users: {} }) },
         ],
     };
     vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
         const url = new URL(input, 'http://app.test');
         const method = init?.method ?? 'GET';
         calls.push({ method, path: url.pathname, ...(init?.body ? { body: JSON.parse(String(init.body)) } : {}) });
+        await held[`${method} ${url.pathname}`];
         const queue = replies[`${method} ${url.pathname}`];
         const reply = (queue && queue.length > 1 ? queue.shift() : queue?.[0]) ?? { status: 200, body: { ok: true } };
         return new Response(JSON.stringify(reply.body), {
@@ -382,6 +394,8 @@ it('opens the last-used view with typed read-only cells, pages by cursor and mov
     await until(() => cells().length === 3, 'the next page');
     expect(calls.filter((c) => c.path.endsWith('/rows'))[1]!.body).toEqual({ schema: 1, cursor: 'c.1' });
     expect(button('Load more', host)).toBeUndefined();
+    // A later page has no totals of its own: the first page's stay.
+    expect(table.querySelector('tfoot')!.textContent).toContain('$3,000.00');
     expect(host.querySelector('[data-slot="view-count"]')!.textContent).toBe('3 rows');
 });
 
@@ -437,6 +451,48 @@ it('keeps an edit as a draft, and on a conflict keeps mine over the version now 
     expect(first!.body).not.toHaveProperty('overwrite');
     expect(again!.body).toMatchObject({ baseVersion: 4, overwrite: true });
     await until(() => !host.querySelector('[data-slot="draft-bar"]'), 'the saved view');
+});
+
+it('sends an edit made just before leaving the view, and drops rows that come for a view already left', async () => {
+    stubRoutes();
+    replies['GET /api/data/datasets/d1/tables/deals/views/mine'] = [
+        {
+            status: 200,
+            body: {
+                schema: 1,
+                view: view({ id: 'mine', name: 'My deals', visibility: 'personal', version: 1 }),
+                skipped: [],
+                fields: FIELDS,
+            },
+        },
+    ];
+    replies['POST /api/data/datasets/d1/tables/deals/views/mine/rows'] = [
+        { status: 200, body: page({ viewId: 'mine', viewVersion: 1, rows: [row(7)] }) },
+    ];
+    render(<TableView datasetId="d1" table="deals" />);
+    await until(() => !!host.querySelector('tbody tr[data-key]'), 'rows');
+    click(button('Fields', host)!);
+    await until(() => !!document.querySelector('[data-slot="fields-editor"]'), 'the fields editor');
+    click(button('Move Stage up')!);
+    // Another view before the edit's pause: the edit is still kept for the view it was made in.
+    click(host.querySelector('[data-view-id="mine"]')!);
+    await until(() => calls.some((c) => c.method === 'PUT' && c.path.endsWith('/views/v1/draft')), 'the draft');
+    await until(() => !!host.querySelector('[data-key=\'"k7"\']'), 'the other view’s rows');
+
+    // Rows still out for a view the person left never show under another.
+    let release = () => {};
+    held['POST /api/data/datasets/d1/tables/deals/views/v1/rows'] = new Promise((resolve) => (release = resolve));
+    held['GET /api/data/datasets/d1/tables/deals/views/mine'] = new Promise(() => {});
+    click(host.querySelector('[data-view-id="v1"]')!);
+    await until(
+        () => calls.filter((c) => c.path.endsWith('/views/v1/rows')).length === 2,
+        'the first view’s rows asked',
+    );
+    click(host.querySelector('[data-view-id="mine"]')!);
+    release();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(host.querySelector('[data-view-id="mine"]')!.getAttribute('aria-selected')).toBe('true');
+    expect(host.querySelector('tbody tr[data-key]')).toBeNull();
 });
 
 it('saves a reader’s change as a new personal view, and resets a draft', async () => {
