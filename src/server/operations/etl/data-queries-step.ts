@@ -5,7 +5,6 @@ import { sqliteDataQuerySource } from '../infra/sqlite/data-query-source.js';
 
 import { append, type Cell } from './append.js';
 import type { SourceDataQuery } from './data-query-source.js';
-import { readKeysetWatermark, type KeysetWatermark } from './health-steps.js';
 import { syncRollups } from './rollups.js';
 import { ETL_BATCH } from './source-reader.js';
 
@@ -21,7 +20,7 @@ const DAY = 86_400_000;
  */
 export const DATA_QUERY_DDL = [
     `CREATE TABLE f_data_query (
-  id VARCHAR NOT NULL,
+  seq BIGINT NOT NULL,
   started_at BIGINT NOT NULL,
   source_kind VARCHAR NOT NULL,
   source_ref VARCHAR NOT NULL,
@@ -55,7 +54,7 @@ export function datasetRef(kind: string, ref: string): { datasetId: string | nul
 function cells(run: SourceDataQuery): Cell[] {
     const { datasetId, table } = datasetRef(run.sourceKind, run.sourceRef);
     return [
-        run.id,
+        run.seq,
         run.startedAt,
         run.sourceKind,
         run.sourceRef,
@@ -76,10 +75,23 @@ function cells(run: SourceDataQuery): Cell[] {
     ];
 }
 
+/** Where the copy got to: every row written up to `seq` has been read. */
+export function readSeqWatermark(text: string | null): number {
+    try {
+        const seq = text ? (JSON.parse(text) as { seq?: unknown }).seq : undefined;
+        return typeof seq === 'number' && Number.isInteger(seq) && seq >= 0 ? seq : 0;
+    } catch {
+        return 0;
+    }
+}
+
 /**
- * `data_query_runs` by `(startedAt, id)` (CB-452). Rows are final when
- * written, so none is read again; each batch deletes the ids it read and
- * appends them (idempotent), then recomputes the rollup buckets it touched.
+ * `data_query_runs` by `seq` (CB-452), the order rows were written in:
+ * a query is written when it ends and a cache tally is dated to its
+ * minute, so by start time a row could land behind the cursor. Rows are
+ * final when written, so none is read again; each batch deletes the seqs
+ * it read and appends them (idempotent), then recomputes the rollup
+ * buckets their start times fall in.
  */
 export const dataQueriesStep: EtlStep = {
     source: 'data_queries',
@@ -89,14 +101,15 @@ export const dataQueriesStep: EtlStep = {
         if (!reader.hasDataQueries()) {
             return { caughtUp: true };
         }
-        const state = readKeysetWatermark(watermark);
-        const read = reader.dataQueriesAfter(state, ETL_BATCH);
+        const read = reader.dataQueriesAfter(readSeqWatermark(watermark), ETL_BATCH);
         const last = read.at(-1);
         if (!last) {
             return { caughtUp: true };
         }
         const cutoff = context.settings.factDays ? context.now - context.settings.factDays * DAY : -Infinity;
-        await duck.run('DELETE FROM f_data_query WHERE id IN (SELECT unnest($1))', [listValue(read.map((r) => r.id))]);
+        await duck.run('DELETE FROM f_data_query WHERE seq IN (SELECT unnest($1))', [
+            listValue(read.map((run) => BigInt(run.seq))),
+        ]);
         const kept = read.filter((run) => run.startedAt >= cutoff);
         await append(duck, 'f_data_query', kept.map(cells));
         if (kept.length) {
@@ -110,7 +123,6 @@ export const dataQueriesStep: EtlStep = {
                 ['data_queries'],
             );
         }
-        const next: KeysetWatermark = { at: last.startedAt, id: last.id, open: [] };
-        return { watermark: JSON.stringify(next), caughtUp: read.length < ETL_BATCH };
+        return { watermark: JSON.stringify({ seq: last.seq }), caughtUp: read.length < ETL_BATCH };
     },
 };

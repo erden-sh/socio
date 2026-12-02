@@ -54,7 +54,8 @@ export const opsSamplesHourly = sqliteTable(
  * minute's answers from the cache (`runs`). Never values, rows or who asked.
  */
 export const dataQueryRuns = sqliteTable('data_query_runs', {
-    id: id().primaryKey(),
+    /** The order rows were written in: what the ETL reads by. */
+    seq: int().primaryKey({ autoIncrement: true }),
     startedAt: ms().notNull(),
     sourceKind: enumText(DATA_SOURCE_KINDS).notNull(),
     sourceRef: str().notNull(),

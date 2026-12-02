@@ -301,9 +301,7 @@ describe('the data_queries step', () => {
     it('stores runs in data_query_runs as the ETL reads them', () => {
         const db = seed();
         const stored = db
-            .prepare(
-                'SELECT sourceRef, engine, outcome, errorCode, cached, runs FROM data_query_runs ORDER BY startedAt, id',
-            )
+            .prepare('SELECT sourceRef, engine, outcome, errorCode, cached, runs FROM data_query_runs ORDER BY seq')
             .all();
         expect(stored).toHaveLength(27);
         expect(stored.filter((r) => r.cached === 1)).toEqual([
@@ -383,6 +381,37 @@ describe('the data_queries step', () => {
         );
         expect(hourly).toHaveLength(20);
         expect(plain(hourly[2])).toEqual({ hour_at: T0 + 2 * HOUR, queries: 1, cached: 7 });
+    });
+
+    it('copies a run written after a later-started one, as a slow query or a cache tally is', async () => {
+        const db = testDatabase();
+        const runs = new SqliteDataQueryRuns(db);
+        const connection = await duckStore();
+        runs.append([row(T0 + 10_000, { sourceRef: 'ds_a/fast' })]);
+        await etl(db, connection, T0 + DAY, [dataQueriesStep]);
+        // Written after the fast one was copied, though they started before it.
+        runs.append([
+            row(T0 + 1_000, { sourceRef: 'ds_a/slow', totalMs: 9_000 }),
+            row(T0, { sourceRef: 'ds_a/fast', cached: true, runs: 3, readMs: 0, totalMs: 0 }),
+        ]);
+        await etl(db, connection, T0 + DAY, [dataQueriesStep]);
+        expect(
+            plain(
+                await rows(
+                    connection,
+                    'SELECT source_ref, cached, runs FROM f_data_query ORDER BY started_at, source_ref',
+                ),
+            ),
+        ).toEqual([
+            { source_ref: 'ds_a/fast', cached: true, runs: 3 },
+            { source_ref: 'ds_a/slow', cached: false, runs: 1 },
+            { source_ref: 'ds_a/fast', cached: false, runs: 1 },
+        ]);
+        const [daily] = await rows<{ queries: number; cached: number }>(
+            connection,
+            `SELECT sum(queries)::INTEGER AS queries, sum(cached)::INTEGER AS cached FROM r_data_query_daily`,
+        );
+        expect(daily).toEqual({ queries: 2, cached: 3 });
     });
 
     it('answers Health’s Data sources from the store as from memory, marking slow and failing sources', async () => {

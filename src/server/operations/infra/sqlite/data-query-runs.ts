@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 
 import { lt } from 'drizzle-orm';
@@ -29,7 +28,6 @@ export class SqliteDataQueryRuns {
                 db.insert(dataQueryRuns)
                     .values(
                         rows.slice(i, i + CHUNK).map((row) => ({
-                            id: randomUUID(),
                             startedAt: Math.trunc(row.startedAt),
                             sourceKind: row.sourceKind,
                             sourceRef: row.sourceRef.slice(0, 300),

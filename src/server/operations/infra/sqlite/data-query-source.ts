@@ -1,12 +1,11 @@
 import type { DatabaseSync, StatementSync } from 'node:sqlite';
 
 import type { DataQuerySourceReader, SourceDataQuery } from '../../etl/data-query-source.js';
-import type { KeysetMark } from '../../etl/health-source.js';
 
 const readers = new WeakMap<DatabaseSync, DataQuerySourceReader>();
 
 /** The columns the step reads (`ETL_SOURCE_MAP.data_query_runs`). */
-const SELECT = `SELECT id, startedAt, sourceKind, sourceRef, surface, asker, engine, readMs,
+const SELECT = `SELECT seq, startedAt, sourceKind, sourceRef, surface, asker, engine, readMs,
     totalMs, rows, bytes, outcome, errorCode, cached, truncated, runs
   FROM data_query_runs`;
 
@@ -26,14 +25,15 @@ export function sqliteDataQuerySource(db: DatabaseSync): DataQuerySourceReader {
             !!statement("SELECT 1 FROM sqlite_master WHERE type='table' AND name='data_query_runs'").get();
         reader = {
             hasDataQueries: has,
-            dataQueriesAfter(mark: KeysetMark, limit: number) {
+            dataQueriesAfter(seq: number, limit: number) {
                 if (!has()) {
                     return [];
                 }
-                // By the `data_query_runs_started` index (operations 5).
-                return statement(
-                    `${SELECT} WHERE startedAt > ? OR (startedAt = ? AND id > ?) ORDER BY startedAt, id LIMIT ?`,
-                ).all(mark.at, mark.at, mark.id, limit) as unknown as SourceDataQuery[];
+                // By the primary key: the order rows were written in.
+                return statement(`${SELECT} WHERE seq > ? ORDER BY seq LIMIT ?`).all(
+                    seq,
+                    limit,
+                ) as unknown as SourceDataQuery[];
             },
         };
         readers.set(db, reader);
