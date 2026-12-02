@@ -63,6 +63,12 @@ export interface Dialect {
      * past the cap, so a fill past it is seen and refused).
      */
     calendar(name: string, first: string, last: string, bucket: DateBucket, max: number): string;
+    /**
+     * The integer type a declared column type is read as, when its values
+     * are whole numbers held otherwise (DuckDB's `DECIMAL(p,0)`): the
+     * compiler then reads it as an INTEGER column.
+     */
+    wholeNumbers?(declared: string): string | undefined;
     /** Equal, nulls included. */
     same(a: string, b: string): string;
     /** A number as a floating-point one, for division. */

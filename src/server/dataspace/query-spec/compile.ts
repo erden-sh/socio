@@ -193,6 +193,8 @@ class FieldRefs {
         private d: Dialect,
         /** A column's base type (`baseColumnType`). */
         readonly typeOf: (name: string) => string,
+        /** The type a column is cast to as it is read (`Dialect.wholeNumbers`). */
+        private castOf: (name: string) => string | undefined = () => undefined,
     ) {}
     private entry(name: string) {
         let e = this.used.get(name);
@@ -230,7 +232,9 @@ class FieldRefs {
         const d = this.d;
         for (const [name, { alias, needs }] of this.used) {
             const type = this.typeOf(name);
-            q0.push(`t.${identifier(name, 'column')} AS ${alias}`);
+            const cast = this.castOf(name);
+            const column = `t.${identifier(name, 'column')}`;
+            q0.push(`${cast ? `CAST(${column} AS ${cast})` : column} AS ${alias}`);
             if (needs.has('ms')) {
                 const trimmed = d.instantText?.(`t.${identifier(name, 'column')}`);
                 if (trimmed) {
@@ -282,8 +286,22 @@ class Compiler {
         this.today = todayIn(this.zone, input.now);
         this.d = input.dialect ?? SQLITE;
         this.b = new Binder(this.d.param);
-        const types = new Map(input.table.columns.map((c) => [c.name, baseColumnType(c.type)]));
-        this.refs = new FieldRefs(input.fields, this.d, (name) => types.get(name) ?? 'TEXT');
+        const casts = new Map<string, string>();
+        const types = new Map(
+            input.table.columns.map((c) => {
+                const cast = this.d.wholeNumbers?.(c.type);
+                if (cast) {
+                    casts.set(c.name, cast);
+                }
+                return [c.name, cast ? 'INTEGER' : baseColumnType(c.type)];
+            }),
+        );
+        this.refs = new FieldRefs(
+            input.fields,
+            this.d,
+            (name) => types.get(name) ?? 'TEXT',
+            (name) => casts.get(name),
+        );
         this.segments = specSegments(this.spec);
         this.measures = this.spec.measures ?? [];
         for (const m of this.measures) {

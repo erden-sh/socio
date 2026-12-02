@@ -74,7 +74,9 @@ export const isJsonArray = (t: string) => `CASE WHEN json_valid(${t}) THEN json_
  */
 function items(c: string, type: string) {
     const t = asText(c, type);
-    const json = `CASE WHEN ${c} IS NULL OR ${t} = '' THEN '[]' WHEN ${isJsonArray(t)} THEN ${t} ELSE CAST(json_array(${c}) AS VARCHAR) END`;
+    // Any other text (a JSON string or object too) is one item, its text, as SQLite reads it.
+    const one = `json_array(${TEXTUAL.has(type) ? t : c})`;
+    const json = `CASE WHEN ${c} IS NULL OR ${t} = '' THEN '[]' WHEN ${isJsonArray(t)} THEN ${t} ELSE CAST(${one} AS VARCHAR) END`;
     const kept = `list_filter(CAST(json_extract(${json}, '$[*]') AS JSON[]), lambda x: json_type(x) IN ('VARCHAR', 'BIGINT', 'UBIGINT', 'DOUBLE'))`;
     return `list_transform(${kept}, lambda x: CASE json_type(x) WHEN 'VARCHAR' THEN json_extract_string(x, '$') WHEN 'DOUBLE' THEN ${realText('CAST(x AS DOUBLE)')} ELSE CAST(x AS VARCHAR) END)`;
 }
@@ -97,6 +99,12 @@ function span(bucket: DateBucket, count: number) {
 
 export const DUCKDB: Dialect = {
     engine: 'duckdb',
+    // DECIMAL(p,0) holds whole numbers: read exactly, as INTEGER columns are
+    // (SQLite stores them as integers); a scale above 0 stays DOUBLE.
+    wholeNumbers(declared) {
+        const m = /^\s*DECIMAL\s*\(\s*(\d+)\s*,\s*0\s*\)\s*$/i.exec(declared);
+        return m ? (Number(m[1]) > 18 ? 'HUGEINT' : 'BIGINT') : undefined;
+    },
     param: (n) => `$${n}`,
     // Analytical tables have no keys: a row's place in the scan.
     rowKey: 'row_number() OVER ()',

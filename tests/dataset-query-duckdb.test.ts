@@ -8,11 +8,13 @@
  * operator and sorts. Then what is DuckDB's alone: members' access through
  * the compiler only, its own per-viewer rate, and the timings hook.
  */
+import { DuckDBInstance } from '@duckdb/node-api';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import type { FieldSetting } from '@socio/shared/dataset-query/kinds';
 import type { SpecResult } from '@socio/shared/dataset-query/result';
 
+import { DUCKDB } from '../src/server/dataspace/query-spec/duckdb.js';
 import type { SpecQueryTiming } from '../src/server/dataspace/query-spec/run.js';
 
 import { PART_COLUMN, specFixture, type SpecTable } from './helpers/spec-fixture.js';
@@ -843,6 +845,103 @@ describe('analytical tables through the compiler only (decision 5)', () => {
         } finally {
             a.close();
             b.close();
+        }
+    }, 60_000);
+
+    it('reads whole DECIMAL columns exactly, as SQLite reads integers', async () => {
+        const table: SpecTable = {
+            name: 'ledger',
+            columns: [
+                { name: 'id', type: 'INTEGER' },
+                { name: 'units', type: 'NUMERIC', analyticalType: 'DECIMAL(18,0)' },
+                { name: 'wide', type: 'NUMERIC', analyticalType: 'DECIMAL(30,0)' },
+            ],
+            rows: [
+                { id: 1, units: '9007199254740993', wide: '9007199254740993' },
+                { id: 2, units: '9007199254740992', wide: '9007199254740992' },
+                { id: 3, units: '-5', wide: '7' },
+            ],
+        };
+        const a = await specFixture([table], { now: () => NOW });
+        const b = await specFixture([table], { now: () => NOW }, {}, { engine: 'duckdb' });
+        try {
+            for (const field of ['units', 'wide']) {
+                for (const op of ['eq', 'neq', 'gt', 'lt']) {
+                    const spec = {
+                        filter: { all: [{ field, op, value: 9_007_199_254_740_992 }] },
+                        sort: [{ field: 'id', dir: 'asc' }],
+                    };
+                    const [x, y] = [await a.run(spec), await b.run(spec)];
+                    expect(ids(y), `${field} ${op}`).toEqual(ids(x));
+                    const cells = (r: SpecResult) => r.rows.map((row) => [row.values.units, row.values.wide]);
+                    expect(cells(y)).toEqual(cells(x));
+                }
+                const spec = {
+                    measures: [
+                        { name: 'low', op: 'min', field },
+                        { name: 'high', op: 'max', field },
+                        { name: 'total', op: 'sum', field },
+                    ],
+                };
+                const [x, y] = [await a.run(spec), await b.run(spec)];
+                expect(y.rows[0]!.values.high).toBe('9007199254740993');
+                expect(comparable(y)).toEqual(comparable(x));
+            }
+            const eq = await b.run({ filter: { all: [{ field: 'units', op: 'eq', value: 9_007_199_254_740_992 }] } });
+            expect(ids(eq)).toEqual([2]);
+        } finally {
+            a.close();
+            b.close();
+        }
+    }, 60_000);
+
+    it('reads a JSON cell that is no array as one item, its text', async () => {
+        const rows = [
+            { id: 1, paid_at: '2026-01-10T12:00:00Z', tags: '"vip"' },
+            { id: 2, paid_at: '2026-01-10T12:00:00Z', tags: '{"x":1}' },
+            { id: 3, paid_at: '2026-01-10T12:00:00Z', tags: '["vip"]' },
+            { id: 4, paid_at: '2026-01-10T12:00:00Z', tags: '7' },
+        ];
+        const a = await specFixture([TABLE(rows)], { now: () => NOW });
+        const b = await specFixture([TABLE(rows)], { now: () => NOW }, {}, { engine: 'duckdb' });
+        try {
+            for (const filter of [
+                { field: 'tags', op: 'has_any_of', value: ['vip'] },
+                { field: 'tags', op: 'has_all_of', value: ['vip'] },
+                { field: 'tags', op: 'has_none_of', value: ['vip'] },
+                { field: 'tags', op: 'is_empty' },
+                { field: 'tags', op: 'is_not_empty' },
+            ]) {
+                const spec = { filter: { all: [filter] }, sort: [{ field: 'id', dir: 'asc' }] };
+                const [x, y] = [await a.run(spec), await b.run(spec)];
+                expect(ids(y), `${filter.op}`).toEqual(ids(x));
+            }
+            const any = await b.run({
+                filter: { all: [{ field: 'tags', op: 'has_any_of', value: ['vip'] }] },
+                sort: [{ field: 'id', dir: 'asc' }],
+            });
+            expect(ids(any)).toEqual([3]);
+            const empty = await b.run({ filter: { all: [{ field: 'tags', op: 'is_empty' }] } });
+            expect(ids(empty)).toEqual([]);
+        } finally {
+            a.close();
+            b.close();
+        }
+        // A column of DuckDB's JSON type too (as a Parquet file may hold it): a
+        // JSON string or object is its text, never parsed into the list.
+        const instance = await DuckDBInstance.create(':memory:');
+        const connection = await instance.connect();
+        try {
+            const sql = `SELECT ${DUCKDB.hasItems('has_any_of', 'c', 'JSON', ["'vip'"])} AS has, ${DUCKDB.noItems('c', 'JSON')} AS none FROM (SELECT CAST(x AS JSON) AS c, i FROM (VALUES (1, '"vip"'), (2, '{"x":1}'), (3, '["vip"]')) t(i, x)) ORDER BY i`;
+            const read = await (await connection.run(sql)).getRowObjectsJson();
+            expect(read).toEqual([
+                { has: false, none: false },
+                { has: false, none: false },
+                { has: true, none: false },
+            ]);
+        } finally {
+            connection.closeSync();
+            instance.closeSync();
         }
     }, 60_000);
 
