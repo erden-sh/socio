@@ -100,6 +100,9 @@ const KNOWN = new Map<string, number>([
     // CB-451 step 3b: row stamps' install, generations, floor and tombstone
     // prune, on the engine's per-dataset connections inside write().
     ['src/server/dataspace/stamps.ts', 6],
+    // CB-451 step 9: a person's cell edit and new row, and the row's create
+    // id, on the engine's per-dataset connections inside write().
+    ['src/server/dataspace/row-edits.ts', 3],
     ['src/server/turns/local-runner.ts', 3],
     // The runs migration 3's event times backfill, in the migration's
     // transaction: moved with the runs schema from local-runner.ts.
