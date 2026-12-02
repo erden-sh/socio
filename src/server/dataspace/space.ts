@@ -3193,7 +3193,7 @@ export class DataSpace implements DataSpaceShape {
                 read: true,
                 write: manages && !writer,
                 saveShared: manages,
-                ...(writer ? { writtenBy: writer.pluginId } : {}),
+                ...(writer ? { writtenBy: this.pluginName(writer.pluginId) } : {}),
             },
         };
     }
