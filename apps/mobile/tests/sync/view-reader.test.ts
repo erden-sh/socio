@@ -117,12 +117,12 @@ function pagingServer(count: number) {
             calls.push({ route: 'definition' });
             return { ...TABLE_FIXTURE.definition, view: view() };
         },
-        async rows(_ref, _viewId, request) {
+        async rows(_ref: TableRef, _viewId: string, request: ViewRowsRequest) {
             offline();
             calls.push({ route: 'rows', request });
             return page(request);
         },
-        async index(_ref, viewId, request: ViewIndexRequest) {
+        async index(_ref: TableRef, viewId: string, request: ViewIndexRequest) {
             offline();
             calls.push({ route: 'index', request });
             const from = offsetOf(request.cursor);
@@ -137,7 +137,7 @@ function pagingServer(count: number) {
                 next: from + limit < rows.length ? `c:${version}:${from + limit}` : null,
             };
         },
-        async lookup(_ref, keys) {
+        async lookup(_ref: TableRef, keys: readonly string[]) {
             offline();
             calls.push({ route: 'lookup', request: keys });
             const wanted = new Set(keys);
