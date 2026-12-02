@@ -294,6 +294,7 @@
     "view_index_incomplete": "An app keeping a dataset view offline asked for its row index, but the view sorts by values too long to page through. Seen by apps keeping a dataset view offline.",
     "view_no_stamps": "An app asked for a view’s row index on a table without a primary key, whose rows have no stamps to compare. Seen by apps keeping a dataset view offline.",
     "view_not_found": "A saved view of a dataset’s table isn’t there, or belongs to someone else. Seen where a dataset’s view opens.",
+    "view_no_rowid": "A dataset view was read on a table with no primary key whose own columns are named rowid, _rowid_ and oid, so its rows can’t be told apart. Seen where a dataset’s view opens. {{table}}: the table’s name. Keep rowid, _rowid_ and oid as they are.",
     "view_too_large": "A dataset view sent to be saved, or a read of its rows, was larger than the server takes. Seen where a dataset’s view is saved.",
     "workspace_dataset_not_found": "The dataset picked for a plugin’s data need doesn’t exist or isn’t the workspace’s. Seen on a plugin’s page when binding its data.",
     "write_needs_same_dataset": "Two of a plugin’s write needs were bound to the same dataset. Seen on a plugin’s page when binding its data. {{dataset}}: the dataset’s name.",

@@ -700,8 +700,11 @@ class Compiler {
     private head(where: string) {
         const t = identifier(this.input.table.name, 'table');
         const keys = this.keyColumns();
-        const keyCols = keys.length ? keys.map((k, i) => `t.${identifier(k, 'column')} AS k${i}`) : ['t.rowid AS k0'];
         const rowid = this.input.page?.rowid;
+        // A page goes by the table's rowid alias: a column may be named rowid.
+        const keyCols = keys.length
+            ? keys.map((k, i) => `t.${identifier(k, 'column')} AS k${i}`)
+            : [`t.${rowid ? identifier(rowid, 'column') : 'rowid'} AS k0`];
         if (keys.length && rowid) {
             keyCols.push(`t.${identifier(rowid, 'column')} AS k_r`);
         }

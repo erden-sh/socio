@@ -159,6 +159,14 @@ const under = (prefix: string, problems: SpecProblem[]) =>
     problems.map((p) => ({ ...p, path: `${prefix}${p.path.slice(1)}` }));
 
 const notFound = () => new DataError('View not found.', 404, 'dataspace.view_not_found');
+/** A table with no key whose columns hide every rowid alias: nothing names its rows. */
+const noRowid = (t: ViewTable) =>
+    new DataError(
+        `“${t.table.name}” has no key and its columns hide the rowid: a view can’t tell its rows apart.`,
+        400,
+        'dataspace.view_no_rowid',
+        { table: t.table.name },
+    );
 /** `409 cursor_stale`: the definition changed since the page; the client reads from the top. */
 const stale = () =>
     new ViewRefusal(409, {
@@ -427,6 +435,9 @@ export class TableViews {
         this.requireTransactional(t);
         // Key values in key order, as rows, stamps and changes name them.
         const { token, keys: keyCols, rowid } = this.sources.stamps(t.dataset.id, t.table.name, []);
+        if (!keyCols.length && !rowid) {
+            throw noRowid(t);
+        }
         const problems: SpecProblem[] = [];
         const wanted = parsed.data.keys.flatMap((key, i) => {
             const read = parseRowKey(key);
@@ -442,7 +453,8 @@ export class TableViews {
             throw invalid(problems);
         }
         const columns = t.table.columns.map((c) => c.name);
-        const rowidColumn = rowid ? identifier(rowid, 'column') : 'rowid';
+        // The rowid alias the columns leave free (a column may be named rowid).
+        const rowidColumn = rowid ? identifier(rowid, 'column') : '';
         const keySelect = [
             ...keyCols.map((k) => identifier(k, 'column')),
             ...(!keyCols.length || rowid ? [rowidColumn] : []),
@@ -884,7 +896,14 @@ export class TableViews {
             throw invalid([{ path: '$.group', message: 'A table reads all its groups at once; leave out group.' }]);
         }
         const effective = this.effective(t, def);
-        // What a cursor's sort values mean: the definition, and what the
+        // Read before the rows: a write after it is in the next changes read.
+        const { token: before, keys, rowid } = this.sources.stamps(t.dataset.id, t.table.name, []);
+        if (!keys.length && !rowid) {
+            throw noRowid(t);
+        }
+        // What a cursor's sort values mean: the definition as it applies now
+        // (what loading skipped included), the table's columns and how rows
+        // are named, and what the
         // compiler orders by besides it (option order, people's names). Any
         // change makes a cursor stale rather than skip or repeat rows.
         const ordered = [...(effective.query.sort ?? []), ...(effective.query.groupBy ?? [])].flatMap((term) =>
@@ -898,6 +917,10 @@ export class TableViews {
                 .update(
                     canonicalJson({
                         def: { ...def, version: 0 },
+                        query: effective.query,
+                        columns: t.table.columns.map((c) => [c.name, c.type, c.primaryKey]),
+                        keys,
+                        rowid: rowid ?? null,
                         draftUsed,
                         timeZone,
                         settings: t.settings,
@@ -927,7 +950,7 @@ export class TableViews {
             }
             after = cursor.after;
         }
-        return { t, view, def, draftUsed, effective, hash, after, userId, timeZone };
+        return { t, view, def, draftUsed, effective, hash, after, userId, timeZone, before, keys, rowid };
     }
 
     /** One page of a view's rows by keyset, with stamps and the token read at. */
@@ -938,22 +961,24 @@ export class TableViews {
         if (!check.ok || !check.spec) {
             throw invalid(under('$.query', check.problems));
         }
-        // Read before the rows: a write after it is in the next changes read.
-        const { token: before, keys, rowid } = this.sources.stamps(t.dataset.id, t.table.name, []);
-        const compiled = compileSpec({
-            spec: check.spec,
-            fields: specFields(t.table.columns, t.settings),
-            table: { name: t.table.name, columns: t.table.columns },
-            keys,
-            timeZone: read.timeZone,
-            now: this.now(),
-            me: userId,
-            people: this.sources.people(),
-            page: { limit, ...(read.after ? { after: read.after } : {}), keysOnly, ...(rowid ? { rowid } : {}) },
-        });
-        if (read.after && read.after.length !== compiled.plan.orderTerms) {
+        const { before, keys, rowid } = read;
+        const compile = (after?: SqlParam[]) =>
+            compileSpec({
+                spec: check.spec!,
+                fields: specFields(t.table.columns, t.settings),
+                table: { name: t.table.name, columns: t.table.columns },
+                keys,
+                timeZone: read.timeZone,
+                now: this.now(),
+                me: userId,
+                people: this.sources.people(),
+                page: { limit, ...(after ? { after } : {}), keysOnly, ...(rowid ? { rowid } : {}) },
+            });
+        // A cursor holds one value per sort term: any other count is from another order.
+        if (read.after && read.after.length !== compile().plan.orderTerms) {
             throw stale();
         }
+        const compiled = compile(read.after);
         const result = await this.sources.query(userId, t.dataset.id, compiled.sql, compiled.params, limit + 1);
         const plan = compiled.plan;
         const keyCount = Math.max(plan.keys.length, 1);

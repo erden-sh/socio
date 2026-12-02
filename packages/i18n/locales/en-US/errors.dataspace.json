@@ -294,6 +294,7 @@
     "view_index_incomplete": "This view’s order holds values too large to page by: sort it by a shorter field to keep it offline.",
     "view_no_stamps": "A table without a primary key has no row stamps: read the view again instead.",
     "view_not_found": "View not found.",
+    "view_no_rowid": "“{{table}}” has no key and its columns hide the rowid: a view can’t tell its rows apart.",
     "view_too_large": "Send a smaller view.",
     "workspace_dataset_not_found": "No workspace dataset with that id.",
     "write_needs_same_dataset": "Two of the plugin’s write needs name “{{dataset}}”; a dataset has one writer.",

@@ -132,3 +132,88 @@ it('leaves out group counts it can’t give in full', async () => {
     expect(page.groups).toBeUndefined();
     expect(page.rows[0]!.group).toBe('k0');
 });
+
+it('names an unkeyed table’s rows by the rowid alias its columns leave free', async () => {
+    const f = await fixture([{ name: 'seed', type: 'TEXT', primaryKey: true }], []);
+    const db = new DatabaseSync(f.file());
+    db.exec(
+        `CREATE TABLE t3 (rowid TEXT, name TEXT); INSERT INTO t3 VALUES ('x', 'one'), ('y', 'two'), ('z', 'three')`,
+    );
+    db.exec(`CREATE TABLE t4 (rowid TEXT, _rowid_ TEXT, oid TEXT); INSERT INTO t4 VALUES ('a', 'b', 'c')`);
+    db.close();
+    const rows: ViewRow[] = [];
+    let cursor: string | undefined;
+    for (let i = 0; i < 10; i++) {
+        const body = { schema: 1, limit: 1, ...(cursor ? { cursor } : {}) };
+        const page = await f.space.tableViews.rows('u_ana', f.dataset.id, 't3', 'default', body, 'UTC');
+        rows.push(...page.rows);
+        if (!page.next) {
+            break;
+        }
+        cursor = page.next;
+    }
+    expect(rows.map((r) => [r.key, r.values.rowid, r.values.name])).toEqual([
+        ['r:1', 'x', 'one'],
+        ['r:2', 'y', 'two'],
+        ['r:3', 'z', 'three'],
+    ]);
+    const lookup = await f.space.tableViews.lookup('u_ana', f.dataset.id, 't3', { schema: 1, keys: ['r:2'] });
+    expect(lookup.rows.map((r) => r.values.name)).toEqual(['two']);
+    // Every alias taken by a column: refused, not misread.
+    await expect(
+        f.space.tableViews.rows('u_ana', f.dataset.id, 't4', 'default', { schema: 1 }, 'UTC'),
+    ).rejects.toMatchObject({ status: 400, code: 'dataspace.view_no_rowid' });
+    await expect(
+        f.space.tableViews.lookup('u_ana', f.dataset.id, 't4', { schema: 1, keys: ['r:1'] }),
+    ).rejects.toMatchObject({ status: 400, code: 'dataspace.view_no_rowid' });
+});
+
+it('makes a cursor stale when the table changes under the view', async () => {
+    const f = await fixture(
+        [
+            { name: 'id', type: 'TEXT', primaryKey: true },
+            { name: 'kind', type: 'TEXT' },
+        ],
+        [
+            { id: 'a', kind: 'x' },
+            { id: 'b', kind: 'y' },
+            { id: 'c', kind: 'x' },
+        ],
+    );
+    const view = (name: string, query: Record<string, unknown>) =>
+        f.space.tableViews.create('u_ana', f.dataset.id, 't', {
+            schema: 1,
+            definition: {
+                schema: 1,
+                dataset: f.dataset.id,
+                table: 't',
+                name,
+                layout: 'table',
+                query,
+                fields: [{ field: 'id' }],
+                options: {},
+                visibility: 'personal',
+            },
+        }).view.id;
+    const filtered = view('Filtered', { filter: { field: 'kind', op: 'is', value: 'x' } });
+    const sorted = view('Sorted', { sort: [{ field: 'kind', dir: 'asc' }] });
+    const first = async (id: string) =>
+        (await f.space.tableViews.rows('u_ana', f.dataset.id, 't', id, { schema: 1, limit: 1 }, 'UTC')).next!;
+    const cursors = { filtered: await first(filtered), sorted: await first(sorted) };
+    // The table made again without the filtered and sorted column.
+    const db = new DatabaseSync(f.file());
+    db.exec(`DROP TABLE t; CREATE TABLE t (id TEXT PRIMARY KEY); INSERT INTO t VALUES ('a'), ('b'), ('c')`);
+    syncStamps(db, 't');
+    db.close();
+    for (const [id, cursor] of [
+        [filtered, cursors.filtered],
+        [sorted, cursors.sorted],
+    ] as const) {
+        await expect(
+            f.space.tableViews.rows('u_ana', f.dataset.id, 't', id, { schema: 1, limit: 1, cursor }, 'UTC'),
+        ).rejects.toMatchObject({ status: 409, body: { code: 'cursor_stale' } });
+        // From the top, the view opens without the part that no longer fits.
+        const fresh = await f.space.tableViews.rows('u_ana', f.dataset.id, 't', id, { schema: 1 }, 'UTC');
+        expect(fresh.rows.map((r) => r.key)).toEqual(['"a"', '"b"', '"c"']);
+    }
+});
