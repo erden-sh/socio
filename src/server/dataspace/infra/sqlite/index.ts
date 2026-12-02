@@ -11,11 +11,13 @@ import { SqliteGrants } from './grants.js';
 import { SqliteIntakeTokens } from './intake-tokens.js';
 import { SqlitePluginBindings } from './plugin-bindings.js';
 import { SqlitePluginBudgets } from './plugin-budgets.js';
+import { SqliteViews } from './views.js';
 
 /**
  * The data space's repositories on a migrated connection (CB-110): every
  * write `DataSpace` makes to its datasets, grants, files, audit, plugin
- * bindings, plugin budgets, field settings, data API tokens and intake tokens.
+ * bindings, plugin budgets, field settings, data API tokens, intake tokens
+ * and dataset views.
  */
 export function sqliteDataSpaceRepositories(data: SqliteData): DataSpaceRepositories {
     return {
@@ -28,5 +30,6 @@ export function sqliteDataSpaceRepositories(data: SqliteData): DataSpaceReposito
         fields: new SqliteFieldSettings(data),
         apiTokens: new SqliteDataApiTokens(data),
         intakeTokens: new SqliteIntakeTokens(data),
+        views: new SqliteViews(data),
     };
 }

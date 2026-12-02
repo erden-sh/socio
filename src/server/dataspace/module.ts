@@ -4,6 +4,7 @@ import type { AppEnv } from '@socio/foundation/http/app-env';
 import { APPROVAL_CAPABILITIES } from '@socio/shared/approvals';
 
 import { ActorActions, Actors } from '../actors/contract.js';
+import { Flags } from '../flags/contract.js';
 import type { ModuleServicesAccess, ServerModule } from '../modules/contract.js';
 import { Spaces } from '../workspace/contract.js';
 
@@ -42,6 +43,7 @@ export const makeDataModule = (jobRoutes: (services: ModuleServicesAccess) => Ho
                     readsSpace: (...args) => spaces.readsSpace(...args),
                 },
                 counters: services.get(DataCounters),
+                flags: services.get(Flags),
             },
             services.get(ActorActions),
             () => jobRoutes(services),

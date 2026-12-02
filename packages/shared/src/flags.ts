@@ -149,6 +149,20 @@ export const FLAGS = [
         removeBy: '2027-06-30',
         issue: 'CB-451',
     },
+    {
+        // CB-451, build step 8: the dataset view routes under
+        // `/api/data/datasets/:id/tables/:table/views` and `…/rows/lookup`.
+        // Off: they answer 404, as if they weren't there.
+        key: 'dataset-views',
+        title: 'Dataset views',
+        description:
+            'Saved table views of a dataset’s rows, shared with everyone who reads it or kept for yourself, with filters, sorts and grouping.',
+        stage: 'dev',
+        default: false,
+        owner: 'server',
+        removeBy: '2027-06-30',
+        issue: 'CB-451',
+    },
 ] as const satisfies readonly FlagDefinition[];
 
 export type FlagKey = (typeof FLAGS)[number]['key'];

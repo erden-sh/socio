@@ -97,6 +97,13 @@ export interface CompileInput {
     me: string;
     /** People by id, to sort a person field by name. */
     people?: ReadonlyArray<{ id: string; name: string }>;
+    /**
+     * A view's page (rows only, CB-451): at most `limit + 1` rows after
+     * `after`, a previous row's sort values (`orderTerms` of them, in the
+     * order the plan's `orderTerms` counts), by keyset; `keysOnly` leaves
+     * the fields out. Each row then ends with its own sort values.
+     */
+    page?: { limit: number; after?: SqlParam[]; keysOnly?: boolean };
 }
 
 /** A grouping of the answer, as `run.ts` shapes it. */
@@ -146,6 +153,8 @@ export interface Plan {
     coverage?: string[];
     /** Base measures, in `measures` order, by their index there. */
     baseMeasures: number[];
+    /** A page's rows end with this many sort values (`CompileInput.page`). */
+    orderTerms?: number;
 }
 
 export interface CompiledSpec {
@@ -759,15 +768,26 @@ class Compiler {
         }
         const keys = this.keyColumns();
         order.push(...(keys.length ? keys.map((_, i) => `k${i}`) : ['k0']));
+        const page = this.input.page;
         const select = [
             ...(keys.length ? keys.map((_, i) => `k${i}`) : ['k0']),
-            ...shown.map((f) => this.refs.raw(f.name)),
+            ...(page?.keysOnly ? [] : shown.map((f) => this.refs.raw(f.name))),
             ...groups.map((_, i) => `c_g${i}`),
             ...segmentCols.map((_, i) => `c_s${this.segments.findIndex((s) => s.name === segmentCols[i]!.name)}`),
-            'count(*) OVER () AS c_n',
+            ...(page ? [] : ['count(*) OVER () AS c_n']),
         ];
+        let after = '';
+        let limit = '';
+        if (page) {
+            const terms = order.map((t) =>
+                t.endsWith(' DESC') ? { e: t.slice(0, -5), desc: true } : { e: t, desc: false },
+            );
+            select.push(...terms.map((t, i) => `${t.e} AS c_o${i}`));
+            after = page.after ? ` AND ${this.keyset(terms, page.after)}` : '';
+            limit = ` LIMIT ${this.b.bind(page.limit + 1)}`;
+        }
         const head = this.head(where);
-        const sql = `WITH ${head.join(',\n')}\nSELECT ${select.join(', ')} FROM q3 WHERE ${this.inRange(range)} ORDER BY ${order.join(', ')}`;
+        const sql = `WITH ${head.join(',\n')}\nSELECT ${select.join(', ')} FROM q3 WHERE ${this.inRange(range)}${after} ORDER BY ${order.join(', ')}${limit}`;
         return {
             sql,
             params: this.b.params,
@@ -786,8 +806,38 @@ class Compiler {
                 subtotals: false,
                 verified: false,
                 baseMeasures: [],
+                ...(page ? { orderTerms: order.length } : {}),
             },
         };
+    }
+
+    /**
+     * The rows after a previous row's sort values, as `ORDER BY` puts
+     * them (SQLite's: null first ascending, last descending), nested so it
+     * grows with the terms, not their square.
+     */
+    private keyset(terms: Array<{ e: string; desc: boolean }>, after: SqlParam[]): string {
+        if (after.length !== terms.length) {
+            throw new Error('A page goes on after one value per sort term.');
+        }
+        let out = '0';
+        for (let i = terms.length - 1; i >= 0; i--) {
+            const { e, desc } = terms[i]!;
+            const v = after[i]!;
+            const past =
+                v === null
+                    ? desc
+                        ? '0'
+                        : `${e} IS NOT NULL`
+                    : desc
+                      ? `(${e} < ${this.b.bind(v)} OR ${e} IS NULL)`
+                      : `${e} > ${this.b.bind(v)}`;
+            out =
+                i === terms.length - 1
+                    ? past
+                    : `(${past} OR (${e} IS ${v === null ? 'NULL' : this.b.bind(v)} AND ${out}))`;
+        }
+        return out;
     }
 
     // Aggregates ----------------------------------------------------------------------

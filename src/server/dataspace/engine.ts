@@ -26,7 +26,7 @@ import {
     type TableInfo,
 } from '@socio/shared/data-types';
 import { VIEW_READ_LIMITS } from '@socio/shared/dataset-views/contract';
-import { formatStamp, parseStamp } from '@socio/shared/dataset-views/schema';
+import { formatStamp, parseStamp, type KeyValue } from '@socio/shared/dataset-views/schema';
 import type { AnalyticalTableStats } from '@socio/shared/dataspace/analytics';
 import { DEFAULT_DATA_LIMITS } from '@socio/shared/dataspace/limits';
 import { csvRow } from '@socio/shared/text/csv';
@@ -75,6 +75,7 @@ import {
     pruneTombstones,
     raiseFloorToNow,
     readChanges,
+    readRowStamps,
     restampLive,
     restartGeneration,
     stampedTables,
@@ -1291,6 +1292,37 @@ export class DatasetEngine {
         return this.read(path, (db) => {
             const state = stampState(db)!;
             return formatStamp(state.generation, state.value);
+        });
+    }
+    /**
+     * The stamps of some live rows of a table by wire key, and the sync
+     * token they were read at, in one read transaction (a view's page,
+     * CB-451). None for a table without stamps.
+     */
+    rowStamps(
+        path: string,
+        table: string,
+        keys: ReadonlyArray<readonly KeyValue[]>,
+    ): { token: string; stamps: Map<string, string> } {
+        this.prepareStamps(path);
+        return this.read(path, (db) => {
+            db.exec('BEGIN');
+            try {
+                const state = stampState(db);
+                if (!state) {
+                    throw new DataError(
+                        "This dataset's row stamps aren't ready; try again.",
+                        503,
+                        'dataspace.stamps_not_ready',
+                    );
+                }
+                return {
+                    token: formatStamp(state.generation, state.value),
+                    stamps: keys.length ? readRowStamps(db, table, keys) : new Map<string, string>(),
+                };
+            } finally {
+                db.exec('COMMIT');
+            }
         });
     }
     /** Gives a file its stamps (or a restored file its generation) before a read needs them. */

@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { hkdfSync, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
@@ -140,6 +140,8 @@ import { ownedDataItems } from './infra/sqlite/ownership.js';
 import { SqliteDatasetSizeDays } from './infra/sqlite/size-days.js';
 import { IntakeTokens, type IntakeCardFiler, type IntakeTokenAuditLine } from './intake-tokens.js';
 import { QueryRunner } from './query-runner.js';
+import { SpecRunner } from './query-spec/run.js';
+import { TableViews, type ViewTable } from './table-views.js';
 import { DataTokens } from './tokens.js';
 import { prepareDataTransfer } from './transfer.js';
 
@@ -415,6 +417,8 @@ export class DataSpace implements DataSpaceShape {
     readonly apiTokens: DataApiTokens;
     /** Admins' intake tokens: insert-only, one company table each (`cbdt_in_…`). */
     readonly intakeTokens: IntakeTokens;
+    /** Saved dataset views and their rows, for the person asking (CB-451). */
+    readonly tableViews: TableViews;
     readonly engine: DatasetEngine;
     /** The analytics process for analytical tables (CB-369). */
     readonly analytics: DatasetAnalytics;
@@ -498,6 +502,40 @@ export class DataSpace implements DataSpaceShape {
             log: (line) => console.log(line),
         });
         this.tokens.useIntakeTokens(this.intakeTokens);
+        // Totals and group counts run as specs (`POST /api/data/specs/run`'s runner).
+        const aggregates = new SpecRunner({
+            detailFor: (userId, id) => this.detailFor(userId, id),
+            datasetVersion: (userId, id) => this.datasetVersion(userId, id),
+            fieldSettings: (id, table) => this.fieldSettings(id, table),
+            specPeople: () => this.specPeople(),
+            query: (actor, id, sql, params) => this.query(actor, id, sql, params),
+        });
+        const legacy = typeof options.secret === 'string' ? options.secret : options.secret.legacy;
+        this.tableViews = new TableViews(this.repos.views, {
+            table: (userId, id, table) => this.viewTable(userId, id, table),
+            query: (userId, id, sql, params, maxRows) => this.query({ kind: 'user', userId }, id, sql, params, maxRows),
+            stamps: (id, table, keys) => this.engine.rowStamps(this.datasetPath(this.row(id)!), table, keys),
+            aggregate: async (userId, spec, timeZone) => {
+                const answer = await aggregates.run(userId, { spec, timeZone });
+                if ('ok' in answer) {
+                    throw new DataError(answer.problems[0]?.message ?? 'Invalid view.', 400, 'dataspace.spec_problems');
+                }
+                return answer;
+            },
+            people: () =>
+                options.workspace.users().map((user) => ({
+                    id: user.id,
+                    name: user.name,
+                    active: !options.workspace.deactivated?.(user.id),
+                })),
+            audit: (userId, datasetId, action, outcome, target, detail) =>
+                this.audit({ kind: 'user', userId }, action, outcome, {
+                    datasetId,
+                    target,
+                    ...(detail ? { detail } : {}),
+                }),
+            cursorKey: Buffer.from(hkdfSync('sha256', legacy, 'socio', 'dataset view cursors v1', 32)),
+        });
         // A deactivated person's socios' tokens open nothing (CB-528).
         this.tokens.useDeactivated((userId) => !!options.workspace.deactivated?.(userId));
         this.engine = new DatasetEngine(this.runner);
@@ -2779,6 +2817,8 @@ export class DataSpace implements DataSpaceShape {
             with: stamp.with ?? null,
         });
         const grants = this.repos.grants.removeForDatasetNow(id);
+        // Its views go with it (CB-451), stamped so a restore brings them back.
+        this.repos.views.deleteForDatasetNow(id, { at: Date.now(), by, with: stamp.with ?? null });
         this.audit(actor, actor.kind === 'system' ? 'retention_delete' : 'delete', 'ok', {
             datasetId: id,
             target: row.name,
@@ -3128,6 +3168,34 @@ export class DataSpace implements DataSpaceShape {
             .forTable(datasetId, table)
             .map((row) => specFieldSetting(storedField(row)))
             .filter((setting): setting is FieldSetting => !!setting);
+    }
+    /**
+     * A table as the dataset views read it for a person who may read the
+     * dataset (CB-451): its fields' display, the settings specs compile
+     * with, and their rights. Shared views are saved by people who may write
+     * it (`manages`: its owner, an admin for workspace and plugin datasets);
+     * a plugin that writes it makes it read-only to people.
+     */
+    private viewTable(userId: string, id: string, table: string): ViewTable {
+        const row = this.readable(userId, id);
+        const info = this.tableOf(row, table);
+        const manages = this.manages(userId, row);
+        const writer = this.liveWriter(row.id);
+        const fields = this.fieldEntries(row, info, manages, manages).map(
+            ({ type: _type, kinds: _kinds, version: _version, declaredBy: _declaredBy, ...display }) => display,
+        );
+        return {
+            dataset: { id: row.id, name: row.name, spaceId: row.sharedSpaceId ?? null, version: row.updatedAt },
+            table: info,
+            fields,
+            settings: this.fieldSettings(row.id, info.name),
+            rights: {
+                read: true,
+                write: manages && !writer,
+                saveShared: manages,
+                ...(writer ? { writtenBy: this.pluginName(writer.pluginId) } : {}),
+            },
+        };
     }
     /** A live table of a dataset, by its exact name, or a 404 naming it. */
     private tableOf(row: DatasetRow, table: string) {

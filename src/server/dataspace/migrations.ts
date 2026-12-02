@@ -216,5 +216,20 @@ export const dataSchema: SchemaSet = {
       CREATE TABLE data_intake_cards(id TEXT PRIMARY KEY, datasetId TEXT NOT NULL, tokenId TEXT NOT NULL, createdBy TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, labels TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, nextAt INTEGER NOT NULL, claimedAt INTEGER, filedIssueId TEXT, doneAt INTEGER, failedAt INTEGER, lastError TEXT, createdAt INTEGER NOT NULL);
       CREATE INDEX data_intake_cards_due ON data_intake_cards(nextAt) WHERE doneAt IS NULL AND failedAt IS NULL;`,
         },
+        {
+            // CB-451: saved dataset views (`data_views`): a table's shared
+            // views (`dataset`) and people's own (`personal`), each a whole
+            // definition saved by version, soft-deleted with their dataset
+            // (`deletedWith dataset:<id>`); a person's draft of a view,
+            // `default` included (`data_view_drafts`); and the view each
+            // person last opened per table (`data_view_recent`). Expand
+            // only: new tables no older build reads.
+            version: 19,
+            name: 'dataset views',
+            up: `CREATE TABLE data_views(id TEXT PRIMARY KEY, datasetId TEXT NOT NULL, tableName TEXT NOT NULL COLLATE NOCASE, ownerUserId TEXT NOT NULL, visibility TEXT NOT NULL CHECK(visibility IN ('personal','dataset')), definition TEXT NOT NULL, version INTEGER NOT NULL CHECK(version > 0), updatedBy TEXT NOT NULL, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, deletedAt INTEGER, deletedBy TEXT, deletedWith TEXT);
+      CREATE INDEX data_views_table ON data_views(datasetId, tableName) WHERE deletedAt IS NULL;
+      CREATE TABLE data_view_drafts(datasetId TEXT NOT NULL, tableName TEXT NOT NULL COLLATE NOCASE, viewId TEXT NOT NULL, userId TEXT NOT NULL, definition TEXT NOT NULL, baseVersion INTEGER NOT NULL CHECK(baseVersion >= 0), updatedAt INTEGER NOT NULL, PRIMARY KEY(datasetId, tableName, viewId, userId));
+      CREATE TABLE data_view_recent(userId TEXT NOT NULL, datasetId TEXT NOT NULL, tableName TEXT NOT NULL COLLATE NOCASE, viewId TEXT NOT NULL, usedAt INTEGER NOT NULL, PRIMARY KEY(userId, datasetId, tableName));`,
+        },
     ],
 };

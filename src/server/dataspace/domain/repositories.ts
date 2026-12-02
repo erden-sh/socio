@@ -1,4 +1,5 @@
 import type { GrantAccess } from '@socio/shared/data-types';
+import type { ViewDefinition } from '@socio/shared/dataset-views/definition';
 import type { FieldSettingsValues } from '@socio/shared/dataset-views/field-settings';
 
 import type { Dataset, DeletedStamp, FileRepository } from '../contract.js';
@@ -341,6 +342,65 @@ export interface IntakeTokenRepository {
     cardsOf(tokenId: string): IntakeCardRow[];
 }
 
+/** A saved dataset view (CB-451), as `data_views` keeps it. */
+export interface StoredView {
+    id: string;
+    datasetId: string;
+    tableName: string;
+    /** Who made it: a personal view is theirs alone. */
+    ownerUserId: string;
+    visibility: 'personal' | 'dataset';
+    definition: ViewDefinition;
+    /** 1 when made, one more on every save. */
+    version: number;
+    updatedBy: string;
+    createdAt: number;
+    updatedAt: number;
+}
+
+/** A person's draft of a view (CB-451), `default` included. */
+export interface StoredDraft {
+    datasetId: string;
+    tableName: string;
+    viewId: string;
+    userId: string;
+    definition: ViewDefinition;
+    baseVersion: number;
+    updatedAt: number;
+}
+
+/**
+ * Dataset views (CB-451): live ones only, by table. Synchronous, as the
+ * routes that read and save them are. Table names match without regard
+ * to case, as SQLite's do.
+ */
+export interface ViewRepository {
+    /** A table's live views, oldest first. */
+    forTable(datasetId: string, table: string): StoredView[];
+    get(datasetId: string, table: string, id: string): StoredView | undefined;
+    insertNow(view: StoredView): void;
+    /**
+     * Saves a view's definition if it is still at `baseVersion`, at
+     * `baseVersion + 1`; whether it saved. Never overwrites a newer one.
+     */
+    saveNow(
+        id: string,
+        change: Pick<StoredView, 'definition' | 'visibility' | 'updatedBy' | 'updatedAt'>,
+        baseVersion: number,
+    ): boolean;
+    /** Soft-deletes a dataset's views with it. */
+    deleteForDatasetNow(datasetId: string, stamp: DeletedStamp): void;
+    /** A person's drafts on a table. */
+    draftsOf(datasetId: string, table: string, userId: string): StoredDraft[];
+    saveDraftNow(draft: StoredDraft): void;
+    /** Whether there was one. */
+    deleteDraftNow(datasetId: string, table: string, viewId: string, userId: string): boolean;
+    /** The view a person last opened on a table. */
+    lastUsed(userId: string, datasetId: string, table: string): string | undefined;
+    /** Records it, soon (never awaited). */
+    usedSoon(userId: string, datasetId: string, table: string, viewId: string, at: number): void;
+}
+
 export interface DataSpaceRepositories {
     datasets: DatasetRepository;
     grants: GrantRepository;
@@ -351,4 +411,5 @@ export interface DataSpaceRepositories {
     fields: FieldSettingRepository;
     apiTokens: DataApiTokenRepository;
     intakeTokens: IntakeTokenRepository;
+    views: ViewRepository;
 }
