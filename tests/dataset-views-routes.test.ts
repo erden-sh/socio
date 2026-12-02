@@ -580,3 +580,74 @@ it('removes a dataset’s views with it', async () => {
     expect(repos.views.forTable(f.dataset.id, 'payments')).toHaveLength(0);
     expect((await f.alice(f.routes.views)).status).toBe(404);
 });
+
+it('never answers a read the query caps cut short as a whole one', async () => {
+    const f = await fixture();
+    const wide = (n: number, c: string) => c.repeat(n);
+    await f.insert([
+        { id: 'p00', amount: 0, kind: 'cash', note: wide(300_000, 'z') },
+        { id: 'q1', amount: 1, kind: 'cash', note: wide(150_000, 'a') },
+        { id: 'q2', amount: 2, kind: 'cash', note: wide(150_000, 'b') },
+    ]);
+    // A lookup the byte cap cuts is read again in parts: both rows, not one.
+    const both = await json<{ rows: Array<{ key: string }> }>(
+        f.alice(f.routes.lookup, 'POST', { schema: 1, keys: ['"q1"', '"q2"'] }),
+    );
+    expect(both.rows.map((r) => r.key)).toEqual(['"q1"', '"q2"']);
+    // A row no read can send is refused, never left out as if deleted.
+    const huge = await json<{ code: string }>(f.alice(f.routes.lookup, 'POST', { schema: 1, keys: ['"p00"'] }), 413);
+    expect(huge.code).toBe('dataspace.view_row_too_large');
+    // A page whose first row is too large says it stopped.
+    const first = await json<ViewRowsPage>(f.alice(f.routes.rowsPage('default'), 'POST', { schema: 1, limit: 1 }));
+    expect([first.rows, first.next, first.truncated]).toEqual([[], null, true]);
+    // An index sorted by values too long for a cursor is refused, not partial.
+    const byNote = await json<ViewSaved>(
+        f.alice(f.routes.views, 'POST', {
+            schema: 1,
+            definition: draftOf(f.dataset.id, {
+                query: {
+                    filter: { field: 'amount', op: 'lt', value: 5 },
+                    sort: [{ field: 'note', dir: 'asc' }],
+                },
+            }),
+        }),
+        201,
+    );
+    const index = await json<{ code: string }>(
+        f.alice(f.routes.index(byNote.view.id), 'POST', { schema: 1, limit: 1 }),
+        413,
+    );
+    expect(index.code).toBe('dataspace.view_index_incomplete');
+});
+
+it('makes a cursor stale when what orders the rows changes', async () => {
+    const f = await fixture();
+    const options = [
+        { id: 'cash', label: 'Cash', color: 'green' },
+        { id: 'card', label: 'Card', color: 'blue' },
+    ];
+    const save = (opts: typeof options, baseVersion: number) =>
+        f.alice(`/data/datasets/${f.dataset.id}/tables/payments/fields/kind`, 'PUT', {
+            schema: 1,
+            kind: 'select',
+            settings: { options: opts },
+            baseVersion,
+        });
+    expect((await save(options, 0)).status).toBe(200);
+    const made = await json<ViewSaved>(
+        f.alice(f.routes.views, 'POST', {
+            schema: 1,
+            definition: draftOf(f.dataset.id, { query: { sort: [{ field: 'kind', dir: 'asc' }] } }),
+        }),
+        201,
+    );
+    const page = await json<ViewRowsPage>(f.alice(f.routes.rowsPage(made.view.id), 'POST', { schema: 1, limit: 2 }));
+    expect(page.rows.map((r) => r.values.kind)).toEqual(['cash', 'cash']);
+    // The options' order is the sort order: reversed, the cursor's place means something else.
+    expect((await save([...options].reverse(), 1)).status).toBe(200);
+    const stale = await json<{ code: string }>(
+        f.alice(f.routes.rowsPage(made.view.id), 'POST', { schema: 1, limit: 2, cursor: page.next }),
+        409,
+    );
+    expect(stale.code).toBe('cursor_stale');
+});

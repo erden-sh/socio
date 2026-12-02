@@ -391,6 +391,14 @@ export class TableViews {
         }
         const limit = Math.min(body.limit ?? VIEW_READ_LIMITS.indexEntries, VIEW_READ_LIMITS.indexEntries);
         const page = await this.page(read, limit, true);
+        if (page.truncated) {
+            // An index that stops short reads as complete: a client would drop live rows.
+            throw new DataError(
+                'This view’s order holds values too large to page by: sort it by a shorter field to keep it offline.',
+                413,
+                'dataspace.view_index_incomplete',
+            );
+        }
         return {
             schema: answerSchema(body.schema),
             viewId: read.view.id,
@@ -425,29 +433,45 @@ export class TableViews {
             throw invalid(problems);
         }
         const columns = t.table.columns.map((c) => c.name);
-        const params: SqlParam[] = [];
-        const bind = (v: KeyValue) => {
-            params.push(typeof v === 'boolean' ? Number(v) : v);
-            return `?${params.length}`;
-        };
-        const where = wanted.map((read) =>
-            'rowid' in read
-                ? `rowid = ${bind(read.rowid)}`
-                : `(${keyCols.map((k, i) => `${identifier(k, 'column')} IS ${bind(read.values[i]!)}`).join(' AND ')})`,
-        );
         const keySelect = keyCols.length ? keyCols.map((k) => identifier(k, 'column')) : ['rowid'];
-        const sql = `SELECT ${[...keySelect, ...columns.map((c) => identifier(c, 'column'))].join(', ')} FROM ${identifier(t.table.name, 'table')} WHERE ${where.join(' OR ')}`;
-        const token = this.sources.stamps(t.dataset.id, t.table.name, []).token;
-        const result = await this.sources.query(userId, t.dataset.id, sql, params, VIEW_READ_LIMITS.lookupKeys);
         const width = keySelect.length;
-        const rows: ViewRow[] = result.rows.map((row) => {
-            const keyValues = row.slice(0, width).map((v) => cell(v) as KeyValue);
-            return {
-                key: keyCols.length ? rowKey(keyValues) : rowidKey(Number(keyValues[0])),
-                stamp: null,
-                values: Object.fromEntries(columns.map((c, i) => [c, cell(row[width + i])])),
+        const token = this.sources.stamps(t.dataset.id, t.table.name, []).token;
+        // Every asked-for row or none: a key left out reads as a deleted row. A
+        // read the query caps cut short is asked again in halves, down to one key.
+        const read = async (part: typeof wanted): Promise<ViewRow[]> => {
+            const params: SqlParam[] = [];
+            const bind = (v: KeyValue) => {
+                params.push(typeof v === 'boolean' ? Number(v) : v);
+                return `?${params.length}`;
             };
-        });
+            const where = part.map((key) =>
+                'rowid' in key
+                    ? `rowid = ${bind(key.rowid)}`
+                    : `(${keyCols.map((k, i) => `${identifier(k, 'column')} IS ${bind(key.values[i]!)}`).join(' AND ')})`,
+            );
+            const sql = `SELECT ${[...keySelect, ...columns.map((c) => identifier(c, 'column'))].join(', ')} FROM ${identifier(t.table.name, 'table')} WHERE ${where.join(' OR ')}`;
+            const result = await this.sources.query(userId, t.dataset.id, sql, params, VIEW_READ_LIMITS.lookupKeys);
+            if (result.truncated) {
+                if (part.length === 1) {
+                    throw new DataError(
+                        'A row is larger than one read sends: read it in Data instead.',
+                        413,
+                        'dataspace.view_row_too_large',
+                    );
+                }
+                const half = Math.ceil(part.length / 2);
+                return [...(await read(part.slice(0, half))), ...(await read(part.slice(half)))];
+            }
+            return result.rows.map((row) => {
+                const keyValues = row.slice(0, width).map((v) => cell(v) as KeyValue);
+                return {
+                    key: keyCols.length ? rowKey(keyValues) : rowidKey(Number(keyValues[0])),
+                    stamp: null,
+                    values: Object.fromEntries(columns.map((c, i) => [c, cell(row[width + i])])),
+                };
+            });
+        };
+        const rows = await read(wanted);
         const stamped = this.stamp(t, token, rows);
         const fields = t.fields.filter((f) => !f.missing);
         return {
@@ -846,9 +870,26 @@ export class TableViews {
             throw invalid([{ path: '$.group', message: 'A table reads all its groups at once; leave out group.' }]);
         }
         const effective = this.effective(t, def);
+        // What a cursor's sort values mean: the definition, and what the
+        // compiler orders by besides it (option order, people's names). Any
+        // change makes a cursor stale rather than skip or repeat rows.
+        const ordered = [...(effective.query.sort ?? []), ...(effective.query.groupBy ?? [])].flatMap((term) =>
+            'field' in term ? [term.field] : [],
+        );
+        const byPerson = t.fields.some(
+            (f) => ordered.includes(f.field) && (f.kind === 'person' || f.kind === 'people'),
+        );
         const hash = b64(
             createHash('sha256')
-                .update(canonicalJson({ def: { ...def, version: 0 }, draftUsed, timeZone }))
+                .update(
+                    canonicalJson({
+                        def: { ...def, version: 0 },
+                        draftUsed,
+                        timeZone,
+                        settings: t.settings,
+                        ...(byPerson ? { people: this.sources.people().map((p) => [p.id, p.name]) } : {}),
+                    }),
+                )
                 .digest(),
         ).slice(0, 22);
         let after: SqlParam[] | undefined;
@@ -951,6 +992,9 @@ export class TableViews {
                 // A sort value no cursor can hold (binary data): the read stops here.
                 truncated = true;
             }
+        } else if (!last && result.truncated) {
+            // Its first row is larger than one read sends: nothing to go on after.
+            truncated = true;
         }
         return { rows: this.stamp(t, before, rows), next, truncated, token: before };
     }
