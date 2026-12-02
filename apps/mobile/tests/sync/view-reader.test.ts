@@ -61,8 +61,10 @@ function pagingServer(count: number) {
     let analytical = false;
     let layout = 'table';
     let down = false;
+    let summed = false;
     const calls: Array<{ route: string; request?: unknown }> = [];
-    const view = () => ({ ...VIEW, version, layout });
+    const view = () => ({ ...VIEW, version, layout, ...(summed ? { totals: { amount: 'sum' as const } } : {}) });
+    const sum = () => rows.reduce((total, row) => total + Number(row.values.amount), 0);
     const offsetOf = (cursor: string | undefined) => {
         if (cursor === undefined) {
             return 0;
@@ -93,7 +95,7 @@ function pagingServer(count: number) {
             viewVersion: version,
             draftUsed: false,
             rows: slice,
-            totals: undefined,
+            totals: summed ? { amount: sum() } : undefined,
             next: from + limit < rows.length ? `c:${version}:${from + limit}` : null,
             truncated: false,
             at: 1,
@@ -170,6 +172,9 @@ function pagingServer(count: number) {
         },
         down(on: boolean) {
             down = on;
+        },
+        summed(on: boolean) {
+            summed = on;
         },
     };
 }
@@ -324,6 +329,31 @@ describe('stored pages and reconcile', () => {
         expect(again.state().page?.next).toBe('c:1:200');
         await again.more();
         expect(keysOf(again)).toEqual(rows.map((row) => row.key));
+    });
+
+    it('reads totals again on a reopen, though no stored row changed: they count rows past the copy', async () => {
+        const pages = await storedPages();
+        const server = pagingServer(250);
+        server.summed(true);
+        const first = reader(server.source, pages);
+        await first.open();
+        expect(first.state().page?.totals).toEqual({ amount: 31_125 });
+        await pages.flush();
+        first.close();
+
+        // Elsewhere: the last row's amount changes, its place in the view (by title) doesn't.
+        const rows = [...server.rows];
+        rows[249] = { ...rowAt(249, 999), values: { ...rowAt(249).values, amount: 10_000 } };
+        server.rows = rows;
+        server.calls.length = 0;
+
+        const again = reader(server.source, pages);
+        await again.open();
+        expect(again.state().reconciled).toEqual({ kept: 100, fetched: 0, dropped: 0 });
+        expect(again.state()).toMatchObject({ from: 'live', page: { totals: { amount: 40_876 } } });
+        expect(server.calls.map((c) => c.route)).toEqual(['list', 'definition', 'index', 'rows']);
+        await pages.flush();
+        expect((await pages.read(REF, VIEW.id))?.page.totals).toEqual({ amount: 40_876 });
     });
 
     it('reads the first page again when the definition changed, or the copy was read in another zone', async () => {

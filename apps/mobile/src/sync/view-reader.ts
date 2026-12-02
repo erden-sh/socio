@@ -387,9 +387,14 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
             return;
         }
         let meta: ViewRowsPage = stored.page;
-        const changed = result.fetched > 0 || result.dropped > 0 || result.rows.length !== stored.page.rows.length;
-        // Totals and groups count every matching row: once any row changed, the first page's are read again.
-        if (changed && (stored.page.totals !== undefined || stored.page.groups !== undefined)) {
+        // Totals and groups count every matching row, rows past the stored ones too, which the index
+        // as deep as the copy can't see: a view that has them reads its first page's again on every
+        // reopen online, so a copy shown as live never carries an old total.
+        const aggregates =
+            stored.page.totals !== undefined ||
+            stored.page.groups !== undefined ||
+            Object.keys(effective.totals ?? {}).length > 0;
+        if (aggregates) {
             const fresh = await source.rows(ref, viewId, first);
             if (mine !== run) {
                 return;
