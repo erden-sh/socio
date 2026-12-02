@@ -1571,6 +1571,23 @@ it('drops an edit still waiting when the session ends, and reopens a view whose 
     expect(host.querySelectorAll('tbody tr[data-key]')).toHaveLength(1);
 });
 
+it('reads the open view’s rows again when the dataset is refreshed, keeping what is on screen', async () => {
+    stubRoutes();
+    replies['POST /api/data/datasets/d1/tables/deals/views/v1/rows'] = [
+        { status: 200, body: page({ rows: [row(1)] }) },
+        { status: 200, body: page({ rows: [row(1), row(2)] }) },
+    ];
+    render(<TableView datasetId="d1" table="deals" refreshed={1} />);
+    await until(() => host.querySelectorAll('tbody tr[data-key]').length === 1, 'rows');
+    const definitionReads = () =>
+        calls.filter((c) => c.method === 'GET' && c.path.split('?')[0]!.endsWith('/views/v1')).length;
+    expect(definitionReads()).toBe(1);
+    // Rows changed in another tab; coming back revalidates the dataset.
+    render(<TableView datasetId="d1" table="deals" refreshed={2} />);
+    await until(() => host.querySelectorAll('tbody tr[data-key]').length === 2, 'the changed rows');
+    expect(definitionReads()).toBe(1);
+});
+
 it('opens a view again when someone saved it between its definition and its first rows', async () => {
     stubRoutes();
     const plain = replies['GET /api/data/datasets/d1/tables/deals/views/v1']![0]!;

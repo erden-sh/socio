@@ -607,6 +607,7 @@ export function DatasetPage({
                                     datasetId={datasetId}
                                     table={table}
                                     fieldsSaved={fieldsSaved}
+                                    refreshed={detail}
                                 />
                             )}
                             {page && (

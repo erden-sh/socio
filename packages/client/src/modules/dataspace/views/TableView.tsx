@@ -256,11 +256,14 @@ export const TableView = onDemand(
         datasetId,
         table,
         fieldsSaved = 0,
+        refreshed,
     }: {
         datasetId: string;
         table: string;
         /** Counts field-settings saves on this page: each reads the list and the open view again. */
         fieldsSaved?: number;
+        /** A new copy of the dataset (a revalidation, a change elsewhere): the rows are read again. */
+        refreshed?: unknown;
     }) {
         const { t } = useTranslation(['dataspace.views']);
         const message = useErrorText(['dataspace', 'common']);
@@ -513,6 +516,24 @@ export const TableView = onDemand(
                 void open(showing.current);
             }
         }, [fieldsSaved, loadList, open]);
+
+        // The dataset changed (rows edited in another tab, say): the open view's rows are read
+        // again, by the definition on screen; edits waiting to be sent are left as they are. A view
+        // saved elsewhere in the meantime reads as a newer version, and opens again.
+        const refreshSeen = useRef(refreshed);
+        const shownDefinition = useRef(definition);
+        shownDefinition.current = definition;
+        useEffect(() => {
+            if (refreshed === refreshSeen.current) {
+                return;
+            }
+            refreshSeen.current = refreshed;
+            const id = showing.current;
+            const now = shownDefinition.current;
+            if (id && now && now.view.id === id) {
+                void readRows(id, undefined, { version: now.view.version, draft: now.draft !== undefined });
+            }
+        }, [refreshed, readRows]);
 
         const markDraft = (id: string, hasDraft: boolean) =>
             setList(
