@@ -84,7 +84,22 @@ function usePartText(fields: readonly FieldDisplay[]) {
                     ),
                 );
             case 'groupBy':
-                return list((side as QueryGroup[]).map((g) => ('field' in g ? label(g.field) : g.segment)));
+                // With its period or step: by month and by year differ, and both must show.
+                return list(
+                    (side as QueryGroup[]).map((g) =>
+                        !('field' in g)
+                            ? g.segment
+                            : g.bucket === undefined
+                              ? label(g.field)
+                              : typeof g.bucket === 'string'
+                                ? t('dataspace.views:conflict.grouped', { field: label(g.field), context: g.bucket })
+                                : t('dataspace.views:conflict.grouped', {
+                                      field: label(g.field),
+                                      context: 'step',
+                                      step: g.bucket.step,
+                                  }),
+                    ),
+                );
             default:
                 return JSON.stringify(side);
         }

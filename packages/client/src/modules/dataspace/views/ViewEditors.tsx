@@ -75,7 +75,7 @@ function ConditionValue({
     const date = DATE_KINDS.includes(kind as never);
     const people = kind === 'person' || kind === 'people';
     // The choices of a select field, or the people the view has shown, and the viewer.
-    const choices: Array<{ id: string; label: string }> =
+    const listed: Array<{ id: string; label: string }> =
         kind === 'select' || kind === 'multi_select'
             ? (field.settings.options ?? []).map((o) => ({ id: o.id, label: o.label }))
             : people
@@ -87,6 +87,23 @@ function ConditionValue({
     const toItem = (id: string): string | { $me: true } => (id === ME ? { $me: true } : id);
     const fromItem = (item: unknown) =>
         typeof item === 'object' && item !== null && '$me' in item ? ME : String(item);
+    // What the condition holds is always a choice, even a person no loaded row names (`is_not
+    // Bob`) or an option since removed: shown by a fallback name, never as an empty control.
+    const held = row.value === undefined ? [] : (Array.isArray(row.value) ? row.value : [row.value]).map(fromItem);
+    const choices =
+        listed.length || people
+            ? [
+                  ...listed,
+                  ...[...new Set(held)]
+                      .filter((id) => id !== '' && !listed.some((c) => c.id === id))
+                      .map((id) => ({
+                          id,
+                          label: t(
+                              people ? 'dataspace.views:cell.unknown-person' : 'dataspace.views:cell.unknown-option',
+                          ),
+                      })),
+              ]
+            : listed;
     if (shape === 'list' && choices.length) {
         const chosen = Array.isArray(row.value) ? row.value.map(fromItem) : [];
         const toggle = (id: string) => {

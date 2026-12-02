@@ -515,12 +515,40 @@ it('shows, hides and orders fields, the unlisted ones last and hidden', () => {
     expect(button('Move Title up', host)!.disabled).toBe(true);
 });
 
+it('shows a saved person or option the loaded rows don’t name, by a fallback name, never an empty control', () => {
+    const owner = field('owner', { kind: 'person' });
+    const people = field('team', { kind: 'people' });
+    render(
+        <FilterEditor
+            filter={{
+                all: [
+                    { field: 'owner', op: 'is_not', value: 'u-bob' },
+                    { field: 'team', op: 'has_any_of', value: ['u-ann', 'u-cy'] },
+                ],
+            }}
+            fields={[...FIELDS, owner, people]}
+            users={{ 'u-ann': { name: 'Ann', avatar: null, active: true } }}
+            onChange={() => {}}
+        />,
+    );
+    const select = control<HTMLSelectElement>('Value of condition 1', host);
+    expect(select.value).toBe('u-bob');
+    expect(select.selectedOptions[0]!.textContent).toBe('Unknown person');
+    const checked = [...host.querySelectorAll<HTMLInputElement>('fieldset input[type="checkbox"]')]
+        .filter((c) => c.checked)
+        .map((c) => c.parentElement!.textContent);
+    expect(checked).toEqual(['Ann', 'Unknown person']);
+});
+
 it('shows a conflict part by part and offers the three choices', async () => {
-    const mine = view({ query: { sort: [{ field: 'due', dir: 'asc' }] }, fields: [{ field: 'title' }] });
+    const mine = view({
+        query: { sort: [{ field: 'due', dir: 'asc' }], groupBy: [{ field: 'due', bucket: 'month' }] },
+        fields: [{ field: 'title' }],
+    });
     const theirs = view({
         name: 'Pipeline 2026',
         version: 4,
-        query: { filter: { field: 'stage', op: 'is', value: 'won' } },
+        query: { filter: { field: 'stage', op: 'is', value: 'won' }, groupBy: [{ field: 'due', bucket: 'year' }] },
         fields: [{ field: 'title' }, { field: 'amount' }],
     });
     const conflict: ViewConflict = {
@@ -552,6 +580,8 @@ it('shows a conflict part by part and offers the three choices', async () => {
     expect(row('name')).toEqual(['Name', 'Pipeline', 'Pipeline 2026']);
     expect(row('filter')).toEqual(['Filter', 'None', 'Stage is won']);
     expect(row('sort')).toEqual(['Sort', 'Due ascending', 'None']);
+    // A grouping shows its period: by month and by year are told apart.
+    expect(row('groupBy')).toEqual(['Grouping', 'Due by month', 'Due by year']);
     expect(dialog.querySelector('[data-slot="conflict-fields"]')!.textContent).toBe(
         'Amount: hidden in yours, shown in theirs.',
     );

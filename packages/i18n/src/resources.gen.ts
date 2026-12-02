@@ -2180,6 +2180,12 @@ export interface EnglishResources {
             shared: 'Everyone who reads the dataset';
             sorted: '{{field}} ascending';
             sorted_desc: '{{field}} descending';
+            grouped_day: '{{field}} by day';
+            grouped_week: '{{field}} by week';
+            grouped_month: '{{field}} by month';
+            grouped_quarter: '{{field}} by quarter';
+            grouped_year: '{{field}} by year';
+            grouped_step: '{{field}} in steps of {{step, number}}';
             parts: {
                 name: 'Name';
                 layout: 'Layout';

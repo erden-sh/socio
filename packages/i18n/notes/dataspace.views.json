@@ -131,6 +131,7 @@
     "conflict.personal": "Visibility of a personal view.",
     "conflict.shared": "Visibility of a shared view.",
     "conflict.sorted": "One sort, in the differences. {{field}} is a field's label; the _desc form is descending.",
+    "conflict.grouped": "One grouping, in the differences. {{field}} is a field's label; the _day to _year forms group dates by that period, and _step groups numbers in ranges {{step}} wide.",
     "conflict.parts.name": "A part of a view, in the differences.",
     "conflict.parts.layout": "A part of a view, in the differences.",
     "conflict.parts.filter": "A part of a view, in the differences.",
