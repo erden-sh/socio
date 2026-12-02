@@ -45,6 +45,8 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 
 /** How long edits wait before they are saved as the person's draft. */
 const DRAFT_DELAY_MS = 400;
+/** The longest an opening waits for the view's writes still out: one that never answers can't lock the view. */
+const WRITES_WAIT_MS = 10_000;
 
 /** The view routes' paths as `fetch` sees them, and an answer as it came: its status and body. */
 async function send<T>(path: string, method: string, body?: unknown): Promise<{ status: number; data: T }> {
@@ -60,6 +62,35 @@ async function send<T>(path: string, method: string, body?: unknown): Promise<{ 
         postWrite(bare.replace(/^\/api/, ''));
     }
     return { status: response.status, data };
+}
+
+/**
+ * Every write to one view (a draft, a reset, a save, take theirs, a new view made from its
+ * draft) waits in that view's queue, kept here rather than in the component so it outlives
+ * a remount (another dataset and back): the server takes them in the order they were made,
+ * and opening a view waits for its queue, so what it reads back comes after all of them.
+ * Keyed by dataset, table and view.
+ */
+const viewWrites = new Map<string, Promise<unknown>>();
+/** Per view, the latest draft write: one a later edit, a reset or a save replaced isn't sent. */
+const draftSeqs = new Map<string, number>();
+
+function queueWrite<T>(key: string, work: () => Promise<T>): Promise<T> {
+    const run = (viewWrites.get(key) ?? Promise.resolve()).then(work);
+    const tail = run.catch(() => undefined);
+    viewWrites.set(key, tail);
+    void tail.then(() => {
+        if (viewWrites.get(key) === tail) {
+            viewWrites.delete(key);
+        }
+    });
+    return run;
+}
+
+function bumpDraft(key: string) {
+    const seq = (draftSeqs.get(key) ?? 0) + 1;
+    draftSeqs.set(key, seq);
+    return seq;
 }
 
 /** A refusal as the error `api()` would throw, for `useErrorText`. */
@@ -251,30 +282,17 @@ export const TableView = onDemand(
             turn.current++;
             showing.current = undefined;
         }, [flushDraft]);
-        // Each view's latest draft write, and the queue of them all: a reset or a save waits
-        // for the whole queue and makes that view's writes in it obsolete, so its draft never
-        // comes back after them; another view's queued edits still go.
-        const draftSeq = useRef(new Map<string, number>());
-        const bumpDraft = (id: string) => {
-            const seq = (draftSeq.current.get(id) ?? 0) + 1;
-            draftSeq.current.set(id, seq);
-            return seq;
-        };
-        const draftWrite = useRef<Promise<unknown>>(Promise.resolve());
-        // Per view, the last draft write queued for it: reopening the view waits for it, so
-        // the definition read back includes the edit and not the one before.
-        const lastDraftWrite = useRef(new Map<string, Promise<unknown>>());
+        const keyOf = useCallback((id: string) => `${datasetId}/${table}/${id}`, [datasetId, table]);
         /**
          * Before a save or a reset of view `id`, which send the definition themselves:
-         * forgets a waiting edit (only ever the view on screen's), makes that view's draft
-         * writes still queued or out obsolete, and waits for the whole queue, so the server
-         * takes the save or reset last.
+         * forgets a waiting edit (only ever the view on screen's) and makes that view's
+         * draft writes still queued obsolete. The save or reset itself joins the view's
+         * queue, so the server takes it after any write already out.
          */
-        const settleDrafts = async (id: string) => {
+        const settleDrafts = (id: string) => {
             clearTimeout(draftTimer.current);
             pendingDraft.current = undefined;
-            bumpDraft(id);
-            await draftWrite.current;
+            bumpDraft(keyOf(id));
         };
 
         const fail = useCallback((status: number, data: unknown, fallback: string) => {
@@ -362,9 +380,15 @@ export const TableView = onDemand(
                 setDefinition(undefined);
                 setWorking(undefined);
                 setRows(undefined);
-                const queued = lastDraftWrite.current.get(id);
+                // Its writes still out (from this mount or an earlier one) go first.
+                const queued = viewWrites.get(keyOf(id));
                 if (queued) {
-                    await queued;
+                    let timer: ReturnType<typeof setTimeout> | undefined;
+                    await Promise.race([
+                        queued,
+                        new Promise((resolve) => (timer = setTimeout(resolve, WRITES_WAIT_MS))),
+                    ]);
+                    clearTimeout(timer);
                     if (opened.current !== epoch) {
                         return;
                     }
@@ -386,7 +410,7 @@ export const TableView = onDemand(
                 setWorking(parsed.data.draft?.definition ?? parsed.data.view);
                 await readRows(id);
             },
-            [routes, readRows, fail, flushDraft],
+            [routes, readRows, fail, flushDraft, keyOf],
         );
 
         useEffect(() => {
@@ -422,13 +446,14 @@ export const TableView = onDemand(
             clearTimeout(draftTimer.current);
             const id = viewId;
             const baseVersion = definition.draft?.baseVersion ?? definition.view.version;
+            const key = keyOf(id);
             const run = () => {
-                const seq = bumpDraft(id);
+                const seq = bumpDraft(key);
                 const epoch = opened.current;
                 // Draft writes go one after another, so the server takes them in order; one a
                 // later edit, a reset or a save has replaced before its turn isn't sent at all.
                 const write = async () => {
-                    if (seq !== draftSeq.current.get(id)) {
+                    if (seq !== draftSeqs.get(key)) {
                         return;
                     }
                     const { status, data } = await send<ViewDraftSaved>(routes.draft(id), 'PUT', {
@@ -437,7 +462,7 @@ export const TableView = onDemand(
                         baseVersion,
                     });
                     // A reset or a save came after it: theirs is what counts.
-                    if (seq !== draftSeq.current.get(id)) {
+                    if (seq !== draftSeqs.get(key)) {
                         return;
                     }
                     if (status === 200) {
@@ -453,10 +478,9 @@ export const TableView = onDemand(
                     setDefinition((before) => before && { ...before, draft: data.draft });
                     void readRows(id);
                 };
-                draftWrite.current = draftWrite.current.then(write).catch(() => {
+                void queueWrite(key, write).catch(() => {
                     toast.error(latest.current.t('dataspace.views:draft-failed'));
                 });
-                lastDraftWrite.current.set(id, draftWrite.current);
             };
             pendingDraft.current = run;
             draftTimer.current = setTimeout(() => {
@@ -470,8 +494,8 @@ export const TableView = onDemand(
                 return;
             }
             const epoch = opened.current;
-            await settleDrafts(viewId);
-            const { status, data } = await send(routes.draft(viewId), 'DELETE');
+            settleDrafts(viewId);
+            const { status, data } = await queueWrite(keyOf(viewId), () => send(routes.draft(viewId), 'DELETE'));
             if (opened.current !== epoch) {
                 return;
             }
@@ -491,13 +515,15 @@ export const TableView = onDemand(
                 return;
             }
             const epoch = opened.current;
-            await settleDrafts(viewId);
-            const { status, data } = await send<ViewSaved | ViewConflict>(routes.view(viewId), 'PUT', {
-                schema: DATASET_VIEWS_SCHEMA,
-                definition: working,
-                baseVersion: over ? over.version : (definition.draft?.baseVersion ?? definition.view.version),
-                ...(over ? { overwrite: true } : {}),
-            });
+            settleDrafts(viewId);
+            const { status, data } = await queueWrite(keyOf(viewId), () =>
+                send<ViewSaved | ViewConflict>(routes.view(viewId), 'PUT', {
+                    schema: DATASET_VIEWS_SCHEMA,
+                    definition: working,
+                    baseVersion: over ? over.version : (definition.draft?.baseVersion ?? definition.view.version),
+                    ...(over ? { overwrite: true } : {}),
+                }),
+            );
             if (opened.current !== epoch) {
                 // Saved, or refused, for a view the person has left: only the list changes.
                 void loadList();
@@ -532,8 +558,8 @@ export const TableView = onDemand(
             const shown = conflict;
             const epoch = opened.current;
             setConflict(undefined);
-            await settleDrafts(viewId);
-            const { status, data } = await send(routes.draft(viewId), 'DELETE');
+            settleDrafts(viewId);
+            const { status, data } = await queueWrite(keyOf(viewId), () => send(routes.draft(viewId), 'DELETE'));
             if (opened.current !== epoch) {
                 return;
             }
@@ -554,14 +580,17 @@ export const TableView = onDemand(
                 return;
             }
             const epoch = opened.current;
-            await settleDrafts(viewId);
-            const { status, data } = await send<ViewSaved>(routes.views, 'POST', {
-                schema: DATASET_VIEWS_SCHEMA,
-                definition: asNewView(working, name, visibility),
-                // Always: a draft write still out when the dialog opened may have left a
-                // draft no state here shows, and removing none is harmless.
-                fromDraft: viewId,
-            });
+            settleDrafts(viewId);
+            // In the source view's queue: it removes that view's draft.
+            const { status, data } = await queueWrite(keyOf(viewId), () =>
+                send<ViewSaved>(routes.views, 'POST', {
+                    schema: DATASET_VIEWS_SCHEMA,
+                    definition: asNewView(working, name, visibility),
+                    // Always: a draft write still out when the dialog opened may have left a
+                    // draft no state here shows, and removing none is harmless.
+                    fromDraft: viewId,
+                }),
+            );
             if (opened.current !== epoch) {
                 // Saved, or refused, after the person left the view (or the dataset): stay where they are.
                 void loadList();

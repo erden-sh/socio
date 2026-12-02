@@ -657,15 +657,17 @@ it('keeps another view’s queued edits through a reset, and a save’s late ref
     click(button('Move Amount up')!);
     await act(() => new Promise((resolve) => setTimeout(resolve, 600)));
     expect(v1Drafts()).toHaveLength(1);
-    // Reset another view's draft: it waits for the queue, but the first view's edit still goes.
+    // Reset another view's draft: it has its own queue, and the first view's edit still goes.
     click(host.querySelector('[data-view-id="mine"]')!);
     await until(() => !!host.querySelector('[data-key=\'"k7"\']'), 'the other view');
     click(button('Reset', host)!);
     releaseFirst();
     await until(() => calls.some((c) => c.method === 'DELETE' && c.path.endsWith('/views/mine/draft')), 'the reset');
-    expect(v1Drafts()).toHaveLength(2);
-    const order = calls.filter((c) => c.path.endsWith('/draft')).map((c) => `${c.method} ${c.path.split('/').at(-2)}`);
-    expect(order).toEqual(['PUT v1', 'PUT v1', 'DELETE mine']);
+    await until(() => v1Drafts().length === 2, 'the first view’s queued edit');
+    // Each view's writes keep their own order; the other view's reset doesn't wait on these.
+    const order = (id: string) => calls.filter((c) => c.path.endsWith(`/views/${id}/draft`)).map((c) => c.method);
+    expect(order('v1')).toEqual(['PUT', 'PUT']);
+    expect(order('mine')).toEqual(['DELETE']);
 
     // Back on the first view, save; while the list refreshes after it, open the other view.
     replies['GET /api/data/datasets/d1/tables/deals/views/v1'] = [
@@ -924,6 +926,85 @@ it('reopens a view only after its draft write is in, and keeps a conflict when i
     expect(host.querySelector('[data-slot="draft-bar"]')).not.toBeNull();
     expect(host.querySelector('[role="tab"][aria-selected="true"]')!.textContent).toContain('Pipeline');
     expect(host.querySelector('[role="tab"][aria-selected="true"]')!.textContent).not.toContain('2026');
+});
+
+it('opens a view only after its writes still out are in, across a remount and after a reset', async () => {
+    stubRoutes();
+    const other = structuredClone(
+        replies['GET /api/data/datasets/d1/tables/deals/views']![0]!.body,
+    ) as ViewListResponse;
+    other.dataset = { ...other.dataset, id: 'd2', name: 'Other' };
+    replies['GET /api/data/datasets/d2/tables/deals/views'] = [{ status: 200, body: other }];
+    replies['GET /api/data/datasets/d2/tables/deals/views/v1'] =
+        replies['GET /api/data/datasets/d1/tables/deals/views/v1']!;
+    replies['POST /api/data/datasets/d2/tables/deals/views/v1/rows'] = [
+        { status: 200, body: page({ rows: [row(8)] }) },
+    ];
+    const mine = view({ id: 'mine', name: 'My deals', visibility: 'personal', version: 1 });
+    replies['GET /api/data/datasets/d1/tables/deals/views/mine'] = [
+        { status: 200, body: { schema: 1, view: mine, skipped: [], fields: FIELDS } },
+    ];
+    replies['POST /api/data/datasets/d1/tables/deals/views/mine/rows'] = [
+        { status: 200, body: page({ viewId: 'mine', viewVersion: 1, rows: [row(7)] }) },
+    ];
+    const edited = view({ query: { sort: [{ field: 'due', dir: 'desc' }] } });
+    replies['PUT /api/data/datasets/d1/tables/deals/views/v1/draft'] = [
+        { status: 200, body: { schema: 1, draft: { definition: edited, baseVersion: 3, updatedAt: 2 } } },
+    ];
+    const reads = () =>
+        calls.filter((c) => c.method === 'GET' && c.path === '/api/data/datasets/d1/tables/deals/views/v1').length;
+    render(<TableView key="d1" datasetId="d1" table="deals" />);
+    await until(() => !!host.querySelector('tbody tr[data-key]'), 'rows');
+    click(button('Fields', host)!);
+    await until(() => !!document.querySelector('[data-slot="fields-editor"]'), 'the fields editor');
+    // A draft write stalls; the page moves to another dataset and back (a new component).
+    let releaseDraft = () => {};
+    held['PUT /api/data/datasets/d1/tables/deals/views/v1/draft'] = new Promise((r) => (releaseDraft = r));
+    click(button('Move Stage up')!);
+    await until(() => calls.some((c) => c.method === 'PUT' && c.path.endsWith('/views/v1/draft')), 'the draft write');
+    render(<TableView key="d2" datasetId="d2" table="deals" />);
+    await until(() => !!host.querySelector('[data-key=\'"k8"\']'), 'the other dataset');
+    const before = reads();
+    replies['GET /api/data/datasets/d1/tables/deals/views/v1'] = [
+        {
+            status: 200,
+            body: {
+                schema: 1,
+                view: view(),
+                draft: { definition: edited, baseVersion: 3, updatedAt: 2 },
+                skipped: [],
+                fields: FIELDS,
+            } satisfies ViewDefinitionResponse,
+        },
+    ];
+    render(<TableView key="d1" datasetId="d1" table="deals" />);
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(reads()).toBe(before);
+    releaseDraft();
+    await until(() => reads() === before + 1, 'the view read after its write');
+    await until(() => !!host.querySelector('[data-slot="draft-bar"]'), 'the draft');
+
+    // A reset still out when the person leaves and comes back: the view is read after it.
+    replies['GET /api/data/datasets/d1/tables/deals/views/v1'] = [
+        {
+            status: 200,
+            body: { schema: 1, view: view(), skipped: [], fields: FIELDS } satisfies ViewDefinitionResponse,
+        },
+    ];
+    let releaseReset = () => {};
+    held['DELETE /api/data/datasets/d1/tables/deals/views/v1/draft'] = new Promise((r) => (releaseReset = r));
+    click(button('Reset', host)!);
+    await until(() => calls.some((c) => c.method === 'DELETE' && c.path.endsWith('/views/v1/draft')), 'the reset');
+    click(host.querySelector('[data-view-id="mine"]')!);
+    await until(() => !!host.querySelector('[data-key=\'"k7"\']'), 'the other view');
+    const afterReset = reads();
+    click(host.querySelector('[data-view-id="v1"]')!);
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(reads()).toBe(afterReset);
+    releaseReset();
+    await until(() => reads() === afterReset + 1, 'the view read after the reset');
+    await until(() => !!host.querySelector('tbody tr[data-key]'), 'its rows');
+    expect(host.querySelector('[data-slot="draft-bar"]')).toBeNull();
 });
 
 it('shows a count total as a plain number, whatever its field', () => {
