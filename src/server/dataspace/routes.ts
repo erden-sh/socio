@@ -578,9 +578,10 @@ export function dataRoutes(
         }),
         handle(async (c) => validateSpec(space, c.get('user').id, await body(c, specValidateBody))),
     );
-    // Running them: compiled to one SQLite statement and run as the person
-    // asking, through the data space's read-only query; a spec with problems
-    // answers 400 with every one of them.
+    // Running them: compiled to one statement and run as the person asking,
+    // SQLite through the data space's read-only query, DuckDB (analytical
+    // tables, CB-452) in the analytics process; a spec with problems answers
+    // 400 with every one of them.
     const specs = new SpecRunner(space);
     app.post(
         '/data/specs/run',
@@ -787,7 +788,7 @@ export function dataRoutes(
             async (c) => {
                 const body = (await c.req.json().catch(() => null)) as unknown;
                 const token = c.get('dataToken');
-                const outcome = space.saveFieldSetting(
+                const outcome = await space.saveFieldSetting(
                     token?.apiToken?.createdBy ?? c.get('user').id,
                     param(c, 'id'),
                     param(c, 'table'),

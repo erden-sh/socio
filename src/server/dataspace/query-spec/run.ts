@@ -1,8 +1,12 @@
 /**
- * `POST /api/data/specs/run` (CB-451): a query spec checked for the person
- * asking, compiled to one SQLite statement and
- * run through `DataSpace.query` as them, with its answer shaped into a
- * `SpecResult`. Answers are kept briefly per dataset version, statement
+ * `POST /api/data/specs/run` (CB-451, CB-452): a query spec checked for
+ * the person asking, compiled to one statement and run as them, with its
+ * answer shaped into a `SpecResult`. A transactional table's spec is
+ * SQLite, run through `DataSpace.query`; an analytical table's is DuckDB,
+ * run by the analytics process under its limits (`specAnalyticsQuery`),
+ * with a stricter per-viewer rate of its own. People reach analytical
+ * tables only this way, through the compiler: never with DuckDB SQL of
+ * their own (decision 5). Answers are kept briefly per dataset version, statement
  * and viewer (the embedded views' model, with the viewer in the key,
  * because `$me` and access differ per person), and runs that miss the
  * cache are limited per viewer.
@@ -22,6 +26,7 @@ import { ianaTimeZone } from '@socio/shared/time-zone';
 
 import { checkSpec, parseSpec, specFields } from './check.js';
 import { bucketPartial, compileSpec, tooManyBuckets, type CompiledSpec, type Plan } from './compile.js';
+import { DUCKDB } from './duckdb.js';
 
 /** What the runner reads, as the person asking. */
 export interface SpecRunSources {
@@ -40,6 +45,18 @@ export interface SpecRunSources {
         sql: string,
         params: Array<string | number | null>,
     ): Promise<QueryResult & { datasetId: string }>;
+    /**
+     * A compiled spec's DuckDB statement on an analytical table, as the
+     * person (their read access), in the analytics process under its
+     * memory, temp, time and row limits. Only the compiler's statements
+     * come here. Without it, specs on analytical tables are refused.
+     */
+    specAnalyticsQuery?(
+        userId: string,
+        datasetId: string,
+        sql: string,
+        params: Array<string | number | null>,
+    ): Promise<QueryResult & { datasetId: string }>;
 }
 
 /** One source query, for Operations: what ran and how long, never values or the viewer. */
@@ -49,7 +66,7 @@ export interface SpecQueryTiming {
     /** `<datasetId>/<table>`. */
     sourceRef: string;
     surface: 'view' | 'dashboard' | 'agent' | 'plugin_page';
-    engine: 'sqlite';
+    engine: 'sqlite' | 'duckdb';
     /** The runner's own time for the statement. */
     readMs: number;
     /** Compiling, running and shaping. */
@@ -66,6 +83,8 @@ export interface SpecRunOptions {
     cacheTtlMs?: number;
     /** Runs a minute per viewer that miss the cache. */
     perMinute?: number;
+    /** Of those, runs a minute per viewer on analytical tables (DuckDB); 30 by default. */
+    analyticalPerMinute?: number;
     maxEntries?: number;
     maxBytes?: number;
     now?: () => number;
@@ -112,9 +131,11 @@ export class SpecRunner {
     private cache = new Map<string, Entry>();
     private running = new Map<string, Promise<Entry>>();
     private rate = new Map<string, number[]>();
+    private analyticalRate = new Map<string, number[]>();
     private bytes = 0;
     private ttl: number;
     private perMinute: number;
+    private analyticalPerMinute: number;
     private maxEntries: number;
     private maxBytes: number;
     private now: () => number;
@@ -125,6 +146,7 @@ export class SpecRunner {
     ) {
         this.ttl = options.cacheTtlMs ?? 15_000;
         this.perMinute = options.perMinute ?? 120;
+        this.analyticalPerMinute = options.analyticalPerMinute ?? 30;
         this.maxEntries = options.maxEntries ?? 200;
         this.maxBytes = options.maxBytes ?? 16 * 1024 * 1024;
         this.now = options.now ?? Date.now;
@@ -169,13 +191,15 @@ export class SpecRunner {
         if (!check.ok || !check.spec) {
             return { ok: false, problems: check.problems };
         }
-        if (check.engine === 'duckdb') {
+        const engine = check.engine ?? 'sqlite';
+        const analyticsQuery = this.sources.specAnalyticsQuery?.bind(this.sources);
+        if (engine === 'duckdb' && !analyticsQuery) {
             return {
                 ok: false,
                 problems: [
                     {
                         path: '$.source.table',
-                        message: `"${table.name}" is an analytical table; specs on analytical tables come with the DuckDB compiler.`,
+                        message: `"${table.name}" is an analytical table, and analytical tables aren’t available here.`,
                     },
                 ],
             };
@@ -193,6 +217,7 @@ export class SpecRunner {
             now: started,
             me: userId,
             people,
+            ...(engine === 'duckdb' ? { dialect: DUCKDB } : {}),
         });
         const version = this.sources.datasetVersion(userId, source.dataset);
         // The plan too: names, labels and windows shape the answer, and the statement doesn't hold them.
@@ -208,7 +233,7 @@ export class SpecRunner {
                 sourceKind: 'dataset',
                 sourceRef: `${source.dataset}/${table.name}`,
                 surface,
-                engine: 'sqlite',
+                engine,
                 readMs: entry.readMs,
                 totalMs: Math.max(0, this.now() - started),
                 rows: entry.rows,
@@ -228,9 +253,15 @@ export class SpecRunner {
             timing({ readMs: 0, rows: entry.result.rows.length, bytes: entry.bytes }, true);
             return { ...entry.result, cached: true };
         }
-        this.limit(userId, started);
-        const run = this.sources
-            .query({ kind: 'user', userId }, source.dataset, compiled.sql, compiled.params)
+        this.limit(this.rate, this.perMinute, userId, started);
+        if (engine === 'duckdb') {
+            this.limit(this.analyticalRate, this.analyticalPerMinute, userId, started);
+        }
+        const read =
+            engine === 'duckdb'
+                ? analyticsQuery!(userId, source.dataset, compiled.sql, compiled.params)
+                : this.sources.query({ kind: 'user', userId }, source.dataset, compiled.sql, compiled.params);
+        const run = read
             .then((raw): Entry => {
                 const result = shapeResult(compiled, raw, people, this.now());
                 const entry: Entry = { at: this.now(), bytes: JSON.stringify(raw.rows).length, result };
@@ -257,19 +288,19 @@ export class SpecRunner {
         return { ...entry.result, cached: false };
     }
 
-    private limit(viewer: string, now: number) {
-        const recent = (this.rate.get(viewer) ?? []).filter((at) => at > now - 60_000);
-        if (recent.length >= this.perMinute) {
-            this.rate.set(viewer, recent);
+    private limit(rate: Map<string, number[]>, max: number, viewer: string, now: number) {
+        const recent = (rate.get(viewer) ?? []).filter((at) => at > now - 60_000);
+        if (recent.length >= max) {
+            rate.set(viewer, recent);
             throw new DataError(
-                `Too many queries: at most ${this.perMinute} a minute. Wait a minute, or refresh less often.`,
+                `Too many queries: at most ${max} a minute. Wait a minute, or refresh less often.`,
                 429,
                 'dataspace.query_rate_limited',
-                { max: this.perMinute },
+                { max },
             );
         }
         recent.push(now);
-        this.rate.set(viewer, recent);
+        rate.set(viewer, recent);
     }
 
     private store(key: string, entry: Entry) {
@@ -316,7 +347,7 @@ export function shapeResult(
             ? { label: w.label, from: w.range.from, to: w.range.to, partial: containsDay(w.range, plan.today) }
             : undefined;
     const base = {
-        engine: 'sqlite' as const,
+        engine: plan.engine,
         truncated: raw.truncated,
         timeZone: plan.timeZone,
         today: plan.today,
@@ -406,7 +437,7 @@ export function shapeResult(
 
     // Aggregates. A filled calendar past the cap is refused, never cut short.
     const over = index.get('c_over');
-    if (over !== undefined && raw.rows.some((row) => row[over] === 1)) {
+    if (over !== undefined && raw.rows.some((row) => row[over] === 1 || row[over] === true)) {
         throw tooManyBuckets(plan.bucket!);
     }
     const timeName = plan.timeName ?? 'time';

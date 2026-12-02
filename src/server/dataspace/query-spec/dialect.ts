@@ -1,0 +1,70 @@
+/**
+ * What differs between the engines a query spec compiles to (CB-452):
+ * SQLite for transactional tables (`./sqlite.ts`), DuckDB for analytical
+ * ones (`./duckdb.ts`). The compiler (`./compile.ts`) writes one statement
+ * shape for both and asks the dialect only for what each engine spells
+ * differently: reading a stored cell, text and list matching, days and
+ * buckets, the calendar, null ordering and parameters.
+ *
+ * Every function takes SQL the compiler wrote (column aliases, bound
+ * parameters) and a column's base type (`baseColumnType`), never a value
+ * a person sent. SQLite's cells carry their own type, so it ignores the
+ * declared one; DuckDB's columns are typed, so it reads by it.
+ */
+import type { DateBucket } from '@socio/shared/dataset-query/spec';
+
+export type ListOp = 'has_any_of' | 'has_all_of' | 'has_none_of';
+
+export interface Dialect {
+    readonly engine: 'sqlite' | 'duckdb';
+    /** The n-th bound value (from 1). */
+    param(n: number): string;
+    /** A row's key when its table has no primary key. */
+    readonly rowKey: string;
+    /** `q0`'s copy of a column an instant is read from, trimmed, when the engine reads instants from text. */
+    instantText?(column: string): string;
+
+    /** `cellNumber`. */
+    numberOf(c: string, type: string): string;
+    /** `cellDay`, as `YYYY-MM-DD` text. */
+    dayOf(c: string, type: string): string;
+    /** `cellInstant`, as ms since the epoch; `s` is `instantText`'s column, when there is one. */
+    instantOf(c: string, s: string, type: string): string;
+    /** `isChecked`. */
+    checkedOf(c: string, type: string): string;
+    /** Null or `''`: empty for every kind that isn't a list. */
+    isBlank(c: string, type: string): string;
+    /** The value as JavaScript's `String()` spells it, for ids compared as text. */
+    textOf(c: string, type: string): string;
+    /** Whether the cell is a number (numbers sort before text). */
+    isNumber(c: string, type: string): string;
+    /** ASCII lower case, as the evaluator's `fold`. */
+    lower(c: string, type: string): string;
+    /** Text compared by its bytes. */
+    binary(c: string): string;
+    /** Whether folded text ends with a bound value. */
+    endsWith(low: string, p: string): string;
+    /** A list cell (`cellItems`) with no items. */
+    noItems(c: string, type: string): string;
+    /** A list cell against the bound values `wanted`, distinct. */
+    hasItems(op: ListOp, c: string, type: string, wanted: string[]): string;
+
+    /** The calendar day of an instant (ms, the zone's offset already added). */
+    localDay(ms: string): string;
+    /** A day's bucket start (`bucketStart`); weeks start on Monday. */
+    bucketOf(day: string, bucket: DateBucket): string;
+    /** A bucket's place in a window: how many buckets after `first` (a bucket start) it starts. */
+    bucketPlace(b: string, first: string, bucket: DateBucket): string;
+    /**
+     * A CTE `name(c_b, c_i)`: the buckets from `first` through the one
+     * holding `last`, each with its place, at most `max + 1` of them (one
+     * past the cap, so a fill past it is seen and refused).
+     */
+    calendar(name: string, first: string, last: string, bucket: DateBucket, max: number): string;
+    /** Equal, nulls included. */
+    same(a: string, b: string): string;
+    /** A number as a floating-point one, for division. */
+    real(x: string): string;
+    /** One ORDER BY term with SQLite's null order (nulls first ascending, last descending). */
+    orderTerm(term: string): string;
+}

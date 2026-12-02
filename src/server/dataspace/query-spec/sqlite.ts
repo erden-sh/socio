@@ -13,6 +13,8 @@
  */
 import type { DateBucket } from '@socio/shared/dataset-query/spec';
 
+import type { Dialect } from './dialect.js';
+
 /** The characters JavaScript's `String.prototype.trim` removes. */
 const JS_SPACE =
     'char(9,10,11,12,13,32,160,5760,8192,8193,8194,8195,8196,8197,8198,8199,8200,8201,8202,8232,8233,8239,8287,12288,65279)';
@@ -113,3 +115,59 @@ export function nextBucket(start: string, bucket: DateBucket) {
  */
 export const textOf = (c: string) =>
     `CASE WHEN typeof(${c}) = 'real' AND ${c} = CAST(${c} AS INTEGER) AND abs(${c}) < 1e15 THEN CAST(CAST(${c} AS INTEGER) AS TEXT) ELSE CAST(${c} AS TEXT) END`;
+
+/**
+ * SQLite as the compiler's dialect (`./dialect.ts`): cells carry their own
+ * type, so the declared one is ignored and each reader checks `typeof`.
+ */
+export const SQLITE: Dialect = {
+    engine: 'sqlite',
+    param: (n) => `?${n}`,
+    rowKey: 't.rowid',
+    instantText: trimmedText,
+    numberOf: (c) => numberOf(c),
+    dayOf: (c) => dayOf(c),
+    instantOf: (c, s) => instantOf(c, s),
+    checkedOf: (c) => checkedOf(c),
+    isBlank: (c) => isBlank(c),
+    textOf: (c) => textOf(c),
+    isNumber: (c) => `typeof(${c}) IN ('integer', 'real')`,
+    lower: (c) => `lower(${c})`,
+    binary: (c) => `${c} COLLATE BINARY`,
+    endsWith: (low, p) => `length(${low}) >= length(${p}) AND substr(${low}, -length(${p})) = ${p}`,
+    noItems: (c) => noItems(c),
+    hasItems(op, c, _type, wanted) {
+        const matching = `FROM json_each(${itemsOf(c)}) WHERE ${ITEM_TYPES} AND (${textOf('value')}) IN (${wanted.join(', ')})`;
+        switch (op) {
+            case 'has_any_of':
+                return `EXISTS (SELECT 1 ${matching})`;
+            case 'has_none_of':
+                return `NOT EXISTS (SELECT 1 ${matching})`;
+            case 'has_all_of':
+                return `((SELECT count(DISTINCT (${textOf('value')})) ${matching}) = ${wanted.length})`;
+        }
+    },
+    localDay: (ms) => `date((${ms}) / 1000.0, 'unixepoch')`,
+    bucketOf,
+    bucketPlace(b, f, bucket) {
+        const months = (d: string) =>
+            `(CAST(strftime('%Y', ${d}) AS INTEGER) * 12 + CAST(strftime('%m', ${d}) AS INTEGER))`;
+        switch (bucket) {
+            case 'day':
+                return `CAST(round(julianday(${b}) - julianday(${f})) AS INTEGER)`;
+            case 'week':
+                return `CAST(round((julianday(${b}) - julianday(${f})) / 7) AS INTEGER)`;
+            case 'month':
+                return `(${months(b)} - ${months(f)})`;
+            case 'quarter':
+                return `((${months(b)} - ${months(f)}) / 3)`;
+            case 'year':
+                return `(CAST(strftime('%Y', ${b}) AS INTEGER) - CAST(strftime('%Y', ${f}) AS INTEGER))`;
+        }
+    },
+    calendar: (name, first, last, bucket, max) =>
+        `${name}(c_b, c_i) AS (SELECT ${first}, 0 WHERE ${first} IS NOT NULL UNION ALL SELECT ${nextBucket('c_b', bucket)}, c_i + 1 FROM ${name} WHERE ${nextBucket('c_b', bucket)} <= ${last} LIMIT ${max + 1})`,
+    same: (a, b) => `${a} IS ${b}`,
+    real: (x) => `(${x}) * 1.0`,
+    orderTerm: (term) => term,
+};
