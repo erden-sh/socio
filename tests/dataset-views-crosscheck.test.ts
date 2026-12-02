@@ -73,7 +73,7 @@ beforeAll(async () => {
     // The fields' kinds, saved as a person saves them (build step 4).
     for (const field of BOOKINGS_FIELDS.filter((x) => x.kind !== 'id')) {
         const { options, currency, minorUnits } = field.settings;
-        const saved = f.space.saveFieldSetting(ME, f.dataset.id, 'bookings', field.field, {
+        const saved = await f.space.saveFieldSetting(ME, f.dataset.id, 'bookings', field.field, {
             schema: 1,
             kind: field.kind,
             settings: {

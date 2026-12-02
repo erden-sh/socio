@@ -1,9 +1,12 @@
 /**
- * The query spec compiler for transactional tables (CB-451): a checked
- * spec (`checkSpec`) becomes one parameterized SQLite statement, run
- * through `DataSpace.query` so the
- * read-only authorizer, the query runner's process, the timeout and the
- * row and byte caps all apply.
+ * The query spec compiler (CB-451, CB-452): a checked spec (`checkSpec`)
+ * becomes one parameterized statement. For a transactional table it is
+ * SQLite, run through `DataSpace.query` so the read-only authorizer, the
+ * query runner's process, the timeout and the row and byte caps all
+ * apply; for an analytical table it is DuckDB, run by the analytics
+ * process under its limits. Both share this file: what the engines spell
+ * differently is the dialect's (`./dialect.ts`, `./sqlite.ts`,
+ * `./duckdb.ts`), so the two answer every spec alike.
  *
  * - **Nothing a person sent becomes SQL text.** Table and column names
  *   go through `identifier()`; every value (filter values, option ids,
@@ -12,7 +15,7 @@
  * - **It agrees with the client evaluator** (`matchesFilter`,
  *   `compareRows` in `@socio/shared/dataset-views/evaluate`): the same
  *   empties, the same ASCII case folding, the same reading of stored
- *   numbers, days and instants (`./sqlite.ts`), the same date helpers
+ *   numbers, days and instants (the dialect's readers), the same date helpers
  *   (`@socio/shared/dataset-query/dates`).
  *
  * The statement is a chain of CTEs over the table:
@@ -20,8 +23,9 @@
  * - `q0` names each column the spec reads (`f<n>`) and the row key;
  * - `q1` reads them as numbers, days, instants and checkboxes;
  * - `q2` keeps the rows the filter matches and works out local days in
- *   the spec's zone (SQLite has no zones: a balanced `CASE` over the
- *   zone's offsets, `zoneStretches`);
+ *   the spec's zone (a balanced `CASE` over the zone's offsets,
+ *   `zoneStretches`, for both engines: SQLite has no zones, and so DuckDB
+ *   agrees with it and the client);
  * - `q3` adds the time, groupings, segments and each measure's flags.
  *
  * A view (no measures, no time bucket, no comparison windows) selects
@@ -50,7 +54,13 @@ import {
     type ClosedRange,
     type DateRange,
 } from '@socio/shared/dataset-query/dates';
-import { DATE_KINDS, NUMBER_KINDS, TEXT_KINDS, type FieldKind } from '@socio/shared/dataset-query/kinds';
+import {
+    baseColumnType,
+    DATE_KINDS,
+    NUMBER_KINDS,
+    TEXT_KINDS,
+    type FieldKind,
+} from '@socio/shared/dataset-query/kinds';
 import type { FilterOp } from '@socio/shared/dataset-query/operators';
 import {
     specSegments,
@@ -67,20 +77,8 @@ import {
 import { identifier } from '../sql.js';
 
 import type { SpecField } from './check.js';
-import {
-    bucketOf,
-    checkedOf,
-    dayOf,
-    instantOf,
-    isBlank,
-    ITEM_TYPES,
-    itemsOf,
-    nextBucket,
-    noItems,
-    numberOf,
-    textOf,
-    trimmedText,
-} from './sqlite.js';
+import type { Dialect } from './dialect.js';
+import { SQLITE } from './sqlite.js';
 
 export type SqlParam = string | number | null;
 /**
@@ -109,10 +107,13 @@ export interface CompileInput {
      * the fields out. Each row then ends with its own sort values.
      * `rowid` (the table's rowid alias) ends a keyed table's order, since
      * SQLite lets rows share a NULL key: the order then names one row.
+     * SQLite only.
      */
     page?: { limit: number; after?: AfterValue[]; keysOnly?: boolean; rowid?: string };
     /** The key columns in key order (`PRAGMA table_info`'s `pk`); default: in column order. */
     keys?: readonly string[];
+    /** The engine the statement is for: SQLite (the default) or DuckDB. */
+    dialect?: Dialect;
 }
 
 /** A grouping of the answer, as `run.ts` shapes it. */
@@ -140,6 +141,7 @@ export interface PlanWindow {
 }
 export interface Plan {
     mode: 'rows' | 'aggregate';
+    engine: Dialect['engine'];
     today: string;
     timeZone: string;
     sourceRange: DateRange;
@@ -179,6 +181,7 @@ export const MAX_BUCKETS = 5_000;
 class Binder {
     readonly params: SqlParam[] = [];
     private index = new Map<string, number>();
+    constructor(private name: (n: number) => string) {}
     bind(value: SqlParam | boolean): string {
         const v = typeof value === 'boolean' ? Number(value) : value;
         const key = v === null ? 'null' : `${typeof v}:${v}`;
@@ -188,7 +191,7 @@ class Binder {
             at = this.params.length;
             this.index.set(key, at);
         }
-        return `?${at}`;
+        return this.name(at);
     }
 }
 
@@ -204,7 +207,14 @@ const or = (parts: string[]) => (parts.length ? `(${parts.join(' OR ')})` : '0')
  */
 class FieldRefs {
     private used = new Map<string, { alias: string; needs: Set<'n' | 'd' | 'ms' | 'c' | 'ld'> }>();
-    constructor(private fields: Map<string, SpecField>) {}
+    constructor(
+        private fields: Map<string, SpecField>,
+        private d: Dialect,
+        /** A column's base type (`baseColumnType`). */
+        readonly typeOf: (name: string) => string,
+        /** The type a column is cast to as it is read (`Dialect.wholeNumbers`). */
+        private castOf: (name: string) => string | undefined = () => undefined,
+    ) {}
     private entry(name: string) {
         let e = this.used.get(name);
         if (!e) {
@@ -238,24 +248,31 @@ class FieldRefs {
         const q0: string[] = [];
         const q1: string[] = [];
         const q2: string[] = [];
+        const d = this.d;
         for (const [name, { alias, needs }] of this.used) {
-            q0.push(`t.${identifier(name, 'column')} AS ${alias}`);
+            const type = this.typeOf(name);
+            const cast = this.castOf(name);
+            const column = `t.${identifier(name, 'column')}`;
+            q0.push(`${cast ? `CAST(${column} AS ${cast})` : column} AS ${alias}`);
             if (needs.has('ms')) {
-                q0.push(`${trimmedText(`t.${identifier(name, 'column')}`)} AS ${alias}_s`);
-                q1.push(`${instantOf(alias, `${alias}_s`)} AS ${alias}_ms`);
+                const trimmed = d.instantText?.(`t.${identifier(name, 'column')}`);
+                if (trimmed) {
+                    q0.push(`${trimmed} AS ${alias}_s`);
+                }
+                q1.push(`${d.instantOf(alias, `${alias}_s`, type)} AS ${alias}_ms`);
             }
             if (needs.has('n')) {
-                q1.push(`${numberOf(alias)} AS ${alias}_n`);
+                q1.push(`${d.numberOf(alias, type)} AS ${alias}_n`);
             }
             if (needs.has('d')) {
-                q1.push(`${dayOf(alias)} AS ${alias}_d`);
+                q1.push(`${d.dayOf(alias, type)} AS ${alias}_d`);
             }
             if (needs.has('c')) {
-                q1.push(`${checkedOf(alias)} AS ${alias}_c`);
+                q1.push(`${d.checkedOf(alias, type)} AS ${alias}_c`);
             }
             if (needs.has('ld')) {
                 q2.push(
-                    `CASE WHEN ${alias}_ms IS NOT NULL THEN date((${alias}_ms + ${zoneOffset(`${alias}_ms`)}) / 1000.0, 'unixepoch') END AS ${alias}_ld`,
+                    `CASE WHEN ${alias}_ms IS NOT NULL THEN ${d.localDay(`${alias}_ms + ${zoneOffset(`${alias}_ms`)}`)} END AS ${alias}_ld`,
                 );
             }
         }
@@ -263,13 +280,14 @@ class FieldRefs {
     }
 }
 
-/** Compiles a checked spec to one SQLite statement and the plan to shape its rows. */
+/** Compiles a checked spec to one statement (SQLite unless the input names a dialect) and the plan to shape its rows. */
 export function compileSpec(input: CompileInput): CompiledSpec {
     return new Compiler(input).compile();
 }
 
 class Compiler {
-    private b = new Binder();
+    private d: Dialect;
+    private b: Binder;
     private refs: FieldRefs;
     private spec: QuerySpec;
     private today: string;
@@ -285,7 +303,24 @@ class Compiler {
         this.spec = input.spec;
         this.zone = input.timeZone;
         this.today = todayIn(this.zone, input.now);
-        this.refs = new FieldRefs(input.fields);
+        this.d = input.dialect ?? SQLITE;
+        this.b = new Binder(this.d.param);
+        const casts = new Map<string, string>();
+        const types = new Map(
+            input.table.columns.map((c) => {
+                const cast = this.d.wholeNumbers?.(c.type);
+                if (cast) {
+                    casts.set(c.name, cast);
+                }
+                return [c.name, cast ? 'INTEGER' : baseColumnType(c.type)];
+            }),
+        );
+        this.refs = new FieldRefs(
+            input.fields,
+            this.d,
+            (name) => types.get(name) ?? 'TEXT',
+            (name) => casts.get(name),
+        );
         this.segments = specSegments(this.spec);
         this.measures = this.spec.measures ?? [];
         for (const m of this.measures) {
@@ -324,7 +359,8 @@ class Compiler {
 
     private empty(name: string, kind: FieldKind) {
         const raw = this.refs.raw(name);
-        return LIST_KINDS.includes(kind) ? noItems(raw) : isBlank(raw);
+        const type = this.refs.typeOf(name);
+        return LIST_KINDS.includes(kind) ? this.d.noItems(raw, type) : this.d.isBlank(raw, type);
     }
 
     /** A filter value with `$me` resolved to the viewer. */
@@ -349,7 +385,7 @@ class Compiler {
             if (want === '' && (op === 'is' || op === 'is_not')) {
                 return op === 'is' ? empty : `NOT ${empty}`;
             }
-            const low = `lower(${this.refs.raw(name)})`;
+            const low = this.d.lower(this.refs.raw(name), this.refs.typeOf(name));
             const p = b.bind(want);
             switch (op) {
                 case 'is':
@@ -363,7 +399,7 @@ class Compiler {
                 case 'starts_with':
                     return `(NOT ${empty} AND instr(${low}, ${p}) = 1)`;
                 case 'ends_with':
-                    return `(NOT ${empty} AND length(${low}) >= length(${p}) AND substr(${low}, -length(${p})) = ${p})`;
+                    return `(NOT ${empty} AND ${this.d.endsWith(low, p)})`;
             }
         }
         if (NUMBER_KINDS.includes(kind)) {
@@ -388,8 +424,9 @@ class Compiler {
             case 'select':
             case 'person': {
                 const raw = this.refs.raw(name);
-                const empty = isBlank(raw);
-                const text = `(${textOf(raw)})`;
+                const type = this.refs.typeOf(name);
+                const empty = this.d.isBlank(raw, type);
+                const text = `(${this.d.textOf(raw, type)})`;
                 const wanted = list.map((v) => b.bind(String(v)));
                 switch (op) {
                     case 'is':
@@ -405,17 +442,12 @@ class Compiler {
             }
             case 'multi_select':
             case 'people': {
-                const items = `json_each(${itemsOf(this.refs.raw(name))})`;
-                const distinct = [...new Set(list.map(String))];
-                const wanted = distinct.map((v) => b.bind(v)).join(', ');
-                const matching = `FROM ${items} WHERE ${ITEM_TYPES} AND (${textOf('value')}) IN (${wanted})`;
+                const wanted = [...new Set(list.map(String))].map((v) => b.bind(v));
                 switch (op) {
                     case 'has_any_of':
-                        return `EXISTS (SELECT 1 ${matching})`;
                     case 'has_none_of':
-                        return `NOT EXISTS (SELECT 1 ${matching})`;
                     case 'has_all_of':
-                        return `((SELECT count(DISTINCT (${textOf('value')})) ${matching}) = ${distinct.length})`;
+                        return this.d.hasItems(op, this.refs.raw(name), this.refs.typeOf(name), wanted);
                 }
                 break;
             }
@@ -505,6 +537,9 @@ class Compiler {
         const field = this.field(name);
         const kind = field.kind;
         const raw = this.refs.raw(name);
+        const type = this.refs.typeOf(name);
+        const dl = this.d;
+        const blank = dl.isBlank(raw, type);
         const d = dir === 'desc' ? ' DESC' : '';
         const emptyLast = (isEmpty: string) =>
             `(CASE WHEN ${isEmpty} THEN ${empty === 'first' ? 0 : 1} ELSE ${empty === 'first' ? 1 : 0} END)`;
@@ -527,39 +562,34 @@ class Compiler {
             }
             case 'select': {
                 const options = field.options ?? [];
-                const text = `(${textOf(raw)})`;
+                const text = `(${dl.textOf(raw, type)})`;
                 const index = options.length
                     ? `CASE ${text} ${options.map((o, i) => `WHEN ${this.b.bind(o.id)} THEN ${i}`).join(' ')} ELSE ${options.length} END`
                     : '0';
-                const keyed = (key: string) => `(CASE WHEN ${isBlank(raw)} THEN NULL ELSE ${key} END)${d}`;
-                return [
-                    emptyLast(isBlank(raw)),
-                    keyed(index),
-                    keyed(`lower(${text})`),
-                    keyed(`${text} COLLATE BINARY`),
-                ];
+                const keyed = (key: string) => `(CASE WHEN ${blank} THEN NULL ELSE ${key} END)${d}`;
+                return [emptyLast(blank), keyed(index), keyed(dl.lower(text, 'TEXT')), keyed(dl.binary(text))];
             }
             case 'person': {
                 const people = this.input.people ?? [];
-                const text = `(${textOf(raw)})`;
+                const text = `(${dl.textOf(raw, type)})`;
                 // Names bound as parameters; past 2,000 people, by id.
                 const name =
                     people.length && people.length <= 2_000
                         ? `(CASE ${text} ${people.map((p) => `WHEN ${this.b.bind(p.id)} THEN ${this.b.bind(p.name)}`).join(' ')} ELSE ${text} END)`
                         : text;
-                const keyed = (key: string) => `(CASE WHEN ${isBlank(raw)} THEN NULL ELSE ${key} END)${d}`;
-                return [emptyLast(isBlank(raw)), keyed(`lower(${name})`), keyed(`${name} COLLATE BINARY`)];
+                const keyed = (key: string) => `(CASE WHEN ${blank} THEN NULL ELSE ${key} END)${d}`;
+                return [emptyLast(blank), keyed(dl.lower(name, 'TEXT')), keyed(dl.binary(name))];
             }
             default: {
                 // Text, ids: numbers before text, then text as NOCASE and code points.
-                const numeric = `typeof(${raw}) IN ('integer', 'real')`;
-                const keyed = (key: string) => `(CASE WHEN ${isBlank(raw)} THEN NULL ELSE ${key} END)${d}`;
+                const numeric = dl.isNumber(raw, type);
+                const keyed = (key: string) => `(CASE WHEN ${blank} THEN NULL ELSE ${key} END)${d}`;
                 return [
-                    emptyLast(isBlank(raw)),
+                    emptyLast(blank),
                     keyed(`(CASE WHEN ${numeric} THEN 0 ELSE 1 END)`),
                     keyed(`(CASE WHEN ${numeric} THEN ${raw} END)`),
-                    keyed(`lower(${raw})`),
-                    keyed(`${raw} COLLATE BINARY`),
+                    keyed(dl.lower(raw, type)),
+                    keyed(dl.binary(raw)),
                 ];
             }
         }
@@ -614,23 +644,23 @@ class Compiler {
         let shownKind: FieldKind = field.kind;
         if (DATE_KINDS.includes(kind)) {
             const day = this.refs.localDay(group.field);
-            key = typeof group.bucket === 'string' ? bucketOf(day, group.bucket) : day;
+            key = typeof group.bucket === 'string' ? this.d.bucketOf(day, group.bucket) : day;
             shownKind = 'date';
         } else if (NUMBER_KINDS.includes(kind)) {
             const num = this.refs.num(group.field);
             key =
                 typeof group.bucket === 'object'
-                    ? `(floor(${num} / ${this.b.bind(group.bucket.step)}) * ${this.b.bind(group.bucket.step)})`
+                    ? `(floor(${this.d.real(num)} / ${this.b.bind(group.bucket.step)}) * ${this.b.bind(group.bucket.step)})`
                     : num;
         } else if (kind === 'checkbox') {
             key = this.refs.checked(group.field);
         } else {
-            key = `CASE WHEN ${isBlank(raw)} THEN NULL ELSE ${raw} END`;
+            key = `CASE WHEN ${this.d.isBlank(raw, this.refs.typeOf(group.field))} THEN NULL ELSE ${raw} END`;
             if (field.kind === 'select' && field.options?.length) {
                 const options = field.options;
                 order = (k, dir) => [
                     `(${k} IS NULL)`,
-                    `(CASE ${k} COLLATE BINARY ${options.map((o, i) => `WHEN ${this.b.bind(o.id)} THEN ${i}`).join(' ')} ELSE ${options.length} END)${dir}`,
+                    `(CASE ${this.d.binary(k)} ${options.map((o, i) => `WHEN ${this.b.bind(o.id)} THEN ${i}`).join(' ')} ELSE ${options.length} END)${dir}`,
                     `${k}${dir}`,
                 ];
             }
@@ -709,7 +739,7 @@ class Compiler {
         // A page goes by the table's rowid alias: a column may be named rowid.
         const keyCols = keys.length
             ? keys.map((k, i) => `t.${identifier(k, 'column')} AS k${i}`)
-            : [`t.${rowid ? identifier(rowid, 'column') : 'rowid'} AS k0`];
+            : [`${rowid ? `t.${identifier(rowid, 'column')}` : this.d.rowKey} AS k0`];
         if (keys.length && rowid) {
             keyCols.push(`t.${identifier(rowid, 'column')} AS k_r`);
         }
@@ -792,13 +822,23 @@ class Compiler {
         }
         const select = [
             ...(keys.length ? keys.map((_, i) => `k${i}`) : ['k0']),
-            ...(page?.keysOnly ? [] : shown.map((f) => this.refs.raw(f.name))),
+            ...(page?.keysOnly
+                ? []
+                : shown.map((f) => {
+                      const raw = this.refs.raw(f.name);
+                      const cell = this.d.shown(raw, this.refs.typeOf(f.name));
+                      return cell === raw ? raw : `${cell} AS ${raw}`;
+                  })),
             ...groups.map((_, i) => `c_g${i}`),
             ...segmentCols.map((_, i) => `c_s${this.segments.findIndex((s) => s.name === segmentCols[i]!.name)}`),
             ...(page ? [] : ['count(*) OVER () AS c_n']),
         ];
         let after = '';
         let limit = '';
+        if (page && this.d.engine !== 'sqlite') {
+            // Keyset paging reads SQLite's types and literals (CB-451).
+            throw new Error('A view page compiles for SQLite only.');
+        }
         if (page) {
             const terms = order.map((t) =>
                 t.endsWith(' DESC') ? { e: t.slice(0, -5), desc: true } : { e: t, desc: false },
@@ -810,12 +850,13 @@ class Compiler {
             limit = ` LIMIT ${this.b.bind(page.limit + 1)}`;
         }
         const head = this.head(where);
-        const sql = `WITH ${head.join(',\n')}\nSELECT ${select.join(', ')} FROM q3 WHERE ${this.inRange(range)}${after} ORDER BY ${order.join(', ')}${limit}`;
+        const sql = `WITH ${head.join(',\n')}\nSELECT ${select.join(', ')} FROM q3 WHERE ${this.inRange(range)}${after} ORDER BY ${order.map(this.d.orderTerm).join(', ')}${limit}`;
         return {
             sql,
             params: this.b.params,
             plan: {
                 mode: 'rows',
+                engine: this.d.engine,
                 today: this.today,
                 timeZone: this.zone,
                 sourceRange: range ?? { from: null, to: null },
@@ -967,7 +1008,8 @@ class Compiler {
     /** A derived measure's arithmetic over its inputs' columns: each one named once, never inlined. */
     private exprSql(e: MeasureExpr): string {
         if (typeof e === 'number') {
-            return this.b.bind(e);
+            // Floating point, as SQLite binds it, even alone (a whole number binds as an integer in DuckDB).
+            return this.d.real(this.b.bind(e));
         }
         if (typeof e === 'string') {
             return this.inputCol(e);
@@ -976,15 +1018,50 @@ class Compiler {
         const parts = args.map((x) => this.exprSql(x));
         switch (op) {
             case 'add':
-                return `(${parts.join(' + ')})`;
             case 'sub':
-                return `(${parts[0]} - ${parts[1]})`;
             case 'mul':
-                return `(${parts.join(' * ')})`;
+                return this.d.arith(
+                    op,
+                    parts.map((sql, i) => ({ sql, int: this.exprInt(args[i]!) })),
+                );
             default:
                 // Null on zero.
-                return `(CASE WHEN ${parts[1]} = 0 THEN NULL ELSE (${parts[0]}) * 1.0 / ${parts[1]} END)`;
+                return `(CASE WHEN ${parts[1]} = 0 THEN NULL ELSE ${this.d.real(parts[0]!)} / ${parts[1]} END)`;
         }
+    }
+    /** Whether an expression is an exact integer: see `Dialect.arith`. */
+    private exprInt(e: MeasureExpr): boolean {
+        if (typeof e === 'number') {
+            return false;
+        }
+        if (typeof e === 'string') {
+            return this.measureInt(e);
+        }
+        const [op, args] = Object.entries(e)[0] as [string, MeasureExpr[]];
+        return op !== 'div' && args.every((x) => this.exprInt(x));
+    }
+    private ints = new Map<string, boolean>();
+    /** Whether a measure is an exact integer: counts, sums and extremes of INTEGER columns, and integer arithmetic over them. */
+    private measureInt(name: string): boolean {
+        const known = this.ints.get(name);
+        if (known !== undefined) {
+            return known;
+        }
+        // A placeholder first, so a (refused) cycle can't recurse.
+        this.ints.set(name, false);
+        const m = this.byName.get(name)!;
+        const int =
+            'op' in m
+                ? m.op === 'count' || m.op === 'count_distinct' || (m.op !== 'avg' && this.integerField(m.field))
+                : 'running' in m
+                  ? this.measureInt(m.running.of)
+                  : this.exprInt(m.expr);
+        this.ints.set(name, int);
+        return int;
+    }
+    /** Whether a field holds exact integers: a number kind over an INTEGER column. */
+    private integerField(field: string | undefined): boolean {
+        return !!field && NUMBER_KINDS.includes(this.kindOf(field)) && this.refs.typeOf(field) === 'INTEGER';
     }
     /** A measure's level: base measures 0, any other one past every measure it reads (checkSpec refuses cycles). */
     private levels = new Map<string, number>();
@@ -1035,21 +1112,7 @@ class Compiler {
 
     /** A bucket's place in a window: how many buckets after the window's first (`first`, a bucket start) it starts. */
     private bucketPlace(b: string, first: string, bucket: DateBucket): string {
-        const months = (d: string) =>
-            `(CAST(strftime('%Y', ${d}) AS INTEGER) * 12 + CAST(strftime('%m', ${d}) AS INTEGER))`;
-        const f = this.b.bind(first);
-        switch (bucket) {
-            case 'day':
-                return `CAST(round(julianday(${b}) - julianday(${f})) AS INTEGER)`;
-            case 'week':
-                return `CAST(round((julianday(${b}) - julianday(${f})) / 7) AS INTEGER)`;
-            case 'month':
-                return `(${months(b)} - ${months(f)})`;
-            case 'quarter':
-                return `((${months(b)} - ${months(f)}) / 3)`;
-            case 'year':
-                return `(CAST(strftime('%Y', ${b}) AS INTEGER) - CAST(strftime('%Y', ${f}) AS INTEGER))`;
-        }
+        return this.d.bucketPlace(b, this.b.bind(first), bucket);
     }
 
     /** The aggregates of each base measure (`c_m`), its verified part (`c_v`) and its excluded part (`c_x`). */
@@ -1069,6 +1132,9 @@ class Compiler {
                         return `count(CASE WHEN ${when} AND ${value} IS NOT NULL THEN 1 END)`;
                     case 'count_distinct':
                         return `count(DISTINCT CASE WHEN ${when} THEN ${value} END)`;
+                    case 'sum':
+                    case 'avg':
+                        return `${this.d.total(m.op, this.integerField(m.field))}(CASE WHEN ${when} THEN ${value} END)`;
                     default:
                         return `${m.op}(CASE WHEN ${when} THEN ${value} END)`;
                 }
@@ -1198,7 +1264,7 @@ class Compiler {
             const read = reads[j]!;
             const display = w.range;
             const keys = [...(bucket ? ['c_b'] : []), ...g];
-            let bucketExpr = bucket ? bucketOf('c_t', bucket) : null;
+            let bucketExpr = bucket ? this.d.bucketOf('c_t', bucket) : null;
             // Rows before the window keep their own buckets, so every measure
             // is computed per bucket as it would be if shown. A start
             // (the window's, or a running value's) inside a bucket splits off
@@ -1248,16 +1314,14 @@ class Compiler {
                     // c: the window's calendar of buckets, with each one's place in it.
                     const first = firstBucket ? this.b.bind(firstBucket) : `(SELECT min(c_b) FROM a${j})`;
                     const last = display ? this.b.bind(display.to) : `(SELECT max(c_b) FROM a${j})`;
-                    blocks.push(
-                        `c${j}(c_b, c_i) AS (SELECT ${first}, 0 WHERE ${first} IS NOT NULL UNION ALL SELECT ${nextBucket('c_b', bucket)}, c_i + 1 FROM c${j} WHERE ${nextBucket('c_b', bucket)} <= ${last} LIMIT ${MAX_BUCKETS + 1})`,
-                    );
+                    blocks.push(this.d.calendar(`c${j}`, first, last, bucket, MAX_BUCKETS));
                     const zeroed = (col: string) => {
                         const i = Number(col.replace(/^c_[mvx]/, ''));
                         const m = this.measures[i];
                         const count = !!m && 'op' in m && (m.op === 'count' || m.op === 'count_distinct');
                         return col === 'c_unv' || count ? `coalesce(a.${col}, 0) AS ${col}` : `a.${col} AS ${col}`;
                     };
-                    inWindow = `SELECT ${['c.c_b AS c_b', 'c.c_i AS c_i', ...g.map((x) => `k.${x}`), ...aggCols.map(zeroed)].join(', ')} FROM c${j} c CROSS JOIN (${g.length ? `SELECT DISTINCT ${g.join(', ')} FROM a${j}` : 'SELECT 1'}) k LEFT JOIN a${j} a ON a.c_b = c.c_b${g.map((x) => ` AND a.${x} IS k.${x}`).join('')}`;
+                    inWindow = `SELECT ${['c.c_b AS c_b', 'c.c_i AS c_i', ...g.map((x) => `k.${x}`), ...aggCols.map(zeroed)].join(', ')} FROM c${j} c CROSS JOIN (${g.length ? `SELECT DISTINCT ${g.join(', ')} FROM a${j}` : 'SELECT 1'}) k LEFT JOIN a${j} a ON a.c_b = c.c_b${g.map((x) => ` AND ${this.d.same(`a.${x}`, `k.${x}`)}`).join('')}`;
                 }
                 // Rows before the window feed running values only (their c_i is null).
                 const before = firstBucket
@@ -1286,7 +1350,7 @@ class Compiler {
                             ? `c_b >= ${this.b.bind(keyFrom(start))}`
                             : `c_b >= ${this.b.bind(bucketStart(start, bucket!))}`;
                 const value = gate === '1' ? of : `CASE WHEN ${gate} THEN ${of} END`;
-                return `sum(${value}) OVER (${partition.length ? `PARTITION BY ${partition.join(', ')} ` : ''}ORDER BY ${orderBy.join(', ')} ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)`;
+                return `${this.d.total('sum', this.measureInt(m.running.of))}(${value}) OVER (${partition.length ? `PARTITION BY ${partition.join(', ')} ` : ''}ORDER BY ${orderBy.map(this.d.orderTerm).join(', ')} ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)`;
             };
             const unverifiedCol: Record<string, string> = verified ? { c_unv: 'c_unv' } : {};
             blocks.push(
@@ -1308,7 +1372,7 @@ class Compiler {
                 const inWin = this.inRange(display);
                 const totals = (kind: number, by: string[]) => {
                     const aggs = this.baseAggregates('1', false);
-                    const keyed = by.map((k) => (k === 'c_b' ? `${bucketOf('c_t', bucket!)} AS c_b` : k));
+                    const keyed = by.map((k) => (k === 'c_b' ? `${this.d.bucketOf('c_t', bucket!)} AS c_b` : k));
                     const inner = `SELECT ${[...keyed, ...aggs, 'count(*) AS c_rows', ...(kind === 0 && this.timeFields().length > 1 ? [...this.timeFields().map((_, i) => `count(CASE WHEN c_tf = ${i} THEN 1 END) AS c_cov${i}`), `(SELECT count(*) FROM q3 WHERE c_t IS NULL) AS c_none`] : [])].join(', ')} FROM q3 WHERE ${and([inWin, ...(by.includes('c_b') ? ['c_t IS NOT NULL'] : [])].filter((p) => p !== '1'))}${by.length ? ` GROUP BY ${by.join(', ')}` : ''}`;
                     const values: Record<string, string> = {
                         c_kind: String(kind),
@@ -1323,7 +1387,10 @@ class Compiler {
                         ...Object.fromEntries(g.filter((x) => by.includes(x)).map((x) => [x, `z.${x}`])),
                         ...Object.fromEntries(this.measures.map((_, i) => [`c_r${i}`, `z.c_r${i}`])),
                         ...(verified
-                            ? { c_unv: 'z.c_unv', ...Object.fromEntries(baseIdx.map((i) => [`c_x${i}`, `z.c_x${i}`])) }
+                            ? {
+                                  c_unv: 'z.c_unv',
+                                  ...Object.fromEntries(baseIdx.map((i) => [`c_x${i}`, `z.c_x${i}`])),
+                              }
                             : {}),
                         ...(kind === 0 && this.timeFields().length > 1
                             ? {
@@ -1382,13 +1449,14 @@ class Compiler {
               })
             : [];
         const union = selects.join('\nUNION ALL\n');
-        const sql = `WITH RECURSIVE ${[...this.head(where), ...blocks].join(',\n')}\nSELECT ${columns().join(', ')} FROM (SELECT *${sortMeasures.map((s) => `, ${s}`).join('')} FROM (${union})) ORDER BY ${order.join(', ')}`;
+        const sql = `WITH RECURSIVE ${[...this.head(where), ...blocks].join(',\n')}\nSELECT ${columns().join(', ')} FROM (SELECT *${sortMeasures.map((s) => `, ${s}`).join('')} FROM (${union})) ORDER BY ${order.map(this.d.orderTerm).join(', ')}`;
         const timeNames = this.timeFields();
         return {
             sql,
             params: this.b.params,
             plan: {
                 mode: 'aggregate',
+                engine: this.d.engine,
                 today: this.today,
                 timeZone: this.zone,
                 sourceRange,

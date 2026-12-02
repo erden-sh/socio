@@ -950,18 +950,36 @@ it('gives only the test step the Chromium seccomp profile, from a trusted copy o
 it('installs behind the proxy, wraps pnpm’s and the proxy’s output, and always removes the proxy', () => {
     const docker = fakeDocker();
     const uid = execFileSync('id', ['-u']).toString().trim();
+    const installing = `run --rm --init --name ci-install --network ci-sandbox --cap-drop ALL --security-opt no-new-privileges --user ${uid}:65534 -e HOME=/tmp -e HTTPS_PROXY=http://ci-egress:3128 -e npm_config_https_proxy=http://ci-egress:3128 -e npm_config_update_notifier=false -e npm_config_fetch_timeout=30000 -e npm_config_fetch_retries=5 -e npm_config_fetch_retry_mintimeout=2000 -e npm_config_fetch_retry_maxtimeout=15000 -v /runner/temp/src:/w -w /w ci-box pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile --store-dir /tmp/pnpm-store`;
+    const setup = [
+        'network create --internal ci-sandbox',
+        'run -d --init --name ci-egress --network bridge --cap-drop ALL --security-opt no-new-privileges --user 65534:65534 -e EGRESS_ALLOW=registry.npmjs.org:443 ci-box node /ci/egress-proxy.mjs',
+        'network connect ci-sandbox ci-egress',
+    ];
     const failed = docker.run('install.sh', [], 1);
     expect(failed.status).toBe(1);
     expect(commandsHonoured(failed.out)).toEqual([]);
     expect(failed.out).toContain('::warning::from the proxy log');
+    expect(failed.out).toContain('install failed (exit 1); trying once more');
+    // One more attempt, the same install, once the first one's container is gone.
     expect(failed.calls).toEqual([
-        'network create --internal ci-sandbox',
-        'run -d --init --name ci-egress --network bridge --cap-drop ALL --security-opt no-new-privileges --user 65534:65534 -e EGRESS_ALLOW=registry.npmjs.org:443 ci-box node /ci/egress-proxy.mjs',
-        'network connect ci-sandbox ci-egress',
-        `run --rm --init --network ci-sandbox --cap-drop ALL --security-opt no-new-privileges --user ${uid}:65534 -e HOME=/tmp -e HTTPS_PROXY=http://ci-egress:3128 -e npm_config_https_proxy=http://ci-egress:3128 -e npm_config_update_notifier=false -v /runner/temp/src:/w -w /w ci-box pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile --store-dir /tmp/pnpm-store`,
+        ...setup,
+        installing,
+        'rm -f ci-install',
+        installing,
         'logs ci-egress',
         'rm -f ci-egress',
     ]);
+    docker.reset();
+    const passed = docker.run('install.sh');
+    expect(passed.status).toBe(0);
+    expect(passed.calls).toEqual([...setup, installing, 'logs ci-egress', 'rm -f ci-egress']);
+    // Each attempt is time-boxed, and the step's limit covers both.
+    expect(install).toContain('timeout --kill-after=15 300 "$docker" run --rm');
+    for (const job of ['check', 'test']) {
+        const step = steps(job).find((text) => text.includes('run: bash .github/ci/install.sh'));
+        expect(step, job).toMatch(/^ {8}timeout-minutes: 12$/m);
+    }
 });
 
 /** A server that answers every connection with `name`. */
@@ -1027,4 +1045,86 @@ it('tunnels only to the exact host:port allowed, and refuses everything else', a
     expect(plain).toBe(405);
     expect(log).toContain(`egress allowed "127.0.0.1:${allowed}"`);
     expect(log).toContain(`egress denied "127.0.0.1:${other}"`);
+});
+
+it('closes a tunnel that goes quiet, on both sides, and keeps one that moves', async () => {
+    // A registry stand-in that accepts and then says nothing, or echoes.
+    const sockets: Array<{ closed: boolean }> = [];
+    const site = createServer((socket) => {
+        const state = { closed: false };
+        sockets.push(state);
+        socket.on('close', () => (state.closed = true));
+        socket.on('error', () => {});
+        socket.on('data', (data) => {
+            if (data.toString().startsWith('echo')) {
+                socket.write(data);
+            }
+        });
+    });
+    await new Promise<void>((resolve) => site.listen(0, '127.0.0.1', resolve));
+    cleanup.push(() => site.close());
+    const sitePort = (site.address() as AddressInfo).port;
+    const target = `127.0.0.1:${sitePort}`;
+    const proxy = spawn(process.execPath, [ci('egress-proxy.mjs')], {
+        env: {
+            PATH: process.env.PATH,
+            EGRESS_ALLOW: target,
+            EGRESS_PORT: '0',
+            EGRESS_HOST: '127.0.0.1',
+            EGRESS_IDLE_MS: '400',
+        },
+    });
+    cleanup.push(() => proxy.kill());
+    let log = '';
+    const port = await new Promise<number>((resolve) =>
+        proxy.stdout.on('data', (chunk: Buffer) => {
+            log += chunk.toString();
+            const match = /egress proxy on :(\d+)/.exec(log);
+            if (match) {
+                resolve(Number(match[1]));
+            }
+        }),
+    );
+    const open = () => {
+        const socket = connect(port, '127.0.0.1', () =>
+            socket.write(`CONNECT ${target} HTTP/1.1\r\nHost: ${target}\r\n\r\n`),
+        );
+        socket.on('error', () => {});
+        const closed = new Promise<number>((resolve) => socket.on('close', () => resolve(Date.now())));
+        const established = new Promise<void>((resolve) =>
+            socket.once('data', (chunk) => {
+                expect(chunk.toString()).toBe('HTTP/1.1 200 Connection Established\r\n\r\n');
+                resolve();
+            }),
+        );
+        return { socket, closed, established };
+    };
+
+    // Quiet: the client sends a request the site never answers.
+    const quiet = open();
+    await quiet.established;
+    const start = Date.now();
+    quiet.socket.write('GET /stalled');
+    const end = await quiet.closed;
+    expect(end - start).toBeGreaterThanOrEqual(300);
+    expect(end - start).toBeLessThan(5_000);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(sockets[0].closed).toBe(true);
+    expect(log).toContain(`egress idle "${target}"`);
+
+    // Moving: traffic every 100 ms keeps the tunnel open past the idle limit.
+    const moving = open();
+    await moving.established;
+    let echoed = 0;
+    moving.socket.on('data', () => echoed++);
+    let gone = false;
+    void moving.closed.then(() => (gone = true));
+    for (let i = 0; i < 12; i++) {
+        moving.socket.write('echo');
+        await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    expect(gone).toBe(false);
+    expect(echoed).toBeGreaterThan(0);
+    expect(sockets[1].closed).toBe(false);
+    moving.socket.destroy();
 });

@@ -36,6 +36,8 @@ export type WorkerJob =
           datasetPath: string;
           sql: string;
           params: Array<string | number | boolean | null>;
+          /** Binds every number as DOUBLE, as SQLite reads them (query specs, CB-452); otherwise DuckDB infers each one's type. */
+          numbersAsDouble?: boolean;
           maxRows: number;
           maxBytes: number;
           joinMaxRows: number;

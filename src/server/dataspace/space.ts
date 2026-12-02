@@ -140,7 +140,9 @@ import { ownedDataItems } from './infra/sqlite/ownership.js';
 import { SqliteDatasetSizeDays } from './infra/sqlite/size-days.js';
 import { IntakeTokens, type IntakeCardFiler, type IntakeTokenAuditLine } from './intake-tokens.js';
 import { QueryRunner } from './query-runner.js';
+import { isJsonArray } from './query-spec/duckdb.js';
 import { SpecRunner } from './query-spec/run.js';
+import { identifier } from './sql.js';
 import { TableViews, type ViewTable } from './table-views.js';
 import { DataTokens } from './tokens.js';
 import { prepareDataTransfer } from './transfer.js';
@@ -3344,9 +3346,10 @@ export class DataSpace implements DataSpaceShape {
      * for one never saved). A kind or setting the column's type doesn't
      * take is a 400 naming the type. Removing options that rows still use
      * is a 409 with each one's count, until it is confirmed; the rows keep
-     * their raw values. A setting whose column is gone can't be saved.
+     * their raw values (an analytical table's are counted by the analytics
+     * process, CB-452). A setting whose column is gone can't be saved.
      */
-    saveFieldSetting(
+    async saveFieldSetting(
         userId: string,
         id: string,
         table: string,
@@ -3354,7 +3357,7 @@ export class DataSpace implements DataSpaceShape {
         body: unknown,
         /** A data API token with `data:admin` (the route checked it), on a dataset it reaches. */
         as?: AgentActor,
-    ): FieldSaveOutcome {
+    ): Promise<FieldSaveOutcome> {
         if (as && !apiToken(as)) {
             throw new DataError(
                 'Only a data API token saves field settings outside the app.',
@@ -3433,13 +3436,12 @@ export class DataSpace implements DataSpaceShape {
             check.kind === 'select' || check.kind === 'multi_select'
                 ? before.filter((option) => !kept.has(option.id))
                 : [];
-        if (removed.length && !request.confirmRemovedOptions && info.kind !== 'analytical') {
-            const counts = this.engine.optionUse(
-                this.datasetPath(row),
-                info.name,
-                column.name,
-                removed.map((option) => option.id),
-            );
+        if (removed.length && !request.confirmRemovedOptions) {
+            const ids = removed.map((option) => option.id);
+            const counts =
+                info.kind === 'analytical'
+                    ? await this.analyticalOptionUse(row, info.name, column.name, ids)
+                    : this.engine.optionUse(this.datasetPath(row), info.name, column.name, ids);
             const inUse = removed
                 .filter((option) => counts.has(option.id))
                 .map((option) => ({ id: option.id, label: option.label, rows: counts.get(option.id)! }));
@@ -4610,23 +4612,7 @@ export class DataSpace implements DataSpaceShape {
         const text = sql.replace(/\s+/g, ' ');
         try {
             this.analyticalReach(actor, row, 'read');
-            const limits = this.limits;
-            const result = await this.analytics.run<QueryResult>(
-                {
-                    kind: 'query',
-                    datasetPath: this.datasetPath(row),
-                    sql,
-                    params,
-                    maxRows: Math.min(maxRows ?? limits.analyticsQueryMaxRows, limits.analyticsQueryMaxRows),
-                    maxBytes: limits.analyticsQueryMaxBytes,
-                    joinMaxRows: limits.analyticsJoinMaxRows,
-                    joinMaxBytes: limits.analyticsJoinMaxBytes,
-                    timeoutMs: limits.analyticsQueryTimeoutMs,
-                    ...this.duckCaps(row),
-                },
-                // DuckDB's own interrupt first; the process is killed 5 s later.
-                { timeoutMs: limits.analyticsQueryTimeoutMs + 5_000, concurrency: limits.analyticsQueryConcurrency },
-            );
+            const result = await this.runAnalyticsQuery(row, sql, params, maxRows);
             this.audit(actor, 'analytics_query', 'ok', {
                 area,
                 datasetId: row.id,
@@ -4648,6 +4634,108 @@ export class DataSpace implements DataSpaceShape {
             );
             throw error;
         }
+    }
+    /**
+     * A query spec's DuckDB statement on an analytical table (CB-452,
+     * decision 5): for anyone who may read the dataset (`readable`), as
+     * them, in the analytics process under the analytical limits (memory,
+     * temp space, time, rows, bytes, concurrency). Only the spec compiler
+     * calls this, with statements it wrote; no route takes a person's own
+     * DuckDB SQL here. The runner (`SpecRunner`) adds a per-viewer rate.
+     */
+    async specAnalyticsQuery(
+        userId: string,
+        id: string,
+        sql: string,
+        params: Array<string | number | null>,
+    ): Promise<QueryResult & { dataset: string; datasetId: string }> {
+        const row = this.readable(userId, id);
+        const actor: DataActor = { kind: 'user', userId };
+        try {
+            if (!this.analytics.enabled) {
+                throw new DataError(
+                    'Analytical tables are off on this server (DATA_ANALYTICS_MODE=off).',
+                    503,
+                    'dataspace.analytics_off',
+                );
+            }
+            const result = await this.runAnalyticsQuery(row, sql, params, undefined, true);
+            this.audit(actor, 'analytics_query', 'ok', {
+                datasetId: row.id,
+                target: row.name,
+                detail: `query spec: ${result.rows.length} row(s)${result.truncated ? ', truncated' : ''} in ${result.ms} ms`,
+            });
+            return { dataset: row.name, datasetId: row.id, ...result };
+        } catch (error) {
+            this.audit(
+                actor,
+                'analytics_query',
+                error instanceof DataError && error.status === 403 ? 'denied' : 'error',
+                {
+                    datasetId: row.id,
+                    target: row.name,
+                    detail: `query spec: ${error instanceof Error ? error.message.slice(0, 160) : 'failed'}`,
+                },
+            );
+            throw error;
+        }
+    }
+    /**
+     * `optionUse` for an analytical table (CB-452): rows whose cell is the
+     * option's id, or a JSON list holding it as text, in one scan by the
+     * analytics process. Nothing to count while analytical tables are off.
+     */
+    private async analyticalOptionUse(row: DatasetRow, table: string, column: string, ids: readonly string[]) {
+        const out = new Map<string, number>();
+        const wanted = [...new Set(ids)];
+        if (!wanted.length || !this.analytics.enabled) {
+            return out;
+        }
+        const text = `CAST(${identifier(column, 'column')} AS VARCHAR)`;
+        // Parsed only when it is a JSON array: DuckDB evaluates both sides of an AND.
+        const json = `CASE WHEN ${isJsonArray(text)} THEN ${text} ELSE '[]' END`;
+        const items = `list_transform(list_filter(CAST(json_extract(${json}, '$[*]') AS JSON[]), lambda x: json_type(x) = 'VARCHAR'), lambda x: json_extract_string(x, '$'))`;
+        const holds = (p: string) => `${text} = ${p} OR list_contains(${items}, ${p})`;
+        const counts = wanted.map((_, i) => `count(*) FILTER (WHERE ${holds(`$${i + 1}`)}) AS c${i}`);
+        const result = await this.runAnalyticsQuery(
+            row,
+            `SELECT ${counts.join(', ')} FROM ${identifier(table, 'table')}`,
+            wanted,
+        );
+        wanted.forEach((id, i) => {
+            const n = Number(result.rows[0]?.[i] ?? 0);
+            if (n > 0) {
+                out.set(id, n);
+            }
+        });
+        return out;
+    }
+    /** One read-only DuckDB statement in the analytics process, under the analytical limits. */
+    private runAnalyticsQuery(
+        row: DatasetRow,
+        sql: string,
+        params: Array<string | number | boolean | null>,
+        maxRows?: number,
+        numbersAsDouble = false,
+    ) {
+        const limits = this.limits;
+        return this.analytics.run<QueryResult>(
+            {
+                kind: 'query',
+                datasetPath: this.datasetPath(row),
+                sql,
+                params,
+                ...(numbersAsDouble ? { numbersAsDouble } : {}),
+                maxRows: Math.min(maxRows ?? limits.analyticsQueryMaxRows, limits.analyticsQueryMaxRows),
+                maxBytes: limits.analyticsQueryMaxBytes,
+                joinMaxRows: limits.analyticsJoinMaxRows,
+                joinMaxBytes: limits.analyticsJoinMaxBytes,
+                timeoutMs: limits.analyticsQueryTimeoutMs,
+                ...this.duckCaps(row),
+            },
+            // DuckDB's own interrupt first; the process is killed 5 s later.
+            { timeoutMs: limits.analyticsQueryTimeoutMs + 5_000, concurrency: limits.analyticsQueryConcurrency },
+        );
     }
     /**
      * Clears what an interrupted append left: staged files and

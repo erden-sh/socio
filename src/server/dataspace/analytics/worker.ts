@@ -1019,7 +1019,23 @@ async function query(job: Extract<WorkerJob, { kind: 'query' }>) {
         }, job.timeoutMs);
         try {
             const prepared = await duck.connection.prepare(job.sql);
-            if (job.params.length) {
+            if (job.numbersAsDouble) {
+                // Whole numbers bind as integers, so INTEGER columns compare
+                // exactly, as in SQLite (2^53 + 1 is not 2^53, 2^63 - 1 is not
+                // 2^63): BIGINT, or HUGEINT past it; the rest (fractions, past
+                // HUGEINT) as DOUBLE. Arithmetic casts constants to DOUBLE.
+                job.params.forEach((value, i) => {
+                    if (typeof value !== 'number') {
+                        prepared.bindValue(i + 1, value);
+                    } else if (Number.isInteger(value) && value >= -(2 ** 63) && value < 2 ** 63) {
+                        prepared.bindBigInt(i + 1, BigInt(value));
+                    } else if (Number.isInteger(value) && value >= -(2 ** 127) && value < 2 ** 127) {
+                        prepared.bindHugeInt(i + 1, BigInt(value));
+                    } else {
+                        prepared.bindDouble(i + 1, value);
+                    }
+                });
+            } else if (job.params.length) {
                 prepared.bind(job.params as Parameters<typeof prepared.bind>[0]);
             }
             // Streamed and converted a row at a time, each checked against
