@@ -83,6 +83,8 @@ import {
 } from './sqlite.js';
 
 export type SqlParam = string | number | null;
+/** A page's after-value: a bound value, or a binary one as hex (a key may be a BLOB). */
+export type AfterValue = SqlParam | { blob: string };
 
 export interface CompileInput {
     /** A spec `checkSpec` passed. */
@@ -105,7 +107,7 @@ export interface CompileInput {
      * `rowid` (the table's rowid alias) ends a keyed table's order, since
      * SQLite lets rows share a NULL key: the order then names one row.
      */
-    page?: { limit: number; after?: SqlParam[]; keysOnly?: boolean; rowid?: string };
+    page?: { limit: number; after?: AfterValue[]; keysOnly?: boolean; rowid?: string };
     /** The key columns in key order (`PRAGMA table_info`'s `pk`); default: in column order. */
     keys?: readonly string[];
 }
@@ -832,26 +834,30 @@ class Compiler {
      * them (SQLite's: null first ascending, last descending), nested so it
      * grows with the terms, not their square.
      */
-    private keyset(terms: Array<{ e: string; desc: boolean }>, after: SqlParam[]): string {
+    private keyset(terms: Array<{ e: string; desc: boolean }>, after: AfterValue[]): string {
         if (after.length !== terms.length) {
             throw new Error('A page goes on after one value per sort term.');
         }
         let out = '0';
         for (let i = terms.length - 1; i >= 0; i--) {
             const { e, desc } = terms[i]!;
-            const v = after[i]!;
+            const value = after[i]!;
+            // Binary data can't be bound here: a checked hex literal compares as SQLite's BLOBs do.
+            if (value !== null && typeof value === 'object' && !/^(?:[0-9a-f]{2})*$/.test(value.blob)) {
+                throw new Error('A binary after-value is lowercase hex.');
+            }
+            const literal = value !== null && typeof value === 'object' ? `X'${value.blob}'` : undefined;
+            const v = literal ?? (value as SqlParam);
+            const at = () => literal ?? this.b.bind(v);
             const past =
                 v === null
                     ? desc
                         ? '0'
                         : `${e} IS NOT NULL`
                     : desc
-                      ? `(${e} < ${this.b.bind(v)} OR ${e} IS NULL)`
-                      : `${e} > ${this.b.bind(v)}`;
-            out =
-                i === terms.length - 1
-                    ? past
-                    : `(${past} OR (${e} IS ${v === null ? 'NULL' : this.b.bind(v)} AND ${out}))`;
+                      ? `(${e} < ${at()} OR ${e} IS NULL)`
+                      : `${e} > ${at()}`;
+            out = i === terms.length - 1 ? past : `(${past} OR (${e} IS ${v === null ? 'NULL' : at()} AND ${out}))`;
         }
         return out;
     }

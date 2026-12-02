@@ -6,7 +6,7 @@
  */
 import { DatabaseSync } from 'node:sqlite';
 
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 
 import type { ViewRow } from '@socio/shared/dataset-views/contract';
 import { isStamp } from '@socio/shared/dataset-views/schema';
@@ -17,6 +17,7 @@ import { specFixture } from './helpers/spec-fixture.js';
 
 const cleanup: Array<() => void> = [];
 afterEach(() => {
+    vi.useRealTimers();
     for (const fn of cleanup.splice(0)) {
         fn();
     }
@@ -292,4 +293,83 @@ it('totals more columns than one spec measures, names rows with keys too long by
     expect(page.rows[1]!.values.id).toBe(long);
     const lookup = await f.space.tableViews.lookup('u_ana', f.dataset.id, 't', { schema: 1, keys: [keys[1]] });
     expect(lookup.rows.map((r) => [r.key, r.values.id])).toEqual([[keys[1], long]]);
+});
+
+it('names rows with binary keys by rowid, and pages past them', async () => {
+    const f = await fixture([{ name: 'seed', type: 'TEXT', primaryKey: true }], []);
+    const db = new DatabaseSync(f.file());
+    db.exec(
+        `CREATE TABLE t5 (k BLOB PRIMARY KEY, name TEXT); INSERT INTO t5 VALUES (X'01', 'one'), (X'02', 'two'), (X'0203', 'three')`,
+    );
+    db.exec(`CREATE TABLE t6 (k BLOB PRIMARY KEY, name TEXT) WITHOUT ROWID; INSERT INTO t6 VALUES (X'01', 'one')`);
+    syncStamps(db, 't5');
+    db.close();
+    const rows: ViewRow[] = [];
+    let cursor: string | undefined;
+    for (let i = 0; i < 10; i++) {
+        const body = { schema: 1, limit: 1, ...(cursor ? { cursor } : {}) };
+        const page = await f.space.tableViews.rows('u_ana', f.dataset.id, 't5', 'default', body, 'UTC');
+        rows.push(...page.rows);
+        if (!page.next) {
+            expect(page.truncated).toBe(false);
+            break;
+        }
+        cursor = page.next;
+    }
+    expect(rows.map((r) => r.values.name)).toEqual(['one', 'two', 'three']);
+    const keys = rows.map((r) => r.key);
+    expect(new Set(keys).size).toBe(3);
+    expect(keys.every((k) => /^r:\d+$/.test(k))).toBe(true);
+    expect(rows.every((r) => r.stamp === null)).toBe(true);
+    const lookup = await f.space.tableViews.lookup('u_ana', f.dataset.id, 't5', { schema: 1, keys });
+    expect(lookup.rows.map((r) => [r.key, r.values.name])).toEqual(rows.map((r) => [r.key, r.values.name]));
+    // Without a rowid nothing else names them: refused.
+    await expect(
+        f.space.tableViews.rows('u_ana', f.dataset.id, 't6', 'default', { schema: 1 }, 'UTC'),
+    ).rejects.toMatchObject({ status: 413, code: 'dataspace.view_key_too_long' });
+});
+
+it('resolves relative dates as the read’s first page did, past midnight', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-12-01T23:59:00Z') });
+    const f = await fixture(
+        [
+            { name: 'id', type: 'TEXT', primaryKey: true },
+            { name: 'at', type: 'DATETIME' },
+        ],
+        [
+            { id: 'a1', at: '2026-12-01T10:00:00Z' },
+            { id: 'a2', at: '2026-12-01T11:00:00Z' },
+            { id: 'b1', at: '2026-12-02T10:00:00Z' },
+        ],
+    );
+    const made = f.space.tableViews.create('u_ana', f.dataset.id, 't', {
+        schema: 1,
+        definition: {
+            schema: 1,
+            dataset: f.dataset.id,
+            table: 't',
+            name: 'Today',
+            layout: 'table',
+            query: { filter: { field: 'at', op: 'is', value: 'today' } },
+            fields: [{ field: 'id' }, { field: 'at' }],
+            options: {},
+            visibility: 'personal',
+        },
+    });
+    const read = (cursor?: string) =>
+        f.space.tableViews.rows(
+            'u_ana',
+            f.dataset.id,
+            't',
+            made.view.id,
+            { schema: 1, limit: 1, ...(cursor ? { cursor } : {}) },
+            'UTC',
+        );
+    const first = await read();
+    expect(first.rows.map((r) => r.key)).toEqual(['"a1"']);
+    vi.setSystemTime(Date.parse('2026-12-02T00:01:00Z'));
+    const second = await read(first.next!);
+    expect([second.rows.map((r) => r.key), second.next]).toEqual([['"a2"'], null]);
+    // A new read is of the new day.
+    expect((await read()).rows.map((r) => r.key)).toEqual(['"b1"']);
 });

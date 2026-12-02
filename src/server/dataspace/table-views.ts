@@ -80,7 +80,7 @@ import { canonicalJson } from '@socio/shared/jcs';
 
 import type { StoredDraft, StoredView, ViewRepository } from './domain/repositories.js';
 import { checkSpec, specFields } from './query-spec/check.js';
-import { compileSpec, type SqlParam } from './query-spec/compile.js';
+import { compileSpec, type AfterValue, type SqlParam } from './query-spec/compile.js';
 import { identifier } from './sql.js';
 
 /** The implicit view's id, in every route. */
@@ -162,11 +162,13 @@ const notFound = () => new DataError('View not found.', 404, 'dataspace.view_not
 /**
  * A row's wire key: its key values (`rowKey`) when they name it; its rowid
  * (`r:<n>`) when they can't: a NULL key value (SQLite lets rows share one,
- * and changes leave them to full reads) or a key too long to send back.
+ * and changes leave them to full reads), binary data, or a key too long to
+ * send back.
  * Such rows have no stamp; a lookup reads them by rowid.
  */
 function rowName(keyed: boolean, values: readonly KeyValue[], rowid: unknown): string {
-    if (keyed && values.every((v) => v !== null)) {
+    // A binary key value reaches the wire as { $blob: true }: it names no one row.
+    if (keyed && values.every((v) => v !== null && typeof v !== 'object')) {
         const key = rowKey(values as KeyValue[]);
         if (key.length <= VIEW_READ_LIMITS.key) {
             return key;
@@ -175,7 +177,7 @@ function rowName(keyed: boolean, values: readonly KeyValue[], rowid: unknown): s
     if (typeof rowid !== 'number' && typeof rowid !== 'bigint') {
         // Only a WITHOUT ROWID table (whose keys are never NULL) gets here.
         throw new DataError(
-            'A row’s key is too long to send: a view can’t name the row.',
+            'A row’s key can’t be sent (it is too long, or binary data): a view can’t name the row.',
             413,
             'dataspace.view_key_too_long',
         );
@@ -213,10 +215,21 @@ interface CursorState {
     version: number;
     /** The effective definition's hash: another one makes the cursor stale. */
     hash: string;
-    /** The sync token of the read that gave it. */
+    /** The sync token of the read's first page: every page answers it. */
     token: string;
-    after: SqlParam[];
+    /** The read's first page's time: relative dates resolve the same on every page. */
+    now: number;
+    after: AfterValue[];
 }
+
+const isAfterValue = (x: unknown) =>
+    x === null ||
+    typeof x === 'string' ||
+    typeof x === 'number' ||
+    (typeof x === 'object' &&
+        Object.keys(x).length === 1 &&
+        typeof (x as { blob?: unknown }).blob === 'string' &&
+        /^(?:[0-9a-f]{2})*$/.test((x as { blob: string }).blob));
 
 const b64 = (bytes: Uint8Array | string) => Buffer.from(bytes).toString('base64url');
 
@@ -230,6 +243,7 @@ function signCursor(key: Uint8Array, state: CursorState): string {
             state.version,
             state.hash,
             state.token,
+            state.now,
             state.after,
         ]),
     );
@@ -252,17 +266,18 @@ function readCursor(key: Uint8Array, text: string): CursorState | undefined {
         const v = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as unknown;
         if (
             !Array.isArray(v) ||
-            v.length !== 8 ||
+            v.length !== 9 ||
             !v.slice(0, 4).every((x) => typeof x === 'string') ||
             !Number.isInteger(v[4]) ||
             typeof v[5] !== 'string' ||
             typeof v[6] !== 'string' ||
-            !Array.isArray(v[7]) ||
-            !v[7].every((x) => x === null || typeof x === 'string' || typeof x === 'number')
+            !Number.isSafeInteger(v[7]) ||
+            !Array.isArray(v[8]) ||
+            !v[8].every(isAfterValue)
         ) {
             return undefined;
         }
-        const [user, dataset, table, view, version, hash, token, after] = v as [
+        const [user, dataset, table, view, version, hash, token, now, after] = v as [
             string,
             string,
             string,
@@ -270,9 +285,10 @@ function readCursor(key: Uint8Array, text: string): CursorState | undefined {
             number,
             string,
             string,
-            SqlParam[],
+            number,
+            AfterValue[],
         ];
-        return { user, dataset, table, view, version, hash, token, after };
+        return { user, dataset, table, view, version, hash, token, now, after };
     } catch {
         return undefined;
     }
@@ -951,9 +967,11 @@ export class TableViews {
                 )
                 .digest(),
         ).slice(0, 22);
-        let after: SqlParam[] | undefined;
+        let after: AfterValue[] | undefined;
         // Read before the rows: a write after it is in the next changes read.
         let before = now;
+        // "Today" and other relative dates as the read's first page resolved them.
+        let at = this.now();
         if (body.cursor) {
             const cursor = readCursor(this.sources.cursorKey, body.cursor);
             if (
@@ -976,8 +994,9 @@ export class TableViews {
             // The read goes on from its first page's token: a write since is in
             // the changes after it, not left out of every page.
             before = cursor.token;
+            at = cursor.now;
         }
-        return { t, view, def, draftUsed, effective, hash, after, userId, timeZone, before, keys, rowid };
+        return { t, view, def, draftUsed, effective, hash, after, userId, timeZone, before, keys, rowid, at };
     }
 
     /** One page of a view's rows by keyset, with stamps and the token read at. */
@@ -989,14 +1008,14 @@ export class TableViews {
             throw invalid(under('$.query', check.problems));
         }
         const { before, keys, rowid } = read;
-        const compile = (after?: SqlParam[]) =>
+        const compile = (after?: AfterValue[]) =>
             compileSpec({
                 spec: check.spec!,
                 fields: specFields(t.table.columns, t.settings),
                 table: { name: t.table.name, columns: t.table.columns },
                 keys,
                 timeZone: read.timeZone,
-                now: this.now(),
+                now: read.at,
                 me: userId,
                 people: this.sources.people(),
                 page: { limit, ...(after ? { after } : {}), keysOnly, ...(rowid ? { rowid } : {}) },
@@ -1044,8 +1063,15 @@ export class TableViews {
         let truncated = false;
         const last = kept.at(-1);
         if (last && (more || result.truncated)) {
-            const values = last.slice(last.length - order);
-            if (values.every((v) => v === null || typeof v === 'string' || typeof v === 'number')) {
+            // Binary sort values (a BLOB key) go in the cursor as hex.
+            const values = last
+                .slice(last.length - order)
+                .map((v) =>
+                    v !== null && typeof v === 'object' && '$blob' in v
+                        ? { blob: Buffer.from(v.$blob, 'base64').toString('hex') }
+                        : v,
+                );
+            if (values.every(isAfterValue)) {
                 const cursor = signCursor(this.sources.cursorKey, {
                     user: userId,
                     dataset: t.dataset.id,
@@ -1054,7 +1080,8 @@ export class TableViews {
                     version: read.view.version,
                     hash: read.hash,
                     token: before,
-                    after: values as SqlParam[],
+                    now: read.at,
+                    after: values as AfterValue[],
                 });
                 if (cursor.length <= VIEW_READ_LIMITS.cursor) {
                     next = cursor;
@@ -1062,7 +1089,7 @@ export class TableViews {
                     truncated = true;
                 }
             } else {
-                // A sort value no cursor can hold (binary data): the read stops here.
+                // A sort value no cursor can hold: the read stops here.
                 truncated = true;
             }
         } else if (!last && result.truncated) {
