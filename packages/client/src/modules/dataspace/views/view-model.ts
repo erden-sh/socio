@@ -65,7 +65,8 @@ function editableValue(value: unknown): boolean {
     return typeof value === 'object' && value !== null && 'relative' in value && Object.keys(value).length === 3;
 }
 
-const isCondition = (node: FilterNode): node is FilterCondition => 'field' in node;
+const isCondition = (node: FilterNode): node is FilterCondition =>
+    typeof node === 'object' && node !== null && 'field' in node;
 
 export function readFilter(filter: FilterNode | undefined): FilterReading {
     if (!filter) {
@@ -76,18 +77,29 @@ export function readFilter(filter: FilterNode | undefined): FilterReading {
             ? { nested: false, match: 'all', rows: [{ ...filter, id: conditionId(), saved: true }] }
             : { nested: true, why: 'values' };
     }
-    const match: Match = 'all' in filter ? 'all' : 'any';
-    const nodes = 'all' in filter ? filter.all : filter.any;
-    if (!nodes.every(isCondition)) {
+    // A shape from a newer version (`not`, say) is kept as set, like groups.
+    const nodes: unknown =
+        typeof filter !== 'object'
+            ? undefined
+            : 'all' in filter
+              ? filter.all
+              : 'any' in filter
+                ? filter.any
+                : undefined;
+    if (!Array.isArray(nodes)) {
         return { nested: true, why: 'groups' };
     }
-    if (!nodes.every((node) => editableValue((node as FilterCondition).value))) {
+    const match: Match = 'all' in filter ? 'all' : 'any';
+    if (!(nodes as FilterNode[]).every(isCondition)) {
+        return { nested: true, why: 'groups' };
+    }
+    if (!(nodes as FilterCondition[]).every((node) => editableValue(node.value))) {
         return { nested: true, why: 'values' };
     }
     return {
         nested: false,
         match,
-        rows: nodes.map((node) => ({ ...(node as FilterCondition), id: conditionId(), saved: true })),
+        rows: (nodes as FilterCondition[]).map((node) => ({ ...node, id: conditionId(), saved: true })),
     };
 }
 

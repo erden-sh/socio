@@ -1503,6 +1503,25 @@ it('reads a field’s new units when its settings are saved on the page, before 
     });
 });
 
+it('opens a view whose filter has a shape from a newer version, and keeps it as set', async () => {
+    stubRoutes();
+    const newer = { not: { field: 'title', op: 'is', value: 'x' } } as unknown as FilterNode;
+    replies['GET /api/data/datasets/d1/tables/deals/views/v1'] = [
+        {
+            status: 200,
+            body: { schema: 1, view: view({ query: { filter: newer } }), skipped: [], fields: FIELDS },
+        },
+    ];
+    render(<TableView datasetId="d1" table="deals" />);
+    await until(() => !!host.querySelector('tbody tr[data-key]'), 'rows');
+    expect(host.querySelector('[data-tool="Filter"]')!.textContent!.trim()).toBe('Filter1');
+    click(host.querySelector('[data-tool="Filter"]')!);
+    await until(() => !!document.querySelector('[data-slot="filter-read-only"]'), 'the filter kept as set');
+    // The conflict dialog reads filters the same way: a newer shape is shown as it is, not read.
+    expect(readFilter(newer)).toEqual({ nested: true, why: 'groups' });
+    expect(readFilter({ all: [newer] })).toEqual({ nested: true, why: 'groups' });
+});
+
 it('shows a count total as a plain number, whatever its field', () => {
     const amount = FIELDS.find((f) => f.field === 'amount')!;
     const done = FIELDS.find((f) => f.field === 'done')!;

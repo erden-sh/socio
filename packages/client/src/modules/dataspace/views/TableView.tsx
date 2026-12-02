@@ -732,8 +732,13 @@ export const TableView = onDemand(
         const dirty = !!definition?.draft || (!!working && !!definition && working !== definition.view);
         const canSave = viewId !== DEFAULT_VIEW && (summary?.visibility === 'personal' || list.rights.saveShared);
         const filterCount = (() => {
-            const f = working?.query.filter;
-            return !f ? 0 : 'field' in f ? 1 : ('all' in f ? f.all : f.any).length;
+            // A filter of a shape from a newer version (read-only here) counts as one.
+            const f = working?.query.filter as unknown;
+            if (!f || typeof f !== 'object') {
+                return f ? 1 : 0;
+            }
+            const nodes = 'all' in f ? f.all : 'any' in f ? f.any : undefined;
+            return Array.isArray(nodes) ? nodes.length : 1;
         })();
         const viewName = summary
             ? summary.id === DEFAULT_VIEW
