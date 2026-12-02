@@ -162,13 +162,19 @@ const notFound = () => new DataError('View not found.', 404, 'dataspace.view_not
 /**
  * A row's wire key: its key values (`rowKey`) when they name it; its rowid
  * (`r:<n>`) when they can't: a NULL key value (SQLite lets rows share one,
- * and changes leave them to full reads), binary data, or a key too long to
- * send back.
- * Such rows have no stamp; a lookup reads them by rowid.
+ * and changes leave them to full reads), binary data, an integer past 2^53
+ * (it reads back as text, so it would name a text key too), or a key too
+ * long to send back. Such rows have no stamp; a lookup reads them by rowid.
+ * `types` are the key values' SQLite types (`typeof()`).
  */
-function rowName(keyed: boolean, values: readonly KeyValue[], rowid: unknown): string {
+function rowName(keyed: boolean, values: readonly KeyValue[], rowid: unknown, types: readonly unknown[]): string {
     // A binary key value reaches the wire as { $blob: true }: it names no one row.
-    if (keyed && values.every((v) => v !== null && typeof v !== 'object')) {
+    if (
+        keyed &&
+        values.every(
+            (v, i) => v !== null && typeof v !== 'object' && !(typeof v === 'string' && types[i] === 'integer'),
+        )
+    ) {
         const key = rowKey(values as KeyValue[]);
         if (key.length <= VIEW_READ_LIMITS.key) {
             return key;
@@ -183,6 +189,22 @@ function rowName(keyed: boolean, values: readonly KeyValue[], rowid: unknown): s
         );
     }
     return rowidKey(Number(rowid));
+}
+
+/**
+ * A measure name the query doesn't already use for a grouping or its
+ * segment (a spec refuses a measure named as either): `base`, else `base_1`…
+ */
+function freeName(base: string, query: ViewQuery): string {
+    const taken = new Set<string>([
+        ...(query.groupBy ?? []).flatMap((g) => ('field' in g ? [g.field] : [])),
+        ...[query.segments ?? []].flat().map((segment) => segment.name),
+    ]);
+    let name = base;
+    for (let i = 1; taken.has(name); i++) {
+        name = `${base}_${i}`;
+    }
+    return name;
 }
 
 /** A table with no key whose columns hide every rowid alias: nothing names its rows. */
@@ -515,7 +537,9 @@ export class TableViews {
                     : // `=`: a NULL key value names no one row.
                       `(${keyCols.map((k, i) => `${identifier(k, 'column')} = ${bind(key.values[i]!)}`).join(' AND ')})`,
             );
-            const sql = `SELECT ${[...keySelect, ...columns.map((c) => identifier(c, 'column'))].join(', ')} FROM ${identifier(t.table.name, 'table')} WHERE ${where.join(' OR ')}`;
+            // The key values' types last: an integer past 2^53 reads back as text.
+            const types = keyCols.map((k) => `typeof(${identifier(k, 'column')})`);
+            const sql = `SELECT ${[...keySelect, ...columns.map((c) => identifier(c, 'column')), ...types].join(', ')} FROM ${identifier(t.table.name, 'table')} WHERE ${where.join(' OR ')}`;
             const result = await this.sources.query(userId, t.dataset.id, sql, params, VIEW_READ_LIMITS.lookupKeys);
             if (result.truncated) {
                 if (part.length === 1) {
@@ -531,7 +555,12 @@ export class TableViews {
             return result.rows.map((row) => {
                 const keyValues = row.slice(0, keyCols.length).map((v) => cell(v) as KeyValue);
                 return {
-                    key: rowName(keyCols.length > 0, keyValues, rowid || !keyCols.length ? row[width - 1] : undefined),
+                    key: rowName(
+                        keyCols.length > 0,
+                        keyValues,
+                        rowid || !keyCols.length ? row[width - 1] : undefined,
+                        row.slice(width + columns.length),
+                    ),
                     stamp: null,
                     values: Object.fromEntries(columns.map((c, i) => [c, cell(row[width + i])])),
                 };
@@ -1044,6 +1073,8 @@ export class TableViews {
                     keyValues,
                     // The rowid is the last sort value, before the sort values' types.
                     plan.keys.length ? (rowid ? row.at(-1 - order) : undefined) : keyValues[0],
+                    // The key terms' types: just before the rowid's, at the end of the types.
+                    row.slice(row.length - (rowid ? 1 : 0) - plan.keys.length, row.length - (rowid ? 1 : 0)),
                 ),
                 stamp: null,
                 values: Object.fromEntries(fields.map((f, i) => [f.name, cell(row[keyCount + i])])),
@@ -1149,8 +1180,9 @@ export class TableViews {
         if (!totals.length) {
             return undefined;
         }
+        const names = totals.map((_, i) => freeName(`t${i}`, read.effective.query));
         const measures: QueryMeasure[] = totals.map(([field, op], i) => {
-            const name = `t${i}`;
+            const name = names[i]!;
             const where = (o: 'is_empty' | 'is_not_empty'): FilterNode => ({ field, op: o });
             return op === 'count'
                 ? { name, op: 'count' }
@@ -1177,7 +1209,7 @@ export class TableViews {
         }
         return Object.fromEntries(
             totals.map(([field, op], i) => {
-                const v = values[`t${i}`] ?? null;
+                const v = values[names[i]!] ?? null;
                 return [field, v === null && ['count', 'filled', 'empty'].includes(op) ? 0 : (v as Cell)];
             }),
         );
@@ -1190,13 +1222,14 @@ export class TableViews {
             return undefined;
         }
         const first = groupBy[0]!;
+        const count = freeName('n', { ...read.effective.query, groupBy: [first] });
         const result = await this.sources.aggregate(
             userId,
             this.spec(
                 read.t,
                 { ...read.effective.query, sort: undefined, groupBy: [first] },
                 {
-                    measures: [{ name: 'n', op: 'count' }],
+                    measures: [{ name: count, op: 'count' }],
                     timeZone: read.timeZone,
                 },
             ),
@@ -1221,7 +1254,7 @@ export class TableViews {
             } else if (key !== null && field?.kind === 'checkbox') {
                 label = key === 'true' ? 'Checked' : 'Not checked';
             }
-            return { key, label, count: Number(row.values.n ?? 0), next: null, folded: false };
+            return { key, label, count: Number(row.values[count] ?? 0), next: null, folded: false };
         });
     }
 

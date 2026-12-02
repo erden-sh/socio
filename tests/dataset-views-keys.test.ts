@@ -424,3 +424,72 @@ it('pages by integers past 2^53 without losing rows, in rows and index reads', a
         expect([kind, keys]).toEqual([kind, ['"a"', '"b"', '"c"']]);
     }
 });
+
+it('names an integer key past 2^53 by rowid, apart from the same digits as text', async () => {
+    const f = await fixture([{ name: 'seed', type: 'TEXT', primaryKey: true }], []);
+    const db = new DatabaseSync(f.file());
+    // No type: the column holds an INTEGER and a TEXT with the same digits.
+    db.exec(
+        `CREATE TABLE t7 (id PRIMARY KEY, name TEXT); INSERT INTO t7 VALUES (9007199254740993, 'integer'), ('9007199254740993', 'text')`,
+    );
+    syncStamps(db, 't7');
+    db.close();
+    const page = await f.space.tableViews.rows('u_ana', f.dataset.id, 't7', 'default', { schema: 1 }, 'UTC');
+    const byName = Object.fromEntries(page.rows.map((r) => [r.values.name, r.key]));
+    expect(byName.text).toBe('"9007199254740993"');
+    expect(byName.integer).toMatch(/^r:\d+$/);
+    const lookup = await f.space.tableViews.lookup('u_ana', f.dataset.id, 't7', {
+        schema: 1,
+        keys: [byName.text!, byName.integer!],
+    });
+    expect(lookup.rows.map((r) => [r.key, r.values.name])).toEqual(
+        expect.arrayContaining([
+            [byName.text, 'text'],
+            [byName.integer, 'integer'],
+        ]),
+    );
+    expect(lookup.rows).toHaveLength(2);
+});
+
+it('counts groups and totals under names no grouping or segment takes', async () => {
+    const f = await fixture(
+        [
+            { name: 'id', type: 'TEXT', primaryKey: true },
+            { name: 'n', type: 'TEXT' },
+            { name: 'amt', type: 'INTEGER' },
+        ],
+        [
+            { id: 'a', n: 'x', amt: 1 },
+            { id: 'b', n: 'x', amt: 2 },
+            { id: 'c', n: 'y', amt: 3 },
+        ],
+    );
+    const made = f.space.tableViews.create('u_ana', f.dataset.id, 't', {
+        schema: 1,
+        definition: {
+            schema: 1,
+            dataset: f.dataset.id,
+            table: 't',
+            name: 'By n',
+            layout: 'table',
+            query: {
+                groupBy: [{ field: 'n' }],
+                segments: {
+                    name: 't0',
+                    rules: [{ label: 'Big', when: { field: 'amt', op: 'gte', value: 3 } }],
+                    other: 'Small',
+                },
+            },
+            fields: [{ field: 'id' }, { field: 'n' }, { field: 'amt' }],
+            options: {},
+            visibility: 'personal',
+            totals: { amt: 'sum' },
+        },
+    });
+    const page = await f.space.tableViews.rows('u_ana', f.dataset.id, 't', made.view.id, { schema: 1 }, 'UTC');
+    expect(page.groups?.map((g) => [g.key, g.count])).toEqual([
+        ['x', 2],
+        ['y', 1],
+    ]);
+    expect(page.totals).toEqual({ amt: 6 });
+});
