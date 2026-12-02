@@ -30,9 +30,18 @@ const TEXTUAL = new Set(['TEXT', 'JSON']);
 
 /** A textual column as VARCHAR (JSON is held as text). */
 const asText = (c: string, type: string) => (type === 'TEXT' ? c : `CAST(${c} AS VARCHAR)`);
-/** A DOUBLE as JavaScript's `String()` spells it: a whole one below 1e15 as an integer. */
-const jsNumber = (x: string) =>
-    `CASE WHEN ${x} = trunc(${x}) AND abs(${x}) < 1e15 THEN CAST(CAST(${x} AS BIGINT) AS VARCHAR) ELSE CAST(${x} AS VARCHAR) END`;
+/**
+ * A DOUBLE as SQLite's `textOf` spells it: a whole one below 1e15 as an
+ * integer; any other as SQLite casts a REAL to text, 15 significant
+ * digits when they read back as the same number, else 17, and a point
+ * in every mantissa (`1.0e-06`, `1.0e+20`, `1234567890123456.0`).
+ */
+const realText = (x: string) => {
+    const g15 = `printf('%.15g', ${x})`;
+    const g = `CASE WHEN CAST(${g15} AS DOUBLE) = ${x} THEN ${g15} ELSE printf('%.17g', ${x}) END`;
+    const pointed = `CASE WHEN regexp_full_match(${g}, '-?[0-9]+') THEN ${g} || '.0' ELSE regexp_replace(${g}, '^(-?[0-9]+)e', '\\1.0e') END`;
+    return `CASE WHEN ${x} = trunc(${x}) AND abs(${x}) < 1e15 THEN CAST(CAST(${x} AS BIGINT) AS VARCHAR) ELSE ${pointed} END`;
+};
 const DAY = `'%Y-%m-%d'`;
 const DATE_TEXT = `'[0-9]{4}-[0-9]{2}-[0-9]{2}'`;
 /** The JSON number grammar, which `cellNumber` holds text to. */
@@ -61,13 +70,13 @@ export const isJsonArray = (t: string) => `CASE WHEN json_valid(${t}) THEN json_
 
 /**
  * `cellItems` as a VARCHAR list: a JSON array's text and number items, or
- * one item for any other non-empty value, each as `String()` spells it.
+ * one item for any other non-empty value, each as SQLite's `textOf` spells it.
  */
 function items(c: string, type: string) {
     const t = asText(c, type);
     const json = `CASE WHEN ${c} IS NULL OR ${t} = '' THEN '[]' WHEN ${isJsonArray(t)} THEN ${t} ELSE CAST(json_array(${c}) AS VARCHAR) END`;
     const kept = `list_filter(CAST(json_extract(${json}, '$[*]') AS JSON[]), lambda x: json_type(x) IN ('VARCHAR', 'BIGINT', 'UBIGINT', 'DOUBLE'))`;
-    return `list_transform(${kept}, lambda x: CASE json_type(x) WHEN 'VARCHAR' THEN json_extract_string(x, '$') WHEN 'DOUBLE' THEN ${jsNumber('CAST(x AS DOUBLE)')} ELSE CAST(x AS VARCHAR) END)`;
+    return `list_transform(${kept}, lambda x: CASE json_type(x) WHEN 'VARCHAR' THEN json_extract_string(x, '$') WHEN 'DOUBLE' THEN ${realText('CAST(x AS DOUBLE)')} ELSE CAST(x AS VARCHAR) END)`;
 }
 
 /** How far a calendar of `count` buckets reaches. */
@@ -152,7 +161,7 @@ export const DUCKDB: Dialect = {
             return c;
         }
         if (type === 'REAL' || type === 'DECIMAL' || type === 'NUMERIC') {
-            return jsNumber(`CAST(${c} AS DOUBLE)`);
+            return realText(`CAST(${c} AS DOUBLE)`);
         }
         if (type === 'BOOLEAN') {
             return `CAST(CAST(${c} AS INTEGER) AS VARCHAR)`;

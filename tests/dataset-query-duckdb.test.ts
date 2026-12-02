@@ -798,6 +798,54 @@ describe('analytical tables through the compiler only (decision 5)', () => {
         }
     }, 60_000);
 
+    it('reads floating-point list items as SQLite spells them', async () => {
+        const rows = [
+            { id: 1, paid_at: '2026-01-10T12:00:00Z', labels: '[0.000001]' },
+            { id: 2, paid_at: '2026-01-10T12:00:00Z', labels: '[0.1, 2.5]' },
+            { id: 3, paid_at: '2026-01-10T12:00:00Z', labels: '[0.30000000000000004]' },
+            { id: 4, paid_at: '2026-01-10T12:00:00Z', labels: '[1e20, 1234567890123456.5]' },
+            { id: 5, paid_at: '2026-01-10T12:00:00Z', labels: '[0.3333333333333333, 7]' },
+        ];
+        const spellings = [
+            ['1.0e-06'],
+            ['1e-06', '0.000001'],
+            ['0.1', '2.5'],
+            ['0.30000000000000004', '0.3'],
+            ['1.0e+20', '1e+20'],
+            ['1234567890123456.5', '1.2345678901234565e+15'],
+            ['0.33333333333333331', '0.33333333333333332', '0.3333333333333333'],
+            ['7', '7.0'],
+        ];
+        // Every spelling an option, so a filter may ask for it.
+        const table = {
+            ...TABLE(rows),
+            settings: SETTINGS.map((f) =>
+                f.column === 'labels'
+                    ? { ...f, settings: { options: spellings.flat().map((id) => ({ id, label: id })) } }
+                    : f,
+            ),
+        };
+        const a = await specFixture([table], { now: () => NOW });
+        const b = await specFixture([table], { now: () => NOW }, {}, { engine: 'duckdb' });
+        try {
+            for (const op of ['has_any_of', 'has_all_of', 'has_none_of']) {
+                for (const value of spellings) {
+                    const spec = {
+                        filter: { all: [{ field: 'labels', op, value }] },
+                        sort: [{ field: 'id', dir: 'asc' }],
+                    };
+                    const [x, y] = [await a.run(spec), await b.run(spec)];
+                    expect(ids(y), `${op} ${value.join(' ')}`).toEqual(ids(x));
+                }
+            }
+            const exp = await b.run({ filter: { all: [{ field: 'labels', op: 'has_any_of', value: ['1.0e-06'] }] } });
+            expect(ids(exp)).toEqual([1]);
+        } finally {
+            a.close();
+            b.close();
+        }
+    }, 60_000);
+
     it('compares integers at the 64-bit bounds exactly, as SQLite does', async () => {
         const rows = [
             { id: 1, paid_at: '2026-01-10T12:00:00Z', amount: '9223372036854775807' },
