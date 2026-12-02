@@ -28,7 +28,7 @@ import type { CellValue, QueryResult, TableInfo } from '@socio/shared/data-types
 import { NUMBER_KINDS, type FieldKind, type FieldSetting } from '@socio/shared/dataset-query/kinds';
 import type { SpecResult } from '@socio/shared/dataset-query/result';
 import type { FilterNode, QueryMeasure, QuerySpec, SpecProblem } from '@socio/shared/dataset-query/spec';
-import { specPath } from '@socio/shared/dataset-query/spec';
+import { QUERY_SPEC_LIMITS, specPath } from '@socio/shared/dataset-query/spec';
 import {
     diffViews,
     rowLookupRequest,
@@ -159,6 +159,30 @@ const under = (prefix: string, problems: SpecProblem[]) =>
     problems.map((p) => ({ ...p, path: `${prefix}${p.path.slice(1)}` }));
 
 const notFound = () => new DataError('View not found.', 404, 'dataspace.view_not_found');
+/**
+ * A row's wire key: its key values (`rowKey`) when they name it; its rowid
+ * (`r:<n>`) when they can't: a NULL key value (SQLite lets rows share one,
+ * and changes leave them to full reads) or a key too long to send back.
+ * Such rows have no stamp; a lookup reads them by rowid.
+ */
+function rowName(keyed: boolean, values: readonly KeyValue[], rowid: unknown): string {
+    if (keyed && values.every((v) => v !== null)) {
+        const key = rowKey(values as KeyValue[]);
+        if (key.length <= VIEW_READ_LIMITS.key) {
+            return key;
+        }
+    }
+    if (typeof rowid !== 'number' && typeof rowid !== 'bigint') {
+        // Only a WITHOUT ROWID table (whose keys are never NULL) gets here.
+        throw new DataError(
+            'A row’s key is too long to send: a view can’t name the row.',
+            413,
+            'dataspace.view_key_too_long',
+        );
+    }
+    return rowidKey(Number(rowid));
+}
+
 /** A table with no key whose columns hide every rowid alias: nothing names its rows. */
 const noRowid = (t: ViewTable) =>
     new DataError(
@@ -489,9 +513,8 @@ export class TableViews {
             }
             return result.rows.map((row) => {
                 const keyValues = row.slice(0, keyCols.length).map((v) => cell(v) as KeyValue);
-                const named = keyCols.length && keyValues.every((v) => v !== null);
                 return {
-                    key: named ? rowKey(keyValues) : rowidKey(Number(row[width - 1])),
+                    key: rowName(keyCols.length > 0, keyValues, rowid || !keyCols.length ? row[width - 1] : undefined),
                     stamp: null,
                     values: Object.fromEntries(columns.map((c, i) => [c, cell(row[width + i])])),
                 };
@@ -896,8 +919,7 @@ export class TableViews {
             throw invalid([{ path: '$.group', message: 'A table reads all its groups at once; leave out group.' }]);
         }
         const effective = this.effective(t, def);
-        // Read before the rows: a write after it is in the next changes read.
-        const { token: before, keys, rowid } = this.sources.stamps(t.dataset.id, t.table.name, []);
+        const { token: now, keys, rowid } = this.sources.stamps(t.dataset.id, t.table.name, []);
         if (!keys.length && !rowid) {
             throw noRowid(t);
         }
@@ -930,6 +952,8 @@ export class TableViews {
                 .digest(),
         ).slice(0, 22);
         let after: SqlParam[] | undefined;
+        // Read before the rows: a write after it is in the next changes read.
+        let before = now;
         if (body.cursor) {
             const cursor = readCursor(this.sources.cursorKey, body.cursor);
             if (
@@ -949,6 +973,9 @@ export class TableViews {
                 throw stale();
             }
             after = cursor.after;
+            // The read goes on from its first page's token: a write since is in
+            // the changes after it, not left out of every page.
+            before = cursor.token;
         }
         return { t, view, def, draftUsed, effective, hash, after, userId, timeZone, before, keys, rowid };
     }
@@ -984,20 +1011,19 @@ export class TableViews {
         const keyCount = Math.max(plan.keys.length, 1);
         const fields = keysOnly ? [] : plan.fields;
         const order = plan.orderTerms ?? 0;
-        const group = plan.groups[0];
+        // The plan's groups end with segments shown as columns: a row's group is the first grouping's.
+        const group = read.effective.query.groupBy?.length ? plan.groups[0] : undefined;
         const more = result.rows.length > limit;
         const kept = more ? result.rows.slice(0, limit) : result.rows;
         const rows: ViewRow[] = kept.map((row) => {
             const keyValues = row.slice(0, keyCount).map((v) => cell(v) as KeyValue);
-            // A NULL key value names no one row (SQLite lets rows share it): such a
-            // row goes by its rowid, the order's last term, as changes leave it to full reads.
-            const named = plan.keys.length && keyValues.every((v) => v !== null);
             const out: ViewRow = {
-                key: !plan.keys.length
-                    ? rowidKey(Number(keyValues[0]))
-                    : named || !rowid
-                      ? rowKey(keyValues)
-                      : rowidKey(Number(row.at(-1))),
+                // A keyed page's order ends with the rowid (`rowid`): its last value.
+                key: rowName(
+                    plan.keys.length > 0,
+                    keyValues,
+                    plan.keys.length ? (rowid ? row.at(-1) : undefined) : keyValues[0],
+                ),
                 stamp: null,
                 values: Object.fromEntries(fields.map((f, i) => [f.name, cell(row[keyCount + i])])),
             };
@@ -1102,13 +1128,20 @@ export class TableViews {
                     : { name, op: op as 'sum' | 'avg' | 'min' | 'max', field };
         });
         // Totals are of every matching row: no grouping, and no order to sort by.
+        // A spec takes so many measures: more go in further specs.
         const { groupBy: _groupBy, sort: _sort, ...query } = read.effective.query;
-        const result = await this.sources.aggregate(
-            userId,
-            this.spec(read.t, query, { measures, timeZone: read.timeZone }),
-            read.timeZone,
-        );
-        const values = result.rows[0]?.values ?? {};
+        const values: Record<string, unknown> = {};
+        for (let i = 0; i < measures.length; i += QUERY_SPEC_LIMITS.measures) {
+            const result = await this.sources.aggregate(
+                userId,
+                this.spec(read.t, query, {
+                    measures: measures.slice(i, i + QUERY_SPEC_LIMITS.measures),
+                    timeZone: read.timeZone,
+                }),
+                read.timeZone,
+            );
+            Object.assign(values, result.rows[0]?.values ?? {});
+        }
         return Object.fromEntries(
             totals.map(([field, op], i) => {
                 const v = values[`t${i}`] ?? null;

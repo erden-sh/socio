@@ -294,6 +294,7 @@
     "view_index_incomplete": "This view’s order holds values too large to page by: sort it by a shorter field to keep it offline.",
     "view_no_stamps": "A table without a primary key has no row stamps: read the view again instead.",
     "view_not_found": "View not found.",
+    "view_key_too_long": "A row’s key is too long to send: a view can’t name the row.",
     "view_no_rowid": "“{{table}}” has no key and its columns hide the rowid: a view can’t tell its rows apart.",
     "view_too_large": "Send a smaller view.",
     "workspace_dataset_not_found": "No workspace dataset with that id.",

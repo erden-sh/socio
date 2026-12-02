@@ -217,3 +217,79 @@ it('makes a cursor stale when the table changes under the view', async () => {
         expect(fresh.rows.map((r) => r.key)).toEqual(['"a"', '"b"', '"c"']);
     }
 });
+
+it('keeps a read’s first token across its pages, so a write between them is in the changes', async () => {
+    const f = await fixture(
+        [
+            { name: 'id', type: 'TEXT', primaryKey: true },
+            { name: 'n', type: 'INTEGER' },
+        ],
+        [
+            { id: 'a', n: 1 },
+            { id: 'b', n: 2 },
+        ],
+    );
+    const first = await f.space.tableViews.rows('u_ana', f.dataset.id, 't', 'default', { schema: 1, limit: 1 }, 'UTC');
+    // Written before the page boundary: no page of this read holds it.
+    await f.space.write(f.socio, f.dataset.id, { op: 'insert', table: 't', rows: [{ id: '0', n: 0 }] });
+    const second = await f.space.tableViews.rows(
+        'u_ana',
+        f.dataset.id,
+        't',
+        'default',
+        { schema: 1, limit: 1, cursor: first.next! },
+        'UTC',
+    );
+    expect([first.rows[0]!.key, second.rows[0]!.key]).toEqual(['"a"', '"b"']);
+    expect(second.datasetToken).toBe(first.datasetToken);
+    const changes = f.space.changesFor('u_ana', f.dataset.id, 't', second.datasetToken);
+    expect(changes.upserts.map((r) => r.key)).toEqual(['"0"']);
+});
+
+it('totals more columns than one spec measures, names rows with keys too long by rowid, and groups only grouped rows', async () => {
+    const numbers = Array.from({ length: 21 }, (_, i) => `n${i}`);
+    const long = 'k'.repeat(2_100);
+    const f = await fixture(
+        [
+            { name: 'id', type: 'TEXT', primaryKey: true },
+            ...numbers.map((name) => ({ name, type: 'INTEGER' as const })),
+        ],
+        [
+            { id: 'a', ...Object.fromEntries(numbers.map((n, i) => [n, i])) },
+            { id: long, ...Object.fromEntries(numbers.map((n) => [n, 1])) },
+        ],
+    );
+    const made = f.space.tableViews.create('u_ana', f.dataset.id, 't', {
+        schema: 1,
+        definition: {
+            schema: 1,
+            dataset: f.dataset.id,
+            table: 't',
+            name: 'Totals',
+            layout: 'table',
+            query: {
+                segments: {
+                    name: 'size',
+                    rules: [{ label: 'Big', when: { field: 'n1', op: 'gte', value: 2 } }],
+                    other: 'Small',
+                },
+            },
+            fields: [{ field: 'id' }, ...numbers.map((field) => ({ field }))],
+            options: {},
+            visibility: 'personal',
+            totals: Object.fromEntries(numbers.map((n) => [n, 'sum'])),
+        },
+    });
+    const page = await f.space.tableViews.rows('u_ana', f.dataset.id, 't', made.view.id, { schema: 1 }, 'UTC');
+    expect(page.totals).toEqual(Object.fromEntries(numbers.map((n, i) => [n, i + 1])));
+    // A segment shown as a column is no grouping.
+    expect(page.groups).toBeUndefined();
+    expect(page.rows.every((r) => r.group === undefined)).toBe(true);
+    // The long key goes by its rowid, which a lookup reads back.
+    const keys = page.rows.map((r) => r.key);
+    expect(keys[0]).toBe('"a"');
+    expect(keys[1]).toMatch(/^r:\d+$/);
+    expect(page.rows[1]!.values.id).toBe(long);
+    const lookup = await f.space.tableViews.lookup('u_ana', f.dataset.id, 't', { schema: 1, keys: [keys[1]] });
+    expect(lookup.rows.map((r) => [r.key, r.values.id])).toEqual([[keys[1], long]]);
+});
