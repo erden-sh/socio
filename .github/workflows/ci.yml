@@ -93,6 +93,9 @@ jobs:
       # internal network; no package's (or the project's) scripts run.
       - name: Install dependencies without their scripts
         run: bash .github/ci/install.sh
+        # Two attempts of at most 5 minutes each (install.sh); a hang fails
+        # here instead of using up the job's 30 minutes.
+        timeout-minutes: 12
       # From here on the branch's code runs, with no network, on the copy.
       - name: Install scripts (no network)
         run: |
@@ -182,6 +185,7 @@ jobs:
         run: docker build --pull --tag ci-box .github/ci
       - name: Install dependencies without their scripts
         run: bash .github/ci/install.sh
+        timeout-minutes: 12
       - name: Install scripts (no network)
         run: |
           bash .github/ci/box.sh pnpm rebuild
