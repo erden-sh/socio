@@ -8,7 +8,7 @@ import { Flags } from '../flags/contract.js';
 import type { ModuleServicesAccess, ServerModule } from '../modules/contract.js';
 import { Spaces } from '../workspace/contract.js';
 
-import { DataCounters, DatasetViewTools, DataViewPages } from './contract.js';
+import { DataCounters, DataQueryTimings, DatasetViewTools, DataViewPages } from './contract.js';
 import { dataSchema } from './migrations.js';
 import { dataRoutes } from './routes.js';
 import type { DataSpace } from './space.js';
@@ -44,6 +44,7 @@ export const makeDataModule = (jobRoutes: (services: ModuleServicesAccess) => Ho
                 },
                 counters: services.get(DataCounters),
                 flags: services.get(Flags),
+                timings: services.get(DataQueryTimings),
             },
             services.get(ActorActions),
             () => jobRoutes(services),

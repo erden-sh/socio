@@ -1,6 +1,7 @@
 import { ACTIVITY_STEPS } from '../etl/activity-steps.js';
 import { costStep } from '../etl/cost-step.js';
 import { cyclesStep } from '../etl/cycles-step.js';
+import { dataQueriesStep } from '../etl/data-queries-step.js';
 import { dimensionsStep } from '../etl/dimensions-step.js';
 import { GROUNDING_STEPS } from '../etl/grounding-steps.js';
 import { jobRunsStep, schedulesStep, taskRunsStep } from '../etl/health-steps.js';
@@ -45,5 +46,6 @@ export const ETL_STEPS: readonly EtlStep[] = [
     ...KNOWLEDGE_STEPS,
     ...GROUNDING_STEPS,
     sessionLabelsStep,
+    dataQueriesStep,
 ];
-export const ETL_VERSION = 9;
+export const ETL_VERSION = 10;

@@ -28,6 +28,19 @@ export const retentionStep: EtlStep = {
         await duck.run('DELETE FROM f_task_run WHERE started_at < $1', [cutoff]);
         // Work cycles (CB-218), by when they started.
         await duck.run('DELETE FROM f_cycle WHERE started_at < $1', [cutoff]);
+        // Dataset queries (CB-452) and their rollups, by when they started.
+        await duck.run('DELETE FROM f_data_query WHERE started_at < $1', [cutoff]);
+        // Hours before the cutoff's own go whole; the cutoff's hour and day are added up again from what is left.
+        const [cut] = await rows<{ day: number | null; hour: number | null }>(
+            duck,
+            'SELECT day_at AS day, hour_at AS hour FROM d_calendar WHERE utc_at <= $1 ORDER BY utc_at DESC LIMIT 1',
+            [cutoff],
+        );
+        if (cut?.day != null && cut.hour != null) {
+            await duck.run('DELETE FROM r_data_query_daily WHERE day_at < $1', [cut.day]);
+            await duck.run('DELETE FROM r_data_query_hourly WHERE hour_at < $1', [cut.hour]);
+            await recompute(duck, cutoff, cutoff, ['data_queries']);
+        }
         const [old] = await rows<{ n: number }>(
             duck,
             `SELECT (SELECT count(*) FROM f_turn WHERE started_at < $1)

@@ -13,7 +13,7 @@
  *
  * Every query that runs, or is answered from the cache, is reported to
  * `onQuery` with its timings and outcome but never its values or who
- * asked: a later change records them in `data_query_runs` for Operations.
+ * asked (only the kind of asker), for `data_query_runs` in Operations.
  */
 import { DataError } from '@socio/foundation/dataspace/data-error';
 import type { CellValue, DatasetDetail, QueryResult } from '@socio/shared/data-types';
@@ -22,6 +22,7 @@ import type { FieldSetting } from '@socio/shared/dataset-query/kinds';
 import type { SpecCell, SpecColumn, SpecResult, SpecRow, SpecRunBody } from '@socio/shared/dataset-query/result';
 import type { FilterValue, SpecProblem } from '@socio/shared/dataset-query/spec';
 import { rowidKey, rowKey, type KeyValue } from '@socio/shared/dataset-views/schema';
+import type { DataQueryOutcome, DataQueryRun } from '@socio/shared/operations/operations-data-sources';
 import { ianaTimeZone } from '@socio/shared/time-zone';
 
 import { checkSpec, parseSpec, specFields } from './check.js';
@@ -59,24 +60,12 @@ export interface SpecRunSources {
     ): Promise<QueryResult & { datasetId: string }>;
 }
 
-/** One source query, for Operations: what ran and how long, never values or the viewer. */
-export interface SpecQueryTiming {
-    startedAt: number;
+/** One source query, for Operations (`data_query_runs`): a dataset's table. */
+export type SpecQueryTiming = DataQueryRun & {
     sourceKind: 'dataset';
-    /** `<datasetId>/<table>`. */
-    sourceRef: string;
-    surface: 'view' | 'dashboard' | 'agent' | 'plugin_page';
-    engine: 'sqlite' | 'duckdb';
-    /** The runner's own time for the statement. */
-    readMs: number;
-    /** Compiling, running and shaping. */
-    totalMs: number;
-    rows: number;
     bytes: number;
-    outcome: 'ok' | 'error' | 'timeout' | 'too_large' | 'no_access';
-    errorCode?: string;
-    cached: boolean;
-}
+    outcome: Exclude<DataQueryOutcome, 'shape'>;
+};
 
 export interface SpecRunOptions {
     /** How long an answer is reused for the same dataset version, statement and viewer. */
@@ -157,6 +146,7 @@ export class SpecRunner {
         userId: string,
         body: SpecRunBody,
         surface: SpecQueryTiming['surface'] = 'view',
+        asker: SpecQueryTiming['asker'] = 'person',
         /** The time relative dates resolve at, when a caller fixed it (a dataset view's paged read, CB-451). */
         at?: number,
     ): Promise<SpecResult | SpecRunRefusal> {
@@ -225,7 +215,7 @@ export class SpecRunner {
         // The plan too: names, labels and windows shape the answer, and the statement doesn't hold them.
         const key = JSON.stringify([source.dataset, version, userId, compiled.sql, compiled.params, compiled.plan]);
         const timing = (
-            entry: { readMs: number; rows: number; bytes: number },
+            entry: { readMs: number; rows: number; bytes: number; truncated: boolean },
             cached: boolean,
             outcome: SpecQueryTiming['outcome'] = 'ok',
             errorCode?: string,
@@ -235,6 +225,7 @@ export class SpecRunner {
                 sourceKind: 'dataset',
                 sourceRef: `${source.dataset}/${table.name}`,
                 surface,
+                asker,
                 engine,
                 readMs: entry.readMs,
                 totalMs: Math.max(0, this.now() - started),
@@ -243,16 +234,23 @@ export class SpecRunner {
                 outcome,
                 ...(errorCode ? { errorCode } : {}),
                 cached,
+                truncated: entry.truncated,
             });
         const hit = this.cache.get(key);
         if (hit && !body.fresh && started - hit.at < this.ttl) {
-            timing({ readMs: 0, rows: hit.result.rows.length, bytes: hit.bytes }, true);
+            timing(
+                { readMs: 0, rows: hit.result.rows.length, bytes: hit.bytes, truncated: hit.result.truncated },
+                true,
+            );
             return { ...hit.result, cached: true };
         }
         const pending = this.running.get(key);
         if (pending) {
             const entry = await pending;
-            timing({ readMs: 0, rows: entry.result.rows.length, bytes: entry.bytes }, true);
+            timing(
+                { readMs: 0, rows: entry.result.rows.length, bytes: entry.bytes, truncated: entry.result.truncated },
+                true,
+            );
             return { ...entry.result, cached: true };
         }
         this.limit(this.rate, this.perMinute, userId, started);
@@ -268,7 +266,7 @@ export class SpecRunner {
                 const result = shapeResult(compiled, raw, people, this.now());
                 const entry: Entry = { at: this.now(), bytes: JSON.stringify(raw.rows).length, result };
                 this.store(key, entry);
-                timing({ readMs: raw.ms, rows: raw.rows.length, bytes: entry.bytes }, false);
+                timing({ readMs: raw.ms, rows: raw.rows.length, bytes: entry.bytes, truncated: raw.truncated }, false);
                 return entry;
             })
             .catch((error: unknown) => {
@@ -281,7 +279,8 @@ export class SpecRunner {
                           : status === 403 || status === 404
                             ? 'no_access'
                             : 'error';
-                timing({ readMs: 0, rows: 0, bytes: 0 }, false, outcome, String(status));
+                const code = error instanceof DataError && error.code ? error.code : String(status);
+                timing({ readMs: 0, rows: 0, bytes: 0, truncated: false }, false, outcome, code);
                 throw error;
             })
             .finally(() => this.running.delete(key));

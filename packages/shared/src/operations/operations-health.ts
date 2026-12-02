@@ -216,7 +216,15 @@ export interface OpsHealth extends OpsAnswer {
 }
 
 /** Health's charts: p95 per bucket. */
-export const HEALTH_METRICS = ['first_output', 'tool_duration', 'turn_queue', 'job_wait', 'schedule_late'] as const;
+export const HEALTH_METRICS = [
+    'first_output',
+    'tool_duration',
+    'turn_queue',
+    'job_wait',
+    'schedule_late',
+    // Dataset queries that ran (CB-452): answers from the cache left out.
+    'data_query',
+] as const;
 export type HealthMetric = (typeof HEALTH_METRICS)[number];
 export const HEALTH_METRIC_LABELS: Record<HealthMetric, string> = {
     first_output: 'Model time to first output',
@@ -224,6 +232,7 @@ export const HEALTH_METRIC_LABELS: Record<HealthMetric, string> = {
     turn_queue: 'Turn queue time',
     job_wait: 'Job queue wait',
     schedule_late: 'Schedule lateness',
+    data_query: 'Dataset query time',
 };
 
 /** One bucket of a health chart: the p95 of what started in it, if any. */

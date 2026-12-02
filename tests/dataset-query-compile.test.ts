@@ -768,6 +768,7 @@ describe('the cache, the rate and the timings hook', () => {
         const t = timings.at(-1)!;
         expect(Object.keys(t).sort()).toEqual(
             [
+                'asker',
                 'bytes',
                 'cached',
                 'engine',
@@ -779,6 +780,7 @@ describe('the cache, the rate and the timings hook', () => {
                 'startedAt',
                 'surface',
                 'totalMs',
+                'truncated',
             ].sort(),
         );
         expect(t).toMatchObject({

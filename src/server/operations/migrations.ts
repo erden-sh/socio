@@ -20,6 +20,13 @@ import { MODULE_IDS } from '@socio/shared/modules';
  * `cost_backends`, the app's copy of each backend's provider and model
  * (inference keeps its own tables), kept with `removedAt` after a backend
  * goes so its old turns stay priced.
+ * Version 5 (CB-452): `data_query_runs`, one row per dataset query that
+ * ran (and per minute's answers from the cache, `runs` of them): source,
+ * engine, surface, the kind of asker, times, rows, bytes, outcome and
+ * error code; never the spec's values, its rows or who asked. Read by the
+ * ETL's `data_queries` step by `seq`, the order rows were written in (a
+ * query is written when it ends, so by its start a slow one would come
+ * after its cursor), pruned after 30 days by `startedAt`.
  */
 export const operationsSchema: SchemaSet = {
     id: MODULE_IDS.operations,
@@ -65,6 +72,12 @@ export const operationsSchema: SchemaSet = {
       CREATE TABLE cost_meter_readings(id TEXT PRIMARY KEY, poolId TEXT NOT NULL, at INTEGER NOT NULL, quantity REAL NOT NULL CHECK(quantity IS NOT NULL AND quantity >= 0), unit TEXT NOT NULL CHECK(unit IS NOT NULL AND length(unit) BETWEEN 1 AND 32), unitPrice REAL CHECK(unitPrice IS NULL OR unitPrice >= 0));
       CREATE INDEX cost_meter_readings_pool ON cost_meter_readings(poolId, at);
       CREATE TABLE cost_backends(id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK(kind IS NOT NULL AND kind IN ('shared','byo')), label TEXT NOT NULL, provider TEXT NOT NULL, model TEXT, removedAt INTEGER, updatedAt INTEGER NOT NULL);`,
+        },
+        {
+            version: 5,
+            name: 'data query runs',
+            up: `CREATE TABLE data_query_runs(seq INTEGER PRIMARY KEY AUTOINCREMENT, startedAt INTEGER NOT NULL, sourceKind TEXT NOT NULL CHECK(sourceKind IS NOT NULL AND sourceKind IN ('dataset','plugin')), sourceRef TEXT NOT NULL CHECK(sourceRef IS NOT NULL AND length(sourceRef) BETWEEN 1 AND 300), surface TEXT NOT NULL CHECK(surface IS NOT NULL AND surface IN ('view','dashboard','agent','plugin_page')), asker TEXT NOT NULL CHECK(asker IS NOT NULL AND asker IN ('person','socio','plugin')), engine TEXT NOT NULL CHECK(engine IS NOT NULL AND engine IN ('sqlite','duckdb')), readMs INTEGER NOT NULL, totalMs INTEGER NOT NULL, rows INTEGER NOT NULL, bytes INTEGER, outcome TEXT NOT NULL CHECK(outcome IS NOT NULL AND outcome IN ('ok','error','timeout','too_large','shape','no_access')), errorCode TEXT CHECK(errorCode IS NULL OR length(errorCode) BETWEEN 1 AND 80), cached INTEGER NOT NULL CHECK(cached IS NOT NULL AND cached IN (0,1)), truncated INTEGER NOT NULL CHECK(truncated IS NOT NULL AND truncated IN (0,1)), runs INTEGER NOT NULL DEFAULT 1 CHECK(runs IS NOT NULL AND runs > 0));
+      CREATE INDEX data_query_runs_started ON data_query_runs(startedAt);`,
         },
     ],
 };

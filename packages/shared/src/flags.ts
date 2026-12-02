@@ -163,6 +163,20 @@ export const FLAGS = [
         removeBy: '2027-06-30',
         issue: 'CB-451',
     },
+    {
+        // CB-452: Operations → Health's Data sources panel. Dataset
+        // queries' timings are recorded and copied into the store whatever
+        // it says; it only shows the panel.
+        key: 'data-source-timings',
+        title: 'Data source timings',
+        description:
+            'Operations → Health shows how long dataset queries take, how often they fail and which sources are slowest, per engine.',
+        stage: 'dev',
+        default: false,
+        owner: 'web',
+        removeBy: '2027-06-30',
+        issue: 'CB-452',
+    },
 ] as const satisfies readonly FlagDefinition[];
 
 export type FlagKey = (typeof FLAGS)[number]['key'];

@@ -2,6 +2,7 @@ import type { Context, Hono } from 'hono';
 
 import type { AppEnv } from '@socio/foundation/http/app-env';
 import { OPS_PAGE_LIMIT, type CursorPage, type OpsStatus } from '@socio/shared/operations/operations';
+import type { OpsDataSources } from '@socio/shared/operations/operations-data-sources';
 import {
     HEALTH_METRICS,
     type HealthLive,
@@ -33,7 +34,8 @@ type PageOf = (cursor: string | undefined, limit: string | undefined) => OpsPage
 
 /**
  * Operations → Health's API (CB-192), on the module's routes: the
- * numbers (`/operations/health`), a metric's p95 per bucket, and three
+ * numbers (`/operations/health`), dataset queries' timings
+ * (`/operations/health/data-sources`, CB-452), a metric's p95 per bucket, and three
  * cursor-paged lists. The store's numbers come through the `OpsReader`;
  * backups and the analytics process's own state are read live in the
  * app (cheap reads: files), not from the
@@ -68,6 +70,20 @@ export function healthRoutes(
             window: read.scope.window,
             facts,
             live: now,
+        });
+    });
+
+    // Dataset queries' timings (CB-452): sources and engines, no one's id,
+    // so not on the access log; the whole workspace's, whatever the filters.
+    app.get('/operations/health/data-sources', async (c) => {
+        const read = await scopeOf(c);
+        if ('refused' in read) {
+            return read.refused;
+        }
+        return c.json<OpsDataSources>({
+            status: read.status,
+            window: read.scope.window,
+            facts: await reader.dataSources(read.scope),
         });
     });
 

@@ -38,12 +38,18 @@ async function addCalendar(duck: DuckDBConnection, from: number, to: number, tim
     );
 }
 
+/** What a recompute covers: turns and messages (`r_hourly`, `r_daily`), dataset queries (CB-452). */
+export type RollupPart = 'turns' | 'data_queries';
+const ALL_PARTS: readonly RollupPart[] = ['turns', 'data_queries'];
+
 /** The oldest and newest fact times, if there are facts. */
 async function factSpan(duck: DuckDBConnection) {
     const [span] = await rows<{ lo: number | null; hi: number | null }>(
         duck,
-        `SELECT least((SELECT min(started_at) FROM f_turn), (SELECT min(sent_at) FROM f_message)) AS lo,
-      greatest((SELECT max(started_at) FROM f_turn), (SELECT max(sent_at) FROM f_message)) AS hi`,
+        `SELECT least((SELECT min(started_at) FROM f_turn), (SELECT min(sent_at) FROM f_message),
+        (SELECT min(started_at) FROM f_data_query)) AS lo,
+      greatest((SELECT max(started_at) FROM f_turn), (SELECT max(sent_at) FROM f_message),
+        (SELECT max(started_at) FROM f_data_query)) AS hi`,
     );
     return span?.lo == null || span.hi == null ? undefined : { lo: span.lo, hi: span.hi };
 }
@@ -58,6 +64,7 @@ export async function syncRollups(
     duck: DuckDBConnection,
     settings: RollupSettings,
     touched?: { lo: number; hi: number },
+    parts: readonly RollupPart[] = ['turns'],
 ) {
     const known = await meta(duck);
     const span = await factSpan(duck);
@@ -70,6 +77,8 @@ export async function syncRollups(
         await duck.run('DELETE FROM d_calendar');
         await duck.run('DELETE FROM r_hourly');
         await duck.run('DELETE FROM r_daily');
+        await duck.run('DELETE FROM r_data_query_hourly');
+        await duck.run('DELETE FROM r_data_query_daily');
         const from = Math.floor(want.lo / DAY) * DAY;
         const to = want.hi + AHEAD;
         await addCalendar(duck, from, to, settings.timeZone);
@@ -99,13 +108,14 @@ export async function syncRollups(
     const kept = Number(known.hourly_from);
     if (keep !== kept) {
         await duck.run('DELETE FROM r_hourly WHERE hour_at < $1', [keep]);
+        await duck.run('DELETE FROM r_data_query_hourly WHERE hour_at < $1', [keep]);
         await setMeta(duck, 'hourly_from', String(keep));
         if (keep < kept && span) {
             await recompute(duck, keep, Math.min(kept, span.hi));
         }
     }
     if (touched) {
-        await recompute(duck, touched.lo, touched.hi);
+        await recompute(duck, touched.lo, touched.hi, parts);
     }
 }
 
@@ -135,7 +145,12 @@ const FACT_ROWS = `SELECT started_at AS ts, socio_id, source,
  * instant in `lo`..`hi`, from the facts: delete and insert per bucket, so
  * running it again changes nothing.
  */
-export async function recompute(duck: DuckDBConnection, lo: number, hi: number) {
+export async function recompute(
+    duck: DuckDBConnection,
+    lo: number,
+    hi: number,
+    parts: readonly RollupPart[] = ALL_PARTS,
+) {
     const [keys] = await rows<{
         hour_lo: number | null;
         hour_hi: number | null;
@@ -164,6 +179,14 @@ export async function recompute(duck: DuckDBConnection, lo: number, hi: number) 
     );
     const start = span?.start ?? lo;
     const end = span?.end ?? Number.MAX_SAFE_INTEGER;
+    const hourLo = Math.max(keys.hour_lo ?? 0, Number(keys.hourly_from ?? 0));
+    const hourHi = keys.hour_hi ?? 0;
+    if (parts.includes('data_queries')) {
+        await recomputeDataQueries(duck, { start, end, dayLo: keys.day_lo, dayHi: keys.day_hi, hourLo, hourHi });
+    }
+    if (!parts.includes('turns')) {
+        return;
+    }
     await duck.run('DELETE FROM r_daily WHERE day_at BETWEEN $1 AND $2', [keys.day_lo, keys.day_hi]);
     await duck.run(
         `INSERT INTO r_daily
@@ -175,8 +198,6 @@ export async function recompute(duck: DuckDBConnection, lo: number, hi: number) 
     GROUP BY c.day_at, f.socio_id, f.source, f.person_id`,
         [start, end, keys.day_lo, keys.day_hi],
     );
-    const hourLo = Math.max(keys.hour_lo ?? 0, Number(keys.hourly_from ?? 0));
-    const hourHi = keys.hour_hi ?? 0;
     if (hourHi < hourLo) {
         return;
     }
@@ -189,5 +210,46 @@ export async function recompute(duck: DuckDBConnection, lo: number, hi: number) 
     WHERE c.hour_at BETWEEN $3 AND $4
     GROUP BY c.hour_at, f.socio_id, f.source, f.person_id`,
         [start, end, hourLo, hourHi],
+    );
+}
+
+/**
+ * Dataset queries' rollups (CB-452), per bucket, source and engine: the
+ * queries that ran and their p50 and p95 (nearest rank, as Health's), the
+ * answers from the cache, failures and timeouts, and the largest answer.
+ * Recomputed whole per bucket, as the turns' are.
+ */
+async function recomputeDataQueries(
+    duck: DuckDBConnection,
+    b: { start: number; end: number; dayLo: number; dayHi: number; hourLo: number; hourHi: number },
+) {
+    const measures = (bucket: string) => `${bucket}, f.source_ref, f.engine,
+      COALESCE(sum(f.runs) FILTER (WHERE NOT f.cached), 0)::INTEGER,
+      COALESCE(sum(f.runs) FILTER (WHERE f.cached), 0)::INTEGER,
+      COALESCE(sum(f.runs) FILTER (WHERE f.outcome <> 'ok'), 0)::INTEGER,
+      COALESCE(sum(f.runs) FILTER (WHERE f.outcome = 'timeout'), 0)::INTEGER,
+      quantile_disc(f.total_ms, 0.5) FILTER (WHERE NOT f.cached)::BIGINT,
+      quantile_disc(f.total_ms, 0.95) FILTER (WHERE NOT f.cached)::BIGINT,
+      max(f.rows)::BIGINT, max(f.bytes)::BIGINT`;
+    const facts = `(SELECT * FROM f_data_query WHERE started_at >= $1 AND started_at < $2) f
+      ASOF JOIN d_calendar c ON f.started_at >= c.utc_at`;
+    await duck.run('DELETE FROM r_data_query_daily WHERE day_at BETWEEN $1 AND $2', [b.dayLo, b.dayHi]);
+    await duck.run(
+        `INSERT INTO r_data_query_daily
+    SELECT ${measures('c.day_at, any_value(c.week_at), any_value(c.month_at)')}
+    FROM ${facts} WHERE c.day_at BETWEEN $3 AND $4
+    GROUP BY c.day_at, f.source_ref, f.engine`,
+        [b.start, b.end, b.dayLo, b.dayHi],
+    );
+    if (b.hourHi < b.hourLo) {
+        return;
+    }
+    await duck.run('DELETE FROM r_data_query_hourly WHERE hour_at BETWEEN $1 AND $2', [b.hourLo, b.hourHi]);
+    await duck.run(
+        `INSERT INTO r_data_query_hourly
+    SELECT ${measures('c.hour_at')}
+    FROM ${facts} WHERE c.hour_at BETWEEN $3 AND $4
+    GROUP BY c.hour_at, f.source_ref, f.engine`,
+        [b.start, b.end, b.hourLo, b.hourHi],
     );
 }

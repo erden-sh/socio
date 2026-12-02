@@ -27,7 +27,7 @@ import { ianaTimeZone } from '@socio/shared/time-zone';
 import type { ActorActionsShape, ActorsShape } from '../actors/contract.js';
 import type { SpacesShape } from '../workspace/contract.js';
 
-import { type AgentActor, type DataActor, type DataCountersShape } from './contract.js';
+import { type AgentActor, type DataActor, type DataCountersShape, type DataQueryTimingsShape } from './contract.js';
 import { dataView } from './data-views.js';
 import { APPROVAL_HEADER, DataAuthority, OBO_HEADER } from './obo.js';
 import { BatchExpectationError } from './query-runner.js';
@@ -57,6 +57,8 @@ export type DataRoutesPlatform = {
     readonly counters: DataCountersShape;
     /** Whether a flag is on for a person: the dataset views' routes need `dataset-views`. */
     readonly flags: FlagGate;
+    /** Where query spec runs' timings go (Operations' `data_query_runs`, CB-452); none records nothing. */
+    readonly timings?: DataQueryTimingsShape;
 };
 
 /**
@@ -591,7 +593,9 @@ export function dataRoutes(
     // SQLite through the data space's read-only query, DuckDB (analytical
     // tables, CB-452) in the analytics process; a spec with problems answers
     // 400 with every one of them.
-    const specs = new SpecRunner(space);
+    // Each run's timings, off its path: the port only queues them (CB-452).
+    const timings = platform.timings;
+    const specs = new SpecRunner(space, timings ? { onQuery: (run) => timings.record(run) } : {});
     app.post(
         '/data/specs/run',
         userOnly,
