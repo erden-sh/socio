@@ -190,5 +190,5 @@ export const DUCKDB: Dialect = {
     },
     same: (a, b) => `${a} IS NOT DISTINCT FROM ${b}`,
     real: (x) => `CAST(${x} AS DOUBLE)`,
-    orderTerm: (term) => (/ DESC$/.test(term) ? `${term} NULLS LAST` : `${term} NULLS FIRST`),
+    orderTerm: (term) => (term.endsWith(' DESC') ? `${term} NULLS LAST` : `${term} NULLS FIRST`),
 };
