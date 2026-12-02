@@ -180,12 +180,12 @@ async function storedPages(): Promise<ViewPages> {
     return createViewPages({ db: s.db, fetch: s.authed });
 }
 
-function reader(source: ViewSource, pages: ViewPages | null, timeZone = 'America/New_York') {
+function reader(source: ViewSource, pages: ViewPages | null, timeZone = 'America/New_York', viewId = VIEW.id) {
     const made = createViewReader({
         source,
         pages,
         ref: REF,
-        viewId: VIEW.id,
+        viewId,
         timeZone,
         request: (view, layout) => firstRequest(view, layout, null),
         now: () => 1_800_000_000_000,
@@ -393,6 +393,62 @@ describe('stored pages and reconcile', () => {
         expect(gone.state()).toMatchObject({ page: null, error: { kind: 'gone' } });
         await pages.flush();
         expect(await pages.read(REF, VIEW.id)).toBeNull();
+    });
+});
+
+describe('losing the dataset', () => {
+    const refused = (kind: 'gone' | 'refused', code: string) => () =>
+        Promise.reject(new ViewSourceError(kind, 'server text', kind === 'gone' ? 404 : 403, code));
+
+    async function twoViewsStored() {
+        const pages = await storedPages();
+        const server = pagingServer(30);
+        for (const viewId of [VIEW.id, 'v_other']) {
+            const made = reader(server.source, pages, 'America/New_York', viewId);
+            await made.open();
+            made.close();
+        }
+        await pages.flush();
+        expect(await pages.read(REF, 'v_other')).not.toBeNull();
+        expect(await pages.readList(REF)).not.toBeNull();
+        return { pages, server };
+    }
+
+    it('drops every stored view of a dataset the person no longer reads, the list too, and shows none', async () => {
+        const { pages, server } = await twoViewsStored();
+        const revoked = reader({ ...server.source, definition: refused('gone', 'dataspace.dataset_not_found') }, pages);
+        await revoked.open();
+        expect(revoked.state()).toMatchObject({
+            list: null,
+            definition: null,
+            page: null,
+            from: 'none',
+            error: { kind: 'gone', code: 'dataspace.dataset_not_found' },
+        });
+        await pages.flush();
+        expect(await pages.read(REF, VIEW.id)).toBeNull();
+        expect(await pages.read(REF, 'v_other')).toBeNull();
+        expect(await pages.readList(REF)).toBeNull();
+    });
+
+    it('drops the dataset on a 403 too, clearing the rows shown', async () => {
+        const { pages, server } = await twoViewsStored();
+        const refusedRead = reader({ ...server.source, list: refused('refused', 'read_only') }, pages);
+        await refusedRead.open();
+        expect(refusedRead.state()).toMatchObject({ page: null, list: null, error: { kind: 'refused' } });
+        await pages.flush();
+        expect(await pages.read(REF, 'v_other')).toBeNull();
+    });
+
+    it('drops only the view itself when the view alone was deleted', async () => {
+        const { pages, server } = await twoViewsStored();
+        const gone = reader({ ...server.source, definition: refused('gone', 'dataspace.view_not_found') }, pages);
+        await gone.open();
+        expect(gone.state()).toMatchObject({ page: null, error: { kind: 'gone' } });
+        await pages.flush();
+        expect(await pages.read(REF, VIEW.id)).toBeNull();
+        expect(await pages.read(REF, 'v_other')).not.toBeNull();
+        expect(await pages.readList(REF)).not.toBeNull();
     });
 });
 

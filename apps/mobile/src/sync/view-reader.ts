@@ -119,6 +119,16 @@ const asError = (error: unknown) =>
         ? error
         : new ViewSourceError('failed', error instanceof Error ? error.message : String(error));
 
+/** The view's own 404: the view was deleted, the dataset still reads. */
+const VIEW_GONE = 'dataspace.view_not_found';
+
+/**
+ * A read that says the person lost the dataset: a 403, or a 404 the data routes coded for anything
+ * but the view itself (`dataspace.dataset_not_found`, a table gone). Its stored views all go.
+ */
+export const lostDataset = (error: Pick<ViewSourceError, 'kind' | 'code'>) =>
+    error.kind === 'refused' || (error.kind === 'gone' && error.code !== VIEW_GONE);
+
 /** Rows the same as keyed: one key per group (a multi-value row comes once per group). */
 const rowId = (row: ViewRow) => `${row.group ?? ''}\u0000${row.key}`;
 
@@ -415,8 +425,13 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
             return;
         }
         const failed = asError(error);
-        if (failed.kind === 'gone' && pages !== null && state.viewId !== null) {
-            pages.drop(ref, state.viewId).catch(onError);
+        if (lostDataset(failed)) {
+            // The person no longer reads the dataset: every view of it goes, and nothing of it shows.
+            pages?.dropDataset(ref.datasetId).catch(onError);
+            set({ list: null, definition: null, page: null, from: 'none', storedAt: null, reconciled: null });
+        } else if (failed.kind === 'gone' && state.viewId !== null) {
+            // This view alone was deleted.
+            pages?.drop(ref, state.viewId).catch(onError);
             set({ page: null, from: 'none', storedAt: null });
         }
         if (failed.kind === 'analytical') {
@@ -585,7 +600,7 @@ export async function readViewList(
         if (pages === null || failed.kind === 'not-served') {
             return { list: null, from: 'none', storedAt: null, error: failed };
         }
-        if (failed.kind === 'gone' || failed.kind === 'refused') {
+        if (lostDataset(failed)) {
             await pages.dropDataset(ref.datasetId);
             return { list: null, from: 'none', storedAt: null, error: failed };
         }
