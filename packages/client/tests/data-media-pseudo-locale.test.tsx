@@ -65,7 +65,14 @@ const inlined = new Set(
 // the fetch below serves. Only these, named here rather than worked out
 // from route-namespaces.json, so a namespace a route should inline but
 // doesn't stays missing, and its keys show.
-const ON_DEMAND = ['dataspace.dialogs', 'dataspace.fields', 'dataspace.retention', 'media.dialogs', 'media.preview'];
+const ON_DEMAND = [
+    'dataspace.dialogs',
+    'dataspace.fields',
+    'dataspace.retention',
+    'dataspace.views',
+    'media.dialogs',
+    'media.preview',
+];
 // Also served: what other modules load on demand on these pages (the
 // header's connection badge, the Report issue dialog, the shared delete
 // confirmation's Cancel), so they never show keys whenever they come.

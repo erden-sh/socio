@@ -1,0 +1,512 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+import type { FilterNode, QueryGroup, QuerySort } from '@socio/shared/dataset-query/spec';
+import {
+    diffViews,
+    type FieldDisplay,
+    type ViewConflict,
+    type ViewDefinitionResponse,
+    type ViewListResponse,
+    type ViewRowsPage,
+    type ViewSummary,
+} from '@socio/shared/dataset-views/contract';
+import type { ViewDefinition } from '@socio/shared/dataset-views/definition';
+
+import { ConflictDialog } from '../src/modules/dataspace/views/ConflictDialog';
+import { TableView } from '../src/modules/dataspace/views/TableView';
+import { fieldEntries, filterFrom, readFilter } from '../src/modules/dataspace/views/view-model';
+import { FieldsEditor, FilterEditor, GroupEditor, SortEditor } from '../src/modules/dataspace/views/ViewEditors';
+import { ViewSwitcher } from '../src/modules/dataspace/views/ViewSwitcher';
+
+// The table view of a dataset (CB-451, step 8): the view switcher,
+// the filter, sort, grouping and fields editors built on the query spec,
+// typed read-only cells, keyset paging, personal drafts, Save and Save as
+// new view, and the conflict dialog of decision 3.
+declare global {
+    var IS_REACT_ACT_ENVIRONMENT: boolean;
+}
+
+const field = (name: string, patch: Partial<FieldDisplay> = {}): FieldDisplay => ({
+    field: name,
+    label: name[0]!.toUpperCase() + name.slice(1),
+    kind: 'text',
+    fallback: 'text',
+    editable: true,
+    required: false,
+    isKey: false,
+    settings: {},
+    ...patch,
+});
+const FIELDS: FieldDisplay[] = [
+    field('id', { kind: 'id', isKey: true, editable: false }),
+    field('title'),
+    field('stage', {
+        kind: 'select',
+        settings: {
+            options: [
+                { id: 'open', label: 'Open', color: 'blue' },
+                { id: 'won', label: 'Won', color: 'green' },
+            ],
+        },
+    }),
+    field('amount', { kind: 'currency', fallback: 'number', settings: { currency: 'USD' } }),
+    field('done', { kind: 'checkbox', fallback: 'number' }),
+    field('due', { kind: 'date' }),
+];
+const view = (patch: Partial<ViewDefinition> = {}): ViewDefinition => ({
+    schema: 1,
+    id: 'v1',
+    dataset: 'd1',
+    table: 'deals',
+    name: 'Pipeline',
+    layout: 'table',
+    query: {},
+    fields: [{ field: 'title' }, { field: 'stage' }, { field: 'amount' }, { field: 'done' }],
+    options: {},
+    visibility: 'dataset',
+    version: 3,
+    ...patch,
+});
+const VIEWS: ViewSummary[] = [
+    { id: 'default', name: 'All rows', layout: 'table', visibility: 'dataset', version: 0, hasDraft: false },
+    { id: 'mine', name: 'My deals', layout: 'table', visibility: 'personal', version: 1, hasDraft: true },
+    { id: 'v1', name: 'Pipeline', layout: 'table', visibility: 'dataset', version: 3, hasDraft: false },
+];
+
+let root: Root;
+let host: HTMLElement;
+
+beforeEach(() => {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+});
+afterEach(() => {
+    act(() => root.unmount());
+    host.remove();
+    document.body.innerHTML = '';
+    vi.unstubAllGlobals();
+});
+
+async function until(check: () => boolean, what: string) {
+    for (let i = 0; i < 200; i++) {
+        if (check()) {
+            return;
+        }
+        await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
+    }
+    throw new Error(`Timed out waiting for ${what}: ${document.body.textContent}`);
+}
+const render = (node: React.ReactNode) => act(() => root.render(node));
+const control = <T extends HTMLElement>(label: string, within: ParentNode = document) =>
+    within.querySelector<T>(`[aria-label="${label}"]`)!;
+const type = (element: HTMLInputElement | HTMLSelectElement, value: string) =>
+    act(() => {
+        const proto = element instanceof HTMLSelectElement ? HTMLSelectElement : HTMLInputElement;
+        Object.getOwnPropertyDescriptor(proto.prototype, 'value')!.set!.call(element, value);
+        element.dispatchEvent(new Event(element instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
+    });
+const click = (element: Element) => act(() => (element as HTMLElement).click());
+const button = (text: string, within: ParentNode = document) =>
+    [...within.querySelectorAll('button')].find(
+        (item) => item.textContent?.trim() === text || item.getAttribute('aria-label') === text,
+    );
+const key = (element: Element, name: string, init: KeyboardEventInit = {}) =>
+    act(() => {
+        element.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, ...init }));
+    });
+
+it('lists the default view, shared views, then the person’s own, and moves between them by keyboard', () => {
+    const chosen: string[] = [];
+    render(<ViewSwitcher views={VIEWS} current="default" label="Views of deals" onSelect={(id) => chosen.push(id)} />);
+    const tabs = [...host.querySelectorAll<HTMLElement>('[role="tab"]')];
+    expect(control('Views of deals', host).getAttribute('role')).toBe('tablist');
+    expect(tabs.map((tab) => tab.dataset.viewId)).toEqual(['default', 'v1', 'mine']);
+    expect(tabs[0]!.textContent).toBe('All rows');
+    expect(tabs[0]!.getAttribute('aria-selected')).toBe('true');
+    expect(tabs.map((tab) => tab.tabIndex)).toEqual([0, -1, -1]);
+    // The personal view is marked as only theirs, and as changed for them.
+    expect(tabs[2]!.textContent).toContain('(only you)');
+    expect(tabs[2]!.querySelector('[data-part="draft-mark"]')).not.toBeNull();
+    key(tabs[0]!, 'ArrowRight');
+    key(tabs[0]!, 'End');
+    key(tabs[0]!, 'ArrowLeft');
+    click(tabs[1]!);
+    expect(chosen).toEqual(['v1', 'mine', 'mine', 'v1']);
+});
+
+it('builds a filter from finished conditions only, by each field’s kind', () => {
+    const changes: Array<FilterNode | undefined> = [];
+    render(<FilterEditor filter={undefined} fields={FIELDS} users={{}} onChange={(f) => changes.push(f)} />);
+    expect(host.textContent).toContain('No filter');
+    click(button('Add condition', host)!);
+    // A text condition without its value doesn't reach the view yet.
+    expect(changes).toEqual([]);
+    type(control<HTMLSelectElement>('Field of condition 1', host), 'stage');
+    expect([...control<HTMLSelectElement>('Operator of condition 1', host).options].map((o) => o.textContent)).toEqual([
+        'is',
+        'is not',
+        'is any of',
+        'is none of',
+        'is empty',
+        'is not empty',
+    ]);
+    // A select's value is one of its options.
+    type(control<HTMLSelectElement>('Value of condition 1', host), 'won');
+    expect(changes.at(-1)).toEqual({ all: [{ field: 'stage', op: 'is', value: 'won' }] });
+    click(button('Add condition', host)!);
+    type(control<HTMLSelectElement>('Field of condition 2', host), 'amount');
+    type(control<HTMLSelectElement>('Operator of condition 2', host), 'gte');
+    type(control<HTMLInputElement>('Value of condition 2', host), '100');
+    expect(changes.at(-1)).toEqual({
+        all: [
+            { field: 'stage', op: 'is', value: 'won' },
+            { field: 'amount', op: 'gte', value: 100 },
+        ],
+    });
+    type(host.querySelector<HTMLSelectElement>('[data-slot="filter-editor"] label select')!, 'any');
+    expect(changes.at(-1)).toMatchObject({ any: [{ field: 'stage' }, { field: 'amount' }] });
+    click(button('Remove condition 1', host)!);
+    expect(changes.at(-1)).toEqual({ any: [{ field: 'amount', op: 'gte', value: 100 }] });
+});
+
+it('leaves a filter with groups inside it, or from a newer version, as it is', () => {
+    const nested: FilterNode = {
+        all: [{ field: 'title', op: 'contains', value: 'a' }, { any: [{ field: 'done', op: 'is', value: true }] }],
+    };
+    expect(readFilter(nested)).toEqual({ nested: true });
+    render(<FilterEditor filter={nested} fields={FIELDS} users={{}} onChange={() => {}} />);
+    expect(host.querySelector('[data-slot="filter-read-only"]')!.textContent).toContain('groups of conditions');
+    expect(button('Add condition', host)).toBeUndefined();
+    render(<FilterEditor filter={undefined} fields={FIELDS} users={{}} readOnly onChange={() => {}} />);
+    expect(host.textContent).toContain('Filter set in a newer version');
+    expect(filterFrom('all', [{ field: 'title', op: 'contains' }])).toBeUndefined();
+});
+
+it('edits sorts and the grouping', () => {
+    const sorts: QuerySort[][] = [];
+    render(<SortEditor sort={[]} fields={FIELDS} onChange={(s) => sorts.push(s)} />);
+    click(button('Add sort', host)!);
+    expect(sorts.at(-1)).toEqual([{ field: 'id', dir: 'asc' }]);
+    render(<SortEditor sort={[{ field: 'due', dir: 'asc' }]} fields={FIELDS} onChange={(s) => sorts.push(s)} />);
+    type(control<HTMLSelectElement>('Direction of sort 1', host), 'desc');
+    expect(sorts.at(-1)).toEqual([{ field: 'due', dir: 'desc' }]);
+    click(button('Remove sort 1', host)!);
+    expect(sorts.at(-1)).toEqual([]);
+
+    const groups: Array<QueryGroup | undefined> = [];
+    render(<GroupEditor group={undefined} fields={FIELDS} onChange={(g) => groups.push(g)} />);
+    const by = host.querySelector<HTMLSelectElement>('[data-slot="group-editor"] select')!;
+    // Checkbox, select, date and key fields group; a field of an unknown kind doesn't.
+    expect([...by.options].map((o) => o.value)).toEqual(['', 'id', 'title', 'stage', 'amount', 'done', 'due']);
+    type(by, 'due');
+    expect(groups.at(-1)).toEqual({ field: 'due', bucket: 'month' });
+    render(<GroupEditor group={{ field: 'due', bucket: 'month' }} fields={FIELDS} onChange={(g) => groups.push(g)} />);
+    type(host.querySelectorAll<HTMLSelectElement>('[data-slot="group-editor"] select')[1]!, 'year');
+    expect(groups.at(-1)).toEqual({ field: 'due', bucket: 'year' });
+});
+
+it('shows, hides and orders fields, the unlisted ones last and hidden', () => {
+    const entries = fieldEntries(view(), FIELDS);
+    expect(entries.map((e) => [e.field, !!e.hidden])).toEqual([
+        ['title', false],
+        ['stage', false],
+        ['amount', false],
+        ['done', false],
+        ['id', true],
+        ['due', true],
+    ]);
+    const changes: Array<typeof entries> = [];
+    render(<FieldsEditor entries={entries} fields={FIELDS} onChange={(next) => changes.push(next)} />);
+    click(button('Move Stage up', host)!);
+    expect(
+        changes
+            .at(-1)!
+            .map((e) => e.field)
+            .slice(0, 2),
+    ).toEqual(['stage', 'title']);
+    click(host.querySelectorAll<HTMLInputElement>('[data-slot="fields-editor"] input')[5]!);
+    expect(changes.at(-1)!.find((e) => e.field === 'due')).toEqual({ field: 'due' });
+    expect(button('Move Title up', host)!.disabled).toBe(true);
+});
+
+it('shows a conflict part by part and offers the three choices', async () => {
+    const mine = view({ query: { sort: [{ field: 'due', dir: 'asc' }] }, fields: [{ field: 'title' }] });
+    const theirs = view({
+        name: 'Pipeline 2026',
+        version: 4,
+        query: { filter: { field: 'stage', op: 'is', value: 'won' } },
+        fields: [{ field: 'title' }, { field: 'amount' }],
+    });
+    const conflict: ViewConflict = {
+        error: 'Someone saved this view since you opened it.',
+        code: 'view_conflict',
+        current: theirs,
+        diff: diffViews(mine, theirs),
+        savedBy: 'bob',
+        savedAt: Date.UTC(2026, 10, 30, 15, 0),
+        users: { bob: { name: 'Bob', avatar: null, active: true } },
+    };
+    const chosen: string[] = [];
+    render(
+        <ConflictDialog
+            conflict={conflict}
+            fields={FIELDS}
+            onKeepMine={() => chosen.push('keep')}
+            onTakeTheirs={() => chosen.push('take')}
+            onSaveAsNew={() => chosen.push('new')}
+            onClose={() => chosen.push('close')}
+        />,
+    );
+    await until(() => !!document.querySelector('[data-slot="view-conflict"]'), 'the dialog');
+    const dialog = document.querySelector('[data-slot="view-conflict"]')!;
+    expect(dialog.textContent).toContain('Someone saved this view');
+    expect(dialog.textContent).toContain('Bob saved it');
+    const row = (part: string) =>
+        [...dialog.querySelector(`tr[data-part="${part}"]`)!.querySelectorAll('th, td')].map((c) => c.textContent);
+    expect(row('name')).toEqual(['Name', 'Pipeline', 'Pipeline 2026']);
+    expect(row('filter')).toEqual(['Filter', 'None', 'Stage is won']);
+    expect(row('sort')).toEqual(['Sort', 'Due ascending', 'None']);
+    expect(dialog.querySelector('[data-slot="conflict-fields"]')!.textContent).toBe(
+        'Amount: hidden in yours, shown in theirs.',
+    );
+    click(button('Keep mine', dialog)!);
+    click(button('Take theirs', dialog)!);
+    click(button('Save mine as a new view', dialog)!);
+    expect(chosen).toEqual(['keep', 'take', 'new']);
+});
+
+// The whole view against stubbed view routes ------------------------------------
+
+let calls: Array<{ method: string; path: string; body?: Record<string, unknown> }>;
+let replies: Record<string, Array<{ status: number; body: unknown }>>;
+
+const page = (patch: Partial<ViewRowsPage>): ViewRowsPage => ({
+    schema: 1,
+    viewId: 'v1',
+    viewVersion: 3,
+    draftUsed: false,
+    datasetToken: 'g1.5',
+    fields: FIELDS.filter((f) => ['title', 'stage', 'amount', 'done'].includes(f.field)),
+    compact: ['title'],
+    rows: [],
+    users: {},
+    files: {},
+    next: null,
+    truncated: false,
+    at: 1,
+    ...patch,
+});
+const row = (n: number) => ({
+    key: JSON.stringify(`k${n}`),
+    stamp: `g1.${n}`,
+    values: { title: `Deal ${n}`, stage: n % 2 ? 'won' : 'gone', amount: n * 1000, done: n % 2 },
+});
+
+function stubRoutes() {
+    calls = [];
+    const list: ViewListResponse = {
+        schema: 1,
+        dataset: { id: 'd1', name: 'Sales', spaceId: 's1', version: 1 },
+        table: { name: 'deals', title: 'deals', hasKey: true, analytical: false },
+        rights: { read: true, write: true, saveShared: true },
+        fields: FIELDS,
+        views: VIEWS,
+        lastUsedViewId: 'v1',
+    };
+    const definition: ViewDefinitionResponse = { schema: 1, view: view(), skipped: [], fields: FIELDS };
+    replies = {
+        'GET /api/data/datasets/d1/tables/deals/views': [{ status: 200, body: list }],
+        'GET /api/data/datasets/d1/tables/deals/views/v1': [{ status: 200, body: definition }],
+        'POST /api/data/datasets/d1/tables/deals/views/v1/rows': [
+            { status: 200, body: page({ rows: [row(1), row(2)], next: 'c.1', totals: { amount: 3000 } }) },
+            { status: 200, body: page({ rows: [row(3)] }) },
+        ],
+    };
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+        const url = new URL(input, 'http://app.test');
+        const method = init?.method ?? 'GET';
+        calls.push({ method, path: url.pathname, ...(init?.body ? { body: JSON.parse(String(init.body)) } : {}) });
+        const queue = replies[`${method} ${url.pathname}`];
+        const reply = (queue && queue.length > 1 ? queue.shift() : queue?.[0]) ?? { status: 200, body: { ok: true } };
+        return new Response(JSON.stringify(reply.body), {
+            status: reply.status,
+            headers: { 'Content-Type': 'application/json' },
+        });
+    });
+}
+
+it('opens the last-used view with typed read-only cells, pages by cursor and moves by keyboard', async () => {
+    stubRoutes();
+    render(<TableView datasetId="d1" table="deals" />);
+    await until(() => !!host.querySelector('table[aria-label="Pipeline: rows of deals"] tbody tr[data-key]'), 'rows');
+    const table = host.querySelector('table[aria-label="Pipeline: rows of deals"]')!;
+    expect([...table.querySelectorAll('thead th')].map((th) => [th.textContent, th.getAttribute('scope')])).toEqual([
+        ['Title', 'col'],
+        ['Stage', 'col'],
+        ['Amount', 'col'],
+        ['Done', 'col'],
+    ]);
+    const cells = () =>
+        [...table.querySelectorAll('tbody tr[data-key]')].map((tr) =>
+            [...tr.querySelectorAll('td')].map((td) => td.textContent),
+        );
+    // Through formatCell: an option's label, an unknown option, a currency, a checkbox.
+    expect(cells()).toEqual([
+        ['Deal 1', 'Won', '$1,000.00', 'Yes'],
+        ['Deal 2', 'Unknown option', '$2,000.00', 'No'],
+    ]);
+    expect(table.querySelector('tfoot')!.textContent).toContain('$3,000.00');
+    // Read-only: nothing to type into.
+    expect(table.querySelector('input, textarea, [contenteditable]')).toBeNull();
+    const rowsRead = calls.filter((c) => c.path.endsWith('/rows'));
+    expect(rowsRead[0]!.body).toEqual({ schema: 1 });
+    expect(host.querySelector('[data-slot="view-count"]')!.textContent).toBe('2 rows shown, more below');
+
+    // One cell is the tab stop; arrows move it.
+    const first = table.querySelector<HTMLElement>('[data-cell="0:0"]')!;
+    expect(first.tabIndex).toBe(0);
+    act(() => first.focus());
+    key(first, 'ArrowDown');
+    expect(document.activeElement).toBe(table.querySelector('[data-cell="1:0"]'));
+    key(document.activeElement!, 'End');
+    expect(document.activeElement).toBe(table.querySelector('[data-cell="1:3"]'));
+    key(document.activeElement!, 'Home', { ctrlKey: true });
+    expect(document.activeElement).toBe(first);
+
+    click(button('Load more', host)!);
+    await until(() => cells().length === 3, 'the next page');
+    expect(calls.filter((c) => c.path.endsWith('/rows'))[1]!.body).toEqual({ schema: 1, cursor: 'c.1' });
+    expect(button('Load more', host)).toBeUndefined();
+    expect(host.querySelector('[data-slot="view-count"]')!.textContent).toBe('3 rows');
+});
+
+it('keeps an edit as a draft, and on a conflict keeps mine over the version now saved', async () => {
+    stubRoutes();
+    render(<TableView datasetId="d1" table="deals" />);
+    await until(() => !!host.querySelector('tbody tr[data-key]'), 'rows');
+    // An edit made through the Fields editor (as its popover would).
+    click(button('Fields', host)!);
+    await until(() => !!document.querySelector('[data-slot="fields-editor"]'), 'the fields editor');
+    replies['PUT /api/data/datasets/d1/tables/deals/views/v1/draft'] = [
+        {
+            status: 200,
+            body: { schema: 1, draft: { definition: view(), baseVersion: 3, updatedAt: 2 } },
+        },
+    ];
+    click(button('Move Stage up')!);
+    await until(() => calls.some((c) => c.method === 'PUT' && c.path.endsWith('/draft')), 'the draft');
+    const draft = calls.find((c) => c.method === 'PUT' && c.path.endsWith('/draft'))!;
+    expect(draft.body).toMatchObject({ schema: 1, baseVersion: 3 });
+    expect((draft.body!.definition as ViewDefinition).fields.slice(0, 2).map((f) => f.field)).toEqual([
+        'stage',
+        'title',
+    ]);
+    await until(() => !!host.querySelector('[data-slot="draft-bar"]'), 'the draft bar');
+    expect(host.querySelector('[data-slot="draft-bar"]')!.textContent).toContain('Save for everyone, or reset.');
+
+    const current = view({ name: 'Pipeline 2026', version: 4 });
+    replies['PUT /api/data/datasets/d1/tables/deals/views/v1'] = [
+        {
+            status: 409,
+            body: {
+                error: 'Someone saved this view since you opened it.',
+                code: 'view_conflict',
+                current,
+                diff: diffViews(view(), current),
+                savedBy: 'bob',
+                savedAt: 5,
+                users: { bob: { name: 'Bob', avatar: null, active: true } },
+            } satisfies ViewConflict,
+        },
+        { status: 200, body: { schema: 1, view: { ...view(), version: 5 } } },
+    ];
+    click(button('Save for everyone', host)!);
+    await until(() => !!document.querySelector('[data-slot="view-conflict"]'), 'the conflict');
+    click(button('Keep mine')!);
+    await until(
+        () => calls.filter((c) => c.method === 'PUT' && c.path.endsWith('/views/v1')).length === 2,
+        'keep mine',
+    );
+    const [first, again] = calls.filter((c) => c.method === 'PUT' && c.path.endsWith('/views/v1'));
+    expect(first!.body).toMatchObject({ baseVersion: 3 });
+    expect(first!.body).not.toHaveProperty('overwrite');
+    expect(again!.body).toMatchObject({ baseVersion: 4, overwrite: true });
+    await until(() => !host.querySelector('[data-slot="draft-bar"]'), 'the saved view');
+});
+
+it('saves a reader’s change as a new personal view, and resets a draft', async () => {
+    stubRoutes();
+    const list = replies['GET /api/data/datasets/d1/tables/deals/views']![0]!.body as ViewListResponse;
+    list.rights = { read: true, write: false, saveShared: false };
+    replies['GET /api/data/datasets/d1/tables/deals/views/v1'] = [
+        {
+            status: 200,
+            body: {
+                schema: 1,
+                view: view(),
+                draft: {
+                    definition: view({ query: { sort: [{ field: 'due', dir: 'desc' }] } }),
+                    baseVersion: 3,
+                    updatedAt: 2,
+                },
+                skipped: [],
+                fields: FIELDS,
+            } satisfies ViewDefinitionResponse,
+        },
+    ];
+    render(<TableView datasetId="d1" table="deals" />);
+    await until(() => !!host.querySelector('[data-slot="draft-bar"]'), 'the draft bar');
+    // A reader can't save the shared view: only as a new one, or reset.
+    expect(button('Save for everyone', host)).toBeUndefined();
+    expect(host.querySelector('[data-slot="draft-bar"]')!.textContent).toContain('Save it as a new view');
+    replies['POST /api/data/datasets/d1/tables/deals/views'] = [
+        {
+            status: 201,
+            body: { schema: 1, view: view({ id: 'v9', name: 'Mine', visibility: 'personal', version: 1 }) },
+        },
+    ];
+    replies['GET /api/data/datasets/d1/tables/deals/views/v9'] = [
+        {
+            status: 200,
+            body: {
+                schema: 1,
+                view: view({ id: 'v9', name: 'Mine', visibility: 'personal', version: 1 }),
+                skipped: [],
+                fields: FIELDS,
+            },
+        },
+    ];
+    replies['POST /api/data/datasets/d1/tables/deals/views/v9/rows'] = [
+        { status: 200, body: page({ viewId: 'v9', viewVersion: 1, rows: [row(1)] }) },
+    ];
+    click(button('Save as new view', host.querySelector('[data-slot="draft-bar"]')!)!);
+    await until(() => !!document.querySelector('[data-slot="save-as-new"]'), 'the dialog');
+    const dialog = document.querySelector('[data-slot="save-as-new"]')!;
+    // Sharing is for people who may write the dataset.
+    expect(dialog.querySelector('input[type="checkbox"]')).toBeNull();
+    type(dialog.querySelector<HTMLInputElement>('input')!, 'Mine');
+    click(button('Save view', dialog)!);
+    await until(() => calls.some((c) => c.method === 'POST' && c.path.endsWith('/views')), 'the create');
+    const create = calls.find((c) => c.method === 'POST' && c.path.endsWith('/views'))!;
+    expect(create.body).toMatchObject({
+        schema: 1,
+        fromDraft: 'v1',
+        definition: { name: 'Mine', visibility: 'personal' },
+    });
+    expect(create.body!.definition).not.toHaveProperty('id');
+    expect(create.body!.definition).not.toHaveProperty('version');
+    expect((create.body!.definition as ViewDefinition).query).toEqual({ sort: [{ field: 'due', dir: 'desc' }] });
+    await until(() => calls.some((c) => c.path.endsWith('/views/v9')), 'the new view');
+
+    // Back on the shared view, Reset drops the draft.
+    click(host.querySelector('[data-view-id="v1"]')!);
+    await until(() => !!host.querySelector('[data-slot="draft-bar"]'), 'the draft again');
+    click(button('Reset', host)!);
+    await until(() => calls.some((c) => c.method === 'DELETE' && c.path.endsWith('/views/v1/draft')), 'the reset');
+    await until(() => !host.querySelector('[data-slot="draft-bar"]'), 'the view as saved');
+});

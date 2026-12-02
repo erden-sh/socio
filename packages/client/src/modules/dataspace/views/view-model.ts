@@ -1,0 +1,191 @@
+import { GROUPABLE_KINDS, SORTABLE_KINDS, type FieldKind } from '@socio/shared/dataset-query/kinds';
+import { OP_VALUE_SHAPE, operatorsFor, type FilterOp } from '@socio/shared/dataset-query/operators';
+/**
+ * The table view's pure parts (CB-451): turning a view definition into
+ * what its editors show, and their edits back into a whole definition.
+ * Drafts are saved whole, so every edit starts from the definition as it
+ * came and changes only its own part: parts this client can't read
+ * (`readViewDefinition`) are never touched.
+ */
+import type { FilterCondition, FilterNode, FilterValue, QueryGroup, QuerySort } from '@socio/shared/dataset-query/spec';
+import type { FieldDisplay, NewViewDefinition } from '@socio/shared/dataset-views/contract';
+import type { ViewDefinition, ViewField } from '@socio/shared/dataset-views/definition';
+import { isFieldKind } from '@socio/shared/dataset-views/fallback';
+
+/** The implicit view's id in every route. */
+export const DEFAULT_VIEW = 'default';
+
+/** How the conditions of a flat filter combine. */
+export type Match = 'all' | 'any';
+
+/** A condition as the filter editor holds it: possibly unfinished (no value yet). */
+export interface ConditionRow {
+    field: string;
+    op: FilterOp;
+    value?: FilterValue;
+}
+
+/**
+ * A filter as the editor reads it: a flat list of conditions joined by
+ * all or any. A filter with groups inside it (made by another client or
+ * an agent) is `nested`: shown as set, kept as it is, not edited here.
+ */
+export type FilterReading = { nested: false; match: Match; rows: ConditionRow[] } | { nested: true };
+
+const isCondition = (node: FilterNode): node is FilterCondition => 'field' in node;
+
+export function readFilter(filter: FilterNode | undefined): FilterReading {
+    if (!filter) {
+        return { nested: false, match: 'all', rows: [] };
+    }
+    if (isCondition(filter)) {
+        return { nested: false, match: 'all', rows: [{ ...filter }] };
+    }
+    const match: Match = 'all' in filter ? 'all' : 'any';
+    const nodes = 'all' in filter ? filter.all : filter.any;
+    if (!nodes.every(isCondition)) {
+        return { nested: true };
+    }
+    return { nested: false, match, rows: nodes.map((node) => ({ ...(node as FilterCondition) })) };
+}
+
+/** Whether a condition has every value its operator takes. */
+export function isComplete(row: ConditionRow): boolean {
+    const shape = OP_VALUE_SHAPE[row.op];
+    const v = row.value;
+    switch (shape) {
+        case 'none':
+            return true;
+        case 'one':
+            return v !== undefined && v !== '' && !Array.isArray(v);
+        case 'pair':
+            return Array.isArray(v) && v.length === 2 && v.every((x) => x !== '' && x !== undefined);
+        case 'list':
+            return Array.isArray(v) && v.length > 0;
+        case 'range':
+            return typeof v === 'object' && v !== null && !Array.isArray(v) && 'relative' in v;
+    }
+}
+
+/** The filter a list of conditions makes: the finished ones only; none is no filter. */
+export function filterFrom(match: Match, rows: readonly ConditionRow[]): FilterNode | undefined {
+    const done = rows
+        .filter(isComplete)
+        .map(({ field, op, value }): FilterCondition => (value === undefined ? { field, op } : { field, op, value }));
+    if (!done.length) {
+        return undefined;
+    }
+    return match === 'all' ? { all: done } : { any: done };
+}
+
+/** A field's kind as the editors use it: unknown kinds can't be filtered, sorted or grouped. */
+const kindOf = (field: FieldDisplay): FieldKind | undefined =>
+    isFieldKind(field.kind) && !field.missing ? field.kind : undefined;
+
+/** The operators a field takes in a filter (an `id` by its fallback's type). */
+export function operatorsOf(field: FieldDisplay): readonly FilterOp[] {
+    const kind = kindOf(field);
+    if (!kind) {
+        return [];
+    }
+    return operatorsFor(kind, field.fallback === 'number' ? 'number' : 'text');
+}
+
+export const filterableFields = (fields: readonly FieldDisplay[]) => fields.filter((f) => operatorsOf(f).length > 0);
+export const sortableFields = (fields: readonly FieldDisplay[]) =>
+    fields.filter((f) => {
+        const kind = kindOf(f);
+        return !!kind && SORTABLE_KINDS.includes(kind);
+    });
+export const groupableFields = (fields: readonly FieldDisplay[]) =>
+    fields.filter((f) => {
+        const kind = kindOf(f);
+        return !!kind && GROUPABLE_KINDS.includes(kind);
+    });
+
+/** A new condition on a field: its first operator, no value yet. */
+export function newCondition(field: FieldDisplay): ConditionRow {
+    return { field: field.field, op: operatorsOf(field)[0] ?? 'is_not_empty' };
+}
+
+/** A condition moved to another operator: the value stays when it still fits the operator's shape. */
+export function withOperator(row: ConditionRow, op: FilterOp): ConditionRow {
+    const same = OP_VALUE_SHAPE[row.op] === OP_VALUE_SHAPE[op];
+    return same && row.value !== undefined ? { field: row.field, op, value: row.value } : { field: row.field, op };
+}
+
+/**
+ * The fields in view order, every field of the table once: the view's
+ * entries as they are, then the fields it doesn't list, hidden (a field
+ * a view doesn't list is hidden).
+ */
+export function fieldEntries(view: Pick<ViewDefinition, 'fields'>, fields: readonly FieldDisplay[]): ViewField[] {
+    const present = new Set(fields.filter((f) => !f.missing && f.kind !== 'blob').map((f) => f.field));
+    const listed = view.fields.filter((f) => present.has(f.field));
+    const seen = new Set(listed.map((f) => f.field));
+    return [
+        ...listed,
+        ...fields
+            .filter((f) => present.has(f.field) && !seen.has(f.field))
+            .map((f): ViewField => ({ field: f.field, hidden: true })),
+    ];
+}
+
+/** A field shown or hidden; a hidden field gives up its priority, which only visible fields take. */
+export function withShown(entries: readonly ViewField[], field: string, shown: boolean): ViewField[] {
+    return entries.map((entry) => {
+        if (entry.field !== field) {
+            return entry;
+        }
+        const { hidden: _hidden, priority, ...rest } = entry;
+        return shown ? { ...rest, ...(priority !== undefined ? { priority } : {}) } : { ...rest, hidden: true };
+    });
+}
+
+/** A field moved one place up (-1) or down (1). */
+export function withMoved(entries: readonly ViewField[], field: string, by: -1 | 1): ViewField[] {
+    const from = entries.findIndex((entry) => entry.field === field);
+    const to = from + by;
+    if (from < 0 || to < 0 || to >= entries.length) {
+        return [...entries];
+    }
+    const next = [...entries];
+    [next[from], next[to]] = [next[to]!, next[from]!];
+    return next;
+}
+
+/** The definition with one query part replaced (removed when undefined), every other part as it came. */
+export function withQuery<K extends 'filter' | 'sort' | 'groupBy'>(
+    view: ViewDefinition,
+    part: K,
+    value: ViewDefinition['query'][K] | undefined,
+): ViewDefinition {
+    const { [part]: _old, ...query } = view.query;
+    const empty = value === undefined || (Array.isArray(value) && value.length === 0);
+    return { ...view, query: empty ? query : { ...query, [part]: value } };
+}
+
+/** The first grouping's field, when it is a field (a segment grouping is kept, not edited here). */
+export function groupField(groupBy: readonly QueryGroup[] | undefined): QueryGroup | undefined {
+    return groupBy?.[0];
+}
+
+/** The groupings with the first one set (or removed), later ones kept. */
+export function withGroup(groupBy: readonly QueryGroup[] | undefined, first: QueryGroup | undefined): QueryGroup[] {
+    const rest = (groupBy ?? []).slice(1);
+    return first ? [first, ...rest] : rest;
+}
+
+/** Sorts with one changed, removed or added. */
+export const withSort = (sorts: readonly QuerySort[], index: number, sort: QuerySort | undefined): QuerySort[] =>
+    sort === undefined
+        ? sorts.filter((_, i) => i !== index)
+        : index >= sorts.length
+          ? [...sorts, sort]
+          : sorts.map((s, i) => (i === index ? sort : s));
+
+/** A definition as "Save as new view" sends it: no id or version, which the server gives. */
+export function asNewView(view: ViewDefinition, name: string, visibility: 'personal' | 'dataset'): NewViewDefinition {
+    const { id: _id, version: _version, ...rest } = view;
+    return { ...rest, name, visibility };
+}

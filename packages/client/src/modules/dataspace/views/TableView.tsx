@@ -1,0 +1,607 @@
+import { Columns3, Filter, Layers, ArrowUpDown } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { toast } from 'sonner';
+
+import { useTranslation } from '@socio/i18n/react';
+import { readApiErrorBody } from '@socio/shared/api-error';
+import {
+    viewDefinitionResponse,
+    viewListResponse,
+    viewRoutes,
+    viewRowsPage,
+    type ViewConflict,
+    type ViewDefinitionResponse,
+    type ViewDraftSaved,
+    type ViewListResponse,
+    type ViewRowsPage,
+    type ViewSaved,
+} from '@socio/shared/dataset-views/contract';
+import type { ViewDefinition } from '@socio/shared/dataset-views/definition';
+import { readViewDefinition } from '@socio/shared/dataset-views/fallback';
+import { DATASET_VIEWS_SCHEMA } from '@socio/shared/dataset-views/schema';
+
+import { useErrorText } from '../../../i18n/error-text';
+import { onDemand } from '../../../i18n/on-demand';
+import { ApiError, UNREADABLE_RESPONSE } from '../../../lib/api';
+import { postWrite } from '../../../lib/change-channel';
+import { fieldClass } from '../format';
+
+import { ConflictDialog } from './ConflictDialog';
+import { DEFAULT_VIEW, asNewView, fieldEntries, groupField, withGroup, withQuery } from './view-model';
+import { FieldsEditor, FilterEditor, GroupEditor, SortEditor } from './ViewEditors';
+import { ViewSwitcher } from './ViewSwitcher';
+import { ViewTable, viewerTimeZone } from './ViewTable';
+
+import { Button } from '@/components/ui/button';
+import {
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
+} from '@/components/ui/dialog';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+
+/** How long edits wait before they are saved as the person's draft. */
+const DRAFT_DELAY_MS = 400;
+
+/** The view routes' paths as `fetch` sees them, and an answer as it came: its status and body. */
+async function send<T>(path: string, method: string, body?: unknown): Promise<{ status: number; data: T }> {
+    const response = await fetch(path, {
+        method,
+        headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    const data = (await response.json().catch(() => ({ error: UNREADABLE_RESPONSE }))) as T;
+    // A write that worked tells the other tabs (a page read is a POST, not a write).
+    const bare = path.replace(/\?.*$/, '');
+    if (response.ok && method !== 'GET' && !bare.endsWith('/rows')) {
+        postWrite(bare.replace(/^\/api/, ''));
+    }
+    return { status: response.status, data };
+}
+
+/** A refusal as the error `api()` would throw, for `useErrorText`. */
+function refusal(status: number, data: unknown) {
+    const body = readApiErrorBody(data);
+    return body ? new ApiError(body.error, status, body.code, body.params, body.paramsRejected === true) : undefined;
+}
+
+const codeOf = (data: unknown) =>
+    data && typeof data === 'object' && typeof (data as { code?: unknown }).code === 'string'
+        ? (data as { code: string }).code
+        : undefined;
+
+interface Rows {
+    page: ViewRowsPage;
+    /** Every row read so far, the pages joined. */
+    rows: ViewRowsPage['rows'];
+}
+
+/** A toolbar button that opens one editor. */
+function Tool({
+    icon,
+    label,
+    count,
+    children,
+}: {
+    icon: ReactNode;
+    label: string;
+    count?: number;
+    children: ReactNode;
+}) {
+    return (
+        <Popover>
+            <PopoverTrigger asChild>
+                <Button type="button" variant="outline" size="sm" data-tool={label}>
+                    {icon} {label}
+                    {!!count && <span className="rounded bg-muted px-1 text-xs">{count}</span>}
+                </Button>
+            </PopoverTrigger>
+            <PopoverContent align="start" className="grid w-[min(36rem,90vw)] gap-2">
+                <p className="text-sm font-medium">{label}</p>
+                {children}
+            </PopoverContent>
+        </Popover>
+    );
+}
+
+/** "Save as new view": its name, and for people who may, whether everyone sees it. */
+function SaveAsNewDialog({
+    open,
+    initialName,
+    canShare,
+    onSave,
+    onClose,
+}: {
+    open: boolean;
+    initialName: string;
+    canShare: boolean;
+    onSave: (name: string, visibility: 'personal' | 'dataset') => Promise<void>;
+    onClose: () => void;
+}) {
+    const { t } = useTranslation(['dataspace.views']);
+    const [name, setName] = useState(initialName);
+    const [shared, setShared] = useState(false);
+    const [busy, setBusy] = useState(false);
+    useEffect(() => {
+        if (open) {
+            setName(initialName);
+            setShared(false);
+            setBusy(false);
+        }
+    }, [open, initialName]);
+    const submit = async (event: FormEvent) => {
+        event.preventDefault();
+        setBusy(true);
+        await onSave(name.trim(), shared && canShare ? 'dataset' : 'personal').finally(() => setBusy(false));
+    };
+    return (
+        <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
+            <DialogContent data-slot="save-as-new">
+                <form className="grid gap-4" onSubmit={(event) => void submit(event)}>
+                    <DialogHeader>
+                        <DialogTitle>{t('dataspace.views:save-as.title')}</DialogTitle>
+                        <DialogDescription>{t('dataspace.views:save-as.description')}</DialogDescription>
+                    </DialogHeader>
+                    <label className="grid gap-1 text-sm">
+                        {t('dataspace.views:save-as.name')}
+                        <input
+                            required
+                            maxLength={160}
+                            className={fieldClass}
+                            value={name}
+                            onChange={(event) => setName(event.target.value)}
+                        />
+                    </label>
+                    {canShare && (
+                        <label className="flex items-center gap-2 text-sm">
+                            <input
+                                type="checkbox"
+                                checked={shared}
+                                onChange={(event) => setShared(event.target.checked)}
+                            />
+                            {t('dataspace.views:save-as.shared')}
+                        </label>
+                    )}
+                    <DialogFooter>
+                        <Button type="button" variant="outline" onClick={onClose}>
+                            {t('dataspace.views:cancel')}
+                        </Button>
+                        <Button type="submit" disabled={busy || !name.trim()}>
+                            {t('dataspace.views:save-as.save')}
+                        </Button>
+                    </DialogFooter>
+                </form>
+            </DialogContent>
+        </Dialog>
+    );
+}
+
+/**
+ * A table's views (CB-451, step 8): the view switcher, the rows of
+ * the open view a page at a time by its signed cursors, and editors for
+ * its filter, sorts, grouping and fields. Every edit is the person's
+ * draft at once; "Save" (shared views: people who may write the
+ * dataset; personal views: their owner) makes it the view, "Save as new
+ * view" is for everyone, and a save someone beat shows the difference
+ * (decision 3). Cells are read-only. Its words load on demand.
+ */
+export const TableView = onDemand(
+    ['dataspace.views'],
+    function TableView({ datasetId, table }: { datasetId: string; table: string }) {
+        const { t } = useTranslation(['dataspace.views']);
+        const message = useErrorText(['dataspace', 'common']);
+        const latest = useRef({ t, message });
+        latest.current = { t, message };
+        const routes = useMemo(() => viewRoutes(datasetId, table), [datasetId, table]);
+        const [list, setList] = useState<ViewListResponse>();
+        const [failed, setFailed] = useState(false);
+        const [viewId, setViewId] = useState<string>();
+        const [definition, setDefinition] = useState<ViewDefinitionResponse>();
+        // What the person sees: their draft as they are editing it.
+        const [working, setWorking] = useState<ViewDefinition>();
+        const [rows, setRows] = useState<Rows>();
+        const [loading, setLoading] = useState(false);
+        const [conflict, setConflict] = useState<ViewConflict>();
+        const [saving, setSaving] = useState(false);
+        const [savingAs, setSavingAs] = useState(false);
+        // Each rows read's turn: an answer for an older one is dropped.
+        const turn = useRef(0);
+        // The view on screen: an answer for one the person has left is dropped.
+        const showing = useRef<string>(undefined);
+        const draftTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+
+        const fail = useCallback((status: number, data: unknown, fallback: string) => {
+            toast.error(latest.current.message(refusal(status, data), fallback));
+        }, []);
+
+        const loadList = useCallback(async () => {
+            const { status, data } = await send<ViewListResponse>(
+                `${routes.views}?schema=${DATASET_VIEWS_SCHEMA}`,
+                'GET',
+            );
+            const parsed = viewListResponse.safeParse(data);
+            if (status !== 200 || !parsed.success) {
+                setFailed(true);
+                return undefined;
+            }
+            setList(parsed.data);
+            return parsed.data;
+        }, [routes]);
+
+        const readRows = useCallback(
+            async (id: string, cursor?: string) => {
+                const mine = ++turn.current;
+                setLoading(true);
+                const { status, data } = await send<ViewRowsPage>(
+                    `${routes.rowsPage(id)}?timeZone=${encodeURIComponent(viewerTimeZone())}`,
+                    'POST',
+                    { schema: DATASET_VIEWS_SCHEMA, ...(cursor ? { cursor } : {}) },
+                );
+                if (mine !== turn.current) {
+                    return;
+                }
+                setLoading(false);
+                if (status === 409 && codeOf(data) === 'cursor_stale') {
+                    // The view changed since the first page: read it again from the top.
+                    toast.info(latest.current.t('dataspace.views:changed'));
+                    void readRows(id);
+                    return;
+                }
+                // Read forgivingly: what a newer server added is kept; an answer that isn't a page is an error.
+                const parsed = viewRowsPage.safeParse(data);
+                if (status !== 200 || !parsed.success) {
+                    fail(status, data, latest.current.t('dataspace.views:rows-failed'));
+                    return;
+                }
+                const read = parsed.data;
+                setRows((before) =>
+                    cursor && before
+                        ? { page: read, rows: [...before.rows, ...read.rows] }
+                        : { page: read, rows: read.rows },
+                );
+            },
+            [routes, fail],
+        );
+
+        const open = useCallback(
+            async (id: string) => {
+                clearTimeout(draftTimer.current);
+                showing.current = id;
+                setViewId(id);
+                setRows(undefined);
+                const { status, data } = await send<ViewDefinitionResponse>(
+                    `${routes.view(id)}?schema=${DATASET_VIEWS_SCHEMA}`,
+                    'GET',
+                );
+                if (showing.current !== id) {
+                    return;
+                }
+                const parsed = viewDefinitionResponse.safeParse(data);
+                if (status !== 200 || !parsed.success) {
+                    fail(status, data, latest.current.t('dataspace.views:view-failed'));
+                    return;
+                }
+                setDefinition(parsed.data);
+                setWorking(parsed.data.draft?.definition ?? parsed.data.view);
+                await readRows(id);
+            },
+            [routes, readRows, fail],
+        );
+
+        useEffect(() => {
+            setList(undefined);
+            setDefinition(undefined);
+            setWorking(undefined);
+            setRows(undefined);
+            setFailed(false);
+            void loadList().then((answer) => answer && open(answer.lastUsedViewId));
+            return () => clearTimeout(draftTimer.current);
+        }, [loadList, open]);
+
+        const markDraft = (id: string, hasDraft: boolean) =>
+            setList(
+                (before) =>
+                    before && { ...before, views: before.views.map((v) => (v.id === id ? { ...v, hasDraft } : v)) },
+            );
+
+        /** An edit: shown at once, saved as the person's draft when the edits pause, then the rows again. */
+        const edit = (next: ViewDefinition) => {
+            if (!viewId || !definition) {
+                return;
+            }
+            setWorking(next);
+            clearTimeout(draftTimer.current);
+            const id = viewId;
+            const baseVersion = definition.draft?.baseVersion ?? definition.view.version;
+            draftTimer.current = setTimeout(() => {
+                void send<ViewDraftSaved>(routes.draft(id), 'PUT', {
+                    schema: DATASET_VIEWS_SCHEMA,
+                    definition: next,
+                    baseVersion,
+                }).then(({ status, data }) => {
+                    if (status === 200) {
+                        markDraft(id, true);
+                    }
+                    if (showing.current !== id) {
+                        return;
+                    }
+                    if (status !== 200) {
+                        fail(status, data, latest.current.t('dataspace.views:draft-failed'));
+                        return;
+                    }
+                    setDefinition((before) => before && { ...before, draft: data.draft });
+                    void readRows(id);
+                });
+            }, DRAFT_DELAY_MS);
+        };
+
+        const reset = async () => {
+            if (!viewId || !definition) {
+                return;
+            }
+            clearTimeout(draftTimer.current);
+            const { status, data } = await send(routes.draft(viewId), 'DELETE');
+            if (status !== 200) {
+                fail(status, data, latest.current.t('dataspace.views:reset-failed'));
+                return;
+            }
+            setDefinition({ ...definition, draft: undefined });
+            setWorking(definition.view);
+            markDraft(viewId, false);
+            await readRows(viewId);
+        };
+
+        /** Saves the draft as the view; `over` is keep mine after a conflict, over the version now stored. */
+        const save = async (over?: ViewDefinition) => {
+            if (!viewId || !definition || !working) {
+                return;
+            }
+            clearTimeout(draftTimer.current);
+            setSaving(true);
+            const { status, data } = await send<ViewSaved | ViewConflict>(routes.view(viewId), 'PUT', {
+                schema: DATASET_VIEWS_SCHEMA,
+                definition: working,
+                baseVersion: over ? over.version : (definition.draft?.baseVersion ?? definition.view.version),
+                ...(over ? { overwrite: true } : {}),
+            });
+            setSaving(false);
+            if (status === 409 && codeOf(data) === 'view_conflict') {
+                setConflict(data as ViewConflict);
+                return;
+            }
+            if (status !== 200) {
+                fail(status, data, latest.current.t('dataspace.views:save-failed'));
+                return;
+            }
+            const saved = (data as ViewSaved).view;
+            setConflict(undefined);
+            setDefinition({ ...definition, view: saved, draft: undefined });
+            setWorking(saved);
+            toast.success(latest.current.t('dataspace.views:saved', { name: saved.name }));
+            await loadList();
+            await readRows(viewId);
+        };
+
+        /** Take theirs: drop the draft and show the view as it is now. */
+        const takeTheirs = async () => {
+            if (!viewId || !definition || !conflict) {
+                return;
+            }
+            const current = conflict.current;
+            setConflict(undefined);
+            await send(routes.draft(viewId), 'DELETE');
+            setDefinition({ ...definition, view: current, draft: undefined });
+            setWorking(current);
+            markDraft(viewId, false);
+            await readRows(viewId);
+        };
+
+        const saveAsNew = async (name: string, visibility: 'personal' | 'dataset') => {
+            if (!viewId || !working) {
+                return;
+            }
+            clearTimeout(draftTimer.current);
+            const hasDraft = !!definition?.draft || list?.views.find((v) => v.id === viewId)?.hasDraft;
+            const { status, data } = await send<ViewSaved>(routes.views, 'POST', {
+                schema: DATASET_VIEWS_SCHEMA,
+                definition: asNewView(working, name, visibility),
+                ...(hasDraft ? { fromDraft: viewId } : {}),
+            });
+            if (status !== 201 && status !== 200) {
+                fail(status, data, latest.current.t('dataspace.views:save-failed'));
+                return;
+            }
+            setSavingAs(false);
+            setConflict(undefined);
+            toast.success(latest.current.t('dataspace.views:saved', { name: data.view.name }));
+            await loadList();
+            await open(data.view.id);
+        };
+
+        if (failed) {
+            return (
+                <p role="alert" className="text-sm text-destructive">
+                    {t('dataspace.views:list-failed')}
+                </p>
+            );
+        }
+        if (!list || !viewId) {
+            return <p className="text-sm text-muted-foreground">{t('dataspace.views:loading')}</p>;
+        }
+        const summary = list.views.find((v) => v.id === viewId);
+        const reading = working ? readViewDefinition(working, 'web') : undefined;
+        const fields = list.fields;
+        const entries = working ? fieldEntries(working, fields) : [];
+        const dirty = !!definition?.draft || (!!working && !!definition && working !== definition.view);
+        const canSave = viewId !== DEFAULT_VIEW && (summary?.visibility === 'personal' || list.rights.saveShared);
+        const filterCount = (() => {
+            const f = working?.query.filter;
+            return !f ? 0 : 'field' in f ? 1 : ('all' in f ? f.all : f.any).length;
+        })();
+        const viewName = summary
+            ? summary.id === DEFAULT_VIEW
+                ? t('dataspace.views:default-name')
+                : summary.name
+            : '';
+        return (
+            <section className="grid gap-3" data-slot="table-view" aria-label={t('dataspace.views:label', { table })}>
+                <ViewSwitcher
+                    views={list.views}
+                    current={viewId}
+                    label={t('dataspace.views:switcher', { table })}
+                    onSelect={(id) => id !== viewId && void open(id)}
+                />
+                {working && reading && (
+                    <div
+                        className="flex flex-wrap items-center gap-2"
+                        role="toolbar"
+                        aria-label={t('dataspace.views:toolbar')}
+                    >
+                        <Tool icon={<Filter />} label={t('dataspace.views:tools.filter')} count={filterCount}>
+                            <FilterEditor
+                                key={viewId}
+                                filter={working.query.filter}
+                                fields={fields}
+                                users={rows?.page.users ?? {}}
+                                readOnly={reading.readOnly.filter}
+                                onChange={(filter) => edit(withQuery(working, 'filter', filter))}
+                            />
+                        </Tool>
+                        <Tool
+                            icon={<ArrowUpDown />}
+                            label={t('dataspace.views:tools.sort')}
+                            count={working.query.sort?.length}
+                        >
+                            <SortEditor
+                                sort={working.query.sort}
+                                fields={fields}
+                                readOnly={reading.readOnly.sort}
+                                onChange={(sort) => edit(withQuery(working, 'sort', sort))}
+                            />
+                        </Tool>
+                        <Tool
+                            icon={<Layers />}
+                            label={t('dataspace.views:tools.group')}
+                            count={working.query.groupBy?.length}
+                        >
+                            <GroupEditor
+                                group={groupField(working.query.groupBy)}
+                                fields={fields}
+                                readOnly={reading.readOnly.groupBy}
+                                onChange={(group) =>
+                                    edit(withQuery(working, 'groupBy', withGroup(working.query.groupBy, group)))
+                                }
+                            />
+                        </Tool>
+                        <Tool icon={<Columns3 />} label={t('dataspace.views:tools.fields')}>
+                            <FieldsEditor
+                                entries={entries}
+                                fields={fields}
+                                onChange={(next) => edit({ ...working, fields: next })}
+                            />
+                        </Tool>
+                        {!dirty && (
+                            <Button type="button" variant="ghost" size="sm" onClick={() => setSavingAs(true)}>
+                                {t('dataspace.views:save-as-new')}
+                            </Button>
+                        )}
+                    </div>
+                )}
+                {dirty && (
+                    <div
+                        className="flex flex-wrap items-center gap-2 rounded-md border border-dashed px-3 py-2 text-sm"
+                        data-slot="draft-bar"
+                        role="status"
+                    >
+                        <span>
+                            {canSave && summary?.visibility !== 'personal'
+                                ? t('dataspace.views:draft.shared')
+                                : t('dataspace.views:draft.own')}
+                        </span>
+                        {canSave && (
+                            <Button size="sm" disabled={saving} onClick={() => void save()}>
+                                {summary?.visibility === 'personal'
+                                    ? t('dataspace.views:draft.save')
+                                    : t('dataspace.views:draft.save-shared')}
+                            </Button>
+                        )}
+                        <Button size="sm" variant="outline" onClick={() => setSavingAs(true)}>
+                            {t('dataspace.views:save-as-new')}
+                        </Button>
+                        <Button size="sm" variant="ghost" onClick={() => void reset()}>
+                            {t('dataspace.views:draft.reset')}
+                        </Button>
+                    </div>
+                )}
+                {reading?.layoutNote && (
+                    <p className="text-sm text-muted-foreground">{t('dataspace.views:newer-layout')}</p>
+                )}
+                {!!definition?.skipped.length && list.rights.write && (
+                    <div className="text-sm text-muted-foreground" data-slot="view-skipped">
+                        <p>{t('dataspace.views:skipped')}</p>
+                        <ul className="list-disc ps-5">
+                            {definition.skipped.map((part) => (
+                                <li key={part.path}>{part.message}</li>
+                            ))}
+                        </ul>
+                    </div>
+                )}
+                <ViewTable
+                    label={t('dataspace.views:rows-label', { view: viewName, table })}
+                    fields={rows?.page.fields ?? []}
+                    entries={entries}
+                    rows={rows?.rows ?? []}
+                    groups={rows?.page.groups}
+                    totals={rows?.page.totals}
+                    users={rows?.page.users ?? {}}
+                    files={rows?.page.files ?? {}}
+                    busy={loading}
+                />
+                <div className="flex flex-wrap items-center gap-2 text-sm">
+                    <span aria-live="polite" className="text-muted-foreground" data-slot="view-count">
+                        {rows
+                            ? rows.page.next
+                                ? t('dataspace.views:shown-more', { count: rows.rows.length })
+                                : t('dataspace.views:shown', { count: rows.rows.length })
+                            : ''}
+                    </span>
+                    {rows?.page.next && (
+                        <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={loading}
+                            onClick={() => void readRows(viewId, rows.page.next!)}
+                        >
+                            {t('dataspace.views:load-more')}
+                        </Button>
+                    )}
+                    {rows?.page.truncated && !rows.page.next && (
+                        <span className="text-muted-foreground">{t('dataspace.views:truncated')}</span>
+                    )}
+                </div>
+                <ConflictDialog
+                    conflict={conflict}
+                    fields={fields}
+                    busy={saving}
+                    onKeepMine={() => conflict && void save(conflict.current)}
+                    onTakeTheirs={() => void takeTheirs()}
+                    onSaveAsNew={() => {
+                        setConflict(undefined);
+                        setSavingAs(true);
+                    }}
+                    onClose={() => setConflict(undefined)}
+                />
+                <SaveAsNewDialog
+                    open={savingAs}
+                    initialName={t('dataspace.views:copy-name', { name: viewName })}
+                    canShare={list.rights.saveShared}
+                    onSave={saveAsNew}
+                    onClose={() => setSavingAs(false)}
+                />
+            </section>
+        );
+    },
+);
