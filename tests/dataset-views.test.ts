@@ -132,6 +132,18 @@ describe('row keys', () => {
         expect(parseRowKey('"b1"')).toEqual({ values: ['b1'] });
         expect(parseRowKey('["acme",7]')).toEqual({ values: ['acme', 7] });
         expect(parseRowKey('r:42')).toEqual({ rowid: 42 });
+        // Any signed 64-bit rowid: digits past 2^53, a number while it is safe.
+        expect(rowidKey('9007199254740993')).toBe('r:9007199254740993');
+        expect(rowidKey(2n ** 63n - 1n)).toBe('r:9223372036854775807');
+        expect(rowidKey('-9223372036854775808')).toBe('r:-9223372036854775808');
+        expect(parseRowKey('r:9007199254740993')).toEqual({ rowid: '9007199254740993' });
+        expect(parseRowKey('r:9223372036854775807')).toEqual({ rowid: '9223372036854775807' });
+        expect(parseRowKey('r:9007199254740991')).toEqual({ rowid: 9007199254740991 });
+        for (const bad of ['9223372036854775808', '1.5', 'x']) {
+            expect(() => rowidKey(bad), bad).toThrow(RangeError);
+        }
+        expect(() => rowidKey(2 ** 53)).toThrow(RangeError);
+        expect(parseRowKey('r:9223372036854775808')).toBeUndefined();
         for (const bad of ['r:x', 'r:', '{"a":1}', '[1]', 'nope']) {
             expect(parseRowKey(bad), bad).toBeUndefined();
         }
@@ -140,6 +152,8 @@ describe('row keys', () => {
     it('order by value: numbers as numbers, rowids as numbers', () => {
         expect(compareRowKeys('9', '10')).toBeLessThan(0);
         expect(compareRowKeys('r:9', 'r:10')).toBeLessThan(0);
+        expect(compareRowKeys('r:9007199254740993', 'r:9007199254740992')).toBeGreaterThan(0);
+        expect(compareRowKeys('r:9223372036854775807', 'r:5')).toBeGreaterThan(0);
         expect(compareRowKeys('["a",2]', '["a",10]')).toBeLessThan(0);
         expect(compareRowKeys('"b"', '"B"')).toBeGreaterThan(0);
         // Types are kept: null, then numbers (booleans as 0 and 1), then text.

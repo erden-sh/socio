@@ -180,7 +180,12 @@ function rowName(keyed: boolean, values: readonly KeyValue[], rowid: unknown, ty
             return key;
         }
     }
-    if (typeof rowid !== 'number' && typeof rowid !== 'bigint') {
+    // A rowid past 2^53 reads back as its digits (an INTEGER PRIMARY KEY is the rowid).
+    if (
+        typeof rowid !== 'number' &&
+        typeof rowid !== 'bigint' &&
+        !(typeof rowid === 'string' && /^-?\d+$/.test(rowid))
+    ) {
         // Only a WITHOUT ROWID table (whose keys are never NULL) gets here.
         throw new DataError(
             'A row’s key can’t be sent (it is too long, or binary data): a view can’t name the row.',
@@ -188,7 +193,7 @@ function rowName(keyed: boolean, values: readonly KeyValue[], rowid: unknown, ty
             'dataspace.view_key_too_long',
         );
     }
-    return rowidKey(Number(rowid));
+    return rowidKey(rowid as number | bigint | string);
 }
 
 /**
@@ -540,7 +545,8 @@ export class TableViews {
             };
             const where = part.map((key) =>
                 'rowid' in key
-                    ? `${rowidColumn} = ${bind(key.rowid)}`
+                    ? // A rowid past 2^53 comes as digits: a checked integer literal, as SQLite's INTEGER.
+                      `${rowidColumn} = ${typeof key.rowid === 'string' ? key.rowid : bind(key.rowid)}`
                     : // `=`: a NULL key value names no one row.
                       `(${keyCols.map((k, i) => `${identifier(k, 'column')} = ${bind(key.values[i]!)}`).join(' AND ')})`,
             );

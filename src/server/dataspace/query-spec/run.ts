@@ -435,7 +435,7 @@ export function shapeResult(
                 values[g.name] = groupValue(g, scalar(row[keyCount + plan.fields.length + i]));
             });
             const keyValues = row.slice(0, keyCount).map((v) => scalar(v) as KeyValue);
-            const key = plan.keys.length ? rowKey(keyValues) : rowidKey(Number(keyValues[0]));
+            const key = plan.keys.length ? rowKey(keyValues) : rowidKey(keyValues[0] as number | string);
             return { key, values };
         });
         const count = raw.rows.length ? Number(raw.rows[0]![raw.columns.length - 1] ?? 0) : 0;

@@ -529,3 +529,51 @@ it('counts groups and totals under names no grouping or segment takes', async ()
     ]);
     expect(page.totals).toEqual({ amt: 6 });
 });
+
+it('names INTEGER PRIMARY KEY rows past 2^53 by their exact rowid, in rows, index and lookup', async () => {
+    const f = await fixture([{ name: 'seed', type: 'TEXT', primaryKey: true }], []);
+    const db = new DatabaseSync(f.file());
+    // Snowflake-style ids: the key is the rowid, past what a JavaScript number holds.
+    db.exec(`CREATE TABLE t8 (id INTEGER PRIMARY KEY, name TEXT)`);
+    syncStamps(db, 't8');
+    db.exec(`INSERT INTO t8 VALUES (5, 'small'), (9007199254740993, 'past'), (9223372036854775807, 'max')`);
+    db.close();
+    const want = ['5', 'r:9007199254740993', 'r:9223372036854775807'];
+    const rows: ViewRow[] = [];
+    const entries: string[] = [];
+    for (const kind of ['rows', 'index'] as const) {
+        let cursor: string | undefined;
+        for (let i = 0; i < 10; i++) {
+            const body = { schema: 1, limit: 1, ...(cursor ? { cursor } : {}) };
+            let next: string | null;
+            if (kind === 'rows') {
+                const page = await f.space.tableViews.rows('u_ana', f.dataset.id, 't8', 'default', body, 'UTC');
+                rows.push(...page.rows);
+                next = page.next;
+            } else {
+                const page = await f.space.tableViews.index('u_ana', f.dataset.id, 't8', 'default', body, 'UTC');
+                entries.push(...page.entries.map((e) => e.key));
+                next = page.next;
+            }
+            if (!next) {
+                break;
+            }
+            cursor = next;
+        }
+    }
+    expect(rows.map((r) => [r.key, r.values.name])).toEqual([
+        [want[0], 'small'],
+        [want[1], 'past'],
+        [want[2], 'max'],
+    ]);
+    expect(entries).toEqual(want);
+    const lookup = await f.space.tableViews.lookup('u_ana', f.dataset.id, 't8', {
+        schema: 1,
+        keys: [want[2]!, want[1]!, want[0]!],
+    });
+    expect(lookup.rows.map((r) => [r.key, r.values.name]).sort()).toEqual([
+        [want[0], 'small'],
+        [want[1], 'past'],
+        [want[2], 'max'],
+    ]);
+});
