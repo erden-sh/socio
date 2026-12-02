@@ -1019,7 +1019,12 @@ async function query(job: Extract<WorkerJob, { kind: 'query' }>) {
         }, job.timeoutMs);
         try {
             const prepared = await duck.connection.prepare(job.sql);
-            if (job.params.length) {
+            if (job.numbersAsDouble) {
+                // A whole number would bind as an integer: 1e20 past BIGINT, or two INTEGERs whose product overflows.
+                job.params.forEach((value, i) =>
+                    typeof value === 'number' ? prepared.bindDouble(i + 1, value) : prepared.bindValue(i + 1, value),
+                );
+            } else if (job.params.length) {
                 prepared.bind(job.params as Parameters<typeof prepared.bind>[0]);
             }
             // Streamed and converted a row at a time, each checked against

@@ -4591,7 +4591,7 @@ export class DataSpace implements DataSpaceShape {
                     'dataspace.analytics_off',
                 );
             }
-            const result = await this.runAnalyticsQuery(row, sql, params);
+            const result = await this.runAnalyticsQuery(row, sql, params, undefined, true);
             this.audit(actor, 'analytics_query', 'ok', {
                 datasetId: row.id,
                 target: row.name,
@@ -4648,6 +4648,7 @@ export class DataSpace implements DataSpaceShape {
         sql: string,
         params: Array<string | number | boolean | null>,
         maxRows?: number,
+        numbersAsDouble = false,
     ) {
         const limits = this.limits;
         return this.analytics.run<QueryResult>(
@@ -4656,6 +4657,7 @@ export class DataSpace implements DataSpaceShape {
                 datasetPath: this.datasetPath(row),
                 sql,
                 params,
+                ...(numbersAsDouble ? { numbersAsDouble } : {}),
                 maxRows: Math.min(maxRows ?? limits.analyticsQueryMaxRows, limits.analyticsQueryMaxRows),
                 maxBytes: limits.analyticsQueryMaxBytes,
                 joinMaxRows: limits.analyticsJoinMaxRows,

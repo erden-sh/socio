@@ -418,6 +418,17 @@ const AGGREGATES: Array<[string, Record<string, unknown>]> = [
         },
     ],
     [
+        'constants multiply as numbers, never overflowing an integer',
+        {
+            groupBy: [{ field: 'kind' }],
+            measures: [
+                sum,
+                { name: 'big', expr: { mul: [50000, 50000] } },
+                { name: 'scaled', expr: { mul: ['gross', 1e20] } },
+            ],
+        },
+    ],
+    [
         'decimals: sums, averages and groups by step',
         {
             groupBy: [{ field: 'fee', bucket: { step: 10 } }],
@@ -510,6 +521,9 @@ const FILTERS: Array<Record<string, unknown>> = [
     { field: 'labels', op: 'is_empty' },
     { field: 'fee', op: 'gte', value: 12.34 },
     { field: 'fee', op: 'is_empty' },
+    // Whole numbers past BIGINT bind as numbers, as in SQLite.
+    { field: 'seats', op: 'lt', value: 1e20 },
+    { field: 'amount', op: 'gt', value: -1e20 },
 ];
 
 const ids = (r: SpecResult) => r.rows.map((row) => row.values.id);
