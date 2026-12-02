@@ -227,9 +227,16 @@ describe('i18n-guard.yml', () => {
 describe.each(Object.entries(syncing))('%s', (name, workflow) => {
     const text = read(name);
 
-    it('runs only on a schedule or by hand, from main, in the i18n-sync environment', () => {
-        expect(Object.keys(workflow.on).sort()).toEqual(['schedule', 'workflow_dispatch']);
-        expect(text).not.toMatch(/pull_request|\n {2}push:|workflow_run|repository_dispatch/);
+    it('runs only from main (import: on a push to it too), in the i18n-sync environment', () => {
+        if (name === 'i18n-import.yml') {
+            expect(Object.keys(workflow.on).sort()).toEqual(['push', 'schedule', 'workflow_dispatch']);
+            expect(workflow.on.push).toEqual({ branches: ['main'], paths: expect.any(Array) });
+            expect(text).not.toMatch(/branches-ignore|tags:/);
+        } else {
+            expect(Object.keys(workflow.on).sort()).toEqual(['schedule', 'workflow_dispatch']);
+            expect(text).not.toMatch(/\n {2}push:/);
+        }
+        expect(text).not.toMatch(/pull_request|workflow_run|repository_dispatch/);
         for (const [id, job] of Object.entries(workflow.jobs)) {
             expect(job.environment, id).toBe('i18n-sync');
             expect(job.if, id).toMatch(/github\.ref == 'refs\/heads\/main'|needs\.prepare\.outputs\.locales/);
@@ -302,6 +309,34 @@ describe('i18n-import.yml', () => {
         }
         const order = job.steps.map((step) => step.name);
         expect(order.indexOf('Remember the import')).toBeGreaterThan(order.indexOf('Send the import'));
+    });
+
+    it('runs on a push to main that changes what the import is built from, and only in this repository', () => {
+        const workflow = syncing['i18n-import.yml'] as Workflow & { concurrency: unknown };
+        const paths = (workflow.on.push as { paths: string[] }).paths;
+        expect(paths).toEqual(
+            expect.arrayContaining([
+                'packages/i18n/locales/**',
+                'packages/i18n/glossary/**',
+                'packages/i18n/notes/**',
+                'packages/i18n/moves.json',
+                'packages/i18n/namespaces.json',
+                'packages/i18n/src/registry.ts',
+                'scripts/i18n-sync.mjs',
+                'scripts/lib/i18n-namespaces.mjs',
+            ]),
+        );
+        // Imports queue; one in progress is never canceled.
+        expect(workflow.concurrency).toEqual({ group: 'i18n-import-prod', 'cancel-in-progress': false });
+        expect(job.if).toBe("github.ref == 'refs/heads/main' && github.repository == 'erden-sh/socio'");
+    });
+
+    it('sends main as it is when the run starts, so an older run after a newer push sends nothing older', () => {
+        const checkout = job.steps.find((step) => /checkout@/.test(step.uses ?? ''))!;
+        expect(checkout.with).toMatchObject({ ref: 'main', 'persist-credentials': false });
+        const build = job.steps.find((step) => step.name === 'Build the import')!;
+        expect(build.run).toContain('--commit "$(git rev-parse HEAD)"');
+        expect(build.run).not.toContain('GITHUB_SHA');
     });
 });
 
