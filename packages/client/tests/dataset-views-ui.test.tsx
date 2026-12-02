@@ -852,6 +852,80 @@ it('drops a list, or a new view’s answer, that comes for a dataset already lef
     expect(host.querySelector('[data-key=\'"k1"\']')).not.toBeNull();
 });
 
+it('reopens a view only after its draft write is in, and keeps a conflict when its draft could not be dropped', async () => {
+    stubRoutes();
+    const mine = view({ id: 'mine', name: 'My deals', visibility: 'personal', version: 1 });
+    replies['GET /api/data/datasets/d1/tables/deals/views/mine'] = [
+        { status: 200, body: { schema: 1, view: mine, skipped: [], fields: FIELDS } },
+    ];
+    replies['POST /api/data/datasets/d1/tables/deals/views/mine/rows'] = [
+        { status: 200, body: page({ viewId: 'mine', viewVersion: 1, rows: [row(7)] }) },
+    ];
+    const edited = view({ query: { sort: [{ field: 'due', dir: 'desc' }] } });
+    replies['PUT /api/data/datasets/d1/tables/deals/views/v1/draft'] = [
+        { status: 200, body: { schema: 1, draft: { definition: edited, baseVersion: 3, updatedAt: 2 } } },
+    ];
+    render(<TableView datasetId="d1" table="deals" />);
+    await until(() => !!host.querySelector('tbody tr[data-key]'), 'rows');
+    click(button('Fields', host)!);
+    await until(() => !!document.querySelector('[data-slot="fields-editor"]'), 'the fields editor');
+    // The edit's write stalls; the person leaves and comes back before it is in.
+    let releaseDraft = () => {};
+    held['PUT /api/data/datasets/d1/tables/deals/views/v1/draft'] = new Promise((r) => (releaseDraft = r));
+    click(button('Move Stage up')!);
+    await until(() => calls.some((c) => c.method === 'PUT' && c.path.endsWith('/views/v1/draft')), 'the draft write');
+    click(host.querySelector('[data-view-id="mine"]')!);
+    await until(() => !!host.querySelector('[data-key=\'"k7"\']'), 'the other view');
+    const reads = () => calls.filter((c) => c.method === 'GET' && c.path.endsWith('/views/v1')).length;
+    const before = reads();
+    replies['GET /api/data/datasets/d1/tables/deals/views/v1'] = [
+        {
+            status: 200,
+            body: {
+                schema: 1,
+                view: view(),
+                draft: { definition: edited, baseVersion: 3, updatedAt: 2 },
+                skipped: [],
+                fields: FIELDS,
+            } satisfies ViewDefinitionResponse,
+        },
+    ];
+    click(host.querySelector('[data-view-id="v1"]')!);
+    await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+    expect(reads()).toBe(before);
+    releaseDraft();
+    await until(() => reads() === before + 1, 'the view read back');
+    await until(() => !!host.querySelector('[data-slot="draft-bar"]'), 'the draft kept');
+
+    // A conflict, then Take theirs while the draft can't be dropped: the draft and the choice stay.
+    const current = view({ name: 'Pipeline 2026', version: 4 });
+    replies['PUT /api/data/datasets/d1/tables/deals/views/v1'] = [
+        {
+            status: 409,
+            body: {
+                error: 'Someone saved this view since you opened it.',
+                code: 'view_conflict',
+                current,
+                diff: diffViews(edited, current),
+                savedBy: 'bob',
+                savedAt: 5,
+                users: { bob: { name: 'Bob', avatar: null, active: true } },
+            } satisfies ViewConflict,
+        },
+    ];
+    replies['DELETE /api/data/datasets/d1/tables/deals/views/v1/draft'] = [
+        { status: 500, body: { error: 'Something went wrong.' } },
+    ];
+    click(button('Save for everyone', host)!);
+    await until(() => !!document.querySelector('[data-slot="view-conflict"]'), 'the conflict');
+    click(button('Take theirs')!);
+    await until(() => calls.some((c) => c.method === 'DELETE' && c.path.endsWith('/views/v1/draft')), 'the drop');
+    await until(() => !!document.querySelector('[data-slot="view-conflict"]'), 'the conflict again');
+    expect(host.querySelector('[data-slot="draft-bar"]')).not.toBeNull();
+    expect(host.querySelector('[role="tab"][aria-selected="true"]')!.textContent).toContain('Pipeline');
+    expect(host.querySelector('[role="tab"][aria-selected="true"]')!.textContent).not.toContain('2026');
+});
+
 it('shows a count total as a plain number, whatever its field', () => {
     const amount = FIELDS.find((f) => f.field === 'amount')!;
     const done = FIELDS.find((f) => f.field === 'done')!;

@@ -261,6 +261,9 @@ export const TableView = onDemand(
             return seq;
         };
         const draftWrite = useRef<Promise<unknown>>(Promise.resolve());
+        // Per view, the last draft write queued for it: reopening the view waits for it, so
+        // the definition read back includes the edit and not the one before.
+        const lastDraftWrite = useRef(new Map<string, Promise<unknown>>());
         /**
          * Before a save or a reset of view `id`, which send the definition themselves:
          * forgets a waiting edit (only ever the view on screen's), makes that view's draft
@@ -359,6 +362,13 @@ export const TableView = onDemand(
                 setDefinition(undefined);
                 setWorking(undefined);
                 setRows(undefined);
+                const queued = lastDraftWrite.current.get(id);
+                if (queued) {
+                    await queued;
+                    if (opened.current !== epoch) {
+                        return;
+                    }
+                }
                 const { status, data } = await send<ViewDefinitionResponse>(
                     `${routes.view(id)}?schema=${DATASET_VIEWS_SCHEMA}`,
                     'GET',
@@ -446,6 +456,7 @@ export const TableView = onDemand(
                 draftWrite.current = draftWrite.current.then(write).catch(() => {
                     toast.error(latest.current.t('dataspace.views:draft-failed'));
                 });
+                lastDraftWrite.current.set(id, draftWrite.current);
             };
             pendingDraft.current = run;
             draftTimer.current = setTimeout(() => {
@@ -518,11 +529,18 @@ export const TableView = onDemand(
                 return;
             }
             const current = conflict.current;
+            const shown = conflict;
             const epoch = opened.current;
             setConflict(undefined);
             await settleDrafts(viewId);
-            await send(routes.draft(viewId), 'DELETE');
+            const { status, data } = await send(routes.draft(viewId), 'DELETE');
             if (opened.current !== epoch) {
+                return;
+            }
+            if (status !== 200) {
+                // The draft is still stored: keep it, and the choice, on screen.
+                fail(status, data, latest.current.t('dataspace.views:reset-failed'));
+                setConflict(shown);
                 return;
             }
             setDefinition({ ...definition, view: current, draft: undefined });
