@@ -29,7 +29,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
-### Summary
+## v0.61.0 (2026-12-01)
 
 Socio can now take on one of seven palettes, chosen in Settings, while the classic look stays the default. Notifications, sign-in emails and the Telegram bot speak each person's language, and every error message can now be translated. Local backups are sealed with the data key, and the Socio app can reorder its workspaces.
 
@@ -41,7 +41,7 @@ Socio can now take on one of seven palettes, chosen in Settings, while the class
 
 ### New
 
-- **Appearance: seven palettes, light and dark (CB-561).** A new Appearance card in Settings → Workspace sets the workspace's default palette, and the one in Settings → Account, or the account menu's Theme item, sets your own palette and color mode (light, dark or the system's). Seven palettes are on offer, among them Erden Glass. The classic Socio look stays the default for new workspaces and for anyone who hasn't picked one, and it looks exactly as before: nobody sees a change unless they choose another palette. Underneath, the web now uses the Erden UI components. (#77, #154)
+- **Appearance: seven palettes, light and dark (CB-561).** A new Appearance card in Settings → Workspace sets the workspace's default palette, and the one in Settings → Account, or the account menu's Theme item, sets your own palette and color mode (light, dark or the system's). Seven palettes are on offer, among them Erden Glass. The classic Socio look stays the default, exactly as before, until a person picks their own palette or an admin sets one for the workspace; members without their own choice follow the workspace's palette. Underneath, the web now uses the Erden UI components. (#77, #154)
 - **Reorder workspaces in the Socio app (CB-590).** With two or more workspaces, press and hold one in the Workspaces drawer and choose **Reorder workspaces**, then drag each by its handle and tap **Done**. The order is kept on the phone, switching workspaces never moves one, and a new workspace goes at the end. It comes with app 0.2.11. (#149)
 - **Throwaway previews for contributors.** `pnpm preview up --pr N` (or `--ref R`, or `.` for the working tree) builds and runs a disposable Socio with demo content on any Linux or macOS machine with Docker, so a change can be clicked through before it merges. `ls`, `update`, `reset`, `logs`, `down` and `prune` manage them; docs/SETUP.md, "Preview environments", lists its settings. It adds nothing to a deployment. (#148)
 
