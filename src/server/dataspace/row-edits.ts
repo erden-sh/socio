@@ -55,10 +55,7 @@ export interface RowCreate {
     /** A client's create id: its row within `since` is answered instead of a new one. */
     replay?: { id: string; user: string; at: number; since: number };
 }
-export type RowCreateOutcome =
-    | { kind: 'taken' }
-    | { kind: 'gone' }
-    | { kind: 'created' | 'replayed'; row: StoredRow };
+export type RowCreateOutcome = { kind: 'taken' } | { kind: 'gone' } | { kind: 'created' | 'replayed'; row: StoredRow };
 
 /**
  * An answer that writes nothing: thrown out of the write so its
