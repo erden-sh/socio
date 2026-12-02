@@ -193,12 +193,14 @@ export async function reconcileRows(
     fetched: number;
     dropped: number;
 }> {
-    const depth = Math.min(held.length, VIEW_READ_LIMITS.indexEntries);
+    // As deep as the copy holds, however many index pages that takes: each asks 5,000 at most.
+    const depth = held.length;
+    const chunk = (left: number) => Math.min(left, VIEW_READ_LIMITS.indexEntries);
     const entries: Array<{ key: string; stamp: string }> = [];
     let next: string | null = null;
     let datasetToken: string | null = null;
     const { cursor: _cursor, limit: _limit, ...open } = request;
-    let indexRequest: ViewIndexRequest = { ...open, schema: DATASET_VIEWS_SCHEMA, limit: depth };
+    let indexRequest: ViewIndexRequest = { ...open, schema: DATASET_VIEWS_SCHEMA, limit: chunk(depth) };
     for (;;) {
         const page = await source.index(ref, viewId, indexRequest);
         entries.push(...page.entries);
@@ -211,7 +213,7 @@ export async function reconcileRows(
         indexRequest = {
             schema: DATASET_VIEWS_SCHEMA,
             cursor: next,
-            limit: depth - entries.length,
+            limit: chunk(depth - entries.length),
             ...(request.range === undefined ? {} : { range: request.range }),
             ...(request.useDraft === undefined ? {} : { useDraft: request.useDraft }),
         };

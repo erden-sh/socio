@@ -331,6 +331,32 @@ describe('stored pages and reconcile', () => {
         expect(keysOf(again)).toEqual(rows.map((row) => row.key));
     });
 
+    it('reconciles every stored row past 5,000, an index page of 5,000 at a time', async () => {
+        const pages = await storedPages();
+        const server = pagingServer(5_300);
+        const first = reader(server.source, pages);
+        await first.open();
+        while (keysOf(first).length < 5_200) {
+            await first.more();
+        }
+        await pages.flush();
+        first.close();
+        server.calls.length = 0;
+
+        const again = reader(server.source, pages);
+        await again.open();
+        expect(again.state().reconciled).toEqual({ kept: 5_200, fetched: 0, dropped: 0 });
+        expect(keysOf(again)).toHaveLength(5_200);
+        const index = server.calls.filter((c) => c.route === 'index').map((c) => c.request);
+        expect(index).toEqual([
+            { schema: 1, limit: 5_000 },
+            { schema: 1, cursor: 'c:1:5000', limit: 200 },
+        ]);
+        expect(again.state().page?.next).toBe('c:1:5200');
+        await pages.flush();
+        expect((await pages.read(REF, VIEW.id))?.page.rows).toHaveLength(5_200);
+    });
+
     it('reads totals again on a reopen, though no stored row changed: they count rows past the copy', async () => {
         const pages = await storedPages();
         const server = pagingServer(250);
