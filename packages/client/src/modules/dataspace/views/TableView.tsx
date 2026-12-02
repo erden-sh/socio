@@ -353,6 +353,8 @@ export const TableView = onDemand(
             return parsed.data;
         }, [routes]);
 
+        // `open`, for a rows read that finds the view changed (it is defined after `readRows`).
+        const reopen = useRef<(id: string) => Promise<void>>(undefined);
         const readRows = useCallback(
             async (id: string, cursor?: string) => {
                 // A read for a view already left (after a save's await, say) must not take
@@ -374,9 +376,11 @@ export const TableView = onDemand(
                 }
                 setLoading(false);
                 if (status === 409 && codeOf(data) === 'cursor_stale') {
-                    // The view changed since the first page: read it again from the top.
+                    // The view changed since the first page: open it again, its definition with
+                    // its rows, so the editors show what the rows were read by (a waiting edit
+                    // is sent first, and the reopening waits for it).
                     toast.info(latest.current.t('dataspace.views:changed'));
-                    void readRows(id);
+                    void reopen.current?.(id);
                     return;
                 }
                 // Read forgivingly: what a newer server added is kept; an answer that isn't a page is an error.
@@ -450,6 +454,7 @@ export const TableView = onDemand(
             },
             [routes, readRows, fail, flushDraft, keyOf],
         );
+        reopen.current = open;
 
         useEffect(() => {
             setList(undefined);
@@ -523,7 +528,13 @@ export const TableView = onDemand(
             clearTimeout(draftTimer.current);
             const id = viewId;
             const baseVersion = definition.draft?.baseVersion ?? definition.view.version;
-            const run = () => queueDraft(id, next, baseVersion);
+            // The session it was made in: one still waiting when that session ends is never sent.
+            const madeIn = session;
+            const run = () => {
+                if (madeIn === session) {
+                    queueDraft(id, next, baseVersion);
+                }
+            };
             pendingDraft.current = run;
             draftTimer.current = setTimeout(() => {
                 pendingDraft.current = undefined;

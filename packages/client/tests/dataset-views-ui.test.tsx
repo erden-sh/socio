@@ -1412,6 +1412,49 @@ it('never sends a write queued before a sign-out, and edits by the open view’s
     expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
 });
 
+it('drops an edit still waiting when the session ends, and reopens a view whose cursor went stale', async () => {
+    stubRoutes();
+    render(<TableView datasetId="d1" table="deals" />);
+    await until(() => !!host.querySelector('tbody tr[data-key]'), 'rows');
+    click(button('Fields', host)!);
+    await until(() => !!document.querySelector('[data-slot="fields-editor"]'), 'the fields editor');
+    // An edit inside its pause, then a sign-out, then the page goes (which sends waiting edits).
+    click(button('Move Stage up')!);
+    forgetSessionMemory();
+    render(<p>Signed out</p>);
+    await act(() => new Promise((resolve) => setTimeout(resolve, 600)));
+    expect(calls.some((c) => c.method === 'PUT')).toBe(false);
+
+    // Someone saved a filter since the first page: Load more finds the cursor stale, and the
+    // view opens again, its editors showing the filter the rows are now read by.
+    stubRoutes();
+    const plain = replies['GET /api/data/datasets/d1/tables/deals/views/v1']![0]!;
+    replies['GET /api/data/datasets/d1/tables/deals/views/v1'] = [
+        plain,
+        {
+            status: 200,
+            body: {
+                schema: 1,
+                view: view({ version: 4, query: { filter: { field: 'stage', op: 'is', value: 'won' } } }),
+                skipped: [],
+                fields: FIELDS,
+            } satisfies ViewDefinitionResponse,
+        },
+    ];
+    replies['POST /api/data/datasets/d1/tables/deals/views/v1/rows'] = [
+        { status: 200, body: page({ rows: [row(1), row(2)], next: 'c.1' }) },
+        { status: 409, body: { error: 'The view changed.', code: 'cursor_stale' } },
+        { status: 200, body: page({ viewVersion: 4, rows: [row(1)] }) },
+    ];
+    render(<TableView datasetId="d1" table="deals" />);
+    await until(() => !!host.querySelector('tbody tr[data-key]'), 'rows again');
+    const filterTool = () => host.querySelector('[data-tool="Filter"]')!.textContent!.trim();
+    expect(filterTool()).toBe('Filter');
+    click(button('Load more', host)!);
+    await until(() => filterTool() === 'Filter1', 'the view as saved now');
+    expect(host.querySelectorAll('tbody tr[data-key]')).toHaveLength(1);
+});
+
 it('shows a count total as a plain number, whatever its field', () => {
     const amount = FIELDS.find((f) => f.field === 'amount')!;
     const done = FIELDS.find((f) => f.field === 'done')!;
