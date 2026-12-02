@@ -73,6 +73,7 @@ export const TABLE_FIXTURE: ViewFixture = {
         files: BOOKINGS_FILES,
         next: null,
         truncated: false,
+        total: 4,
         at: 1_795_273_200_000,
     },
     expect: {

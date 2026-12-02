@@ -20,7 +20,7 @@ import {
     type ViewCreateRequest,
     type ViewDraftRequest,
     type ViewSaveRequest,
-    VIEW_WRITE_CODES,
+    VIEW_REFUSAL_CODES,
     VIEW_WRITE_LIMITS,
     viewCreateRequest,
     viewDraftRequest,
@@ -82,12 +82,13 @@ describe('write fixtures', () => {
             'peopleLookupRequest',
             'peopleLookup',
             'datasetFileUploaded',
+            'viewLayoutUnsupported',
         ];
         expect(Object.keys(WRITE_FIXTURES).sort()).toEqual([...expected].sort());
     });
 
     it('uses only codes the contract names', () => {
-        const codes = new Set<string>(Object.values(VIEW_WRITE_CODES));
+        const codes = new Set<string>(Object.values(VIEW_REFUSAL_CODES));
         for (const list of Object.values(WRITE_FIXTURES)) {
             for (const value of list as readonly Record<string, unknown>[]) {
                 if ('code' in value) {

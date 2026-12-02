@@ -30,6 +30,7 @@ import type {
     RowCreateRequest,
     RowWritten,
     ViewConflict,
+    ViewLayoutUnsupported,
     ViewCreateRequest,
     ViewDraftRequest,
     ViewDraftSaved,
@@ -305,6 +306,13 @@ const uploaded: DatasetFileUploaded = {
     schema: 1,
     file: { id: 'f_acme_2', name: 'acme-logo.png', size: 8_204, type: 'image/png', thumb: true },
 };
+const layoutUnsupported: ViewLayoutUnsupported = {
+    error: 'This view’s layout comes with a later release: open or save it as a table.',
+    code: 'dataspace.view_layout_unsupported',
+    layout: 'board',
+    layouts: ['table'],
+};
+
 const unsupportedFile: WriteRefusal = {
     error: 'Datasets take images and PDFs.',
     code: 'unsupported_file',
@@ -334,6 +342,7 @@ export const WRITE_FIXTURES = {
     peopleLookupRequest: [peopleLookupRequestFixture],
     peopleLookup: [peopleLookupAnswer],
     datasetFileUploaded: [uploaded],
+    viewLayoutUnsupported: [layoutUnsupported],
 } as const;
 
 export type WriteFixtureName = keyof typeof WRITE_FIXTURES;

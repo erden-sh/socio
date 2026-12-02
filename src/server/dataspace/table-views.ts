@@ -49,6 +49,7 @@ import {
     type ViewDraftSaved,
     type ViewGroup,
     type ViewIndexPage,
+    type ViewLayoutUnsupported,
     type ViewListResponse,
     type ViewRights,
     type ViewRow,
@@ -159,6 +160,17 @@ const under = (prefix: string, problems: SpecProblem[]) =>
     problems.map((p) => ({ ...p, path: `${prefix}${p.path.slice(1)}` }));
 
 const notFound = () => new DataError('View not found.', 404, 'dataspace.view_not_found');
+
+/** The layouts this server reads rows for and saves (`ViewListResponse.layouts`). */
+const SERVED_LAYOUTS: readonly string[] = ['table'];
+/** `400 dataspace.view_layout_unsupported`: a layout read or saved that a later release serves. */
+const layoutUnsupported = (layout: string) =>
+    new ViewRefusal(400, {
+        error: 'This view’s layout comes with a later release: open or save it as a table.',
+        code: 'dataspace.view_layout_unsupported',
+        layout,
+        layouts: [...SERVED_LAYOUTS],
+    } satisfies ViewLayoutUnsupported);
 /**
  * A row's wire key: its key values (`rowKey`) when they name it; its rowid
  * (`r:<n>`) when they can't: a NULL key value (SQLite lets rows share one,
@@ -387,6 +399,7 @@ export class TableViews {
             fields: t.fields,
             views,
             lastUsedViewId: last && views.some((v) => v.id === last) ? last : DEFAULT_VIEW_ID,
+            layouts: [...SERVED_LAYOUTS],
         };
     }
 
@@ -435,6 +448,7 @@ export class TableViews {
         const [totals, groups] = first
             ? await Promise.all([this.totals(read, userId), this.groups(read, userId)])
             : [undefined, undefined];
+        const total = first ? await this.total(read, userId, page, totals) : undefined;
         if (first) {
             this.repo.usedSoon(userId, read.t.dataset.id, read.t.table.name, read.view.id, this.now());
         }
@@ -453,6 +467,7 @@ export class TableViews {
             files: {},
             next: page.next,
             truncated: page.truncated,
+            ...(total !== undefined ? { total } : {}),
             at: this.now(),
         };
     }
@@ -813,6 +828,10 @@ export class TableViews {
      * part fits the table. Every problem, with its path under `$.definition`.
      */
     private checked(t: ViewTable, input: ViewDefinition, viewId: string): ViewDefinition {
+        // A layout this server doesn't serve, one of a later schema's included: that alone.
+        if (typeof input.layout === 'string' && !SERVED_LAYOUTS.includes(input.layout)) {
+            throw layoutUnsupported(input.layout);
+        }
         const shape = viewDefinition.safeParse(input);
         if (!shape.success) {
             throw invalid(under('$.definition', issues(shape.error)));
@@ -829,9 +848,6 @@ export class TableViews {
         }
         if (view.table !== t.table.name) {
             problem('.table', 'The view’s table must be the one in the address.');
-        }
-        if (view.layout !== 'table') {
-            problem('.layout', `A ${view.layout} view comes with a later release; save it as a table.`);
         }
         const byName = new Map(t.fields.filter((f) => !f.missing).map((f) => [f.field, f]));
         view.fields.forEach((f, i) => {
@@ -971,8 +987,8 @@ export class TableViews {
         const { view, draft } = this.resolve(t, userId, viewId);
         const draftUsed = body.useDraft !== false && !!draft;
         const def = draftUsed ? { ...draft!.definition, version: view.version } : view;
-        if (def.layout !== 'table') {
-            throw invalid([{ path: '$', message: `A ${def.layout} view reads its rows with a later release.` }]);
+        if (!SERVED_LAYOUTS.includes(def.layout)) {
+            throw layoutUnsupported(def.layout);
         }
         if (body.group !== undefined) {
             throw invalid([{ path: '$.group', message: 'A table reads all its groups at once; leave out group.' }]);
@@ -1227,6 +1243,51 @@ export class TableViews {
                 return [field, v === null && ['count', 'filled', 'empty'].includes(op) ? 0 : (v as Cell)];
             }),
         );
+    }
+
+    /**
+     * A first page's `total`, the rows its filter matches, when it is cheap
+     * (`ViewRowsPage.total`): the page holds them all, the view has no
+     * filter (the table's row count, already read), a `count` total gives
+     * it, or a COUNT over a table of at most `VIEW_READ_LIMITS.countRows`
+     * rows. Undefined otherwise, and when the count fails: it is never
+     * worth failing the page for.
+     */
+    private async total(
+        read: ReturnType<TableViews['prepare']>,
+        userId: string,
+        page: { rows: ViewRow[]; next: string | null; truncated: boolean },
+        totals: Record<string, Cell> | undefined,
+    ): Promise<number | undefined> {
+        const { groupBy, sort: _sort, ...query } = read.effective.query;
+        // A grouped page may list a multi-value row once per group.
+        if (!groupBy?.length && !page.next && !page.truncated) {
+            return page.rows.length;
+        }
+        if (query.filter === undefined) {
+            return read.t.table.rowCount;
+        }
+        const counted = read.effective.totals.find(([, op]) => op === 'count');
+        const value = counted && totals?.[counted[0]];
+        if (typeof value === 'number') {
+            return value;
+        }
+        if (read.t.table.rowCount > VIEW_READ_LIMITS.countRows) {
+            return undefined;
+        }
+        const name = freeName('n', query);
+        try {
+            const result = await this.sources.aggregate(
+                userId,
+                this.spec(read.t, query, { measures: [{ name, op: 'count' }], timeZone: read.timeZone }),
+                read.timeZone,
+                read.at,
+            );
+            const n = Number(result.rows[0]?.values[name] ?? 0);
+            return result.truncated || !Number.isSafeInteger(n) ? undefined : n;
+        } catch {
+            return undefined;
+        }
     }
 
     /** A grouped table's groups, in order, with their counts (first page only). */

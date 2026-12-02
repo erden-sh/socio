@@ -3081,6 +3081,7 @@ export interface EnglishResources {
         view_no_stamps: 'A table without a primary key has no row stamps: read the view again instead.';
         view_not_found: 'View not found.';
         view_key_too_long: 'A row’s key can’t be sent (it is too long, or binary data): a view can’t name the row.';
+        view_layout_unsupported: 'This view’s layout comes with a later release: open or save it as a table.';
         view_no_rowid: '“{{table}}” has no key and its columns hide the rowid: a view can’t tell its rows apart.';
         view_too_large: 'Send a smaller view.';
         workspace_dataset_not_found: 'No workspace dataset with that id.';

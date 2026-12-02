@@ -45,7 +45,65 @@ export const VIEW_READ_LIMITS = {
     cursor: 4_096,
     /** A row key's length (JCS JSON of a composite key can be long). */
     key: 2_048,
+    /**
+     * Rows a table may hold for a filtered first page to count its
+     * `total`; above it the count is left out (an unfiltered one is the
+     * table's row count, which the server already has).
+     */
+    countRows: 100_000,
 } as const;
+
+/**
+ * The `code` of every refusal a view read answers, beside its `error`
+ * text, and of the refusals every view route shares (a dataset, table or
+ * view that isn't there, the flag, a body too large). The writes' own
+ * codes are `VIEW_WRITE_CODES`; `ViewRefusalCode` is either.
+ */
+export const VIEW_READ_CODES = {
+    /** 404: the `dataset-views` flag is off for the person: every view route answers as absent. */
+    flagsUnavailable: 'flags.unavailable',
+    /** 404: no such dataset, or one the person may not read. */
+    datasetNotFound: 'dataspace.dataset_not_found',
+    /** 404: the dataset has no such table; `params.dataset`, `params.table`. */
+    tableMissing: 'dataspace.dataset_table_missing',
+    /** 404: no such view, or another person's personal view. */
+    viewNotFound: 'dataspace.view_not_found',
+    /** 403: a data token (a socio's) reached a route only people use. */
+    tokenUserOnly: 'dataspace.token_user_only',
+    /** 400: an analytical table: its views don't read rows, an index or a lookup yet; `params.table`. */
+    viewAnalytical: 'dataspace.view_analytical',
+    /**
+     * 400: a layout this server doesn't read or save yet (`ViewLayoutUnsupported`):
+     * `layout` is the view's, `layouts` the ones it serves.
+     */
+    viewLayoutUnsupported: 'dataspace.view_layout_unsupported',
+    /** 400: an index of a table without a primary key: it has no row stamps; read the view again instead. */
+    viewNoStamps: 'dataspace.view_no_stamps',
+    /** 400: a table without a key whose columns hide the rowid: nothing names its rows; `params.table`. */
+    viewNoRowid: 'dataspace.view_no_rowid',
+    /** 400: a `cursor` this view's read didn't answer (tampered with, another person's or another view's). */
+    cursorInvalid: 'dataspace.cursor_invalid',
+    /**
+     * 409: the view changed since the page: read it again from the top.
+     * Not under `dataspace.`: it predates those codes, and clients compare it.
+     */
+    cursorStale: 'cursor_stale',
+    /** 400: a total or group count the query spec refused. */
+    specProblems: 'dataspace.spec_problems',
+    /** 413: an index that would stop short (its order holds values too large to page by). */
+    viewIndexIncomplete: 'dataspace.view_index_incomplete',
+    /** 413: a row larger than one read sends. */
+    viewRowTooLarge: 'dataspace.view_row_too_large',
+    /** 413: a row key too long (or binary) to send. */
+    viewKeyTooLong: 'dataspace.view_key_too_long',
+    /** 413: a request body larger than a view route takes. */
+    viewTooLarge: 'dataspace.view_too_large',
+    /** 429: too many queries a minute (totals and group counts); `params.max`. */
+    queryRateLimited: 'dataspace.query_rate_limited',
+    /** 504: the read ran longer than the data space's query time limit; `params.seconds`. */
+    queryTimeout: 'dataspace.query_timeout',
+} as const;
+export type ViewReadCode = (typeof VIEW_READ_CODES)[keyof typeof VIEW_READ_CODES];
 
 // Field display ----------------------------------------------------------------
 
@@ -207,6 +265,12 @@ export interface ViewListResponse extends Open {
     views: ViewSummary[];
     /** Per person; `default` when none. */
     lastUsedViewId: string;
+    /**
+     * The layouts this server reads rows for and saves (`VIEW_LAYOUTS`
+     * values, or later ones). Another layout answers
+     * `400 dataspace.view_layout_unsupported`. Absent from servers before it.
+     */
+    layouts?: string[];
 }
 
 export const viewListResponse: z.ZodType<ViewListResponse> = z.looseObject({
@@ -236,6 +300,7 @@ export const viewListResponse: z.ZodType<ViewListResponse> = z.looseObject({
         }),
     ),
     lastUsedViewId: z.string(),
+    layouts: z.array(z.string()).optional(),
 });
 
 /** A part of a stored view that no longer fits its table, skipped when it loads. */
@@ -394,6 +459,15 @@ export interface ViewRowsPage extends Open {
     range?: { from: string; to: string; dateField: string; endField?: string; timeZone: string } & Open;
     /** A group or range had more than it sent. */
     truncated: boolean;
+    /**
+     * How many rows match the view's filter, on the first page only (no
+     * `cursor`), when counting is cheap: the page holds every row, the
+     * view has no filter (the table's row count), or the table holds at
+     * most `VIEW_READ_LIMITS.countRows` rows. Left out otherwise, on later
+     * pages, when the count fails or runs out of time, and by servers
+     * before it: show "more" rather than a number then.
+     */
+    total?: number;
     /** When it was read, in ms since the epoch. */
     at: number;
 }
@@ -434,6 +508,7 @@ export const viewRowsPage: z.ZodType<ViewRowsPage> = z.looseObject({
         })
         .optional(),
     truncated: z.boolean(),
+    total: z.number().int().min(0).optional(),
     at: z.number(),
 });
 
@@ -592,10 +667,14 @@ export const VIEW_WRITE_CODES = {
 } as const;
 export type ViewWriteCode = (typeof VIEW_WRITE_CODES)[keyof typeof VIEW_WRITE_CODES];
 
+/** Every code a view route refuses with: its reads' and its writes'. */
+export const VIEW_REFUSAL_CODES = { ...VIEW_READ_CODES, ...VIEW_WRITE_CODES } as const;
+export type ViewRefusalCode = ViewReadCode | ViewWriteCode;
+
 /** Every refusal: words for the person, and a code for the client to act on. */
 export interface WriteRefusal extends Open {
     error: string;
-    code: ViewWriteCode | (string & {});
+    code: ViewRefusalCode | (string & {});
 }
 
 /** A 400: every problem with a JSON path into the body (`$.definition.fields[2].priority`, `$.values.amount`). */
@@ -613,6 +692,24 @@ export const invalidWrite: z.ZodType<InvalidWrite> = z.looseObject({
     error: z.string(),
     code: z.literal('invalid'),
     problems: z.array(z.looseObject({ path: z.string(), message: z.string() })),
+});
+
+/**
+ * `400 dataspace.view_layout_unsupported`: a rows or index read of a view,
+ * or a save or draft of a definition, whose layout this server doesn't
+ * serve yet. `layouts` is what it serves, as `ViewListResponse.layouts`.
+ */
+export interface ViewLayoutUnsupported extends WriteRefusal {
+    code: 'dataspace.view_layout_unsupported';
+    layout: string;
+    layouts: string[];
+}
+
+export const viewLayoutUnsupported: z.ZodType<ViewLayoutUnsupported> = z.looseObject({
+    error: z.string(),
+    code: z.literal('dataspace.view_layout_unsupported'),
+    layout: z.string(),
+    layouts: z.array(z.string()),
 });
 
 /**
