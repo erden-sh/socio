@@ -1,0 +1,28 @@
+# After dataset-views.yaml, workspace A still up: Ada deletes the dataset on the
+# web (`/web/dataset-delete`), so every read of it answers 404
+# dataspace.dataset_not_found. Pulling the view to refresh drops every stored
+# view of the dataset and shows none, with the words for it. One way: run it last.
+appId: ${APP_ID}
+name: dataset-views-revoked
+---
+- runScript:
+    file: common/web.js
+    env:
+      METHOD: POST
+      ROUTE: /web/dataset-delete
+- runFlow:
+    file: common/scroll-to.yaml
+    env:
+      TEXT: 'Show as.*'
+      UP: 'true'
+- swipe:
+    start: 50%, 30%
+    end: 50%, 85%
+    duration: 800
+- extendedWaitUntil:
+    visible:
+      text: '.*no longer have access to its dataset.*'
+    timeout: 30000
+- assertNotVisible:
+    text: ".*'s booking [0-9]+"
+- takeScreenshot: dataset-views-revoked

@@ -146,6 +146,7 @@ export async function seedDatasets(server, ada, say) {
  * `POST /web/dataset-view` saves the shared view with another sort (its version goes up, so the
  * phone's save from the version before is a 409 view_conflict);
  * `POST /web/dataset-rows?count=3` changes that many bookings' amounts (new stamps for a reconcile);
+ * `POST /web/dataset-delete` deletes the dataset (the phone loses it: 404 dataset_not_found);
  * `GET /web/dataset` the dataset's ids.
  * @param {{ port: number }} server
  * @param {{ datasetId: string, viewId: string, token: string }} seeded
@@ -182,6 +183,14 @@ export function datasetControl(server, seeded, web) {
                 const rows = bookingRows(count).map((row) => ({ ...row, amount: row.amount + round * 1000 }));
                 await data('POST', `${base}/rows`, { rows, key: ['id'] });
                 return { changed: rows.map((row) => row.id) };
+            }
+            case 'POST /web/dataset-delete': {
+                // Ada deletes the dataset on the web: every read of it answers 404 dataset_not_found.
+                const deleted = await web('DELETE', `/api/data/datasets/${encodeURIComponent(seeded.datasetId)}`);
+                if (deleted.status !== 200) {
+                    throw new Error(`Deleting the dataset answered ${deleted.status}: ${JSON.stringify(deleted.body)}`);
+                }
+                return { deleted: seeded.datasetId };
             }
             default:
                 return undefined;
