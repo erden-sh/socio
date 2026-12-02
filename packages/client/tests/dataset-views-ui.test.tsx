@@ -619,6 +619,134 @@ it('sends draft writes one after another, and a reset waits for every one still 
     await until(() => !host.querySelector('[data-slot="draft-bar"]'), 'the view as saved');
 });
 
+it('keeps another view’s queued edits through a reset, and a save’s late refresh from taking the rows of the view now open', async () => {
+    stubRoutes();
+    const mine = view({ id: 'mine', name: 'My deals', visibility: 'personal', version: 1 });
+    replies['GET /api/data/datasets/d1/tables/deals/views/mine'] = [
+        {
+            status: 200,
+            body: {
+                schema: 1,
+                view: mine,
+                draft: {
+                    definition: { ...mine, query: { sort: [{ field: 'due', dir: 'desc' }] } },
+                    baseVersion: 1,
+                    updatedAt: 2,
+                },
+                skipped: [],
+                fields: FIELDS,
+            } satisfies ViewDefinitionResponse,
+        },
+    ];
+    replies['POST /api/data/datasets/d1/tables/deals/views/mine/rows'] = [
+        { status: 200, body: page({ viewId: 'mine', viewVersion: 1, rows: [row(7)] }) },
+    ];
+    replies['PUT /api/data/datasets/d1/tables/deals/views/v1/draft'] = [
+        { status: 200, body: { schema: 1, draft: { definition: view(), baseVersion: 3, updatedAt: 2 } } },
+    ];
+    render(<TableView datasetId="d1" table="deals" />);
+    await until(() => !!host.querySelector('tbody tr[data-key]'), 'rows');
+    click(button('Fields', host)!);
+    await until(() => !!document.querySelector('[data-slot="fields-editor"]'), 'the fields editor');
+    const v1Drafts = () => calls.filter((c) => c.method === 'PUT' && c.path.endsWith('/views/v1/draft'));
+    // Two edits to the first view: the first write stalls, the second waits behind it.
+    let releaseFirst = () => {};
+    held['PUT /api/data/datasets/d1/tables/deals/views/v1/draft'] = new Promise((r) => (releaseFirst = r));
+    click(button('Move Stage up')!);
+    await until(() => v1Drafts().length === 1, 'the first write');
+    click(button('Move Amount up')!);
+    await act(() => new Promise((resolve) => setTimeout(resolve, 600)));
+    expect(v1Drafts()).toHaveLength(1);
+    // Reset another view's draft: it waits for the queue, but the first view's edit still goes.
+    click(host.querySelector('[data-view-id="mine"]')!);
+    await until(() => !!host.querySelector('[data-key=\'"k7"\']'), 'the other view');
+    click(button('Reset', host)!);
+    releaseFirst();
+    await until(() => calls.some((c) => c.method === 'DELETE' && c.path.endsWith('/views/mine/draft')), 'the reset');
+    expect(v1Drafts()).toHaveLength(2);
+    const order = calls.filter((c) => c.path.endsWith('/draft')).map((c) => `${c.method} ${c.path.split('/').at(-2)}`);
+    expect(order).toEqual(['PUT v1', 'PUT v1', 'DELETE mine']);
+
+    // Back on the first view, save; while the list refreshes after it, open the other view.
+    replies['GET /api/data/datasets/d1/tables/deals/views/v1'] = [
+        {
+            status: 200,
+            body: {
+                schema: 1,
+                view: view(),
+                draft: {
+                    definition: view({ query: { sort: [{ field: 'due', dir: 'desc' }] } }),
+                    baseVersion: 3,
+                    updatedAt: 2,
+                },
+                skipped: [],
+                fields: FIELDS,
+            } satisfies ViewDefinitionResponse,
+        },
+    ];
+    click(host.querySelector('[data-view-id="v1"]')!);
+    await until(
+        () =>
+            host.querySelector('[data-view-id="v1"]')!.getAttribute('aria-selected') === 'true' &&
+            !!host.querySelector('tbody tr[data-key]') &&
+            !!button('Save for everyone', host),
+        'the first view',
+    );
+    replies['PUT /api/data/datasets/d1/tables/deals/views/v1'] = [
+        { status: 200, body: { schema: 1, view: { ...view(), version: 4 } } },
+    ];
+    const lists = () => calls.filter((c) => c.method === 'GET' && c.path.endsWith('/tables/deals/views')).length;
+    const listsBefore = lists();
+    let releaseList = () => {};
+    held['GET /api/data/datasets/d1/tables/deals/views'] = new Promise((r) => (releaseList = r));
+    let releaseRows = () => {};
+    held['POST /api/data/datasets/d1/tables/deals/views/mine/rows'] = new Promise((r) => (releaseRows = r));
+    click(button('Save for everyone', host)!);
+    await until(() => lists() === listsBefore + 1, 'the list refresh');
+    const v1Reads = calls.filter((c) => c.path.endsWith('/views/v1/rows')).length;
+    click(host.querySelector('[data-view-id="mine"]')!);
+    await until(
+        () => calls.filter((c) => c.path.endsWith('/views/mine/rows')).length === 2,
+        'the other view’s rows asked',
+    );
+    releaseList();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+    // The save's own rows read is for a view already left: it isn't sent and drops nothing.
+    expect(calls.filter((c) => c.path.endsWith('/views/v1/rows'))).toHaveLength(v1Reads);
+    releaseRows();
+    await until(() => !!host.querySelector('[data-key=\'"k7"\']'), 'the other view’s rows');
+    expect(host.querySelector('[data-view-id="mine"]')!.getAttribute('aria-selected')).toBe('true');
+});
+
+it('removes the draft with a new view even when the draft’s first write is still out', async () => {
+    stubRoutes();
+    replies['POST /api/data/datasets/d1/tables/deals/views'] = [
+        {
+            status: 201,
+            body: { schema: 1, view: view({ id: 'v9', name: 'Mine', visibility: 'personal', version: 1 }) },
+        },
+    ];
+    held['GET /api/data/datasets/d1/tables/deals/views/v9'] = new Promise(() => {});
+    render(<TableView datasetId="d1" table="deals" />);
+    await until(() => !!host.querySelector('tbody tr[data-key]'), 'rows');
+    click(button('Fields', host)!);
+    await until(() => !!document.querySelector('[data-slot="fields-editor"]'), 'the fields editor');
+    let releaseDraft = () => {};
+    held['PUT /api/data/datasets/d1/tables/deals/views/v1/draft'] = new Promise((r) => (releaseDraft = r));
+    click(button('Move Stage up')!);
+    await until(() => calls.some((c) => c.method === 'PUT' && c.path.endsWith('/views/v1/draft')), 'the draft write');
+    click(button('Save as new view', host.querySelector('[data-slot="draft-bar"]')!)!);
+    await until(() => !!document.querySelector('[data-slot="save-as-new"]'), 'the dialog');
+    const dialog = document.querySelector('[data-slot="save-as-new"]')!;
+    type(dialog.querySelector<HTMLInputElement>('input')!, 'Mine');
+    click(button('Save view', dialog)!);
+    releaseDraft();
+    await until(() => calls.some((c) => c.method === 'POST' && c.path.endsWith('/views')), 'the create');
+    expect(calls.find((c) => c.method === 'POST' && c.path.endsWith('/views'))!.body).toMatchObject({
+        fromDraft: 'v1',
+    });
+});
+
 it('shows a count total as a plain number, whatever its field', () => {
     const amount = FIELDS.find((f) => f.field === 'amount')!;
     const done = FIELDS.find((f) => f.field === 'done')!;

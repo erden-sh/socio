@@ -223,19 +223,26 @@ export const TableView = onDemand(
         }, []);
         // Each opening of a view: a write's answer for an earlier one changes nothing on screen.
         const opened = useRef(0);
-        // Each draft write, and the queue of them: a reset or a save waits for the whole
-        // queue and makes what is in it obsolete, so a draft never comes back after them.
-        const draftSeq = useRef(0);
+        // Each view's latest draft write, and the queue of them all: a reset or a save waits
+        // for the whole queue and makes that view's writes in it obsolete, so its draft never
+        // comes back after them; another view's queued edits still go.
+        const draftSeq = useRef(new Map<string, number>());
+        const bumpDraft = (id: string) => {
+            const seq = (draftSeq.current.get(id) ?? 0) + 1;
+            draftSeq.current.set(id, seq);
+            return seq;
+        };
         const draftWrite = useRef<Promise<unknown>>(Promise.resolve());
         /**
-         * Before a save or a reset, which send the definition themselves: forgets a
-         * waiting edit, makes every draft write still queued or out obsolete, and waits
-         * for them all, so the server takes the save or reset last.
+         * Before a save or a reset of view `id`, which send the definition themselves:
+         * forgets a waiting edit (only ever the view on screen's), makes that view's draft
+         * writes still queued or out obsolete, and waits for the whole queue, so the server
+         * takes the save or reset last.
          */
-        const settleDrafts = async () => {
+        const settleDrafts = async (id: string) => {
             clearTimeout(draftTimer.current);
             pendingDraft.current = undefined;
-            draftSeq.current++;
+            bumpDraft(id);
             await draftWrite.current;
         };
 
@@ -259,6 +266,11 @@ export const TableView = onDemand(
 
         const readRows = useCallback(
             async (id: string, cursor?: string) => {
+                // A read for a view already left (after a save's await, say) must not take
+                // the turn from the view on screen, or both answers are dropped.
+                if (showing.current !== id) {
+                    return;
+                }
                 const mine = ++turn.current;
                 setLoading(true);
                 const { status, data } = await send<ViewRowsPage>(
@@ -360,12 +372,12 @@ export const TableView = onDemand(
             const id = viewId;
             const baseVersion = definition.draft?.baseVersion ?? definition.view.version;
             const run = () => {
-                const seq = ++draftSeq.current;
+                const seq = bumpDraft(id);
                 const epoch = opened.current;
                 // Draft writes go one after another, so the server takes them in order; one a
                 // later edit, a reset or a save has replaced before its turn isn't sent at all.
                 const write = async () => {
-                    if (seq !== draftSeq.current) {
+                    if (seq !== draftSeq.current.get(id)) {
                         return;
                     }
                     const { status, data } = await send<ViewDraftSaved>(routes.draft(id), 'PUT', {
@@ -374,7 +386,7 @@ export const TableView = onDemand(
                         baseVersion,
                     });
                     // A reset or a save came after it: theirs is what counts.
-                    if (seq !== draftSeq.current) {
+                    if (seq !== draftSeq.current.get(id)) {
                         return;
                     }
                     if (status === 200) {
@@ -406,7 +418,7 @@ export const TableView = onDemand(
                 return;
             }
             const epoch = opened.current;
-            await settleDrafts();
+            await settleDrafts(viewId);
             const { status, data } = await send(routes.draft(viewId), 'DELETE');
             if (opened.current !== epoch) {
                 return;
@@ -428,7 +440,7 @@ export const TableView = onDemand(
             }
             const epoch = opened.current;
             setSaving(true);
-            await settleDrafts();
+            await settleDrafts(viewId);
             const { status, data } = await send<ViewSaved | ViewConflict>(routes.view(viewId), 'PUT', {
                 schema: DATASET_VIEWS_SCHEMA,
                 definition: working,
@@ -455,6 +467,9 @@ export const TableView = onDemand(
             setWorking(saved);
             toast.success(latest.current.t('dataspace.views:saved', { name: saved.name }));
             await loadList();
+            if (opened.current !== epoch) {
+                return;
+            }
             await readRows(viewId);
         };
 
@@ -466,7 +481,7 @@ export const TableView = onDemand(
             const current = conflict.current;
             const epoch = opened.current;
             setConflict(undefined);
-            await settleDrafts();
+            await settleDrafts(viewId);
             await send(routes.draft(viewId), 'DELETE');
             if (opened.current !== epoch) {
                 return;
@@ -481,12 +496,13 @@ export const TableView = onDemand(
             if (!viewId || !working) {
                 return;
             }
-            await settleDrafts();
-            const hasDraft = !!definition?.draft || list?.views.find((v) => v.id === viewId)?.hasDraft;
+            await settleDrafts(viewId);
             const { status, data } = await send<ViewSaved>(routes.views, 'POST', {
                 schema: DATASET_VIEWS_SCHEMA,
                 definition: asNewView(working, name, visibility),
-                ...(hasDraft ? { fromDraft: viewId } : {}),
+                // Always: a draft write still out when the dialog opened may have left a
+                // draft no state here shows, and removing none is harmless.
+                fromDraft: viewId,
             });
             if (status !== 201 && status !== 200) {
                 fail(status, data, latest.current.t('dataspace.views:save-failed'));
