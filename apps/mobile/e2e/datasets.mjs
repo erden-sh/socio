@@ -186,7 +186,7 @@ export function datasetControl(server, seeded, web) {
             }
             case 'POST /web/dataset-delete': {
                 // Ada deletes the dataset on the web: every read of it answers 404 dataset_not_found.
-                const deleted = await web('DELETE', `/api/data/datasets/${encodeURIComponent(seeded.datasetId)}`);
+                const deleted = await web('DELETE', `/api/data/datasets/${encodeURIComponent(seeded.datasetId)}`, {});
                 if (deleted.status !== 200) {
                     throw new Error(`Deleting the dataset answered ${deleted.status}: ${JSON.stringify(deleted.body)}`);
                 }
