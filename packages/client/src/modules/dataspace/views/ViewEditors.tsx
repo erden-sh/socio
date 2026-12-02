@@ -34,6 +34,7 @@ import {
     withShown,
     withSort,
     type ConditionRow,
+    type FilterReading,
     type Match,
 } from './view-model';
 
@@ -295,7 +296,7 @@ export function FilterEditor({
     onChange: (filter: FilterNode | undefined) => void;
 }) {
     const { t } = useTranslation(['dataspace.views']);
-    const reading = readOnly ? ({ nested: true } as const) : readFilter(filter);
+    const reading: FilterReading = readOnly ? { nested: true, why: 'groups' } : readFilter(filter);
     const [match, setMatch] = useState<Match>(reading.nested ? 'all' : reading.match);
     const [rows, setRows] = useState<ConditionRow[]>(reading.nested ? [] : reading.rows);
     const sent = useRef(JSON.stringify(filter ?? null));
@@ -314,7 +315,11 @@ export function FilterEditor({
     if (reading.nested) {
         return (
             <p className="text-sm text-muted-foreground" data-slot="filter-read-only">
-                {readOnly ? t('dataspace.views:filter.newer') : t('dataspace.views:filter.nested')}
+                {readOnly
+                    ? t('dataspace.views:filter.newer')
+                    : reading.why === 'values'
+                      ? t('dataspace.views:filter.fixed-values')
+                      : t('dataspace.views:filter.nested')}
             </p>
         );
     }

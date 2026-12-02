@@ -96,6 +96,7 @@
     "filter.from-of": "Accessible name of the first value of an is between condition.",
     "filter.to-of": "Accessible name of the second value.",
     "filter.one-per-line": "Placeholder of a box for a list of values.",
+    "filter.fixed-values": "In the filter editor when a condition’s value is a kind this editor has no control for (a calendar period like “this month”, a dashboard parameter).",
     "filter.nested": "In the filter editor when the filter is more complex than this editor shows.",
     "filter.newer": "In the filter editor when the filter uses something from a later release.",
     "sort.none": "In the sort editor when there is no sort.",

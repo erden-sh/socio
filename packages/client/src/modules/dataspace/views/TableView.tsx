@@ -568,12 +568,14 @@ export const TableView = onDemand(
             if (!viewId || !definition || !conflict) {
                 return;
             }
-            const current = conflict.current;
             const shown = conflict;
             const epoch = opened.current;
             setConflict(undefined);
             settleDrafts(viewId);
-            const { status, data } = await queueWrite(keyOf(viewId), () => send(routes.draft(viewId), 'DELETE'));
+            // A connection that fails reads as a refusal: the choice comes back.
+            const { status, data } = await queueWrite(keyOf(viewId), () =>
+                send(routes.draft(viewId), 'DELETE').catch(() => OFFLINE),
+            );
             if (opened.current !== epoch) {
                 return;
             }
@@ -583,10 +585,10 @@ export const TableView = onDemand(
                 setConflict(shown);
                 return;
             }
-            setDefinition({ ...definition, view: current, draft: undefined });
-            setWorking(current);
             markDraft(viewId, false);
-            await readRows(viewId);
+            // Read the view again rather than take the conflict's copy: it may have been
+            // saved again since, and the editors and the rows must both show it as it is now.
+            await open(viewId);
         };
 
         const saveAsNewNow = async (name: string, visibility: 'personal' | 'dataset') => {

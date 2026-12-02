@@ -2134,6 +2134,7 @@ export interface EnglishResources {
             'from-of': 'First value, {{label}}';
             'to-of': 'Second value, {{label}}';
             'one-per-line': 'One value per line';
+            'fixed-values': 'This filter uses a value this editor can’t show, such as a calendar period; it applies as set and is edited elsewhere.';
             nested: 'This filter has groups of conditions; it applies as set and is edited elsewhere.';
             newer: 'Filter set in a newer version. It still applies.';
         };

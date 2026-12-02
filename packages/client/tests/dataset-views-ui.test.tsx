@@ -216,17 +216,39 @@ it('filters a number in the units people read: dollars for an amount stored in c
     expect([...host.querySelectorAll('[data-part="filter-unit"]')].map((e) => e.textContent)).toEqual(['$', '%']);
 });
 
-it('leaves a filter with groups inside it, or from a newer version, as it is', () => {
+it('leaves a filter with groups inside it, a value it has no control for, or from a newer version, as it is', () => {
     const nested: FilterNode = {
         all: [{ field: 'title', op: 'contains', value: 'a' }, { any: [{ field: 'done', op: 'is', value: true }] }],
     };
-    expect(readFilter(nested)).toEqual({ nested: true });
+    expect(readFilter(nested)).toEqual({ nested: true, why: 'groups' });
     render(<FilterEditor filter={nested} fields={FIELDS} users={{}} onChange={() => {}} />);
     expect(host.querySelector('[data-slot="filter-read-only"]')!.textContent).toContain('groups of conditions');
     expect(button('Add condition', host)).toBeUndefined();
     render(<FilterEditor filter={undefined} fields={FIELDS} users={{}} readOnly onChange={() => {}} />);
     expect(host.textContent).toContain('Filter set in a newer version');
     expect(filterFrom('all', [{ field: 'title', op: 'contains' }])).toBeUndefined();
+    // A calendar period (or a dashboard parameter): kept as set, never dropped by an edit.
+    const period: FilterNode = {
+        all: [
+            { field: 'title', op: 'contains', value: 'a' },
+            { field: 'due', op: 'within', value: { period: 'this_month' } },
+        ],
+    };
+    expect(readFilter(period)).toEqual({ nested: true, why: 'values' });
+    expect(readFilter({ field: 'stage', op: 'is', value: { $param: 'stage' } })).toEqual({
+        nested: true,
+        why: 'values',
+    });
+    const changes: unknown[] = [];
+    render(<FilterEditor filter={period} fields={FIELDS} users={{}} onChange={(f) => changes.push(f)} />);
+    expect(host.querySelector('[data-slot="filter-read-only"]')!.textContent).toContain('calendar period');
+    expect(button('Add condition', host)).toBeUndefined();
+    expect(changes).toEqual([]);
+    // What the editor does show stays editable: a relative range, "Me".
+    expect(readFilter({ field: 'due', op: 'within', value: { relative: 'past', count: 7, unit: 'day' } }).nested).toBe(
+        false,
+    );
+    expect(readFilter({ field: 'owner', op: 'is', value: { $me: true } }).nested).toBe(false);
 });
 
 it('edits sorts and the grouping', () => {
@@ -1136,6 +1158,62 @@ it('puts its words in for each value of a cell, never for data that reads the sa
     act(() => second.focus());
     key(second, 'ArrowDown');
     expect(document.activeElement).toBe(host.querySelector('[data-cell="2:0"]'));
+});
+
+it('takes theirs as the view is saved now, and keeps the choice when the connection fails', async () => {
+    stubRoutes();
+    replies['PUT /api/data/datasets/d1/tables/deals/views/v1/draft'] = [
+        { status: 200, body: { schema: 1, draft: { definition: view(), baseVersion: 3, updatedAt: 2 } } },
+    ];
+    const current = view({ name: 'Pipeline 2026', version: 4 });
+    replies['PUT /api/data/datasets/d1/tables/deals/views/v1'] = [
+        {
+            status: 409,
+            body: {
+                error: 'Someone saved this view since you opened it.',
+                code: 'view_conflict',
+                current,
+                diff: diffViews(view(), current),
+                savedBy: 'bob',
+                savedAt: 5,
+                users: { bob: { name: 'Bob', avatar: null, active: true } },
+            } satisfies ViewConflict,
+        },
+    ];
+    render(<TableView datasetId="d1" table="deals" />);
+    await until(() => !!host.querySelector('tbody tr[data-key]'), 'rows');
+    click(button('Fields', host)!);
+    await until(() => !!document.querySelector('[data-slot="fields-editor"]'), 'the fields editor');
+    click(button('Move Stage up')!);
+    await until(() => !!host.querySelector('[data-slot="draft-bar"]'), 'the draft');
+    click(button('Save for everyone', host)!);
+    await until(() => !!document.querySelector('[data-slot="view-conflict"]'), 'the conflict');
+    // The connection drops as the draft is dropped: the choice comes back.
+    Object.defineProperty(held, 'DELETE /api/data/datasets/d1/tables/deals/views/v1/draft', {
+        get: () => Promise.reject(new Error('offline')),
+        configurable: true,
+    });
+    click(button('Take theirs')!);
+    await until(() => calls.some((c) => c.method === 'DELETE'), 'the drop');
+    await until(() => !!document.querySelector('[data-slot="view-conflict"]'), 'the choice again');
+    // Saved again (a filter added) while the choice was open: taking theirs shows that.
+    delete held['DELETE /api/data/datasets/d1/tables/deals/views/v1/draft'];
+    const savedAgain = view({
+        name: 'Pipeline 2026',
+        version: 5,
+        query: { filter: { field: 'stage', op: 'is', value: 'won' } },
+    });
+    replies['GET /api/data/datasets/d1/tables/deals/views/v1'] = [
+        {
+            status: 200,
+            body: { schema: 1, view: savedAgain, skipped: [], fields: FIELDS } satisfies ViewDefinitionResponse,
+        },
+    ];
+    click(button('Take theirs')!);
+    await until(() => !document.querySelector('[data-slot="view-conflict"]'), 'the choice made');
+    const filterTool = () => host.querySelector('[data-tool="Filter"]')!.textContent!.trim();
+    await until(() => filterTool() === 'Filter1', 'the view as saved now');
+    expect(host.querySelector('[data-slot="draft-bar"]')).toBeNull();
 });
 
 it('shows a count total as a plain number, whatever its field', () => {

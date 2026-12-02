@@ -31,7 +31,29 @@ export interface ConditionRow {
  * all or any. A filter with groups inside it (made by another client or
  * an agent) is `nested`: shown as set, kept as it is, not edited here.
  */
-export type FilterReading = { nested: false; match: Match; rows: ConditionRow[] } | { nested: true };
+export type FilterReading =
+    | { nested: false; match: Match; rows: ConditionRow[] }
+    /** Kept as it is: groups inside it, or a value this editor has no control for. */
+    | { nested: true; why: 'groups' | 'values' };
+
+/**
+ * Whether the editor has a control for a condition's value: a literal, a list of them,
+ * "Me", or a relative range. Anything else (a calendar period, a dashboard parameter, a
+ * token from a newer version) would be lost on the next edit, so the filter is kept as set.
+ */
+function editableValue(value: unknown): boolean {
+    const one = (v: unknown) =>
+        v === null ||
+        ['string', 'number', 'boolean'].includes(typeof v) ||
+        (typeof v === 'object' && !Array.isArray(v) && Object.keys(v as object).join() === '$me');
+    if (value === undefined || one(value)) {
+        return true;
+    }
+    if (Array.isArray(value)) {
+        return value.every(one);
+    }
+    return typeof value === 'object' && value !== null && 'relative' in value && Object.keys(value).length === 3;
+}
 
 const isCondition = (node: FilterNode): node is FilterCondition => 'field' in node;
 
@@ -40,12 +62,17 @@ export function readFilter(filter: FilterNode | undefined): FilterReading {
         return { nested: false, match: 'all', rows: [] };
     }
     if (isCondition(filter)) {
-        return { nested: false, match: 'all', rows: [{ ...filter }] };
+        return editableValue(filter.value)
+            ? { nested: false, match: 'all', rows: [{ ...filter }] }
+            : { nested: true, why: 'values' };
     }
     const match: Match = 'all' in filter ? 'all' : 'any';
     const nodes = 'all' in filter ? filter.all : filter.any;
     if (!nodes.every(isCondition)) {
-        return { nested: true };
+        return { nested: true, why: 'groups' };
+    }
+    if (!nodes.every((node) => editableValue((node as FilterCondition).value))) {
+        return { nested: true, why: 'values' };
     }
     return { nested: false, match, rows: nodes.map((node) => ({ ...(node as FilterCondition) })) };
 }
