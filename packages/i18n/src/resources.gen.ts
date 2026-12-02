@@ -2890,6 +2890,10 @@ export interface EnglishResources {
         user_space_full: "Your data space is full ({{max, number}} MB). Delete datasets or files in the app's Data page.";
         user_too_many_datasets: 'The user has the most datasets allowed ({{max, number}}).';
         view_rate_limited: 'Too many view queries: at most {{max, number}} a minute. Wait a minute, or refresh less often.';
+        view_analytical: '“{{table}}” is an analytical table: its views don’t read rows yet.';
+        view_no_stamps: 'A table without a primary key has no row stamps: read the view again instead.';
+        view_not_found: 'View not found.';
+        view_too_large: 'Send a smaller view.';
         workspace_dataset_not_found: 'No workspace dataset with that id.';
         write_needs_same_dataset: 'Two of the plugin’s write needs name “{{dataset}}”; a dataset has one writer.';
         data_token_invalid: 'The data token is invalid or expired.';

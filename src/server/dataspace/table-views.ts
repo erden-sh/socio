@@ -817,9 +817,10 @@ export class TableViews {
     private requireTransactional(t: ViewTable) {
         if (t.table.kind === 'analytical') {
             throw new DataError(
-                `"${t.table.name}" is an analytical table: its views read rows once the DuckDB compiler lands.`,
+                `“${t.table.name}” is an analytical table: its views don’t read rows yet.`,
                 400,
                 'dataspace.view_analytical',
+                { table: t.table.name },
             );
         }
     }
