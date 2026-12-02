@@ -22,14 +22,31 @@ docker=${DOCKER:-docker}
 
 token=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
 echo "::stop-commands::$token"
+# A stalled download fails instead of hanging: the proxy closes a tunnel idle
+# for 30 s, pnpm gives up on a response after 30 s and retries a failed fetch
+# up to five times, 2 to 15 s apart. Should the install still fail or take
+# more than 5 minutes (a healthy one takes under 2), it runs once more, from
+# scratch, once the first attempt's container is gone; the workflow step's own
+# time limit covers both attempts.
+install() {
+  timeout --kill-after=15 300 "$docker" run --rm --init --name ci-install \
+    --network ci-sandbox --cap-drop ALL \
+    --security-opt no-new-privileges --user "$(id -u):65534" -e HOME=/tmp \
+    -e HTTPS_PROXY=http://ci-egress:3128 -e npm_config_https_proxy=http://ci-egress:3128 \
+    -e npm_config_update_notifier=false -e npm_config_fetch_timeout=30000 \
+    -e npm_config_fetch_retries=5 -e npm_config_fetch_retry_mintimeout=2000 \
+    -e npm_config_fetch_retry_maxtimeout=15000 \
+    -v "$RUNNER_TEMP/src":/w -w /w ci-box pnpm install --frozen-lockfile --ignore-scripts \
+    --ignore-pnpmfile --store-dir /tmp/pnpm-store 2>&1
+}
 status=0
-"$docker" run --rm --init --network ci-sandbox --cap-drop ALL \
-  --security-opt no-new-privileges --user "$(id -u):65534" -e HOME=/tmp \
-  -e HTTPS_PROXY=http://ci-egress:3128 -e npm_config_https_proxy=http://ci-egress:3128 \
-  -e npm_config_update_notifier=false \
-  -v "$RUNNER_TEMP/src":/w -w /w ci-box pnpm install --frozen-lockfile --ignore-scripts \
-  --ignore-pnpmfile --store-dir /tmp/pnpm-store 2>&1 ||
-  status=$?
+install || status=$?
+if [ "$status" -ne 0 ]; then
+  echo "install failed (exit $status); trying once more"
+  "$docker" rm -f ci-install >/dev/null 2>&1 || true
+  status=0
+  install || status=$?
+fi
 "$docker" logs ci-egress 2>&1 || true
 echo "::$token::"
 "$docker" rm -f ci-egress >/dev/null
