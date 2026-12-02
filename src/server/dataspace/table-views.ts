@@ -228,8 +228,9 @@ const isAfterValue = (x: unknown) =>
     typeof x === 'number' ||
     (typeof x === 'object' &&
         Object.keys(x).length === 1 &&
-        typeof (x as { blob?: unknown }).blob === 'string' &&
-        /^(?:[0-9a-f]{2})*$/.test((x as { blob: string }).blob));
+        ((typeof (x as { blob?: unknown }).blob === 'string' &&
+            /^(?:[0-9a-f]{2})*$/.test((x as { blob: string }).blob)) ||
+            (typeof (x as { int?: unknown }).int === 'string' && /^-?\d{1,19}$/.test((x as { int: string }).int))));
 
 const b64 = (bytes: Uint8Array | string) => Buffer.from(bytes).toString('base64url');
 
@@ -1041,7 +1042,8 @@ export class TableViews {
                 key: rowName(
                     plan.keys.length > 0,
                     keyValues,
-                    plan.keys.length ? (rowid ? row.at(-1) : undefined) : keyValues[0],
+                    // The rowid is the last sort value, before the sort values' types.
+                    plan.keys.length ? (rowid ? row.at(-1 - order) : undefined) : keyValues[0],
                 ),
                 stamp: null,
                 values: Object.fromEntries(fields.map((f, i) => [f.name, cell(row[keyCount + i])])),
@@ -1063,13 +1065,17 @@ export class TableViews {
         let truncated = false;
         const last = kept.at(-1);
         if (last && (more || result.truncated)) {
-            // Binary sort values (a BLOB key) go in the cursor as hex.
+            // Binary sort values (a BLOB key) go in the cursor as hex; integers past
+            // 2^53 (read back as text) as their digits, to compare as INTEGERs again.
+            const types = last.slice(last.length - order);
             const values = last
-                .slice(last.length - order)
-                .map((v) =>
+                .slice(last.length - 2 * order, last.length - order)
+                .map((v, i) =>
                     v !== null && typeof v === 'object' && '$blob' in v
                         ? { blob: Buffer.from(v.$blob, 'base64').toString('hex') }
-                        : v,
+                        : typeof v === 'string' && types[i] === 'integer'
+                          ? { int: v }
+                          : v,
                 );
             if (values.every(isAfterValue)) {
                 const cursor = signCursor(this.sources.cursorKey, {

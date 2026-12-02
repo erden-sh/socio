@@ -373,3 +373,54 @@ it('resolves relative dates as the read’s first page did, past midnight', asyn
     // A new read is of the new day.
     expect((await read()).rows.map((r) => r.key)).toEqual(['"b1"']);
 });
+
+it('pages by integers past 2^53 without losing rows, in rows and index reads', async () => {
+    const f = await fixture(
+        [
+            { name: 'id', type: 'TEXT', primaryKey: true },
+            { name: 'n', type: 'INTEGER' },
+        ],
+        [],
+    );
+    // Written as SQL: JavaScript numbers can't hold them.
+    const db = new DatabaseSync(f.file());
+    db.exec(`INSERT INTO t VALUES ('c', 9007199254740995), ('a', 9007199254740993), ('b', 9007199254740994)`);
+    db.close();
+    const made = f.space.tableViews.create('u_ana', f.dataset.id, 't', {
+        schema: 1,
+        definition: {
+            schema: 1,
+            dataset: f.dataset.id,
+            table: 't',
+            name: 'By n',
+            layout: 'table',
+            query: { sort: [{ field: 'n', dir: 'asc' }] },
+            fields: [{ field: 'id' }, { field: 'n' }],
+            options: {},
+            visibility: 'personal',
+        },
+    });
+    for (const kind of ['rows', 'index'] as const) {
+        const keys: string[] = [];
+        let cursor: string | undefined;
+        for (let i = 0; i < 10; i++) {
+            const body = { schema: 1, limit: 1, ...(cursor ? { cursor } : {}) };
+            let next: string | null;
+            if (kind === 'rows') {
+                const page = await f.space.tableViews.rows('u_ana', f.dataset.id, 't', made.view.id, body, 'UTC');
+                keys.push(...page.rows.map((r) => r.key));
+                expect(page.truncated).toBe(false);
+                next = page.next;
+            } else {
+                const page = await f.space.tableViews.index('u_ana', f.dataset.id, 't', made.view.id, body, 'UTC');
+                keys.push(...page.entries.map((e) => e.key));
+                next = page.next;
+            }
+            if (!next) {
+                break;
+            }
+            cursor = next;
+        }
+        expect([kind, keys]).toEqual([kind, ['"a"', '"b"', '"c"']]);
+    }
+});

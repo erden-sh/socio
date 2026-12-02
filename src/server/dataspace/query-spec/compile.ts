@@ -83,8 +83,11 @@ import {
 } from './sqlite.js';
 
 export type SqlParam = string | number | null;
-/** A page's after-value: a bound value, or a binary one as hex (a key may be a BLOB). */
-export type AfterValue = SqlParam | { blob: string };
+/**
+ * A page's after-value: a bound value; a binary one as hex (a key may be a
+ * BLOB); or an integer past 2^53 as its digits, which JavaScript can't hold.
+ */
+export type AfterValue = SqlParam | { blob: string } | { int: string };
 
 export interface CompileInput {
     /** A spec `checkSpec` passed. */
@@ -801,6 +804,8 @@ class Compiler {
                 t.endsWith(' DESC') ? { e: t.slice(0, -5), desc: true } : { e: t, desc: false },
             );
             select.push(...terms.map((t, i) => `${t.e} AS c_o${i}`));
+            // Each sort value's SQLite type: an integer past 2^53 reads back as text.
+            select.push(...terms.map((t, i) => `typeof(${t.e}) AS c_y${i}`));
             after = page.after ? ` AND ${this.keyset(terms, page.after)}` : '';
             limit = ` LIMIT ${this.b.bind(page.limit + 1)}`;
         }
@@ -842,11 +847,18 @@ class Compiler {
         for (let i = terms.length - 1; i >= 0; i--) {
             const { e, desc } = terms[i]!;
             const value = after[i]!;
-            // Binary data can't be bound here: a checked hex literal compares as SQLite's BLOBs do.
-            if (value !== null && typeof value === 'object' && !/^(?:[0-9a-f]{2})*$/.test(value.blob)) {
-                throw new Error('A binary after-value is lowercase hex.');
+            // Binary data and integers past 2^53 can't be bound here: checked literals
+            // compare as SQLite's BLOBs and 64-bit INTEGERs do.
+            let literal: string | undefined;
+            if (value !== null && typeof value === 'object') {
+                if ('blob' in value && /^(?:[0-9a-f]{2})*$/.test(value.blob)) {
+                    literal = `X'${value.blob}'`;
+                } else if ('int' in value && /^-?\d{1,19}$/.test(value.int)) {
+                    literal = value.int;
+                } else {
+                    throw new Error('A binary after-value is lowercase hex; an integer one, its digits.');
+                }
             }
-            const literal = value !== null && typeof value === 'object' ? `X'${value.blob}'` : undefined;
             const v = literal ?? (value as SqlParam);
             const at = () => literal ?? this.b.bind(v);
             const past =
