@@ -84,11 +84,14 @@ function Tool({
     icon,
     label,
     count,
+    busy,
     children,
 }: {
     icon: ReactNode;
     label: string;
     count?: number;
+    /** A save or reset is out: the editor shows but takes no edits until it answers. */
+    busy: boolean;
     children: ReactNode;
 }) {
     return (
@@ -101,7 +104,9 @@ function Tool({
             </PopoverTrigger>
             <PopoverContent align="start" className="grid w-[min(36rem,90vw)] gap-2">
                 <p className="text-sm font-medium">{label}</p>
-                {children}
+                <fieldset disabled={busy} aria-busy={busy} className="grid gap-2">
+                    {children}
+                </fieldset>
             </PopoverContent>
         </Popover>
     );
@@ -205,8 +210,21 @@ export const TableView = onDemand(
         const [rows, setRows] = useState<Rows>();
         const [loading, setLoading] = useState(false);
         const [conflict, setConflict] = useState<ViewConflict>();
-        const [saving, setSaving] = useState(false);
         const [savingAs, setSavingAs] = useState(false);
+        // A save, a reset or take theirs is out: its answer sets the definition, so no edit
+        // is taken meanwhile (it would be wiped by that answer).
+        const [busy, setBusy] = useState(false);
+        const busyNow = useRef(false);
+        const whileBusy = async (work: () => Promise<void>) => {
+            busyNow.current = true;
+            setBusy(true);
+            try {
+                await work();
+            } finally {
+                busyNow.current = false;
+                setBusy(false);
+            }
+        };
         // Each rows read's turn: an answer for an older one is dropped.
         const turn = useRef(0);
         // The view on screen: an answer for one the person has left is dropped.
@@ -223,6 +241,16 @@ export const TableView = onDemand(
         }, []);
         // Each opening of a view: a write's answer for an earlier one changes nothing on screen.
         const opened = useRef(0);
+        // Each dataset and table shown: a list for one already left is dropped.
+        const scope = useRef(0);
+        /** Leaving this dataset and table: a waiting edit is sent, and nothing still out changes the screen. */
+        const leave = useCallback(() => {
+            flushDraft();
+            scope.current++;
+            opened.current++;
+            turn.current++;
+            showing.current = undefined;
+        }, [flushDraft]);
         // Each view's latest draft write, and the queue of them all: a reset or a save waits
         // for the whole queue and makes that view's writes in it obsolete, so its draft never
         // comes back after them; another view's queued edits still go.
@@ -251,10 +279,14 @@ export const TableView = onDemand(
         }, []);
 
         const loadList = useCallback(async () => {
+            const mine = scope.current;
             const { status, data } = await send<ViewListResponse>(
                 `${routes.views}?schema=${DATASET_VIEWS_SCHEMA}`,
                 'GET',
             );
+            if (mine !== scope.current) {
+                return undefined;
+            }
             const parsed = viewListResponse.safeParse(data);
             if (status !== 200 || !parsed.success) {
                 setFailed(true);
@@ -318,7 +350,7 @@ export const TableView = onDemand(
         const open = useCallback(
             async (id: string) => {
                 flushDraft();
-                opened.current++;
+                const epoch = ++opened.current;
                 showing.current = id;
                 // A rows read still out for the view left is dropped when it comes.
                 turn.current++;
@@ -331,7 +363,8 @@ export const TableView = onDemand(
                     `${routes.view(id)}?schema=${DATASET_VIEWS_SCHEMA}`,
                     'GET',
                 );
-                if (showing.current !== id) {
+                // An earlier opening's answer, even of this same view, would wipe edits made since.
+                if (opened.current !== epoch) {
                     return;
                 }
                 const parsed = viewDefinitionResponse.safeParse(data);
@@ -352,9 +385,17 @@ export const TableView = onDemand(
             setWorking(undefined);
             setRows(undefined);
             setFailed(false);
-            void loadList().then((answer) => answer && open(answer.lastUsedViewId));
-            return () => flushDraft();
-        }, [loadList, open, flushDraft]);
+            let live = true;
+            void loadList().then((answer) => {
+                if (live && answer) {
+                    void open(answer.lastUsedViewId);
+                }
+            });
+            return () => {
+                live = false;
+                leave();
+            };
+        }, [loadList, open, leave]);
 
         const markDraft = (id: string, hasDraft: boolean) =>
             setList(
@@ -364,7 +405,7 @@ export const TableView = onDemand(
 
         /** An edit: shown at once, saved as the person's draft when the edits pause, then the rows again. */
         const edit = (next: ViewDefinition) => {
-            if (!viewId || !definition) {
+            if (!viewId || !definition || busyNow.current) {
                 return;
             }
             setWorking(next);
@@ -413,7 +454,7 @@ export const TableView = onDemand(
             }, DRAFT_DELAY_MS);
         };
 
-        const reset = async () => {
+        const resetNow = async () => {
             if (!viewId || !definition) {
                 return;
             }
@@ -434,12 +475,11 @@ export const TableView = onDemand(
         };
 
         /** Saves the draft as the view; `over` is keep mine after a conflict, over the version now stored. */
-        const save = async (over?: ViewDefinition) => {
+        const saveNow = async (over?: ViewDefinition) => {
             if (!viewId || !definition || !working) {
                 return;
             }
             const epoch = opened.current;
-            setSaving(true);
             await settleDrafts(viewId);
             const { status, data } = await send<ViewSaved | ViewConflict>(routes.view(viewId), 'PUT', {
                 schema: DATASET_VIEWS_SCHEMA,
@@ -447,7 +487,6 @@ export const TableView = onDemand(
                 baseVersion: over ? over.version : (definition.draft?.baseVersion ?? definition.view.version),
                 ...(over ? { overwrite: true } : {}),
             });
-            setSaving(false);
             if (opened.current !== epoch) {
                 // Saved, or refused, for a view the person has left: only the list changes.
                 void loadList();
@@ -474,7 +513,7 @@ export const TableView = onDemand(
         };
 
         /** Take theirs: drop the draft and show the view as it is now. */
-        const takeTheirs = async () => {
+        const takeTheirsNow = async () => {
             if (!viewId || !definition || !conflict) {
                 return;
             }
@@ -492,7 +531,7 @@ export const TableView = onDemand(
             await readRows(viewId);
         };
 
-        const saveAsNew = async (name: string, visibility: 'personal' | 'dataset') => {
+        const saveAsNewNow = async (name: string, visibility: 'personal' | 'dataset') => {
             if (!viewId || !working) {
                 return;
             }
@@ -514,6 +553,12 @@ export const TableView = onDemand(
             await loadList();
             await open(data.view.id);
         };
+
+        const reset = () => whileBusy(resetNow);
+        const save = (over?: ViewDefinition) => whileBusy(() => saveNow(over));
+        const takeTheirs = () => whileBusy(takeTheirsNow);
+        const saveAsNew = (name: string, visibility: 'personal' | 'dataset') =>
+            whileBusy(() => saveAsNewNow(name, visibility));
 
         if (failed) {
             return (
@@ -554,7 +599,12 @@ export const TableView = onDemand(
                         role="toolbar"
                         aria-label={t('dataspace.views:toolbar')}
                     >
-                        <Tool icon={<Filter />} label={t('dataspace.views:tools.filter')} count={filterCount}>
+                        <Tool
+                            icon={<Filter />}
+                            label={t('dataspace.views:tools.filter')}
+                            count={filterCount}
+                            busy={busy}
+                        >
                             <FilterEditor
                                 key={viewId}
                                 filter={working.query.filter}
@@ -568,6 +618,7 @@ export const TableView = onDemand(
                             icon={<ArrowUpDown />}
                             label={t('dataspace.views:tools.sort')}
                             count={working.query.sort?.length}
+                            busy={busy}
                         >
                             <SortEditor
                                 sort={working.query.sort}
@@ -580,6 +631,7 @@ export const TableView = onDemand(
                             icon={<Layers />}
                             label={t('dataspace.views:tools.group')}
                             count={working.query.groupBy?.length}
+                            busy={busy}
                         >
                             <GroupEditor
                                 group={groupField(working.query.groupBy)}
@@ -590,7 +642,7 @@ export const TableView = onDemand(
                                 }
                             />
                         </Tool>
-                        <Tool icon={<Columns3 />} label={t('dataspace.views:tools.fields')}>
+                        <Tool icon={<Columns3 />} label={t('dataspace.views:tools.fields')} busy={busy}>
                             <FieldsEditor
                                 entries={entries}
                                 fields={fields}
@@ -616,16 +668,16 @@ export const TableView = onDemand(
                                 : t('dataspace.views:draft.own')}
                         </span>
                         {canSave && (
-                            <Button size="sm" disabled={saving} onClick={() => void save()}>
+                            <Button size="sm" disabled={busy} onClick={() => void save()}>
                                 {summary?.visibility === 'personal'
                                     ? t('dataspace.views:draft.save')
                                     : t('dataspace.views:draft.save-shared')}
                             </Button>
                         )}
-                        <Button size="sm" variant="outline" onClick={() => setSavingAs(true)}>
+                        <Button size="sm" variant="outline" disabled={busy} onClick={() => setSavingAs(true)}>
                             {t('dataspace.views:save-as-new')}
                         </Button>
-                        <Button size="sm" variant="ghost" onClick={() => void reset()}>
+                        <Button size="sm" variant="ghost" disabled={busy} onClick={() => void reset()}>
                             {t('dataspace.views:draft.reset')}
                         </Button>
                     </div>
@@ -680,7 +732,7 @@ export const TableView = onDemand(
                 <ConflictDialog
                     conflict={conflict}
                     fields={fields}
-                    busy={saving}
+                    busy={busy}
                     onKeepMine={() => conflict && void save(conflict.current)}
                     onTakeTheirs={() => void takeTheirs()}
                     onSaveAsNew={() => {

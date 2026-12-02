@@ -600,7 +600,7 @@ export function DatasetPage({
                                     </div>
                                 ))}
                             {tableViews && table && !selectedAnalytical && (
-                                <TableView key={table} datasetId={datasetId} table={table} />
+                                <TableView key={`${datasetId}/${table}`} datasetId={datasetId} table={table} />
                             )}
                             {page && (
                                 <ResultTable

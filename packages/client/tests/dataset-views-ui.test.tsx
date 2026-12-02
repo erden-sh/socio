@@ -747,6 +747,78 @@ it('removes the draft with a new view even when the draft’s first write is sti
     });
 });
 
+it('drops a view’s definition from an earlier opening, and takes no edit while a save is out', async () => {
+    stubRoutes();
+    const mine = view({ id: 'mine', name: 'My deals', visibility: 'personal', version: 1 });
+    replies['GET /api/data/datasets/d1/tables/deals/views/mine'] = [
+        { status: 200, body: { schema: 1, view: mine, skipped: [], fields: FIELDS } },
+    ];
+    replies['POST /api/data/datasets/d1/tables/deals/views/mine/rows'] = [
+        { status: 200, body: page({ viewId: 'mine', viewVersion: 1, rows: [row(7)] }) },
+    ];
+    replies['PUT /api/data/datasets/d1/tables/deals/views/v1/draft'] = [
+        { status: 200, body: { schema: 1, draft: { definition: view(), baseVersion: 3, updatedAt: 2 } } },
+    ];
+    // The first opening's definition stalls; the person leaves, comes back and edits.
+    let releaseFirst = () => {};
+    held['GET /api/data/datasets/d1/tables/deals/views/v1'] = new Promise((r) => (releaseFirst = r));
+    render(<TableView datasetId="d1" table="deals" />);
+    await until(() => calls.some((c) => c.path.endsWith('/views/v1')), 'the first opening');
+    click(host.querySelector('[data-view-id="mine"]')!);
+    await until(() => !!host.querySelector('[data-key=\'"k7"\']'), 'the other view');
+    held['GET /api/data/datasets/d1/tables/deals/views/v1'] = Promise.resolve();
+    click(host.querySelector('[data-view-id="v1"]')!);
+    await until(() => !!button('Fields', host), 'the first view again');
+    click(button('Fields', host)!);
+    await until(() => !!document.querySelector('[data-slot="fields-editor"]'), 'the fields editor');
+    click(button('Move Stage up')!);
+    await until(() => !!host.querySelector('[data-slot="draft-bar"]'), 'the edit');
+    releaseFirst();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(host.querySelector('[data-slot="draft-bar"]')).not.toBeNull();
+
+    // While Save is out, the editors take nothing: its answer would wipe the edit.
+    await until(() => calls.some((c) => c.method === 'PUT' && c.path.endsWith('/views/v1/draft')), 'the draft');
+    let releaseSave = () => {};
+    held['PUT /api/data/datasets/d1/tables/deals/views/v1'] = new Promise((r) => (releaseSave = r));
+    replies['PUT /api/data/datasets/d1/tables/deals/views/v1'] = [
+        { status: 200, body: { schema: 1, view: { ...view(), version: 4 } } },
+    ];
+    click(button('Save for everyone', host)!);
+    await until(() => calls.some((c) => c.method === 'PUT' && c.path.endsWith('/views/v1')), 'the save');
+    const move = button('Move Amount up')!;
+    expect(move.closest('fieldset')!.disabled).toBe(true);
+    expect(button('Reset', host)!.disabled).toBe(true);
+    releaseSave();
+    await until(() => !host.querySelector('[data-slot="draft-bar"]'), 'the saved view');
+    expect(button('Move Amount up')!.closest('fieldset')!.disabled).toBe(false);
+});
+
+it('drops a list that comes for a dataset already left', async () => {
+    stubRoutes();
+    const other = structuredClone(
+        replies['GET /api/data/datasets/d1/tables/deals/views']![0]!.body,
+    ) as ViewListResponse;
+    other.dataset = { ...other.dataset, id: 'd2', name: 'Other' };
+    replies['GET /api/data/datasets/d2/tables/deals/views'] = [{ status: 200, body: other }];
+    replies['GET /api/data/datasets/d2/tables/deals/views/v1'] =
+        replies['GET /api/data/datasets/d1/tables/deals/views/v1']!;
+    replies['POST /api/data/datasets/d2/tables/deals/views/v1/rows'] = [
+        { status: 200, body: page({ rows: [row(8)] }) },
+    ];
+    let releaseOld = () => {};
+    held['GET /api/data/datasets/d1/tables/deals/views'] = new Promise((r) => (releaseOld = r));
+    render(<TableView datasetId="d1" table="deals" />);
+    await until(() => calls.some((c) => c.path === '/api/data/datasets/d1/tables/deals/views'), 'the first list');
+    // The same table name in another dataset, the view kept: its list and rows come first.
+    render(<TableView datasetId="d2" table="deals" />);
+    await until(() => !!host.querySelector('[data-key=\'"k8"\']'), 'the other dataset’s rows');
+    releaseOld();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(calls.some((c) => c.path.startsWith('/api/data/datasets/d1/tables/deals/views/'))).toBe(false);
+    expect(host.querySelector('[data-key=\'"k8"\']')).not.toBeNull();
+});
+
 it('shows a count total as a plain number, whatever its field', () => {
     const amount = FIELDS.find((f) => f.field === 'amount')!;
     const done = FIELDS.find((f) => f.field === 'done')!;
