@@ -794,7 +794,7 @@ it('drops a view’s definition from an earlier opening, and takes no edit while
     expect(button('Move Amount up')!.closest('fieldset')!.disabled).toBe(false);
 });
 
-it('drops a list that comes for a dataset already left', async () => {
+it('drops a list, or a new view’s answer, that comes for a dataset already left', async () => {
     stubRoutes();
     const other = structuredClone(
         replies['GET /api/data/datasets/d1/tables/deals/views']![0]!.body,
@@ -817,6 +817,39 @@ it('drops a list that comes for a dataset already left', async () => {
     await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
     expect(calls.some((c) => c.path.startsWith('/api/data/datasets/d1/tables/deals/views/'))).toBe(false);
     expect(host.querySelector('[data-key=\'"k8"\']')).not.toBeNull();
+
+    // A new view saved from the other dataset's draft, answered after the page moved on:
+    // the page stays where it is, and the new view isn't opened over it.
+    replies['PUT /api/data/datasets/d2/tables/deals/views/v1/draft'] = [
+        { status: 200, body: { schema: 1, draft: { definition: view(), baseVersion: 3, updatedAt: 2 } } },
+    ];
+    replies['POST /api/data/datasets/d2/tables/deals/views'] = [
+        {
+            status: 201,
+            body: { schema: 1, view: view({ id: 'v9', name: 'Mine', visibility: 'personal', version: 1 }) },
+        },
+    ];
+    let releaseCreate = () => {};
+    held['POST /api/data/datasets/d2/tables/deals/views'] = new Promise((r) => (releaseCreate = r));
+    held['GET /api/data/datasets/d1/tables/deals/views'] = Promise.resolve();
+    click(button('Fields', host)!);
+    await until(() => !!document.querySelector('[data-slot="fields-editor"]'), 'the fields editor');
+    click(button('Move Stage up')!);
+    click(button('Save as new view', host.querySelector('[data-slot="draft-bar"]')!)!);
+    await until(() => !!document.querySelector('[data-slot="save-as-new"]'), 'the dialog');
+    const dialog = document.querySelector('[data-slot="save-as-new"]')!;
+    type(dialog.querySelector<HTMLInputElement>('input')!, 'Mine');
+    click(button('Save view', dialog)!);
+    await until(
+        () => calls.some((c) => c.method === 'POST' && c.path === '/api/data/datasets/d2/tables/deals/views'),
+        'the create',
+    );
+    render(<TableView datasetId="d1" table="deals" />);
+    await until(() => !!host.querySelector('[data-key=\'"k1"\']'), 'the first dataset again');
+    releaseCreate();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(calls.some((c) => c.path.endsWith('/views/v9'))).toBe(false);
+    expect(host.querySelector('[data-key=\'"k1"\']')).not.toBeNull();
 });
 
 it('shows a count total as a plain number, whatever its field', () => {

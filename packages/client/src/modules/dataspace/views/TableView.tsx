@@ -535,6 +535,7 @@ export const TableView = onDemand(
             if (!viewId || !working) {
                 return;
             }
+            const epoch = opened.current;
             await settleDrafts(viewId);
             const { status, data } = await send<ViewSaved>(routes.views, 'POST', {
                 schema: DATASET_VIEWS_SCHEMA,
@@ -543,6 +544,11 @@ export const TableView = onDemand(
                 // draft no state here shows, and removing none is harmless.
                 fromDraft: viewId,
             });
+            if (opened.current !== epoch) {
+                // Saved, or refused, after the person left the view (or the dataset): stay where they are.
+                void loadList();
+                return;
+            }
             if (status !== 201 && status !== 200) {
                 fail(status, data, latest.current.t('dataspace.views:save-failed'));
                 return;
@@ -551,6 +557,9 @@ export const TableView = onDemand(
             setConflict(undefined);
             toast.success(latest.current.t('dataspace.views:saved', { name: data.view.name }));
             await loadList();
+            if (opened.current !== epoch) {
+                return;
+            }
             await open(data.view.id);
         };
 
