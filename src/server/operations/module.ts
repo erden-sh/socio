@@ -1,5 +1,8 @@
+import type { DatabaseSync } from 'node:sqlite';
+
 import { sqliteData } from '@socio/data/open';
 import { MODULE_IDS } from '@socio/shared/modules';
+import { DATA_QUERY_RUNS_DAYS } from '@socio/shared/operations/operations-data-sources';
 
 import { Apps } from '../apps/contract.js';
 import { Capabilities } from '../capabilities/contract.js';
@@ -16,6 +19,7 @@ import { deploymentHealth } from './deployment-samples.js';
 import { AnalyticsOpsReader } from './infra/analytics/reader.js';
 import { MemoryOpsReader } from './infra/memory/reader.js';
 import { sqliteOperationsRepositories } from './infra/sqlite/access-log.js';
+import { SqliteDataQueryRuns } from './infra/sqlite/data-query-runs.js';
 import { liveHealth } from './live-health.js';
 import { operationsSchema } from './migrations.js';
 import { pricing, pricingRoutes, recordBackends } from './pricing/routes.js';
@@ -127,6 +131,8 @@ export const operationsModule: ServerModule = {
             void recordBackends(context)
                 .then(() => pricing(context).sync.tick())
                 .catch(() => undefined);
+            // Dataset queries' timings past 30 days (CB-452): the ETL read them long ago.
+            pruneDataQueryRuns(context.db);
             return resourceSampler(context).collect();
         },
     },
@@ -141,3 +147,16 @@ export const operationsModule: ServerModule = {
         await resourceSampler(context).stop();
     },
 };
+
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+const pruned = new WeakMap<DatabaseSync, number>();
+
+/** `data_query_runs` older than `DATA_QUERY_RUNS_DAYS`, at most once an hour, in the background. */
+function pruneDataQueryRuns(db: DatabaseSync, now = Date.now()) {
+    if (now - (pruned.get(db) ?? 0) < HOUR) {
+        return;
+    }
+    pruned.set(db, now);
+    void new SqliteDataQueryRuns(db).prune(now - DATA_QUERY_RUNS_DAYS * DAY).catch(() => undefined);
+}

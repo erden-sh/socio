@@ -127,5 +127,22 @@
     "coverage.trigger": "Coverage row: turns that record who started them.",
     "coverage.trigger-gap": "Under a coverage row, when coverage is short: older turns didn't record who triggered them, so they count for the chat's owner.",
     "coverage.dueAt": "Coverage row: scheduled runs that record when they came due.",
-    "coverage.dueAt-gap": "Under the coverage row for scheduled runs, when coverage is short: older runs lack their due time, so schedule lateness leaves them out."
+    "coverage.dueAt-gap": "Under the coverage row for scheduled runs, when coverage is short: older runs lack their due time, so schedule lateness leaves them out.",
+    "latency.metric.data_query": "Chart choice: how long dataset queries (reads of a table of data) took.",
+    "data-sources.title": "Card title on the Health page of the Operations dashboard: how dataset queries perform.",
+    "data-sources.description": "\"p95\": the 95th percentile; keep it as is. \"Cache\": answers reused from a recent identical query.",
+    "data-sources.stats": "Accessible name of the group of dataset query tiles.",
+    "data-sources.engine.sqlite": "Database engine name; keep as is.",
+    "data-sources.engine.duckdb": "Database engine name; keep as is.",
+    "data-sources.p95": "Tile: the slow end of the engine's query times. {{engine}} is SQLite or DuckDB.",
+    "data-sources.errors": "Tile: how many of the engine's queries failed. {{engine}} is SQLite or DuckDB.",
+    "data-sources.spread": "Tile note: the middle query time, queries that ran, and answers from the cache.",
+    "data-sources.timeouts": "Tile note: how many of the failed queries ran out of time.",
+    "data-sources.slowest": "Heading and accessible name of the list of the slowest data sources (a dataset's table).",
+    "data-sources.row": "A source's numbers: middle and slow-end time, queries that ran, answers from the cache.",
+    "data-sources.largest": "A source's largest answer, in rows and in size (\"3.1 MB\").",
+    "data-sources.row-failed": "How many of a source's queries failed.",
+    "data-sources.mark.slow": "Badge: the source's p95 is over its 5-second budget.",
+    "data-sources.mark.failing": "Badge: over 1 in 20 of the source's queries failed in the last hour.",
+    "data-sources.empty": "In place of the list when no dataset queries ran in the chosen range."
 }

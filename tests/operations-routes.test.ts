@@ -12,6 +12,7 @@ import type {
     OpsTurnRow,
 } from '@socio/shared/operations/operations';
 import { ANALYTICS_DEFAULTS, analyticsInForce } from '@socio/shared/operations/operations-analytics';
+import type { OpsDataSources } from '@socio/shared/operations/operations-data-sources';
 import type { HealthScheduleRow, OpsHealth, OpsHealthSeries } from '@socio/shared/operations/operations-health';
 import type { User } from '@socio/shared/types';
 
@@ -71,6 +72,9 @@ it('answers admins and operators only, on every path', async () => {
         '/api/operations/health/schedules',
         '/api/operations/health/runs',
         '/api/operations/health/long-runs',
+        // Dataset queries' timings (CB-452).
+        '/api/operations/health/data-sources',
+        '/api/operations/health/series/data_query',
     ];
     for (const path of paths) {
         expect((await appFor(rt, bob).request(path)).status, path).toBe(403);
@@ -317,6 +321,12 @@ it('shows Health live while the store is down, and the store’s numbers once up
         backup: null,
     });
     expect(down.live.staleAfterMs).toBeGreaterThanOrEqual(5 * 60_000);
+    // Dataset queries' timings (CB-452): no numbers either, never zeros.
+    const sources = (await (
+        await appFor(await platform(), alice).request('/api/operations/health/data-sources')
+    ).json()) as OpsDataSources;
+    expect(sources.status.state).toBe('unavailable');
+    expect(sources.facts).toBeNull();
 
     const schedule = (id: string, state: HealthScheduleRow['state'], at: number) => ({
         id,
@@ -637,6 +647,7 @@ it('answers every section “rebuilding”, never an error, while a new store ve
             '/operations/health/schedules',
             '/operations/health/runs',
             '/operations/health/long-runs',
+            '/operations/health/data-sources',
             '/operations/activity',
             '/operations/value',
             '/operations/activity/people',

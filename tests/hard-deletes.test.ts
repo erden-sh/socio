@@ -218,6 +218,13 @@ const TABLES: Record<string, string> = {
     f_round: 'analytics facts, rewritten from agent_runs; retention',
     f_job_run: 'analytics facts, rewritten from job_runs; retention',
     f_cycle: 'analytics facts, rewritten from work_cycles; retention (CB-218)',
+    // CB-452: dataset queries' timings (sources, engines and times, no
+    // content), pruned after 30 days once the ETL copied them, and their
+    // facts and rollups in the analytics store, derived and rebuilt.
+    data_query_runs: 'query timings, no content; pruned after 30 days (CB-452)',
+    f_data_query: 'analytics facts, rewritten from data_query_runs; retention (CB-452)',
+    r_data_query_hourly: 'analytics rollups, recomputed per bucket; retention (CB-452)',
+    r_data_query_daily: 'analytics rollups, recomputed per bucket; retention (CB-452)',
     f_task_run: 'analytics facts, rewritten from runs; retention',
     // Activity and Value (CB-190): copies of approvals, reactions, page
     // writes and memories, rewritten by the ETL.

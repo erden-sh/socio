@@ -451,6 +451,7 @@ describe('the ETL', { timeout: 120_000 }, () => {
             'cost',
             'data_audit',
             'data_dataset_days',
+            'data_queries',
             'dimensions',
             'dot_requests',
             'issue_runs',

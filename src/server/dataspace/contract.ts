@@ -42,6 +42,7 @@ import type {
     TableInfo,
 } from '@socio/shared/data-types';
 import type { DataLimits } from '@socio/shared/dataspace/limits';
+import type { DataQueryRun } from '@socio/shared/operations/operations-data-sources';
 import type {
     PluginBindingChoice,
     PluginBindingChoices,
@@ -810,6 +811,22 @@ export interface DataCountersShape {
 }
 
 export class DataCounters extends Context.Service<DataCounters, DataCountersShape>()('socio/dataspace/DataCounters') {}
+
+/**
+ * Where query spec runs report their timings (CB-452, build step 7):
+ * Operations' `data_query_runs`, which is above the data space in the
+ * folder order, so the port is declared here and the composition provides
+ * it. `record` only queues the run in memory and never throws; with no
+ * Operations (tests, a bare data space) nothing is recorded.
+ */
+export interface DataQueryTimingsShape {
+    record(run: DataQueryRun): void;
+}
+
+export const DataQueryTimings = Context.Reference<DataQueryTimingsShape | undefined>(
+    'socio/dataspace/DataQueryTimings',
+    { defaultValue: () => undefined },
+);
 
 /**
  * The `PlatformConfig` field the data space is built from (`DataSettings`,

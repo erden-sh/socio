@@ -174,7 +174,8 @@ export class MemoryOpsReader implements OpsReader {
             this.grounded.some ||
             !!health.jobRuns?.length ||
             !!health.schedules?.length ||
-            !!health.longRuns?.length;
+            !!health.longRuns?.length ||
+            !!health.dataQueries?.length;
         this.state = options.state ?? (some ? 'ready' : 'unavailable');
         this.use = new MemoryActivity(this.turnFacts, this.messageFacts, { ...facts, tools }, () => this.earliest());
         this.asOf =
@@ -401,6 +402,10 @@ export class MemoryOpsReader implements OpsReader {
     // Health (CB-192).
     async health(scope: OpsScope) {
         return this.state === 'ready' ? this.healthFacts.health(scope) : null;
+    }
+
+    async dataSources(scope: OpsScope) {
+        return this.state === 'ready' ? this.healthFacts.dataSources(scope) : null;
     }
 
     async healthSeries(scope: OpsScope, metric: HealthMetric) {

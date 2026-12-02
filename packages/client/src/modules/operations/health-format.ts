@@ -13,6 +13,11 @@ const units = {
     minute: unitFormat('minute', 1),
     hour: unitFormat('hour', 1),
 };
+const byteUnits = {
+    byte: numberFormat({ style: 'unit', unit: 'byte', unitDisplay: 'short', maximumFractionDigits: 0 }),
+    kilobyte: numberFormat({ style: 'unit', unit: 'kilobyte', unitDisplay: 'short', maximumFractionDigits: 1 }),
+    megabyte: numberFormat({ style: 'unit', unit: 'megabyte', unitDisplay: 'short', maximumFractionDigits: 1 }),
+};
 const ago = relativeTimeFormat({ numeric: 'always' });
 
 /** A duration: "420 ms", "3.2 sec", "4.5 min", "2.1 hr"; "–" with none. */
@@ -30,6 +35,20 @@ export function formatMs(ms: number | null | undefined) {
         return units.minute.format(ms / 60_000);
     }
     return units.hour.format(ms / 3_600_000);
+}
+
+/** A size: "820 byte", "4.2 kB", "3.1 MB"; "–" with none. */
+export function formatBytes(bytes: number | null | undefined) {
+    if (bytes === null || bytes === undefined) {
+        return '–';
+    }
+    if (bytes < 1024) {
+        return byteUnits.byte.format(bytes);
+    }
+    if (bytes < 1024 * 1024) {
+        return byteUnits.kilobyte.format(bytes / 1024);
+    }
+    return byteUnits.megabyte.format(bytes / (1024 * 1024));
 }
 
 /** How long ago: "35 seconds ago", "4 minutes ago", "2 hours ago", "3 days ago". */

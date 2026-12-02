@@ -2,6 +2,12 @@ import type { DuckDBConnection } from '@duckdb/node-api';
 
 import { bucketStarts, type OpsFilters } from '@socio/shared/operations/operations';
 import {
+    DATA_QUERY_ENGINES,
+    dataSourceMark,
+    type DataQueryNumbers,
+    type DataSourceRow,
+} from '@socio/shared/operations/operations-data-sources';
+import {
     GOAL_STATES,
     HEALTH_REASONING_KINDS,
     HEALTH_TOP,
@@ -27,7 +33,10 @@ import type { OpsQueries, OpsQueryParams } from '../../domain/ops-queries.js';
 import { rows } from './open.js';
 import { earliest, range, spaceFilter, Sql, turnFilters } from './sql.js';
 
-type HealthQueries = Pick<OpsQueries, 'health' | 'healthSeries' | 'healthSchedules' | 'healthRuns' | 'healthLongRuns'>;
+type HealthQueries = Pick<
+    OpsQueries,
+    'health' | 'dataSources' | 'healthSeries' | 'healthSchedules' | 'healthRuns' | 'healthLongRuns'
+>;
 
 const spreadSql = (value: string) =>
     `count(${value}) AS n, quantile_disc(${value}, 0.5)::BIGINT AS p50,
@@ -65,7 +74,8 @@ async function hasData(connection: DuckDBConnection) {
     const [row] = await rows<{ n: number }>(
         connection,
         `SELECT (SELECT count(*) FROM f_turn) + (SELECT count(*) FROM f_job_run)
-      + (SELECT count(*) FROM s_schedule) + (SELECT count(*) FROM s_long_run) AS n`,
+      + (SELECT count(*) FROM s_schedule) + (SELECT count(*) FROM s_long_run)
+      + (SELECT count(*) FROM f_data_query) AS n`,
     );
     return Number(row?.n ?? 0) > 0;
 }
@@ -382,6 +392,8 @@ export function duckHealthQueries(connection: DuckDBConnection): HealthQueries {
             return answer;
         },
 
+        dataSources: (params) => dataSources(connection, params),
+
         healthSeries: (params) => series(connection, params),
 
         async healthSchedules({ filters, cursor, limit }) {
@@ -576,7 +588,106 @@ function metricSql(sql: Sql, metric: HealthMetric, filters: OpsFilters) {
                 value: 'greatest(started_at - due_at, 0)',
                 where: ['due_at IS NOT NULL', ...taskRunFilters(sql, filters)],
             };
+        case 'data_query':
+            // The whole workspace's: no one is recorded, so filters don't narrow it.
+            return { table: 'f_data_query', at: 'started_at', value: 'total_ms', where: ['NOT cached'] };
     }
+}
+
+/** A row of numbers, ran and cached, as `DataQueryNumbers`. */
+const NUMBERS_SQL = `COALESCE(sum(runs) FILTER (WHERE NOT cached), 0)::BIGINT AS n,
+  quantile_disc(total_ms, 0.5) FILTER (WHERE NOT cached)::BIGINT AS p50,
+  quantile_disc(total_ms, 0.95) FILTER (WHERE NOT cached)::BIGINT AS p95,
+  COALESCE(sum(runs) FILTER (WHERE cached), 0)::BIGINT AS cached,
+  COALESCE(sum(runs) FILTER (WHERE outcome <> 'ok'), 0)::BIGINT AS errors,
+  COALESCE(sum(runs) FILTER (WHERE outcome = 'timeout'), 0)::BIGINT AS timeouts,
+  max(rows)::BIGINT AS max_rows, max(bytes)::BIGINT AS max_bytes`;
+
+type NumbersRow = {
+    n: number;
+    p50: number | null;
+    p95: number | null;
+    cached: number;
+    errors: number;
+    timeouts: number;
+    max_rows: number | null;
+    max_bytes: number | null;
+};
+const nullableNumber = (value: unknown) => (value === null || value === undefined ? null : Number(value));
+const dataNumbers = (row: NumbersRow | undefined): DataQueryNumbers => ({
+    n: Number(row?.n ?? 0),
+    p50: nullableNumber(row?.p50),
+    p95: nullableNumber(row?.p95),
+    cached: Number(row?.cached ?? 0),
+    errors: Number(row?.errors ?? 0),
+    timeouts: Number(row?.timeouts ?? 0),
+    maxRows: nullableNumber(row?.max_rows),
+    maxBytes: nullableNumber(row?.max_bytes),
+});
+
+/**
+ * Dataset queries per engine and the slowest sources (CB-452) over the
+ * window, the whole workspace's. Times are of queries that ran; answers
+ * from the cache are counted apart. A source is marked as `dataSourceMark`
+ * says, its last hour the window's last.
+ */
+async function dataSources(connection: DuckDBConnection, { window }: OpsQueryParams<'dataSources'>) {
+    if (!(await hasData(connection))) {
+        return null;
+    }
+    let sql = new Sql();
+    const inWindow = where(range(sql, 'started_at', window.from, window.to));
+    const engines = await rows<NumbersRow & { engine: string }>(
+        connection,
+        `SELECT engine, ${NUMBERS_SQL} FROM f_data_query WHERE ${inWindow} GROUP BY engine`,
+        sql.values,
+    );
+    sql = new Sql();
+    const hourFrom = sql.int(window.to - 3_600_000);
+    const sources = await rows<
+        NumbersRow & {
+            key: string;
+            kind: string;
+            engine: string;
+            dataset: string | null;
+            table_name: string | null;
+            hour_queries: number;
+            hour_errors: number;
+        }
+    >(
+        connection,
+        `SELECT f.source_ref AS key, any_value(f.source_kind) AS kind, f.engine,
+      any_value(d.name) AS dataset, any_value(f.table_name) AS table_name, ${NUMBERS_SQL},
+      COALESCE(sum(runs) FILTER (WHERE NOT cached AND started_at >= ${hourFrom}), 0)::BIGINT AS hour_queries,
+      COALESCE(sum(runs) FILTER (WHERE outcome <> 'ok' AND started_at >= ${hourFrom}), 0)::BIGINT AS hour_errors
+    FROM f_data_query f LEFT JOIN d_dataset d ON d.id = f.dataset_id
+    WHERE ${where(range(sql, 'f.started_at', window.from, window.to))}
+    GROUP BY f.source_ref, f.engine
+    ORDER BY p95 DESC NULLS LAST, n DESC, key, f.engine
+    LIMIT ${HEALTH_TOP}`,
+        sql.values,
+    );
+    return {
+        engines: DATA_QUERY_ENGINES.map((engine) => ({
+            engine,
+            ...dataNumbers(engines.find((row) => row.engine === engine)),
+        })),
+        sources: sources.map((row): DataSourceRow => {
+            const numbers = dataNumbers(row);
+            return {
+                key: row.key,
+                kind: row.kind === 'plugin' ? 'plugin' : 'dataset',
+                engine: row.engine === 'duckdb' ? 'duckdb' : 'sqlite',
+                dataset: row.dataset ?? null,
+                table: row.table_name ?? null,
+                ...numbers,
+                mark: dataSourceMark(numbers.p95, {
+                    queries: Number(row.hour_queries),
+                    errors: Number(row.hour_errors),
+                }),
+            };
+        }),
+    };
 }
 
 /**

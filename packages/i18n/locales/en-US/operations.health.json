@@ -86,7 +86,8 @@
             "run_refs": "What turns read",
             "issue_runs": "Items filed from turns",
             "cost": "Turn cost and cost pools",
-            "work_cycles": "Work cycles"
+            "work_cycles": "Work cycles",
+            "data_queries": "Dataset queries"
         }
     },
     "apps": {

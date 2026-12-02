@@ -99,6 +99,25 @@ export const ETL_SOURCE_MAP = {
     telegram_threads: { threadId: 'TEXT' },
     // Health (CB-192): job runs by `queuedAt`, schedules' runs by
     // `startedAt` (open ones read again), and the rest whole each cycle.
+    // Dataset queries' timings (CB-452), by (startedAt, id); final once written.
+    data_query_runs: {
+        id: 'TEXT',
+        startedAt: 'INTEGER',
+        sourceKind: 'TEXT',
+        sourceRef: 'TEXT',
+        surface: 'TEXT',
+        asker: 'TEXT',
+        engine: 'TEXT',
+        readMs: 'INTEGER',
+        totalMs: 'INTEGER',
+        rows: 'INTEGER',
+        bytes: 'INTEGER',
+        outcome: 'TEXT',
+        errorCode: 'TEXT',
+        cached: 'INTEGER',
+        truncated: 'INTEGER',
+        runs: 'INTEGER',
+    },
     job_runs: {
         id: 'TEXT',
         jobId: 'TEXT',

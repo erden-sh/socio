@@ -5,6 +5,7 @@ import { RouterProvider } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import type { ClassifyUseView, SessionLabelRow, SessionLabelView } from '@socio/shared/classify';
+import type { FlagKey } from '@socio/shared/flags';
 import type {
     CursorPage,
     OperationsSettingsView,
@@ -21,6 +22,7 @@ import type {
     OpsSocioRow,
     OpsValue,
 } from '@socio/shared/operations/operations-activity';
+import type { OpsDataSources } from '@socio/shared/operations/operations-data-sources';
 import type { HealthFacts, HealthScheduleRow, OpsHealth } from '@socio/shared/operations/operations-health';
 import type { OpsThemes } from '@socio/shared/operations/operations-themes';
 import type { Role, State, WorkspaceState } from '@socio/shared/types';
@@ -73,7 +75,9 @@ const workspace = (): WorkspaceState => ({
         missing: [],
     },
     calls: [],
+    ...(flagsOn.length ? { flags: { on: flagsOn } as WorkspaceState['flags'] } : {}),
 });
+let flagsOn: FlagKey[] = [];
 
 const NOW = Date.UTC(2026, 9, 22, 12);
 const HOUR = 3_600_000;
@@ -238,6 +242,36 @@ const respond = (url: URL, init?: RequestInit): [number, unknown] => {
                 ],
                 next: null,
             } satisfies CursorPage<HealthScheduleRow>,
+        ];
+    }
+    if (path === '/api/operations/health/data-sources') {
+        const numbers = { cached: 0, errors: 0, timeouts: 0, maxRows: 40, maxBytes: 2_048 };
+        return [
+            200,
+            {
+                status: { state: 'ready', asOf: NOW, earliest: 0 },
+                window: window_,
+                facts: {
+                    engines: [
+                        { engine: 'sqlite', n: 120, p50: 30, p95: 410, ...numbers, cached: 300, errors: 2 },
+                        { engine: 'duckdb', n: 9, p50: 900, p95: 7_200, ...numbers },
+                    ],
+                    sources: [
+                        {
+                            key: 'ds_b/events',
+                            kind: 'dataset',
+                            engine: 'duckdb',
+                            dataset: 'Acme events',
+                            table: 'events',
+                            n: 9,
+                            p50: 900,
+                            p95: 7_200,
+                            ...numbers,
+                            mark: 'slow',
+                        },
+                    ],
+                },
+            } satisfies OpsDataSources,
         ];
     }
     if (path.startsWith('/api/operations/health/')) {
@@ -784,6 +818,7 @@ beforeEach(() => {
     classifyPuts = [];
     failNextPage = false;
     healthFacts = HEALTH;
+    flagsOn = [];
     observers = [];
     settings = {
         timeZone: 'UTC',
@@ -1008,6 +1043,22 @@ it('shows Health: live backups and freshness, kinds kept apart, gaps and lists',
     expect(due).toContain('lateness skips them');
     expect(host.querySelector('[data-coverage="trace"]')!.textContent).not.toContain('Older');
     expect(host.querySelector('[data-slot="ops-health-chart"]')).not.toBeNull();
+    // Data sources (CB-452) wait for their flag.
+    expect(host.querySelector('[data-slot="ops-health-data-sources"]')).toBeNull();
+    expect(requests.some((line) => line.includes('/health/data-sources'))).toBe(false);
+});
+
+it('shows dataset queries’ timings on Health only with data-source-timings on (CB-452)', async () => {
+    flagsOn = ['data-source-timings'];
+    await open('/operations/health?range=30d');
+    await until(() => !!host.querySelector('[data-slot="ops-health-data-source"]'), 'the slowest sources');
+    expect(requests).toContain('GET /api/operations/health/data-sources?range=30d');
+    const panel = host.querySelector('[data-slot="ops-health-data-sources"]')!.textContent!;
+    expect(panel).toContain('Acme events · events');
+    expect(panel).toContain('Slow');
+    expect(host.querySelector('[data-stat="data-duckdb-p95"]')?.textContent).toContain('7.2 s');
+    expect(host.querySelector('[data-stat="data-sqlite-p95"]')?.textContent).toContain('300 from cache');
+    expect(host.querySelector('[data-stat="data-sqlite-errors"]')?.textContent).toContain('2');
 });
 
 it('says Health has no numbers yet while analytics has no data, and still shows what is live', async () => {
