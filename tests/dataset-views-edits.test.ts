@@ -8,6 +8,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 
 import { afterEach, expect, it } from 'vitest';
 
@@ -111,6 +112,7 @@ async function fixture(flags: Record<string, boolean> = { 'dataset-views': true 
             { name: 'site', type: 'TEXT' },
             { name: 'attachment', type: 'TEXT' },
             { name: 'meta', type: 'JSON' },
+            { name: 'stamp', type: 'DATETIME' },
         ],
         [
             { id: 1, title: 'Ship the Acme brief', status: 'opt_todo', amount: 10, owner: 'alice' },
@@ -275,6 +277,9 @@ it('checks values against kinds and settings, every problem with its path', asyn
     await refusedAt('owner', 'nobody');
     await refusedAt('owner', 'socio:nope');
     await refusedAt('due', '2026-02-30');
+    await refusedAt('stamp', '2026-02-30T09:00:00Z');
+    await refusedAt('stamp', '2026-01-31T24:00:00Z');
+    await refusedAt('stamp', '2026-01-31T09:00:00+15:00');
     await refusedAt('amount', 'ten');
     await refusedAt('done', 'yes');
     await refusedAt('site', 'javascript:alert(1)');
@@ -297,6 +302,7 @@ it('checks values against kinds and settings, every problem with its path', asyn
         ['amount', 30, 12.5, 12.5],
         ['site', null, 'https://example.com/a', 'https://example.com/a'],
         ['attachment', null, null, null],
+        ['stamp', null, '2026-01-31T09:30:00.250-05:00', '2026-01-31T09:30:00.250-05:00'],
     ] as const) {
         const row = await json<RowWritten>(edit(field, to, from));
         expect(row.row.values[field], field).toBe(stored);
@@ -374,6 +380,32 @@ it('adds a person’s row with defaults, a required check, key_taken and a repla
         409,
     );
     expect(taken.code).toBe('key_taken');
+});
+
+it('assigns only a rowid key: a BIGINT key, or a WITHOUT ROWID table’s, must be sent', async () => {
+    const f = await fixture();
+    // Tables made with SQL (an imported file): their keys aren't SQLite's rowid.
+    const data = f.platform.data as unknown as { row(id: string): { id: string; ownerUserId: string } };
+    const db = new DatabaseSync(f.platform.data.datasetPath(data.row(f.dataset.id)));
+    db.exec(
+        'CREATE TABLE items (id BIGINT PRIMARY KEY, label TEXT); CREATE TABLE pairs (id INTEGER PRIMARY KEY, label TEXT) WITHOUT ROWID;',
+    );
+    db.close();
+    for (const table of ['items', 'pairs']) {
+        const routes = viewRoutes(f.dataset.id, table);
+        const missing = invalidWrite.parse(
+            await json<InvalidWrite>(f.alice(routes.rows, 'POST', { schema: 1, values: { label: 'New' } }), 400),
+        );
+        expect(
+            missing.problems.map((p) => p.path),
+            table,
+        ).toEqual(['$.values.id']);
+        const made = await json<RowWritten>(
+            f.alice(routes.rows, 'POST', { schema: 1, values: { id: 7, label: 'New' } }),
+            201,
+        );
+        expect(made.row, table).toMatchObject({ key: '7', values: { id: 7, label: 'New' } });
+    }
 });
 
 it('refuses a person’s writes to a dataset a plugin writes', async () => {
@@ -469,6 +501,8 @@ it('exports what the view shows through the formula guard, and refuses one past 
 it('writes instants as ISO 8601 in the view’s zone', () => {
     const at = Date.UTC(2026, 0, 31, 14, 30, 5);
     expect(isoInZone(at, 'UTC')).toBe('2026-01-31T14:30:05Z');
+    // Milliseconds are kept: two instants never write the same text.
+    expect(isoInZone(at + 123, 'America/New_York')).toBe('2026-01-31T09:30:05.123-05:00');
     expect(isoInZone(at, 'America/New_York')).toBe('2026-01-31T09:30:05-05:00');
     expect(isoInZone(at, 'Asia/Kolkata')).toBe('2026-01-31T20:00:05+05:30');
     expect(isoInZone(Date.UTC(2026, 0, 31, 23, 0), 'Asia/Tokyo', true)).toBe('2026-02-01');

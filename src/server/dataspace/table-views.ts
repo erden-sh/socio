@@ -739,8 +739,13 @@ export class TableViews {
         this.requireRowWrites(t);
         const byName = new Map(t.fields.filter((f) => !f.missing).map((f) => [f.field, f]));
         const keyColumns = t.table.columns.filter((c) => c.primaryKey);
-        // A single INTEGER PRIMARY KEY is SQLite's rowid: assigned when left out.
-        const assigned = keyColumns.length === 1 && baseColumnType(keyColumns[0]!.type) === 'INTEGER';
+        // Only a single column declared exactly INTEGER PRIMARY KEY, in a rowid
+        // table, is SQLite's rowid and assigned when left out: not a BIGINT
+        // key, and not one of a WITHOUT ROWID table (which has no rowid).
+        const assigned =
+            keyColumns.length === 1 &&
+            keyColumns[0]!.type.trim().toUpperCase() === 'INTEGER' &&
+            !!this.sources.stamps(t.dataset.id, t.table.name, []).rowid;
         const people = this.peopleCheck();
         const problems: SpecProblem[] = [];
         const values: Record<string, unknown> = {};

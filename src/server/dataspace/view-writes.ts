@@ -32,6 +32,30 @@ const PHONE = /^\+?[0-9][0-9 ().-]{1,30}[0-9]$/;
 
 const fail = (message: string): CellCheck => ({ ok: false, message });
 
+/** A stored date and time, as `cellInstant` reads it, in parts. */
+const INSTANT = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:[Zz]|[+-](\d{2}):?(\d{2}))?)?$/;
+
+/**
+ * Whether text names a real instant: a day the calendar has and a time
+ * of day and offset in range, not one JavaScript would roll over
+ * (`2026-02-30T09:00:00Z` is not March 2).
+ */
+function realInstant(text: string): boolean {
+    const match = INSTANT.exec(text);
+    if (!match || cellDay(match[1]) !== match[1] || cellInstant(text) === undefined) {
+        return false;
+    }
+    const [, , hour, minute, second, offsetHours, offsetMinutes] = match;
+    const within = (part: string | undefined, max: number) => part === undefined || Number(part) <= max;
+    return (
+        within(hour, 23) &&
+        within(minute, 59) &&
+        within(second, 59) &&
+        within(offsetHours, 14) &&
+        within(offsetMinutes, 59)
+    );
+}
+
 function urlProblem(text: string): string | undefined {
     try {
         const url = new URL(text);
@@ -136,7 +160,7 @@ export function checkWriteCell(
                     ? { ok: true, stored: value }
                     : fail('Send the time in milliseconds since 1970.');
             }
-            return typeof value === 'string' && cellInstant(value) !== undefined
+            return typeof value === 'string' && realInstant(value.trim())
                 ? { ok: true, stored: value.trim() }
                 : fail('Send a date and time as ISO 8601 (2026-01-31T09:30:00Z).');
         case 'select': {
@@ -231,7 +255,9 @@ export function isoInZone(ms: number, timeZone: string, dayOnly = false): string
         offset === 0
             ? 'Z'
             : `${offset < 0 ? '-' : '+'}${pad(Math.floor(Math.abs(offset) / 60))}:${pad(Math.abs(offset) % 60)}`;
-    return `${day}T${parts.hour}:${parts.minute}:${parts.second}${zone}`;
+    // Milliseconds when there are any: two instants never collapse into one.
+    const fraction = ms % 1000 === 0 ? '' : `.${String(((ms % 1000) + 1000) % 1000).padStart(3, '0')}`;
+    return `${day}T${parts.hour}:${parts.minute}:${parts.second}${fraction}${zone}`;
 }
 
 /** What an export needs beyond the field: the view's zone and people's names. */
