@@ -284,9 +284,9 @@ export const TableView = onDemand(
         }, [flushDraft]);
         const keyOf = useCallback((id: string) => `${datasetId}/${table}/${id}`, [datasetId, table]);
         /**
-         * Before a save or a reset of view `id`, which send the definition themselves:
-         * forgets a waiting edit (only ever the view on screen's) and makes that view's
-         * draft writes still queued obsolete. The save or reset itself joins the view's
+         * Before a reset or take theirs of view `id`, which drop the draft: forgets a
+         * waiting edit (only ever the view on screen's) and makes that view's draft writes
+         * still queued obsolete. The reset itself joins the view's
          * queue, so the server takes it after any write already out.
          */
         const settleDrafts = (id: string) => {
@@ -515,7 +515,9 @@ export const TableView = onDemand(
                 return;
             }
             const epoch = opened.current;
-            settleDrafts(viewId);
+            // A waiting edit is sent as the draft first, not dropped: if the save is refused
+            // (a conflict, say), the edit is still kept; one that works removes the draft.
+            flushDraft();
             const { status, data } = await queueWrite(keyOf(viewId), () =>
                 send<ViewSaved | ViewConflict>(routes.view(viewId), 'PUT', {
                     schema: DATASET_VIEWS_SCHEMA,
@@ -580,7 +582,9 @@ export const TableView = onDemand(
                 return;
             }
             const epoch = opened.current;
-            settleDrafts(viewId);
+            // A waiting edit is sent as the draft first, not dropped: if the save is refused
+            // (a conflict, say), the edit is still kept; one that works removes the draft.
+            flushDraft();
             // In the source view's queue: it removes that view's draft.
             const { status, data } = await queueWrite(keyOf(viewId), () =>
                 send<ViewSaved>(routes.views, 'POST', {

@@ -1007,6 +1007,43 @@ it('opens a view only after its writes still out are in, across a remount and af
     expect(host.querySelector('[data-slot="draft-bar"]')).toBeNull();
 });
 
+it('keeps an edit saved at once as a draft when the save meets a conflict', async () => {
+    stubRoutes();
+    replies['PUT /api/data/datasets/d1/tables/deals/views/v1/draft'] = [
+        { status: 200, body: { schema: 1, draft: { definition: view(), baseVersion: 3, updatedAt: 2 } } },
+    ];
+    const current = view({ name: 'Pipeline 2026', version: 4 });
+    replies['PUT /api/data/datasets/d1/tables/deals/views/v1'] = [
+        {
+            status: 409,
+            body: {
+                error: 'Someone saved this view since you opened it.',
+                code: 'view_conflict',
+                current,
+                diff: diffViews(view(), current),
+                savedBy: 'bob',
+                savedAt: 5,
+                users: { bob: { name: 'Bob', avatar: null, active: true } },
+            } satisfies ViewConflict,
+        },
+    ];
+    render(<TableView datasetId="d1" table="deals" />);
+    await until(() => !!host.querySelector('tbody tr[data-key]'), 'rows');
+    click(button('Fields', host)!);
+    await until(() => !!document.querySelector('[data-slot="fields-editor"]'), 'the fields editor');
+    // Save before the edit's pause is over.
+    click(button('Move Stage up')!);
+    click(button('Save for everyone', host)!);
+    await until(() => !!document.querySelector('[data-slot="view-conflict"]'), 'the conflict');
+    const writes = calls.filter((c) => c.method === 'PUT').map((c) => c.path.split('/').slice(-2).join('/'));
+    expect(writes).toEqual(['v1/draft', 'views/v1']);
+    const draft = calls.find((c) => c.method === 'PUT' && c.path.endsWith('/views/v1/draft'))!;
+    expect((draft.body!.definition as ViewDefinition).fields.slice(0, 2).map((f) => f.field)).toEqual([
+        'stage',
+        'title',
+    ]);
+});
+
 it('shows a count total as a plain number, whatever its field', () => {
     const amount = FIELDS.find((f) => f.field === 'amount')!;
     const done = FIELDS.find((f) => f.field === 'done')!;
