@@ -1303,7 +1303,7 @@ export class DatasetEngine {
         path: string,
         table: string,
         keys: ReadonlyArray<readonly KeyValue[]>,
-    ): { token: string; stamps: Map<string, string> } {
+    ): { token: string; stamps: Map<string, string>; keys: string[]; rowid?: string } {
         this.prepareStamps(path);
         return this.read(path, (db) => {
             db.exec('BEGIN');
@@ -1316,9 +1316,13 @@ export class DatasetEngine {
                         'dataspace.stamps_not_ready',
                     );
                 }
+                const rowid = this.rowidAlias(db, table);
                 return {
                     token: formatStamp(state.generation, state.value),
                     stamps: keys.length ? readRowStamps(db, table, keys) : new Map<string, string>(),
+                    // The key columns in key order, as stamps and changes name rows.
+                    keys: keyColumns(db, table),
+                    ...(rowid ? { rowid } : {}),
                 };
             } finally {
                 db.exec('COMMIT');

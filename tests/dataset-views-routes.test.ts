@@ -564,7 +564,7 @@ it('reconciles a cache: an index of keys and stamps, then a lookup by key', asyn
     });
     expect(isStamp(lookup.token)).toBe(true);
     const bad = await json<{ problems: Array<{ path: string }> }>(
-        f.bob(f.routes.lookup, 'POST', { schema: 1, keys: ['r:1', 'nope'] }),
+        f.bob(f.routes.lookup, 'POST', { schema: 1, keys: ['["p01","x"]', 'nope'] }),
         400,
     );
     expect(bad.problems.map((p) => p.path)).toEqual(['$.keys[0]', '$.keys[1]']);

@@ -109,7 +109,14 @@ export interface TableViewSources {
         datasetId: string,
         table: string,
         keys: ReadonlyArray<readonly KeyValue[]>,
-    ): { token: string; stamps: Map<string, string> };
+    ): {
+        token: string;
+        stamps: Map<string, string>;
+        /** The key columns in key order: a row key's values come in this order. */
+        keys: string[];
+        /** The table's rowid alias; none for a WITHOUT ROWID table. */
+        rowid?: string;
+    };
     /** An aggregate spec run as the person (`POST /api/data/specs/run`'s runner). */
     aggregate(userId: string, spec: QuerySpec, timeZone: string): Promise<SpecResult>;
     /** The workspace's people, deactivated ones too. */
@@ -418,11 +425,13 @@ export class TableViews {
         }
         const t = this.sources.table(userId, datasetId, table);
         this.requireTransactional(t);
-        const keyCols = t.table.columns.filter((c) => c.primaryKey).map((c) => c.name);
+        // Key values in key order, as rows, stamps and changes name them.
+        const { token, keys: keyCols, rowid } = this.sources.stamps(t.dataset.id, t.table.name, []);
         const problems: SpecProblem[] = [];
         const wanted = parsed.data.keys.flatMap((key, i) => {
             const read = parseRowKey(key);
-            const fits = read && ('rowid' in read ? !keyCols.length : read.values.length === keyCols.length);
+            // A rowid key names a keyed table's row whose key holds a NULL (as reads send it).
+            const fits = read && ('rowid' in read ? !keyCols.length || !!rowid : read.values.length === keyCols.length);
             if (!fits) {
                 problems.push({ path: `$.keys[${i}]`, message: 'Not a row key of this table, as a read sent it.' });
                 return [];
@@ -433,9 +442,12 @@ export class TableViews {
             throw invalid(problems);
         }
         const columns = t.table.columns.map((c) => c.name);
-        const keySelect = keyCols.length ? keyCols.map((k) => identifier(k, 'column')) : ['rowid'];
+        const rowidColumn = rowid ? identifier(rowid, 'column') : 'rowid';
+        const keySelect = [
+            ...keyCols.map((k) => identifier(k, 'column')),
+            ...(!keyCols.length || rowid ? [rowidColumn] : []),
+        ];
         const width = keySelect.length;
-        const token = this.sources.stamps(t.dataset.id, t.table.name, []).token;
         // Every asked-for row or none: a key left out reads as a deleted row. A
         // read the query caps cut short is asked again in halves, down to one key.
         const read = async (part: typeof wanted): Promise<ViewRow[]> => {
@@ -446,8 +458,9 @@ export class TableViews {
             };
             const where = part.map((key) =>
                 'rowid' in key
-                    ? `rowid = ${bind(key.rowid)}`
-                    : `(${keyCols.map((k, i) => `${identifier(k, 'column')} IS ${bind(key.values[i]!)}`).join(' AND ')})`,
+                    ? `${rowidColumn} = ${bind(key.rowid)}`
+                    : // `=`: a NULL key value names no one row.
+                      `(${keyCols.map((k, i) => `${identifier(k, 'column')} = ${bind(key.values[i]!)}`).join(' AND ')})`,
             );
             const sql = `SELECT ${[...keySelect, ...columns.map((c) => identifier(c, 'column'))].join(', ')} FROM ${identifier(t.table.name, 'table')} WHERE ${where.join(' OR ')}`;
             const result = await this.sources.query(userId, t.dataset.id, sql, params, VIEW_READ_LIMITS.lookupKeys);
@@ -463,9 +476,10 @@ export class TableViews {
                 return [...(await read(part.slice(0, half))), ...(await read(part.slice(half)))];
             }
             return result.rows.map((row) => {
-                const keyValues = row.slice(0, width).map((v) => cell(v) as KeyValue);
+                const keyValues = row.slice(0, keyCols.length).map((v) => cell(v) as KeyValue);
+                const named = keyCols.length && keyValues.every((v) => v !== null);
                 return {
-                    key: keyCols.length ? rowKey(keyValues) : rowidKey(Number(keyValues[0])),
+                    key: named ? rowKey(keyValues) : rowidKey(Number(row[width - 1])),
                     stamp: null,
                     values: Object.fromEntries(columns.map((c, i) => [c, cell(row[width + i])])),
                 };
@@ -924,21 +938,22 @@ export class TableViews {
         if (!check.ok || !check.spec) {
             throw invalid(under('$.query', check.problems));
         }
+        // Read before the rows: a write after it is in the next changes read.
+        const { token: before, keys, rowid } = this.sources.stamps(t.dataset.id, t.table.name, []);
         const compiled = compileSpec({
             spec: check.spec,
             fields: specFields(t.table.columns, t.settings),
             table: { name: t.table.name, columns: t.table.columns },
+            keys,
             timeZone: read.timeZone,
             now: this.now(),
             me: userId,
             people: this.sources.people(),
-            page: { limit, ...(read.after ? { after: read.after } : {}), keysOnly },
+            page: { limit, ...(read.after ? { after: read.after } : {}), keysOnly, ...(rowid ? { rowid } : {}) },
         });
         if (read.after && read.after.length !== compiled.plan.orderTerms) {
             throw stale();
         }
-        // Read before the rows: a write after it is in the next changes read.
-        const before = this.sources.stamps(t.dataset.id, t.table.name, []).token;
         const result = await this.sources.query(userId, t.dataset.id, compiled.sql, compiled.params, limit + 1);
         const plan = compiled.plan;
         const keyCount = Math.max(plan.keys.length, 1);
@@ -949,8 +964,15 @@ export class TableViews {
         const kept = more ? result.rows.slice(0, limit) : result.rows;
         const rows: ViewRow[] = kept.map((row) => {
             const keyValues = row.slice(0, keyCount).map((v) => cell(v) as KeyValue);
+            // A NULL key value names no one row (SQLite lets rows share it): such a
+            // row goes by its rowid, the order's last term, as changes leave it to full reads.
+            const named = plan.keys.length && keyValues.every((v) => v !== null);
             const out: ViewRow = {
-                key: plan.keys.length ? rowKey(keyValues) : rowidKey(Number(keyValues[0])),
+                key: !plan.keys.length
+                    ? rowidKey(Number(keyValues[0]))
+                    : named || !rowid
+                      ? rowKey(keyValues)
+                      : rowidKey(Number(row.at(-1))),
                 stamp: null,
                 values: Object.fromEntries(fields.map((f, i) => [f.name, cell(row[keyCount + i])])),
             };
@@ -1089,6 +1111,11 @@ export class TableViews {
             ),
             read.timeZone,
         );
+        if (result.truncated) {
+            // More groups than one read counts: none rather than some that look like all.
+            // The rows still carry their group.
+            return undefined;
+        }
         const column = result.columns.find((c) => c.role === 'group' || c.role === 'segment');
         const field = 'field' in first ? read.t.fields.find((f) => f.field === first.field) : undefined;
         const people = new Map(this.sources.people().map((p) => [p.id, p.name]));

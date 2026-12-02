@@ -102,8 +102,12 @@ export interface CompileInput {
      * `after`, a previous row's sort values (`orderTerms` of them, in the
      * order the plan's `orderTerms` counts), by keyset; `keysOnly` leaves
      * the fields out. Each row then ends with its own sort values.
+     * `rowid` (the table's rowid alias) ends a keyed table's order, since
+     * SQLite lets rows share a NULL key: the order then names one row.
      */
-    page?: { limit: number; after?: SqlParam[]; keysOnly?: boolean };
+    page?: { limit: number; after?: SqlParam[]; keysOnly?: boolean; rowid?: string };
+    /** The key columns in key order (`PRAGMA table_info`'s `pk`); default: in column order. */
+    keys?: readonly string[];
 }
 
 /** A grouping of the answer, as `run.ts` shapes it. */
@@ -697,6 +701,10 @@ class Compiler {
         const t = identifier(this.input.table.name, 'table');
         const keys = this.keyColumns();
         const keyCols = keys.length ? keys.map((k, i) => `t.${identifier(k, 'column')} AS k${i}`) : ['t.rowid AS k0'];
+        const rowid = this.input.page?.rowid;
+        if (keys.length && rowid) {
+            keyCols.push(`t.${identifier(rowid, 'column')} AS k_r`);
+        }
         const { q0, q1, q2 } = this.refs.layers((ms) => this.zoneOffset(ms));
         return [
             `q0 AS (SELECT ${[...keyCols, ...q0].join(', ')} FROM ${t} AS t)`,
@@ -714,7 +722,9 @@ class Compiler {
     }
 
     private keyColumns() {
-        return this.input.table.columns.filter((c) => c.primaryKey).map((c) => c.name);
+        return this.input.keys
+            ? [...this.input.keys]
+            : this.input.table.columns.filter((c) => c.primaryKey).map((c) => c.name);
     }
 
     /** The condition that a row's day falls in a range (no range: every row). */
@@ -769,6 +779,9 @@ class Compiler {
         const keys = this.keyColumns();
         order.push(...(keys.length ? keys.map((_, i) => `k${i}`) : ['k0']));
         const page = this.input.page;
+        if (keys.length && page?.rowid) {
+            order.push('k_r');
+        }
         const select = [
             ...(keys.length ? keys.map((_, i) => `k${i}`) : ['k0']),
             ...(page?.keysOnly ? [] : shown.map((f) => this.refs.raw(f.name))),
