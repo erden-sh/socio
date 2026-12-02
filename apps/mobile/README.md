@@ -453,6 +453,8 @@ host: on Android `adb shell run-as <id> find .` (a debuggable build) and the ext
 | `room-create.yaml`               | 1       | Ada's compose menu in Chats (New chat / New room) opens New room; Sebas leads, Manny and Ben and Opal are picked in their sheets with search; Create opens the room in Chats, and her message goes. Home's New room opens the same form (CB-470).                                                                                                                                                                                   |
 | `space-open.yaml`                | 1       | Ada opens A's Space from Home's Spaces tile: Recent lists its handbook and subpage; All pages shows the handbook, which expands to its subpage.                                                                                                                                                                                                                                                                                     |
 | `space-open-offline.yaml`        | stopped | After `space-open.yaml`: a cold relaunch opens on the Space from the phone's copy, the tree too; Back leads to Home.                                                                                                                                                                                                                                                                                                                |
+| `dataset-views.yaml`             | 1       | On servers.mjs `--datasets`: Ada opens A's dataset and its shared view, scrolls past the first page to all 240 rows, sees a cell edit refused (no server serves them yet), then meets and resolves a view conflict with Keep mine.                                                                                                                                                                                                  |
+| `dataset-views-offline.yaml`     | stopped | After `dataset-views.yaml`: a cold relaunch opens the dataset's views and the shared view from the stored pages, every page read, with their time.                                                                                                                                                                                                                                                                                  |
 | `space-menus.yaml`               | 1       | After a seeded photo (attach-photo.yaml's header): New page shows "Field notes" at once; the subpage's cover set from the photo picker, removed and put back with Undo; Move's picker; the new page deleted after the web's confirm.                                                                                                                                                                                                |
 | `board-open.yaml`                | 1       | Ada opens the Board from Home's tile ("6 open"): Triage holds Ben's filing, Open the voted issue; High priority narrows it and is kept, won't fix shows on request.                                                                                                                                                                                                                                                                 |
 | `board-open-offline.yaml`        | stopped | After `board-open.yaml`: a cold relaunch opens on the Board from the phone's copy, on its kept column and filter; Clear, then a search over what it holds; Back leads to Home.                                                                                                                                                                                                                                                      |
@@ -599,6 +601,20 @@ every workspace sends email, so every one offers it.
 ```sh
 node apps/mobile/e2e/servers.mjs --social --social-code --count 2 --device emulator-5554
 curl -s http://127.0.0.1:4549/web/outbox | jq -r '.mail[-1].socialCode'
+```
+
+**Dataset views** (CB-469 step 8): `servers.mjs --datasets` turns the `dataset-views` and
+`datasets-in-spaces` flags on for every workspace (an internal deployment) and gives workspace A a made-up
+company dataset, "Room bookings", in Ada's Space (`e2e/datasets.mjs`, through a data API token of Ada's): 240
+bookings, three pages of a table view, and a shared view, "Largest first". `POST /web/dataset-view` has Ada
+save that view on the web (its version goes up, so the phone's save from before is a conflict), `POST
+/web/dataset-rows?count=3` changes rows (new stamps for a reopen's reconcile), and `GET /web/dataset` gives
+the ids. The credentials file names them under `datasets`, which `tests/contract/dataset-views.test.ts`
+reads (`SOCIO_CONTRACT_CREDENTIALS`).
+
+```sh
+node apps/mobile/e2e/servers.mjs --datasets --device emulator-5554
+curl -s -X POST 'http://127.0.0.1:4549/web/dataset-view'
 ```
 
 **AI reply reports** (CB-382): `servers.mjs --reports` starts the same fake cloud (with `--social` too,

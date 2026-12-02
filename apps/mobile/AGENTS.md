@@ -931,6 +931,29 @@ fake server and a real `cache.db` (`node:sqlite`):
   `GET /api/spaces/:id/radar` and `…/memory`, read only as their tab holds them (`use()`, no poll), 100
   on disk; a 404 drops the copy, a lost Space drops them in its bodies' transaction, and the store's
   open sweeps a Space a kill left with only them on disk.
+- **Datasets' table views** (CB-469 step 8; `view-source.ts`, `view-reader.ts`, `view-pages.ts`). The
+  live source reads the view routes of shared's `viewRoutes`, the rows and index with the device's
+  `?timeZone=` (a cursor holds to the zone its first page was read in), and words a refused read by its
+  status and `code` alone (`ViewSourceError`'s kinds: a 404 without a `dataspace.` code, the
+  `dataset-views` flag off included, is `not-served`; with one `gone`; `cursor_stale`,
+  `dataspace.view_analytical`, the 413s; no answer `offline`). A screen reads a view through a
+  `ViewReader` (`useViewReader`, `screens/dataset-source.ts`): the stored copy at once, then the list and
+  the definition (their ETags seeded from the copy, so unchanged is a 304), then the rows: when the
+  definition, its draft, the first read and the zone are the stored ones, the stored rows are reconciled
+  by the view's index (a paged `{ key, stamp }` list as deep as the copy holds, changed and new keys
+  looked up 500 at a time, the rest kept; the index's `next` there is the rows' cursor), never a full
+  resync; anything else reads the first page. A grouped view, an index the server can't give
+  (`view_no_stamps`, a 413) and a change to rows of a view with totals or groups read the first page
+  again. Pages follow the signed cursor (Screen's `onNearEnd`, or Load more rows), appending; a stale
+  cursor reopens the view and its rows together. Every page read goes to `view-pages`, a bounded kind
+  of cache.db with local keys only (`<dataset>/<table>/<view>/`, each encoded; a table's list at
+  `<dataset>/<table>/`), 60 views and about 20 M characters, never one over 4 MB; offline the copy shows
+  with its time ("Offline. Showing this view as of …"), and the dataset's screen lists the stored views.
+  A `gone` view drops its copy, a dataset the person no longer reads drops all of it. A workspace at
+  step 8 reads rows of the table layout only (`LIVE_LAYOUTS`) and of no analytical table: those open
+  with their definition and "Not on the phone yet". The dev preview's fixtures read every layout and
+  store nothing. Words in `src/shell/dataset-reads.ts`; `tests/sync/view-reader.test.ts`, and
+  `tests/contract/dataset-views.test.ts` against servers.mjs `--datasets`.
 - **Spaces kept offline** (`kept-spaces.ts`, `keep-offline.ts`; the scope's `keptSpaces` and
   `keepOffline`). The choice is user.db's `prefs` (migration 3, `KEPT_SPACES_PREF`, a JSON list of Space
   ids), so Clear cache keeps it; a read-only user.db shows it and takes no change (`writable`). Builds from

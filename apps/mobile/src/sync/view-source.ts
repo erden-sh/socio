@@ -368,9 +368,13 @@ async function failure(error: unknown): Promise<never> {
 /** A failed answer as `Refused`: its code, else the phone's for the status. */
 export function refusedOf(status: number, body: unknown, retryAfter: string | null = null): Refused {
     const parsed = (body !== null && typeof body === 'object' ? body : {}) as { error?: unknown; code?: unknown };
+    const given = typeof parsed.code === 'string' && parsed.code !== '' ? parsed.code : null;
+    // A 404 the view routes didn't code (`flags.unavailable`, the API's `api.not_found`) is a route
+    // this server doesn't serve: cell edits and new rows come after step 8.
+    const notServed = status === 404 && (given === null || !(given === 'row_gone' || DATA_CODE.test(given)));
     const code =
-        typeof parsed.code === 'string' && parsed.code !== ''
-            ? parsed.code
+        given !== null && !notServed
+            ? given
             : status === 429
               ? LOCAL_WRITE_CODES.rateLimited
               : status === 404

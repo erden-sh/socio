@@ -364,6 +364,13 @@ describe('the live source’s writes', () => {
     it('reads a refusal’s code, else the phone’s for its status', () => {
         expect(refusedOf(403, WRITE_FIXTURES.writeRefusal[2])).toMatchObject({ code: 'read_only' });
         expect(refusedOf(404, { error: 'Not found' })).toMatchObject({ code: 'not_served' });
+        // Step 8 serves no cell edit: the API's own 404 and the flag's are a route not served.
+        expect(refusedOf(404, { error: 'Not found.', code: 'api.not_found' })).toMatchObject({ code: 'not_served' });
+        expect(refusedOf(404, { error: 'x', code: 'flags.unavailable' })).toMatchObject({ code: 'not_served' });
+        expect(refusedOf(404, { error: 'x', code: 'row_gone' })).toMatchObject({ code: 'row_gone' });
+        expect(refusedOf(404, { error: 'x', code: 'dataspace.view_not_found' })).toMatchObject({
+            code: 'dataspace.view_not_found',
+        });
         expect(refusedOf(429, 'busy', '12')).toMatchObject({ code: 'rate_limited', retryAfterSeconds: 12 });
         expect(refusedOf(500, null)).toMatchObject({ code: 'failed', status: 500 });
     });

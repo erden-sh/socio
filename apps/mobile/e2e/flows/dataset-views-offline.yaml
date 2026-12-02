@@ -1,0 +1,46 @@
+# After dataset-views.yaml, with every workspace server stopped (Ctrl-C
+# servers.mjs; run.mjs --servers-down): a cold relaunch, then A's Space, its
+# dataset (its views from the phone's stored list) and the shared view, drawn
+# from its stored pages alone, every page that was read, with the time they
+# were read.
+appId: ${APP_ID}
+name: dataset-views-offline
+---
+- runFlow: common/open.yaml
+- extendedWaitUntil:
+    visible:
+      id: home-tile-spaces
+    timeout: 180000
+- tapOn:
+    id: home-tile-spaces
+- extendedWaitUntil:
+    visible:
+      text: '.*${SPACE_A}.*'
+    timeout: 30000
+- tapOn:
+    text: '.*${SPACE_A}.*'
+- extendedWaitUntil:
+    visible:
+      text: 'Room bookings'
+    timeout: 30000
+- tapOn:
+    text: 'Room bookings'
+- extendedWaitUntil:
+    visible:
+      text: 'Offline. Showing the views as of.*'
+    timeout: 30000
+- tapOn:
+    text: 'Largest first'
+- extendedWaitUntil:
+    visible:
+      id: dataset-view-stored
+    timeout: 30000
+- assertVisible:
+    text: 'Offline. Showing this view as of.*'
+- takeScreenshot: dataset-views-offline
+- scrollUntilVisible:
+    element:
+      text: '240 rows.*'
+    direction: DOWN
+    timeout: 60000
+- takeScreenshot: dataset-views-offline-all-pages
