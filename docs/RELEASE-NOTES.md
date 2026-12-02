@@ -29,6 +29,14 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### New
+
+- **Query specs on analytical tables (CB-452).** `POST /api/data/specs/run` now runs a spec on an analytical table as well, compiled to DuckDB and run in the analytics process under its limits, with the same answer as the same rows would give in a transactional table: windows and time zones, comparison windows, running values, segments, totals and unverified rows. Anyone who may read the dataset may run one, as themselves and only through a spec (at most 30 a minute each); raw DuckDB SQL stays with the plugin and admins. Removing a select option now counts the analytical rows that still use it, as it does for transactional ones.
+
+### Fixed
+
+- **Grouping negative numbers by a step.** A query spec grouping whole numbers by `{ "step": 50 }` put -12 in the 0 group; it now goes in the -50 group, as fractions already did.
+
 ## v0.61.0 (2026-12-01)
 
 Socio can now take on one of seven palettes, chosen in Settings, while the classic look stays the default. Notifications, sign-in emails and the Telegram bot speak each person's language, and every error message can now be translated. Local backups are sealed with the data key, and the Socio app can reorder its workspaces.

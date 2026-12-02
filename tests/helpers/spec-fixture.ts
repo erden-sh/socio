@@ -3,16 +3,22 @@
  * tests (CB-451): rows go in through the engine, specs run through
  * `SpecRunner` and `DataSpace.query`, as `POST /api/data/specs/run` runs
  * them, with field settings from the `fieldSettings` hook.
+ *
+ * With `engine: 'duckdb'` (CB-452) the same tables are analytical ones in
+ * a workspace dataset, their rows staged and committed by the analytics
+ * process as an append commits them, and specs run through
+ * `DataSpace.specAnalyticsQuery`.
  */
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import type { ColumnType } from '@socio/shared/data-types';
+import { WORKSPACE_OWNER_ID, type ColumnType } from '@socio/shared/data-types';
 import type { FieldSetting } from '@socio/shared/dataset-query/kinds';
 import type { SpecResult } from '@socio/shared/dataset-query/result';
 
 import { sqliteApprovals } from '../../src/server/approvals/services.js';
+import type { StageAnswer } from '../../src/server/dataspace/analytics/ipc.js';
 import {
     SpecRunner,
     type SpecRunOptions,
@@ -27,7 +33,8 @@ import { testDatabase } from './test-database.js';
 
 export interface SpecTable {
     name: string;
-    columns: Array<{ name: string; type: ColumnType; primaryKey?: boolean }>;
+    /** `analyticalType`: the column's type in the analytical copy, when not the usual match (`DATE` for a text day). */
+    columns: Array<{ name: string; type: ColumnType; primaryKey?: boolean; analyticalType?: string }>;
     rows: Array<Record<string, unknown>>;
     settings?: FieldSetting[];
 }
@@ -36,10 +43,16 @@ export interface SpecTable {
 const stored = (value: unknown) =>
     Array.isArray(value) ? JSON.stringify(value) : typeof value === 'boolean' ? Number(value) : value;
 
+/** A transactional column's type as an analytical table declares it. */
+const ANALYTICAL_TYPES: Partial<Record<string, string>> = { DATETIME: 'TIMESTAMP', NUMERIC: 'DECIMAL(12,2)' };
+/** The partition column every analytical copy adds: one partition, so rows keep their order. */
+export const PART_COLUMN = 'part_day';
+
 export async function specFixture(
     tables: SpecTable[],
     options: SpecRunOptions = {},
     limits: ConstructorParameters<typeof DataSpace>[1]['limits'] = {},
+    { engine = 'sqlite' }: { engine?: 'sqlite' | 'duckdb' } = {},
 ) {
     const dir = mkdtempSync(join(tmpdir(), 'cb-spec-compile-'));
     const workspace = new WorkspaceStore(testDatabase());
@@ -59,15 +72,71 @@ export async function specFixture(
         approvals,
         workspace,
         limits,
+        ...(engine === 'duckdb' ? { analyticsMode: 'child' as const } : {}),
     });
     const dot = workspace.dots()[0]!;
     const socio = { kind: 'dot' as const, userId: 'u_ana', dotId: dot.id };
+    if (engine === 'duckdb') {
+        // A workspace dataset (analytical tables live in those), which its admin Ana manages.
+        const dataset = space.createDataset(WORKSPACE_OWNER_ID, { name: 'Acme events' });
+        const path = space.datasetPath({ id: dataset.id, ownerUserId: WORKSPACE_OWNER_ID });
+        for (const table of tables) {
+            const columns = table.columns.map((c) => ({
+                name: c.name,
+                type: c.analyticalType ?? ANALYTICAL_TYPES[c.type] ?? c.type,
+            }));
+            space.engine.createAnalyticalTable(path, {
+                table: table.name,
+                kind: 'analytical',
+                columns: [...columns, { name: PART_COLUMN, type: 'DATE', notNull: true }],
+                partitionBy: { column: PART_COLUMN, grain: 'month' },
+            });
+            const declared = space.engine.analyticalTable(path, table.name)!;
+            const body = join(dir, `${table.name}.ndjson`);
+            writeFileSync(
+                body,
+                table.rows
+                    .map((row) => {
+                        const cells = Object.fromEntries(
+                            columns.map((c) => {
+                                const v = row[c.name] ?? null;
+                                return [c.name, c.type === 'BOOLEAN' && typeof v === 'number' ? v === 1 : v];
+                            }),
+                        );
+                        return JSON.stringify({ ...cells, [PART_COLUMN]: '2026-01-01' });
+                    })
+                    .join('\n'),
+            );
+            const tempDir = join(dir, 'duck-tmp');
+            mkdirSync(tempDir, { recursive: true });
+            const staged = await space.analytics.run<StageAnswer>(
+                {
+                    kind: 'stage',
+                    datasetPath: path,
+                    table: declared,
+                    source: { kind: 'body', file: body, format: 'ndjson' },
+                    maxRows: 1_000_000,
+                    memoryMb: 256,
+                    threads: 1,
+                    tempMb: 256,
+                    tempDir,
+                },
+                { timeoutMs: 60_000, concurrency: 1 },
+            );
+            space.engine.commitParts(path, declared, staged.parts, {
+                appendId: null,
+                writer: 'tests',
+                room: () => Number.POSITIVE_INFINITY,
+            });
+        }
+        return finish(space, workspace, dir, dataset, tables, options, socio);
+    }
     const dataset = space.createDataset('u_ana', { name: 'Acme events' });
     space.setGrant('u_ana', { dotId: dot.id, datasetId: dataset.id, access: 'write' });
     for (const table of tables) {
         await space.write(socio, dataset.id, {
             op: 'create_table',
-            input: { table: table.name, columns: table.columns },
+            input: { table: table.name, columns: table.columns.map(({ analyticalType: _, ...c }) => c) },
         });
         for (let i = 0; i < table.rows.length; i += 500) {
             await space.write(socio, dataset.id, {
@@ -79,12 +148,25 @@ export async function specFixture(
             });
         }
     }
+    return finish(space, workspace, dir, dataset, tables, options, socio);
+}
+
+function finish(
+    space: DataSpace,
+    workspace: WorkspaceStore,
+    dir: string,
+    dataset: { id: string },
+    tables: SpecTable[],
+    options: SpecRunOptions,
+    socio: { kind: 'dot'; userId: string; dotId: string },
+) {
     const settings = new Map(tables.map((t) => [t.name, t.settings ?? []]));
     const sources: SpecRunSources = {
         detailFor: (userId, id) => space.detailFor(userId, id),
         datasetVersion: (userId, id) => space.datasetVersion(userId, id),
         specPeople: () => space.specPeople(),
         query: (actor, id, sql, params) => space.query(actor, id, sql, params),
+        specAnalyticsQuery: (userId, id, sql, params) => space.specAnalyticsQuery(userId, id, sql, params),
         // The field settings hook (build step 4 stores them).
         fieldSettings: (_datasetId, table) => settings.get(table) ?? [],
     };
