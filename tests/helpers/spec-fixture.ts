@@ -43,7 +43,7 @@ const stored = (value: unknown) =>
     Array.isArray(value) ? JSON.stringify(value) : typeof value === 'boolean' ? Number(value) : value;
 
 /** A transactional column's type as an analytical table declares it. */
-const ANALYTICAL_TYPES: Partial<Record<string, string>> = { DATETIME: 'TIMESTAMP', NUMERIC: 'REAL' };
+const ANALYTICAL_TYPES: Partial<Record<string, string>> = { DATETIME: 'TIMESTAMP', NUMERIC: 'DECIMAL(12,2)' };
 /** The partition column every analytical copy adds: one partition, so rows keep their order. */
 export const PART_COLUMN = 'part_day';
 

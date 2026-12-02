@@ -37,6 +37,16 @@ const SETTINGS: FieldSetting[] = [
     },
     { column: 'payer', kind: 'person' },
     {
+        column: 'labels',
+        kind: 'multi_select',
+        settings: {
+            options: [
+                { id: 'vip', label: 'VIP' },
+                { id: 'new', label: 'New' },
+            ],
+        },
+    },
+    {
         column: 'tags',
         kind: 'multi_select',
         settings: {
@@ -63,6 +73,8 @@ const TABLE = (rows: Array<Record<string, unknown>>): SpecTable => ({
         { name: 'payer', type: 'TEXT' },
         { name: 'seats', type: 'REAL' },
         { name: 'tags', type: 'JSON' },
+        { name: 'fee', type: 'NUMERIC' },
+        { name: 'labels', type: 'TEXT' },
     ],
     rows: rows.map((r, i) => ({ id: i + 1, ...r })),
     settings: SETTINGS,
@@ -84,6 +96,8 @@ const ROWS: Array<Record<string, unknown>> = [
         amount: 10,
         kind: 'charge',
         description: 'Event ticket',
+        fee: 12.34,
+        labels: 'vip',
         matched: false,
         payer: 'u_ben',
         inferred_on: '2026-01-09',
@@ -115,6 +129,8 @@ const ROWS: Array<Record<string, unknown>> = [
         amount: 7,
         kind: 'charge',
         description: 'Workshop',
+        fee: 20,
+        labels: '["vip","new"]',
         matched: true,
         payer: 'ada',
         seats: 2,
@@ -140,13 +156,15 @@ const ROWS: Array<Record<string, unknown>> = [
         seats: 0,
     },
     // Empties: no time, no amount, no kind, an empty description and payer.
-    { amount: null, kind: null, description: '', payer: '', matched: null },
+    { amount: null, kind: null, description: '', payer: '', matched: null, labels: 'not json [' },
     { paid_at: '2026-06-30T23:30:00Z', amount: 0, kind: '', description: null, payer: null, seats: 3.25 },
     {
         paid_at: '2024-02-29T12:00:00Z',
         amount: 55,
         kind: 'charge',
         description: 'Leap day',
+        fee: 0.5,
+        labels: '',
         payer: 'ada',
         tags: ['vip'],
     },
@@ -400,6 +418,17 @@ const AGGREGATES: Array<[string, Record<string, unknown>]> = [
         },
     ],
     [
+        'decimals: sums, averages and groups by step',
+        {
+            groupBy: [{ field: 'fee', bucket: { step: 10 } }],
+            measures: [
+                { name: 'fees', op: 'sum', field: 'fee' },
+                { name: 'avg_fee', op: 'avg', field: 'fee' },
+            ],
+            totals: true,
+        },
+    ],
+    [
         'a list filter inside a measure',
         {
             measures: [
@@ -475,6 +504,12 @@ const FILTERS: Array<Record<string, unknown>> = [
     { field: 'tags', op: 'has_none_of', value: ['vip'] },
     { field: 'tags', op: 'is_empty' },
     { field: 'tags', op: 'is_not_empty' },
+    { field: 'labels', op: 'has_any_of', value: ['vip'] },
+    { field: 'labels', op: 'has_all_of', value: ['vip', 'new'] },
+    { field: 'labels', op: 'has_none_of', value: ['new'] },
+    { field: 'labels', op: 'is_empty' },
+    { field: 'fee', op: 'gte', value: 12.34 },
+    { field: 'fee', op: 'is_empty' },
 ];
 
 const ids = (r: SpecResult) => r.rows.map((row) => row.values.id);
@@ -535,10 +570,18 @@ describe('the same answer from SQLite and DuckDB: views', () => {
             a.columns.map((c) => c.name),
         );
         const shown = (r: SpecResult) =>
-            r.rows.map((row) => [row.values.id, row.values['paid_at:month'], row.values.category, row.values.amount]);
+            r.rows.map((row) => [
+                row.values.id,
+                row.values['paid_at:month'],
+                row.values.category,
+                row.values.amount,
+                row.values.fee,
+            ]);
         expect(shown(b)).toEqual(shown(a));
         expect(b.totals).toEqual(a.totals);
         expect(b.window).toEqual(a.window);
+        // Decimals come back as numbers, as SQLite's do, not as exact text.
+        expect(b.rows.map((row) => row.values.fee).filter((fee) => fee !== null)).toEqual([12.34, 20]);
         // Analytical rows have no key column: their place in the scan.
         expect(new Set(b.rows.map((row) => row.key)).size).toBe(b.rows.length);
     });
@@ -591,6 +634,38 @@ describe('analytical tables through the compiler only (decision 5)', () => {
                 inUse: [
                     { id: 'vip', rows: 3 },
                     { id: 'new', rows: 2 },
+                ],
+            },
+        });
+        // Text cells too: a select's plain values and a multi-select's lists, beside text that isn't JSON.
+        const kinds = [
+            { id: 'refund', label: 'Refund', color: 'blue' },
+            { id: 'charge', label: 'Charge', color: 'green' },
+        ];
+        const saveText = (field: string, kind: string, body: Record<string, unknown>) =>
+            duck.space.saveFieldSetting('u_ana', duck.dataset.id, 'payments', field, { schema: 1, kind, ...body });
+        expect(await saveText('kind', 'select', { settings: { options: kinds }, baseVersion: 0 })).toMatchObject({
+            ok: true,
+        });
+        expect(
+            await saveText('kind', 'select', { settings: { options: kinds.slice(1) }, baseVersion: 1 }),
+        ).toMatchObject({
+            status: 409,
+            refusal: { code: 'options_in_use', inUse: [{ id: 'refund', rows: 2 }] },
+        });
+        const labels = options.slice(0, 2);
+        expect(
+            await saveText('labels', 'multi_select', { settings: { options: labels }, baseVersion: 0 }),
+        ).toMatchObject({
+            ok: true,
+        });
+        expect(await saveText('labels', 'multi_select', { settings: { options: [] }, baseVersion: 1 })).toMatchObject({
+            status: 409,
+            refusal: {
+                code: 'options_in_use',
+                inUse: [
+                    { id: 'vip', rows: 2 },
+                    { id: 'new', rows: 1 },
                 ],
             },
         });

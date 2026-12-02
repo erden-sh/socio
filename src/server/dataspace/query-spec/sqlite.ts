@@ -125,6 +125,7 @@ export const SQLITE: Dialect = {
     param: (n) => `?${n}`,
     rowKey: 't.rowid',
     instantText: trimmedText,
+    shown: (c) => c,
     numberOf: (c) => numberOf(c),
     dayOf: (c) => dayOf(c),
     instantOf: (c, s) => instantOf(c, s),

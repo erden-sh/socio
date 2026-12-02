@@ -24,6 +24,8 @@ export interface Dialect {
     /** `q0`'s copy of a column an instant is read from, trimmed, when the engine reads instants from text. */
     instantText?(column: string): string;
 
+    /** A column as a view's row shows it. */
+    shown(c: string, type: string): string;
     /** `cellNumber`. */
     numberOf(c: string, type: string): string;
     /** `cellDay`, as `YYYY-MM-DD` text. */

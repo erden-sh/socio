@@ -140,6 +140,7 @@ import { ownedDataItems } from './infra/sqlite/ownership.js';
 import { SqliteDatasetSizeDays } from './infra/sqlite/size-days.js';
 import { IntakeTokens, type IntakeCardFiler, type IntakeTokenAuditLine } from './intake-tokens.js';
 import { QueryRunner } from './query-runner.js';
+import { isJsonArray } from './query-spec/duckdb.js';
 import { identifier } from './sql.js';
 import { DataTokens } from './tokens.js';
 import { prepareDataTransfer } from './transfer.js';
@@ -4623,9 +4624,10 @@ export class DataSpace implements DataSpaceShape {
             return out;
         }
         const text = `CAST(${identifier(column, 'column')} AS VARCHAR)`;
-        const items = `list_transform(list_filter(CAST(json_extract(${text}, '$[*]') AS JSON[]), lambda x: json_type(x) = 'VARCHAR'), lambda x: json_extract_string(x, '$'))`;
-        const holds = (p: string) =>
-            `${text} = ${p} OR (json_valid(${text}) AND json_type(${text}) = 'ARRAY' AND list_contains(${items}, ${p}))`;
+        // Parsed only when it is a JSON array: DuckDB evaluates both sides of an AND.
+        const json = `CASE WHEN ${isJsonArray(text)} THEN ${text} ELSE '[]' END`;
+        const items = `list_transform(list_filter(CAST(json_extract(${json}, '$[*]') AS JSON[]), lambda x: json_type(x) = 'VARCHAR'), lambda x: json_extract_string(x, '$'))`;
+        const holds = (p: string) => `${text} = ${p} OR list_contains(${items}, ${p})`;
         const counts = wanted.map((_, i) => `count(*) FILTER (WHERE ${holds(`$${i + 1}`)}) AS c${i}`);
         const result = await this.runAnalyticsQuery(
             row,

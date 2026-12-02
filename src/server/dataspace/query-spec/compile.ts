@@ -774,7 +774,11 @@ class Compiler {
         order.push(...(keys.length ? keys.map((_, i) => `k${i}`) : ['k0']));
         const select = [
             ...(keys.length ? keys.map((_, i) => `k${i}`) : ['k0']),
-            ...shown.map((f) => this.refs.raw(f.name)),
+            ...shown.map((f) => {
+                const raw = this.refs.raw(f.name);
+                const cell = this.d.shown(raw, this.refs.typeOf(f.name));
+                return cell === raw ? raw : `${cell} AS ${raw}`;
+            }),
             ...groups.map((_, i) => `c_g${i}`),
             ...segmentCols.map((_, i) => `c_s${this.segments.findIndex((s) => s.name === segmentCols[i]!.name)}`),
             'count(*) OVER () AS c_n',

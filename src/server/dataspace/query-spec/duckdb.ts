@@ -53,12 +53,19 @@ const msNumber = (c: string, type: string) =>
     `CASE WHEN abs(${c}) <= 8.64e15 THEN ${type === 'DECIMAL' || type === 'NUMERIC' ? `CAST(${c} AS DOUBLE)` : c} END`;
 
 /**
+ * Whether text is a JSON array. DuckDB evaluates both sides of an `AND`,
+ * so `json_type` is reached only through a `CASE`, never on text that
+ * isn't JSON.
+ */
+export const isJsonArray = (t: string) => `CASE WHEN json_valid(${t}) THEN json_type(${t}) = 'ARRAY' ELSE false END`;
+
+/**
  * `cellItems` as a VARCHAR list: a JSON array's text and number items, or
  * one item for any other non-empty value, each as `String()` spells it.
  */
 function items(c: string, type: string) {
     const t = asText(c, type);
-    const json = `CASE WHEN ${c} IS NULL OR ${t} = '' THEN '[]' WHEN json_valid(${t}) AND json_type(${t}) = 'ARRAY' THEN ${t} ELSE CAST(json_array(${c}) AS VARCHAR) END`;
+    const json = `CASE WHEN ${c} IS NULL OR ${t} = '' THEN '[]' WHEN ${isJsonArray(t)} THEN ${t} ELSE CAST(json_array(${c}) AS VARCHAR) END`;
     const kept = `list_filter(CAST(json_extract(${json}, '$[*]') AS JSON[]), lambda x: json_type(x) IN ('VARCHAR', 'BIGINT', 'UBIGINT', 'DOUBLE'))`;
     return `list_transform(${kept}, lambda x: CASE json_type(x) WHEN 'VARCHAR' THEN json_extract_string(x, '$') WHEN 'DOUBLE' THEN ${jsNumber('CAST(x AS DOUBLE)')} ELSE CAST(x AS VARCHAR) END)`;
 }
@@ -84,6 +91,8 @@ export const DUCKDB: Dialect = {
     param: (n) => `$${n}`,
     // Analytical tables have no keys: a row's place in the scan.
     rowKey: 'row_number() OVER ()',
+    // Decimals as numbers, as SQLite answers them, never DuckDB's exact text.
+    shown: (c, type) => (type === 'DECIMAL' || type === 'NUMERIC' ? `CAST(${c} AS DOUBLE)` : c),
     numberOf(c, type) {
         if (type === 'INTEGER' || type === 'REAL') {
             return c;
