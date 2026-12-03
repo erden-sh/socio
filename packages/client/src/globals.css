@@ -42,6 +42,32 @@
  */
 @custom-variant classic (&:where(:root:not([data-theme]:not([data-theme='socio'])) *));
 
+/*
+ * Chart colors, the same in every palette: four series colors that stay
+ * apart for color-blind readers (protanopia, deuteranopia, tritanopia), at
+ * 3:1 or more against the cards, and a gray for a comparison or previous
+ * period (--chart-5). Status colors (good, warning, bad) are separate and
+ * not set here. Erden UI's stylesheet sets these per palette, unlayered;
+ * these rules come after it with selectors as specific as its own, so they
+ * win in every palette, light and dark.
+ */
+:root,
+:root[data-theme] {
+    --chart-1: #16917b;
+    --chart-2: #d9622e;
+    --chart-3: #6b7fd7;
+    --chart-4: #b8860b;
+    --chart-5: #8a8a8a;
+}
+:root.dark,
+:root[data-theme].dark {
+    --chart-1: #3fb39f;
+    --chart-2: #e57a4c;
+    --chart-3: #7d8fe8;
+    --chart-4: #b8902e;
+    --chart-5: #6e6e74;
+}
+
 @theme inline {
     /* The system stack style.css already uses; no web fonts are loaded. */
     --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
