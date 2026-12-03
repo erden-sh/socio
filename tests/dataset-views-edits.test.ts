@@ -420,6 +420,35 @@ it('assigns only a rowid key: a BIGINT key, a DESC one or a WITHOUT ROWID tableâ
     }
 });
 
+it('answers a replayed create id even when its values no longer fit, and assigns rowids past 2^53', async () => {
+    const f = await fixture();
+    const create = { schema: 1, values: { title: 'Call Ada', status: 'opt_done' }, createId: 'c-0002-acme' };
+    const made = await json<RowWritten>(f.alice(f.routes.rows, 'POST', create), 201);
+    // The option it used is removed (confirmed): a new create with it is refused, the replay isn't.
+    const removed = await f.alice(f.routes.field('status'), 'PUT', {
+        schema: 1,
+        kind: 'select',
+        settings: { options: [OPTIONS[0]] },
+        baseVersion: 1,
+        confirmRemovedOptions: true,
+    });
+    expect(removed.status).toBe(200);
+    const replay = await json<RowWritten>(f.alice(f.routes.rows, 'POST', create));
+    expect(replay.row.key).toBe(made.row.key);
+    expect((await f.alice(f.routes.rows, 'POST', { ...create, createId: 'c-0003-acme' })).status).toBe(400);
+
+    // A rowid past 2^53 is read back exactly, and named by rowid.
+    const data = f.platform.data as unknown as { row(id: string): { id: string; ownerUserId: string } };
+    const db = new DatabaseSync(f.platform.data.datasetPath(data.row(f.dataset.id)));
+    db.exec("INSERT INTO tasks (id, title) VALUES (9007199254740992, 'Far')");
+    db.close();
+    const far = await json<RowWritten>(
+        f.alice(f.routes.rows, 'POST', { schema: 1, values: { title: 'Farther' } }),
+        201,
+    );
+    expect(far.row).toMatchObject({ key: 'r:9007199254740993', values: { id: '9007199254740993', title: 'Farther' } });
+});
+
 it('refuses a personâ€™s writes to a dataset a plugin writes', async () => {
     const f = await fixture();
     const views = f.platform.data.tableViews;

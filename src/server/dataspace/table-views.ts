@@ -172,12 +172,14 @@ export interface TableViewSources {
 }
 
 /** A refusal in the contract's shape (`WriteRefusal`, `InvalidWrite`, `ViewConflict`), with its status. */
-export class ViewRefusal extends Error {
+export class ViewRefusal extends DataError {
     constructor(
-        readonly status: 400 | 403 | 404 | 409 | 413,
+        override readonly status: 400 | 403 | 404 | 409 | 413,
         readonly body: WriteRefusal,
     ) {
-        super(body.error);
+        // A `DataError`, so the engine passes one thrown in its write (a new
+        // row's values checked after its create id) on as it is.
+        super(body.error, status, body.code);
         this.name = 'ViewRefusal';
     }
 }
@@ -744,59 +746,65 @@ export class TableViews {
         // Only a key that is SQLite's rowid is assigned when left out (not a
         // BIGINT key, a DESC one or a WITHOUT ROWID table's): SQLite says which.
         const assigned = keyColumns.length === 1 && this.sources.keyIsRowid(t.dataset.id, t.table.name);
-        const people = this.peopleCheck();
-        const problems: SpecProblem[] = [];
-        const values: Record<string, unknown> = {};
-        for (const [name, value] of Object.entries(body.values)) {
-            const path = specPath(['values', name]);
-            const field = byName.get(name);
-            if (!field) {
-                problems.push({ path, message: `Table "${t.table.name}" has no field "${name}".` });
-                continue;
-            }
-            const column = this.column(t, field);
-            if (column.primaryKey) {
-                if (value === null && assigned) {
+        // Checked in the write, after a replayed create id is looked up: a
+        // replay answers the row it made even if its values no longer fit
+        // (an option removed, a person deactivated since).
+        const checkValues = () => {
+            const people = this.peopleCheck();
+            const problems: SpecProblem[] = [];
+            const values: Record<string, unknown> = {};
+            for (const [name, value] of Object.entries(body.values)) {
+                const path = specPath(['values', name]);
+                const field = byName.get(name);
+                if (!field) {
+                    problems.push({ path, message: `Table "${t.table.name}" has no field "${name}".` });
                     continue;
                 }
-                const problem = keyProblem(column, value);
-                if (problem) {
-                    problems.push({ path, message: problem });
-                } else {
-                    values[name] = value;
+                const column = this.column(t, field);
+                if (column.primaryKey) {
+                    if (value === null && assigned) {
+                        continue;
+                    }
+                    const problem = keyProblem(column, value);
+                    if (problem) {
+                        problems.push({ path, message: problem });
+                    } else {
+                        values[name] = value;
+                    }
+                    continue;
                 }
-                continue;
+                if (!field.editable) {
+                    throw this.fieldReadOnly(field);
+                }
+                const checked = checkWriteCell(field, column, value, people);
+                if (checked.ok) {
+                    values[name] = checked.stored;
+                } else {
+                    problems.push({ path, message: checked.message });
+                }
             }
-            if (!field.editable) {
-                throw this.fieldReadOnly(field);
+            for (const column of t.table.columns) {
+                if (body.values[column.name] !== undefined) {
+                    continue;
+                }
+                const path = specPath(['values', column.name]);
+                if (column.primaryKey && !assigned) {
+                    problems.push({ path, message: 'Send the new row’s key.' });
+                } else if (!column.primaryKey && byName.get(column.name)?.required) {
+                    problems.push({ path, message: `"${byName.get(column.name)!.label}" is required.` });
+                }
             }
-            const checked = checkWriteCell(field, column, value, people);
-            if (checked.ok) {
-                values[name] = checked.stored;
-            } else {
-                problems.push({ path, message: checked.message });
+            if (problems.length) {
+                throw invalid(problems);
             }
-        }
-        for (const column of t.table.columns) {
-            if (body.values[column.name] !== undefined) {
-                continue;
-            }
-            const path = specPath(['values', column.name]);
-            if (column.primaryKey && !assigned) {
-                problems.push({ path, message: 'Send the new row’s key.' });
-            } else if (!column.primaryKey && byName.get(column.name)?.required) {
-                problems.push({ path, message: `"${byName.get(column.name)!.label}" is required.` });
-            }
-        }
-        if (problems.length) {
-            throw invalid(problems);
-        }
+            return values;
+        };
         const at = this.now();
         const outcome = this.sources.writeRow(userId, t.dataset.id, {
             op: 'create_row',
             table: t.table.name,
             create: {
-                values,
+                values: checkValues,
                 ...(body.createId
                     ? { replay: { id: body.createId, user: userId, at, since: at - CREATE_REPLAY_MS } }
                     : {}),

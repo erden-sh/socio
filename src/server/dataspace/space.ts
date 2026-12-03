@@ -144,7 +144,7 @@ import { isJsonArray } from './query-spec/duckdb.js';
 import { SpecRunner } from './query-spec/run.js';
 import type { CellEditOutcome, RowCreateOutcome } from './row-edits.js';
 import { identifier } from './sql.js';
-import { TableViews, type TableViewSources, type ViewTable } from './table-views.js';
+import { TableViews, ViewRefusal, type TableViewSources, type ViewTable } from './table-views.js';
 import { DataTokens } from './tokens.js';
 import { prepareDataTransfer } from './transfer.js';
 
@@ -3246,6 +3246,10 @@ export class DataSpace implements DataSpaceShape {
             }
             return outcome;
         } catch (error) {
+            // A new row's values refused (checked in the write): nothing was tried.
+            if (error instanceof ViewRefusal) {
+                throw error;
+            }
             this.audit(actor, action, 'error', {
                 area,
                 datasetId: row.id,

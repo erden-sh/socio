@@ -50,8 +50,12 @@ export interface CellEdit {
 export type CellEditOutcome = { kind: 'gone' } | { kind: 'same' | 'conflict' | 'written'; row: StoredRow };
 
 export interface RowCreate {
-    /** Values by column, as `bindable` takes them; columns left out take their defaults. */
-    values: Record<string, unknown>;
+    /**
+     * Values by column, as `bindable` takes them; columns left out take
+     * their defaults. Called after a replayed create id is looked up, so a
+     * replay never depends on them; it may throw a refusal (a `DataError`).
+     */
+    values: () => Record<string, unknown>;
     /** A client's create id: its row within `since` is answered instead of a new one. */
     replay?: { id: string; user: string; at: number; since: number };
 }
@@ -186,7 +190,7 @@ export function applyRowCreate(
         }
     }
     const keys = keyColumns(db, table);
-    const values = create.values;
+    const values = create.values();
     if (keys.length && keys.every((k) => values[k] !== undefined && values[k] !== null)) {
         if (findRow(db, table, { values: keys.map((k) => values[k] as KeyValue) }, alias)) {
             throw new NothingWritten<RowCreateOutcome>({ kind: 'taken' });
@@ -200,6 +204,8 @@ export function applyRowCreate(
                 : `INSERT INTO ${identifier(table)} DEFAULT VALUES`,
         ),
     );
+    // A rowid past 2^53 reads back exactly.
+    insert.setReadBigInts(true);
     const result = insert.run(...names.map((name) => bindable(values[name], name)));
     const row = alias
         ? findRow(db, table, { rowid: String(result.lastInsertRowid) }, alias)
