@@ -821,7 +821,7 @@ export class DataSpace implements DataSpaceShape {
             throw new DataError('No row of this table has that key.', 404, 'dataspace.row_not_found');
         }
         // A card a crash left in the dataset file reaches the outbox first.
-        if (!this.repos.intakeTokens.cardForRow(row.id, input.table, rowKey)) {
+        if (!this.repos.intakeTokens.cardForRow(row.id, input.table, rowKey, actor.apiToken.id)) {
             this.relayIntakeCards(row.id);
         }
         const result = await this.intakeTokens.attach({

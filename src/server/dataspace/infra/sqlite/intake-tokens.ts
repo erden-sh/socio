@@ -133,11 +133,18 @@ export class SqliteIntakeTokens extends SqliteRepository implements IntakeTokenR
         return this.db.select().from(c).where(eq(c.tokenId, tokenId)).orderBy(c.createdAt, c.id).all();
     }
 
-    cardForRow(datasetId: string, tableName: string, rowKey: string): IntakeCardRow | undefined {
+    cardForRow(datasetId: string, tableName: string, rowKey: string, tokenId: string): IntakeCardRow | undefined {
         return this.db
             .select()
             .from(c)
-            .where(and(eq(c.datasetId, datasetId), eq(c.tableName, tableName), eq(c.rowKey, rowKey)))
+            .where(
+                and(
+                    eq(c.datasetId, datasetId),
+                    eq(c.tableName, tableName),
+                    eq(c.rowKey, rowKey),
+                    eq(c.tokenId, tokenId),
+                ),
+            )
             .orderBy(desc(c.createdAt), desc(c.id))
             .limit(1)
             .get();
@@ -197,19 +204,26 @@ export class SqliteIntakeTokens extends SqliteRepository implements IntakeTokenR
         );
     }
 
-    attachmentDoneNow(id: string, at: number, issueAttachmentId: string, answer?: 'attached') {
+    attachmentDoneNow(id: string, at: number, issueAttachmentId: string) {
         this.db
             .update(a)
-            .set({
-                attachedAt: at,
-                issueAttachmentId,
-                data: null,
-                claimedAt: null,
-                lastError: null,
-                ...(answer ? { answer } : {}),
-            })
+            .set({ attachedAt: at, issueAttachmentId, data: null, claimedAt: null, lastError: null })
             .where(eq(a.id, id))
             .run();
+    }
+
+    answerNow(id: string, answer: 'attached' | 'pending') {
+        // Only the first to set it: one answer, whoever sets it.
+        this.db
+            .update(a)
+            .set({ answer })
+            .where(and(eq(a.id, id), isNull(a.answer)))
+            .run();
+        return this.attachmentById(id)?.answer ?? undefined;
+    }
+
+    attachmentById(id: string): IntakeAttachmentRow | undefined {
+        return this.db.select().from(a).where(eq(a.id, id)).get();
     }
 
     attachmentFailedNow(id: string, attempts: number, error: string, next: { at: number } | 'failed', now: number) {

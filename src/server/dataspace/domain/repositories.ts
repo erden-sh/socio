@@ -329,8 +329,8 @@ export interface IntakeAttachmentRow {
     size: number;
     /** The bytes, until they are on the board. */
     data: Uint8Array | null;
-    /** What its first request was answered. */
-    answer: 'attached' | 'pending';
+    /** What its first request was answered: none while that request is still deciding. Set once. */
+    answer: 'attached' | 'pending' | null;
     /** Who it is attached as: the token's maker. */
     createdBy: string;
     createdAt: number;
@@ -378,8 +378,8 @@ export interface IntakeTokenRepository {
     cardFailedNow(id: string, attempts: number, error: string, next: { at: number } | 'failed', now: number): void;
     /** A token's cards (tests and the list): every row. */
     cardsOf(tokenId: string): IntakeCardRow[];
-    /** The newest card filed for a row, by its table and key. */
-    cardForRow(datasetId: string, tableName: string, rowKey: string): IntakeCardRow | undefined;
+    /** The newest card a token filed for a row, by its table and key. */
+    cardForRow(datasetId: string, tableName: string, rowKey: string, tokenId: string): IntakeCardRow | undefined;
     /** A row's image by its SHA-256. */
     attachmentBySha(
         datasetId: string,
@@ -395,8 +395,11 @@ export interface IntakeTokenRepository {
     addAttachmentNow(row: IntakeAttachmentRow, max: number): boolean;
     /** Claims the images due to go on cards that are filed now, up to `limit`. */
     claimDueAttachmentsNow(at: number, leaseMs: number, limit: number): DueIntakeAttachment[];
-    /** An image is on the board: its bytes are dropped here. `answer`: what its first request is answered, then. */
-    attachmentDoneNow(id: string, at: number, issueAttachmentId: string, answer?: 'attached'): void;
+    /** An image is on the board: its bytes are dropped here. */
+    attachmentDoneNow(id: string, at: number, issueAttachmentId: string): void;
+    /** Sets an image's answer unless it has one; the answer that stands (none: no such image). */
+    answerNow(id: string, answer: 'attached' | 'pending'): 'attached' | 'pending' | undefined;
+    attachmentById(id: string): IntakeAttachmentRow | undefined;
     /** A failed try, as `cardFailedNow`. */
     attachmentFailedNow(
         id: string,

@@ -183,7 +183,7 @@ export const dataIntakeAttachments = sqliteTable('data_intake_attachments', {
     mediaType: str().notNull(),
     size: int().notNull(),
     data: bytes(),
-    answer: enumText(['attached', 'pending']).notNull(),
+    answer: enumText(['attached', 'pending']),
     createdBy: str().notNull(),
     createdAt: ms().notNull(),
     attempts: int().notNull(),

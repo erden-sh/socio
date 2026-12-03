@@ -761,6 +761,66 @@ describe('images for a row’s card', () => {
         expect(logs.at(-1)).toContain('after 5 tries');
     });
 
+    it('answers a repeat sent while the first is still at the board exactly as the first', async () => {
+        const { f, add, send, tokens, card, stored } = await images();
+        await add('r1', 'r2');
+        await tokens.drainCards();
+        const real = (tokens as unknown as { filer: IntakeCardFiler }).filer;
+        const gates: Array<() => void> = [];
+        f.platform.data.useIntakeCards({
+            file: (input) => real.file(input),
+            attach: async (input) => {
+                await new Promise<void>((resolve) => gates.push(resolve));
+                return real.attach!(input);
+            },
+        });
+        // In this runtime: the repeat waits for the first's answer.
+        const image = png('slow');
+        const first = send('r1', image);
+        await vi.waitFor(() => expect(gates).toHaveLength(1));
+        const repeat = send('r1', image);
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        gates.shift()!();
+        const [one, two] = await Promise.all([first, repeat]);
+        expect(one).toMatchObject({ status: 201, body: { card: 'attached' } });
+        expect(two).toEqual({ status: 200, body: one.body });
+        expect((await card('r1'))?.attachments).toHaveLength(1);
+        // From another runtime (no promise to wait for here): it waits a few
+        // seconds, then settles the answer from where the image is, and the
+        // first request answers the same once it is back.
+        const other = png('other runtime');
+        const held = send('r2', other);
+        await vi.waitFor(() => expect(gates).toHaveLength(1));
+        (tokens as unknown as { answering: Map<string, unknown> }).answering.clear();
+        const settled = await send('r2', other);
+        expect(settled).toMatchObject({ status: 200, body: { card: 'pending' } });
+        gates.shift()!();
+        const late = await held;
+        expect(late).toEqual({ status: 201, body: settled.body });
+        expect(stored('r2')).toEqual([expect.objectContaining({ answer: 'pending', attachedAt: expect.any(Number) })]);
+        expect(await send('r2', other)).toEqual({ status: 200, body: settled.body });
+    }, 20_000);
+
+    it('reaches only the cards its own token filed, even on the same table', async () => {
+        const { make, add, send, tokens, stored } = await images();
+        await add('r1');
+        await tokens.drainCards();
+        const image = png('mine');
+        const mine = await send('r1', image);
+        expect(mine.status).toBe(201);
+        // Another token for the same table, with cards or without: not this card,
+        // not even a repeat of its image, and none of its row's five places.
+        for (const other of [await make({ name: 'Second form', card: CARD }), await make({ name: 'Plain form' })]) {
+            for (const data of [image, png('theirs')]) {
+                expect(await send('r1', data, {}, { token: other.token })).toMatchObject({
+                    status: 409,
+                    body: { code: 'dataspace.attachment_no_card' },
+                });
+            }
+        }
+        expect(stored('r1').map((entry) => entry.id)).toEqual([mine.body.id]);
+    });
+
     it('refuses any type but PNG, JPEG and WebP, and bytes that aren’t what they say', async () => {
         const { add, send, tokens, stored } = await images();
         await add('r1');

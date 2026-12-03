@@ -40,6 +40,8 @@ const TOUCH_MS = 60_000;
 export const INTAKE_USE_SUMMARY_MS = 15 * 60_000;
 /** A card's tries: the first at once, then after each of these. */
 export const CARD_RETRY_MS = [30_000, 2 * 60_000, 10 * 60_000, 60 * 60_000];
+/** How long a repeat of an image waits for its first request's answer, from another runtime. */
+export const ANSWER_WAIT_MS = 5000;
 /** How long a runtime holds a card it is filing before another may. */
 const CARD_LEASE_MS = 2 * 60_000;
 const digest = (token: string) => createHash('sha256').update(token).digest('hex');
@@ -126,6 +128,8 @@ export type IntakeScope = NonNullable<NonNullable<DataTokenScope['apiToken']>['i
  */
 export class IntakeTokens {
     private tallies = new Map<string, UseTally>();
+    /** Images whose first request is still deciding its answer, here: settled when it has. */
+    private answering = new Map<string, Promise<void>>();
     private filer?: IntakeCardFiler;
     private draining?: Promise<number>;
     private timer?: ReturnType<typeof setTimeout>;
@@ -586,12 +590,13 @@ export class IntakeTokens {
     // ---- images on cards ---------------------------------------------------
 
     /**
-     * Adds an image to the card of a row its token's table holds (by the
-     * row's one-column primary key, as stored): once per row and SHA-256
-     * (a repeat answers what the first one got, 200), at most
-     * `INTAKE_ATTACHMENTS_PER_ROW` a row. On the card at once when it is
-     * filed; else kept, and put on it once it is (`drainCards`), tried
-     * again as cards are. A row with no card refuses it.
+     * Adds an image to the card this token filed for a row of its table (by
+     * the row's one-column primary key, as stored): once per row and
+     * SHA-256 (a repeat answers exactly what the first one got, 200), at
+     * most `INTAKE_ATTACHMENTS_PER_ROW` a row. On the card at once when it
+     * is filed; else kept, and put on it once it is (`drainCards`), tried
+     * again as cards are. A row without a card of this token's refuses it,
+     * so one token never reaches another's cards.
      */
     async attach(
         input: {
@@ -605,15 +610,16 @@ export class IntakeTokens {
         },
         now = Date.now(),
     ): Promise<{ status: 200 | 201; body: IntakeAttachmentResult }> {
-        const sha256 = createHash('sha256').update(input.data).digest('hex');
         const where = [input.datasetId, input.table, input.rowKey] as const;
-        const repeat = () => {
-            const first = this.repo.attachmentBySha(...where, sha256);
-            return first && { status: 200 as const, body: { id: first.id, sha256, card: first.answer } };
-        };
-        const again = repeat();
-        if (again) {
-            return again;
+        // Its own card first: before a repeat or the count says anything about the row.
+        const card = this.repo.cardForRow(...where, input.token.id);
+        if (!card) {
+            throw new DataError('This row has no board card to add images to.', 409, 'dataspace.attachment_no_card');
+        }
+        const sha256 = createHash('sha256').update(input.data).digest('hex');
+        const first = this.repo.attachmentBySha(...where, sha256);
+        if (first) {
+            return { status: 200, body: { id: first.id, sha256, card: await this.answerOf(first) } };
         }
         const limit = () =>
             new DataError(
@@ -625,10 +631,6 @@ export class IntakeTokens {
         const count = this.repo.attachmentsOf(...where).length;
         if (count >= INTAKE_ATTACHMENTS_PER_ROW) {
             throw limit();
-        }
-        const card = this.repo.cardForRow(...where);
-        if (!card) {
-            throw new DataError('This row has no board card to add images to.', 409, 'dataspace.attachment_no_card');
         }
         const filer = this.filer;
         const issueId = filer?.attach ? card.filedIssueId : null;
@@ -644,7 +646,8 @@ export class IntakeTokens {
             mediaType: input.mediaType,
             size: input.data.byteLength,
             data: input.data,
-            answer: 'pending',
+            // Set once this request knows it (`answer`): a repeat meanwhile waits for it.
+            answer: null,
             createdBy: input.token.createdBy,
             createdAt: now,
             attempts: 0,
@@ -656,34 +659,70 @@ export class IntakeTokens {
             failedAt: null,
             lastError: null,
         };
-        if (!this.repo.addAttachmentNow(row, INTAKE_ATTACHMENTS_PER_ROW)) {
-            // Another request added it, or the row's last free place, meanwhile.
-            const raced = repeat();
-            if (raced) {
-                return raced;
-            }
-            throw limit();
-        }
-        if (!issueId) {
-            // Its card may be due now: filing it puts this image on it too.
-            void this.drainCards().catch(() => undefined);
-            return { status: 201, body: { id: row.id, sha256, card: 'pending' } };
-        }
+        let settled!: () => void;
+        this.answering.set(row.id, new Promise<void>((resolve) => (settled = resolve)));
         try {
-            const { attachmentId } = await filer!.attach!({
-                issueId,
-                name: row.name,
-                mediaType: input.mediaType,
-                data: input.data,
-                sha256,
-                makerId: row.createdBy,
-            });
-            this.repo.attachmentDoneNow(row.id, Date.now(), attachmentId, 'attached');
-            return { status: 201, body: { id: row.id, sha256, card: 'attached' } };
-        } catch (error) {
-            this.attachFailed(row, error);
-            this.scheduleNext();
-            return { status: 201, body: { id: row.id, sha256, card: 'pending' } };
+            if (!this.repo.addAttachmentNow(row, INTAKE_ATTACHMENTS_PER_ROW)) {
+                // Another request added it, or the row's last free place, meanwhile.
+                const raced = this.repo.attachmentBySha(...where, sha256);
+                if (raced) {
+                    return { status: 200, body: { id: raced.id, sha256, card: await this.answerOf(raced) } };
+                }
+                throw limit();
+            }
+            let state: IntakeAttachmentResult['card'] = 'pending';
+            if (issueId) {
+                try {
+                    const { attachmentId } = await filer!.attach!({
+                        issueId,
+                        name: row.name,
+                        mediaType: input.mediaType,
+                        data: input.data,
+                        sha256,
+                        makerId: row.createdBy,
+                    });
+                    this.repo.attachmentDoneNow(row.id, Date.now(), attachmentId);
+                    state = 'attached';
+                } catch (error) {
+                    this.attachFailed(row, error);
+                    this.scheduleNext();
+                }
+            } else {
+                // Its card may be due now: filing it puts this image on it too.
+                void this.drainCards().catch(() => undefined);
+            }
+            return { status: 201, body: { id: row.id, sha256, card: this.answer(row.id, state) } };
+        } finally {
+            this.answering.delete(row.id);
+            settled();
+        }
+    }
+    /** Sets an image's answer unless one is set already; the one that stands. */
+    private answer(id: string, state: IntakeAttachmentResult['card']) {
+        return this.repo.answerNow(id, state) ?? state;
+    }
+    /**
+     * What a repeat of an image answers: its first request's answer, once
+     * that request has set it. While it is still at the board, the repeat
+     * waits for it (in this runtime, for its promise; in another, a few
+     * seconds); one that never sets it (a crash) is settled by the repeat,
+     * from where the image is now. Set once, it never changes.
+     */
+    private async answerOf(image: IntakeAttachmentRow): Promise<IntakeAttachmentResult['card']> {
+        if (image.answer) {
+            return image.answer;
+        }
+        const until = Date.now() + ANSWER_WAIT_MS;
+        for (;;) {
+            const busy = this.answering.get(image.id);
+            await (busy ?? new Promise((resolve) => setTimeout(resolve, 100)));
+            const now = this.repo.attachmentById(image.id);
+            if (now?.answer) {
+                return now.answer;
+            }
+            if (!busy && Date.now() >= until) {
+                return this.answer(image.id, now?.attachedAt ? 'attached' : 'pending');
+            }
         }
     }
     /** Puts the images due on their filed cards, one at a time; a failure is tried again later. */
