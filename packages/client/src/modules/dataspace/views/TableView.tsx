@@ -1,0 +1,951 @@
+import { Columns3, Filter, Layers, ArrowUpDown } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { toast } from 'sonner';
+
+import { useTranslation } from '@socio/i18n/react';
+import { readApiErrorBody } from '@socio/shared/api-error';
+import {
+    viewDefinitionResponse,
+    viewListResponse,
+    viewRoutes,
+    viewRowsPage,
+    type ViewConflict,
+    type ViewDefinitionResponse,
+    type ViewDraftSaved,
+    type ViewListResponse,
+    type ViewRowsPage,
+    type ViewSaved,
+} from '@socio/shared/dataset-views/contract';
+import type { ViewDefinition } from '@socio/shared/dataset-views/definition';
+import { readViewDefinition } from '@socio/shared/dataset-views/fallback';
+import { DATASET_VIEWS_SCHEMA } from '@socio/shared/dataset-views/schema';
+
+import { useErrorText } from '../../../i18n/error-text';
+import { onDemand } from '../../../i18n/on-demand';
+import { ApiError, UNREADABLE_RESPONSE } from '../../../lib/api';
+import { postWrite } from '../../../lib/change-channel';
+import { forgetOnSignOut } from '../../../shell/auth-channel';
+import { fieldClass } from '../format';
+
+import { ConflictDialog } from './ConflictDialog';
+import { DEFAULT_VIEW, asNewView, fieldEntries, groupField, withGroup, withQuery } from './view-model';
+import { FieldsEditor, FilterEditor, GroupEditor, SortEditor } from './ViewEditors';
+import { ViewSwitcher } from './ViewSwitcher';
+import { ViewTable, viewerTimeZone } from './ViewTable';
+
+import { Button } from '@/components/ui/button';
+import {
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
+} from '@/components/ui/dialog';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+
+/** How long edits wait before they are saved as the person's draft. */
+const DRAFT_DELAY_MS = 400;
+/** The longest an opening waits for the view's writes still out: one that never answers can't lock the view. */
+const WRITES_WAIT_MS = 10_000;
+
+/** The view routes' paths as `fetch` sees them, and an answer as it came: its status and body. */
+async function send<T>(path: string, method: string, body?: unknown): Promise<{ status: number; data: T }> {
+    const response = await fetch(path, {
+        method,
+        headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    const data = (await response.json().catch(() => ({ error: UNREADABLE_RESPONSE }))) as T;
+    // A write that worked tells the other tabs (a page read is a POST, not a write).
+    const bare = path.replace(/\?.*$/, '');
+    if (response.ok && method !== 'GET' && !bare.endsWith('/rows')) {
+        postWrite(bare.replace(/^\/api/, ''));
+    }
+    return { status: response.status, data };
+}
+
+/**
+ * Every write to one view (a draft, a reset, a save, take theirs, a new view made from its
+ * draft) waits in that view's queue, kept here rather than in the component so it outlives
+ * a remount (another dataset and back): the server takes them in the order they were made,
+ * and opening a view waits for its queue, so what it reads back comes after all of them.
+ * Keyed by dataset, table and view.
+ */
+const viewWrites = new Map<string, Promise<unknown>>();
+/** Per view, the latest draft write: one a later edit, a reset or a save replaced isn't sent. */
+const draftSeqs = new Map<string, number>();
+
+/**
+ * Each signed-in session: a write queued in one is never sent in the next (another
+ * person may have signed in, with their own cookie), even one chained behind a write
+ * that stalled. The shell forgets the queue on sign-out.
+ */
+let session = 0;
+forgetOnSignOut(() => {
+    session++;
+    viewWrites.clear();
+    draftSeqs.clear();
+});
+
+/** A write dropped because the session it was queued in has ended. */
+class SessionEnded extends Error {}
+const ended = (error: unknown) => error instanceof SessionEnded;
+
+function queueWrite<T>(key: string, work: () => Promise<T>): Promise<T> {
+    const queuedIn = session;
+    const run = (viewWrites.get(key) ?? Promise.resolve()).then(() => {
+        if (queuedIn !== session) {
+            throw new SessionEnded();
+        }
+        return work();
+    });
+    const tail = run.catch(() => undefined);
+    viewWrites.set(key, tail);
+    void tail.then(() => {
+        if (viewWrites.get(key) === tail) {
+            viewWrites.delete(key);
+        }
+    });
+    return run;
+}
+
+function bumpDraft(key: string) {
+    const seq = (draftSeqs.get(key) ?? 0) + 1;
+    draftSeqs.set(key, seq);
+    return seq;
+}
+
+/** A request the connection failed: read as a failed answer, with the caller's own message. */
+const OFFLINE = { status: 0, data: undefined as never };
+
+/** A refusal as the error `api()` would throw, for `useErrorText`. */
+function refusal(status: number, data: unknown) {
+    const body = readApiErrorBody(data);
+    return body ? new ApiError(body.error, status, body.code, body.params, body.paramsRejected === true) : undefined;
+}
+
+const codeOf = (data: unknown) =>
+    data && typeof data === 'object' && typeof (data as { code?: unknown }).code === 'string'
+        ? (data as { code: string }).code
+        : undefined;
+
+interface Rows {
+    page: ViewRowsPage;
+    /** Every row read so far, the pages joined. */
+    rows: ViewRowsPage['rows'];
+}
+
+/** A toolbar button that opens one editor. */
+function Tool({
+    icon,
+    label,
+    count,
+    busy,
+    children,
+}: {
+    icon: ReactNode;
+    label: string;
+    count?: number;
+    /** A save or reset is out: the editor shows but takes no edits until it answers. */
+    busy: boolean;
+    children: ReactNode;
+}) {
+    return (
+        <Popover>
+            <PopoverTrigger asChild>
+                <Button type="button" variant="outline" size="sm" data-tool={label}>
+                    {icon} {label}
+                    {!!count && <span className="rounded bg-muted px-1 text-xs">{count}</span>}
+                </Button>
+            </PopoverTrigger>
+            <PopoverContent align="start" className="grid w-[min(36rem,90vw)] gap-2">
+                <p className="text-sm font-medium">{label}</p>
+                <fieldset disabled={busy} aria-busy={busy} className="grid gap-2">
+                    {children}
+                </fieldset>
+            </PopoverContent>
+        </Popover>
+    );
+}
+
+/** "Save as new view": its name, and for people who may, whether everyone sees it. */
+function SaveAsNewDialog({
+    open,
+    initialName,
+    canShare,
+    onSave,
+    onClose,
+}: {
+    open: boolean;
+    initialName: string;
+    canShare: boolean;
+    onSave: (name: string, visibility: 'personal' | 'dataset') => Promise<void>;
+    onClose: () => void;
+}) {
+    const { t } = useTranslation(['dataspace.views']);
+    const [name, setName] = useState(initialName);
+    const [shared, setShared] = useState(false);
+    const [busy, setBusy] = useState(false);
+    useEffect(() => {
+        if (open) {
+            setName(initialName);
+            setShared(false);
+            setBusy(false);
+        }
+    }, [open, initialName]);
+    const submit = async (event: FormEvent) => {
+        event.preventDefault();
+        setBusy(true);
+        await onSave(name.trim(), shared && canShare ? 'dataset' : 'personal').finally(() => setBusy(false));
+    };
+    return (
+        <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
+            <DialogContent data-slot="save-as-new">
+                <form className="grid gap-4" onSubmit={(event) => void submit(event)}>
+                    <DialogHeader>
+                        <DialogTitle>{t('dataspace.views:save-as.title')}</DialogTitle>
+                        <DialogDescription>{t('dataspace.views:save-as.description')}</DialogDescription>
+                    </DialogHeader>
+                    <label className="grid gap-1 text-sm">
+                        {t('dataspace.views:save-as.name')}
+                        <input
+                            required
+                            maxLength={160}
+                            className={fieldClass}
+                            value={name}
+                            onChange={(event) => setName(event.target.value)}
+                        />
+                    </label>
+                    {canShare && (
+                        <label className="flex items-center gap-2 text-sm">
+                            <input
+                                type="checkbox"
+                                checked={shared}
+                                onChange={(event) => setShared(event.target.checked)}
+                            />
+                            {t('dataspace.views:save-as.shared')}
+                        </label>
+                    )}
+                    <DialogFooter>
+                        <Button type="button" variant="outline" onClick={onClose}>
+                            {t('dataspace.views:cancel')}
+                        </Button>
+                        <Button type="submit" disabled={busy || !name.trim()}>
+                            {t('dataspace.views:save-as.save')}
+                        </Button>
+                    </DialogFooter>
+                </form>
+            </DialogContent>
+        </Dialog>
+    );
+}
+
+/**
+ * A table's views (CB-451, step 8): the view switcher, the rows of
+ * the open view a page at a time by its signed cursors, and editors for
+ * its filter, sorts, grouping and fields. Every edit is the person's
+ * draft at once; "Save" (shared views: people who may write the
+ * dataset; personal views: their owner) makes it the view, "Save as new
+ * view" is for everyone, and a save someone beat shows the difference
+ * (decision 3). Cells are read-only. Its words load on demand.
+ */
+export const TableView = onDemand(
+    ['dataspace.views'],
+    function TableView({
+        datasetId,
+        table,
+        fieldsSaved = 0,
+        refreshed,
+    }: {
+        datasetId: string;
+        table: string;
+        /** Counts field-settings saves on this page: each reads the list and the open view again. */
+        fieldsSaved?: number;
+        /** A new copy of the dataset (a revalidation, a change elsewhere): the rows are read again. */
+        refreshed?: unknown;
+    }) {
+        const { t } = useTranslation(['dataspace.views']);
+        const message = useErrorText(['dataspace', 'common']);
+        const latest = useRef({ t, message });
+        latest.current = { t, message };
+        const routes = useMemo(() => viewRoutes(datasetId, table), [datasetId, table]);
+        const [list, setList] = useState<ViewListResponse>();
+        const [failed, setFailed] = useState(false);
+        const [viewId, setViewId] = useState<string>();
+        const [definition, setDefinition] = useState<ViewDefinitionResponse>();
+        // What the person sees: their draft as they are editing it.
+        const [working, setWorking] = useState<ViewDefinition>();
+        const [rows, setRows] = useState<Rows>();
+        const [loading, setLoading] = useState(false);
+        const [conflict, setConflict] = useState<ViewConflict>();
+        const [savingAs, setSavingAs] = useState(false);
+        // A save, a reset or take theirs is out: its answer sets the definition, so no edit
+        // is taken meanwhile (it would be wiped by that answer).
+        const [busy, setBusy] = useState(false);
+        const busyNow = useRef(false);
+        const whileBusy = async (
+            work: () => Promise<void>,
+            failed: 'dataspace.views:reset-failed' | 'dataspace.views:save-failed',
+        ) => {
+            busyNow.current = true;
+            setBusy(true);
+            try {
+                await work();
+            } catch (error) {
+                // The connection failed: nothing was changed on screen, and it can be tried again.
+                // (After a sign-out there is nothing to say.)
+                if (!ended(error)) {
+                    toast.error(latest.current.t(failed));
+                }
+            } finally {
+                busyNow.current = false;
+                setBusy(false);
+            }
+        };
+        // Each rows read's turn: an answer for an older one is dropped.
+        const turn = useRef(0);
+        // The view on screen: an answer for one the person has left is dropped.
+        const showing = useRef<string>(undefined);
+        const draftTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+        // The edit waiting for the pause before it is saved as a draft, ready to send.
+        const pendingDraft = useRef<() => void>(undefined);
+        /** Sends a waiting edit now (leaving the view, or the page): an edit is never lost. */
+        const flushDraft = useCallback(() => {
+            clearTimeout(draftTimer.current);
+            const run = pendingDraft.current;
+            pendingDraft.current = undefined;
+            run?.();
+        }, []);
+        // Each opening of a view: a write's answer for an earlier one changes nothing on screen.
+        const opened = useRef(0);
+        // Each dataset and table shown: a list for one already left is dropped.
+        const scope = useRef(0);
+        /** Leaving this dataset and table: a waiting edit is sent, and nothing still out changes the screen. */
+        const leave = useCallback(() => {
+            flushDraft();
+            scope.current++;
+            opened.current++;
+            turn.current++;
+            showing.current = undefined;
+        }, [flushDraft]);
+        const keyOf = useCallback((id: string) => `${datasetId}/${table}/${id}`, [datasetId, table]);
+        /**
+         * Before a reset or take theirs of view `id`, which drop the draft: forgets a
+         * waiting edit (only ever the view on screen's) and makes that view's draft writes
+         * still queued obsolete. The reset itself joins the view's
+         * queue, so the server takes it after any write already out.
+         */
+        const settleDrafts = (id: string) => {
+            clearTimeout(draftTimer.current);
+            pendingDraft.current = undefined;
+            bumpDraft(keyOf(id));
+        };
+
+        const fail = useCallback((status: number, data: unknown, fallback: string) => {
+            toast.error(latest.current.message(refusal(status, data), fallback));
+        }, []);
+
+        const loadList = useCallback(async () => {
+            const mine = scope.current;
+            // A connection that fails reads as a failed answer.
+            const { status, data } = await send<ViewListResponse>(
+                `${routes.views}?schema=${DATASET_VIEWS_SCHEMA}`,
+                'GET',
+            ).catch(() => OFFLINE);
+            if (mine !== scope.current) {
+                return undefined;
+            }
+            const parsed = viewListResponse.safeParse(data);
+            if (status !== 200 || !parsed.success) {
+                setFailed(true);
+                return undefined;
+            }
+            setList(parsed.data);
+            return parsed.data;
+        }, [routes]);
+
+        // `open`, for a rows read that finds the view changed (it is defined after `readRows`).
+        const reopen = useRef<(id: string, retried?: boolean) => Promise<void>>(undefined);
+        /**
+         * Reads a page of rows. A first page carries `shown`, the definition the editors show:
+         * the stored version, and whether the person's draft is in it.
+         */
+        const readRows = useCallback(
+            async (id: string, cursor?: string, shown?: { version: number; draft: boolean; retried?: boolean }) => {
+                // A read for a view already left (after a save's await, say) must not take
+                // the turn from the view on screen, or both answers are dropped.
+                if (showing.current !== id) {
+                    return;
+                }
+                const mine = ++turn.current;
+                setLoading(true);
+                // A connection that fails reads as a failed answer: loading ends, the error
+                // shows, and the rows and cursor stay, so Load more can be tried again.
+                const { status, data } = await send<ViewRowsPage>(
+                    `${routes.rowsPage(id)}?timeZone=${encodeURIComponent(viewerTimeZone())}`,
+                    'POST',
+                    { schema: DATASET_VIEWS_SCHEMA, ...(cursor ? { cursor } : {}) },
+                ).catch(() => OFFLINE as { status: number; data: ViewRowsPage });
+                if (mine !== turn.current || showing.current !== id) {
+                    return;
+                }
+                setLoading(false);
+                if (status === 409 && codeOf(data) === 'cursor_stale') {
+                    // The view changed since the first page: open it again, its definition with
+                    // its rows, so the editors show what the rows were read by (a waiting edit
+                    // is sent first, and the reopening waits for it).
+                    toast.info(latest.current.t('dataspace.views:changed'));
+                    void reopen.current?.(id);
+                    return;
+                }
+                // Read forgivingly: what a newer server added is kept; an answer that isn't a page is an error.
+                const parsed = viewRowsPage.safeParse(data);
+                if (status !== 200 || !parsed.success) {
+                    fail(status, data, latest.current.t('dataspace.views:rows-failed'));
+                    return;
+                }
+                const read = parsed.data;
+                // Saved by someone else between the definition and the rows: the rows were read
+                // by a definition the editors don't show. Open both again, together (once: a
+                // second mismatch is shown as read rather than reopened again and again).
+                if (shown && !shown.retried && !shown.draft && !read.draftUsed && read.viewVersion !== shown.version) {
+                    toast.info(latest.current.t('dataspace.views:changed'));
+                    void reopen.current?.(id, true);
+                    return;
+                }
+                // A later page carries only its own rows' names and no groups or totals:
+                // keep the first page's, add the names, and take the new cursor.
+                setRows((before) =>
+                    cursor && before
+                        ? {
+                              page: {
+                                  ...before.page,
+                                  next: read.next,
+                                  truncated: read.truncated,
+                                  users: { ...before.page.users, ...read.users },
+                                  files: { ...before.page.files, ...read.files },
+                              },
+                              rows: [...before.rows, ...read.rows],
+                          }
+                        : { page: read, rows: read.rows },
+                );
+            },
+            [routes, fail],
+        );
+
+        const open = useCallback(
+            async (id: string, retried?: boolean) => {
+                flushDraft();
+                const epoch = ++opened.current;
+                showing.current = id;
+                // A rows read still out for the view left is dropped when it comes.
+                turn.current++;
+                setLoading(false);
+                setViewId(id);
+                setDefinition(undefined);
+                setWorking(undefined);
+                setRows(undefined);
+                // Its writes still out (from this mount or an earlier one) go first.
+                const queued = viewWrites.get(keyOf(id));
+                if (queued) {
+                    let timer: ReturnType<typeof setTimeout> | undefined;
+                    await Promise.race([
+                        queued,
+                        new Promise((resolve) => (timer = setTimeout(resolve, WRITES_WAIT_MS))),
+                    ]);
+                    clearTimeout(timer);
+                    if (opened.current !== epoch) {
+                        return;
+                    }
+                }
+                const { status, data } = await send<ViewDefinitionResponse>(
+                    `${routes.view(id)}?schema=${DATASET_VIEWS_SCHEMA}`,
+                    'GET',
+                ).catch(() => OFFLINE as { status: number; data: ViewDefinitionResponse });
+                // An earlier opening's answer, even of this same view, would wipe edits made since.
+                if (opened.current !== epoch) {
+                    return;
+                }
+                const parsed = viewDefinitionResponse.safeParse(data);
+                if (status !== 200 || !parsed.success) {
+                    fail(status, data, latest.current.t('dataspace.views:view-failed'));
+                    return;
+                }
+                setDefinition(parsed.data);
+                setWorking(parsed.data.draft?.definition ?? parsed.data.view);
+                await readRows(id, undefined, {
+                    version: parsed.data.view.version,
+                    draft: parsed.data.draft !== undefined,
+                    retried,
+                });
+            },
+            [routes, readRows, fail, flushDraft, keyOf],
+        );
+        reopen.current = open;
+
+        useEffect(() => {
+            setList(undefined);
+            setDefinition(undefined);
+            setWorking(undefined);
+            setRows(undefined);
+            setFailed(false);
+            let live = true;
+            void loadList().then((answer) => {
+                if (live && answer) {
+                    void open(answer.lastUsedViewId);
+                }
+            });
+            return () => {
+                live = false;
+                leave();
+            };
+        }, [loadList, open, leave]);
+
+        // A field's settings saved on this page (units, options): the editors must read values by
+        // the new settings before taking another edit, so the list and the open view are read
+        // again (a waiting edit is sent first, and the reopening waits for it).
+        const fieldsSeen = useRef(fieldsSaved);
+        useEffect(() => {
+            if (fieldsSaved === fieldsSeen.current) {
+                return;
+            }
+            fieldsSeen.current = fieldsSaved;
+            void loadList();
+            if (showing.current) {
+                void open(showing.current);
+            }
+        }, [fieldsSaved, loadList, open]);
+
+        // The dataset changed (rows edited in another tab, say): the open view's rows are read
+        // again, by the definition on screen; edits waiting to be sent are left as they are. A view
+        // saved elsewhere in the meantime reads as a newer version, and opens again.
+        const refreshSeen = useRef(refreshed);
+        const shownDefinition = useRef(definition);
+        shownDefinition.current = definition;
+        useEffect(() => {
+            if (refreshed === refreshSeen.current) {
+                return;
+            }
+            refreshSeen.current = refreshed;
+            const id = showing.current;
+            const now = shownDefinition.current;
+            if (id && now && now.view.id === id) {
+                void readRows(id, undefined, { version: now.view.version, draft: now.draft !== undefined });
+            }
+        }, [refreshed, readRows]);
+
+        const markDraft = (id: string, hasDraft: boolean) =>
+            setList(
+                (before) =>
+                    before && { ...before, views: before.views.map((v) => (v.id === id ? { ...v, hasDraft } : v)) },
+            );
+
+        /** An edit: shown at once, saved as the person's draft when the edits pause, then the rows again. */
+        /** Queues `next` as view `id`'s draft, after every write to that view already queued. */
+        const queueDraft = (id: string, next: ViewDefinition, baseVersion: number) => {
+            const key = keyOf(id);
+            const seq = bumpDraft(key);
+            const epoch = opened.current;
+            // Draft writes go one after another, so the server takes them in order; one a
+            // later edit, a reset or a save has replaced before its turn isn't sent at all.
+            const write = async () => {
+                if (seq !== draftSeqs.get(key)) {
+                    return;
+                }
+                const { status, data } = await send<ViewDraftSaved>(routes.draft(id), 'PUT', {
+                    schema: DATASET_VIEWS_SCHEMA,
+                    definition: next,
+                    baseVersion,
+                });
+                // A reset or a save came after it: theirs is what counts.
+                if (seq !== draftSeqs.get(key)) {
+                    return;
+                }
+                if (status === 200) {
+                    markDraft(id, true);
+                }
+                if (opened.current !== epoch) {
+                    return;
+                }
+                if (status !== 200) {
+                    fail(status, data, latest.current.t('dataspace.views:draft-failed'));
+                    return;
+                }
+                setDefinition((before) => before && { ...before, draft: data.draft });
+                void readRows(id);
+            };
+            void queueWrite(key, write).catch((error: unknown) => {
+                if (!ended(error)) {
+                    toast.error(latest.current.t('dataspace.views:draft-failed'));
+                }
+            });
+        };
+        const edit = (next: ViewDefinition) => {
+            if (!viewId || !definition || busyNow.current) {
+                return;
+            }
+            setWorking(next);
+            clearTimeout(draftTimer.current);
+            const id = viewId;
+            const baseVersion = definition.draft?.baseVersion ?? definition.view.version;
+            // The session it was made in: one still waiting when that session ends is never sent.
+            const madeIn = session;
+            const run = () => {
+                if (madeIn === session) {
+                    queueDraft(id, next, baseVersion);
+                }
+            };
+            pendingDraft.current = run;
+            draftTimer.current = setTimeout(() => {
+                pendingDraft.current = undefined;
+                run();
+            }, DRAFT_DELAY_MS);
+        };
+
+        const resetNow = async () => {
+            if (!viewId || !definition) {
+                return;
+            }
+            const epoch = opened.current;
+            const id = viewId;
+            // The edit on screen, and whether a write of it is waiting or queued: the reset
+            // makes those obsolete, so if it fails the edit is queued again.
+            const kept = working;
+            const baseVersion = definition.draft?.baseVersion ?? definition.view.version;
+            const unsent = !!pendingDraft.current || viewWrites.has(keyOf(id));
+            settleDrafts(id);
+            // A connection that fails reads as a refusal.
+            const { status, data } = await queueWrite(keyOf(id), () =>
+                send(routes.draft(id), 'DELETE').catch(() => OFFLINE),
+            );
+            if (status !== 200) {
+                // The draft still stands: the edit made just before goes to it after all.
+                if (unsent && kept) {
+                    queueDraft(id, kept, baseVersion);
+                }
+                if (opened.current === epoch) {
+                    fail(status, data, latest.current.t('dataspace.views:reset-failed'));
+                }
+                return;
+            }
+            if (opened.current !== epoch) {
+                return;
+            }
+            markDraft(viewId, false);
+            // Read the view again: someone may have saved it since it was opened, and the
+            // editors and the rows must both show it as it is now.
+            await open(viewId);
+        };
+
+        /** Saves the draft as the view; `over` is keep mine after a conflict, over the version now stored. */
+        const saveNow = async (over?: ViewDefinition) => {
+            if (!viewId || !definition || !working) {
+                return;
+            }
+            const epoch = opened.current;
+            // A waiting edit is sent as the draft first, not dropped: if the save is refused
+            // (a conflict, say), the edit is still kept; one that works removes the draft.
+            flushDraft();
+            const { status, data } = await queueWrite(keyOf(viewId), () =>
+                send<ViewSaved | ViewConflict>(routes.view(viewId), 'PUT', {
+                    schema: DATASET_VIEWS_SCHEMA,
+                    definition: working,
+                    baseVersion: over ? over.version : (definition.draft?.baseVersion ?? definition.view.version),
+                    ...(over ? { overwrite: true } : {}),
+                }),
+            );
+            if (opened.current !== epoch) {
+                // Saved, or refused, for a view the person has left: only the list changes.
+                void loadList();
+                return;
+            }
+            if (status === 409 && codeOf(data) === 'view_conflict') {
+                setConflict(data as ViewConflict);
+                return;
+            }
+            if (status !== 200) {
+                fail(status, data, latest.current.t('dataspace.views:save-failed'));
+                return;
+            }
+            const saved = (data as ViewSaved).view;
+            setConflict(undefined);
+            setDefinition({ ...definition, view: saved, draft: undefined });
+            setWorking(saved);
+            toast.success(latest.current.t('dataspace.views:saved', { name: saved.name }));
+            await loadList();
+            if (opened.current !== epoch) {
+                return;
+            }
+            await readRows(viewId, undefined, { version: saved.version, draft: false });
+        };
+
+        /** Take theirs: drop the draft and show the view as it is now. */
+        const takeTheirsNow = async () => {
+            if (!viewId || !definition || !conflict) {
+                return;
+            }
+            const shown = conflict;
+            const epoch = opened.current;
+            setConflict(undefined);
+            settleDrafts(viewId);
+            // A connection that fails reads as a refusal: the choice comes back.
+            const { status, data } = await queueWrite(keyOf(viewId), () =>
+                send(routes.draft(viewId), 'DELETE').catch(() => OFFLINE),
+            );
+            if (opened.current !== epoch) {
+                return;
+            }
+            if (status !== 200) {
+                // The draft is still stored: keep it, and the choice, on screen.
+                fail(status, data, latest.current.t('dataspace.views:reset-failed'));
+                setConflict(shown);
+                return;
+            }
+            markDraft(viewId, false);
+            // Read the view again rather than take the conflict's copy: it may have been
+            // saved again since, and the editors and the rows must both show it as it is now.
+            await open(viewId);
+        };
+
+        const saveAsNewNow = async (name: string, visibility: 'personal' | 'dataset') => {
+            if (!viewId || !working) {
+                return;
+            }
+            const epoch = opened.current;
+            // A waiting edit is sent as the draft first, not dropped: if the save is refused
+            // (a conflict, say), the edit is still kept; one that works removes the draft.
+            flushDraft();
+            // In the source view's queue: it removes that view's draft.
+            const { status, data } = await queueWrite(keyOf(viewId), () =>
+                send<ViewSaved>(routes.views, 'POST', {
+                    schema: DATASET_VIEWS_SCHEMA,
+                    definition: asNewView(working, name, visibility),
+                    // Always: a draft write still out when the dialog opened may have left a
+                    // draft no state here shows, and removing none is harmless.
+                    fromDraft: viewId,
+                }),
+            );
+            if (opened.current !== epoch) {
+                // Saved, or refused, after the person left the view (or the dataset): stay where they are.
+                void loadList();
+                return;
+            }
+            if (status !== 201 && status !== 200) {
+                fail(status, data, latest.current.t('dataspace.views:save-failed'));
+                return;
+            }
+            setSavingAs(false);
+            setConflict(undefined);
+            toast.success(latest.current.t('dataspace.views:saved', { name: data.view.name }));
+            await loadList();
+            if (opened.current !== epoch) {
+                return;
+            }
+            await open(data.view.id);
+        };
+
+        const reset = () => whileBusy(resetNow, 'dataspace.views:reset-failed');
+        const save = (over?: ViewDefinition) => whileBusy(() => saveNow(over), 'dataspace.views:save-failed');
+        const takeTheirs = () => whileBusy(takeTheirsNow, 'dataspace.views:reset-failed');
+        const saveAsNew = (name: string, visibility: 'personal' | 'dataset') =>
+            whileBusy(() => saveAsNewNow(name, visibility), 'dataspace.views:save-failed');
+
+        if (failed) {
+            return (
+                <p role="alert" className="text-sm text-destructive">
+                    {t('dataspace.views:list-failed')}
+                </p>
+            );
+        }
+        if (!list || !viewId) {
+            return <p className="text-sm text-muted-foreground">{t('dataspace.views:loading')}</p>;
+        }
+        const summary = list.views.find((v) => v.id === viewId);
+        const reading = working ? readViewDefinition(working, 'web') : undefined;
+        // The open view's field metadata, read with it (a field's settings may have changed since the list).
+        const fields = definition?.fields ?? list.fields;
+        const entries = working ? fieldEntries(working, fields) : [];
+        const dirty = !!definition?.draft || (!!working && !!definition && working !== definition.view);
+        const canSave = viewId !== DEFAULT_VIEW && (summary?.visibility === 'personal' || list.rights.saveShared);
+        const filterCount = (() => {
+            // A filter of a shape from a newer version (read-only here) counts as one.
+            const f = working?.query.filter as unknown;
+            if (!f || typeof f !== 'object') {
+                return f ? 1 : 0;
+            }
+            const nodes = 'all' in f ? f.all : 'any' in f ? f.any : undefined;
+            return Array.isArray(nodes) ? nodes.length : 1;
+        })();
+        const viewName = summary
+            ? summary.id === DEFAULT_VIEW
+                ? t('dataspace.views:default-name')
+                : summary.name
+            : '';
+        return (
+            <section className="grid gap-3" data-slot="table-view" aria-label={t('dataspace.views:label', { table })}>
+                <ViewSwitcher
+                    views={list.views}
+                    current={viewId}
+                    label={t('dataspace.views:switcher', { table })}
+                    onSelect={(id) => id !== viewId && void open(id)}
+                />
+                {working && reading && (
+                    <div
+                        className="flex flex-wrap items-center gap-2"
+                        role="toolbar"
+                        aria-label={t('dataspace.views:toolbar')}
+                    >
+                        <Tool
+                            icon={<Filter />}
+                            label={t('dataspace.views:tools.filter')}
+                            count={filterCount}
+                            busy={busy}
+                        >
+                            <FilterEditor
+                                key={viewId}
+                                filter={working.query.filter}
+                                fields={fields}
+                                users={rows?.page.users ?? {}}
+                                readOnly={reading.readOnly.filter}
+                                onChange={(filter) => edit(withQuery(working, 'filter', filter))}
+                            />
+                        </Tool>
+                        <Tool
+                            icon={<ArrowUpDown />}
+                            label={t('dataspace.views:tools.sort')}
+                            count={working.query.sort?.length}
+                            busy={busy}
+                        >
+                            <SortEditor
+                                sort={working.query.sort}
+                                fields={fields}
+                                readOnly={reading.readOnly.sort}
+                                onChange={(sort) => edit(withQuery(working, 'sort', sort))}
+                            />
+                        </Tool>
+                        <Tool
+                            icon={<Layers />}
+                            label={t('dataspace.views:tools.group')}
+                            count={working.query.groupBy?.length}
+                            busy={busy}
+                        >
+                            <GroupEditor
+                                group={groupField(working.query.groupBy)}
+                                fields={fields}
+                                readOnly={reading.readOnly.groupBy}
+                                onChange={(group) =>
+                                    edit(withQuery(working, 'groupBy', withGroup(working.query.groupBy, group)))
+                                }
+                            />
+                        </Tool>
+                        <Tool icon={<Columns3 />} label={t('dataspace.views:tools.fields')} busy={busy}>
+                            <FieldsEditor
+                                entries={entries}
+                                fields={fields}
+                                onChange={(next) => edit({ ...working, fields: next })}
+                            />
+                        </Tool>
+                        {!dirty && (
+                            <Button type="button" variant="ghost" size="sm" onClick={() => setSavingAs(true)}>
+                                {t('dataspace.views:save-as-new')}
+                            </Button>
+                        )}
+                    </div>
+                )}
+                {dirty && (
+                    <div
+                        className="flex flex-wrap items-center gap-2 rounded-md border border-dashed px-3 py-2 text-sm"
+                        data-slot="draft-bar"
+                        role="status"
+                    >
+                        <span>
+                            {canSave && summary?.visibility !== 'personal'
+                                ? t('dataspace.views:draft.shared')
+                                : t('dataspace.views:draft.own')}
+                        </span>
+                        {canSave && (
+                            <Button size="sm" disabled={busy} onClick={() => void save()}>
+                                {summary?.visibility === 'personal'
+                                    ? t('dataspace.views:draft.save')
+                                    : t('dataspace.views:draft.save-shared')}
+                            </Button>
+                        )}
+                        <Button size="sm" variant="outline" disabled={busy} onClick={() => setSavingAs(true)}>
+                            {t('dataspace.views:save-as-new')}
+                        </Button>
+                        <Button size="sm" variant="ghost" disabled={busy} onClick={() => void reset()}>
+                            {t('dataspace.views:draft.reset')}
+                        </Button>
+                    </div>
+                )}
+                {reading?.layoutNote && (
+                    <p className="text-sm text-muted-foreground">{t('dataspace.views:newer-layout')}</p>
+                )}
+                {!!definition?.skipped.length && list.rights.write && (
+                    <div className="text-sm text-muted-foreground" data-slot="view-skipped">
+                        <p>{t('dataspace.views:skipped')}</p>
+                        <ul className="list-disc ps-5">
+                            {definition.skipped.map((part) => (
+                                <li key={part.path}>{part.message}</li>
+                            ))}
+                        </ul>
+                    </div>
+                )}
+                <ViewTable
+                    label={t('dataspace.views:rows-label', { view: viewName, table })}
+                    fields={rows?.page.fields ?? []}
+                    entries={entries}
+                    rows={rows?.rows ?? []}
+                    groups={rows?.page.groups}
+                    totals={rows?.page.totals}
+                    totalOps={working?.totals}
+                    users={rows?.page.users ?? {}}
+                    files={rows?.page.files ?? {}}
+                    busy={loading}
+                />
+                <div className="flex flex-wrap items-center gap-2 text-sm">
+                    <span aria-live="polite" className="text-muted-foreground" data-slot="view-count">
+                        {rows
+                            ? rows.page.next
+                                ? t('dataspace.views:shown-more', { count: rows.rows.length })
+                                : t('dataspace.views:shown', { count: rows.rows.length })
+                            : ''}
+                    </span>
+                    {rows?.page.next && (
+                        <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={loading}
+                            onClick={() => void readRows(viewId, rows.page.next!)}
+                        >
+                            {t('dataspace.views:load-more')}
+                        </Button>
+                    )}
+                    {rows?.page.truncated && !rows.page.next && (
+                        <span className="text-muted-foreground">{t('dataspace.views:truncated')}</span>
+                    )}
+                </div>
+                <ConflictDialog
+                    conflict={conflict}
+                    fields={fields}
+                    busy={busy}
+                    onKeepMine={() => conflict && void save(conflict.current)}
+                    onTakeTheirs={() => void takeTheirs()}
+                    onSaveAsNew={() => {
+                        setConflict(undefined);
+                        setSavingAs(true);
+                    }}
+                    onClose={() => setConflict(undefined)}
+                />
+                <SaveAsNewDialog
+                    open={savingAs}
+                    initialName={t('dataspace.views:copy-name', { name: viewName })}
+                    canShare={list.rights.saveShared}
+                    onSave={saveAsNew}
+                    onClose={() => setSavingAs(false)}
+                />
+            </section>
+        );
+    },
+);

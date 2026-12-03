@@ -31,6 +31,7 @@ import { AnalyticalRetentionControl, useRetentionLine } from './AnalyticalRetent
 import { AuditTable, DatasetKind } from './DataPage';
 import { FieldsPanel } from './FieldsPanel';
 import { fieldClass, formatTime } from './format';
+import { TableView } from './views/TableView';
 
 import {
     AlertDialog,
@@ -143,6 +144,10 @@ export function DatasetPage({
     const shell = useShell();
     // Its place under a page of its Space (CB-451), with the flag on.
     const placeUnder = useFlag('datasets-in-spaces');
+    // A table's saved views instead of its raw rows (CB-451, step 8), with the flag on.
+    const tableViews = useFlag('dataset-views');
+    // Field settings saved on this page: the table view reads its fields again.
+    const [fieldsSaved, setFieldsSaved] = useState(0);
     const navigate = useNavigate();
     const seed = initial?.dataset.id === datasetId ? initial : undefined;
     const [detail, setDetail] = useState<DatasetDetail | undefined>(seed);
@@ -218,14 +223,14 @@ export function DatasetPage({
     // An analytical table has no row pages: it is read with an analytical query.
     const selectedAnalytical = detail?.tables.find((item) => item.name === table)?.kind === 'analytical';
     useEffect(() => {
-        if (!table || selectedAnalytical) {
+        if (!table || selectedAnalytical || tableViews) {
             return setPage(undefined);
         }
         void api<RowsPage>(`${base}/tables/${encodeURIComponent(table)}/rows?offset=${offset}&limit=${PAGE}`)
             .then(setPage)
             .catch((e) => toast.error(latestMessage.current(e, latestT.current('dataspace.dataset:rows-failed'))));
         // A new copy of the dataset (a revalidation, a save): its rows too.
-    }, [base, table, offset, detail, selectedAnalytical]);
+    }, [base, table, offset, detail, selectedAnalytical, tableViews]);
     useEffect(() => {
         setOffset(0);
         if (table) {
@@ -596,6 +601,15 @@ export function DatasetPage({
                                         )}
                                     </div>
                                 ))}
+                            {tableViews && table && !selectedAnalytical && (
+                                <TableView
+                                    key={`${datasetId}/${table}`}
+                                    datasetId={datasetId}
+                                    table={table}
+                                    fieldsSaved={fieldsSaved}
+                                    refreshed={detail}
+                                />
+                            )}
                             {page && (
                                 <ResultTable
                                     result={page}
@@ -642,7 +656,9 @@ export function DatasetPage({
                 </Card>
                 {/* The Fields panel (CB-451): the dataset's page is what its
           item in a Space opens; only people who may write it see it. */}
-                {placeUnder && owner && table && <FieldsPanel datasetId={datasetId} table={table} />}
+                {placeUnder && owner && table && (
+                    <FieldsPanel datasetId={datasetId} table={table} onSaved={() => setFieldsSaved((n) => n + 1)} />
+                )}
                 <Card>
                     <CardHeader>
                         <CardTitle>{t('dataspace.dataset:query.title')}</CardTitle>

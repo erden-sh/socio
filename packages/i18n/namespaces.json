@@ -151,6 +151,10 @@
         "label": "Data · Retention of an analytical table",
         "where": "On a dataset's page, under a plugin's analytical table, for admins: how many days its partitions are kept, buttons to override or clear that, and the confirmation that lists what the next nightly run would drop."
     },
+    "dataspace.views": {
+        "label": "Data · Table views",
+        "where": "On a dataset's page, opened from its item in a Space: the tabs of a table's saved views, its rows, the Filter, Sort, Group and Fields editors, the bar after changing a view, Save as new view, and the dialog when someone saved the view first."
+    },
     "docs": {
         "label": "Help center · Frame and not found",
         "where": "The help center at /docs: its sidebar title and link back to the app, the links under an article to other formats, and the page shown when an article isn’t found. The articles themselves stay in English."
