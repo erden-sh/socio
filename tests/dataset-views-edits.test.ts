@@ -122,7 +122,7 @@ async function fixture(flags: Record<string, boolean> = { 'dataset-views': true 
     );
     await table('codes', [
         { name: 'code', type: 'TEXT', primaryKey: true },
-        { name: 'label', type: 'TEXT' },
+        { name: 'label', type: 'TEXT', unique: true },
     ]);
     await table('notes', [{ name: 'body', type: 'TEXT' }], [{ body: 'no key here' }]);
     const alice = await as('alice');
@@ -392,6 +392,12 @@ it('adds a person’s row with defaults, a required check, key_taken and a repla
         409,
     );
     expect(taken.code).toBe('key_taken');
+    // Another UNIQUE column's value taken: the dataset's own refusal.
+    const unique = await json<{ code: string }>(
+        f.alice(codes.rows, 'POST', { schema: 1, values: { code: 'OTHER', label: 'Acme' } }),
+        400,
+    );
+    expect(unique.code).toBe('dataspace.database_error');
 });
 
 it('assigns only a rowid key: a BIGINT key, a DESC one or a WITHOUT ROWID table’s must be sent', async () => {

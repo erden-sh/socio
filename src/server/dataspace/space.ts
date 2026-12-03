@@ -3219,11 +3219,10 @@ export class DataSpace implements DataSpaceShape {
         const actor = { kind: 'user' as const, userId };
         const action = write.op === 'edit_cell' ? 'update_cell' : 'insert';
         if (!this.manages(userId, row)) {
-            throw new DataError(
-                'Only people who may write this dataset change its rows.',
-                403,
-                'dataspace.not_allowed',
-            );
+            throw new ViewRefusal(403, {
+                error: 'Only people who may write this dataset change its rows.',
+                code: VIEW_WRITE_CODES.readOnly,
+            });
         }
         this.refuseNonWriter(actor, row, action);
         const area = nonPersonOwnerId(row.ownerUserId) ? row.ownerUserId : undefined;
