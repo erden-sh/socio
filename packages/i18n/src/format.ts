@@ -2,6 +2,8 @@ import type { FormatterModule } from 'i18next';
 
 import { dateTimeFormat, listFormat, numberFormat, relativeTimeFormat } from '@socio/shared/locale';
 
+import { intlLocale } from './registry.js';
+
 /**
  * The formatters a string names after its variable: `{{n, number}}`,
  * `{{price, currency(currency: EUR)}}`, `{{when, datetime(dateStyle: medium)}}`,
@@ -196,13 +198,16 @@ export function createFormatter(): FormatterModule {
             }
             const params = (call as Options).formatParams as Record<string, Options> | undefined;
             const perCall = params?.[(call as Options).interpolationkey as string] ?? {};
-            // `||`, as i18next has it: an empty locale falls through to the next one.
-            const locale = (perCall.locale ||
-                perCall.lng ||
-                (call as Options).locale ||
-                (call as Options).lng ||
-                lng ||
-                'en-US') as string;
+            // `||`, as i18next has it: an empty locale falls through to the next one. The
+            // pseudo-locale formats as en-US (`intlLocale`).
+            const locale = intlLocale(
+                (perCall.locale ||
+                    perCall.lng ||
+                    (call as Options).locale ||
+                    (call as Options).lng ||
+                    lng ||
+                    'en-US') as string,
+            );
             return names.reduce((text, part) => {
                 const { name, options } = parseFormat(part);
                 const run = formats.get(name);

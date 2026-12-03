@@ -339,6 +339,9 @@ export default ({ config }: ConfigContext): ExpoConfig => {
             './plugins/push.ts',
             ['./plugins/network-security.ts', { variant, vendorDomains: VENDOR_DOMAINS }],
             './plugins/backup-rules.ts',
+            // The app's languages, declared to iOS (CFBundleLocalizations) and Android 13's per-app
+            // language setting (localeConfig).
+            './plugins/locales.ts',
             ['./plugins/transport-security.ts', { variant }],
             [
                 './plugins/build-env.ts',

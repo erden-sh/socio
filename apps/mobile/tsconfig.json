@@ -6,7 +6,10 @@
         // config with Node, which needs the extension.
         "allowImportingTsExtensions": true,
         "paths": {
-            "@socio/shared/*": ["../../packages/shared/src/*.ts"]
+            "@socio/shared/*": ["../../packages/shared/src/*.ts"],
+            "@socio/i18n": ["../../packages/i18n/src/index.ts"],
+            "@socio/i18n/locales/*": ["../../packages/i18n/locales/*"],
+            "@socio/i18n/*": ["../../packages/i18n/src/*.ts"]
         }
     },
     "include": ["**/*.ts", "**/*.tsx", "**/*.mts"]

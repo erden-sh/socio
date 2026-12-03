@@ -13,6 +13,7 @@ import { randomBytes } from './crypto';
 import { deviceSettings } from './device-settings';
 import { createExpoFileSystem } from './file-system';
 import { type Launched, type LaunchDeps, openDeviceStore } from './launch';
+import { loadAppLocale } from './locale';
 import { startNotificationAsk } from './notification-ask';
 import { startPush, storePush } from './push';
 import { startPushTaps } from './push-taps';
@@ -79,6 +80,8 @@ export function startLaunch(): void {
             await rootState.load(launched.opened.store.registry);
             // Advanced mode and haptics, before any screen draws with them.
             await deviceSettings.load(launched.opened.store.registry);
+            // The language, before the first frame draws a word (locale.ts).
+            await loadAppLocale(launched.opened.store.registry);
             // Whether this build differs from the one the app last ran: never awaited, so it holds
             // nothing up, and it only touches the registry's settings row (src/shell/build-info.ts).
             void buildNotice.check(launched.opened.store.registry, INSTALLED_BUILD);

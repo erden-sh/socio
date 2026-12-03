@@ -18,6 +18,7 @@ export {
 } from './keys.js';
 export {
     fallbackLanguages,
+    intlLocale,
     isSupportedLocale,
     localeDir,
     localeInfo,

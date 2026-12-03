@@ -32,6 +32,7 @@ import { randomId } from './crypto';
 import { appFetch } from './fetch';
 import { processImage, processIssueImage, processPageImage } from './image-processor';
 import { network } from './network';
+import { followWorkspaceWords } from './server-words';
 import { APP_USER_AGENT } from './user-agent';
 import { BUILD_VARIANT } from './variant';
 
@@ -181,6 +182,17 @@ export const activeScope = createActiveScope({
         // After the open, so only a ready workspace's directory gets them, and
         // not awaited, so the first frame doesn't wait for two native calls.
         void prepareFolders(workspaceId);
+        // The server's own words for the app's namespaces, when they fit this build (server-words.ts). The
+        // dispose waits for its last cache.db read or write, so a wipe or Clear cache after it finds none.
+        const words = followWorkspaceWords(store(), { workspaceId, fetch: scope.fetch, signal: scope.signal });
+        const dispose = scope.dispose.bind(scope);
+        scope.dispose = async () => {
+            try {
+                await dispose();
+            } finally {
+                await words.closed();
+            }
+        };
         await preloadKeptChat(scope, (error) => console.warn('[chat] the kept chat did not load', error));
         await preloadKeptPage(scope, (error) => console.warn('[pages] the kept page did not load', error));
         await preloadKeptSpace(scope, (error) => console.warn('[pages] the kept Space did not load', error));
