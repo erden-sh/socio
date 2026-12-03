@@ -25,6 +25,8 @@ const CACHE_TABLES: Record<string, { columns: string[]; key: string[] }> = {
     },
     scopes: { columns: ['scope', 'lastUsed', 'bytes'], key: ['scope'] },
     kv: { columns: ['key', 'value'], key: ['key'] },
+    dictionary_manifests: { columns: ['query', 'etag', 'json'], key: ['query'] },
+    dictionaries: { columns: ['locale', 'ns', 'hash', 'sourceHash', 'json'], key: ['locale', 'ns'] },
 };
 
 const USER_TABLES: Record<string, { columns: string[]; key: string[] }> = {
@@ -109,7 +111,7 @@ const strict = (spec: Record<string, { columns: string[]; key: string[] }>) =>
     Object.fromEntries(Object.entries(spec).map(([name, table]) => [name, { ...table, strict: 1 }]));
 
 describe('the store’s tables', () => {
-    it('cache.db holds rows, meta, scopes and kv, as written here, at its schema version', async () => {
+    it('cache.db holds rows, meta, scopes, kv and the dictionaries, as written here, at its schema version', async () => {
         const { db } = await openCacheDb(createNodeSqliteDriver(), directory, '11'.repeat(32));
         expect(await tables(db)).toEqual(strict(CACHE_TABLES));
         expect(await db.get('PRAGMA user_version')).toEqual({ user_version: CACHE_SCHEMA.version });

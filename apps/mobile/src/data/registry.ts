@@ -17,7 +17,9 @@ import type { Migration } from './schema';
 // Not now to the notification ask and when its system prompt showed (migration
 // 8), and what each workspace's manifest said at sign-in: its id and its lease
 // policy (migration 10), and each workspace's place in the drawer's order,
-// which the person sets (migration 11, CB-590). The root gate reads it before
+// which the person sets (migration 11, CB-590), and the phone's language: the
+// device's own and the one the app last showed (migration 12, `locales`), so
+// the first frame is in the right language. The root gate reads it before
 // the first frame.
 //
 // It is SQLCipher with a key of its own (`socio.registry`, keys.ts), opened
@@ -200,6 +202,21 @@ export interface PushRow {
 /** A workspace with no push subscription. */
 export const NO_PUSH: PushRow = { registrationId: null, pushKey: null, nativeToken: null, subscriptionId: null };
 
+/**
+ * The phone's language (migration 12; src/i18n/app-locale.ts): what the app
+ * resolved from the device's own languages alone, and the one it last showed
+ * (a workspace's saved preference, or the device's). Read before the first
+ * frame; null until the app has resolved one. Any tag may be stored: the app
+ * checks it against the locales it has as it reads it.
+ */
+export interface StoredLocales {
+    readonly device: string | null;
+    readonly shown: string | null;
+}
+
+/** No language kept yet, and a file before migration 12. */
+export const NO_STORED_LOCALES: StoredLocales = { device: null, shown: null };
+
 /** The device's push settings (migration 7), the same for every workspace. */
 export interface PushDevice {
     /** "Show message text in notifications" (on until set); the extension and the service read it natively. */
@@ -362,6 +379,15 @@ export const REGISTRY_MIGRATIONS: readonly Migration[] = [
             )`,
         ],
     },
+    {
+        version: 12,
+        // The phone's language (StoredLocales): the device's, resolved, and the one last shown.
+        // Null until the app resolves one; an older build leaves both alone.
+        statements: [
+            'ALTER TABLE settings ADD COLUMN deviceLocale TEXT',
+            'ALTER TABLE settings ADD COLUMN shownLocale TEXT',
+        ],
+    },
 ];
 
 /** The migration that adds Appearance's column. */
@@ -370,6 +396,8 @@ const APPEARANCE_VERSION = 9;
 const MANIFEST_VERSION = 10;
 /** The migration that adds the drawer's order. */
 const ORDER_VERSION = 11;
+/** The migration that adds the phone's language. */
+const LOCALE_VERSION = 12;
 
 /** The registry couldn't be used: a pragma didn't take, or a migration failed. */
 export class RegistryError extends Error {
@@ -463,6 +491,10 @@ export interface Registry {
     settings(): Promise<DeviceSettings>;
     /** Stores the settings given; one left out stays. Resolves with all of them as stored. */
     setSettings(change: Partial<DeviceSettings>): Promise<DeviceSettings>;
+    /** The phone's language as last resolved (migration 12); NO_STORED_LOCALES before. */
+    locales(): Promise<StoredLocales>;
+    /** Stores the fields given; one left out stays. Nothing happens on a file before migration 12. */
+    setLocales(change: Partial<StoredLocales>): Promise<void>;
     /** The build number the app last ran on this phone (migration 6), or null when none was kept. */
     lastBuild(): Promise<number | null>;
     /** Keeps the build number the app runs now. */
@@ -792,6 +824,27 @@ function registryOn(db: SqlConnection, version: number, now: () => number): Regi
                 await db.run('UPDATE settings SET appearance = ?', [appearance]);
             }
             return settings();
+        },
+        locales: async () => {
+            if (version < LOCALE_VERSION) {
+                return NO_STORED_LOCALES;
+            }
+            const row = await db.get<{ deviceLocale: unknown; shownLocale: unknown }>(
+                'SELECT deviceLocale, shownLocale FROM settings',
+            );
+            return { device: text(row?.deviceLocale), shown: text(row?.shownLocale) };
+        },
+        setLocales: async (change) => {
+            if (version < LOCALE_VERSION) {
+                return;
+            }
+            await db.run('INSERT INTO settings (slot) VALUES (1) ON CONFLICT (slot) DO NOTHING');
+            if (change.device !== undefined) {
+                await db.run('UPDATE settings SET deviceLocale = ?', [change.device]);
+            }
+            if (change.shown !== undefined) {
+                await db.run('UPDATE settings SET shownLocale = ?', [change.shown]);
+            }
         },
         lastBuild: async () => {
             const row = await db.get<{ lastBuild: unknown }>('SELECT lastBuild FROM settings');

@@ -17,6 +17,7 @@ import { createI18n } from '../src/create.js';
 import { FORMATTERS, formatBytes, formatDuration } from '../src/format.js';
 import { flatten } from '../src/keys.js';
 import { createReactI18n } from '../src/react.js';
+import { intlLocale } from '../src/registry.js';
 
 afterEach(() => {
     setActiveLocale(APP_LOCALE);
@@ -289,5 +290,18 @@ describe('@socio/shared/locale follows the UI', () => {
         expect(formatNumber(1234.5)).toBe('1,234.5');
         scopeActiveLocale(() => undefined);
         expect(activeLocale()).toBe('sv-SE');
+    });
+});
+
+describe('the pseudo-locale’s formatting', () => {
+    it('formats as en-US: only its words are accented (intlLocale)', () => {
+        const strings = { when: '{{d, datetime(dateStyle: medium; timeZone: UTC)}}', n: '{{n, number}}' };
+        const i18n = createI18n({ locale: 'en-XA', resources: { 'en-XA': { common: strings } } });
+        const english = createI18n({ locale: 'en-US', resources: { 'en-US': { common: strings } } });
+        const d = Date.UTC(2026, 10, 27, 15, 4);
+        expect(i18n.t('when', { d })).toBe(english.t('when', { d }));
+        expect(i18n.t('n', { n: 1234.5 })).toBe('1,234.5');
+        expect(intlLocale('en-XA')).toBe('en-US');
+        expect(intlLocale('es-419')).toBe('es-419');
     });
 });

@@ -49,6 +49,7 @@ export {
     StoreOpenError,
     type UserDb,
 } from './open';
+export { type CachedManifest, type CachedNamespace, type DictionaryCache, dictionaryCacheOn } from './dictionaries';
 export { CACHE_DB, CACHE_SCHEMA, type CacheSchema, type Migration, USER_DB, USER_MIGRATIONS } from './schema';
 export {
     createKeys,
@@ -101,6 +102,7 @@ export {
     type DeviceSettings,
     type NewWorkspace,
     NO_PUSH,
+    NO_STORED_LOCALES,
     openRegistry,
     type PushDevice,
     type PushRow,
@@ -109,6 +111,7 @@ export {
     RegistryError,
     type ServerVersionRow,
     type SessionRow,
+    type StoredLocales,
     type WipeReason,
     type WorkspaceManifestRow,
     type WorkspaceRow,

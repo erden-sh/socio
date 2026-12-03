@@ -3,6 +3,8 @@
 // workspace scope's collections and live queries, src/sync and src/live)
 // makes ids with it.
 import 'react-native-get-random-values';
+// Intl's missing parts for Hermes, before anything formats (src/i18n/polyfills.ts).
+import './src/i18n/polyfills';
 import { registerRootComponent } from 'expo';
 
 import { App } from './src/app';

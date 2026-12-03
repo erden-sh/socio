@@ -13,10 +13,12 @@ import { setTapOpener } from './platform/push-taps';
 import { signOutStatus } from './platform/sign-out';
 import { BuildNoticeLayer } from './screens/build-notice';
 import { ClientUpdateGate } from './screens/client-update';
+import { I18nRoot } from './screens/i18n-root';
 import { PresenceLayer } from './screens/notice-banner';
 import { SigningOut } from './screens/signing-out';
 import { TapNoticeLayer } from './screens/tap-notice';
 import { WorkspaceFailed } from './screens/workspace-failed';
+import { WorkspaceLanguage } from './screens/workspace-language';
 import { WorkspaceSummary } from './screens/workspace-summary';
 import { applySystemColors } from './theme/native-colors';
 import { navigationTheme } from './theme/navigation-theme';
@@ -54,6 +56,10 @@ import '../global.css';
 //
 // gesture-handler's root view holds everything, for the workspace drawer
 // (navigation/shell-drawer.tsx).
+//
+// The app's words (src/i18n) hold it in turn: launch loads the language
+// before the first frame (platform/locale.ts), and the open workspace's
+// saved language joins it as its rows are read (screens/workspace-language.tsx).
 
 const fonts = Platform.OS === 'ios' ? 'ios' : 'android';
 const THEMES = { light: navigationTheme('light', fonts), dark: navigationTheme('dark', fonts) };
@@ -80,36 +86,39 @@ export function App() {
         return null;
     }
     return (
-        <GestureHandlerRootView style={{ flex: 1 }}>
-            {/* The keyboard's movement, for the chat's list and composer. */}
-            <KeyboardProvider>
-                <SafeAreaProvider>
-                    {launch.kind !== 'open' ? (
-                        <LaunchFailed />
-                    ) : signingOut.kind !== 'idle' ? (
-                        <SigningOut status={signingOut} />
-                    ) : (
-                        <ActiveWorkspace
-                            source={activeScope}
-                            failed={(workspaceId) => <WorkspaceFailed workspaceId={workspaceId} />}
-                        >
-                            <WorkspaceSummary />
-                            {/* Update Socio in place of the workspace while its server needs a newer app (CB-553). */}
-                            <ClientUpdateGate>
-                                <PresenceLayer open={openAppPath}>
-                                    <RootNavigation theme={THEMES[scheme]} />
-                                </PresenceLayer>
-                            </ClientUpdateGate>
-                        </ActiveWorkspace>
-                    )}
-                    {/* A notification tap's "Switched to Acme". */}
-                    <TapNoticeLayer />
-                    {/* "Updated to build N" once after an install, over every screen (src/shell/build-info.ts). */}
-                    <BuildNoticeLayer />
-                    <SystemBars />
-                </SafeAreaProvider>
-            </KeyboardProvider>
-        </GestureHandlerRootView>
+        <I18nRoot>
+            <GestureHandlerRootView style={{ flex: 1 }}>
+                {/* The keyboard's movement, for the chat's list and composer. */}
+                <KeyboardProvider>
+                    <SafeAreaProvider>
+                        {launch.kind !== 'open' ? (
+                            <LaunchFailed />
+                        ) : signingOut.kind !== 'idle' ? (
+                            <SigningOut status={signingOut} />
+                        ) : (
+                            <ActiveWorkspace
+                                source={activeScope}
+                                failed={(workspaceId) => <WorkspaceFailed workspaceId={workspaceId} />}
+                            >
+                                <WorkspaceSummary />
+                                <WorkspaceLanguage />
+                                {/* Update Socio in place of the workspace while its server needs a newer app (CB-553). */}
+                                <ClientUpdateGate>
+                                    <PresenceLayer open={openAppPath}>
+                                        <RootNavigation theme={THEMES[scheme]} />
+                                    </PresenceLayer>
+                                </ClientUpdateGate>
+                            </ActiveWorkspace>
+                        )}
+                        {/* A notification tap's "Switched to Acme". */}
+                        <TapNoticeLayer />
+                        {/* "Updated to build N" once after an install, over every screen (src/shell/build-info.ts). */}
+                        <BuildNoticeLayer />
+                        <SystemBars />
+                    </SafeAreaProvider>
+                </KeyboardProvider>
+            </GestureHandlerRootView>
+        </I18nRoot>
     );
 }
 

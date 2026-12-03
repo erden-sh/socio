@@ -11,6 +11,8 @@ const TESTS = 'tests/**/*.test.ts';
 // resolves a relative `.js` import inside that TypeScript source to its `.ts`
 // file, the rewrite Metro's rule does (tests/shared-alias.test.ts).
 const sharedSrc = join(import.meta.dirname, '../../packages/shared/src');
+// @socio/i18n likewise, with its dictionaries (metro.config.js).
+const i18nRoot = join(import.meta.dirname, '../../packages/i18n');
 
 // CI splits every test task into four shards (`-- --shard=N/4`), and the app has
 // fewer files than shards, so a shard may get none of them: passWithNoTests lets
@@ -29,7 +31,12 @@ export default defineConfig({
         projects: [
             {
                 resolve: {
-                    alias: [{ find: /^@socio\/shared\/(.*)$/, replacement: `${sharedSrc}/$1` }],
+                    alias: [
+                        { find: /^@socio\/shared\/(.*)$/, replacement: `${sharedSrc}/$1` },
+                        { find: /^@socio\/i18n$/, replacement: `${i18nRoot}/src/index.ts` },
+                        { find: /^@socio\/i18n\/locales\/(.*)$/, replacement: `${i18nRoot}/locales/$1` },
+                        { find: /^@socio\/i18n\/(.*)$/, replacement: `${i18nRoot}/src/$1` },
+                    ],
                 },
                 test: {
                     name: 'node',

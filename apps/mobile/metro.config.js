@@ -10,6 +10,9 @@
 // own resolver (so `.ts`, platform extensions, and a plain "Unable to resolve"
 // for a typo), and a relative `.js` import inside that source (NodeNext style)
 // to its `.ts` file.
+// @socio/i18n the same way (`@socio/i18n` is its src/index.ts, `@socio/i18n/<path>`
+// its src/<path>), and `@socio/i18n/locales/<locale>/<ns>.json` its dictionaries,
+// which the app bundles (src/i18n/bundled.ts).
 // A `source` export condition in shared's package.json would do the same, but
 // breaks tests/integration/shared-package.test.ts. Shared's bare imports (zod)
 // resolve through pnpm's links from packages/shared, to the one copy the
@@ -36,6 +39,10 @@ const { withUniwindConfig } = require('uniwind/metro');
 
 const sharedSrc = path.resolve(__dirname, '../../packages/shared/src');
 const SHARED = '@socio/shared/';
+const i18nRoot = path.resolve(__dirname, '../../packages/i18n');
+const i18nSrc = path.join(i18nRoot, 'src');
+const I18N = '@socio/i18n';
+const I18N_LOCALES = '@socio/i18n/locales/';
 
 /** The package a bare import names (`@scope/name/sub` gives `@scope/name`), or undefined for a path. */
 const packageOf = (moduleName) => {
@@ -87,12 +94,22 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
     if (moduleName.startsWith(SHARED)) {
         return resolve(context, path.join(sharedSrc, moduleName.slice(SHARED.length)), platform);
     }
+    if (moduleName === I18N) {
+        return resolve(context, path.join(i18nSrc, 'index.ts'), platform);
+    }
+    if (moduleName.startsWith(I18N_LOCALES)) {
+        return resolve(context, path.join(i18nRoot, 'locales', moduleName.slice(I18N_LOCALES.length)), platform);
+    }
+    if (moduleName.startsWith(`${I18N}/`)) {
+        return resolve(context, path.join(i18nSrc, moduleName.slice(I18N.length + 1)), platform);
+    }
     const origin = singleCopyOrigins.get(packageOf(moduleName));
     if (origin) {
         return resolve({ ...context, originModulePath: origin }, moduleName, platform);
     }
     if (
-        context.originModulePath.startsWith(sharedSrc + path.sep) &&
+        (context.originModulePath.startsWith(sharedSrc + path.sep) ||
+            context.originModulePath.startsWith(i18nSrc + path.sep)) &&
         moduleName.startsWith('.') &&
         moduleName.endsWith('.js')
     ) {

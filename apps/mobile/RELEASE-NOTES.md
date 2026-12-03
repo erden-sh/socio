@@ -31,6 +31,10 @@ Workspaces
 
 - With two or more workspaces, open the Workspaces list, press and hold one, and choose Reorder workspaces. Drag a workspace by the handle on its right to a new place, then tap Done. The order stays after you switch workspaces and after you close and reopen the app, and a workspace you add later goes at the end.
 
+Language
+
+- Everything should look exactly as before, in English, whatever your phone's language. In your phone's Settings, Socio now appears with a language choice (English, Spanish and Portuguese are listed, but the app still shows English until translations arrive): pick one, come back to Socio and check nothing breaks or goes blank.
+
 ## 0.2.10 (build 4033, 2026-11-28)
 
 Your two notes on 0.2.9: remove a workspace from this phone, and workspace logos that follow the web; plus reply reports and a full-screen Update Socio.

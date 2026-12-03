@@ -33,6 +33,11 @@
 // end. Start Metro yourself, on loopback and without Bonjour:
 // `EXPO_UNSTABLE_BONJOUR=0 pnpm start --port <port> --localhost`.
 //
+// Every flow runs in en-US, whatever the device's language (the flows find
+// the app's English words): before each flow the app's own language is set to
+// en-US (`localePin`: Android 13's per-app language, iOS's AppleLanguages for
+// the app), and a device that can't take it says so.
+//
 // Maestro runs with its analytics off, and with its API pointed at a closed
 // local port: 2.12.1 asks that API for its latest version on every start (with
 // an install id) and sends it error reports with the command line.
@@ -291,6 +296,33 @@ export async function answeringOrigins(origins, timeoutMs = 3000) {
  * @param {string} scheme
  * @param {number} metroPort
  */
+/** The language the flows read the app in (src/i18n: a per-app language wins over the device's). */
+export const E2E_LOCALE = 'en-US';
+
+/**
+ * The commands that set the app's own language to `E2E_LOCALE` before a flow:
+ * on Android `cmd locale set-app-locales` (Android 13 and later, through adb),
+ * on iOS the app's AppleLanguages and AppleLocale in the simulator.
+ * @param {'android' | 'ios'} platform
+ * @param {string} appId
+ * @param {string | undefined} device
+ * @returns {{ tool: 'adb' | 'xcrun', args: string[] }[]}
+ */
+export function localePin(platform, appId, device) {
+    if (platform === 'android') {
+        return [{ tool: 'adb', args: ['shell', 'cmd', 'locale', 'set-app-locales', appId, '--locales', E2E_LOCALE] }];
+    }
+    const simulator = device ?? 'booted';
+    const write = (/** @type {string[]} */ rest) => ({
+        tool: /** @type {const} */ ('xcrun'),
+        args: ['simctl', 'spawn', simulator, 'defaults', 'write', appId, ...rest],
+    });
+    return [
+        write(['AppleLanguages', '-array', E2E_LOCALE]),
+        write(['AppleLocale', '-string', E2E_LOCALE.replace('-', '_')]),
+    ];
+}
+
 export function devClientUrl(scheme, metroPort) {
     return `${scheme}://expo-development-client/?url=${encodeURIComponent(`http://localhost:${metroPort}`)}&disableOnboarding=1`;
 }
@@ -442,6 +474,16 @@ async function main() {
     let failed = 0;
     for (const flow of options.flows) {
         const name = basename(flow, '.yaml');
+        // The flows read English: the app's own language goes to en-US first (a flow's clearState may drop
+        // it, and the device's language then decides, so the e2e devices run in English too).
+        for (const { tool, args } of localePin(options.platform, options.appId, options.device)) {
+            const pinned = tool === 'adb' ? adb(args) : spawnSync('xcrun', args, { encoding: 'utf8' });
+            if (pinned.status !== 0) {
+                say(
+                    `${name}: the app's language wasn't set to ${E2E_LOCALE}: ${String(pinned.stderr || pinned.stdout).trim()}`,
+                );
+            }
+        }
         const args = [
             'test',
             '--platform',

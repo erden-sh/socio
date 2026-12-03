@@ -39,6 +39,14 @@ export const SUPPORTED_LOCALES = Object.keys(LOCALES) as SupportedLocale[];
 export const isSupportedLocale = (tag: unknown): tag is SupportedLocale =>
     typeof tag === 'string' && Object.prototype.hasOwnProperty.call(LOCALES, tag);
 
+/**
+ * The locale Intl formats in for `tag`: the pseudo-locale formats as en-US
+ * (its words are accented, not its numbers and dates). Android's ICU has an
+ * en-XA of its own that brackets and pads dates and units, and iOS and
+ * browsers resolve it to en, so it is named explicitly here.
+ */
+export const intlLocale = (tag: string): string => (tag === PSEUDO_LOCALE ? SOURCE_LOCALE : tag);
+
 /** The locale's registry entry; en-US's for one that isn't registered. */
 export const localeInfo = (tag: string): LocaleInfo => (isSupportedLocale(tag) ? LOCALES[tag] : LOCALES[SOURCE_LOCALE]);
 

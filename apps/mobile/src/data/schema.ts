@@ -30,7 +30,8 @@ export interface Migration {
  * which sync reads.
  */
 export const CACHE_SCHEMA: CacheSchema = {
-    version: 1,
+    // 2: the workspace server's dictionaries (dictionaries.ts).
+    version: 2,
     statements: [
         // Every cached record. Removes go by all three key columns. `version` is
         // the server's updatedAt, revision or seq when there is one, of
@@ -69,6 +70,22 @@ export const CACHE_SCHEMA: CacheSchema = {
         `CREATE TABLE kv (
             key TEXT PRIMARY KEY NOT NULL,
             value TEXT NOT NULL
+        ) STRICT, WITHOUT ROWID`,
+        // The workspace server's dictionaries (dictionaries.ts, src/i18n/server-words.ts): its
+        // manifest per `?locales=` query with the ETag it came with, and each namespace file the app
+        // took over its bundled one, under the file's content hash and its en-US source's hash.
+        `CREATE TABLE dictionary_manifests (
+            query TEXT PRIMARY KEY NOT NULL,
+            etag TEXT NOT NULL,
+            json TEXT NOT NULL
+        ) STRICT, WITHOUT ROWID`,
+        `CREATE TABLE dictionaries (
+            locale TEXT NOT NULL,
+            ns TEXT NOT NULL,
+            hash TEXT NOT NULL,
+            sourceHash TEXT NOT NULL,
+            json TEXT NOT NULL,
+            PRIMARY KEY (locale, ns)
         ) STRICT, WITHOUT ROWID`,
     ],
 };
