@@ -33,10 +33,12 @@
 // end. Start Metro yourself, on loopback and without Bonjour:
 // `EXPO_UNSTABLE_BONJOUR=0 pnpm start --port <port> --localhost`.
 //
-// Every flow runs in en-US, whatever the device's language (the flows find
-// the app's English words): before each flow the app's own language is set to
-// en-US (`localePin`: Android 13's per-app language, iOS's AppleLanguages for
-// the app), and a device that can't take it says so.
+// Every flow runs in en-US (the flows find the app's English words): nothing
+// runs on a device whose own language isn't English (`deviceLanguage`,
+// `readsEnglish`: any English but en-XA reads en-US in the app), and
+// before each flow the app's own language is set to en-US too (`localePin`:
+// Android 13's per-app language, iOS's AppleLanguages for the app), which a
+// flow's clearState drops again (Android's `pm clear` clears it).
 //
 // Maestro runs with its analytics off, and with its API pointed at a closed
 // local port: 2.12.1 asks that API for its latest version on every start (with
@@ -323,6 +325,51 @@ export function localePin(platform, appId, device) {
     ];
 }
 
+/**
+ * The commands that read the device's own language: Android's system locale
+ * property (set once the language was changed, else the image's), iOS's
+ * AppleLanguages in the simulator.
+ * @param {'android' | 'ios'} platform
+ * @param {string | undefined} device
+ * @returns {{ tool: 'adb' | 'xcrun', args: string[] }[]}
+ */
+export function deviceLanguageCommands(platform, device) {
+    if (platform === 'android') {
+        return [
+            { tool: 'adb', args: ['shell', 'getprop', 'persist.sys.locale'] },
+            { tool: 'adb', args: ['shell', 'getprop', 'ro.product.locale'] },
+        ];
+    }
+    return [
+        { tool: 'xcrun', args: ['simctl', 'spawn', device ?? 'booted', 'defaults', 'read', '-g', 'AppleLanguages'] },
+    ];
+}
+
+/**
+ * The device's language from `deviceLanguageCommands`' outputs, in order: the
+ * first Android property that is set, or the first of iOS's AppleLanguages.
+ * Null when none can be read.
+ * @param {'android' | 'ios'} platform
+ * @param {string[]} outputs
+ * @returns {string | null}
+ */
+export function deviceLanguage(platform, outputs) {
+    if (platform === 'android') {
+        return outputs.map((output) => output.trim()).find((value) => value !== '') ?? null;
+    }
+    return /"?([A-Za-z]{2,3}(?:-[A-Za-z0-9]+)*)"?/.exec(outputs[0]?.replace(/^\s*\(/, '') ?? '')?.[1] ?? null;
+}
+
+/**
+ * Whether a device in `language` shows the app in en-US: any English but the
+ * pseudo-locale (the app has no other English, so en, en-GB and en-US all read
+ * en-US).
+ * @param {string | null} language
+ */
+export function readsEnglish(language) {
+    return language !== null && /^en(?:[-_]|$)/i.test(language) && !/^en[-_]XA$/i.test(language);
+}
+
 export function devClientUrl(scheme, metroPort) {
     return `${scheme}://expo-development-client/?url=${encodeURIComponent(`http://localhost:${metroPort}`)}&disableOnboarding=1`;
 }
@@ -469,6 +516,19 @@ async function main() {
             }
         }
         say(`servers down: none of ${origins.join(', ')} answers`);
+    }
+
+    const language = deviceLanguage(
+        options.platform,
+        deviceLanguageCommands(options.platform, options.device).map(({ tool, args }) => {
+            const read = tool === 'adb' ? adb(args) : spawnSync('xcrun', args, { encoding: 'utf8' });
+            return read.status === 0 ? String(read.stdout ?? '') : '';
+        }),
+    );
+    if (!readsEnglish(language)) {
+        throw new Error(
+            `The flows run in ${E2E_LOCALE}, and the device's language is ${language ?? 'unknown'}: set it to English first.`,
+        );
     }
 
     let failed = 0;
