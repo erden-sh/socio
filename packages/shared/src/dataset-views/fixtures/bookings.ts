@@ -8,7 +8,7 @@
  * Plain JSON only: a client may load these through any JSON reader.
  */
 import type { FieldDisplay, ViewDefinitionResponse, ViewListResponse, ViewRow, ViewSummary } from '../contract.js';
-import type { ViewDefinition } from '../definition.js';
+import { VIEW_LAYOUTS, type ViewDefinition } from '../definition.js';
 
 /** What every expectation is computed in: Saturday, November 21, 2026, 10:00 in New York. */
 export const FIXTURE_CONTEXT = {
@@ -233,6 +233,7 @@ export const listFor = (view: ViewDefinition, extra: Partial<ViewSummary> = {}):
         },
     ],
     lastUsedViewId: view.id,
+    layouts: [...VIEW_LAYOUTS],
 });
 
 /** `GET …/views/:viewId` for a fixture's view. */

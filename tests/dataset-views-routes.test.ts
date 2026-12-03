@@ -14,9 +14,12 @@ import { afterEach, expect, it } from 'vitest';
 import type { DatasetView } from '@socio/shared/data-types';
 import {
     rowLookup,
+    VIEW_READ_CODES,
+    VIEW_READ_LIMITS,
     viewConflict,
     viewDefinitionResponse,
     viewIndexPage,
+    viewLayoutUnsupported,
     viewListResponse,
     viewRoutes,
     viewRowsPage,
@@ -24,6 +27,7 @@ import {
     type ViewConflict,
     type ViewDefinitionResponse,
     type ViewIndexPage,
+    type ViewLayoutUnsupported,
     type ViewListResponse,
     type ViewRowsPage,
     type ViewSaved,
@@ -444,7 +448,6 @@ it('refuses definitions that don’t fit the table, and opens ones that no longe
         f.alice(f.routes.views, 'POST', {
             schema: 1,
             definition: draftOf(f.dataset.id, {
-                layout: 'board',
                 fields: [{ field: 'ghost' }],
                 query: { sort: [{ field: 'ghost', dir: 'asc' }] },
                 totals: { kind: 'sum' },
@@ -454,12 +457,7 @@ it('refuses definitions that don’t fit the table, and opens ones that no longe
     );
     expect(refused.code).toBe('invalid');
     expect(refused.problems.map((p) => p.path)).toEqual(
-        expect.arrayContaining([
-            '$.definition.layout',
-            '$.definition.fields[0].field',
-            '$.definition.totals.kind',
-            '$.definition.options.groupField',
-        ]),
+        expect.arrayContaining(['$.definition.fields[0].field', '$.definition.totals.kind']),
     );
     expect(refused.problems.some((p) => p.path.startsWith('$.definition.query.sort'))).toBe(true);
     // A filter that fits text, saved; then the field becomes a select, which
@@ -650,4 +648,73 @@ it('makes a cursor stale when what orders the rows changes', async () => {
         409,
     );
     expect(stale.code).toBe('cursor_stale');
+});
+
+it('counts the first page’s total when that is cheap, and leaves it out otherwise', async () => {
+    const f = await fixture();
+    const page = (viewId: string, body: Record<string, unknown> = {}) =>
+        json<ViewRowsPage>(f.alice(f.routes.rowsPage(viewId), 'POST', { schema: 1, ...body })).then((p) =>
+            viewRowsPage.parse(p),
+        );
+    // No filter: the table's row count, on the first page only.
+    const first = await page('default', { limit: 3 });
+    expect(first.total).toBe(7);
+    expect((await page('default', { limit: 3, cursor: first.next })).total).toBeUndefined();
+    // A filter: counted, whether or not the page holds every row.
+    const cash = await json<ViewSaved>(
+        f.alice(f.routes.views, 'POST', {
+            schema: 1,
+            definition: draftOf(f.dataset.id, { query: { filter: { field: 'kind', op: 'is', value: 'cash' } } }),
+        }),
+        201,
+    );
+    expect((await page(cash.view.id, { limit: 2 })).total).toBe(4);
+    expect((await page(cash.view.id)).total).toBe(4);
+    // A filter on a table above the budget: left out, unless the page holds every row.
+    const limits = VIEW_READ_LIMITS as { countRows: number };
+    const budget = limits.countRows;
+    limits.countRows = 6;
+    try {
+        const over = await page(cash.view.id, { limit: 2 });
+        expect(over.total).toBeUndefined();
+        expect(over.next).toEqual(expect.any(String));
+        expect((await page(cash.view.id)).total).toBe(4);
+    } finally {
+        limits.countRows = budget;
+    }
+});
+
+it('refuses a layout it doesn’t serve by its own code, and lists the ones it does', async () => {
+    const f = await fixture();
+    const list = viewListResponse.parse(await json<ViewListResponse>(f.alice(f.routes.views)));
+    expect(list.layouts).toEqual(['table']);
+    const refusal = async (response: Response | Promise<Response>, layout: string) => {
+        const body = viewLayoutUnsupported.parse(await json<ViewLayoutUnsupported>(response, 400));
+        expect(body).toMatchObject({ code: VIEW_READ_CODES.viewLayoutUnsupported, layout, layouts: ['table'] });
+    };
+    // Saving: a layout of this schema a later release serves, and one of a later schema.
+    for (const layout of ['board', 'timeline']) {
+        await refusal(
+            f.alice(f.routes.views, 'POST', { schema: 1, definition: draftOf(f.dataset.id, { layout }) }),
+            layout,
+        );
+    }
+    const board = { ...draftOf(f.dataset.id, { layout: 'board' }), id: 'default', version: 0 };
+    await refusal(f.alice(f.routes.draft('default'), 'PUT', { schema: 1, definition: board, baseVersion: 0 }), 'board');
+    // Reading: a view whose layout came from elsewhere (a later release's save).
+    const views = (f.platform.data as unknown as { repos: { views: { saveDraftNow(draft: unknown): void } } }).repos
+        .views;
+    views.saveDraftNow({
+        datasetId: f.dataset.id,
+        tableName: 'payments',
+        viewId: 'default',
+        userId: 'alice',
+        definition: { ...board, options: { groupField: 'kind' } },
+        baseVersion: 0,
+        updatedAt: Date.now(),
+    });
+    await refusal(f.alice(f.routes.rowsPage('default'), 'POST', { schema: 1 }), 'board');
+    await refusal(f.alice(f.routes.index('default'), 'POST', { schema: 1 }), 'board');
+    // Without the draft, the table reads.
+    expect((await f.alice(f.routes.rowsPage('default'), 'POST', { schema: 1, useDraft: false })).status).toBe(200);
 });
