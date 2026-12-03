@@ -72,8 +72,14 @@ import {
     type AnalyticalTableStats,
 } from '@socio/shared/dataspace/analytics';
 import { dataApiTokenActor, type DataApiScope } from '@socio/shared/dataspace/api-tokens';
-import { INTAKE_ROWS_PER_REQUEST } from '@socio/shared/dataspace/intake-tokens';
+import {
+    INTAKE_ATTACHMENT_TYPES,
+    INTAKE_ROWS_PER_REQUEST,
+    type IntakeAttachmentResult,
+    type IntakeAttachmentType,
+} from '@socio/shared/dataspace/intake-tokens';
 import { LIMIT_SPECS } from '@socio/shared/limits';
+import { sniffType } from '@socio/shared/media/file-types';
 import type {
     PluginBindingChoice,
     PluginBindingChoices,
@@ -740,6 +746,103 @@ export class DataSpace implements DataSpaceShape {
             inserted: result.inserted.map(({ index }) => index),
             existing: result.existing,
         };
+    }
+    /**
+     * An intake token's image for the board card of a row its one table
+     * holds, by the row's one-column primary key (a table without one has
+     * no such row: 404). One use of its budget, counted before the body is
+     * read. Its type is the one sent (PNG, JPEG or WebP) and the one its
+     * first bytes say; `body` reads it under the board's size limit (the
+     * route's, 413). Then `IntakeTokens.attach`: once per row and SHA-256,
+     * at most five a row, on the card or kept until it is filed.
+     */
+    async intakeAttach(
+        actor: AgentActor,
+        input: {
+            datasetId: string;
+            table: string;
+            key: string;
+            contentType: string | undefined;
+            fileName: string | undefined;
+            body: () => Promise<Uint8Array>;
+        },
+    ): Promise<{ status: 200 | 201; body: IntakeAttachmentResult }> {
+        const intake = apiToken(actor) ? actor.apiToken.intake : undefined;
+        if (!intake || !apiToken(actor)) {
+            throw new DataError(
+                'Only an intake token adds images to a row’s card.',
+                403,
+                'dataspace.attachment_intake_only',
+            );
+        }
+        if (input.datasetId !== intake.datasetId || input.table !== intake.table) {
+            this.audit(actor, 'attach', 'denied', {
+                target: `${input.datasetId}.${input.table}`,
+                detail: 'image outside an intake token’s one table',
+            });
+            throw new DataError(
+                'This intake token adds rows to one table only, and this isn’t it.',
+                403,
+                'dataspace.intake_wrong_table',
+            );
+        }
+        // One use of its budget, whatever it sends.
+        this.limitRate(actor, 1);
+        const row = this.companyRows().find((entry) => entry.id === intake.datasetId);
+        if (!row) {
+            throw new DataError(
+                'This intake token’s dataset is gone, or a plugin is bound to it now: it adds rows nowhere.',
+                404,
+                'dataspace.intake_dataset_gone',
+            );
+        }
+        const typeRefused = () =>
+            new DataError('Send a PNG, JPEG or WebP image, with its Content-Type.', 415, 'dataspace.attachment_type');
+        const declared = input.contentType?.split(';')[0]!.trim().toLowerCase();
+        const mediaType = INTAKE_ATTACHMENT_TYPES.find((type) => type === declared);
+        if (!mediaType) {
+            throw typeRefused();
+        }
+        const data = await input.body();
+        // What its first bytes say must be what was sent.
+        if (sniffType(data) !== mediaType) {
+            throw typeRefused();
+        }
+        const path = this.datasetPath(row);
+        let rowKey: string | undefined;
+        try {
+            rowKey = existsSync(path) ? this.engine.rowByKey(path, input.table, input.key) : undefined;
+        } catch (error) {
+            if (!(error instanceof DataError && error.status === 404)) {
+                throw error;
+            }
+        }
+        if (rowKey === undefined) {
+            throw new DataError('No row of this table has that key.', 404, 'dataspace.row_not_found');
+        }
+        // A card a crash left in the dataset file reaches the outbox first.
+        if (!this.repos.intakeTokens.cardForRow(row.id, input.table, rowKey)) {
+            this.relayIntakeCards(row.id);
+        }
+        const result = await this.intakeTokens.attach({
+            token: { id: actor.apiToken.id, createdBy: actor.apiToken.createdBy },
+            datasetId: row.id,
+            table: input.table,
+            rowKey,
+            data,
+            mediaType: mediaType satisfies IntakeAttachmentType,
+            fileName: input.fileName,
+        });
+        this.audit(actor, 'attach', 'ok', {
+            area: row.ownerUserId,
+            datasetId: row.id,
+            target: `${row.name}.${input.table}`,
+            detail:
+                result.status === 200
+                    ? 'an image already there: nothing added'
+                    : `an image (${data.byteLength} bytes) for a row’s card: ${result.body.card}`,
+        });
+        return result;
     }
     /** A data API token's usage read: its company's usage, counted against its budget. */
     tokenUsage(actor: AgentActor): DataUsageView {

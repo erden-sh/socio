@@ -1,14 +1,21 @@
-import { and, desc, eq, isNull, lte, or, sql } from 'drizzle-orm';
+import { and, desc, eq, isNotNull, isNull, lte, or, sql } from 'drizzle-orm';
 
-import type { IntakeCardRow, IntakeTokenRepository, IntakeTokenRow } from '../../domain/repositories.js';
+import type {
+    DueIntakeAttachment,
+    IntakeAttachmentRow,
+    IntakeCardRow,
+    IntakeTokenRepository,
+    IntakeTokenRow,
+} from '../../domain/repositories.js';
 
 import { SqliteRepository } from './base.js';
-import { dataIntakeCards, dataIntakeTokens } from './schema.js';
+import { dataIntakeAttachments, dataIntakeCards, dataIntakeTokens } from './schema.js';
 
 const t = dataIntakeTokens;
 const c = dataIntakeCards;
+const a = dataIntakeAttachments;
 
-/** Admins' intake tokens, by hash only (a revoke keeps the row), and their cards' outbox. */
+/** Admins' intake tokens, by hash only (a revoke keeps the row), their cards' outbox and their images'. */
 export class SqliteIntakeTokens extends SqliteRepository implements IntakeTokenRepository {
     insertNow(row: IntakeTokenRow) {
         this.db.insert(t).values(row).run();
@@ -124,5 +131,118 @@ export class SqliteIntakeTokens extends SqliteRepository implements IntakeTokenR
 
     cardsOf(tokenId: string): IntakeCardRow[] {
         return this.db.select().from(c).where(eq(c.tokenId, tokenId)).orderBy(c.createdAt, c.id).all();
+    }
+
+    cardForRow(datasetId: string, tableName: string, rowKey: string): IntakeCardRow | undefined {
+        return this.db
+            .select()
+            .from(c)
+            .where(and(eq(c.datasetId, datasetId), eq(c.tableName, tableName), eq(c.rowKey, rowKey)))
+            .orderBy(desc(c.createdAt), desc(c.id))
+            .limit(1)
+            .get();
+    }
+
+    attachmentBySha(
+        datasetId: string,
+        tableName: string,
+        rowKey: string,
+        sha256: string,
+    ): IntakeAttachmentRow | undefined {
+        return this.db
+            .select()
+            .from(a)
+            .where(
+                and(eq(a.datasetId, datasetId), eq(a.tableName, tableName), eq(a.rowKey, rowKey), eq(a.sha256, sha256)),
+            )
+            .get();
+    }
+
+    addAttachmentNow(row: IntakeAttachmentRow, max: number): boolean {
+        // One statement: the count and the insert can't be split by another runtime's.
+        const result = this.db.run(sql`
+            INSERT INTO data_intake_attachments (id, tokenId, datasetId, tableName, rowKey, cardId, sha256, name, mediaType, size, data, answer, createdBy, createdAt, attempts, nextAt, claimedAt, issueAttachmentId, attachedAt, failedAt, lastError)
+            SELECT ${row.id}, ${row.tokenId}, ${row.datasetId}, ${row.tableName}, ${row.rowKey}, ${row.cardId}, ${row.sha256}, ${row.name}, ${row.mediaType}, ${row.size}, ${row.data}, ${row.answer}, ${row.createdBy}, ${row.createdAt}, ${row.attempts}, ${row.nextAt}, ${row.claimedAt}, ${row.issueAttachmentId}, ${row.attachedAt}, ${row.failedAt}, ${row.lastError}
+            WHERE (SELECT count(*) FROM data_intake_attachments WHERE datasetId = ${row.datasetId} AND tableName = ${row.tableName} AND rowKey = ${row.rowKey}) < ${max}
+            ON CONFLICT DO NOTHING`);
+        return Number(result.changes) > 0;
+    }
+
+    claimDueAttachmentsNow(at: number, leaseMs: number, limit: number): DueIntakeAttachment[] {
+        const due = this.db
+            .select({ id: a.id, issueId: c.filedIssueId })
+            .from(a)
+            .innerJoin(c, eq(c.id, a.cardId))
+            .where(
+                and(
+                    isNull(a.attachedAt),
+                    isNull(a.failedAt),
+                    isNotNull(c.filedIssueId),
+                    lte(a.nextAt, at),
+                    or(isNull(a.claimedAt), lte(a.claimedAt, at - leaseMs)),
+                ),
+            )
+            .orderBy(a.nextAt, a.createdAt, a.id)
+            .limit(limit)
+            .all();
+        // Each claimed in its own statement: of two runtimes, one gets it.
+        return due.flatMap(({ id, issueId }) =>
+            this.db
+                .update(a)
+                .set({ claimedAt: at })
+                .where(and(eq(a.id, id), isNull(a.attachedAt), or(isNull(a.claimedAt), lte(a.claimedAt, at - leaseMs))))
+                .returning()
+                .all()
+                .map((row) => ({ ...row, issueId: issueId! })),
+        );
+    }
+
+    attachmentDoneNow(id: string, at: number, issueAttachmentId: string, answer?: 'attached') {
+        this.db
+            .update(a)
+            .set({
+                attachedAt: at,
+                issueAttachmentId,
+                data: null,
+                claimedAt: null,
+                lastError: null,
+                ...(answer ? { answer } : {}),
+            })
+            .where(eq(a.id, id))
+            .run();
+    }
+
+    attachmentFailedNow(id: string, attempts: number, error: string, next: { at: number } | 'failed', now: number) {
+        this.db
+            .update(a)
+            .set({
+                attempts,
+                lastError: error.slice(0, 200),
+                claimedAt: null,
+                ...(next === 'failed' ? { failedAt: now } : { nextAt: next.at }),
+            })
+            .where(eq(a.id, id))
+            .run();
+    }
+
+    nextAttachmentAt(leaseMs: number): number | undefined {
+        const next = this.db
+            .select({
+                at: sql<number | null>`min(max(${a.nextAt}, coalesce(${a.claimedAt} + ${leaseMs}, 0)))`,
+            })
+            .from(a)
+            .innerJoin(c, eq(c.id, a.cardId))
+            .where(and(isNull(a.attachedAt), isNull(a.failedAt), isNotNull(c.filedIssueId)))
+            .get();
+        return next?.at ?? undefined;
+    }
+
+    attachmentsOf(datasetId: string, tableName: string, rowKey: string): IntakeAttachmentRow[] {
+        return this.db
+            .select()
+            .from(a)
+            .where(and(eq(a.datasetId, datasetId), eq(a.tableName, tableName), eq(a.rowKey, rowKey)))
+            .orderBy(a.createdAt, a.id)
+            .all();
     }
 }

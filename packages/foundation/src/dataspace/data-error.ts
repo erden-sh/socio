@@ -19,7 +19,7 @@ import { withErrorParams } from '../http/error-body.js';
 export class DataError extends Error {
     constructor(
         message: string,
-        readonly status: 400 | 403 | 404 | 409 | 413 | 429 | 503 | 504 = 400,
+        readonly status: 400 | 403 | 404 | 409 | 413 | 415 | 429 | 503 | 504 = 400,
         readonly code?: string,
         params?: ErrorParams,
     ) {

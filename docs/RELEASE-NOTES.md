@@ -32,10 +32,15 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 ### New
 
 - **Query specs on analytical tables (CB-452).** `POST /api/data/specs/run` now runs a spec on an analytical table as well, compiled to DuckDB and run in the analytics process under its limits, with the same answer as the same rows would give in a transactional table: windows and time zones, comparison windows, running values, segments, totals and unverified rows. Anyone who may read the dataset may run one, as themselves and only through a spec (at most 30 a minute each); raw DuckDB SQL stays with the plugin and admins. Removing a select option now counts the analytical rows that still use it, as it does for transactional ones.
+- **Images on an intake token's cards.** An intake token can now add images to the board card of a row it filed, such as the screenshots that came with a form: `POST /api/data/datasets/:id/tables/:table/rows/:key/attachments` with a PNG, JPEG or WebP image of up to 5 MB as the body, at most 5 a row. Sending the same image again changes nothing, and an image sent before its card is filed goes on the card once it is. Only for a row of the token's own table, named by its primary key, and each image counts toward the token's budget.
 
 ### Fixed
 
 - **Grouping negative numbers by a step.** A query spec grouping whole numbers by `{ "step": 50 }` put -12 in the 0 group; it now goes in the -50 group, as fractions already did.
+
+### Upgrading
+
+- **Images on intake cards.** Data migration 20 (expand only) adds the `tableName` and `rowKey` columns to `data_intake_cards` and the `data_intake_attachments` table. The release before runs on both; no setting to apply.
 
 ## v0.61.0 (2026-12-01)
 

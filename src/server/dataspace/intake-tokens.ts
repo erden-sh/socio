@@ -5,6 +5,7 @@ import { DataError } from '@socio/foundation/dataspace/data-error';
 import type { DataTokenScope } from '@socio/foundation/http/app-env';
 import { WORKSPACE_OWNER_ID } from '@socio/shared/data-types';
 import {
+    INTAKE_ATTACHMENTS_PER_ROW,
     INTAKE_ROWS_PER_MINUTE,
     INTAKE_ROWS_PER_MINUTE_MAX,
     INTAKE_ROWS_PER_REQUEST,
@@ -12,6 +13,8 @@ import {
     INTAKE_TOKEN_INFIX,
     intakeTokenActor,
     type CreatedIntakeToken,
+    type IntakeAttachmentResult,
+    type IntakeAttachmentType,
     type IntakeCard,
     type IntakeTarget,
     type IntakeTokenCreate,
@@ -20,9 +23,15 @@ import {
 } from '@socio/shared/dataspace/intake-tokens';
 import { ISSUE_LABELS, type IssueLabel } from '@socio/shared/issues/issue-types';
 
-import type { IntakeCardRow, IntakeTokenRepository, IntakeTokenRow } from './domain/repositories.js';
+import type {
+    DueIntakeAttachment,
+    IntakeAttachmentRow,
+    IntakeCardRow,
+    IntakeTokenRepository,
+    IntakeTokenRow,
+} from './domain/repositories.js';
 import type { IntakeIntent, IntakeIntentInput } from './engine.js';
-import { cardBody, cardTitle, templateColumns } from './intake-cards.js';
+import { cardBody, cardTitle, intakeFileName, templateColumns } from './intake-cards.js';
 
 const DAY_MS = 86_400_000;
 /** How often a token's last use and counts are written (not on every request). */
@@ -60,6 +69,21 @@ export interface IntakeCardFiler {
         labels: IssueLabel[];
         makerId: string;
     }): Promise<{ issueId: string }>;
+    /**
+     * Puts an image on a filed card as `makerId`, through the board's own
+     * attachments (its checks and limits); its attachment id. An image
+     * with the same SHA-256 on the card already is that one, so a retry
+     * after a crash adds nothing. Throws when it can't. Without it, images
+     * wait.
+     */
+    attach?(file: {
+        issueId: string;
+        name: string;
+        mediaType: IntakeAttachmentType;
+        data: Uint8Array;
+        sha256: string;
+        makerId: string;
+    }): Promise<{ attachmentId: string }>;
 }
 
 export interface IntakeTokensDeps {
@@ -402,13 +426,13 @@ export class IntakeTokens {
     cardIntent(
         token: { id: string; createdBy: string },
         where: { dataset: string; table: string; key?: readonly string[] },
-    ): ((row: Record<string, unknown>, rowid: number) => IntakeIntentInput) | undefined {
+    ): ((row: Record<string, unknown>, rowid: number, rowKey?: string) => IntakeIntentInput) | undefined {
         const stored = this.repo.byId(token.id);
         const card = stored?.card as IntakeCard | null | undefined;
         if (!stored || !card) {
             return undefined;
         }
-        return (row, rowid) => {
+        return (row, rowid, rowKey) => {
             const rowRef = where.key?.length
                 ? where.key.map((name) => `${name} ${String(row[name])}`).join(', ')
                 : `rowid ${rowid}`;
@@ -421,6 +445,9 @@ export class IntakeTokens {
                     title: cardTitle(card.titleTemplate, row, `New row in ${where.table}`),
                     body: cardBody({ row, dataset: where.dataset, table: where.table, rowRef, token: stored.name }),
                     labels: card.labels ?? [],
+                    // The row, for its images (`attach`): by its one-column primary key.
+                    table: where.table,
+                    ...(rowKey === undefined ? {} : { rowKey }),
                 },
             };
         };
@@ -432,7 +459,14 @@ export class IntakeTokens {
      */
     acceptIntents(datasetId: string, intents: readonly IntakeIntent[], now = Date.now()): string[] {
         const rows = intents.flatMap((intent): IntakeCardRow[] => {
-            const card = intent.card as { createdBy?: unknown; title?: unknown; body?: unknown; labels?: unknown };
+            const card = intent.card as {
+                createdBy?: unknown;
+                title?: unknown;
+                body?: unknown;
+                labels?: unknown;
+                table?: unknown;
+                rowKey?: unknown;
+            };
             if (typeof card.createdBy !== 'string' || typeof card.title !== 'string' || typeof card.body !== 'string') {
                 this.deps.log(
                     `Data space: an intake card kept in a dataset is unreadable; it is skipped (${intent.key}).`,
@@ -456,6 +490,8 @@ export class IntakeTokens {
                     failedAt: null,
                     lastError: null,
                     createdAt: intent.createdAt,
+                    tableName: typeof card.table === 'string' ? card.table : null,
+                    rowKey: typeof card.rowKey === 'string' ? card.rowKey : null,
                 },
             ];
         });
@@ -502,6 +538,8 @@ export class IntakeTokens {
                 this.failed(card, error);
             }
         }
+        // Then the images of filed cards: those just filed included.
+        await this.drainAttachments(now);
         return filed;
     }
     /** Records a failed try: when it is tried again, or given up. */
@@ -526,7 +564,9 @@ export class IntakeTokens {
         if (this.closed || !this.filer) {
             return;
         }
-        const next = this.repo.nextCardAt(CARD_LEASE_MS);
+        const card = this.repo.nextCardAt(CARD_LEASE_MS);
+        const image = this.filer.attach ? this.repo.nextAttachmentAt(CARD_LEASE_MS) : undefined;
+        const next = card === undefined ? image : image === undefined ? card : Math.min(card, image);
         if (this.timer) {
             clearTimeout(this.timer);
             this.timer = undefined;
@@ -542,6 +582,151 @@ export class IntakeTokens {
             Math.max(1000, next - Date.now()),
         );
         this.timer.unref?.();
+    }
+    // ---- images on cards ---------------------------------------------------
+
+    /**
+     * Adds an image to the card of a row its token's table holds (by the
+     * row's one-column primary key, as stored): once per row and SHA-256
+     * (a repeat answers what the first one got, 200), at most
+     * `INTAKE_ATTACHMENTS_PER_ROW` a row. On the card at once when it is
+     * filed; else kept, and put on it once it is (`drainCards`), tried
+     * again as cards are. A row with no card refuses it.
+     */
+    async attach(
+        input: {
+            token: { id: string; createdBy: string };
+            datasetId: string;
+            table: string;
+            rowKey: string;
+            data: Uint8Array;
+            mediaType: IntakeAttachmentType;
+            fileName?: string;
+        },
+        now = Date.now(),
+    ): Promise<{ status: 200 | 201; body: IntakeAttachmentResult }> {
+        const sha256 = createHash('sha256').update(input.data).digest('hex');
+        const where = [input.datasetId, input.table, input.rowKey] as const;
+        const repeat = () => {
+            const first = this.repo.attachmentBySha(...where, sha256);
+            return first && { status: 200 as const, body: { id: first.id, sha256, card: first.answer } };
+        };
+        const again = repeat();
+        if (again) {
+            return again;
+        }
+        const limit = () =>
+            new DataError(
+                `A row can have at most ${INTAKE_ATTACHMENTS_PER_ROW} images.`,
+                409,
+                'dataspace.attachment_limit',
+                { max: INTAKE_ATTACHMENTS_PER_ROW },
+            );
+        const count = this.repo.attachmentsOf(...where).length;
+        if (count >= INTAKE_ATTACHMENTS_PER_ROW) {
+            throw limit();
+        }
+        const card = this.repo.cardForRow(...where);
+        if (!card) {
+            throw new DataError('This row has no board card to add images to.', 409, 'dataspace.attachment_no_card');
+        }
+        const filer = this.filer;
+        const issueId = filer?.attach ? card.filedIssueId : null;
+        const row: IntakeAttachmentRow = {
+            id: randomUUID(),
+            tokenId: input.token.id,
+            datasetId: input.datasetId,
+            tableName: input.table,
+            rowKey: input.rowKey,
+            cardId: card.id,
+            sha256,
+            name: intakeFileName(input.fileName, count + 1, input.mediaType),
+            mediaType: input.mediaType,
+            size: input.data.byteLength,
+            data: input.data,
+            answer: 'pending',
+            createdBy: input.token.createdBy,
+            createdAt: now,
+            attempts: 0,
+            nextAt: now,
+            // Held by this request while it puts it on the card.
+            claimedAt: issueId ? now : null,
+            issueAttachmentId: null,
+            attachedAt: null,
+            failedAt: null,
+            lastError: null,
+        };
+        if (!this.repo.addAttachmentNow(row, INTAKE_ATTACHMENTS_PER_ROW)) {
+            // Another request added it, or the row's last free place, meanwhile.
+            const raced = repeat();
+            if (raced) {
+                return raced;
+            }
+            throw limit();
+        }
+        if (!issueId) {
+            // Its card may be due now: filing it puts this image on it too.
+            void this.drainCards().catch(() => undefined);
+            return { status: 201, body: { id: row.id, sha256, card: 'pending' } };
+        }
+        try {
+            const { attachmentId } = await filer!.attach!({
+                issueId,
+                name: row.name,
+                mediaType: input.mediaType,
+                data: input.data,
+                sha256,
+                makerId: row.createdBy,
+            });
+            this.repo.attachmentDoneNow(row.id, Date.now(), attachmentId, 'attached');
+            return { status: 201, body: { id: row.id, sha256, card: 'attached' } };
+        } catch (error) {
+            this.attachFailed(row, error);
+            this.scheduleNext();
+            return { status: 201, body: { id: row.id, sha256, card: 'pending' } };
+        }
+    }
+    /** Puts the images due on their filed cards, one at a time; a failure is tried again later. */
+    private async drainAttachments(now: number) {
+        const filer = this.filer;
+        if (!filer?.attach) {
+            return;
+        }
+        for (const image of this.repo.claimDueAttachmentsNow(now, CARD_LEASE_MS, 50)) {
+            try {
+                if (!image.data) {
+                    throw new Error('its bytes are gone');
+                }
+                const { attachmentId } = await filer.attach({
+                    issueId: image.issueId,
+                    name: image.name,
+                    mediaType: image.mediaType as IntakeAttachmentType,
+                    data: image.data,
+                    sha256: image.sha256,
+                    makerId: image.createdBy,
+                });
+                this.repo.attachmentDoneNow(image.id, Date.now(), attachmentId);
+            } catch (error) {
+                this.attachFailed(image, error);
+            }
+        }
+    }
+    /** Records a failed try at putting an image on its card: when it is tried again, or given up. */
+    private attachFailed(image: IntakeAttachmentRow | DueIntakeAttachment, error: unknown) {
+        const attempts = image.attempts + 1;
+        const wait = CARD_RETRY_MS[attempts - 1];
+        const why = error instanceof Error ? error.message : 'failed';
+        const now = Date.now();
+        this.repo.attachmentFailedNow(image.id, attempts, why, wait === undefined ? 'failed' : { at: now + wait }, now);
+        this.deps.log(
+            wait === undefined
+                ? `Data space: an intake image could not be put on its board card after ${attempts} tries; it is kept (image ${image.id}).`
+                : `Data space: an intake image could not be put on its board card (try ${attempts}); it is tried again in ${Math.round(wait / 1000)} s.`,
+        );
+    }
+    /** A row's images, for tests. */
+    attachmentsOf(datasetId: string, table: string, rowKey: string) {
+        return this.repo.attachmentsOf(datasetId, table, rowKey);
     }
     /** A token's cards, for tests. */
     cards(tokenId: string) {

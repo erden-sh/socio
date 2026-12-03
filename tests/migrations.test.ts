@@ -177,8 +177,10 @@ it('gives a fresh database and a release-1 database the same schema, keeping its
     // needs to workspace datasets (CB-451); v14 keeps plugins' data budgets (CB-473);
     // v15 places datasets in Spaces (CB-451); v16 keeps field settings (CB-451);
     // v17 keeps admins' data API tokens; v18 their intake tokens; v19 keeps
-    // dataset views, their drafts and each person's last-opened view (CB-451).
+    // dataset views, their drafts and each person's last-opened view (CB-451);
+    // v20 keeps the images intake tokens add to their rows' cards.
     expect(adopted.steps.filter((step) => step.module === 'data').map((step) => step.action)).toEqual([
+        'apply',
         'apply',
         'apply',
         'apply',
@@ -536,6 +538,8 @@ it('gives a fresh database and a release-1 database the same schema, keeping its
         ['data_files', 0],
         ['data_grants', 0],
         // Admins' intake tokens and their rows' board cards (data 18).
+        // Images intake tokens add to their rows' cards (data 20).
+        ['data_intake_attachments', 0],
         ['data_intake_cards', 0],
         ['data_intake_tokens', 0],
         // CB-451: plugin needs bound to workspace datasets (data 13).
@@ -2206,6 +2210,7 @@ it('adds grounding refs, issue run links and the data audit’s chat, keeping ev
         'data 17 data api tokens',
         'data 18 intake tokens',
         'data 19 dataset views',
+        'data 20 intake attachments',
     ]);
     // Runs keep every column; runs 6 adds their tool calls' extras, none.
     expect(db.prepare('SELECT * FROM agent_runs').all()).toEqual(runs.map((row) => ({ ...row, toolCallExtras: null })));

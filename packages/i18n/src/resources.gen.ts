@@ -3139,6 +3139,11 @@ export interface EnglishResources {
         approval_shape: 'x-cb-approval is not an approval id.';
         approval_stray: 'x-cb-approval goes with an app’s data token and x-cb-obo.';
         approval_unusable: 'That approval can’t be used for this call: it isn’t approved, was used, or was for something else.';
+        attachment_intake_only: 'Only an intake token adds images to a row’s card.';
+        attachment_limit: 'A row can have at most {{max, number}} images.';
+        attachment_no_card: 'This row has no board card to add images to.';
+        attachment_too_large: 'Images can be at most {{max, number}} MB.';
+        attachment_type: 'Send a PNG, JPEG or WebP image, with its Content-Type.';
         batch_crashed: 'The batch stopped unexpectedly (out of memory?); nothing it did was kept.';
         batch_failed: 'The batch failed. Nothing in the batch was kept.';
         batch_not_allowed: "not allowed in a batch. A batch may read this dataset's tables and insert, update (and, for a plugin's own datasets, delete) their rows; no DDL, PRAGMA, ATTACH, transactions, recursive CTEs, or file and extension functions. Nothing in the batch was kept.";
@@ -3299,6 +3304,7 @@ export interface EnglishResources {
         row_ids_invalid: 'Invalid row identifiers.';
         row_key_missing: 'Row {{row, number}} has no value for its key column "{{column}}".';
         row_no_columns: 'Rows need at least one column.';
+        row_not_found: 'No row of this table has that key.';
         row_not_object: 'Row {{row, number}} is not an object.';
         rows_invalid: 'Invalid rows.';
         rows_not_added: 'The rows could not be added.';

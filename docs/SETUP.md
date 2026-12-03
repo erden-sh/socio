@@ -1039,7 +1039,7 @@ curl -s -H "Authorization: Bearer $SOCIO_DATA_TOKEN" -H "Content-Type: applicati
 
 An outside form, such as a website's (a Cloudflare Worker), adds each submission as a row with an **intake token**, made by an admin in **Settings → Data API** under **Intake tokens** (`GET`, `POST` and `DELETE /api/data/intake-tokens/:id` with a session). It is shown once, as `cbdt_in_` and 43 characters, and the app keeps its SHA-256 only. It is narrower than a data API token and lives longer:
 
-- **One table, insert only.** It names one company dataset (owner `ws:workspace`, no plugin bound) and one of its tables, and its only route is `POST /api/data/datasets/:id/tables/:table/rows` for that dataset's id and that table, with `{ "rows": [...], "key": ["id"] }`. Every other request is refused (`403`), and so are reads, updates, deletes and schema changes, other tables and other datasets. If the dataset is deleted or a plugin is bound to it, it adds rows nowhere (`404`).
+- **One table, insert only.** It names one company dataset (owner `ws:workspace`, no plugin bound) and one of its tables, and its only routes are `POST /api/data/datasets/:id/tables/:table/rows` for that dataset's id and that table, with `{ "rows": [...], "key": ["id"] }`, and images for those rows' cards (below). Every other request is refused (`403`), and so are reads, updates, deletes and schema changes, other tables and other datasets. If the dataset is deleted or a plugin is bound to it, it adds rows nowhere (`404`).
 - **Insert or ignore.** With `key` (the table's primary key or a unique index), a row whose key is already there is left exactly as it is (`INSERT … ON CONFLICT DO NOTHING`), so a retry never duplicates or overwrites a row someone has triaged since. Without `key`, a duplicate is an error. The answer says which rows were new and which were already there: `{ "status": "done", "dataset", "table", "inserted": [0, 2], "existing": [1] }`, by index.
 - **Limits.** At most 25 rows a request (`413` beyond) and its own budget of 60 rows a minute (`429` beyond).
 - **Lifetime.** No expiry unless the admin gives one, and revocable at any time. As with data API tokens, it stops at its next request once its maker is no longer an active admin, and a deactivation or demotion revokes it for good.
@@ -1049,11 +1049,22 @@ An outside form, such as a website's (a Cloudflare Worker), adds each submission
     - Row values are untrusted text: control characters are removed, values are capped and Markdown and HTML are escaped.
     - Each card is kept in the dataset file in the same transaction as its row (an engine table, `_intake_cards`, hidden like row history and left out of exports), then moved to the workspace outbox (`data_intake_cards`) right after the insert, at startup and on the data space's hourly run. A crash at any point loses neither the row nor its card.
     - A card is filed under its outbox id as a filing key, so a retry after a crash never files it twice. A card that fails to file is tried again after 30 seconds, 2 minutes, 10 minutes and an hour, then given up and logged. The row stays either way.
+    - The card remembers its row by the table's primary key, when that key is one column (the key as stored; for an `INTEGER PRIMARY KEY` the row didn't send, its rowid), so images can be added to it (below).
+- **Images on a row's card.** The same token adds images to the card of a row its table holds: `POST /api/data/datasets/:id/tables/:table/rows/:key/attachments`, where `:key` is the row's primary-key value, URL-encoded, and the body is the image's raw bytes.
+    - **Type.** `Content-Type` is `image/png`, `image/jpeg` or `image/webp`, and the file's first bytes must say the same type; anything else is refused (`415`, `dataspace.attachment_type`).
+    - **Size.** At most 5 MB, the board's own limit. A larger body is refused (`413`, `dataspace.attachment_too_large`); the body is read only up to the limit, never held whole.
+    - **Name.** An optional `X-File-Name` header names the file (percent-encode a name that isn't ASCII). It loses any folders and any control or direction characters, gets an extension of its type when it lacks one, and is cut to 120 characters. Without one, the file is `screenshot-<n>.<ext>`, `<n>` counting the row's images.
+    - **Once per image.** A row takes each image once, by its SHA-256: sending it again answers `200` with exactly the first answer. A new image answers `201` with `{ "id", "sha256", "card": "attached" }`, or `"pending"` when the row's card isn't filed yet; a pending image is put on the card as soon as the card is filed (and tried again as cards are, then given up and logged, the image kept; a card given up keeps its images waiting with it). Images wait in the workspace database (`data_intake_attachments`) only until they are on the card: from then on the board keeps them, under its own checks and limits (10 files a card), as files added by the token's maker, and the copy waiting is dropped.
+    - **Limits.** At most 5 images a row (`409`, `dataspace.attachment_limit`). Each request counts as one use of the token and one of its rows-a-minute budget (`429` beyond), whatever its answer.
+    - **Scope.** Only the token's own table, and only a row that table holds: a key no row has is `404` (`dataspace.row_not_found`), and so is every row of a table whose primary key isn't one column (or that has none), since no single key names it. A row with no card (one the token didn't add, or a token without the card setting) is refused (`409`, `dataspace.attachment_no_card`). Other tables, other datasets and other tokens are refused as for rows (`403`), and a revoked, expired or unknown token gets `401`.
 
 ```sh
 curl -s -H "Authorization: Bearer $SOCIO_INTAKE_TOKEN" -H "Content-Type: application/json" \
   -d '{"rows":[{"id":"inquiry-123","org_name":"Example Org"}],"key":["id"]}' \
   https://socio.example.com/api/data/datasets/$DATASET_ID/tables/inquiries/rows
+curl -s -H "Authorization: Bearer $SOCIO_INTAKE_TOKEN" -H "Content-Type: image/png" \
+  -H "X-File-Name: screenshot.png" --data-binary @screenshot.png \
+  https://socio.example.com/api/data/datasets/$DATASET_ID/tables/inquiries/rows/inquiry-123/attachments
 ```
 
 ### Object storage

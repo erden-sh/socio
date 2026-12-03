@@ -173,6 +173,20 @@ export interface IntakeIntentInput {
     /** The rendered card, as the outbox takes it. */
     card: Record<string, unknown>;
 }
+/**
+ * A row's one-column primary key as text: how an intake attachment names
+ * its row (`rows/:key/attachments`) and how a card remembers it. Undefined
+ * for a value no URL names (NULL, a BLOB).
+ */
+export function rowKeyText(value: unknown): string | undefined {
+    if (typeof value === 'string') {
+        return value;
+    }
+    if (typeof value === 'number' || typeof value === 'bigint') {
+        return String(value);
+    }
+    return undefined;
+}
 /** A kept card not yet relayed to the workspace outbox. */
 export interface IntakeIntent extends IntakeIntentInput {
     createdAt: number;
@@ -1660,7 +1674,7 @@ export class DatasetEngine {
              * A pending board card for each row it added, kept in
              * `_intake_cards` in the same transaction (an intake token's).
              */
-            intent?: (row: Record<string, unknown>, rowid: number) => IntakeIntentInput;
+            intent?: (row: Record<string, unknown>, rowid: number, rowKey: string | undefined) => IntakeIntentInput;
         } = {},
     ): {
         table: string;
@@ -1676,7 +1690,29 @@ export class DatasetEngine {
             path,
             maxBytes,
             (db, as) => {
-                const columns = new Set(this.requireTable(db, table).map((column) => column.name));
+                const known = this.requireTable(db, table);
+                const columns = new Set(known.map((column) => column.name));
+                // A card remembers its row by the table's one-column primary key, as stored.
+                const keyed = known.filter((column) => column.primaryKey);
+                const primary = keyed.length === 1 ? keyed[0]!.name : undefined;
+                const storedKey = (row: Record<string, unknown>, rowid: number) => {
+                    if (!primary) {
+                        return undefined;
+                    }
+                    const sent = row[primary];
+                    const select = `SELECT ${quoted(primary)} AS k FROM ${quoted(table)} WHERE`;
+                    try {
+                        const found = (
+                            sent === undefined || sent === null
+                                ? db.prepare(`${select} rowid=?`).get(rowid)
+                                : db.prepare(`${select} ${quoted(primary)}=? LIMIT 1`).get(bindable(sent, primary))
+                        ) as { k: unknown } | undefined;
+                        return found ? rowKeyText(found.k) : undefined;
+                    } catch {
+                        // A WITHOUT ROWID table's key left to a default: the card names no row.
+                        return undefined;
+                    }
+                };
                 for (const name of key ?? []) {
                     if (!columns.has(name)) {
                         throw new DataError(
@@ -1730,7 +1766,7 @@ export class DatasetEngine {
                         const rowid = Number(result.lastInsertRowid);
                         inserted.push({ index, rowid });
                         if (intent) {
-                            const card = intent(row, rowid);
+                            const card = intent(row, rowid, storedKey(row, rowid));
                             (keep ??= intentStatement(db)).run(
                                 card.key,
                                 card.tokenId,
@@ -1747,6 +1783,25 @@ export class DatasetEngine {
             },
             { writer: 'system', ...writeOptions },
         );
+    }
+    /**
+     * A row of `table` by its one-column primary key (`key`, compared as
+     * SQLite compares a value with the column): the key as stored, as
+     * `rowKeyText` writes it. Undefined when no row has it, or when the
+     * table's primary key isn't one column (no URL names such a row).
+     */
+    rowByKey(path: string, table: string, key: string): string | undefined {
+        return this.read(path, (db) => {
+            const keyed = this.requireTable(db, table).filter((column) => column.primaryKey);
+            if (keyed.length !== 1) {
+                return undefined;
+            }
+            const primary = quoted(keyed[0]!.name);
+            const found = db
+                .prepare(`SELECT ${primary} AS k FROM ${quoted(table)} WHERE ${primary}=? LIMIT 1`)
+                .get(key) as { k: unknown } | undefined;
+            return found ? rowKeyText(found.k) : undefined;
+        });
     }
     /**
      * The board cards `insertNew` kept that aren't relayed yet, oldest first

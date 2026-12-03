@@ -8,7 +8,7 @@ import type { Hono, MiddlewareHandler } from 'hono';
 import { DATA_TOKEN_PREFIX } from '@socio/foundation/actors/redact';
 import type { AppEnv } from '@socio/foundation/http/app-env';
 
-import { DATA_APPEND_PATH, INTAKE_ROWS_PATH } from '../../dataspace/routes.js';
+import { DATA_APPEND_PATH, INTAKE_ATTACHMENTS_PATH, INTAKE_ROWS_PATH } from '../../dataspace/routes.js';
 import type { AppEdge } from '../../main.js';
 import { LegacyWorkspace } from '../base.js';
 import { LegacyData } from '../dataspace.js';
@@ -63,11 +63,13 @@ export function mountDataTokens(app: Hono<AppEnv>, edge: AppEdge | undefined) {
                 );
             }
         }
-        // An intake token: its one table's rows, by POST, and nothing else
-        // (the data routes check its dataset and table again).
+        // An intake token: its one table's rows, and images for their cards,
+        // by POST, and nothing else (the data routes check its dataset, table
+        // and row again).
         const intake = scope.apiToken?.intake;
+        const intakeImage = !!intake && c.req.method === 'POST' && INTAKE_ATTACHMENTS_PATH.test(c.req.path);
         if (intake) {
-            const match = INTAKE_ROWS_PATH.exec(c.req.path);
+            const match = INTAKE_ROWS_PATH.exec(c.req.path) ?? INTAKE_ATTACHMENTS_PATH.exec(c.req.path);
             const decoded = (part: string | undefined) => {
                 try {
                     return part === undefined ? undefined : decodeURIComponent(part);
@@ -107,7 +109,9 @@ export function mountDataTokens(app: Hono<AppEnv>, edge: AppEdge | undefined) {
                 c.req.method === 'POST' &&
                 DATA_APPEND_PATH.test(c.req.path) &&
                 /^application\/(x-ndjson|jsonl)\b/i.test(c.req.header('content-type') ?? '')
-            )
+            ) &&
+            // An intake image is its raw bytes: its route checks the type.
+            !intakeImage
         ) {
             return c.json({ error: 'Use application/json.', code: 'http.json_required' }, 415);
         }
