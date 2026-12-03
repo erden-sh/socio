@@ -203,13 +203,14 @@ function createsGuarded(db: DatabaseSync, table: string) {
  * Puts a table's create-id triggers on it, when they aren't: an insert
  * or a key change onto a recorded row's key marks its entry gone (a key
  * reused names another row). Entries recorded before they were lost are
- * forgotten, and a trigger by their name left on a renamed table goes.
+ * marked gone too (kept until their day is over, so a replay of one still
+ * answers gone), and a trigger by their name left on a renamed table goes.
  */
 function guardCreates(db: DatabaseSync, table: string, keys: readonly string[]) {
     if (createsGuarded(db, table)) {
         return;
     }
-    db.prepare(`DELETE FROM ${STAMP_CREATES_TABLE} WHERE tableName = ?`).run(table);
+    db.prepare(`UPDATE ${STAMP_CREATES_TABLE} SET gone = 1 WHERE tableName = ?`).run(table);
     const mark = (row: string) =>
         `UPDATE ${STAMP_CREATES_TABLE} SET gone = 1 WHERE tableName = '${table.replaceAll("'", "''")}' AND rowKey = ${keyOf(row, keys)};`;
     const insert = quoted(createsTrigger('insert', table));

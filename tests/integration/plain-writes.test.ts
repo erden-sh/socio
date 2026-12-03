@@ -101,7 +101,7 @@ const KNOWN = new Map<string, number>([
     // prune, on the engine's per-dataset connections inside write().
     ['src/server/dataspace/stamps.ts', 6],
     // CB-451 step 9: a person's cell edit and new row, and the row's create
-    // id (and its forgotten entries when its triggers were lost), on the
+    // id (and its entries marked gone when its triggers were lost), on the
     // engine's per-dataset connections inside write().
     ['src/server/dataspace/row-edits.ts', 4],
     ['src/server/turns/local-runner.ts', 3],

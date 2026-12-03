@@ -507,6 +507,8 @@ it('answers a replayed create id as gone once its key names another row, or its 
     const fresh = { schema: 1, values: { code: 'NEW', label: 'New' }, createId: 'c-0009-acme' };
     expect((await json<RowWritten>(f.alice(codes.rows, 'POST', fresh), 201)).row.key).toBe('"NEW"');
     expect((await json<RowWritten>(f.alice(codes.rows, 'POST', fresh))).row.key).toBe('"NEW"');
+    // The first create id still answers gone after the new one put the triggers back.
+    await replayGone(codes, code);
 });
 
 it('answers a replayed cell edit unchanged even when its value no longer fits', async () => {
