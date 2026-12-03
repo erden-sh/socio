@@ -56,16 +56,16 @@
     --chart-1: #16917b;
     --chart-2: #d9622e;
     --chart-3: #6b7fd7;
-    --chart-4: #b8860b;
-    --chart-5: #8a8a8a;
+    --chart-4: #723788;
+    --chart-5: #535353;
 }
 :root.dark,
 :root[data-theme].dark {
     --chart-1: #3fb39f;
     --chart-2: #e57a4c;
     --chart-3: #7d8fe8;
-    --chart-4: #b8902e;
-    --chart-5: #6e6e74;
+    --chart-4: #fec4ff;
+    --chart-5: #707076;
 }
 
 @theme inline {
