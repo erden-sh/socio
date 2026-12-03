@@ -42,6 +42,7 @@ import { LOGOUT_PATH, SESSION_PATH, SIGN_IN_PATH } from '../src/net/sign-in';
 import { UNREACHABLE } from '../src/net/sign-in-copy';
 
 import { addWorkspace, launch, phone, type Phone, sha256 } from './helpers/store';
+import { en, says } from './helpers/words';
 import { answer, cookieValue, httpDate, ORIGIN, SESSION, sentHeaders, sessionSetCookie, T0 } from './net/helpers';
 
 // Invites when the app is installed first, under Node: the link, the password rules, the
@@ -269,7 +270,7 @@ describe('the link and the rules', () => {
             'too-long',
         );
         expect(checkNewPassword(PASSWORD, `${PASSWORD}!`)).toBe('differ');
-        expect(passwordRuleLine('too-short')).toBe('Use at least 10 characters.');
+        expect(en(passwordRuleLine('too-short'))).toBe('Use at least 10 characters.');
         // The server's and the web's minimum: shared has no constant for it yet, so this holds the three together.
         const server = readFileSync(join(__dirname, '../../../src/server/auth/better-auth.ts'), 'utf8');
         expect(server).toMatch(new RegExp(`const MIN_PASSWORD = ${MIN_PASSWORD_LENGTH};`));
@@ -280,15 +281,15 @@ describe('the link and the rules', () => {
     });
 
     it('says the question with the host, and warns about a workspace of the same name', () => {
-        expect(joinQuestion('Acme', 'acme.example.com')).toBe('Join Acme (acme.example.com)?');
+        expect(en(joinQuestion('Acme', 'acme.example.com'))).toBe('Join Acme (acme.example.com)?');
         const known = [{ name: 'acme ', origin: 'https://acme.example.com', state: 'ready' }];
-        expect(sameNameLine('Acme', 'https://acme.example.com', known)).toBe(sameNameWarning('Acme', null));
-        expect(sameNameLine('Acme', 'https://acme-login.example.net', known)).toBe(
+        expect(sameNameLine('Acme', 'https://acme.example.com', known)).toEqual(sameNameWarning('Acme', null));
+        expect(sameNameLine('Acme', 'https://acme-login.example.net', known)).toEqual(
             sameNameWarning('Acme', 'acme.example.com'),
         );
-        expect(sameNameWarning('Acme', 'acme.example.com')).toContain('at acme.example.com');
+        expect(en(sameNameWarning('Acme', 'acme.example.com'))).toContain('at acme.example.com');
         expect(sameNameLine('Globex', 'https://acme.example.com', known)).toBeNull();
-        for (const line of [sameNameWarning('Acme', null), sameNameWarning('Acme', 'a.test')]) {
+        for (const line of [sameNameWarning('Acme', null), sameNameWarning('Acme', 'a.test')].map((line) => en(line))) {
             expect(line).toContain('device');
             expect(line).not.toMatch(/phone/i);
         }
@@ -298,10 +299,10 @@ describe('the link and the rules', () => {
         expect(setPasswordLine({ kind: 'invite-used', status: 400 })).toEqual({ line: INVITE_USED, spent: true });
         expect(setPasswordLine({ kind: 'no-account', status: 400 })).toEqual({ line: INVITE_NO_ACCOUNT, spent: true });
         expect(setPasswordLine({ kind: 'weak-password', status: 400, rule: 'too-short' })).toEqual({
-            line: 'Use at least 10 characters.',
+            line: says('Use at least 10 characters.'),
             spent: false,
         });
-        expect(setPasswordLine({ kind: 'rate-limited', status: 429, retryAfterSeconds: 42 }).line).toBe(
+        expect(en(setPasswordLine({ kind: 'rate-limited', status: 429, retryAfterSeconds: 42 }).line)).toBe(
             'Too many tries. Wait 42 seconds, then try again.',
         );
         expect(setPasswordLine({ kind: 'unreachable', status: null })).toEqual({ line: UNREACHABLE, spent: false });
@@ -474,7 +475,7 @@ describe('an invite, from the link to the workspace', () => {
             expect(strictFlow.view()).toMatchObject({
                 step: 'password',
                 busy: false,
-                line: 'Use at least 10 characters.',
+                line: says('Use at least 10 characters.'),
             }),
         );
     });

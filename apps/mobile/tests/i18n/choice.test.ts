@@ -42,8 +42,11 @@ describe('which locales the app may show', () => {
         });
     });
 
-    it('in this build, en-US only: no locale has the app’s words yet', () => {
-        expect(appLocales(BUNDLED, APP_NAMESPACES)).toEqual({ eligible: ['en-US'], explicit: ['en-US', 'en-XA'] });
+    it('in this build, en-US and Spanish: es-419 has the getting-in words, and es-US falls back to it', () => {
+        expect(appLocales(BUNDLED, APP_NAMESPACES)).toEqual({
+            eligible: ['en-US', 'es-419', 'es-US'],
+            explicit: ['en-US', 'es-419', 'es-US', 'en-XA'],
+        });
     });
 });
 

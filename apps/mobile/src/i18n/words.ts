@@ -1,0 +1,52 @@
+// A line a copy table or a view model chooses, put into words by a screen: an i18n key (with its
+// namespace) and its values, never the words themselves. Copy tables map codes to keys, as they
+// mapped codes to English before, so the never-show-the-server's-text rule holds as it did: a
+// Words names only the app's own strings. The screen says it with the hook's `t` at each render
+// (`useSay`, use-t.ts), so it follows a language change. No React Native: tests run it under Node.
+
+/** A value of a line: a name or number as it is, or another line said first (`{{time}}` from a key). */
+export type WordValue = string | number | Words;
+
+export interface Words {
+    /** `ns:key`. */
+    readonly key: string;
+    /** Its variables, and i18next's `count` (plurals) and `context`. */
+    readonly values?: Readonly<Record<string, WordValue>>;
+}
+
+/** The app's getting-in screens' namespace (Add workspace, sign-in, Add a device, an invite). */
+export const GETTING_IN = 'app.getting-in';
+
+/** A getting-in line: `key` in GETTING_IN. */
+export function gettingIn(key: string, values?: Words['values']): Words {
+    return values === undefined ? { key: `${GETTING_IN}:${key}` } : { key: `${GETTING_IN}:${key}`, values };
+}
+
+/** A `t`, as the hook gives it (or an instance's, in tests). */
+export type Translate = (key: string, options?: Record<string, unknown>) => string;
+
+const isWords = (value: WordValue): value is Words => typeof value === 'object' && value !== null;
+
+/** `line` in words, through `t`: nested lines first. */
+export function say(t: Translate, line: Words): string {
+    if (line.values === undefined) {
+        return t(line.key);
+    }
+    const values: Record<string, unknown> = {};
+    for (const [name, value] of Object.entries(line.values)) {
+        values[name] = isWords(value) ? say(t, value) : value;
+    }
+    return t(line.key, values);
+}
+
+/**
+ * A wait, as a line's context and count: `seconds` under a minute, else whole `minutes`; no
+ * context (the key's own words, such as "a minute") when the server didn't say.
+ */
+export function waitValues(seconds: number | null): Words['values'] {
+    if (seconds === null || !Number.isFinite(seconds) || seconds < 0) {
+        return undefined;
+    }
+    const whole = Math.max(1, Math.ceil(seconds));
+    return whole < 60 ? { context: 'seconds', count: whole } : { context: 'minutes', count: Math.ceil(whole / 60) };
+}

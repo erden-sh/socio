@@ -1,7 +1,9 @@
 import { useNavigation } from '@react-navigation/native';
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ActivityIndicator } from 'react-native';
 
+import { useSay } from '../i18n/use-t';
+import { gettingIn } from '../i18n/words';
 import { sheetSignIns } from '../platform/sheet-sign-in';
 import { Banner, Button, Screen, Text } from '../ui';
 
@@ -15,7 +17,8 @@ import { WorkspaceHost } from './workspace-host';
 // question. Once it commits, the root gate shows the workspace. Back on a problem goes to where
 // the person started (SignIn, or Add workspace after a kill), to start again.
 
-const NOTHING_WAITING = 'This sign-in has already finished or expired. Go back and try again.';
+const NOTHING_WAITING = gettingIn('sheet.nothing-waiting');
+const SIGNING_IN = gettingIn('actions.signing-in');
 
 /** The host to show from the workspace's origin. */
 const hostOf = (origin: string) => {
@@ -28,6 +31,12 @@ const hostOf = (origin: string) => {
 
 export function SheetSignInScreen() {
     const navigation = useNavigation();
+    const say = useSay();
+    // The another-person question asks in the words of the latest render; the run itself starts once.
+    const latestSay = useRef(say);
+    useLayoutEffect(() => {
+        latestSay.current = say;
+    });
     const [workspace] = useState(() => sheetSignIns.ready());
     const [shown, setShown] = useState<Shown | null>(null);
     const [done, setDone] = useState(workspace === null);
@@ -42,7 +51,7 @@ export function SheetSignInScreen() {
         // they leave this screen.
         sheetSignIns
             .finish(workspace.ticket)
-            .then(async (outcome) => (outcome === null ? null : settle(outcome)))
+            .then(async (outcome) => (outcome === null ? null : settle(outcome, (line) => latestSay.current(line))))
             .catch((error: unknown) => {
                 console.warn('[sheet] sign-in failed', error instanceof Error ? error.name : 'unknown');
                 return { line: COMMIT_FAILED, detail: null, openWeb: false } satisfies Shown;
@@ -62,17 +71,17 @@ export function SheetSignInScreen() {
     return (
         <Screen testID="sheet-sign-in-screen" centered edges={['right', 'bottom', 'left']}>
             <Text accessibilityRole="header" variant="heading" className="text-center">
-                {workspace === null ? 'Signing in' : `Signing in to ${workspace.name}`}
+                {say(workspace === null ? SIGNING_IN : gettingIn('sheet.title', { name: workspace.name }))}
             </Text>
             {host === null ? null : <WorkspaceHost host={host} testID="sheet-sign-in-host" />}
-            {done ? null : <ActivityIndicator accessibilityLabel="Signing in" testID="sheet-sign-in-busy" />}
+            {done ? null : <ActivityIndicator accessibilityLabel={say(SIGNING_IN)} testID="sheet-sign-in-busy" />}
             {workspace === null ? (
                 <Banner tone="error" testID="sheet-sign-in-problem">
-                    {NOTHING_WAITING}
+                    {say(NOTHING_WAITING)}
                 </Banner>
-            ) : shown === null || shown.line === '' ? null : (
+            ) : shown?.line == null ? null : (
                 <Banner tone="error" testID="sheet-sign-in-problem">
-                    {shown.line}
+                    {say(shown.line)}
                 </Banner>
             )}
             {shown?.detail == null ? null : (
@@ -82,7 +91,7 @@ export function SheetSignInScreen() {
             )}
             {done && (workspace === null || shown !== null) ? (
                 <Button
-                    label="Back"
+                    label={say(gettingIn('actions.back'))}
                     variant="secondary"
                     onPress={() => navigation.goBack()}
                     testID="sheet-sign-in-back"

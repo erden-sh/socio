@@ -1,5 +1,7 @@
 import { LINK_HOST, LINK_STAGING_HOST, type LinkKind, parseAppLink } from '@socio/shared/device-sign-in';
 
+import { gettingIn, type Words } from '../i18n/words';
+
 import { type DeviceLinkConfig, readDeviceLink } from './add-device';
 import { readWorkspaceLink } from './first-screen';
 import { readInviteLink } from './invite';
@@ -19,22 +21,23 @@ import { readInviteLink } from './invite';
 //   sign-in sheet's callback (`cb`) and a sign-in code's link (`c`) never come from a QR code, so
 //   a scan never hands them over.
 
-/** Every word the scanner shows: one place, tested. "Device", never "phone". */
+/** Every word the scanner shows: one place, tested, as keys of `app.getting-in`. "Device", never "phone". */
 export const SCAN_COPY = {
-    title: 'Scan the QR code',
-    hint: 'Point the camera at the QR code from Socio on a computer.',
-    cancel: 'Cancel',
-    lightOn: 'Turn on the light',
-    lightOff: 'Turn off the light',
-    notSocio: 'This isn’t a Socio code.',
-    otherBuild: 'This code is for another version of the Socio app.',
-    tryAgain: 'Try again',
-    opening: 'Opening…',
-    deniedTitle: 'Socio can’t use the camera',
-    deniedDetail: 'Allow the camera in Settings to scan the code, or enter the workspace address instead.',
-    openSettings: 'Open Settings',
-    allow: 'Allow the camera',
-    noCamera: 'The camera didn’t start. Enter the workspace address instead.',
+    title: gettingIn('scan.title'),
+    hint: gettingIn('scan.hint'),
+    cancel: gettingIn('actions.cancel'),
+    lightOn: gettingIn('scan.light-on'),
+    lightOff: gettingIn('scan.light-off'),
+    notSocio: gettingIn('scan.not-socio'),
+    otherBuild: gettingIn('scan.other-build'),
+    tryAgain: gettingIn('scan.try-again'),
+    opening: gettingIn('scan.opening'),
+    deniedTitle: gettingIn('scan.denied-title'),
+    deniedDetail: gettingIn('scan.denied-detail'),
+    openSettings: gettingIn('scan.open-settings'),
+    allow: gettingIn('scan.allow'),
+    noCamera: gettingIn('scan.no-camera'),
+    devPaste: gettingIn('scan.dev-paste'),
 } as const;
 
 /** The link kinds a QR code may carry: Add a device, Get the app, an invite. */
@@ -108,7 +111,7 @@ export interface ScanHandOff {
 /** Where the scanner stands: reading, a code it refused (and its line), or handing one over. */
 export type ScanState =
     | { readonly step: 'scanning' }
-    | { readonly step: 'refused'; readonly data: string; readonly line: string }
+    | { readonly step: 'refused'; readonly data: string; readonly line: Words }
     | { readonly step: 'opening' };
 
 export const SCANNING: ScanState = { step: 'scanning' };

@@ -131,7 +131,7 @@ export {
     signInCopy,
     UNFINISHED,
     UNREACHABLE,
-    waitText,
+    tooManyTries,
     WRONG_CREDENTIALS,
 } from './sign-in-copy';
 export { type ClientInfo, userAgent } from './user-agent';

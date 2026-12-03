@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Linking, Pressable, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { useSay } from '../i18n/use-t';
 import { openScannedLink } from '../navigation/scanned-link';
 import { cameraStep, SCAN_COPY, scanCode, SCANNING, type ScanHandOff, type ScanState } from '../net/qr-scan';
 import { appState } from '../platform/app-state';
@@ -27,6 +28,7 @@ const FRAME = 248;
 
 export function ScanQrScreen() {
     const navigation = useNavigation();
+    const say = useSay();
     const insets = useSafeAreaInsets();
     const [permission, requestPermission, getPermission] = useCameraPermissions();
     const [asked, setAsked] = useState(false);
@@ -99,13 +101,13 @@ export function ScanQrScreen() {
                 <Pressable
                     testID="scan-qr-cancel"
                     accessibilityRole="button"
-                    accessibilityLabel={SCAN_COPY.cancel}
+                    accessibilityLabel={say(SCAN_COPY.cancel)}
                     onPress={close}
                     hitSlop={4}
                     className="min-h-11 justify-center rounded-full bg-white/20 px-4 active:bg-white/30"
                 >
                     <Text weight="medium" className="text-white">
-                        {SCAN_COPY.cancel}
+                        {say(SCAN_COPY.cancel)}
                     </Text>
                 </Pressable>
                 <Text
@@ -114,13 +116,13 @@ export function ScanQrScreen() {
                     numberOfLines={1}
                     className="flex-1 text-center text-white"
                 >
-                    {SCAN_COPY.title}
+                    {say(SCAN_COPY.title)}
                 </Text>
                 {running ? (
                     <Pressable
                         testID="scan-qr-light"
                         accessibilityRole="switch"
-                        accessibilityLabel={light ? SCAN_COPY.lightOff : SCAN_COPY.lightOn}
+                        accessibilityLabel={say(light ? SCAN_COPY.lightOff : SCAN_COPY.lightOn)}
                         accessibilityState={{ checked: light }}
                         onPress={() => setLight((on) => !on)}
                         hitSlop={4}
@@ -139,7 +141,7 @@ export function ScanQrScreen() {
                     <Denied canAsk={camera.canAsk} onAsk={ask} />
                 ) : cameraFailed ? (
                     <Text testID="scan-qr-no-camera" className="text-center text-white">
-                        {SCAN_COPY.noCamera}
+                        {say(SCAN_COPY.noCamera)}
                     </Text>
                 ) : (
                     <>
@@ -154,7 +156,7 @@ export function ScanQrScreen() {
                         </View>
                         <View className="rounded-2xl bg-black/60 px-4 py-2">
                             <Text testID="scan-qr-hint" className="text-center text-white">
-                                {scan.step === 'opening' ? SCAN_COPY.opening : SCAN_COPY.hint}
+                                {say(scan.step === 'opening' ? SCAN_COPY.opening : SCAN_COPY.hint)}
                             </Text>
                         </View>
                     </>
@@ -168,9 +170,9 @@ export function ScanQrScreen() {
                     style={{ bottom: insets.bottom + 24 }}
                 >
                     <Text testID="scan-qr-refused-line" weight="medium" className="text-center text-white">
-                        {scan.line}
+                        {say(scan.line)}
                     </Text>
-                    <Button label={SCAN_COPY.tryAgain} onPress={tryAgain} testID="scan-qr-try-again" />
+                    <Button label={say(SCAN_COPY.tryAgain)} onPress={tryAgain} testID="scan-qr-try-again" />
                 </View>
             ) : null}
             {__DEV__ ? <DevScan onScan={onCode} bottom={insets.bottom} /> : null}
@@ -179,20 +181,21 @@ export function ScanQrScreen() {
 }
 
 function Denied({ canAsk, onAsk }: { canAsk: boolean; onAsk: () => void }) {
+    const say = useSay();
     return (
         <View testID="scan-qr-denied" accessibilityLiveRegion="polite" className="items-center gap-3">
             <AppSymbol name="camera" size={32} color="white" />
             <Text accessibilityRole="header" weight="semibold" className="text-center text-white">
-                {SCAN_COPY.deniedTitle}
+                {say(SCAN_COPY.deniedTitle)}
             </Text>
-            <Text className="text-center text-white/80">{SCAN_COPY.deniedDetail}</Text>
+            <Text className="text-center text-white/80">{say(SCAN_COPY.deniedDetail)}</Text>
             <Button
-                label={SCAN_COPY.openSettings}
+                label={say(SCAN_COPY.openSettings)}
                 onPress={() => void Linking.openSettings()}
                 testID="scan-qr-open-settings"
             />
             {canAsk ? (
-                <Button variant="secondary" label={SCAN_COPY.allow} onPress={onAsk} testID="scan-qr-allow" />
+                <Button variant="secondary" label={say(SCAN_COPY.allow)} onPress={onAsk} testID="scan-qr-allow" />
             ) : null}
         </View>
     );
@@ -203,6 +206,7 @@ function Denied({ canAsk, onAsk }: { canAsk: boolean; onAsk: () => void }) {
  * a code the camera read, for simulators and emulators, which have no camera to point at a QR code.
  */
 function DevScan({ onScan, bottom }: { onScan: (data: string) => void; bottom: number }) {
+    const say = useSay();
     const [text, setText] = useState('');
     return (
         <View className="absolute right-4 left-4" style={{ bottom: bottom + 4 }}>
@@ -211,7 +215,7 @@ function DevScan({ onScan, bottom }: { onScan: (data: string) => void; bottom: n
                 value={text}
                 onChangeText={setText}
                 onSubmitEditing={() => onScan(text)}
-                placeholder="Dev: paste a scanned value"
+                placeholder={say(SCAN_COPY.devPaste)}
                 placeholderTextColor="#ffffff80"
                 autoCapitalize="none"
                 autoCorrect={false}

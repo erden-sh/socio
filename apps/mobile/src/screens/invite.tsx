@@ -3,6 +3,8 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, type TextInputInstance } from 'react-native';
 
 import type { InviteView } from '../data/invite';
+import { useSay } from '../i18n/use-t';
+import { gettingIn, type Words } from '../i18n/words';
 import { rootState } from '../navigation/root-gate';
 import { routeInVariant } from '../navigation/routes';
 import {
@@ -15,7 +17,7 @@ import {
     PASSWORD_SET_LINE,
     PASSWORD_TITLE,
 } from '../net/invite';
-import { otherPersonCopy } from '../net/sign-in-copy';
+import { CANCEL, otherPersonCopy } from '../net/sign-in-copy';
 import { invite, inviteLinks } from '../platform/invite';
 import { BUILD_VARIANT } from '../platform/variant';
 import { Banner, Button, Field, Screen, Text } from '../ui';
@@ -67,29 +69,30 @@ export function InviteScreen() {
     );
 }
 
-function Title({ children, label }: { children: string; label?: string }) {
+function Title({ children, label }: { children: Words; label?: Words }) {
+    const say = useSay();
     return (
         <Text
             accessibilityRole="header"
-            accessibilityLabel={label}
+            accessibilityLabel={label === undefined ? undefined : say(label)}
             variant="heading"
-
             className="text-center"
             testID="invite-title"
         >
-            {children}
+            {say(children)}
         </Text>
     );
 }
 
-function Problem({ line, detail }: { line: string | null; detail: string | null }) {
+function Problem({ line, detail }: { line: Words | null; detail: string | null }) {
+    const say = useSay();
     if (line === null) {
         return null;
     }
     return (
         <>
             <Banner tone="error" testID="invite-problem">
-                {line}
+                {say(line)}
             </Banner>
             {TEST_BUILD && detail !== null ? (
                 <Text variant="footnote" tone="muted" className="self-stretch" testID="invite-detail">
@@ -100,26 +103,37 @@ function Problem({ line, detail }: { line: string | null; detail: string | null 
     );
 }
 
+const CANT_OPEN = gettingIn('invite.cant-open');
+
 function Body({ view, close }: { view: InviteView; close: () => void }) {
-    const cancel = <Button variant="ghost" label="Cancel" onPress={close} testID="invite-cancel" />;
+    const say = useSay();
+    const cancel = <Button variant="ghost" label={say(CANCEL)} onPress={close} testID="invite-cancel" />;
     switch (view.step) {
         case 'idle':
         case 'checking':
             return (
                 <>
-                    <Title>Checking your invite</Title>
+                    <Title>{gettingIn('invite.checking')}</Title>
                     {view.step === 'checking' ? <WorkspaceHost host={view.host} testID="invite-host" /> : null}
-                    <ActivityIndicator accessibilityLabel="Checking the workspace" testID="invite-busy" />
+                    <ActivityIndicator
+                        accessibilityLabel={say(gettingIn('actions.checking-workspace'))}
+                        testID="invite-busy"
+                    />
                     {cancel}
                 </>
             );
         case 'refused':
             return (
                 <>
-                    <Title>Can’t open this invite</Title>
+                    <Title>{CANT_OPEN}</Title>
                     <WorkspaceHost host={view.host} testID="invite-host" />
                     <Problem line={view.line} detail={view.detail} />
-                    <Button variant="secondary" label="Close" onPress={close} testID="invite-close" />
+                    <Button
+                        variant="secondary"
+                        label={say(gettingIn('actions.close'))}
+                        onPress={close}
+                        testID="invite-close"
+                    />
                 </>
             );
         case 'join':
@@ -128,14 +142,14 @@ function Body({ view, close }: { view: InviteView; close: () => void }) {
                     <Title label={joinQuestion(view.name, view.host)}>{joinTitle(view.name)}</Title>
                     <WorkspaceHost host={view.host} testID="invite-host" />
                     <Text variant="callout" tone="muted" className="text-center" testID="invite-line">
-                        {JOIN_LINE}
+                        {say(JOIN_LINE)}
                     </Text>
                     {view.warning === null ? null : (
                         <Banner tone="warning" testID="invite-same-name">
-                            {view.warning}
+                            {say(view.warning)}
                         </Banner>
                     )}
-                    <Button label="Join" onPress={() => invite.join()} testID="invite-join" />
+                    <Button label={say(gettingIn('invite.join'))} onPress={() => invite.join()} testID="invite-join" />
                     {cancel}
                 </>
             );
@@ -146,9 +160,9 @@ function Body({ view, close }: { view: InviteView; close: () => void }) {
         case 'signing-in':
             return (
                 <>
-                    <Title>{`Joining ${view.name}`}</Title>
+                    <Title>{gettingIn('invite.joining', { name: view.name })}</Title>
                     <WorkspaceHost host={view.host} testID="invite-host" />
-                    <ActivityIndicator accessibilityLabel="Signing in" testID="invite-busy" />
+                    <ActivityIndicator accessibilityLabel={say(gettingIn('actions.signing-in'))} testID="invite-busy" />
                 </>
             );
         case 'commit-question': {
@@ -158,17 +172,17 @@ function Body({ view, close }: { view: InviteView; close: () => void }) {
                     <Title>{copy.title}</Title>
                     <WorkspaceHost host={view.host} testID="invite-host" />
                     <Text variant="subheadline" tone="muted" className="text-center">
-                        {copy.message}
+                        {say(copy.message)}
                     </Text>
                     {/* Cancel is the default: first, and the primary button. */}
                     <Button
-                        label={copy.cancel}
+                        label={say(copy.cancel)}
                         onPress={() => invite.answerCommit(false)}
                         testID="invite-commit-cancel"
                     />
                     <Button
                         variant="destructive"
-                        label={copy.confirm}
+                        label={say(copy.confirm)}
                         onPress={() => invite.answerCommit(true)}
                         testID="invite-commit-confirm"
                     />
@@ -176,20 +190,26 @@ function Body({ view, close }: { view: InviteView; close: () => void }) {
             );
         }
         case 'signed-in':
-            return <ActivityIndicator accessibilityLabel="Signed in" testID="invite-busy" />;
+            return <ActivityIndicator accessibilityLabel={say(gettingIn('actions.signed-in'))} testID="invite-busy" />;
         case 'ended':
             return (
                 <>
-                    <Title>{view.name === '' ? 'Can’t open this invite' : `Join ${view.name}`}</Title>
+                    <Title>{view.name === '' ? CANT_OPEN : gettingIn('invite.join-name', { name: view.name })}</Title>
                     <WorkspaceHost host={view.host} testID="invite-host" />
                     <Problem line={view.line} detail={null} />
-                    <Button variant="secondary" label="Close" onPress={close} testID="invite-close" />
+                    <Button
+                        variant="secondary"
+                        label={say(gettingIn('actions.close'))}
+                        onPress={close}
+                        testID="invite-close"
+                    />
                 </>
             );
     }
 }
 
 function PasswordForm({ view, close }: { view: Extract<InviteView, { step: 'password' }>; close: () => void }) {
+    const say = useSay();
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
     const [repeat, setRepeat] = useState('');
@@ -201,11 +221,11 @@ function PasswordForm({ view, close }: { view: Extract<InviteView, { step: 'pass
             <Title>{PASSWORD_TITLE}</Title>
             <WorkspaceHost host={view.host} testID="invite-host" />
             <Text variant="subheadline" tone="muted" className="text-center" testID="invite-password-line">
-                {PASSWORD_LINE}
+                {say(PASSWORD_LINE)}
             </Text>
             <Field
-                label="Email"
-                hint={EMAIL_HINT}
+                label={say(gettingIn('actions.email'))}
+                hint={say(EMAIL_HINT)}
                 value={email}
                 onChangeText={setEmail}
                 keyboardType="email-address"
@@ -221,7 +241,7 @@ function PasswordForm({ view, close }: { view: Extract<InviteView, { step: 'pass
             />
             <Field
                 ref={passwordField}
-                label="New password"
+                label={say(gettingIn('invite.new-password'))}
                 value={password}
                 onChangeText={setPassword}
                 secureTextEntry
@@ -238,7 +258,7 @@ function PasswordForm({ view, close }: { view: Extract<InviteView, { step: 'pass
             />
             <Field
                 ref={repeatField}
-                label="Repeat the password"
+                label={say(gettingIn('invite.repeat-password'))}
                 value={repeat}
                 onChangeText={setRepeat}
                 secureTextEntry
@@ -254,29 +274,30 @@ function PasswordForm({ view, close }: { view: Extract<InviteView, { step: 'pass
             />
             <Problem line={view.line} detail={view.detail} />
             <Button
-                label="Set password and join"
+                label={say(gettingIn('invite.submit'))}
                 onPress={submit}
                 busy={view.busy}
                 disabled={email.trim() === '' || password === '' || repeat === ''}
                 testID="invite-submit"
             />
-            {view.busy ? null : <Button variant="ghost" label="Cancel" onPress={close} testID="invite-cancel" />}
+            {view.busy ? null : <Button variant="ghost" label={say(CANCEL)} onPress={close} testID="invite-cancel" />}
         </>
     );
 }
 
 function SignInAgain({ view, close }: { view: Extract<InviteView, { step: 'sign-in' }>; close: () => void }) {
+    const say = useSay();
     const [email, setEmail] = useState(view.email);
     return (
         <>
-            <Title>{`Join ${view.name}`}</Title>
+            <Title>{gettingIn('invite.join-name', { name: view.name })}</Title>
             <WorkspaceHost host={view.host} testID="invite-host" />
             <Text variant="subheadline" tone="muted" className="text-center">
-                {PASSWORD_SET_LINE}
+                {say(PASSWORD_SET_LINE)}
             </Text>
             <Field
-                label="Email"
-                hint={EMAIL_HINT}
+                label={say(gettingIn('actions.email'))}
+                hint={say(EMAIL_HINT)}
                 value={email}
                 onChangeText={setEmail}
                 keyboardType="email-address"
@@ -290,12 +311,12 @@ function SignInAgain({ view, close }: { view: Extract<InviteView, { step: 'sign-
             />
             <Problem line={view.line} detail={view.detail} />
             <Button
-                label="Sign in"
+                label={say(gettingIn('actions.sign-in'))}
                 onPress={() => invite.signIn(email)}
                 disabled={email.trim() === ''}
                 testID="invite-sign-in"
             />
-            <Button variant="ghost" label="Cancel" onPress={close} testID="invite-cancel" />
+            <Button variant="ghost" label={say(CANCEL)} onPress={close} testID="invite-cancel" />
         </>
     );
 }

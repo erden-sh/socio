@@ -52,6 +52,7 @@ import {
 } from '../src/net/sign-in-codes';
 
 import { launch, phone, type Phone, sha256 } from './helpers/store';
+import { en, says } from './helpers/words';
 import {
     answer,
     cookieValue,
@@ -291,15 +292,15 @@ describe('the view models', () => {
         expect(codeChannel(manifest('telegram'))).toBe('telegram');
         expect(codeChannel(manifest(null))).toBeNull();
         expect(codeChannel(null)).toBeNull();
-        expect(codeButtonLabel('email')).toBe('Email me a code');
-        expect(codeButtonLabel('telegram')).toBe('Send a code to my Telegram');
-        expect(codeStepTitle('email')).toBe('Enter the code we sent to your email');
-        expect(codeStepTitle('telegram')).toBe('Enter the code we sent to your Telegram');
+        expect(en(codeButtonLabel('email'))).toBe('Email me a code');
+        expect(en(codeButtonLabel('telegram'))).toBe('Send a code to my Telegram');
+        expect(en(codeStepTitle('email'))).toBe('Enter the code we sent to your email');
+        expect(en(codeStepTitle('telegram'))).toBe('Enter the code we sent to your Telegram');
     });
 
     it('never says whether the email has an account', () => {
         for (const channel of ['email', 'telegram'] as const) {
-            expect(codeSentLine(channel, 'person@example.test')).toMatch(
+            expect(en(codeSentLine(channel, 'person@example.test'))).toMatch(
                 /^If person@example\.test has an account here/,
             );
         }
@@ -312,9 +313,9 @@ describe('the view models', () => {
         expect(readCodeField('ABCD-EFG')).toEqual({ code: null, hint: null });
         expect(readCodeField('')).toEqual({ code: null, hint: null });
         // Symbols codes never use say so; too long says the length.
-        expect(readCodeField('ABCD-EFG0').hint).toMatch(/never use 0, 1, I, L, O or U/);
-        expect(readCodeField('ABCD-EFGO').hint).toMatch(/never use/);
-        expect(readCodeField('ABCD-EFGHJ').hint).toBe('A code has 8 letters and digits.');
+        expect(en(readCodeField('ABCD-EFG0').hint)).toMatch(/never use 0, 1, I, L, O or U/);
+        expect(en(readCodeField('ABCD-EFGO').hint)).toMatch(/never use/);
+        expect(en(readCodeField('ABCD-EFGHJ').hint)).toBe('A code has 8 letters and digits.');
     });
 
     it('submits on the last symbol or a paste, once per code, with no button (owner, 2026-11-26)', () => {
@@ -336,10 +337,10 @@ describe('the view models', () => {
 
     it('says the tries left after a wrong code', () => {
         expect(CODE_TRIES).toBe(5);
-        expect(codeWrongLine(1)).toBe('That code isn’t right. 4 tries left.');
-        expect(codeWrongLine(4)).toBe('That code isn’t right. 1 try left.');
-        expect(codeWrongLine(5)).toMatch(/last try\. Ask for a new code/);
-        expect(codeWrongLine(9)).toMatch(/last try/);
+        expect(en(codeWrongLine(1))).toBe('That code isn’t right. 4 tries left.');
+        expect(en(codeWrongLine(4))).toBe('That code isn’t right. 1 try left.');
+        expect(en(codeWrongLine(5))).toMatch(/last try\. Ask for a new code/);
+        expect(en(codeWrongLine(9))).toMatch(/last try/);
     });
 
     it('keeps the server’s count of tries', () => {
@@ -355,8 +356,8 @@ describe('the view models', () => {
         expect(sendAgainSeconds(T0, T0 + 3_600_000)).toBe(0);
         // A clock that went back waits the whole minute.
         expect(sendAgainSeconds(T0, T0 - 5_000)).toBe(60);
-        expect(sendAgainLabel(42)).toBe('Send again in 42 s');
-        expect(sendAgainLabel(0)).toBe('Send again');
+        expect(en(sendAgainLabel(42))).toBe('Send again in 42 s');
+        expect(en(sendAgainLabel(0))).toBe('Send again');
     });
 
     it('words each refusal, and starts over for every dead request', () => {
@@ -370,18 +371,18 @@ describe('the view models', () => {
         expect(codeRefusal(problem('wrong-variant'))).toEqual({ line: CODE_WRONG_APP, startOver: true });
         expect(codeRefusal(problem('not-authorized'))).toEqual({ line: CODE_UNREACHED, startOver: true });
         expect(codeRefusal(problem('sheet-off'))).toEqual({ line: CODE_METHOD_OFF, startOver: true });
-        expect(codeRefusal(problem('deactivated'))).toEqual({ line: DEACTIVATED_MESSAGE, startOver: true });
+        expect(codeRefusal(problem('deactivated'))).toEqual({ line: says(DEACTIVATED_MESSAGE), startOver: true });
         // Waiting, no answer or a failing server keep the request.
         expect(codeRefusal(problem('rate-limited'))).toEqual({
-            line: 'Too many tries. Wait 30 seconds, then try again.',
+            line: says('Too many tries. Wait 30 seconds, then try again.'),
             startOver: false,
         });
         expect(codeRefusal(problem('unreachable')).startOver).toBe(false);
         expect(codeRefusal(problem('server-error')).startOver).toBe(false);
-        expect(codeRequestLine({ kind: 'rate-limited', status: 429, retryAfterSeconds: null })).toBe(
+        expect(en(codeRequestLine({ kind: 'rate-limited', status: 429, retryAfterSeconds: null }))).toBe(
             'Too many codes asked for. Wait a few minutes, then try again.',
         );
-        expect(codeRequestLine({ kind: 'rate-limited', status: 429, retryAfterSeconds: 120 })).toBe(
+        expect(en(codeRequestLine({ kind: 'rate-limited', status: 429, retryAfterSeconds: 120 }))).toBe(
             'Too many codes asked for. Wait 2 minutes, then try again.',
         );
     });
@@ -568,7 +569,7 @@ describe('redeeming', () => {
             arrange: (context: Awaited<ReturnType<typeof setUp>>) => void;
             email?: string;
             kind: SignInProblem['kind'];
-            line: string;
+            line: unknown;
         }> = [
             { arrange: ({ clock }) => (clock.now += SIGN_IN_CODE_MS - 1), kind: 'code-expired', line: CODE_EXPIRED },
             {
@@ -577,7 +578,12 @@ describe('redeeming', () => {
                 line: CODE_UNREACHED,
             },
             { arrange: ({ server }) => (server.refuse.next = 'method_off'), kind: 'sheet-off', line: CODE_METHOD_OFF },
-            { arrange: () => undefined, email: 'cy@example.test', kind: 'deactivated', line: DEACTIVATED_MESSAGE },
+            {
+                arrange: () => undefined,
+                email: 'cy@example.test',
+                kind: 'deactivated',
+                line: says(DEACTIVATED_MESSAGE),
+            },
         ];
         for (const entry of cases) {
             const context = await setUp();
@@ -594,7 +600,7 @@ describe('redeeming', () => {
             const result = await redeem(context.flow, code);
             const problem = problemOf(result);
             expect(problem?.kind).toBe(entry.kind);
-            expect(codeRefusal(problem!).line).toBe(entry.line);
+            expect(codeRefusal(problem!).line).toEqual(entry.line);
             expect(result.kind === 'outcome' && result.startOver).toBe(true);
             expect(device.keychain.has(CODE_PENDING_KEY)).toBe(false);
             rmSync(device.root, { recursive: true, force: true });

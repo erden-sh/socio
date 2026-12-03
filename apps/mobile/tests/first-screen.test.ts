@@ -16,6 +16,8 @@ import {
 import type { ProbeResult } from '../src/net/probe';
 import { probeCopy } from '../src/net/probe-copy';
 
+import { en } from './helpers/words';
+
 // Add workspace's first screen: its words, the Get the app link (`w`) read back for this
 // build only, held until the gate shows the screen (a cold start included), then the host checked
 // as a typed address and probed, landing on Confirm with the workspace filled in.
@@ -52,20 +54,20 @@ const ALL_WORDS = [
     FIRST_SCREEN_COPY.checking,
     FIRST_SCREEN_COPY.failure,
     ...FIRST_SCREEN_COPY.ways.flatMap((way) => [way.title, way.detail]),
-];
+].map((line) => en(line));
 
 describe('the first screen’s view model and words', () => {
     it('offers the invite, the QR code, then the address, and the QR code (the scanner) and the address are buttons', () => {
         const view = firstScreenView({ adding: false, testBuild: false, link: null });
-        expect(view.title).toBe('Add a workspace');
+        expect(en(view.title)).toBe('Add a workspace');
         expect(view.ways.map((way) => way.id)).toEqual(['invite', 'qr', 'address']);
-        expect(view.ways.map((way) => way.title)).toEqual([
+        expect(view.ways.map((way) => en(way.title))).toEqual([
             'Open your invite link',
             'Scan the QR code from Socio on a computer',
             'Enter your workspace address',
         ]);
-        expect(view.ways[0]?.detail).toBe('Your admin sent it to you. Open it on this device.');
-        expect(view.ways[1]?.detail).toBe('On Socio, choose Get the app, or Add a device to sign in at once.');
+        expect(en(view.ways[0]?.detail)).toBe('Your admin sent it to you. Open it on this device.');
+        expect(en(view.ways[1]?.detail)).toBe('On Socio, choose Get the app, or Add a device to sign in at once.');
         expect(view.ways.map((way) => way.pressable)).toEqual([false, true, true]);
         expect(view.ways.map((way) => way.testID)).toEqual([
             'first-screen-invite',
@@ -89,18 +91,19 @@ describe('the first screen’s view model and words', () => {
             expect(words).not.toMatch(/phone/i);
             expect(words.length).toBeLessThanOrEqual(90);
         }
-        expect(FIRST_SCREEN_COPY.ways[0]?.detail).toMatch(/device/);
+        expect(en(FIRST_SCREEN_COPY.ways[0]?.detail)).toMatch(/device/);
     });
 
     it('shows a link’s host while it is checked, then its refusal, with the detail in test builds only', () => {
         expect(
             firstScreenView({ adding: false, testBuild: false, link: { step: 'checking', host: HOST } }).link,
-        ).toEqual({ host: HOST, busy: true, line: 'Finding your workspace…', detail: null });
-        const refused = { step: 'refused', host: HOST, line: 'No.', detail: 'HTTP 404' } as const;
+        ).toEqual({ host: HOST, busy: true, line: FIRST_SCREEN_COPY.checking, detail: null });
+        expect(en(FIRST_SCREEN_COPY.checking)).toBe('Finding your workspace…');
+        const refused = { step: 'refused', host: HOST, line: probeCopy('not-socio'), detail: 'HTTP 404' } as const;
         expect(firstScreenView({ adding: false, testBuild: false, link: refused }).link).toEqual({
             host: HOST,
             busy: false,
-            line: 'No.',
+            line: probeCopy('not-socio'),
             detail: null,
         });
         expect(firstScreenView({ adding: false, testBuild: true, link: refused }).link?.detail).toBe('HTTP 404');

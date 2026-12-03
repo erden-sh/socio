@@ -1,4 +1,3 @@
-import { DEACTIVATED_MESSAGE } from '@socio/shared/auth';
 import {
     type AppVariant,
     codeRequestAnswerSchema,
@@ -10,13 +9,15 @@ import {
     type WorkspaceManifest,
 } from '@socio/shared/device-sign-in';
 
+import { gettingIn, waitValues, type Words } from '../i18n/words';
+
 import { createAuthedFetch } from './authed-fetch';
 import { memoryJarStore, openCookieJar } from './cookie-jar';
 import { AbortedError, NetworkError } from './errors';
 import type { FetchFunction } from './fetch-function';
 import { readJson, readText } from './read-body';
 import type { SignInProblem } from './sign-in';
-import { INVALID_EMAIL, SERVER_ERROR, signInCopy, UNREACHABLE, waitText } from './sign-in-copy';
+import { DEACTIVATED, INVALID_EMAIL, SERVER_ERROR, signInCopy, UNREACHABLE } from './sign-in-copy';
 
 // Sign-in codes by email or Telegram, the parts with no React Native: the request for a code, the
 // code's link read back, and the view models the SignInCode screen draws from. src/data/code-flow.ts
@@ -53,27 +54,20 @@ export function codeChannel(manifest: WorkspaceManifest | null): CodeChannel | n
 }
 
 /** The SignIn screen's button for a channel. */
-export const codeButtonLabel = (channel: CodeChannel) =>
-    channel === 'email' ? 'Email me a code' : 'Send a code to my Telegram';
+export const codeButtonLabel = (channel: CodeChannel) => gettingIn('code.button', { context: channel });
 
 /** The email step's line under the field. */
-export const codeEmailHint = (channel: CodeChannel) =>
-    channel === 'email'
-        ? 'Enter the email you use for this workspace. We’ll send a code to it.'
-        : 'Enter the email you use for this workspace. We’ll send a code to the Telegram linked to it.';
+export const codeEmailHint = (channel: CodeChannel) => gettingIn('code.email-hint', { context: channel });
 
 /** The code step's title. */
-export const codeStepTitle = (channel: CodeChannel) =>
-    channel === 'email' ? 'Enter the code we sent to your email' : 'Enter the code we sent to your Telegram';
+export const codeStepTitle = (channel: CodeChannel) => gettingIn('code.step-title', { context: channel });
 
 /**
  * The code step's line: never whether the email has an account (the server answers the same either way),
  * only that a code went if it does.
  */
-export function codeSentLine(channel: CodeChannel, email: string): string {
-    return channel === 'email'
-        ? `If ${email} has an account here, a code is on its way to it. It works for 15 minutes.`
-        : `If ${email} has an account here with Telegram linked, a code is on its way to your Telegram. It works for 15 minutes.`;
+export function codeSentLine(channel: CodeChannel, email: string): Words {
+    return gettingIn('code.sent', { context: channel, email });
 }
 
 /** Whole seconds before "Send again" may be pressed, 0 once it may. A clock that went back waits the full minute. */
@@ -86,12 +80,13 @@ export function sendAgainSeconds(sentAt: number, now: number): number {
 }
 
 /** "Send again", or "Send again in 42 s" while it waits. */
-export const sendAgainLabel = (seconds: number) => (seconds > 0 ? `Send again in ${seconds} s` : 'Send again');
+export const sendAgainLabel = (seconds: number) =>
+    seconds > 0 ? gettingIn('code.send-again-in', { count: seconds }) : gettingIn('code.send-again');
 
 /** What the code field holds: the code in its canonical form once it is one, and a hint when it can't be. */
 export interface CodeField {
     readonly code: string | null;
-    readonly hint: string | null;
+    readonly hint: Words | null;
 }
 
 /** The code's boxes on the screen: 4 – 4, as the code is written (ABCD-EFGH). */
@@ -99,7 +94,7 @@ export const SIGN_IN_CODE_GROUPS: readonly number[] = [SIGN_IN_CODE_LENGTH / 2, 
 
 /** The line under the boxes until the code has a problem. */
 /** Its dash doesn't break (U+2011), so the example never wraps in two. */
-export const CODE_FIELD_HINT = 'Type or paste the 8 letters and digits, like ABCD\u2011EFGH.';
+export const CODE_FIELD_HINT = gettingIn('code.field-hint');
 
 /** Symbols the codes never use, because they look like others. */
 const LOOK_ALIKES = /[01ILOU]/i;
@@ -112,10 +107,10 @@ export function readCodeField(text: string): CodeField {
     }
     const bare = text.replace(/[\s-]/g, '');
     if (bare.length >= SIGN_IN_CODE_LENGTH && LOOK_ALIKES.test(bare)) {
-        return { code: null, hint: 'Codes never use 0, 1, I, L, O or U. Check the code and try again.' };
+        return { code: null, hint: gettingIn('code.look-alikes') };
     }
     if (bare.length > SIGN_IN_CODE_LENGTH) {
-        return { code: null, hint: `A code has ${SIGN_IN_CODE_LENGTH} letters and digits.` };
+        return { code: null, hint: gettingIn('code.too-long', { count: SIGN_IN_CODE_LENGTH }) };
     }
     return { code: null, hint: null };
 }
@@ -139,31 +134,28 @@ export const CODE_TRIES = 5;
  * A wrong code: the field is cleared and this says so, with the tries this screen knows are left
  * (counted from the wrong answers it saw for this request; the server's 429 `too_many` ends it).
  */
-export function codeWrongLine(wrong: number): string {
+export function codeWrongLine(wrong: number): Words {
     const left = Math.max(0, CODE_TRIES - wrong);
-    if (left === 0) {
-        return 'That code isn’t right, and it was the last try. Ask for a new code.';
-    }
-    return `That code isn’t right. ${left === 1 ? '1 try' : `${left} tries`} left.`;
+    return left === 0 ? gettingIn('code.wrong-last') : gettingIn('code.wrong-left', { count: left });
 }
 
 /** What the screen does with a refused redeem: its line, and whether the request is dead (start over). */
 export interface CodeRefusal {
-    readonly line: string;
+    readonly line: Words;
     /** The request can't sign in any more: the screen goes back to the email, which asks for a new code. */
     readonly startOver: boolean;
 }
 
-export const CODE_WRONG = 'That code isn’t right. Check it and try again.';
-export const CODE_EXPIRED = 'That code has expired. Ask for a new one.';
-export const CODE_WRONG_APP = 'That code was asked for by another Socio app on this device. Ask for a new one here.';
-export const CODE_UNREACHED = 'That code can’t sign you in any more. Ask for a new one.';
-export const CODE_METHOD_OFF =
-    'Signing in with a code is turned off for this workspace now. Go back and sign in another way, or ask your admin.';
+export const CODE_WRONG = gettingIn('code.wrong');
+export const CODE_EXPIRED = gettingIn('code.expired');
+export const CODE_WRONG_APP = gettingIn('code.wrong-app');
+export const CODE_UNREACHED = gettingIn('code.unreached');
+export const CODE_METHOD_OFF = gettingIn('code.method-off');
 /** The pending request is gone (used, past its 15 minutes, or never on this device). */
-export const CODE_REQUEST_GONE = 'That sign-in has expired. Ask for a new code.';
+export const CODE_REQUEST_GONE = gettingIn('code.request-gone');
+/** "A few minutes" when the server didn't say how long. */
 export const CODE_TOO_MANY_REQUESTS = (seconds: number | null) =>
-    `Too many codes asked for. Wait ${seconds === null ? 'a few minutes' : waitText(seconds)}, then try again.`;
+    gettingIn('code.too-many-requests', waitValues(seconds));
 
 /**
  * The line for a refused redeem, and whether it starts over. A wrong code keeps the request (it has
@@ -185,7 +177,7 @@ export function codeRefusal(problem: SignInProblem): CodeRefusal {
         case 'sheet-off':
             return { line: CODE_METHOD_OFF, startOver: true };
         case 'deactivated':
-            return { line: DEACTIVATED_MESSAGE, startOver: true };
+            return { line: DEACTIVATED, startOver: true };
         default:
             return { line: signInCopy(problem).message, startOver: false };
     }
@@ -205,7 +197,7 @@ export type CodeRequestResult =
     | { readonly ok: false; readonly problem: CodeRequestProblem };
 
 /** The line for a code that wasn't sent. */
-export function codeRequestLine(problem: CodeRequestProblem): string {
+export function codeRequestLine(problem: CodeRequestProblem): Words {
     switch (problem.kind) {
         case 'invalid-email':
             return INVALID_EMAIL;

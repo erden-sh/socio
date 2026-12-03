@@ -44,6 +44,12 @@ export interface AuthSession {
  */
 export const DEACTIVATED_MESSAGE = 'This account is deactivated. Ask an admin to reactivate it.';
 
+/**
+ * DEACTIVATED_MESSAGE as an @socio/i18n key, for a client that shows it in the person's language
+ * (`t(DEACTIVATED_KEY)`): `common:deactivated`, whose en-US words are DEACTIVATED_MESSAGE.
+ */
+export const DEACTIVATED_KEY = 'common:deactivated';
+
 /** A sign-in account as admins manage it (`/api/accounts`). */
 export interface Account {
     /** The Better Auth user id. */

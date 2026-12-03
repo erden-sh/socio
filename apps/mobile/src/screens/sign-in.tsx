@@ -10,6 +10,8 @@ import { characterFor } from '@socio/shared/mascot';
 import type { SheetStart } from '../data/sheet-sign-ins';
 import type { SignInOutcome } from '../data/sign-in-flow';
 import type { NativeFailure, SocialSignInOutcome } from '../data/social-sign-in';
+import { useSay } from '../i18n/use-t';
+import { gettingIn, type Words } from '../i18n/words';
 import { routeInVariant } from '../navigation/routes';
 import { AbortedError } from '../net/errors';
 import { signInManifest, signInWays } from '../net/sheet-sign-in';
@@ -82,46 +84,54 @@ export type SignInParams = ConfirmWorkspaceParams;
 /** This build is a test build (development or preview). */
 const TEST_BUILD = routeInVariant('Diagnostics', BUILD_VARIANT);
 
-export const COMMIT_FAILED = "Couldn't finish signing in on this phone. Try again.";
+export const COMMIT_FAILED = gettingIn('sign-in.commit-failed');
 
 /** The sheet couldn't open or come back (the sheet's `failed`). */
-export const SHEET_FAILED = "Socio couldn't open the sign-in window. Try again.";
+export const SHEET_FAILED = gettingIn('sign-in.sheet-failed');
 /** The sheet came back, but its sign-in was no longer waiting (expired, or not this sign-in's). */
-export const SHEET_NOT_FINISHED = "That sign-in didn't finish. Try again.";
+export const SHEET_NOT_FINISHED = gettingIn('sign-in.not-finished');
 
 /** This build has no sheet after all (a Personal Team build). */
-export const SHEET_UNAVAILABLE =
-    "This version of Socio can't open the sign-in window. Use the web for now: the button opens it in your browser.";
+export const SHEET_UNAVAILABLE = gettingIn('sign-in.sheet-unavailable');
 /** The workspace offers nothing this build can carry out. */
-export const NO_WAY_IN =
-    "This workspace's sign-in isn't available in this version of Socio. Use it on the web for now: the button opens it in your browser.";
+export const NO_WAY_IN = gettingIn('sign-in.no-way-in');
 
+const OPEN_IN_BROWSER = gettingIn('actions.open-in-browser');
+
+/** A line said in the person's language (`useSay`'s). */
+export type Say = (line: Words) => string;
+
+/** What the screen shows for an outcome that didn't sign in; `line` null when nothing shows (a Cancel). */
 export interface Shown {
-    readonly line: string;
+    readonly line: Words | null;
     readonly detail: string | null;
     readonly openWeb: boolean;
 }
 
 /** Asks before another person's copy is removed; resolves true on confirm. Cancel, back and a tap outside are Cancel. */
-function confirmOtherPerson(unsent: number | null): Promise<boolean> {
+function confirmOtherPerson(unsent: number | null, say: Say): Promise<boolean> {
     const copy = otherPersonCopy(unsent);
     return new Promise((resolve) => {
         Alert.alert(
-            copy.title,
-            copy.message,
+            say(copy.title),
+            say(copy.message),
             [
-                { text: copy.cancel, style: 'cancel', onPress: () => resolve(false) },
-                { text: copy.confirm, style: 'destructive', onPress: () => resolve(true) },
+                { text: say(copy.cancel), style: 'cancel', onPress: () => resolve(false) },
+                { text: say(copy.confirm), style: 'destructive', onPress: () => resolve(true) },
             ],
             { cancelable: true, onDismiss: () => resolve(false) },
         );
     });
 }
 
-/** What the screen shows for an outcome that didn't sign in; null once signed in. `line` words a refusal (the sign-in codes' own words). */
+/**
+ * What the screen shows for an outcome that didn't sign in; null once signed in. `line` words a
+ * refusal (the sign-in codes' own words); `say` words the another-person question.
+ */
 export async function settle(
     outcome: SignInOutcome,
-    line: (problem: SignInProblem) => string = (problem) => signInCopy(problem).message,
+    say: Say,
+    line: (problem: SignInProblem) => Words = (problem) => signInCopy(problem).message,
 ): Promise<Shown | null> {
     switch (outcome.kind) {
         case 'committed':
@@ -142,11 +152,11 @@ export async function settle(
             };
         }
         case 'other-person':
-            if (await confirmOtherPerson(outcome.unsent)) {
-                return settle(await outcome.confirm(), line);
+            if (await confirmOtherPerson(outcome.unsent, say)) {
+                return settle(await outcome.confirm(), say, line);
             }
             await outcome.cancel();
-            return { line: '', detail: null, openWeb: false };
+            return { line: null, detail: null, openWeb: false };
         case 'unfinished':
             return { line: UNFINISHED, detail: null, openWeb: false };
         case 'commit-failed':
@@ -190,7 +200,7 @@ export function nativeShown(provider: SocialProvider, failure: NativeFailure): S
 }
 
 /** What the screen shows after Google or Apple, or null for nothing (signed in, the person's Cancel). */
-async function socialShown(provider: SocialProvider, outcome: SocialSignInOutcome): Promise<Shown | null> {
+async function socialShown(provider: SocialProvider, outcome: SocialSignInOutcome, say: Say): Promise<Shown | null> {
     switch (outcome.kind) {
         case 'cancelled':
             return null;
@@ -208,7 +218,7 @@ async function socialShown(provider: SocialProvider, outcome: SocialSignInOutcom
             };
         }
         case 'signed':
-            return settle(outcome.outcome, (problem) => socialSignInLine(provider, problem));
+            return settle(outcome.outcome, say, (problem) => socialSignInLine(provider, problem));
         case 'email-code':
             // The code screen opens; nothing shows here.
             return null;
@@ -218,6 +228,7 @@ async function socialShown(provider: SocialProvider, outcome: SocialSignInOutcom
 export function SignInScreen({ route }: StaticScreenProps<SignInParams>) {
     const { origin, host, name, logo, methods } = route.params;
     const navigation = useNavigation();
+    const say = useSay();
     const [manifest, setManifest] = useState<WorkspaceManifest | null>(route.params.manifest ?? null);
     const ways = signInWays(manifest, HAS_SHEET);
     const sheet = ways.includes('sheet');
@@ -271,7 +282,10 @@ export function SignInScreen({ route }: StaticScreenProps<SignInParams>) {
         setShownBySocial(false);
         let next: Shown | null;
         try {
-            next = await settle(await signIn({ origin, email, password: secret, logo, manifest, signal: own.signal }));
+            next = await settle(
+                await signIn({ origin, email, password: secret, logo, manifest, signal: own.signal }),
+                say,
+            );
         } catch (error) {
             if (error instanceof AbortedError || own.signal.aborted) {
                 return;
@@ -283,7 +297,7 @@ export function SignInScreen({ route }: StaticScreenProps<SignInParams>) {
             return;
         }
         setBusy(false);
-        setShown(next !== null && next.line === '' ? null : next);
+        setShown(next?.line == null ? null : next);
     };
 
     const continueInSheet = async () => {
@@ -330,7 +344,7 @@ export function SignInScreen({ route }: StaticScreenProps<SignInParams>) {
                 testAccount: testAccountOf(testAccount),
             });
             codeSent = outcome.kind === 'email-code';
-            next = await socialShown(provider, outcome);
+            next = await socialShown(provider, outcome, say);
         } catch (error) {
             if (error instanceof AbortedError || own.signal.aborted) {
                 return;
@@ -343,7 +357,7 @@ export function SignInScreen({ route }: StaticScreenProps<SignInParams>) {
         }
         setBusy(false);
         setSocialBusy(null);
-        setShown(next !== null && next.line === '' ? null : next);
+        setShown(next?.line == null ? null : next);
         if (codeSent) {
             // The challenge waits in memory (platform/social-sign-in.ts); the params carry only the host.
             navigation.navigate('SocialCode', { origin, host });
@@ -353,13 +367,13 @@ export function SignInScreen({ route }: StaticScreenProps<SignInParams>) {
     // A Google or Apple refusal shows under its buttons, the other ways' with the form.
     const problemView = (
         <>
-            {shown === null ? null : (
+            {shown?.line == null ? null : (
                 <Banner
                     tone="error"
                     testID="sign-in-problem"
-                    action={shown.openWeb ? { label: 'Open in browser', onPress: openWeb } : undefined}
+                    action={shown.openWeb ? { label: say(OPEN_IN_BROWSER), onPress: openWeb } : undefined}
                 >
-                    {shown.line}
+                    {say(shown.line)}
                 </Banner>
             )}
             {shown?.detail == null ? null : (
@@ -377,7 +391,7 @@ export function SignInScreen({ route }: StaticScreenProps<SignInParams>) {
     const sheetButton = (
         <View className="self-stretch">
             <Button
-                label={sheetButtonLabel(manifest?.methods)}
+                label={say(sheetButtonLabel(manifest?.methods))}
                 icon={sheetFirst ? 'key-round' : undefined}
                 onPress={() => void continueInSheet()}
                 busy={busy && socialBusy === null}
@@ -393,10 +407,10 @@ export function SignInScreen({ route }: StaticScreenProps<SignInParams>) {
                     <LocalAvatar character={characterFor()} size={LOCAL_ART_MAX} testID="sign-in-local" />
                 )}
                 <Text accessibilityRole="header" variant="heading" className="text-center">
-                    {WELCOME_HEADLINE}
+                    {say(WELCOME_HEADLINE)}
                 </Text>
                 <Text variant="subheadline" tone="muted" className="text-center" testID="sign-in-welcome-line">
-                    {welcomeLine(name)}
+                    {say(welcomeLine(name))}
                 </Text>
             </View>
             <WorkspaceHost host={host} testID="sign-in-host" />
@@ -412,7 +426,7 @@ export function SignInScreen({ route }: StaticScreenProps<SignInParams>) {
                 <View className="self-stretch">
                     <Button
                         variant={password || sheet ? 'secondary' : 'primary'}
-                        label={codeButtonLabel(channel)}
+                        label={say(codeButtonLabel(channel))}
                         onPress={() =>
                             navigation.navigate('SignInCode', { origin, host, name, logo, methods, manifest, channel })
                         }
@@ -425,8 +439,8 @@ export function SignInScreen({ route }: StaticScreenProps<SignInParams>) {
             {TEST_ACCOUNTS && showsTestAccount(manifest) ? (
                 // Development builds only: a made-up account stands in for Google and Apple (e2e/fake-cloud.mjs).
                 <Field
-                    label="Test account (development)"
-                    hint="Leave empty for the phone's own Google or Apple sign-in."
+                    label={say(gettingIn('sign-in.test-account.label'))}
+                    hint={say(gettingIn('sign-in.test-account.hint'))}
                     value={testAccount}
                     onChangeText={setTestAccount}
                     autoCapitalize="none"
@@ -437,13 +451,13 @@ export function SignInScreen({ route }: StaticScreenProps<SignInParams>) {
             ) : null}
             {buttonsAbove && password ? (
                 <Text variant="subheadline" tone="muted" className="text-center" testID="sign-in-or">
-                    or
+                    {say(gettingIn('sign-in.or'))}
                 </Text>
             ) : null}
             {password ? (
                 <>
                     <Field
-                        label="Email"
+                        label={say(gettingIn('actions.email'))}
                         value={email}
                         onChangeText={setEmail}
                         keyboardType="email-address"
@@ -459,7 +473,7 @@ export function SignInScreen({ route }: StaticScreenProps<SignInParams>) {
                     />
                     <Field
                         ref={passwordField}
-                        label="Password"
+                        label={say(gettingIn('sign-in.password'))}
                         value={secret}
                         onChangeText={setSecret}
                         secureTextEntry
@@ -475,14 +489,14 @@ export function SignInScreen({ route }: StaticScreenProps<SignInParams>) {
                 </>
             ) : null}
             {ways.length === 0 && social.length === 0 ? (
-                <Banner tone="error" testID="sign-in-no-way" action={{ label: 'Open in browser', onPress: openWeb }}>
-                    {NO_WAY_IN}
+                <Banner tone="error" testID="sign-in-no-way" action={{ label: say(OPEN_IN_BROWSER), onPress: openWeb }}>
+                    {say(NO_WAY_IN)}
                 </Banner>
             ) : null}
             {shownBySocial ? null : problemView}
             {password ? (
                 <Button
-                    label="Sign in"
+                    label={say(gettingIn('actions.sign-in'))}
                     onPress={() => void submit()}
                     busy={busy && socialBusy === null}
                     disabled={email.trim() === '' || secret === ''}
@@ -490,10 +504,15 @@ export function SignInScreen({ route }: StaticScreenProps<SignInParams>) {
                 />
             ) : null}
             {footer.forgot ? (
-                <Button variant="ghost" label="Forgot password?" onPress={openWeb} testID="sign-in-forgot" />
+                <Button
+                    variant="ghost"
+                    label={say(gettingIn('sign-in.forgot'))}
+                    onPress={openWeb}
+                    testID="sign-in-forgot"
+                />
             ) : null}
             <Text variant="footnote" tone="muted" className="text-center" testID="sign-in-invite">
-                {footer.newcomer}
+                {say(footer.newcomer)}
             </Text>
             <PrivacyLink testID="sign-in-privacy" />
         </Screen>

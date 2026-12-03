@@ -1,3 +1,5 @@
+import { gettingIn, type Words } from '../i18n/words';
+
 import type { ProbeProblem } from './probe';
 
 // What the add-workspace screen says for each probe problem:
@@ -5,19 +7,19 @@ import type { ProbeProblem } from './probe';
 // server's text. Every redirect problem, a 403 "Unrecognized host." and any
 // answer that isn't a sign-in view mean the address doesn't lead to a
 // workspace; an address the build refuses means the app can't reach it.
+// Each line is a key of `app.getting-in` (words.ts); the screen says it.
 
-export const NOT_SOCIO = "This address doesn't lead to a Socio workspace.";
-export const NOT_AVAILABLE = "This workspace isn't available in the Socio app. Ask your admin.";
-export const CANT_CHECK = "Couldn't check this workspace. Try again in a moment.";
-export const CANT_REACH = "Couldn't reach this address. Check it and your connection, then try again.";
-export const SERVER_OUTDATED =
-    "This workspace's server needs an update before the Socio app can use it. Ask your admin.";
+export const NOT_SOCIO = gettingIn('probe.not-socio');
+export const NOT_AVAILABLE = gettingIn('probe.not-available');
+export const CANT_CHECK = gettingIn('probe.cant-check');
+export const CANT_REACH = gettingIn('probe.cant-reach');
+export const SERVER_OUTDATED = gettingIn('probe.server-outdated');
 
-const COPY: Record<ProbeProblem, string> = {
-    empty: "Enter your workspace's address.",
-    unreadable: "That isn't a web address. Check it and try again.",
-    scheme: 'Enter a web address, like brain.example.com.',
-    userinfo: "Enter your workspace's address, not an email address.",
+const COPY: Record<ProbeProblem, Words> = {
+    empty: gettingIn('probe.empty'),
+    unreadable: gettingIn('probe.unreadable'),
+    scheme: gettingIn('probe.scheme'),
+    userinfo: gettingIn('probe.userinfo'),
     insecure: NOT_AVAILABLE,
     port: NOT_AVAILABLE,
     unreachable: CANT_REACH,
@@ -32,6 +34,6 @@ const COPY: Record<ProbeProblem, string> = {
 };
 
 /** The line the screen shows for `problem`. */
-export function probeCopy(problem: ProbeProblem): string {
+export function probeCopy(problem: ProbeProblem): Words {
     return COPY[problem];
 }
