@@ -688,7 +688,7 @@ it('refuses a layout it doesn’t serve by its own code, and lists the ones it d
     const f = await fixture();
     const list = viewListResponse.parse(await json<ViewListResponse>(f.alice(f.routes.views)));
     expect(list.layouts).toEqual(['table']);
-    const refusal = async (response: Promise<Response>, layout: string) => {
+    const refusal = async (response: Response | Promise<Response>, layout: string) => {
         const body = viewLayoutUnsupported.parse(await json<ViewLayoutUnsupported>(response, 400));
         expect(body).toMatchObject({ code: VIEW_READ_CODES.viewLayoutUnsupported, layout, layouts: ['table'] });
     };

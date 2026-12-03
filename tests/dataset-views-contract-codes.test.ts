@@ -34,7 +34,7 @@ const sourceOf = (dir: string): string[] =>
         if (statSync(join(root, path)).isDirectory()) {
             return sourceOf(path);
         }
-        return /\.ts$/.test(name) && !/\.test\.ts$/.test(name) ? [readFileSync(join(root, path), 'utf8')] : [];
+        return name.endsWith('.ts') && !name.endsWith('.test.ts') ? [readFileSync(join(root, path), 'utf8')] : [];
     });
 
 it('names every view refusal code once, as the server sends it', () => {
