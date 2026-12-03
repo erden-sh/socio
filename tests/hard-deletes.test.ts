@@ -282,7 +282,7 @@ const DYNAMIC: Record<string, string> = {
         'deleted rows’ stamps past stampTombstoneDays (the nightly prune), which raise the file’s stamp floor',
     // CB-451 step 9: a view's create ids, in the dataset's own file.
     'src/server/dataspace/row-edits.ts':
-        'create ids past their day (`_stamp_creates`), which only make a replayed new row answer the row it made',
+        'create ids past their day, or recorded before their table lost its triggers (`_stamp_creates`), which only make a replayed new row answer the row it made',
 };
 /** Files that remove files or directories, and why. */
 const REMOVALS: Record<string, string> = {

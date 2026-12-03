@@ -42,7 +42,11 @@ export const WRITER_TABLE = '_writer';
  * file, kept and hidden.
  */
 export const DELETED_PREFIX = '_deleted_';
-/** The engine's row history triggers (`_keep_update_<table>`, `_keep_delete_<table>`). */
+/**
+ * The engine's own triggers: row history (`_keep_update_<table>`,
+ * `_keep_delete_<table>`), row stamps (`_keep_stamp_…`) and create ids
+ * (`_keep_creates_insert_<table>`, `_keep_creates_update_<table>`).
+ */
 export const TRIGGER_PREFIX = '_keep_';
 /**
  * The analytical catalog (CB-369): `_olap_tables` and `_olap_parts`,
@@ -70,7 +74,8 @@ export const STAMPS_PREFIX = '_stamps_';
 /**
  * The rows people added from a view by `createId` (CB-451): a replay
  * within a day answers the row it made. Written in the same transaction
- * as the row, so a crash never leaves one without the other.
+ * as the row, so a crash never leaves one without the other; the
+ * table's `_keep_creates_…` triggers mark one gone when its key is reused.
  */
 export const STAMP_CREATES_TABLE = '_stamp_creates';
 /** Every write transaction takes the next stamp once, before its first change. */

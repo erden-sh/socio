@@ -455,6 +455,84 @@ it('answers a replayed create id even when its values no longer fit, and assigns
     expect(far.row).toMatchObject({ key: 'r:9007199254740993', values: { id: '9007199254740993', title: 'Farther' } });
 });
 
+it('answers a replayed create id as gone once its key names another row, or its table was replaced', async () => {
+    const f = await fixture();
+    const data = f.platform.data as unknown as { row(id: string): { id: string; ownerUserId: string } };
+    const sql = (text: string) => {
+        const db = new DatabaseSync(f.platform.data.datasetPath(data.row(f.dataset.id)));
+        db.exec(text);
+        db.close();
+    };
+    const replayGone = async (routes: ReturnType<typeof viewRoutes>, create: unknown) =>
+        expect((await json<{ code: string }>(f.alice(routes.rows, 'POST', create), 404)).code).toBe('row_gone');
+
+    // Deleted, and its key taken by another row: the replay never answers that row.
+    const first = { schema: 1, values: { title: 'Call Ada' }, createId: 'c-0004-acme' };
+    expect((await json<RowWritten>(f.alice(f.routes.rows, 'POST', first), 201)).row.key).toBe('4');
+    sql('DELETE FROM tasks WHERE id = 4');
+    // Through the token batch insert: the triggers write as the engine's own.
+    const insert = { rows: [{ id: 4, title: 'Someone else’s row' }] };
+    expect((await f.computer('/data/datasets/scratch/tables/tasks/rows', 'POST', insert)).status).toBe(200);
+    await replayGone(f.routes, first);
+
+    // A key changed onto it (and a REPLACE) count the same.
+    const second = { schema: 1, values: { title: 'Call Bob' }, createId: 'c-0005-acme' };
+    expect((await json<RowWritten>(f.alice(f.routes.rows, 'POST', second), 201)).row.key).toBe('5');
+    sql('DELETE FROM tasks WHERE id = 5');
+    const move = { statements: [{ sql: 'UPDATE tasks SET id = 5 WHERE id = 3', expectChanges: 1 }] };
+    expect((await f.computer('/data/datasets/scratch/batch', 'POST', move)).status).toBe(200);
+    await replayGone(f.routes, second);
+    const third = { schema: 1, values: { title: 'Call Cy' }, createId: 'c-0006-acme' };
+    expect((await json<RowWritten>(f.alice(f.routes.rows, 'POST', third), 201)).row.key).toBe('6');
+    sql("INSERT OR REPLACE INTO tasks (id, title) VALUES (6, 'Replaced')");
+    await replayGone(f.routes, third);
+    // A row that is only edited is still the one it made.
+    const fourth = { schema: 1, values: { title: 'Call Di' }, createId: 'c-0007-acme' };
+    expect((await json<RowWritten>(f.alice(f.routes.rows, 'POST', fourth), 201)).row.key).toBe('7');
+    sql("UPDATE tasks SET title = 'Called Di' WHERE id = 7");
+    expect((await json<RowWritten>(f.alice(f.routes.rows, 'POST', fourth))).row).toMatchObject({
+        key: '7',
+        values: { title: 'Called Di' },
+    });
+
+    // Its table renamed away and another made under its name, with the same key.
+    const codes = viewRoutes(f.dataset.id, 'codes');
+    const code = { schema: 1, values: { code: 'ACME', label: 'Acme' }, createId: 'c-0008-acme' };
+    expect((await json<RowWritten>(f.alice(codes.rows, 'POST', code), 201)).row.key).toBe('"ACME"');
+    sql(
+        "ALTER TABLE codes RENAME TO codes_before; CREATE TABLE codes (code TEXT PRIMARY KEY, label TEXT); INSERT INTO codes VALUES ('ACME', 'Not yours')",
+    );
+    await replayGone(codes, code);
+    // A new create id there still works, and replays.
+    const fresh = { schema: 1, values: { code: 'NEW', label: 'New' }, createId: 'c-0009-acme' };
+    expect((await json<RowWritten>(f.alice(codes.rows, 'POST', fresh), 201)).row.key).toBe('"NEW"');
+    expect((await json<RowWritten>(f.alice(codes.rows, 'POST', fresh))).row.key).toBe('"NEW"');
+});
+
+it('answers a replayed cell edit unchanged even when its value no longer fits', async () => {
+    const f = await fixture();
+    const edit = { schema: 1, field: 'status', from: 'opt_todo', to: 'opt_done' };
+    await json<RowWritten>(f.alice(f.routes.row('1'), 'PATCH', edit));
+    const removed = await f.alice(f.routes.field('status'), 'PUT', {
+        schema: 1,
+        kind: 'select',
+        settings: { options: [OPTIONS[0]] },
+        baseVersion: 1,
+        confirmRemovedOptions: true,
+    });
+    expect(removed.status).toBe(200);
+    const replay = await json<RowWritten>(f.alice(f.routes.row('1'), 'PATCH', edit));
+    expect(replay.row).toMatchObject({ key: '1', values: { status: 'opt_done' } });
+    // A new edit to the removed option is still refused.
+    const again = invalidWrite.parse(
+        await json<InvalidWrite>(
+            f.alice(f.routes.row('3'), 'PATCH', { schema: 1, field: 'status', from: null, to: 'opt_done' }),
+            400,
+        ),
+    );
+    expect(again.problems[0]!.path).toBe('$.to');
+});
+
 it('refuses a person’s writes to a dataset a plugin writes', async () => {
     const f = await fixture();
     const views = f.platform.data.tableViews;

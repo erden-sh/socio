@@ -693,17 +693,22 @@ export class TableViews {
         }
         const ref = this.rowRef(t, key);
         const checked = checkWriteCell(field, this.column(t, field), body.to, this.peopleCheck());
-        if (!checked.ok) {
-            throw invalid([{ path: '$.to', message: checked.message }]);
-        }
+        // Refused in the write, once the cell is known not to hold `to`: a
+        // replay that landed answers unchanged even if `to` no longer fits
+        // (an option removed, a person deactivated since).
         const outcome = this.sources.writeRow(userId, t.dataset.id, {
             op: 'edit_cell',
             table: t.table.name,
             edit: {
                 ref,
                 field: field.field,
-                to: checked.stored,
-                holds: (current) => sameCell(current, checked.stored, field.kind),
+                value: () => {
+                    if (!checked.ok) {
+                        throw invalid([{ path: '$.to', message: checked.message }]);
+                    }
+                    return checked.stored;
+                },
+                holds: (current) => sameCell(current, checked.ok ? checked.stored : body.to, field.kind),
                 matches: (current) => sameCell(current, body.from, field.kind),
             },
         }) as CellEditOutcome;

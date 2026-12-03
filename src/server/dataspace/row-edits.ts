@@ -5,11 +5,16 @@
  * - **A cell edit** is a compare-and-set on one field: the row is read,
  *   and written only while the field still holds what the client read.
  *   A cell already at the new value is left as it is (an outbox replay
- *   that landed before), and so is one someone changed since (a
- *   conflict): neither writes, so neither takes a stamp.
+ *   that landed before, answered even if the value no longer fits), and
+ *   so is one someone changed since (a conflict): neither writes, so
+ *   neither takes a stamp.
  * - **A new row** may carry a `createId`: the rows made by one are kept
  *   in `_stamp_creates` for a day, in the same transaction as the row,
- *   so a replay answers the row it made instead of adding another.
+ *   so a replay answers the row it made instead of adding another. A key
+ *   names a row only until it is reused: two triggers on the table mark an
+ *   entry gone when a row takes its key again (an insert, a REPLACE, a key
+ *   changed onto it), and an entry whose triggers aren't on the table any
+ *   more (it was deleted, renamed or rebuilt) answers gone too.
  *
  * Who wrote is the write's `writer` (`_writer`), so row history names the
  * person on every row the edit replaced, as for every other write.
@@ -19,8 +24,8 @@ import type { DatabaseSync } from 'node:sqlite';
 import { DataError } from '@socio/foundation/dataspace/data-error';
 import type { KeyValue } from '@socio/shared/dataset-views/schema';
 
-import { STAMP_CREATES_TABLE, bindable, cell, identifier, type guardWrites } from './sql.js';
-import { keyColumns, readRowStamps } from './stamps.js';
+import { STAMP_CREATES_TABLE, TRIGGER_PREFIX, bindable, cell, identifier, type guardWrites } from './sql.js';
+import { keyColumns, keyOf, readRowStamps } from './stamps.js';
 
 /** A row by its key values in key order, or by its rowid (a key a read couldn't name). */
 export type RowRef = { values: readonly KeyValue[] } | { rowid: number | bigint | string };
@@ -40,9 +45,13 @@ export interface StoredRow {
 export interface CellEdit {
     ref: RowRef;
     field: string;
-    /** The value to store, as `bindable` takes it. */
-    to: unknown;
-    /** The cell holds `to` already. */
+    /**
+     * The value to store, as `bindable` takes it. Called once the cell is
+     * known not to hold it already, so a landed replay never depends on it;
+     * it may throw a refusal (a `DataError`).
+     */
+    value: () => unknown;
+    /** The cell holds the edit's value already. */
     holds(current: unknown): boolean;
     /** The cell still holds what the client read (`from`). */
     matches(current: unknown): boolean;
@@ -155,6 +164,7 @@ export function applyCellEdit(
     if (edit.holds(current)) {
         throw new NothingWritten<CellEditOutcome>({ kind: 'same', row: before });
     }
+    const to = edit.value();
     if (!edit.matches(current)) {
         throw new NothingWritten<CellEditOutcome>({ kind: 'conflict', row: before });
     }
@@ -162,8 +172,53 @@ export function applyCellEdit(
     const update = as('dml', () =>
         db.prepare(`UPDATE ${identifier(table)} SET ${identifier(edit.field, 'column')} = ? WHERE ${where.sql}`),
     );
-    update.run(bindable(edit.to, edit.field), ...where.params);
+    update.run(bindable(to, edit.field), ...where.params);
     return { kind: 'written', row: findRow(db, table, edit.ref, alias)! };
+}
+
+const quoted = (name: string) => `"${name.replaceAll('"', '""')}"`;
+const createsTrigger = (kind: 'insert' | 'update', table: string) => `${TRIGGER_PREFIX}creates_${kind}_${table}`;
+
+/** The key a row is stored under (`keyOf`, as row stamps hold it), read in the caller's transaction. */
+function storedKey(db: DatabaseSync, table: string, keys: readonly string[], ref: RowRef, alias: string | undefined) {
+    const where = rowWhere(keys, ref, alias);
+    if (!where) {
+        return undefined;
+    }
+    const found = db
+        .prepare(`SELECT ${keyOf('r', keys)} AS k FROM ${identifier(table)} AS r WHERE ${where.sql}`)
+        .get(...where.params) as { k: string } | undefined;
+    return found?.k;
+}
+
+/** Both of a table's create-id triggers are on it (not on a table it was renamed to, nor dropped with a rebuild). */
+function createsGuarded(db: DatabaseSync, table: string) {
+    const on = db.prepare("SELECT tbl_name AS t FROM sqlite_master WHERE type = 'trigger' AND name = ?");
+    return (['insert', 'update'] as const).every(
+        (kind) => (on.get(createsTrigger(kind, table)) as { t: string } | undefined)?.t === table,
+    );
+}
+
+/**
+ * Puts a table's create-id triggers on it, when they aren't: an insert
+ * or a key change onto a recorded row's key marks its entry gone (a key
+ * reused names another row). Entries recorded before they were lost are
+ * forgotten, and a trigger by their name left on a renamed table goes.
+ */
+function guardCreates(db: DatabaseSync, table: string, keys: readonly string[]) {
+    if (createsGuarded(db, table)) {
+        return;
+    }
+    db.prepare(`DELETE FROM ${STAMP_CREATES_TABLE} WHERE tableName = ?`).run(table);
+    const mark = (row: string) =>
+        `UPDATE ${STAMP_CREATES_TABLE} SET gone = 1 WHERE tableName = '${table.replaceAll("'", "''")}' AND rowKey = ${keyOf(row, keys)};`;
+    const insert = quoted(createsTrigger('insert', table));
+    const update = quoted(createsTrigger('update', table));
+    db.exec(
+        `DROP TRIGGER IF EXISTS ${insert}; DROP TRIGGER IF EXISTS ${update};
+      CREATE TRIGGER ${insert} AFTER INSERT ON ${quoted(table)} BEGIN ${mark('new')} END;
+      CREATE TRIGGER ${update} AFTER UPDATE ON ${quoted(table)} WHEN ${keyOf('old', keys)} IS NOT ${keyOf('new', keys)} BEGIN ${mark('new')} END;`,
+    );
 }
 
 /** A new row, or the one a replayed create id made, in a write transaction. */
@@ -175,21 +230,31 @@ export function applyRowCreate(
     alias: string | undefined,
 ): RowCreateOutcome {
     const { replay } = create;
+    const keys = keyColumns(db, table);
     if (replay) {
         db.exec(
-            `CREATE TABLE IF NOT EXISTS ${STAMP_CREATES_TABLE} (tableName TEXT NOT NULL, userId TEXT NOT NULL, createId TEXT NOT NULL, ref TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (tableName, userId, createId)) WITHOUT ROWID`,
+            `CREATE TABLE IF NOT EXISTS ${STAMP_CREATES_TABLE} (tableName TEXT NOT NULL, userId TEXT NOT NULL, createId TEXT NOT NULL, ref TEXT NOT NULL, rowKey TEXT NOT NULL, gone INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL, PRIMARY KEY (tableName, userId, createId)) WITHOUT ROWID;
+          CREATE INDEX IF NOT EXISTS ${STAMP_CREATES_TABLE}_by_key ON ${STAMP_CREATES_TABLE} (tableName, rowKey);`,
         );
         const made = db
             .prepare(
-                `SELECT ref FROM ${STAMP_CREATES_TABLE} WHERE tableName = ? AND userId = ? AND createId = ? AND at >= ?`,
+                `SELECT ref, rowKey, gone FROM ${STAMP_CREATES_TABLE} WHERE tableName = ? AND userId = ? AND createId = ? AND at >= ?`,
             )
-            .get(table, replay.user, replay.id, replay.since) as { ref: string } | undefined;
+            .get(table, replay.user, replay.id, replay.since) as
+            | { ref: string; rowKey: string; gone: number }
+            | undefined;
         if (made) {
-            const row = findRow(db, table, JSON.parse(made.ref) as RowRef, alias);
+            // The row it made, while its key still names that row.
+            const ref = JSON.parse(made.ref) as RowRef;
+            const same =
+                !made.gone &&
+                keys.length > 0 &&
+                createsGuarded(db, table) &&
+                storedKey(db, table, keys, ref, alias) === made.rowKey;
+            const row = same ? findRow(db, table, ref, alias) : undefined;
             throw new NothingWritten<RowCreateOutcome>(row ? { kind: 'replayed', row } : { kind: 'gone' });
         }
     }
-    const keys = keyColumns(db, table);
     const values = create.values();
     if (keys.length && keys.every((k) => values[k] !== undefined && values[k] !== null)) {
         if (findRow(db, table, { values: keys.map((k) => values[k] as KeyValue) }, alias)) {
@@ -213,15 +278,19 @@ export function applyRowCreate(
     if (!row) {
         throw new Error('A new row could not be read back in its own transaction.');
     }
-    if (replay) {
+    if (replay && keys.length) {
         // By key when the key names it (a rowid may change on VACUUM), else by rowid.
-        const byKey =
-            keys.length && row.keyValues.every((v) => v !== null && (typeof v === 'string' || typeof v === 'number'));
+        const byKey = row.keyValues.every((v) => v !== null && (typeof v === 'string' || typeof v === 'number'));
         const ref: RowRef = byKey ? { values: row.keyValues as KeyValue[] } : { rowid: String(row.rowid) };
+        const rowKey = storedKey(db, table, keys, ref, alias);
+        if (rowKey === undefined) {
+            throw new Error('A new row could not be read back in its own transaction.');
+        }
+        guardCreates(db, table, keys);
         db.prepare(`DELETE FROM ${STAMP_CREATES_TABLE} WHERE at < ?`).run(replay.since);
         db.prepare(
-            `INSERT INTO ${STAMP_CREATES_TABLE} (tableName, userId, createId, ref, at) VALUES (?, ?, ?, ?, ?)`,
-        ).run(table, replay.user, replay.id, JSON.stringify(ref), replay.at);
+            `INSERT INTO ${STAMP_CREATES_TABLE} (tableName, userId, createId, ref, rowKey, at) VALUES (?, ?, ?, ?, ?, ?)`,
+        ).run(table, replay.user, replay.id, JSON.stringify(ref), rowKey, replay.at);
     }
     return { kind: 'created', row };
 }
