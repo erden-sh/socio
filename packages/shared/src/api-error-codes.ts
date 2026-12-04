@@ -11,6 +11,9 @@
  * Better Auth's own codes (`INVALID_EMAIL_OR_PASSWORD`, `USER_ALREADY_EXISTS`…),
  * which /api/auth passes through as `{ error, code }`, aren't listed: they come
  * and go with the library's version. They show the server's English.
+ * The dataset views' refusal codes (`VIEW_WRITE_CODES`, CB-451) are listed
+ * too: the view contract fixed them bare, and the mobile app compares them.
+ *
  * `tests/error-codes.test.ts` holds the list to the source and the dictionary.
  */
 export const EXISTING_ERROR_CODES = [
@@ -22,6 +25,7 @@ export const EXISTING_ERROR_CODES = [
     'bad_key', // composition/http/service-accounts.ts
     'bad_token', // agents/mcp.ts
     'busy', // domains/routes.ts, updates/routes.ts
+    'cell_conflict', // dataspace/table-views.ts (the view contract, CB-451)
     'client_update_required', // updates/client-compat.ts
     'code_expired', // auth/better-auth.ts, auth/device-sign-in.ts, auth/social-sign-in.ts
     'code_invalid', // auth/better-auth.ts, auth/device-sign-in.ts, auth/social-sign-in.ts, auth/web-social-sign-in.ts
@@ -43,6 +47,7 @@ export const EXISTING_ERROR_CODES = [
     'invalid_hostname', // domains/routes.ts
     'invalid_title', // rooms/routes.ts
     'invalid_token', // auth/better-auth.ts, auth/device-sign-in.ts, auth/social-sign-in.ts
+    'key_taken', // dataspace/table-views.ts (the view contract, CB-451)
     'last_admin', // auth/better-auth.ts, rooms/routes.ts
     'last_method', // auth/better-auth.ts, auth/social-sign-in.ts
     'method_off', // auth/better-auth.ts, auth/device-sign-in.ts, auth/social-sign-in.ts, auth/web-social-sign-in.ts
@@ -71,6 +76,7 @@ export const EXISTING_ERROR_CODES = [
     'raised', // rooms/routes.ts
     'read_only', // context/pin-routes.ts, context/reaction-routes.ts, context/steering-routes.ts, dataspace/routes.ts, dataspace/space.ts, rooms/routes.ts, rooms/telegram-routes.ts, workspace/workspa
     'rooms_off', // context/pin-routes.ts, context/reaction-routes.ts, context/steering-routes.ts, rooms/routes.ts, rooms/telegram-routes.ts, workspace/workspace-routes.ts
+    'row_gone', // dataspace/table-views.ts (the view contract, CB-451)
     'scheduled_tasks', // rooms/routes.ts
     'scope', // composition/http/service-accounts.ts
     'session_ended', // auth/better-auth.ts, auth/mock.ts, composition/http/auth.ts
@@ -78,6 +84,7 @@ export const EXISTING_ERROR_CODES = [
     'sign_in', // agents/mcp.ts, auth/better-auth.ts, composition/http/auth.ts
     'thread_running', // composition/app/turns.ts
     'too_many', // auth/better-auth.ts, auth/device-sign-in.ts, auth/social-sign-in.ts, auth/web-social-sign-in.ts
+    'too_many_rows', // dataspace/table-views.ts (the view contract, CB-451)
     'unavailable', // cloud/routes.ts
     'unknown_release', // updates/routes.ts
     'updater_unavailable', // updates/routes.ts

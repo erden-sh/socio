@@ -142,8 +142,9 @@ import { IntakeTokens, type IntakeCardFiler, type IntakeTokenAuditLine } from '.
 import { QueryRunner } from './query-runner.js';
 import { isJsonArray } from './query-spec/duckdb.js';
 import { SpecRunner } from './query-spec/run.js';
+import type { CellEditOutcome, RowCreateOutcome } from './row-edits.js';
 import { identifier } from './sql.js';
-import { TableViews, type ViewTable } from './table-views.js';
+import { TableViews, ViewRefusal, type TableViewSources, type ViewTable } from './table-views.js';
 import { DataTokens } from './tokens.js';
 import { prepareDataTransfer } from './transfer.js';
 
@@ -536,6 +537,9 @@ export class DataSpace implements DataSpaceShape {
                     target,
                     ...(detail ? { detail } : {}),
                 }),
+            writeRow: (userId, id, write) => this.writeViewRow(userId, id, write),
+            socio: (id) => !!options.workspace.dot(id),
+            keyIsRowid: (id, table) => this.engine.keyIsRowid(this.datasetPath(this.row(id)!), table),
             cursorKey: Buffer.from(hkdfSync('sha256', legacy, 'socio', 'dataset view cursors v1', 32)),
         });
         // A deactivated person's socios' tokens open nothing (CB-528).
@@ -3198,6 +3202,61 @@ export class DataSpace implements DataSpaceShape {
                 ...(writer ? { writtenBy: this.pluginName(writer.pluginId) } : {}),
             },
         };
+    }
+    /**
+     * A person's row write from a view (CB-451, build step 9): a cell's
+     * compare-and-set or a new row, as their own write, for people who
+     * may write the dataset (`manages`) when no plugin writes it. Row
+     * history names them (the write's `writer`), the audit records it,
+     * and the dataset's change is recorded only when a row changed.
+     */
+    private writeViewRow(
+        userId: string,
+        id: string,
+        write: Parameters<TableViewSources['writeRow']>[2],
+    ): CellEditOutcome | RowCreateOutcome {
+        const row = this.readable(userId, id);
+        const actor = { kind: 'user' as const, userId };
+        const action = write.op === 'edit_cell' ? 'update_cell' : 'insert';
+        if (!this.manages(userId, row)) {
+            throw new ViewRefusal(403, {
+                error: 'Only people who may write this dataset change its rows.',
+                code: VIEW_WRITE_CODES.readOnly,
+            });
+        }
+        this.refuseNonWriter(actor, row, action);
+        const area = nonPersonOwnerId(row.ownerUserId) ? row.ownerUserId : undefined;
+        const target = `${row.name}.${write.table}`;
+        const path = this.datasetPath(row);
+        const options = { writer: userId, sizes: { sizeBytes: row.sizeBytes, historyBytes: row.historyBytes } };
+        try {
+            const outcome =
+                write.op === 'edit_cell'
+                    ? this.engine.editCell(path, write.table, write.edit, this.room(row), options)
+                    : this.engine.createRow(path, write.table, write.create, this.room(row), options);
+            if (outcome.kind === 'written' || outcome.kind === 'created') {
+                this.touch(row, options.sizes);
+                this.audit(actor, action, 'ok', {
+                    area,
+                    datasetId: row.id,
+                    target,
+                    detail: write.op === 'edit_cell' ? `field ${write.edit.field}` : '1 row',
+                });
+            }
+            return outcome;
+        } catch (error) {
+            // A new row's values refused (checked in the write): nothing was tried.
+            if (error instanceof ViewRefusal) {
+                throw error;
+            }
+            this.audit(actor, action, 'error', {
+                area,
+                datasetId: row.id,
+                target,
+                detail: error instanceof Error ? error.message.slice(0, 200) : 'failed',
+            });
+            throw error;
+        }
     }
     /** A live table of a dataset, by its exact name, or a 404 naming it. */
     private tableOf(row: DatasetRow, table: string) {

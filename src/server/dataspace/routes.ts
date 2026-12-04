@@ -825,6 +825,34 @@ export function dataRoutes(
         viewBody,
         handle(async (c) => tableViews.lookup(...ids(c), await json(c))),
     );
+    // Row writes (CB-451, build step 9): a cell's compare-and-set by a
+    // person, and (below) a person's new row; both behind `dataset-views`.
+    app.patch(
+        `${tablePath}/rows/:key`,
+        userOnly,
+        viewsGate,
+        viewBody,
+        handle(async (c) => tableViews.editCell(...ids(c), param(c, 'key'), await json(c))),
+    );
+    // The view's CSV export: streamed, an attachment named after the view.
+    app.get(
+        `${tablePath}/views/:viewId/export.csv`,
+        handle(async (c) => {
+            const { name, body } = await tableViews.exportCsv(
+                ...ids(c),
+                param(c, 'viewId'),
+                { schema: c.req.query('schema'), useDraft: c.req.query('useDraft') },
+                zone(c),
+            );
+            return new Response(body, {
+                headers: {
+                    'Content-Type': 'text/csv; charset=utf-8',
+                    'Content-Disposition': attachment(name, 'csv'),
+                    'Cache-Control': 'no-store',
+                },
+            });
+        }),
+    );
     // Field settings (CB-451): every field of a table with
     // its kind and settings, for whoever may read the dataset (the Fields
     // panel on its item in its Space, and the phone's Fields sheet); a
@@ -1080,6 +1108,19 @@ export function dataRoutes(
             dataset: datasetParam,
         }),
     );
+    // A signed-in person's new row from a view (CB-451, build step 9): told
+    // apart from a token's batch insert by its caller, never by its body.
+    // Without `dataset-views` it goes on to the token route, which refuses
+    // a person as before.
+    app.post('/data/datasets/:id/tables/:table/rows', async (c, next) => {
+        if (c.get('dataToken') || !platform.flags.enabled('dataset-views', c.get('user').id)) {
+            return next();
+        }
+        return handle(async (c) => {
+            const { status, body } = tableViews.createRow(...ids(c), await json(c));
+            return c.json(body, status);
+        })(c, next);
+    });
     // An intake token's insert (its one table, insert or ignore): before the
     // data API's own insert, which no intake token reaches (it has no scopes).
     app.post('/data/datasets/:id/tables/:table/rows', async (c, next) => {

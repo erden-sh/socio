@@ -18,32 +18,49 @@
  *   access always applies. Pages go by keyset on the view's order then
  *   the key, with cursors this server signs; every row carries its stamp.
  *
- * Only the table layout reads rows here; other layouts, cell edits, new
- * rows and exports are later steps.
+ * - **Row writes** (build step 9): a cell edit is a compare-and-set on
+ *   one field (`PATCH …/rows/:key`, `409 cell_conflict`), a new row may
+ *   carry a `createId` that makes a replay add nothing (`POST …/rows`),
+ *   both by people who may write the dataset (`rights.write`), through
+ *   the data space, so row history and the audit name them. Tables
+ *   without a key, analytical tables and plugin-written datasets take no
+ *   person's writes.
+ * - **CSV export** (`GET …/views/:viewId/export.csv`): the view's rows,
+ *   as the person, through `csvField`'s formula guard, at most
+ *   `VIEW_WRITE_LIMITS.exportRows`.
+ *
+ * Only the table layout reads rows here; other layouts are later steps.
  */
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 
 import { DataError } from '@socio/foundation/dataspace/data-error';
-import type { CellValue, QueryResult, TableInfo } from '@socio/shared/data-types';
-import { NUMBER_KINDS, type FieldKind, type FieldSetting } from '@socio/shared/dataset-query/kinds';
+import type { CellValue, ColumnInfo, QueryResult, TableInfo } from '@socio/shared/data-types';
+import { baseColumnType, NUMBER_KINDS, type FieldKind, type FieldSetting } from '@socio/shared/dataset-query/kinds';
 import type { SpecResult } from '@socio/shared/dataset-query/result';
 import type { FilterNode, QueryMeasure, QuerySpec, SpecProblem } from '@socio/shared/dataset-query/spec';
 import { QUERY_SPEC_LIMITS, specPath } from '@socio/shared/dataset-query/spec';
 import {
+    cellEditRequest,
     diffViews,
+    rowCreateRequest,
     rowLookupRequest,
     rowsLimit,
     VIEW_READ_LIMITS,
     VIEW_WRITE_CODES,
+    VIEW_WRITE_LIMITS,
     viewCreateRequest,
+    viewExportQuery,
     viewDraftRequest,
     viewIndexRequest,
     viewRowsRequest,
     viewSaveRequest,
     type Cell,
+    type CellConflict,
+    type ExportTooLarge,
     type FieldDisplay,
     type InvalidWrite,
     type RowLookup,
+    type RowWritten,
     type ViewConflict,
     type ViewDefinitionResponse,
     type ViewDraftSaved,
@@ -78,11 +95,14 @@ import {
     type KeyValue,
 } from '@socio/shared/dataset-views/schema';
 import { canonicalJson } from '@socio/shared/jcs';
+import { csvRow } from '@socio/shared/text/csv';
 
 import type { StoredDraft, StoredView, ViewRepository } from './domain/repositories.js';
 import { checkSpec, specFields } from './query-spec/check.js';
 import { compileSpec, type AfterValue, type SqlParam } from './query-spec/compile.js';
+import type { CellEdit, CellEditOutcome, RowCreate, RowCreateOutcome, RowRef, StoredRow } from './row-edits.js';
 import { identifier } from './sql.js';
+import { checkWriteCell, exportCell, sameCell, type PeopleCheck } from './view-writes.js';
 
 /** The implicit view's id, in every route. */
 export const DEFAULT_VIEW_ID = 'default';
@@ -130,18 +150,36 @@ export interface TableViewSources {
         target: string,
         detail?: string,
     ): void;
+    /**
+     * A person's row write through the data space, as theirs (row history
+     * and the audit name them): its room, its sizes and its change. The
+     * caller checked `rights.write`; the data space checks it again.
+     */
+    writeRow(
+        userId: string,
+        datasetId: string,
+        write:
+            | { op: 'edit_cell'; table: string; edit: CellEdit }
+            | { op: 'create_row'; table: string; create: RowCreate },
+    ): CellEditOutcome | RowCreateOutcome;
+    /** Whether the table's primary key is SQLite's rowid, assigned to a new row that leaves it out. */
+    keyIsRowid(datasetId: string, table: string): boolean;
+    /** Whether a socio exists (a person field's `socio:<id>`). */
+    socio(id: string): boolean;
     /** The key cursors are signed with. */
     cursorKey: Uint8Array;
     now?(): number;
 }
 
 /** A refusal in the contract's shape (`WriteRefusal`, `InvalidWrite`, `ViewConflict`), with its status. */
-export class ViewRefusal extends Error {
+export class ViewRefusal extends DataError {
     constructor(
-        readonly status: 400 | 403 | 404 | 409,
+        override readonly status: 400 | 403 | 404 | 409 | 413,
         readonly body: WriteRefusal,
     ) {
-        super(body.error);
+        // A `DataError`, so the engine passes one thrown in its write (a new
+        // row's values checked after its create id) on as it is.
+        super(body.error, status, body.code);
         this.name = 'ViewRefusal';
     }
 }
@@ -171,6 +209,32 @@ const layoutUnsupported = (layout: string) =>
         layout,
         layouts: [...SERVED_LAYOUTS],
     } satisfies ViewLayoutUnsupported);
+
+/** `404 row_gone`: the row was deleted since the client read it. */
+const rowGone = () => new ViewRefusal(404, { error: 'This row was deleted.', code: VIEW_WRITE_CODES.rowGone });
+
+/** How long a `createId` answers the row it made (section 5.11.7: a day). */
+const CREATE_REPLAY_MS = 86_400_000;
+/** Rows an export reads at a time: each page is written before the next is read. */
+const EXPORT_PAGE_ROWS = 1_000;
+const counted = new Intl.NumberFormat('en-US');
+
+/** What a key value a new row sets lacks, by its column's type; undefined when it fits. */
+/** Key field kinds held only to their column's type: a plain key (`id`), or no view writes their cells. */
+const KEY_KINDS_UNCHECKED = new Set(['id', 'json', 'blob']);
+function keyProblem(column: ColumnInfo, value: unknown): string | undefined {
+    if (value === null) {
+        return 'A key can’t be empty.';
+    }
+    const type = baseColumnType(column.type);
+    if (type === 'INTEGER') {
+        return typeof value === 'number' && Number.isSafeInteger(value) ? undefined : 'This key is a whole number.';
+    }
+    if (type === 'TEXT') {
+        return typeof value === 'string' && value !== '' ? undefined : 'This key is text.';
+    }
+    return typeof value === 'string' || typeof value === 'number' ? undefined : 'Send the key as text or a number.';
+}
 /**
  * A row's wire key: its key values (`rowKey`) when they name it; its rowid
  * (`r:<n>`) when they can't: a NULL key value (SQLite lets rows share one,
@@ -603,6 +667,349 @@ export class TableViews {
             rows: stamped,
             users: this.users(stamped, fields),
             files: {},
+        };
+    }
+
+    // Row writes (build step 9) ------------------------------------------------------
+
+    /**
+     * `PATCH …/rows/:key`: one cell as a compare-and-set. The cell is
+     * written only while it holds `from`; one already at `to` answers 200
+     * unchanged (a replayed edit), one changed since `409 cell_conflict`
+     * with the row as it is.
+     */
+    editCell(userId: string, datasetId: string, table: string, key: string, raw: unknown): RowWritten {
+        const parsed = cellEditRequest.safeParse(raw);
+        if (!parsed.success) {
+            throw invalid(issues(parsed.error));
+        }
+        const body = parsed.data;
+        const t = this.sources.table(userId, datasetId, table);
+        this.requireRowWrites(t);
+        const field = t.fields.find((f) => !f.missing && f.field === body.field);
+        if (!field) {
+            throw invalid([{ path: '$.field', message: `Table "${t.table.name}" has no field "${body.field}".` }]);
+        }
+        if (!field.editable) {
+            throw this.fieldReadOnly(field);
+        }
+        const ref = this.rowRef(t, key);
+        const checked = checkWriteCell(field, this.column(t, field), body.to, this.peopleCheck());
+        // Refused in the write, once the cell is known not to hold `to`: a
+        // replay that landed answers unchanged even if `to` no longer fits
+        // (an option removed, a person deactivated since).
+        const outcome = this.sources.writeRow(userId, t.dataset.id, {
+            op: 'edit_cell',
+            table: t.table.name,
+            edit: {
+                ref,
+                field: field.field,
+                value: () => {
+                    if (!checked.ok) {
+                        throw invalid([{ path: '$.to', message: checked.message }]);
+                    }
+                    return checked.stored;
+                },
+                holds: (current) => sameCell(current, checked.ok ? checked.stored : body.to, field.kind),
+                matches: (current) => sameCell(current, body.from, field.kind),
+            },
+        }) as CellEditOutcome;
+        if (outcome.kind === 'gone') {
+            throw rowGone();
+        }
+        const row = this.viewRow(t, outcome.row);
+        const users = this.users([row], t.fields);
+        if (outcome.kind === 'conflict') {
+            throw new ViewRefusal(409, {
+                error: 'Someone changed this cell since you read it. Keep yours or take theirs.',
+                code: VIEW_WRITE_CODES.cellConflict,
+                field: field.field,
+                current: row.values[field.field] ?? null,
+                row,
+                users,
+                files: {},
+            } satisfies CellConflict);
+        }
+        return { schema: answerSchema(body.schema), row, users, files: {} };
+    }
+
+    /**
+     * `POST …/rows` by a person: a new row from `values` by field, the
+     * rest at their defaults. A single `INTEGER PRIMARY KEY` left out is
+     * assigned; any other key must be sent, and a taken one is `409
+     * key_taken`. A `createId` the person used within a day answers the
+     * row it made (200) instead of adding another (201).
+     */
+    createRow(userId: string, datasetId: string, table: string, raw: unknown): { status: 200 | 201; body: RowWritten } {
+        const parsed = rowCreateRequest.safeParse(raw);
+        if (!parsed.success) {
+            throw invalid(issues(parsed.error));
+        }
+        const body = parsed.data;
+        const t = this.sources.table(userId, datasetId, table);
+        this.requireRowWrites(t);
+        const byName = new Map(t.fields.filter((f) => !f.missing).map((f) => [f.field, f]));
+        const keyColumns = t.table.columns.filter((c) => c.primaryKey);
+        // Only a key that is SQLite's rowid is assigned when left out (not a
+        // BIGINT key, a DESC one or a WITHOUT ROWID table's): SQLite says which.
+        const assigned = keyColumns.length === 1 && this.sources.keyIsRowid(t.dataset.id, t.table.name);
+        // Checked in the write, after a replayed create id is looked up: a
+        // replay answers the row it made even if its values no longer fit
+        // (an option removed, a person deactivated since).
+        const checkValues = () => {
+            const people = this.peopleCheck();
+            const problems: SpecProblem[] = [];
+            const values: Record<string, unknown> = {};
+            for (const [name, value] of Object.entries(body.values)) {
+                const path = specPath(['values', name]);
+                const field = byName.get(name);
+                if (!field) {
+                    problems.push({ path, message: `Table "${t.table.name}" has no field "${name}".` });
+                    continue;
+                }
+                const column = this.column(t, field);
+                if (column.primaryKey) {
+                    if (value === null && assigned) {
+                        continue;
+                    }
+                    const problem = keyProblem(column, value);
+                    if (problem) {
+                        problems.push({ path, message: problem });
+                        continue;
+                    }
+                    // A key is held to its field's kind too (an email, an
+                    // option, a date): it can't be edited afterwards. A plain
+                    // key (`id`), JSON and binary have nothing beyond their type.
+                    if (KEY_KINDS_UNCHECKED.has(field.kind)) {
+                        values[name] = value;
+                        continue;
+                    }
+                    const checked = checkWriteCell(field, column, value, people);
+                    const stored = checked.ok ? keyProblem(column, checked.stored) : checked.message;
+                    if (checked.ok && !stored) {
+                        values[name] = checked.stored;
+                    } else {
+                        problems.push({ path, message: stored! });
+                    }
+                    continue;
+                }
+                if (!field.editable) {
+                    throw this.fieldReadOnly(field);
+                }
+                const checked = checkWriteCell(field, column, value, people);
+                if (checked.ok) {
+                    values[name] = checked.stored;
+                } else {
+                    problems.push({ path, message: checked.message });
+                }
+            }
+            for (const column of t.table.columns) {
+                if (body.values[column.name] !== undefined) {
+                    continue;
+                }
+                const path = specPath(['values', column.name]);
+                if (column.primaryKey && !assigned) {
+                    problems.push({ path, message: 'Send the new row’s key.' });
+                } else if (!column.primaryKey && byName.get(column.name)?.required) {
+                    problems.push({ path, message: `"${byName.get(column.name)!.label}" is required.` });
+                }
+            }
+            if (problems.length) {
+                throw invalid(problems);
+            }
+            return values;
+        };
+        const at = this.now();
+        const outcome = this.sources.writeRow(userId, t.dataset.id, {
+            op: 'create_row',
+            table: t.table.name,
+            create: {
+                values: checkValues,
+                ...(body.createId
+                    ? { replay: { id: body.createId, user: userId, at, since: at - CREATE_REPLAY_MS } }
+                    : {}),
+            },
+        }) as RowCreateOutcome;
+        if (outcome.kind === 'taken') {
+            throw new ViewRefusal(409, { error: 'A row with this key exists.', code: VIEW_WRITE_CODES.keyTaken });
+        }
+        if (outcome.kind === 'gone') {
+            throw rowGone();
+        }
+        const row = this.viewRow(t, outcome.row);
+        return {
+            status: outcome.kind === 'created' ? 201 : 200,
+            body: { schema: answerSchema(body.schema), row, users: this.users([row], t.fields), files: {} },
+        };
+    }
+
+    /**
+     * `GET …/views/:viewId/export.csv`: the view's rows as the person
+     * reads them (its filter, sort and visible fields; their draft unless
+     * `useDraft=false`), labels as headers, every field through `csvField`.
+     * More rows than `VIEW_WRITE_LIMITS.exportRows` is `413 too_many_rows`
+     * before any byte is sent; the rest is read a page at a time as the
+     * answer is taken, and a stream that would pass the limit (rows added
+     * while it is read) fails before it does, so it never reads as whole.
+     * Audited as `export_csv` with the view's id.
+     */
+    async exportCsv(
+        userId: string,
+        datasetId: string,
+        table: string,
+        viewId: string,
+        query: { schema?: string | undefined; useDraft?: string | undefined },
+        timeZone: string,
+    ): Promise<{ name: string; body: ReadableStream<Uint8Array> }> {
+        const parsed = viewExportQuery.safeParse(query);
+        if (!parsed.success) {
+            throw invalid(issues(parsed.error));
+        }
+        const useDraft = parsed.data.useDraft !== 'false';
+        let read = this.prepare(userId, datasetId, table, viewId, { useDraft }, timeZone);
+        const { groupBy: _groupBy, sort: _sort, ...filter } = read.effective.query;
+        const name = freeName('n', read.effective.query);
+        const count = await this.sources.aggregate(
+            userId,
+            this.spec(read.t, filter, { measures: [{ name, op: 'count' }], timeZone }),
+            timeZone,
+            read.at,
+        );
+        const rows = Number(count.rows[0]?.values[name] ?? 0);
+        const limit = VIEW_WRITE_LIMITS.exportRows;
+        if (rows > limit) {
+            throw new ViewRefusal(413, {
+                error: `This view has ${counted.format(rows)} rows; export at most ${counted.format(limit)}. Narrow the filter or export the table.`,
+                code: VIEW_WRITE_CODES.tooManyRows,
+                rows,
+                limit,
+                // The words' variables, for a translation (`errors.common:too_many_rows`).
+                params: { rows, limit },
+            } satisfies ExportTooLarge);
+        }
+        const fields = read.t.fields.filter((f) => !f.missing);
+        const byName = new Map(fields.map((f) => [f.field, f]));
+        const shown = visibleFields(read.def, fields)
+            .map((field) => byName.get(field)!)
+            .filter((f) => showable(read.t, f));
+        const ctx = { timeZone, people: new Map(this.sources.people().map((p) => [p.id, p.name])) };
+        this.sources.audit(
+            userId,
+            read.t.dataset.id,
+            'export_csv',
+            'ok',
+            this.target(read.t, read.view),
+            `view ${read.view.id}; ${rows} row(s)`,
+        );
+        const encoder = new TextEncoder();
+        let started = false;
+        let sent = 0;
+        const body = new ReadableStream<Uint8Array>({
+            pull: async (controller) => {
+                try {
+                    if (!started) {
+                        started = true;
+                        // A byte-order mark, so a spreadsheet reads it as UTF-8.
+                        controller.enqueue(encoder.encode(`﻿${csvRow(shown.map((f) => f.label))}\r\n`));
+                        return;
+                    }
+                    const page = await this.page(read, EXPORT_PAGE_ROWS, false);
+                    sent += page.rows.length;
+                    if (sent > limit) {
+                        // Rows added since the count: an export cut here would read as whole.
+                        controller.error(
+                            new Error(`The view grew past ${counted.format(limit)} rows while it was exported.`),
+                        );
+                        return;
+                    }
+                    if (page.rows.length) {
+                        const lines = page.rows.map((row) =>
+                            csvRow(shown.map((f) => exportCell(row.values[f.field], f, ctx))),
+                        );
+                        controller.enqueue(encoder.encode(`${lines.join('\r\n')}\r\n`));
+                    }
+                    if (page.truncated) {
+                        // A sort value no cursor holds: an export that stops here would read as whole.
+                        controller.error(new Error('The view’s order holds values too large to page by.'));
+                    } else if (!page.next) {
+                        controller.close();
+                    } else {
+                        read = this.prepare(
+                            userId,
+                            datasetId,
+                            table,
+                            viewId,
+                            { useDraft, cursor: page.next },
+                            timeZone,
+                        );
+                    }
+                } catch (error) {
+                    controller.error(error);
+                }
+            },
+        });
+        return { name: read.view.name, body };
+    }
+
+    /** People who may write the dataset change rows of its keyed, transactional tables. */
+    private requireRowWrites(t: ViewTable) {
+        const refuse = (error: string) => new ViewRefusal(403, { error, code: VIEW_WRITE_CODES.readOnly });
+        if (t.rights.writtenBy) {
+            throw refuse(`Written by ${t.rights.writtenBy}: only that plugin changes the rows of “${t.dataset.name}”.`);
+        }
+        if (!t.rights.write) {
+            throw refuse(`Only people who may write “${t.dataset.name}” change its rows.`);
+        }
+        if (t.table.kind === 'analytical') {
+            throw refuse(`“${t.table.name}” is an analytical table: its rows are appended, not edited.`);
+        }
+        if (!t.table.columns.some((c) => c.primaryKey)) {
+            throw refuse(`“${t.table.name}” has no primary key: its rows are read-only in views.`);
+        }
+    }
+
+    private fieldReadOnly(field: FieldDisplay) {
+        return new ViewRefusal(403, {
+            error: `"${field.label}" can’t be changed in a view.`,
+            code: VIEW_WRITE_CODES.readOnly,
+        });
+    }
+
+    private column(t: ViewTable, field: FieldDisplay): ColumnInfo {
+        return t.table.columns.find((c) => c.name === field.field)!;
+    }
+
+    /** A row key from the address, as a read sent it, for this table's key. */
+    private rowRef(t: ViewTable, key: string): RowRef {
+        const read = parseRowKey(key);
+        const keys = t.table.columns.filter((c) => c.primaryKey).length;
+        if (!read || ('values' in read && read.values.length !== keys)) {
+            throw invalid([{ path: '$.key', message: 'Not a row key of this table, as a read sent it.' }]);
+        }
+        return 'rowid' in read ? { rowid: read.rowid } : { values: read.values };
+    }
+
+    private peopleCheck(): PeopleCheck {
+        const active = new Set(
+            this.sources
+                .people()
+                .filter((p) => p.active)
+                .map((p) => p.id),
+        );
+        return { person: (id) => active.has(id), socio: (id) => this.sources.socio(id) };
+    }
+
+    /** A row a write read in its transaction, as the wire carries it. */
+    private viewRow(t: ViewTable, stored: StoredRow): ViewRow {
+        return {
+            key: rowName(
+                t.table.columns.some((c) => c.primaryKey),
+                stored.keyValues.map((v) => cell(v as CellValue) as KeyValue),
+                stored.rowid,
+                stored.keyTypes,
+            ),
+            stamp: stored.stamp,
+            values: Object.fromEntries(Object.entries(stored.values).map(([name, v]) => [name, cell(v as CellValue)])),
         };
     }
 

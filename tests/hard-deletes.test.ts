@@ -280,6 +280,9 @@ const DYNAMIC: Record<string, string> = {
     // CB-451 step 3b: row stamps' tombstones, in the dataset's own file.
     'src/server/dataspace/stamps.ts':
         'deleted rows’ stamps past stampTombstoneDays (the nightly prune), which raise the file’s stamp floor',
+    // CB-451 step 9: a view's create ids, in the dataset's own file.
+    'src/server/dataspace/row-edits.ts':
+        'create ids past their day (`_stamp_creates`), which only make a replayed new row answer the row it made',
 };
 /** Files that remove files or directories, and why. */
 const REMOVALS: Record<string, string> = {

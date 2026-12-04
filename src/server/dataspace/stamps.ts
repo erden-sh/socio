@@ -136,8 +136,8 @@ export function keyColumns(db: DatabaseSync, table: string): string[] {
         .map((column) => column.name);
 }
 
-/** The stored key of row `alias` (`new`, `old` or a table alias). */
-const keyOf = (alias: string, keys: readonly string[]) =>
+/** A row's key as `_stamps_<table>.key` holds it, in SQL over `alias` (a trigger's `old`/`new`, or a row). */
+export const keyOf = (alias: string, keys: readonly string[]) =>
     `json_array(${keys
         .map(
             (name) =>
