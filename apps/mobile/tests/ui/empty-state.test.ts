@@ -3,6 +3,9 @@ import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
+import { NO_PAGES_LINE } from '../../src/shell/space-library';
+import { en } from '../helpers/words';
+
 // Batch D of the 2026-11-18 parity audit, read as source: the screens draw on
 // React Native, which the Node tests can't load.
 // - One empty and not-found state (src/ui/empty-state.tsx), the web's
@@ -97,8 +100,11 @@ describe('the shared empty state', () => {
             ) as { library: { 'empty-hint': { none: string } } }
         ).library;
         expect(library['empty-hint'].none).toBe('Create your first page to start organizing this Space.');
-        expect(space).toContain("NO_PAGES_LINE = 'Create your first page to start organizing this Space.'");
-        expect(space).toMatch(/action=\{\{\s*label: NEW_PAGE,\s*onPress: manage\.newPage,\s*variant: 'primary'/);
+        expect(en(NO_PAGES_LINE)).toBe(library['empty-hint'].none);
+        expect(space).toContain('line={say(NO_PAGES_LINE)}');
+        expect(space).toMatch(
+            /action=\{\{\s*label: say\(NEW_PAGE_LINE\),\s*onPress: manage\.newPage,\s*variant: 'primary'/,
+        );
     });
 });
 

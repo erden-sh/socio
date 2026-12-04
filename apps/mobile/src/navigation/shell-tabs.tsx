@@ -1,7 +1,11 @@
 import { createNativeBottomTabNavigator } from '@react-navigation/bottom-tabs/unstable';
 import { getFocusedRouteNameFromRoute, type RouteProp } from '@react-navigation/native';
+import { useEffect } from 'react';
 import { Platform } from 'react-native';
 
+import { useTranslation } from '@socio/i18n/react';
+
+import { sayNow } from '../platform/locale';
 import { TabBadge } from '../screens/attention';
 import { ChatsScreen } from '../screens/chats';
 import { HomeScreen } from '../screens/home';
@@ -14,7 +18,7 @@ import { hidesTabBar } from './routes';
 import { ScreenBoundary } from './screen-boundary';
 import { ShellDrawer } from './shell-drawer';
 import { tabStack } from './tab-stack';
-import { BADGED_TABS, staticTabs, tabBadge, TABS } from './tabs';
+import { BADGED_TABS, staticTabs, TAB_LANGUAGE_PARAM, TAB_NAMES, tabBadge, type TabName, TABS } from './tabs';
 
 // The shell's tabs (tabs.ts): React Navigation's native bottom tabs,
 // the root stack's `Tabs` route (routes.ts), built from the tab table and each
@@ -33,6 +37,9 @@ import { BADGED_TABS, staticTabs, tabBadge, TABS } from './tabs';
 // and Spaces' (CB-459: the pages changed elsewhere while the person's edits waited).
 // A chat or a room, and New chat, hide the tab bar while they show, in any tab
 // (CB-491, as Messages and Slack do): Back returns to the list, and the bar.
+// The tabs' labels and their roots' titles are keys of `app.shell`, said as
+// the tabs render (`sayNow`); `TabLanguage` renders them again when the
+// language changes.
 const tabs = staticTabs(
     {
         Home: tabStack('Home', TABS.Home.label, HomeScreen, { large: false }),
@@ -45,12 +52,12 @@ const tabs = staticTabs(
 );
 
 /**
- * A tab's options from its route: its badge from the route's params (`tabBadge`, CB-455 and CB-459),
+ * A tab's options from its route: its label, said in the app's language as the tabs render; its badge from the route's params (`tabBadge`, CB-455 and CB-459),
  * when `badge`, and no tab bar while its stack shows a chat, a room or New chat (`hidesTabBar`,
  * CB-491). The focused page's name comes from the tab's stack state, or from a link's params before
  * that stack has mounted, so a link into a chat lands with no bar.
  */
-function tabOptions<Tab extends { readonly options: object }>(tab: Tab, badge: boolean) {
+function tabOptions<Tab extends { readonly options: object }>(name: TabName, tab: Tab, badge: boolean) {
     return {
         ...tab,
         options: ({ route }: { route: RouteProp<Record<string, object | undefined>> }) => {
@@ -58,6 +65,7 @@ function tabOptions<Tab extends { readonly options: object }>(tab: Tab, badge: b
             const hidden = hidesTabBar(getFocusedRouteNameFromRoute(route));
             return {
                 ...tab.options,
+                title: sayNow(TABS[name].label),
                 ...(count === undefined ? {} : { tabBarBadge: count }),
                 ...(hidden ? { tabBarStyle: { display: 'none' as const } } : {}),
             };
@@ -81,16 +89,47 @@ export const ShellTabs = createNativeBottomTabNavigator({
                     }}
                 />
             ))}
+            <TabLanguage navigator={state.key} routes={state.routes} dispatch={navigation.dispatch} />
         </ShellDrawer>
     ),
     // Every tab's label shows, as Slack's do (Material shows only the selected one's past three tabs).
     screenOptions: { headerShown: false, tabBarLabelVisibilityMode: 'labeled' },
     screenLayout: (props) => <ScreenBoundary {...props} />,
     screens: {
-        Home: tabOptions(tabs.Home, false),
-        Chats: tabOptions(tabs.Chats, true),
-        Spaces: tabOptions(tabs.Spaces, true),
-        More: tabOptions(tabs.More, false),
-        Search: tabOptions(tabs.Search, false),
+        Home: tabOptions('Home', tabs.Home, false),
+        Chats: tabOptions('Chats', tabs.Chats, true),
+        Spaces: tabOptions('Spaces', tabs.Spaces, true),
+        More: tabOptions('More', tabs.More, false),
+        Search: tabOptions('Search', tabs.Search, false),
     },
 });
+
+/**
+ * Puts the app's language on every tab's route's params (`TAB_LANGUAGE_PARAM`) when it differs from
+ * what they hold, so a language change renders the tabs (their labels) and each tab's stack (its
+ * root's title) again; the navigator reads options only as it renders.
+ */
+function TabLanguage(props: {
+    navigator: string;
+    routes: readonly { readonly key: string; readonly name: string; readonly params?: object }[];
+    dispatch: (action: { type: string; payload?: object; source?: string; target?: string }) => void;
+}) {
+    const { navigator, routes, dispatch } = props;
+    const language = useTranslation().i18n.language;
+    const stale = routes
+        .filter((route) => (TAB_NAMES as readonly string[]).includes(route.name))
+        .filter((route) => (route.params as Record<string, unknown> | undefined)?.[TAB_LANGUAGE_PARAM] !== language)
+        .map((route) => route.key)
+        .join(' ');
+    useEffect(() => {
+        for (const key of stale === '' ? [] : stale.split(' ')) {
+            dispatch({
+                type: 'SET_PARAMS',
+                payload: { params: { [TAB_LANGUAGE_PARAM]: language } },
+                source: key,
+                target: navigator,
+            });
+        }
+    }, [stale, language, navigator, dispatch]);
+    return null;
+}

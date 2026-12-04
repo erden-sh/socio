@@ -6,6 +6,7 @@ import { MODULE_IDS, type ModuleId } from '@socio/shared/modules';
 import { normalizeRole } from '@socio/shared/roles';
 import type { Role } from '@socio/shared/types';
 
+import { shell, type Words } from '../i18n/words';
 import { issueParam, type ShellScreen } from '../shell/last-screen';
 import type { MediaFileParams } from '../shell/media';
 import { moduleEntry, moduleNavLabel } from '../shell/modules';
@@ -17,7 +18,8 @@ import { moduleEntry, moduleNavLabel } from '../shell/modules';
 // separate glass button; Android draws Material bottom navigation. Each tab has
 // its own stack (tab-stack.tsx): its root, then the pages pushed inside it
 // with the tab bar still under them. Each tab says:
-// - its label;
+// - its label, a key of `app.shell` (words.ts), said as the tabs render
+//   (shell-tabs.tsx), which a language change makes them do (`TAB_LANGUAGE_PARAM`);
 // - its icon: an SF Symbol on iOS (the system tab bar draws it in its glass;
 //   the outline one, filled when selected), and on Android lucide's icon, which
 //   plugins/tab-icons.ts writes as a vector drawable named `tab_<icon>` (the
@@ -34,7 +36,7 @@ import { moduleEntry, moduleNavLabel } from '../shell/modules';
 // No React Native here, so tests/navigation runs the table under Node.
 
 export interface TabSpec {
-    readonly label: string;
+    readonly label: Words;
     /** The SF Symbol on iOS, and its filled form for the selected tab; none for Search, the system's. */
     readonly sfSymbol: { readonly normal: string; readonly selected: string } | null;
     /** lucide's icon (kebab case) on Android, as plugins/tab-icons.ts writes it. */
@@ -54,33 +56,33 @@ export interface TabSpec {
 export const TABS = {
     // Home: the workspace's header, its tiles and its sections. Its link is the web's root.
     Home: {
-        label: 'Home',
+        label: shell('tabs.home'),
         sfSymbol: { normal: 'house', selected: 'house.fill' },
         lucide: 'house',
         linking: '',
         testID: 'tab-home',
     },
     Chats: {
-        label: 'Chats',
+        label: shell('tabs.chats'),
         sfSymbol: { normal: 'bubble.left.and.bubble.right', selected: 'bubble.left.and.bubble.right.fill' },
         lucide: 'message-circle',
         testID: 'tab-chats',
     },
     // Spaces (CB-459): the list of Spaces at the web's path, its root; a Space and its pages push inside it.
     Spaces: {
-        label: 'Spaces',
+        label: shell('tabs.spaces'),
         sfSymbol: { normal: 'folder', selected: 'folder.fill' },
         lucide: 'folder',
         rootPath: 'spaces',
         testID: 'tab-spaces',
     },
     More: {
-        label: 'More',
+        label: shell('tabs.more'),
         sfSymbol: { normal: 'ellipsis', selected: 'ellipsis' },
         lucide: 'ellipsis',
         testID: 'tab-more',
     },
-    Search: { label: 'Search', sfSymbol: null, lucide: 'search', testID: 'tab-search', search: true },
+    Search: { label: shell('tabs.search'), sfSymbol: null, lucide: 'search', testID: 'tab-search', search: true },
 } as const satisfies Record<string, TabSpec>;
 
 export type TabName = keyof typeof TABS;
@@ -115,6 +117,14 @@ export const isTabName = (value: unknown): value is TabName =>
 
 /** Tabs that are gone, and the tab that holds what they did (CB-455: the Inbox is the top of Chats). */
 export const TAB_REDIRECTS = { Inbox: 'Chats' } as const satisfies Record<string, TabName>;
+
+/**
+ * The language the tabs last said their labels in, on every tab's route's params: the navigator reads
+ * a tab's options (its label, its root's large title) only as it renders, so the shell's
+ * `TabLanguage` (shell-tabs.tsx) sets it on each tab after a language change, and the tabs and
+ * their stacks render again in the new one.
+ */
+export const TAB_LANGUAGE_PARAM = 'language';
 
 /**
  * The Chats and Spaces tabs' badges ride on their routes' params (`attention`, a count): the shell's
@@ -190,8 +200,8 @@ export function tabIcon(name: TabName, os: string, focused: boolean): NativeTabI
 export interface StaticTab<Screen> {
     readonly screen: Screen;
     readonly linking: PathConfig<ParamListBase>;
+    /** The tab's label (`title`) is said as the tabs render, from `TABS` (shell-tabs.tsx), so it isn't here. */
     readonly options: {
-        readonly title: string;
         readonly tabBarButtonTestID: string;
         /** None for Search on iOS, whose icon is the system item's. */
         readonly tabBarIcon?: (props: { focused: boolean }) => NativeTabIcon;
@@ -224,7 +234,6 @@ export function staticTabs<
             screen: components[name],
             linking: tabLinking(name),
             options: {
-                title: tab.label,
                 tabBarButtonTestID: tab.testID,
                 ...(systemIcon ? {} : { tabBarIcon: ({ focused }) => tabIcon(name, os, focused) as NativeTabIcon }),
                 ...(tab.search === true && os === 'ios'

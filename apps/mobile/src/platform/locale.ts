@@ -5,6 +5,7 @@ import { createAppLocale } from '../i18n/app-locale';
 import { APP_NAMESPACES, BUNDLED } from '../i18n/bundled';
 import { appLocales } from '../i18n/choice';
 import { createAppI18n } from '../i18n/instance';
+import { say, type Translate, type Words } from '../i18n/words';
 
 import { appState } from './app-state';
 
@@ -39,6 +40,15 @@ export const appLocale = createAppLocale(APP_LOCALES, (error) =>
 export const appI18n = createAppI18n(appLocale.get());
 
 appLocale.subscribe(() => appI18n.setLanguage(appLocale.get()));
+
+const translate: Translate = (key, options) => appI18n.i18n.t(key, options as never) as unknown as string;
+
+/**
+ * A line in the app's language now, outside a component: what the navigator's options say as they
+ * render (the tabs' labels and their roots' titles, navigation/shell-tabs.tsx and tab-stack.tsx). A
+ * component says lines with `useSay` (use-t.ts), which follows a language change by itself.
+ */
+export const sayNow = (line: Words): string => say(translate, line);
 
 let following = false;
 

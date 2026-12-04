@@ -20,6 +20,7 @@ import {
 } from '../../src/navigation/drawer';
 import { nativeMenuItems } from '../../src/shell/native-menu';
 import {
+    type DrawerAction,
     DRAWER_FOOTER,
     dragSlot,
     drawerWorkspaces,
@@ -39,7 +40,10 @@ import {
     workspaceMenu,
 } from '../../src/shell/workspaces';
 import { systemSpring } from '../../src/ui/motion';
-import { en, says } from '../helpers/words';
+import { en, enLabel, says } from '../helpers/words';
+
+/** A drawer menu's actions with their labels in en-US words, as the panel says them for the system's menu. */
+const said = (actions: readonly DrawerAction[]) => actions.map((action) => ({ ...action, label: en(action.label) }));
 
 // The workspace drawer (Slack's):
 // its workspace rows and footer, how a drag settles and Reduce Motion, when a
@@ -112,8 +116,8 @@ describe('the drawer’s workspace rows', () => {
             ROOT,
         );
         expect([a!.unreadLabel, b!.unreadLabel, c!.unreadLabel]).toEqual(['3', '99+', null]);
-        expect(a!.accessibilityLabel).toBe('Workspace a, a.socio.test, current workspace, 3 unread');
-        expect(c!.accessibilityLabel).toBe('Workspace c, c.socio.test');
+        expect(enLabel(a!.label)).toBe('Workspace a, a.socio.test, current workspace, 3 unread');
+        expect(enLabel(c!.label)).toBe('Workspace c, c.socio.test');
     });
 
     it('says a state the person must know under the host: signed out, locked, or didn’t open', () => {
@@ -127,7 +131,7 @@ describe('the drawer’s workspace rows', () => {
             ROOT,
             { failed: true },
         );
-        expect(rows.map((r) => r.notice)).toEqual(['Didn’t open', 'Signed out', 'Locked']);
+        expect(rows.map((r) => en(r.notice))).toEqual(['Didn’t open', 'Signed out', 'Locked']);
         expect(drawerWorkspaces([row('a')], id('a'), ROOT)[0]!.notice).toBeNull();
     });
 
@@ -138,7 +142,7 @@ describe('the drawer’s workspace rows', () => {
     });
 
     it('ends with Add a workspace, Settings and Help, Help the web’s help center', () => {
-        expect(DRAWER_FOOTER.map((f) => [f.label, f.action.kind])).toEqual([
+        expect(DRAWER_FOOTER.map((f) => [en(f.label), f.action.kind])).toEqual([
             ['Add a workspace', 'add-workspace'],
             ['Settings', 'settings'],
             ['Help', 'web'],
@@ -169,11 +173,11 @@ describe('a workspace row’s long-press menu (CB-573)', () => {
         // Reorder workspaces only with two or more (CB-590), before the destructive item.
         expect(workspaceMenu({ active: true }, 3)).toEqual([WORKSPACE_SETTINGS, REORDER_WORKSPACES, REMOVE_WORKSPACE]);
         expect(workspaceMenu({ active: false }, 2)).toEqual([REORDER_WORKSPACES, REMOVE_WORKSPACE]);
-        expect(REMOVE_WORKSPACE.label).toBe('Remove from this device');
-        const [settings, remove] = nativeMenuItems(workspaceMenu({ active: true }), 'ios');
+        expect(en(REMOVE_WORKSPACE.label)).toBe('Remove from this device');
+        const [settings, remove] = nativeMenuItems(said(workspaceMenu({ active: true })), 'ios');
         expect(settings).toMatchObject({ id: 'workspace-settings', title: 'Settings', image: 'gearshape' });
         expect(remove).toMatchObject({ id: 'remove-workspace', attributes: { destructive: true } });
-        expect(nativeMenuItems([REMOVE_WORKSPACE], 'android')[0]!.image).toBeUndefined();
+        expect(nativeMenuItems(said([REMOVE_WORKSPACE]), 'android')[0]!.image).toBeUndefined();
     });
 
     it('always asks first, saying what goes, what stays and the unsent items it loses', () => {
@@ -193,7 +197,7 @@ describe('a workspace row’s long-press menu (CB-573)', () => {
 
     it('wraps each row in the system’s long-press menu, its actions the row’s accessibility actions too', () => {
         const panel = read('screens/drawer-panel.tsx');
-        expect(panel).toContain('const actions = workspaceMenu(row, count);');
+        expect(panel).toContain('const actions = saidActions(workspaceMenu(row, count), say);');
         expect(panel).toContain('<ActionMenu request={{ title: row.name, actions, onAction }} trigger="longPress">');
         expect(panel).toContain('onLongPress={LONG_PRESS_TO_MENU}');
         expect(panel).toContain('accessibilityActions={accessibilityActionsOf(actions)}');
@@ -271,11 +275,11 @@ describe('reordering the workspaces (CB-590)', () => {
         expect(reorderActions(1, 3)).toEqual([MOVE_UP, MOVE_DOWN]);
         expect(reorderActions(2, 3)).toEqual([MOVE_UP]);
         expect(reorderActions(0, 1)).toEqual([]);
-        expect(reorderHandleLabel({ name: 'Acme' })).toBe('Reorder Acme');
-        expect(reorderRowLabel({ name: 'Acme', host: 'acme.example.test' }, 1, 3)).toBe(
+        expect(en(reorderHandleLabel({ name: 'Acme' }))).toBe('Reorder Acme');
+        expect(en(reorderRowLabel({ name: 'Acme', host: 'acme.example.test' }, 1, 3))).toBe(
             'Acme, acme.example.test, 2 of 3',
         );
-        expect(nativeMenuItems([REORDER_WORKSPACES], 'ios')[0]).toMatchObject({
+        expect(nativeMenuItems(said([REORDER_WORKSPACES]), 'ios')[0]).toMatchObject({
             id: 'reorder-workspaces',
             title: 'Reorder workspaces',
             image: 'arrow.up.arrow.down',
@@ -285,7 +289,7 @@ describe('reordering the workspaces (CB-590)', () => {
     it('enters an edit mode from the menu, with Done and handles, and keeps each landing in the registry', () => {
         const panel = read('screens/drawer-panel.tsx');
         expect(panel).toContain('} else if (name === REORDER_WORKSPACES.name) {\n            setReordering(true);');
-        expect(panel).toContain('label={REORDER_DONE}');
+        expect(panel).toContain('label={say(REORDER_DONE)}');
         expect(panel).toContain('testID="reorder-done"');
         expect(panel).toContain('testID={`reorder-handle-${row.host}`}');
         expect(panel).toContain('reorderWorkspaces(ids)');
@@ -458,7 +462,7 @@ describe('the app wired to the drawer', () => {
         expect(drawer).toContain('onAccessibilityEscape={controls.close}');
         expect(drawer).toContain('onClose={controls.close}');
         const panel = read('screens/drawer-panel.tsx');
-        expect(panel).toContain('label="Close workspaces"');
+        expect(panel).toContain('label={say(CLOSE_DRAWER)}');
         expect(panel).toContain('onPress={props.onClose}');
         expect(panel).toContain('testID="close-drawer"');
     });

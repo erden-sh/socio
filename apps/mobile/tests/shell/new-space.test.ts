@@ -14,11 +14,11 @@ import {
     DESCRIPTION_LABEL,
     NEW_SPACE_TITLE,
     newSpaceStart,
-    PRIVATE_SPACE_COVERS,
     SPACE_NEEDS_CONNECTION,
     SPACE_NO_ANSWER,
     spaceCreateCopy,
 } from '../../src/shell/new-space';
+import { en } from '../helpers/words';
 
 // New Space (CB-410): the web's create dialog on a phone. The screens draw
 // on React Native, so they're read as source; the view model runs under Node,
@@ -46,7 +46,7 @@ describe('who sees New Space', () => {
         expect(screen).toContain('const creates = canCreateSpace(workspace);');
         // In the bar (CB-420): a native "+" item, only for whom the server lets in.
         expect(screen).toMatch(
-            /right: creates\s+\? \[\s+\{\s+id: 'spaces-new',\s+label: NEW_SPACE_LABEL,\s+symbol: 'plus',[^]*?navigate\('NewSpace'\)/,
+            /right: creates\s+\? \[\s+\{\s+id: 'spaces-new',\s+label: say\(NEW_SPACE_LABEL\),\s+symbol: 'plus',[^]*?navigate\('NewSpace'\)/,
         );
         expect(ROUTES.NewSpace).toEqual({ gates: ['shell'], preset: ROUTES.FileIssue.preset });
         expect('linking' in ROUTES.NewSpace).toBe(false);
@@ -62,8 +62,8 @@ describe('the form', () => {
             new URL('../../../../packages/i18n/locales/en-US/settings.dialogs.json', import.meta.url),
             'utf8',
         );
-        expect(words).toContain(`"${NEW_SPACE_TITLE}"`);
-        expect(words).toContain(`"${DESCRIPTION_LABEL}"`);
+        expect(words).toContain(`"${en(NEW_SPACE_TITLE)}"`);
+        expect(words).toContain(`"${en(DESCRIPTION_LABEL)}"`);
         expect(dialog).toContain('body = { name, description: text, private: privateSpace };');
         // The audience cards' words are their en-US dictionary's (spaces.audience).
         const audience = JSON.parse(
@@ -72,15 +72,17 @@ describe('the form', () => {
                 'utf8',
             ),
         ) as { legend: string; whole: Record<string, string>; private: Record<string, string> };
-        expect(audience.legend).toBe(AUDIENCE_LEGEND);
+        expect(audience.legend).toBe(en(AUDIENCE_LEGEND));
         const [whole, mine] = audienceChoices(false);
-        expect(audience.whole.title).toBe(whole!.title);
-        expect(audience.whole.detail_member).toBe(whole!.detail);
-        expect(audience.whole.detail).toBe(audienceChoices(true)[0]!.detail);
-        expect(audience.private.title).toBe(mine!.title);
-        expect(audience.private.detail).toBe(mine!.detail);
-        expect(mine!.detail).toContain(PRIVATE_SPACE_COVERS);
-        expect(web('components/private-space.tsx')).toContain(`'${PRIVATE_SPACE_COVERS}'`);
+        expect(audience.whole.title).toBe(en(whole!.title));
+        expect(audience.whole.detail_member).toBe(en(whole!.detail));
+        expect(audience.whole.detail).toBe(en(audienceChoices(true)[0]!.detail));
+        expect(audience.private.title).toBe(en(mine!.title));
+        // The web's line names what a private Space covers (`PRIVATE_SPACE_COVERS`); the app's says it whole.
+        const covers = /PRIVATE_SPACE_COVERS =\s*'([^']+)'/.exec(web('components/private-space.tsx'))?.[1];
+        expect(covers).toBeTruthy();
+        expect(en(mine!.detail)).toContain(covers);
+        expect(audience.private.detail.replace('{{covers}}', covers!)).toBe(en(mine!.detail));
     });
 
     it('opens an admin’s Space to the whole workspace, anyone else’s private, which only admins can change', () => {
@@ -88,7 +90,7 @@ describe('the form', () => {
         expect(newSpaceStart(member)).toEqual({ admin: false, private: true });
         expect(audienceChoices(true).map((choice) => choice.disabled)).toEqual([false, false]);
         expect(audienceChoices(false).map((choice) => choice.disabled)).toEqual([true, false]);
-        expect(audienceChoices(true)[0]!.detail).not.toContain('Only workspace admins');
+        expect(en(audienceChoices(true)[0]!.detail)).not.toContain('Only workspace admins');
     });
 
     it('creates only with a name, nothing in flight and a connection', () => {
@@ -101,8 +103,9 @@ describe('the form', () => {
     it('words each outcome by status, never the server’s text', () => {
         expect(spaceCreateCopy({ kind: 'done', space: { id: 's' } as never })).toBeNull();
         expect(spaceCreateCopy({ kind: 'blocked', reason: 'offline' })).toBe(SPACE_NEEDS_CONNECTION);
-        expect(spaceCreateCopy({ kind: 'refused', reason: 'http-403' })).toBe(SPACE_CREATE_REFUSED);
-        expect(spaceCreateCopy({ kind: 'refused', reason: 'http-400' })).toBe(SPACE_NAME_ERROR);
+        // A 403's and a 400's words are shared's, the web's, as keys of the app's.
+        expect(en(spaceCreateCopy({ kind: 'refused', reason: 'http-403' }))).toBe(SPACE_CREATE_REFUSED);
+        expect(en(spaceCreateCopy({ kind: 'refused', reason: 'http-400' }))).toBe(SPACE_NAME_ERROR);
         expect(spaceCreateCopy({ kind: 'no-answer' })).toBe(SPACE_NO_ANSWER);
     });
 

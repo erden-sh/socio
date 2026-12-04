@@ -64,7 +64,9 @@ describe('the headers', () => {
 describe('the primary actions', () => {
     it('sit in the bar as native items: New issue and New page as SF Symbols; an issue’s Comment send stays teal', () => {
         expect(src('screens/board.tsx')).toMatch(/id: 'board-new-issue',\s+label: 'New issue',\s+symbol: 'plus',/);
-        expect(src('screens/space.tsx')).toMatch(/id: 'space-new-page',\s+label: NEW_PAGE,\s+symbol: 'plus',/);
+        expect(src('screens/space.tsx')).toMatch(
+            /id: 'space-new-page',\s+label: say\(NEW_PAGE_LINE\),\s+symbol: 'plus',/,
+        );
         expect(src('screens/issue.tsx')).toMatch(/placeholder="Add a comment"\s+send="primary"/);
         // The composer's round send writes out the primary's classes (uniwind reads only literal names);
         // Button fills its primary capsule by style, Increase Contrast's teal on iOS.

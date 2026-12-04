@@ -1,47 +1,48 @@
-import { dateTimeFormat } from '@socio/shared/locale';
 import type { RadarEntry, RadarOpenEntry, SpaceRadar } from '@socio/shared/pages/page-radar';
 import type { SpaceMemoryState, SpaceMemoryView } from '@socio/shared/space-memory';
 
+import { type Line, spaces as line, type Words } from '../i18n/words';
 import type { BoundedItemState } from '../sync/bounded-kind';
 import type { SpaceSection, SpaceSectionName } from '../sync/space-sections';
 
-import { OPEN_ONLINE } from './page-reader';
-import { UNTITLED_PAGE } from './space-library';
+import { UNTITLED_PAGE_LINE } from './space-library';
 
 // A Space's radar and memory,
 // read-only, as tabs of the Space's screen like the web's `space-tabs.tsx`
 // (Pages, Memory, Radar; Settings stays on the web). The radar is the web's
 // `SpaceRadar.tsx` (CB-282) without its session-only dismissals; the memory is
 // `SpaceMemory.tsx` (CB-181): its proposals and entries in use, with who
-// proposed and approved each, and none of its writes, which open the web. No
-// React Native, so tests/shell runs it under Node.
+// proposed and approved each, and none of its writes, which open the web. Its
+// lines are keys of `app.spaces` (words.ts); titles, excerpts, entries, names
+// and the radar's markers are data. No React Native, so tests/shell runs it
+// under Node.
 
 /** The Space screen's tabs, in the web's order. */
 export type SpaceTab = 'pages' | SpaceSectionName;
 
-export const SPACE_TABS: readonly { readonly id: SpaceTab; readonly label: string }[] = [
-    { id: 'pages', label: 'Pages' },
-    { id: 'memory', label: 'Memory' },
-    { id: 'radar', label: 'Radar' },
+export const SPACE_TABS: readonly { readonly id: SpaceTab; readonly label: Words }[] = [
+    { id: 'pages', label: line('tabs.pages') },
+    { id: 'memory', label: line('tabs.memory') },
+    { id: 'radar', label: line('tabs.radar') },
 ];
+
+/** What a screen reader calls the tabs' control. */
+export const SPACE_TABS_LABEL = line('tabs.label');
 
 /** The web's path of a Space's section, for the memory's "Open on the web". */
 export const spaceSectionPath = (spaceId: string, section: SpaceSectionName) =>
     `/spaces/${encodeURIComponent(spaceId)}/${section}`;
 
-const day = dateTimeFormat({ month: 'short', day: 'numeric', year: 'numeric' });
-const updatedTime = dateTimeFormat({ month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-
 /** What a section shows besides its content: still loading, nothing offline, or an older copy. */
 export type SectionStatus =
     | { readonly kind: 'loading' }
-    | { readonly kind: 'offline'; readonly line: string }
-    | { readonly kind: 'shown'; readonly note: string | null };
+    | { readonly kind: 'offline'; readonly line: Words }
+    | { readonly kind: 'shown'; readonly note: Words | null };
 
 /** The web's line while a section loads. */
-export const SECTION_LOADING: Record<SpaceSectionName, string> = {
-    radar: 'Loading radar…',
-    memory: 'Loading memory…',
+export const SECTION_LOADING: Record<SpaceSectionName, Words> = {
+    radar: line('section.loading', { context: 'radar' }),
+    memory: line('section.loading', { context: 'memory' }),
 };
 
 /**
@@ -51,58 +52,62 @@ export const SECTION_LOADING: Record<SpaceSectionName, string> = {
  */
 export function sectionStatus(state: BoundedItemState<SpaceSection>): SectionStatus {
     if (state.value !== null) {
-        const stale = state.failed && state.fetchedAt !== null;
-        return { kind: 'shown', note: stale ? `Updated ${updatedTime.format(state.fetchedAt)}` : null };
+        const stale = state.failed ? state.fetchedAt : null;
+        return { kind: 'shown', note: stale === null ? null : line('section.updated', { date: stale }) };
     }
     if (state.failed || state.gone) {
-        return { kind: 'offline', line: OPEN_ONLINE };
+        return { kind: 'offline', line: line('section.offline') };
     }
     return { kind: 'loading' };
 }
 
-const titleOf = (entry: Pick<RadarEntry, 'title'>) => entry.title.trim() || UNTITLED_PAGE;
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+const titleOf = (entry: Pick<RadarEntry, 'title'>): Line => entry.title.trim() || UNTITLED_PAGE_LINE;
 
 /** One page as a radar section lists it. */
 export interface RadarRow {
     readonly id: string;
-    readonly title: string;
+    readonly title: Line;
     /** The excerpt, when the page has one. */
     readonly excerpt: string | null;
     /** "Nov 8, 2026 · 3 revisions kept", the open markers, or the stale age. */
-    readonly meta: string;
-    readonly accessibilityLabel: string;
+    readonly meta: Words;
+    /** What a screen reader says for it, its parts joined by ", ". */
+    readonly label: readonly Line[];
 }
 
 /** One of the radar's three sections, with the web's words when it is empty. */
 export interface RadarSection {
     readonly id: 'recent' | 'open' | 'stale';
-    readonly title: string;
+    readonly title: Words;
     readonly rows: readonly RadarRow[];
-    readonly empty: string;
+    readonly empty: Words;
 }
 
 export interface RadarView {
     /** The web's scope line: how many pages, and what stale means. */
-    readonly scope: string;
+    readonly scope: Words;
     readonly sections: readonly RadarSection[];
 }
 
-function edited(entry: RadarEntry): string {
-    const kept = entry.revisions > 0 ? ` · ${plural(entry.revisions, 'revision', 'revisions')} kept` : '';
-    return `${day.format(entry.updatedAt)}${kept}`;
+function edited(entry: RadarEntry): Words {
+    return entry.revisions > 0
+        ? line('radar.edited', { date: entry.updatedAt, context: 'kept', count: entry.revisions })
+        : line('radar.edited', { date: entry.updatedAt });
 }
 
-function radarRow(entry: RadarEntry, meta: string, folders: ReadonlySet<string>): RadarRow {
+function radarRow(entry: RadarEntry, meta: Words, folders: ReadonlySet<string>): RadarRow {
     const title = titleOf(entry);
     // A folder's body is hidden (CB-426): the server sends no excerpt of it, and none shows here either.
     const excerpt = folders.has(entry.id) || entry.excerpt.trim() === '' ? null : entry.excerpt;
-    return { id: entry.id, title, excerpt, meta, accessibilityLabel: `${title}, ${meta}` };
+    return { id: entry.id, title, excerpt, meta, label: [title, meta] };
 }
 
 /** The stale age as the web words it. */
-export const staleAge = (ageDays: number) =>
-    ageDays === 0 ? 'Updated today' : `${plural(ageDays, 'day', 'days')} since the last edit`;
+export const staleAge = (ageDays: number): Words =>
+    ageDays === 0 ? line('radar.age', { context: 'today' }) : line('radar.age', { count: ageDays });
+
+/** "30 days", inside the radar's lines. */
+const days = (count: number): Words => line('radar.days', { count });
 
 /**
  * The radar's sections in the web's order and words. `folders` are the Space's folders the phone
@@ -110,31 +115,35 @@ export const staleAge = (ageDays: number) =>
  */
 export function radarView(radar: SpaceRadar, folders: ReadonlySet<string> = new Set()): RadarView {
     return {
-        scope:
-            `${plural(radar.total, 'live page', 'live pages')} in this Space. Stale is older than ` +
-            `${radar.staleDays} days. Markers are a simple heuristic, not a deep scan.`,
+        scope: line('radar.scope', {
+            pages: line('radar.live-pages', { count: radar.total }),
+            days: days(radar.staleDays),
+        }),
         sections: [
             {
                 id: 'recent',
-                title: 'Recent changes',
+                title: line('radar.recent'),
                 rows: radar.recent.map((entry) => radarRow(entry, edited(entry), folders)),
-                empty: 'No pages yet.',
+                empty: line('radar.recent-empty'),
             },
             {
                 id: 'open',
-                title: 'Open decisions & experiments',
+                title: line('radar.open'),
+                // The markers are the server's words for what it found (todo, decision, ...): data.
                 rows: radar.open.map((entry: RadarOpenEntry) =>
-                    radarRow(entry, `${entry.markers.join(', ')} · ${edited(entry)}`, folders),
+                    radarRow(
+                        entry,
+                        line('radar.markers', { markers: entry.markers.join(', '), edited: edited(entry) }),
+                        folders,
+                    ),
                 ),
-                empty:
-                    'Nothing flagged. A page shows here when its title or excerpt carries a marker like todo, ' +
-                    'decision, experiment, tbd or unresolved.',
+                empty: line('radar.open-empty'),
             },
             {
                 id: 'stale',
-                title: 'Potentially stale',
+                title: line('radar.stale'),
                 rows: radar.stale.map((entry) => radarRow(entry, staleAge(entry.ageDays), folders)),
-                empty: `Nothing stale. Every page was updated within ${radar.staleDays} days.`,
+                empty: line('radar.stale-empty', { days: days(radar.staleDays) }),
             },
         ],
     };
@@ -145,44 +154,55 @@ export interface MemoryRow {
     readonly id: string;
     readonly text: string;
     /** "Changes: “…”" for a proposal that changes an entry, else null. */
-    readonly changes: string | null;
+    readonly changes: Words | null;
     /** "Version 2" past the first, else null. */
-    readonly version: string | null;
+    readonly version: Words | null;
     /** "Proposed by Mingo for Ada in Planning · Nov 8, 2026". */
-    readonly proposed: string;
+    readonly proposed: Words;
     /** "Approved by Ada · Nov 9, 2026" for an entry in use, else null. */
-    readonly approved: string | null;
-    readonly accessibilityLabel: string;
+    readonly approved: Words | null;
+    /** What a screen reader says for it, its parts joined by ", ". */
+    readonly label: readonly Line[];
 }
 
 export interface MemoryView {
-    /** Who reads the memory, and where proposals wait (the web's audience line). */
-    readonly audience: string;
+    /** Who reads the memory, and where proposals wait (the web's audience line): sentences joined by a space. */
+    readonly audience: readonly Words[];
     /** "Waiting for approval" for an editor, "Your proposals" for a reader; no section with none. */
-    readonly proposalsTitle: string;
+    readonly proposalsTitle: Words;
     readonly proposals: readonly MemoryRow[];
     readonly entries: readonly MemoryRow[];
 }
 
 /** The web's provenance line: who proposed it (a socio for a person), in which chat, when. */
-export function provenance(version: SpaceMemoryView): string {
-    const who =
-        version.dotName === null
-            ? `Proposed by ${version.proposedByName}`
-            : `Proposed by ${version.dotName} for ${version.proposedByName}`;
-    const where = version.chatTitle !== null && version.threadId !== null ? ` in ${version.chatTitle}` : '';
-    return `${who}${where} · ${day.format(version.createdAt)}`;
+export function provenance(version: SpaceMemoryView): Words {
+    const chat = version.chatTitle !== null && version.threadId !== null ? version.chatTitle : null;
+    const socio = version.dotName;
+    const context = socio === null ? (chat === null ? undefined : 'chat') : chat === null ? 'socio' : 'socio-chat';
+    return line('memory.proposed', {
+        person: version.proposedByName,
+        date: version.createdAt,
+        ...(socio === null ? {} : { socio }),
+        ...(chat === null ? {} : { chat }),
+        ...(context === undefined ? {} : { context }),
+    });
 }
 
 function memoryRow(version: SpaceMemoryView, entries: readonly SpaceMemoryView[], inUse: boolean): MemoryRow {
     const changed = version.supersedes === null ? null : entries.find((entry) => entry.id === version.supersedes)?.text;
-    const changes = version.supersedes === null ? null : `Changes: “${changed ?? 'an earlier entry'}”`;
+    const changes =
+        version.supersedes === null
+            ? null
+            : changed === undefined || changed === null
+              ? line('memory.changes', { context: 'unknown' })
+              : line('memory.changes', { text: changed });
     const number = version.version ?? 1;
-    const versionLabel = inUse && number > 1 ? `Version ${number}` : null;
+    const versionLabel = inUse && number > 1 ? line('memory.version', { number }) : null;
+    const person: Line = version.decidedByName ?? line('memory.an-editor');
     const approved = inUse
-        ? `Approved by ${version.decidedByName ?? 'an editor'}${
-              version.decidedAt === null ? '' : ` · ${day.format(version.decidedAt)}`
-          }`
+        ? version.decidedAt === null
+            ? line('memory.approved', { person, context: 'undated' })
+            : line('memory.approved', { person, date: version.decidedAt })
         : null;
     const proposed = provenance(version);
     return {
@@ -192,7 +212,9 @@ function memoryRow(version: SpaceMemoryView, entries: readonly SpaceMemoryView[]
         version: versionLabel,
         proposed,
         approved,
-        accessibilityLabel: [changes, version.text, versionLabel, proposed, approved].filter(Boolean).join(', '),
+        label: [changes, version.text, versionLabel, proposed, approved].filter(
+            (part): part is Line => part !== null && part !== '',
+        ),
     };
 }
 
@@ -201,22 +223,22 @@ export function memoryView(memory: SpaceMemoryState, isPrivate: boolean): Memory
     const editor = memory.access === 'editor';
     return {
         audience: [
-            isPrivate
-                ? 'This Space is private: only its people and workspace admins read its memory.'
-                : 'Everyone in the workspace reads this Space’s memory.',
-            'Socios with this Space use matching entries in chats, and in a chat with other people only when every one of them can read it.',
-            editor ? 'Socios’ proposals wait for you or another editor.' : 'What you propose waits for its editors.',
-        ].join(' '),
-        proposalsTitle: editor ? 'Waiting for approval' : 'Your proposals',
+            line(isPrivate ? 'memory.audience.private' : 'memory.audience.workspace'),
+            line('memory.audience.socios'),
+            line(editor ? 'memory.audience.editor' : 'memory.audience.reader'),
+        ],
+        proposalsTitle: line(editor ? 'memory.waiting' : 'memory.yours'),
         proposals: memory.proposals.map((proposal) => memoryRow(proposal, memory.entries, false)),
         entries: memory.entries.map((entry) => memoryRow(entry, memory.entries, true)),
     };
 }
 
 /** The memory's empty line: the web's, without proposing from here. */
-export const MEMORY_EMPTY =
-    'Nothing yet. A socio with this Space can propose a lasting team fact, convention or decision, like “Invoices go out on the 1st”.';
+export const MEMORY_EMPTY = line('memory.empty');
+
+/** The section of the entries in use. */
+export const MEMORY_IN_USE = line('memory.in-use');
 
 /** Why the tab has no buttons: its writes are the web's. */
-export const MEMORY_ON_THE_WEB = 'Approve, propose and change entries on the web.';
-export const OPEN_ON_THE_WEB = 'Open on the web';
+export const MEMORY_ON_THE_WEB = line('memory.on-the-web');
+export const OPEN_ON_THE_WEB = line('memory.open-web');

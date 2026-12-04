@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+
 import { describe, expect, it } from 'vitest';
 
 import type { PageSummary } from '@socio/shared/pages/page-library';
@@ -18,6 +20,7 @@ import {
     toggleExpanded,
 } from '../../src/shell/space-library';
 import type { ServerSearchState } from '../../src/sync/server-search';
+import { en, enLabel, enView } from '../helpers/words';
 
 // A Space's library: the web's Recently edited order with excerpts,
 // trails and covers, and the tree from shared's pageHierarchy, expanded and
@@ -68,14 +71,14 @@ describe('a Space’s library, Recent', () => {
             ],
             'ops',
         );
-        expect(rows[0]).toMatchObject({
+        expect(enView(rows[0])).toMatchObject({
             id: 'kid',
             title: 'Untitled page',
-            excerpt: EMPTY_PAGE,
+            excerpt: en(EMPTY_PAGE),
             edited: 'Edited Nov 8',
             trail: 'Handbook',
             coverId: 'emb1',
-            accessibilityLabel: 'Untitled page, in Handbook, Edited Nov 8',
+            label: 'Untitled page, in Handbook, Edited Nov 8',
         });
         expect(rows[1]).toMatchObject({ id: 'root', trail: null, coverId: null, excerpt: 'About Handbook' });
     });
@@ -102,12 +105,12 @@ describe('a Space’s library, the tree', () => {
             ['c2', 0],
             ['orphan', 0],
         ]);
-        expect(rows.find((row) => row.id === 'h')).toMatchObject({
+        expect(enView(rows.find((row) => row.id === 'h'))).toMatchObject({
             children: 1,
             expanded: false,
-            accessibilityLabel: 'Handbook, 1 subpage',
+            label: 'Handbook, 1 subpage',
         });
-        expect(rows.find((row) => row.id === 'a')).toMatchObject({ children: 0, accessibilityLabel: 'Archive' });
+        expect(enView(rows.find((row) => row.id === 'a'))).toMatchObject({ children: 0, label: 'Archive' });
     });
 
     it('opens and closes a parent, its subpages one level in, and says each one’s state', () => {
@@ -136,18 +139,18 @@ describe('a Space’s heading and words', () => {
     const space = (fields: Partial<Space>) => ({ id: 'ops', name: 'Ops', createdAt: 1, ...fields }) as Space;
 
     it('names the Space with its description and privacy, or nothing while the workspace doesn’t list it', () => {
-        expect(spaceHeading([space({ description: ' ', private: true })], 'ops')).toEqual({
+        expect(enView(spaceHeading([space({ description: ' ', private: true })], 'ops'))).toEqual({
             name: 'Ops',
             description: null,
             private: true,
-            subtitle: 'Private',
+            subtitle: ['Private'],
         });
         expect(spaceHeading([space({ description: 'Runbooks' })], 'ops')?.description).toBe('Runbooks');
         // The line under the big title.
-        expect(spaceHeading([space({ description: 'Runbooks' })], 'ops')?.subtitle).toBe('Runbooks');
-        expect(spaceHeading([space({ description: 'Runbooks', private: true })], 'ops')?.subtitle).toBe(
-            'Private · Runbooks',
-        );
+        expect(enLabel(spaceHeading([space({ description: 'Runbooks' })], 'ops')!.subtitle!, ' · ')).toBe('Runbooks');
+        expect(
+            enLabel(spaceHeading([space({ description: 'Runbooks', private: true })], 'ops')!.subtitle!, ' · '),
+        ).toBe('Private · Runbooks');
         expect(spaceHeading([space({})], 'ops')?.subtitle).toBeNull();
         expect(spaceHeading([], 'ops')).toBeNull();
     });
@@ -161,7 +164,7 @@ describe('a Space’s heading and words', () => {
     });
 
     it('counts pages and gives the web’s path of a page', () => {
-        expect([pageCount(1), pageCount(3)]).toEqual(['1 page', '3 pages']);
+        expect([en(pageCount(1)), en(pageCount(3))]).toEqual(['1 page', '3 pages']);
         expect(pagePath('ops', 'p 1')).toBe('/spaces/ops/pages/p%201');
     });
 });
@@ -194,7 +197,7 @@ describe('a Space’s page search', () => {
     });
 
     it('is the web’s field: "Search pages"', () => {
-        expect(PAGE_SEARCH_LABEL).toBe('Search pages');
+        expect(en(PAGE_SEARCH_LABEL)).toBe('Search pages');
     });
 
     it('shows the library as it is with nothing typed', () => {
@@ -209,7 +212,7 @@ describe('a Space’s page search', () => {
         expect([...pageMatches(pages, 'CAFÉ')].sort()).toEqual(['a', 'b', 'x']);
         const found = librarySearch({ query: 'cafe', spaceId: 'ops', rows, pages, server: idle });
         expect(found.local.map((row) => row.id)).toEqual(['a', 'b']);
-        expect(found).toMatchObject({ searching: true, text: [], line: null, empty: null, count: '2 pages' });
+        expect(enView(found)).toMatchObject({ searching: true, text: [], line: null, empty: null, count: '2 pages' });
         expect(
             librarySearch({ query: 'q4', spaceId: 'ops', rows, pages, server: idle }).local.map((r) => r.id),
         ).toEqual(['c']);
@@ -225,13 +228,13 @@ describe('a Space’s page search', () => {
             now: D,
         });
         expect(found.local.map((row) => row.id)).toEqual(['a', 'b']);
-        expect(found.text.map((row) => [row.id, row.title, row.snippet])).toEqual([
+        expect(found.text.map((row) => [row.id, en(row.title), row.snippet])).toEqual([
             ['c', 'Roadmap', 'the cafe opens'],
             ['new', 'Page new', 'the cafe opens'],
         ]);
-        expect(found.text[0]!.accessibilityLabel).toContain('Roadmap');
-        expect(found.count).toBe('4 pages');
-        expect(IN_PAGE_TEXT).toBe('In page text');
+        expect(enLabel(found.text[0]!.label)).toContain('Roadmap');
+        expect(en(found.count)).toBe('4 pages');
+        expect(en(IN_PAGE_TEXT)).toBe('In page text');
     });
 
     it('ignores an answer to another query', () => {
@@ -248,15 +251,17 @@ describe('a Space’s page search', () => {
             server: { status: 'offline', query: 'cafe' },
         });
         expect(found.local).toHaveLength(2);
-        expect(found.line).toBe('Searching page text needs a connection');
+        expect(en(found.line)).toBe('Searching page text needs a connection');
         const none = librarySearch({ query: 'zzz', spaceId: 'ops', rows, pages, server: idle });
-        // The web's LibraryEmpty (CB-552), with Clear search.
-        expect(none.empty).toMatchObject({
+        // The web's LibraryEmpty (CB-552): its words, which the screen says into `searchEmpty`, with
+        // Clear search.
+        expect(enView(none.empty)).toEqual({
             title: 'No matching pages',
             line: 'Try a different title or phrase.',
-            clearSearch: true,
-            clearFilters: false,
         });
+        expect(readFileSync(new URL('../../src/screens/space.tsx', import.meta.url), 'utf8')).toMatch(
+            /view=\{searchEmpty\(\{\s+query: props\.query,\s+title: say\(found\.empty\.title\),\s+line: say\(found\.empty\.line\),/,
+        );
         const waiting = librarySearch({
             query: 'zzz',
             spaceId: 'ops',
@@ -264,6 +269,6 @@ describe('a Space’s page search', () => {
             pages,
             server: { status: 'waiting', query: 'zzz' },
         });
-        expect(waiting).toMatchObject({ empty: null, line: 'Searching pages…' });
+        expect(enView(waiting)).toMatchObject({ empty: null, line: 'Searching pages…' });
     });
 });

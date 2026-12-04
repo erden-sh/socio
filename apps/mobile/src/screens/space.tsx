@@ -8,6 +8,8 @@ import { MODULE_IDS } from '@socio/shared/modules';
 import type { Space } from '@socio/shared/types';
 
 import { fileUrl } from '../chat/attachment-tray';
+import { useSay } from '../i18n/use-t';
+import type { Line } from '../i18n/words';
 import {
     useAllPageConflicts,
     useCollections,
@@ -21,13 +23,13 @@ import {
 } from '../live';
 import { barSearch } from '../navigation/bar-items';
 import { useNativeBar } from '../navigation/native-bar';
-import { datasetAction, pageAction } from '../navigation/tabs';
+import { datasetAction, pageAction, TABS } from '../navigation/tabs';
 import { useFirstFrameWithData } from '../platform/cold-start';
 import { useEmbedPicture } from '../platform/image-cache';
 import { spaceScreen } from '../shell/last-screen';
 import { moduleEntry } from '../shell/modules';
 import { LONG_PRESS_TO_MENU } from '../shell/native-menu';
-import { NEW_FOLDER, NEW_PAGE, offersFolders } from '../shell/page-menus';
+import { offersFolders } from '../shell/page-menus';
 import { itemsQuery, pagesQuery, shellQuery, shellRows, spacesQuery } from '../shell/queries';
 import {
     canPlaceIn,
@@ -35,19 +37,29 @@ import {
     datasetsInSpaces,
     type ItemRow,
     libraryTree,
+    OPENS_DATASET,
     spaceItemRows,
 } from '../shell/space-items';
 import {
+    HIDE_SUBPAGES,
     IN_PAGE_TEXT,
     LIBRARY_VIEWS,
+    LIBRARY_VIEWS_LABEL,
     librarySearch,
     type LibrarySearchView,
     type LibraryView,
+    NEW_FOLDER_LINE,
+    NEW_PAGE_LINE,
+    NO_PAGES,
+    NO_PAGES_LINE,
+    OPENS_FOLDER,
+    OPENS_PAGE,
     PAGE_SEARCH_LABEL,
     pageCount,
     recentPages,
     type RecentPageRow,
-    SPACE_UNAVAILABLE,
+    SHOW_SUBPAGES,
+    SPACE_GONE,
     spaceHeading,
     spaceIntro,
     WAITING,
@@ -80,6 +92,7 @@ import {
     useEmptyFill,
     useWayBack,
 } from '../ui/empty-state';
+import { searchEmpty } from '../ui/search-empty';
 
 import { ActionMenu, type MenuRequest } from './action-menu';
 import { MOVE_ACTION, useDatasetMove } from './dataset-move';
@@ -111,11 +124,11 @@ import { MemoryTab, RadarTab, SpaceTabs } from './space-sections';
 // shared/space-library.ts's `librarySearch`); offline it says that needs a
 // connection. A folder (CB-426) has the folder icon and says what it holds in
 // place of an excerpt; it opens in the page route as the list of its pages. New
-// folder sits beside New page once the server knows folders.
-
-/** The web's empty library (SpaceLibrary's LibraryEmpty): its heading and line, over New page. */
-const NO_PAGES = 'No pages yet';
-const NO_PAGES_LINE = 'Create your first page to start organizing this Space.';
+// folder sits beside New page once the server knows folders. Its words are
+// keys of `app.spaces` (words.ts), said here with `useSay`; titles, excerpts
+// and snippets are data. The page menus' own words (the long-press menu, the
+// sheets it opens) and the empty search's Clear search stay English until
+// their waves.
 
 const SPACES = moduleEntry(MODULE_IDS.spaces);
 const DATA = moduleEntry(MODULE_IDS.data);
@@ -147,15 +160,16 @@ function Space({ spaceId, tab }: { spaceId: string; tab: SpaceTab }) {
 
 /** A Space the workspace no longer lists: said plainly, nothing pulled or offered. */
 function Unavailable() {
+    const say = useSay();
     const back = useWayBack('Space');
     useFirstFrameWithData('Space', true);
-    useNativeBar({ title: SPACES.title, tone: SPACES.tone });
+    useNativeBar({ title: say(TABS.Spaces.label), tone: SPACES.tone });
     return (
         <View testID="space-screen" className="flex-1 bg-screen" collapsable={false}>
             <Screen edges={['right', 'bottom', 'left']}>
                 <StatusBanners />
                 <EmptyState
-                    headline={SPACE_UNAVAILABLE}
+                    headline={say(SPACE_GONE)}
                     line={NOT_SHARED_LINE}
                     action={back}
                     testID="space-unavailable"
@@ -169,6 +183,7 @@ function Library(props: { spaceId: string; spaces: readonly Space[]; initialTab:
     const { spaceId, spaces } = props;
     const [tab, setTab] = useState<SpaceTab>(props.initialTab);
     const navigation = useNavigation();
+    const say = useSay();
     const { pages: store } = useWorkspaceScope();
     useRememberScreen(spaceScreen(spaceId));
     const space = useSpacePages(spaceId);
@@ -200,9 +215,9 @@ function Library(props: { spaceId: string; spaces: readonly Space[]; initialTab:
         }
     };
     const itemMenu = (item: ItemRow) => ({
-        request: item.opens ? move.menu({ id: item.id, title: item.title, from: spaceId }, places) : null,
+        request: item.opens ? move.menu({ id: item.id, title: say(item.title), from: spaceId }, places) : null,
         actions: item.opens && places ? [MOVE_ACTION] : [],
-        act: () => move.open({ id: item.id, title: item.title, from: spaceId }),
+        act: () => move.open({ id: item.id, title: say(item.title), from: spaceId }),
     });
     // A page whose save waits as a conflict gets a badge.
     const conflicts = useAllPageConflicts();
@@ -212,12 +227,12 @@ function Library(props: { spaceId: string; spaces: readonly Space[]; initialTab:
     useFirstFrameWithData('Space', recent.length > 0);
     const found = librarySearch({ query, spaceId, rows: recent, pages, server: search });
     const byId = new Map(pages.map((page) => [page.id, page]));
-    const rowMenu = (id: string, title: string) => {
+    const rowMenu = (id: string, title: Line) => {
         const page = byId.get(id);
         return page === undefined
             ? {}
             : {
-                  request: manage.menu(page, title),
+                  request: manage.menu(page, say(title)),
                   onLongPress: LONG_PRESS_TO_MENU,
                   accessibilityActions: manage.accessibilityActions(page),
                   onAccessibilityAction: (name: string) => manage.act(page, name),
@@ -242,7 +257,7 @@ function Library(props: { spaceId: string; spaces: readonly Space[]; initialTab:
             : spaceSection(store.sections, spaceId, tab).refresh(),
     );
     useNativeBar({
-        title: heading?.name ?? SPACES.title,
+        title: heading?.name ?? say(TABS.Spaces.label),
         tone: SPACES.tone,
         right: [
             {
@@ -257,7 +272,7 @@ function Library(props: { spaceId: string; spaces: readonly Space[]; initialTab:
                           ? [
                                 {
                                     id: 'space-new-folder',
-                                    label: NEW_FOLDER,
+                                    label: say(NEW_FOLDER_LINE),
                                     symbol: 'folder.badge.plus',
                                     icon: 'folder-plus' as const,
                                     iconOnly: true,
@@ -267,7 +282,7 @@ function Library(props: { spaceId: string; spaces: readonly Space[]; initialTab:
                           : []),
                       {
                           id: 'space-new-page',
-                          label: NEW_PAGE,
+                          label: say(NEW_PAGE_LINE),
                           symbol: 'plus',
                           icon: 'plus' as const,
                           iconOnly: true,
@@ -276,7 +291,7 @@ function Library(props: { spaceId: string; spaces: readonly Space[]; initialTab:
                   ]
                 : []),
         ],
-        ...(searches ? { search: { placeholder: PAGE_SEARCH_LABEL, onChange: setQuery, ref: barField } } : {}),
+        ...(searches ? { search: { placeholder: say(PAGE_SEARCH_LABEL), onChange: setQuery, ref: barField } } : {}),
     });
     // The search field is the bar's on iOS: the screen pads by the keyboard itself, and "No matching
     // pages" centers in what shows below the heading (CB-552).
@@ -297,7 +312,7 @@ function Library(props: { spaceId: string; spaces: readonly Space[]; initialTab:
             >
                 <StatusBanners />
                 <PageIntro
-                    subtitle={spaceIntro(heading, recent.length)}
+                    subtitle={spaceIntro(heading, recent.length).map(say).join(' · ')}
                     subtitleLines={2}
                     tile={{ tone: SPACES.tone, icon: MODULE_ICONS[SPACES.icon] }}
                     testID="space-heading"
@@ -310,10 +325,10 @@ function Library(props: { spaceId: string; spaces: readonly Space[]; initialTab:
                 ) : recent.length === 0 && datasetRows.length === 0 && query === '' ? (
                     <EmptyState
                         tile={{ tone: SPACES.tone, icon: 'file-text' }}
-                        headline={NO_PAGES}
-                        line={NO_PAGES_LINE}
+                        headline={say(NO_PAGES)}
+                        line={say(NO_PAGES_LINE)}
                         action={{
-                            label: NEW_PAGE,
+                            label: say(NEW_PAGE_LINE),
                             onPress: manage.newPage,
                             variant: 'primary',
                             testID: 'space-empty-new-page',
@@ -325,7 +340,7 @@ function Library(props: { spaceId: string; spaces: readonly Space[]; initialTab:
                         {inBar ? null : (
                             <SearchField
                                 ref={fieldRef}
-                                label={PAGE_SEARCH_LABEL}
+                                label={say(PAGE_SEARCH_LABEL)}
                                 value={query}
                                 onChangeText={setQuery}
                                 testID="space-search"
@@ -338,11 +353,12 @@ function Library(props: { spaceId: string; spaces: readonly Space[]; initialTab:
                                 rowMenu={rowMenu}
                                 onClearSearch={clearSearch}
                                 fill={fill}
+                                query={query}
                             />
                         ) : (
                             <>
                                 <ViewPicker view={view} onView={setView} />
-                                <Section title={pageCount(recent.length)} testID={`space-${view}`}>
+                                <Section title={say(pageCount(recent.length))} testID={`space-${view}`}>
                                     {view === 'recent'
                                         ? recent.map((page, index) => (
                                               <RecentRow
@@ -360,7 +376,7 @@ function Library(props: { spaceId: string; spaces: readonly Space[]; initialTab:
                                                       row={entry.row}
                                                       first={index === 0}
                                                       onOpen={open}
-                                                      menu={rowMenu(entry.row.id, entry.row.title)}
+                                                      menu={rowMenu(entry.row.id, entry.row.titleLine)}
                                                       onToggle={() =>
                                                           setExpanded(toggleExpanded(expanded, entry.row.id))
                                                       }
@@ -378,7 +394,7 @@ function Library(props: { spaceId: string; spaces: readonly Space[]; initialTab:
                                           )}
                                 </Section>
                                 {view === 'recent' && datasetRows.length > 0 ? (
-                                    <Section title={datasetCount(datasetRows.length)} testID="space-datasets">
+                                    <Section title={say(datasetCount(datasetRows.length))} testID="space-datasets">
                                         {datasetRows.map((item, index) => (
                                             <DatasetRow
                                                 key={item.id}
@@ -436,15 +452,17 @@ function usePageSearch(spaceId: string, query: string) {
 function SearchResults(props: {
     found: LibrarySearchView;
     onOpen: (id: string) => void;
-    rowMenu: (id: string, title: string) => RowMenu;
+    rowMenu: (id: string, title: Line) => RowMenu;
     onClearSearch: () => void;
     fill: EmptyFill;
+    query: string;
 }) {
     const { found, onOpen, rowMenu } = props;
+    const say = useSay();
     return (
         <>
             {found.local.length === 0 ? null : (
-                <Section title={pageCount(found.local.length)} testID="space-search-results">
+                <Section title={say(pageCount(found.local.length))} testID="space-search-results">
                     {found.local.map((page, index) => (
                         <RecentRow
                             key={page.id}
@@ -457,7 +475,7 @@ function SearchResults(props: {
                 </Section>
             )}
             {found.text.length === 0 ? null : (
-                <Section title={IN_PAGE_TEXT} testID="space-search-text">
+                <Section title={say(IN_PAGE_TEXT)} testID="space-search-text">
                     {found.text.map((hit, index) => (
                         <ListRow
                             key={hit.id}
@@ -471,16 +489,16 @@ function SearchResults(props: {
                                     surface="card"
                                 />
                             }
-                            title={hit.title}
+                            title={say(hit.title)}
                             subtitle={hit.snippet === '' ? null : hit.snippet}
                             subtitleLines={2}
                             meta={
                                 <Text variant="meta" numberOfLines={1}>
-                                    {hit.fresh}
+                                    {say(hit.fresh)}
                                 </Text>
                             }
-                            accessibilityLabel={hit.accessibilityLabel}
-                            accessibilityHint={hit.folder ? OPENS_FOLDER : 'Opens the page'}
+                            accessibilityLabel={hit.label.map(say).join(', ')}
+                            accessibilityHint={say(hit.folder ? OPENS_FOLDER : OPENS_PAGE)}
                             onPress={() => onOpen(hit.id)}
                         />
                     ))}
@@ -488,12 +506,16 @@ function SearchResults(props: {
             )}
             {found.line === null ? null : (
                 <Text variant="subheadline" tone="muted" className="text-center" testID="space-search-line">
-                    {found.line}
+                    {say(found.line)}
                 </Text>
             )}
             {found.empty === null ? null : (
                 <SearchEmptyState
-                    view={found.empty}
+                    view={searchEmpty({
+                        query: props.query,
+                        title: say(found.empty.title),
+                        line: say(found.empty.line),
+                    })}
                     onClearSearch={props.onClearSearch}
                     fill={props.fill}
                     testID="space-search-empty"
@@ -505,16 +527,17 @@ function SearchResults(props: {
 
 /** Recent or All pages: the platform's segmented control. */
 function ViewPicker({ view, onView }: { view: LibraryView; onView: (view: LibraryView) => void }) {
+    const say = useSay();
     return (
         <SegmentedControl
             options={LIBRARY_VIEWS.map((item) => ({
                 value: item.id,
-                label: item.label,
+                label: say(item.label),
                 testID: `space-view-${item.id}`,
             }))}
             selected={view}
             onSelect={onView}
-            accessibilityLabel="Pages"
+            accessibilityLabel={say(LIBRARY_VIEWS_LABEL)}
             testID="space-view"
         />
     );
@@ -522,7 +545,8 @@ function ViewPicker({ view, onView }: { view: LibraryView; onView: (view: Librar
 
 function RecentRow(props: { page: RecentPageRow; first: boolean; onOpen: (id: string) => void; menu: RowMenu }) {
     const { page, first, onOpen, menu } = props;
-    const rest = [page.trail, page.waiting ? WAITING : null].filter(Boolean).join(' · ');
+    const say = useSay();
+    const rest = [page.trail, page.waiting ? say(WAITING) : null].filter(Boolean).join(' · ');
     return (
         <ActionMenu request={menu.request ?? null} trigger="longPress">
             <ListRow
@@ -530,19 +554,19 @@ function RecentRow(props: { page: RecentPageRow; first: boolean; onOpen: (id: st
                 testID={`space-page-${page.id}`}
                 leadingSize={44}
                 leading={<Cover coverId={page.coverId} coverUpload={page.coverUpload} folder={page.folder} />}
-                title={page.title}
-                subtitle={page.excerpt}
+                title={say(page.title)}
+                subtitle={say(page.excerpt)}
                 subtitleLines={2}
                 meta={
                     // The page's meta: the date in tabular figures, the parents' trail beside it.
                     <Text variant="footnote" tone="muted" numberOfLines={1} testID={`space-page-${page.id}-meta`}>
-                        <Text variant="meta">{page.edited}</Text>
+                        <Text variant="meta">{say(page.edited)}</Text>
                         {rest === '' ? '' : ` · ${rest}`}
                     </Text>
                 }
                 trailing={page.conflict ? <ConflictBadge /> : null}
-                accessibilityLabel={page.accessibilityLabel}
-                accessibilityHint={isLocalPage(page.id) ? WAITING : page.folder ? OPENS_FOLDER : 'Opens the page'}
+                accessibilityLabel={page.label.map(say).join(', ')}
+                accessibilityHint={say(isLocalPage(page.id) ? WAITING : page.folder ? OPENS_FOLDER : OPENS_PAGE)}
                 onPress={() => onOpen(page.id)}
                 {...(menu.onLongPress === undefined ? {} : { onLongPress: menu.onLongPress })}
                 {...(menu.accessibilityActions === undefined
@@ -620,9 +644,6 @@ function UploadPicture({ uploadId }: { uploadId: string }) {
     );
 }
 
-/** A folder row's hint (CB-426): it opens as the list of what it holds. */
-const OPENS_FOLDER = 'Opens the folder';
-
 /** The step of each level of the tree, in points. */
 const INDENT = 20;
 
@@ -634,6 +655,7 @@ function TreeRowView(props: {
     menu: RowMenu;
 }) {
     const { row, first, onOpen, onToggle, menu } = props;
+    const say = useSay();
     const parent = row.children > 0;
     const toggleName = row.expanded ? 'collapse' : 'expand';
     return (
@@ -658,15 +680,15 @@ function TreeRowView(props: {
                 <Pressable
                     testID={`space-tree-${row.id}`}
                     accessibilityRole="button"
-                    accessibilityLabel={row.accessibilityLabel}
-                    accessibilityHint={row.folder ? OPENS_FOLDER : 'Opens the page'}
+                    accessibilityLabel={row.label.map(say).join(', ')}
+                    accessibilityHint={say(row.folder ? OPENS_FOLDER : OPENS_PAGE)}
                     accessibilityState={parent ? { expanded: row.expanded } : undefined}
                     accessibilityActions={[
                         ...(parent
                             ? [
                                   {
                                       name: toggleName,
-                                      label: row.expanded ? 'Hide subpages' : 'Show subpages',
+                                      label: say(row.expanded ? HIDE_SUBPAGES : SHOW_SUBPAGES),
                                   },
                               ]
                             : []),
@@ -686,7 +708,7 @@ function TreeRowView(props: {
                 >
                     <AppSymbol name={row.folder ? 'folder' : 'file-text'} color="muted-foreground" />
                     <Text numberOfLines={1} className="min-w-0 flex-1">
-                        {row.title}
+                        {say(row.titleLine)}
                     </Text>
                     {row.conflict ? <ConflictBadge /> : null}
                     {parent ? (
@@ -713,6 +735,7 @@ interface ItemMenu {
 /** A dataset, or an item of a kind this version doesn't know, in Recent's Datasets section. */
 function DatasetRow(props: { item: ItemRow; first: boolean; onOpen: (item: ItemRow) => void; menu: ItemMenu }) {
     const { item, first, onOpen, menu } = props;
+    const say = useSay();
     return (
         <ActionMenu request={menu.request} trigger="longPress">
             <ListRow
@@ -726,10 +749,13 @@ function DatasetRow(props: { item: ItemRow; first: boolean; onOpen: (item: ItemR
                         surface="card"
                     />
                 }
-                title={item.title}
-                subtitle={[item.subtitle, item.badge].filter(Boolean).join(' · ')}
-                accessibilityLabel={item.accessibilityLabel}
-                {...(item.opens ? { accessibilityHint: 'Opens the dataset', onPress: () => onOpen(item) } : {})}
+                title={say(item.title)}
+                subtitle={[item.subtitle, item.badge]
+                    .filter((part) => part !== null)
+                    .map(say)
+                    .join(' · ')}
+                accessibilityLabel={item.label.map(say).join(', ')}
+                {...(item.opens ? { accessibilityHint: say(OPENS_DATASET), onPress: () => onOpen(item) } : {})}
                 {...(menu.request === null
                     ? {}
                     : {
@@ -751,6 +777,7 @@ function TreeItemView(props: {
     menu: ItemMenu;
 }) {
     const { item, depth, first, onOpen, menu } = props;
+    const say = useSay();
     return (
         <View className="flex-row items-center" style={[rowMinHeight(44), { paddingLeft: depth * INDENT }]}>
             {first ? null : <RowSeparator inset={depth * INDENT + 44 + 20 + 12} />}
@@ -759,8 +786,8 @@ function TreeItemView(props: {
                 <Pressable
                     testID={`space-tree-item-${item.id}`}
                     accessibilityRole="button"
-                    accessibilityLabel={item.accessibilityLabel}
-                    {...(item.opens ? { accessibilityHint: 'Opens the dataset' } : {})}
+                    accessibilityLabel={item.label.map(say).join(', ')}
+                    {...(item.opens ? { accessibilityHint: say(OPENS_DATASET) } : {})}
                     accessibilityActions={menu.actions}
                     onAccessibilityAction={() => menu.act()}
                     onPress={() => onOpen(item)}
@@ -772,10 +799,10 @@ function TreeItemView(props: {
                         color={item.opens ? 'primary' : 'muted-foreground'}
                     />
                     <Text numberOfLines={1} className="min-w-0 flex-1">
-                        {item.title}
+                        {say(item.title)}
                     </Text>
                     <Text variant="footnote" tone="muted" numberOfLines={1}>
-                        {item.subtitle}
+                        {say(item.subtitle)}
                     </Text>
                 </Pressable>
             </ActionMenu>

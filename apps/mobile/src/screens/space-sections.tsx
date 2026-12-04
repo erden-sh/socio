@@ -1,8 +1,11 @@
 import { View } from 'react-native';
 
+import { useSay } from '../i18n/use-t';
 import { useSpaceSection } from '../live';
+import { OPENS_PAGE } from '../shell/space-library';
 import {
     MEMORY_EMPTY,
+    MEMORY_IN_USE,
     MEMORY_ON_THE_WEB,
     type MemoryRow,
     memoryView,
@@ -12,6 +15,7 @@ import {
     type SectionStatus,
     sectionStatus,
     SPACE_TABS,
+    SPACE_TABS_LABEL,
     spaceSectionPath,
     type SpaceTab,
 } from '../shell/space-sections';
@@ -25,15 +29,21 @@ import { ListRow, Section } from './shell-parts';
 // A Space's tabs and its radar and memory (view models in
 // src/shell/space-sections.ts), read-only. Each tab holds its section while it
 // shows (`useSpaceSection`): the phone's last copy first, then the server's.
+// Their words are keys of `app.spaces`, said here with `useSay`.
 
 /** Pages, Memory and Radar, the web's space-tabs.tsx: the platform's segmented control. */
 export function SpaceTabs({ tab, onTab }: { tab: SpaceTab; onTab: (tab: SpaceTab) => void }) {
+    const say = useSay();
     return (
         <SegmentedControl
-            options={SPACE_TABS.map((item) => ({ value: item.id, label: item.label, testID: `space-tab-${item.id}` }))}
+            options={SPACE_TABS.map((item) => ({
+                value: item.id,
+                label: say(item.label),
+                testID: `space-tab-${item.id}`,
+            }))}
             selected={tab}
             onSelect={onTab}
-            accessibilityLabel="Space"
+            accessibilityLabel={say(SPACE_TABS_LABEL)}
             testID="space-tabs"
         />
     );
@@ -42,25 +52,27 @@ export function SpaceTabs({ tab, onTab }: { tab: SpaceTab; onTab: (tab: SpaceTab
 /** Loading or "Open it once you're online" while a section has no copy; null once it has one. */
 function SectionPlaceholder(props: { section: SpaceSectionName; status: SectionStatus }) {
     const { status, section } = props;
+    const say = useSay();
     if (status.kind === 'loading') {
         return (
             <Text tone="muted" variant="footnote" testID={`space-${section}-loading`}>
-                {SECTION_LOADING[section]}
+                {say(SECTION_LOADING[section])}
             </Text>
         );
     }
     return status.kind === 'offline' ? (
         <Text variant="subheadline" tone="muted" testID={`space-${section}-offline`}>
-            {status.line}
+            {say(status.line)}
         </Text>
     ) : null;
 }
 
 /** "Updated …" over an older copy, when the last read failed. */
 function UpdatedNote({ section, status }: { section: SpaceSectionName; status: SectionStatus }) {
+    const say = useSay();
     return status.kind === 'shown' && status.note !== null ? (
         <Text variant="footnote" tone="muted" testID={`space-${section}-updated`}>
-            {status.note}
+            {say(status.note)}
         </Text>
     ) : null;
 }
@@ -77,6 +89,7 @@ export function RadarTab({
     folders: ReadonlySet<string>;
 }) {
     const state = useSpaceSection(spaceId, 'radar');
+    const say = useSay();
     const status = sectionStatus(state);
     const value = state.value;
     if (value?.section !== 'radar') {
@@ -87,37 +100,37 @@ export function RadarTab({
         <>
             <UpdatedNote section="radar" status={status} />
             <Text variant="footnote" tone="muted" testID="space-radar-scope">
-                {view.scope}
+                {say(view.scope)}
             </Text>
             {view.sections.map((section) =>
                 section.rows.length === 0 ? (
                     <View key={section.id} className="gap-2" testID={`space-radar-${section.id}-empty`}>
                         <Text accessibilityRole="header" variant="footnote" weight="medium" tone="muted">
-                            {section.title}
+                            {say(section.title)}
                         </Text>
                         <Text variant="footnote" tone="muted">
-                            {section.empty}
+                            {say(section.empty)}
                         </Text>
                     </View>
                 ) : (
-                    <Section key={section.id} title={section.title} testID={`space-radar-${section.id}`}>
+                    <Section key={section.id} title={say(section.title)} testID={`space-radar-${section.id}`}>
                         {section.rows.map((row, index) => (
                             <ListRow
                                 key={row.id}
                                 first={index === 0}
                                 testID={`space-radar-${section.id}-${row.id}`}
                                 leadingSize={0}
-                                title={row.title}
+                                title={say(row.title)}
                                 subtitle={row.excerpt}
                                 subtitleLines={2}
                                 meta={
                                     // Its own line, as a page's "Edited Nov 3" in Recent: a long excerpt can't push it out.
                                     <Text variant="footnote" tone="muted" numberOfLines={1}>
-                                        {row.meta}
+                                        {say(row.meta)}
                                     </Text>
                                 }
-                                accessibilityLabel={row.accessibilityLabel}
-                                accessibilityHint="Opens the page"
+                                accessibilityLabel={row.label.map(say).join(', ')}
+                                accessibilityHint={say(OPENS_PAGE)}
                                 onPress={() => onOpen(row.id)}
                             />
                         ))}
@@ -129,10 +142,11 @@ export function RadarTab({
 }
 
 function MemoryCard({ row, first, dashed }: { row: MemoryRow; first: boolean; dashed: boolean }) {
+    const say = useSay();
     return (
         <View
             accessible
-            accessibilityLabel={row.accessibilityLabel}
+            accessibilityLabel={row.label.map(say).join(', ')}
             testID={`space-memory-${row.id}`}
             className={cx(
                 'gap-1 p-3',
@@ -141,21 +155,21 @@ function MemoryCard({ row, first, dashed }: { row: MemoryRow; first: boolean; da
         >
             {row.changes === null ? null : (
                 <Text variant="footnote" tone="muted">
-                    {row.changes}
+                    {say(row.changes)}
                 </Text>
             )}
             <Text>{row.text}</Text>
             {row.version === null ? null : (
                 <Text variant="footnote" weight="medium" tone="muted">
-                    {row.version}
+                    {say(row.version)}
                 </Text>
             )}
             <Text variant="footnote" tone="muted">
-                {row.proposed}
+                {say(row.proposed)}
             </Text>
             {row.approved === null ? null : (
                 <Text variant="footnote" tone="muted">
-                    {row.approved}
+                    {say(row.approved)}
                 </Text>
             )}
         </View>
@@ -166,6 +180,7 @@ function MemoryCard({ row, first, dashed }: { row: MemoryRow; first: boolean; da
 export function MemoryTab({ spaceId, isPrivate }: { spaceId: string; isPrivate: boolean }) {
     const state = useSpaceSection(spaceId, 'memory');
     const openLink = useOpenLink();
+    const say = useSay();
     const status = sectionStatus(state);
     const value = state.value;
     if (value?.section !== 'memory') {
@@ -176,10 +191,10 @@ export function MemoryTab({ spaceId, isPrivate }: { spaceId: string; isPrivate: 
         <>
             <UpdatedNote section="memory" status={status} />
             <Text variant="footnote" tone="muted" testID="space-memory-audience">
-                {view.audience}
+                {view.audience.map(say).join(' ')}
             </Text>
             {view.proposals.length === 0 ? null : (
-                <Section title={view.proposalsTitle} testID="space-memory-proposals">
+                <Section title={say(view.proposalsTitle)} testID="space-memory-proposals">
                     {view.proposals.map((row, index) => (
                         <MemoryCard key={row.id} row={row} first={index === 0} dashed />
                     ))}
@@ -188,14 +203,14 @@ export function MemoryTab({ spaceId, isPrivate }: { spaceId: string; isPrivate: 
             {view.entries.length === 0 ? (
                 <View className="gap-2" testID="space-memory-empty">
                     <Text accessibilityRole="header" variant="footnote" weight="medium" tone="muted">
-                        In use
+                        {say(MEMORY_IN_USE)}
                     </Text>
                     <Text variant="footnote" tone="muted">
-                        {MEMORY_EMPTY}
+                        {say(MEMORY_EMPTY)}
                     </Text>
                 </View>
             ) : (
-                <Section title="In use" testID="space-memory-entries">
+                <Section title={say(MEMORY_IN_USE)} testID="space-memory-entries">
                     {view.entries.map((row, index) => (
                         <MemoryCard key={row.id} row={row} first={index === 0} dashed={false} />
                     ))}
@@ -203,11 +218,11 @@ export function MemoryTab({ spaceId, isPrivate }: { spaceId: string; isPrivate: 
             )}
             <View className="items-start gap-2">
                 <Text variant="footnote" tone="muted">
-                    {MEMORY_ON_THE_WEB}
+                    {say(MEMORY_ON_THE_WEB)}
                 </Text>
                 <Button
                     variant="secondary"
-                    label={OPEN_ON_THE_WEB}
+                    label={say(OPEN_ON_THE_WEB)}
                     onPress={() => openLink(spaceSectionPath(spaceId, 'memory'))}
                     testID="space-memory-web"
                 />

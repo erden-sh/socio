@@ -1,14 +1,12 @@
-import { compareText, dateTimeFormat } from '@socio/shared/locale';
+import { compareText } from '@socio/shared/locale';
 import { pageHierarchy } from '@socio/shared/pages/page-hierarchy';
 import type { PageSummary } from '@socio/shared/pages/page-library';
-import { foldText, freshnessLabel } from '@socio/shared/pages/page-search';
+import { foldText, type Freshness } from '@socio/shared/pages/page-search';
 import type { Space } from '@socio/shared/types';
 
+import { type Line, spaces as line, type Words } from '../i18n/words';
 import { isFolder } from '../sync/page-manage';
 import type { ServerSearchState } from '../sync/server-search';
-import { searchEmpty, type SearchEmptyView } from '../ui/search-empty';
-
-import { OFFLINE_LINE, WAITING_LINE } from './search';
 
 // A Space's library, read-only:
 // its pages by most recent change, as the web's library lists them
@@ -18,37 +16,62 @@ import { OFFLINE_LINE, WAITING_LINE } from './search';
 // `pageHierarchy`, which the person expands and collapses; and its page search
 // (`librarySearch`). A folder (CB-426) shows what it holds where a page shows
 // its text, and nothing of its hidden body: no excerpt, no snippet, and its
-// title alone matches a search. No React Native, so tests/shell runs it under Node.
+// title alone matches a search. Every line is a key of `app.spaces` (words.ts), said by the screen;
+// titles, excerpts and the parents' trail are data and stay as they are. No React Native, so
+// tests/shell runs it under Node.
 
 /** The web's line for a page with no text yet. */
-export const EMPTY_PAGE = 'An empty page, ready to write.';
-/** The web's title for a page whose title is blank. */
+export const EMPTY_PAGE = line('library.empty-page');
+/**
+ * The web's title for a page whose title is blank, in English for the screens outside the Spaces
+ * surface (the page reader, the page menus, the Unsent list) until their waves; a Space's rows say
+ * `UNTITLED_PAGE_LINE`.
+ */
 export const UNTITLED_PAGE = 'Untitled page';
+export const UNTITLED_PAGE_LINE = line('library.untitled-page');
 
 /** A folder's word (CB-426), said with its title. */
-export const FOLDER = 'Folder';
+export const FOLDER = line('library.folder');
 
 /** A folder's line where a page shows its text (the web's `FolderLine`): what it holds. */
-export const folderLine = (inside: number) => (inside > 0 ? `Folder · ${inside} inside` : 'Empty folder');
+export const folderLine = (inside: number): Words =>
+    inside > 0 ? line('library.folder-line', { count: inside }) : line('library.folder-empty');
 
 /** The two ways the library shows a Space's pages. */
 export type LibraryView = 'recent' | 'tree';
 
 export const LIBRARY_VIEWS: readonly {
     readonly id: LibraryView;
-    readonly label: string;
+    readonly label: Words;
 }[] = [
-    { id: 'recent', label: 'Recent' },
-    { id: 'tree', label: 'All pages' },
+    { id: 'recent', label: line('library.views.recent') },
+    { id: 'tree', label: line('library.views.tree') },
 ];
+
+/** What a screen reader calls the Recent and All pages control. */
+export const LIBRARY_VIEWS_LABEL = line('library.views.label');
+
+/** The bar's buttons and the empty library's (the web's LibraryEmpty), over New page. */
+export const NEW_PAGE_LINE = line('library.new-page');
+export const NEW_FOLDER_LINE = line('library.new-folder');
+export const NO_PAGES = line('library.empty');
+export const NO_PAGES_LINE = line('library.empty-line');
+
+/** A row's hint: a page opens in the reader, a folder (CB-426) as the list of what it holds. */
+export const OPENS_PAGE = line('library.opens-page');
+export const OPENS_FOLDER = line('library.opens-folder');
+
+/** The tree's toggle, as a row's accessibility action. */
+export const SHOW_SUBPAGES = line('library.show-subpages');
+export const HIDE_SUBPAGES = line('library.hide-subpages');
 
 /** The Space as its header names it: its name, and whether it is private. */
 export interface SpaceHeading {
     readonly name: string;
     readonly description: string | null;
     readonly private: boolean;
-    /** The line under the big title: "Private" and the description; null with neither. */
-    readonly subtitle: string | null;
+    /** The line under the big title, its parts joined by " · ": "Private" and the description; null with neither. */
+    readonly subtitle: readonly Line[] | null;
 }
 
 /** The Space's heading, or null while the workspace doesn't list it (not yet, or no longer). */
@@ -60,7 +83,8 @@ export function spaceHeading(spaces: readonly Space[], spaceId: string): SpaceHe
     const description =
         typeof space.description === 'string' && space.description.trim() !== '' ? space.description : null;
     const isPrivate = space.private === true;
-    const subtitle = [isPrivate ? 'Private' : null, description].filter(Boolean).join(' · ') || null;
+    const parts = [isPrivate ? line('library.private') : null, description].filter((part) => part !== null);
+    const subtitle = parts.length > 0 ? parts : null;
     return { name: space.name, description, private: isPrivate, subtitle };
 }
 
@@ -68,8 +92,8 @@ export function spaceHeading(spaces: readonly Space[], spaceId: string): SpaceHe
  * A Space's first line, which the Spaces tile leads (`intro`): its heading's line ("Private" and the
  * description), else its pages counted, so the tile never sits alone.
  */
-export const spaceIntro = (heading: SpaceHeading | null, pages: number): string =>
-    heading?.subtitle ?? pageCount(pages);
+export const spaceIntro = (heading: SpaceHeading | null, pages: number): readonly Line[] =>
+    heading?.subtitle ?? [pageCount(pages)];
 
 /**
  * Whether the Space is gone for the person (deleted, or their access removed):
@@ -79,27 +103,32 @@ export const spaceIntro = (heading: SpaceHeading | null, pages: number): string 
 export const spaceUnavailable = (spaces: readonly Space[], spaceId: string, listed: boolean): boolean =>
     listed && spaceHeading(spaces, spaceId) === null;
 
-/** What the library says of a Space the person lost. */
+/**
+ * What the library says of a Space the person lost: `SPACE_GONE`; `SPACE_UNAVAILABLE` is the same
+ * words in English for the page reader (screens/page.tsx), until the pages' wave.
+ */
+export const SPACE_GONE = line('library.unavailable');
 export const SPACE_UNAVAILABLE = 'This Space isn’t available';
 
 const titleOf = (page: Pick<PageSummary, 'title'>) => page.title.trim() || UNTITLED_PAGE;
+/** A page's title as a Space's row shows it: its own, else "Untitled page". */
+const titleLine = (page: Pick<PageSummary, 'title'>): Line => page.title.trim() || UNTITLED_PAGE_LINE;
 
 /** A page row's badge, said after its title, while a save of it waits as a conflict. */
-export const CHANGED_ELSEWHERE = 'Changed elsewhere';
+export const CHANGED_ELSEWHERE = line('library.changed-elsewhere');
 const NO_CONFLICTS: ReadonlySet<string> = new Set();
-
-const editedDate = dateTimeFormat({ month: 'short', day: 'numeric' });
 
 /** One page in the Recent view. */
 export interface RecentPageRow {
     readonly id: string;
-    readonly title: string;
+    /** Its title, else "Untitled page". */
+    readonly title: Line;
     /** The excerpt, else the web's empty-page line; a folder's says what it holds (`folderLine`). */
-    readonly excerpt: string;
+    readonly excerpt: Line;
     /** A folder (CB-426): its icon, and it opens as the list of what it holds. */
     readonly folder: boolean;
     /** "Edited Nov 8". */
-    readonly edited: string;
+    readonly edited: Words;
     /** The parent pages, root first, joined by " › "; null for a top-level page. */
     readonly trail: string | null;
     /** The cover's media embed id, or null without one. */
@@ -110,7 +139,8 @@ export interface RecentPageRow {
     readonly waiting: boolean;
     /** A save of it waits as a conflict: the row's badge. */
     readonly conflict: boolean;
-    readonly accessibilityLabel: string;
+    /** What a screen reader says for it, its parts joined by ", ". */
+    readonly label: readonly Line[];
 }
 
 /** A page as the library takes it: a summary, with this phone's pending writes said. */
@@ -120,7 +150,7 @@ export type LibraryPage = PageSummary & {
 };
 
 /** A row with a write of this phone waiting. */
-export const WAITING = 'Waiting to send';
+export const WAITING = line('library.waiting');
 
 /** The order of the web's "Recently edited": newest change first, then by title. */
 const byRecent = (a: PageSummary, b: PageSummary) => b.updatedAt - a.updatedAt || compareText(a.title, b.title);
@@ -137,10 +167,11 @@ export function recentPages(
     const own = pages.filter((page) => page.spaceId === spaceId);
     const hierarchy = pageHierarchy(own, spaceId);
     return own.sort(byRecent).map((page) => {
-        const title = titleOf(page);
+        const title = titleLine(page);
+        // The parents' titles are data; a blank one says the web's English until the trail is a line of its own.
         const parents = hierarchy.ancestors(page).map(titleOf);
         const trail = parents.length > 0 ? parents.join(' › ') : null;
-        const edited = `Edited ${editedDate.format(page.updatedAt)}`;
+        const edited = line('library.edited', { date: page.updatedAt });
         const folder = isFolder(page);
         // A folder's body is hidden (CB-426): never its excerpt, even one an older copy kept.
         const excerpt = folder
@@ -160,16 +191,14 @@ export function recentPages(
             coverUpload: page.coverUpload ?? null,
             waiting: page.waiting === true,
             conflict,
-            accessibilityLabel: [
+            label: [
                 title,
                 folder ? excerpt : null,
                 conflict ? CHANGED_ELSEWHERE : null,
-                trail === null ? null : `in ${trail}`,
+                trail === null ? null : line('library.in-trail', { trail }),
                 edited,
                 page.waiting === true ? WAITING : null,
-            ]
-                .filter(Boolean)
-                .join(', '),
+            ].filter((part) => part !== null),
         };
     });
 }
@@ -177,7 +206,10 @@ export function recentPages(
 /** One visible row of the tree: a page at its depth, with whether it has subpages and shows them. */
 export interface TreeRow {
     readonly id: string;
+    /** Its title, else "Untitled page" in English: the page menus' and Move's parent picker read it. */
     readonly title: string;
+    /** Its title as a Space's tree shows it: its own, else `UNTITLED_PAGE_LINE`. */
+    readonly titleLine: Line;
     /** 0 for a top-level page. */
     readonly depth: number;
     /** How many direct subpages it has. */
@@ -188,7 +220,8 @@ export interface TreeRow {
     readonly folder: boolean;
     /** A save of it waits as a conflict: the row's badge. */
     readonly conflict: boolean;
-    readonly accessibilityLabel: string;
+    /** What a screen reader says for it, its parts joined by ", ". */
+    readonly label: readonly Line[];
 }
 
 const byTitle = (a: PageSummary, b: PageSummary) => compareText(titleOf(a), titleOf(b)) || (a.id < b.id ? -1 : 1);
@@ -240,27 +273,22 @@ export function pageTree(
         const open = children.length > 0 && expanded.has(page.id);
         const title = titleOf(page);
         const folder = isFolder(page);
-        const count = folder
-            ? folderLine(children.length)
-            : children.length === 1
-              ? '1 subpage'
-              : `${children.length} subpages`;
+        const count = folder ? folderLine(children.length) : line('library.subpages', { count: children.length });
         const conflict = conflicted.has(page.id);
         rows.push({
             id: page.id,
             title,
+            titleLine: titleLine(page),
             depth,
             children: children.length,
             expanded: open,
             folder,
             conflict,
-            accessibilityLabel: [
-                title,
+            label: [
+                titleLine(page),
                 conflict ? CHANGED_ELSEWHERE : null,
                 folder || children.length > 0 ? count : null,
-            ]
-                .filter(Boolean)
-                .join(', '),
+            ].filter((part) => part !== null),
         });
         if (open) {
             for (const child of children) {
@@ -284,7 +312,7 @@ export function toggleExpanded(expanded: ReadonlySet<string>, id: string): Reado
 }
 
 /** "3 pages". */
-export const pageCount = (n: number) => `${n} ${n === 1 ? 'page' : 'pages'}`;
+export const pageCount = (n: number): Words => line('library.pages', { count: n });
 
 /** The web's path of a page: the reader's Edit opens it until the native page editor. */
 export const pagePath = (spaceId: string, pageId: string) =>
@@ -293,25 +321,56 @@ export const pagePath = (spaceId: string, pageId: string) =>
 // ----- Page search (the web's SpaceLibrary search) -----
 
 /** The library's search field: its label for screen readers and its placeholder, the web's words. */
-export const PAGE_SEARCH_LABEL = 'Search pages';
+export const PAGE_SEARCH_LABEL = line('search.label');
 
 /** The web's LibraryEmpty for a search that found no page (SpaceLibrary.tsx). */
-export const NO_MATCHING_PAGES = 'No matching pages';
-export const NO_MATCHING_PAGES_LINE = 'Try a different title or phrase.';
+export const NO_MATCHING_PAGES = line('search.no-match');
+export const NO_MATCHING_PAGES_LINE = line('search.no-match-line');
 /** The section of the server's matches in the pages' text the phone's titles and excerpts missed. */
-export const IN_PAGE_TEXT = 'In page text';
+export const IN_PAGE_TEXT = line('search.in-text');
+/** Search's lines while the server's half can't answer: offline, or not yet. */
+export const SEARCH_OFFLINE = line('search.offline');
+export const SEARCH_WAITING = line('search.searching');
+
+const DAY = 86_400_000;
+
+/**
+ * A match's freshness, as shared's `freshnessLabel` words it ("Edited 3 days ago", "Used this
+ * week"), through Intl.RelativeTimeFormat: edits say how long ago (today and yesterday in words, then
+ * days, weeks, months, years), uses only roughly when (today, this week, this month, then months).
+ */
+export function freshWords({ basis, at }: Freshness, now = Date.now()): Words {
+    const days = Math.max(0, Math.floor((now - at) / DAY));
+    if (basis === 'used') {
+        return days < 1
+            ? line('fresh.used', { context: 'day', when: 0 })
+            : days < 7
+              ? line('fresh.used', { context: 'week', when: 0 })
+              : days < 31
+                ? line('fresh.used', { context: 'month', when: 0 })
+                : line('fresh.used', { context: 'months', when: -Math.floor(days / 30) });
+    }
+    return days < 14
+        ? line('fresh.edited', { context: 'day', when: -days })
+        : days < 61
+          ? line('fresh.edited', { context: 'week', when: -Math.floor(days / 7) })
+          : days < 365
+            ? line('fresh.edited', { context: 'month', when: -Math.floor(days / 30) })
+            : line('fresh.edited', { context: 'year', when: -Math.floor(days / 365) });
+}
 
 /** A page the server found by its text (`/api/spaces/search` scoped to the Space). */
 export interface PageTextRow {
     readonly id: string;
-    readonly title: string;
+    readonly title: Line;
     /** The text around the match, plain. */
     readonly snippet: string;
-    /** "Edited Nov 8", or when it was last used: shared's freshness. */
-    readonly fresh: string;
+    /** "Edited 3 days ago", or when it was last used (`freshWords`). */
+    readonly fresh: Words;
     /** A folder (CB-426): matched by its title, with no snippet of its hidden body. */
     readonly folder: boolean;
-    readonly accessibilityLabel: string;
+    /** What a screen reader says for it, its parts joined by ", ". */
+    readonly label: readonly Line[];
 }
 
 export interface LibrarySearchView {
@@ -322,11 +381,14 @@ export interface LibrarySearchView {
     /** The server's matches the local ones don't show. */
     readonly text: readonly PageTextRow[];
     /** "Searching page text needs a connection", "Searching pages…", or null. */
-    readonly line: string | null;
-    /** The web's "No matching pages" (CB-552) once nothing matched and nothing more is coming. */
-    readonly empty: SearchEmptyView | null;
+    readonly line: Words | null;
+    /**
+     * The web's "No matching pages" (CB-552) once nothing matched and nothing more is coming: its
+     * title and line, which the screen says into `searchEmpty`.
+     */
+    readonly empty: { readonly title: Words; readonly line: Words } | null;
     /** The count heading over the matches: "2 pages". */
-    readonly count: string;
+    readonly count: Words;
 }
 
 /** What a search reads of a page the phone holds: a folder (CB-426) only by its title. */
@@ -370,7 +432,7 @@ export function librarySearch(input: {
     const { server } = input;
     const answer = server.status === 'done' && server.answer.query === folded ? server.answer.pages : null;
     const shown = new Set(local.map((row) => row.id));
-    const titles = new Map(input.rows.map((row) => [row.id, row.title]));
+    const titles = new Map(input.pages.map((page) => [page.id, page.title.trim()]));
     const folders = new Set(input.pages.filter(isFolder).map((page) => page.id));
     const text = (answer?.results ?? [])
         // The server's text search still finds a folder by its hidden body (CB-426): one only its
@@ -382,7 +444,7 @@ export function librarySearch(input: {
                 (!folders.has(hit.id) || foldText(titles.get(hit.id) ?? hit.title).includes(folded)),
         )
         .map((hit): PageTextRow => {
-            const title = titles.get(hit.id) ?? (hit.title.trim() || UNTITLED_PAGE);
+            const title = titles.get(hit.id) || hit.title.trim() || UNTITLED_PAGE_LINE;
             // A folder's body is hidden (CB-426): the server sends it no snippet, and none shows here either.
             const folder = folders.has(hit.id);
             const snippet = folder
@@ -392,31 +454,26 @@ export function librarySearch(input: {
                       .join('')
                       .replace(/\s+/g, ' ')
                       .trim();
-            const fresh = freshnessLabel(hit.freshness, input.now);
+            const fresh = freshWords(hit.freshness, input.now);
             return {
                 id: hit.id,
                 title,
                 snippet,
                 fresh,
                 folder,
-                accessibilityLabel: [title, folder ? FOLDER : '', fresh, snippet]
-                    .filter((part) => part !== '')
-                    .join(', '),
+                label: [title, folder ? FOLDER : '', fresh, snippet].filter((part) => part !== ''),
             };
         });
     const waiting = server.status === 'waiting' && server.query === folded;
     const offline = server.status === 'offline' && server.query === folded;
-    const line = offline ? OFFLINE_LINE : waiting ? WAITING_LINE : null;
+    const said = offline ? SEARCH_OFFLINE : waiting ? SEARCH_WAITING : null;
     const total = local.length + text.length;
     return {
         searching: true,
         local,
         text,
-        line,
-        empty:
-            total === 0 && !waiting
-                ? searchEmpty({ query: input.query, title: NO_MATCHING_PAGES, line: NO_MATCHING_PAGES_LINE })
-                : null,
+        line: said,
+        empty: total === 0 && !waiting ? { title: NO_MATCHING_PAGES, line: NO_MATCHING_PAGES_LINE } : null,
         count: pageCount(total),
     };
 }

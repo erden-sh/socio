@@ -2,6 +2,7 @@ import { useNavigation } from '@react-navigation/native';
 
 import { MODULE_IDS } from '@socio/shared/modules';
 
+import { useSay } from '../i18n/use-t';
 import {
     useCollections,
     useHasWorkspaceScope,
@@ -11,13 +12,20 @@ import {
     useSyncRefresh,
 } from '../live';
 import { useNativeBar } from '../navigation/native-bar';
-import { datasetAction, spaceAction } from '../navigation/tabs';
+import { datasetAction, spaceAction, TABS } from '../navigation/tabs';
 import { moduleEntry } from '../shell/modules';
 import { LONG_PRESS_TO_MENU } from '../shell/native-menu';
 import { canCreateSpace, NEW_SPACE_LABEL } from '../shell/new-space';
 import { itemsQuery, shellQuery, shellRows, spacesQuery } from '../shell/queries';
-import { datasetsInSpaces, PRIVATE_EMPTY, PRIVATE_GROUP, privateRows } from '../shell/space-items';
-import { SPACES_INTRO, spaceList } from '../shell/spaces';
+import {
+    datasetsInSpaces,
+    OPENS_DATASET,
+    PRIVATE_EMPTY,
+    PRIVATE_EMPTY_LINE,
+    PRIVATE_TITLE,
+    privateRows,
+} from '../shell/space-items';
+import { NO_SPACES, spaceCountLine, SPACES_INTRO, spaceList, spaceRowLabel } from '../shell/spaces';
 import { AppSymbol, Screen, Text, ToneTile, usePullToRefresh } from '../ui';
 
 import { ActionMenu } from './action-menu';
@@ -37,7 +45,9 @@ import { TAB_ROOT_KEYBOARD, TAB_STACK_EDGES } from './tab-edges';
 // `permissions.createSpaces` lets in, as the web's sidebar does. With the
 // `datasets-in-spaces` flag (CB-469), the Private group leads the Spaces: the
 // person's datasets in no Space (`/api/data/private-items`), each opening the
-// dataset, its long-press Move to a Space they edit.
+// dataset, its long-press Move to a Space they edit. Its words are keys of
+// `app.spaces` (words.ts), said here with `useSay`; its large title is the
+// tab's label (`app.shell`).
 
 const SYNCED = ['spaces'] as const;
 const SPACES = moduleEntry(MODULE_IDS.spaces);
@@ -49,6 +59,7 @@ export function SpacesScreen() {
 
 function Spaces() {
     const navigation = useNavigation();
+    const say = useSay();
     const collections = useCollections();
     useRememberScreen('Spaces');
     useSyncOnFocus(SYNCED);
@@ -68,13 +79,13 @@ function Spaces() {
         Promise.all([refreshSpaces(), datasets ? privateItems.pull() : null]).then(() => undefined),
     );
     useNativeBar({
-        title: SPACES.title,
+        title: say(TABS.Spaces.label),
         tone: SPACES.tone,
         right: creates
             ? [
                   {
                       id: 'spaces-new',
-                      label: NEW_SPACE_LABEL,
+                      label: say(NEW_SPACE_LABEL),
                       symbol: 'plus',
                       icon: 'plus',
                       onPress: () => navigation.navigate('NewSpace'),
@@ -92,7 +103,7 @@ function Spaces() {
         >
             <StatusBanners />
             <PageIntro
-                subtitle={SPACES_INTRO}
+                subtitle={say(SPACES_INTRO)}
                 subtitleLines={0}
                 tile={{ tone: SPACES.tone, icon: MODULE_ICONS[SPACES.icon] }}
                 testID="spaces-heading"
@@ -100,17 +111,17 @@ function Spaces() {
             {/* What needs attention about Spaces, at the top of the list (the owner, 2026-11-20). */}
             <SpacesAttention />
             {datasets ? (
-                <Section title={PRIVATE_GROUP} testID="spaces-private">
+                <Section title={say(PRIVATE_TITLE)} testID="spaces-private">
                     {mine.length === 0 ? (
                         <ListRow
                             first
                             testID="spaces-private-empty"
-                            title={PRIVATE_EMPTY}
-                            subtitle="Datasets you make outside a Space show here. Only you see them."
+                            title={say(PRIVATE_EMPTY)}
+                            subtitle={say(PRIVATE_EMPTY_LINE)}
                             subtitleLines={2}
                             leadingSize={44}
                             leading={<ToneTile tone={SPACES.tone} icon="lock" surface="card" />}
-                            accessibilityLabel={PRIVATE_EMPTY}
+                            accessibilityLabel={say(PRIVATE_EMPTY)}
                         />
                     ) : (
                         mine.map((item, index) => (
@@ -118,7 +129,9 @@ function Spaces() {
                                 key={item.id}
                                 trigger="longPress"
                                 request={
-                                    item.opens ? move.menu({ id: item.id, title: item.title, from: null }, true) : null
+                                    item.opens
+                                        ? move.menu({ id: item.id, title: say(item.title), from: null }, true)
+                                        : null
                                 }
                             >
                                 <ListRow
@@ -126,13 +139,16 @@ function Spaces() {
                                     testID={`spaces-private-${item.id}`}
                                     leadingSize={44}
                                     leading={<ToneTile tone={DATA.tone} icon="table" surface="card" />}
-                                    title={item.title}
-                                    subtitle={[item.subtitle, item.badge].filter(Boolean).join(' · ')}
-                                    accessibilityLabel={item.accessibilityLabel}
-                                    accessibilityHint={item.opens ? 'Opens the dataset' : undefined}
+                                    title={say(item.title)}
+                                    subtitle={[item.subtitle, item.badge]
+                                        .filter((part) => part !== null)
+                                        .map(say)
+                                        .join(' · ')}
+                                    accessibilityLabel={item.label.map(say).join(', ')}
+                                    accessibilityHint={item.opens ? say(OPENS_DATASET) : undefined}
                                     accessibilityActions={item.opens ? [MOVE_ACTION] : undefined}
                                     onAccessibilityAction={() =>
-                                        move.open({ id: item.id, title: item.title, from: null })
+                                        move.open({ id: item.id, title: say(item.title), from: null })
                                     }
                                     onLongPress={item.opens ? LONG_PRESS_TO_MENU : undefined}
                                     onPress={
@@ -146,10 +162,10 @@ function Spaces() {
             ) : null}
             {rows.length === 0 ? (
                 <Text variant="subheadline" tone="muted" className="text-center" testID="spaces-empty">
-                    No spaces yet.
+                    {say(NO_SPACES)}
                 </Text>
             ) : (
-                <Section title={`${rows.length} ${rows.length === 1 ? 'space' : 'spaces'}`}>
+                <Section title={say(spaceCountLine(rows.length))}>
                     {rows.map((space, index) => (
                         <ListRow
                             key={space.id}
@@ -160,7 +176,7 @@ function Spaces() {
                             title={space.name}
                             subtitle={space.description}
                             trailing={space.private ? <AppSymbol name="lock" color="muted-foreground" /> : null}
-                            accessibilityLabel={space.accessibilityLabel}
+                            accessibilityLabel={say(spaceRowLabel(space))}
                             onPress={() => navigation.dispatch(spaceAction(space.id))}
                         />
                     ))}

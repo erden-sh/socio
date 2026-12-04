@@ -148,11 +148,11 @@ describe('a chat, a room and New chat hide the tab bar (CB-491)', () => {
         expect(tabs).toContain('const hidden = hidesTabBar(getFocusedRouteNameFromRoute(route));');
         expect(tabs).toContain("...(hidden ? { tabBarStyle: { display: 'none' as const } } : {}),");
         for (const tab of TAB_NAMES) {
-            expect(tabs, tab).toMatch(new RegExp(`${tab}: tabOptions\\(tabs\\.${tab}, (true|false)\\),`));
+            expect(tabs, tab).toMatch(new RegExp(`${tab}: tabOptions\\('${tab}', tabs\\.${tab}, (true|false)\\),`));
         }
         // The badges stay on Chats and Spaces.
-        expect(tabs).toContain('Chats: tabOptions(tabs.Chats, true),');
-        expect(tabs).toContain('Spaces: tabOptions(tabs.Spaces, true),');
+        expect(tabs).toContain("Chats: tabOptions('Chats', tabs.Chats, true),");
+        expect(tabs).toContain("Spaces: tabOptions('Spaces', tabs.Spaces, true),");
     });
 
     it('reads a chat from the tab route the way React Navigation does, before and after its stack mounts', () => {

@@ -39,6 +39,7 @@ import {
 import { lastScreen, SHELL_SCREENS } from '../../src/shell/last-screen';
 import { moduleEntry } from '../../src/shell/modules';
 import { navigationCore } from '../helpers/navigation-core';
+import { en } from '../helpers/words';
 
 // The tab table: the native
 // tabs, their labels, icons, links and testIDs, Search's role, what More
@@ -55,7 +56,7 @@ describe('the tab table', () => {
     it('is Home, Chats, More and Search, in that order, with no tab called Activity and no Inbox (CB-455)', () => {
         // CB-459: the slot the Inbox freed went to Spaces.
         expect(TAB_NAMES).toEqual(['Home', 'Chats', 'Spaces', 'More', 'Search']);
-        expect(TAB_NAMES.map((name) => TABS[name].label)).toEqual(['Home', 'Chats', 'Spaces', 'More', 'Search']);
+        expect(TAB_NAMES.map((name) => en(TABS[name].label))).toEqual(['Home', 'Chats', 'Spaces', 'More', 'Search']);
         expect(isTabName('Inbox')).toBe(false);
         expect(TAB_REDIRECTS.Inbox).toBe('Chats');
     });
@@ -70,9 +71,9 @@ describe('the tab table', () => {
         const shell = read('navigation/shell-tabs.tsx');
         expect(shell).toContain('const count = badge ? tabBadge(route.params) : undefined;');
         expect(shell).toContain('tabBarBadge: count');
-        expect(shell).toContain('Chats: tabOptions(tabs.Chats, true),');
-        expect(shell).toContain('Spaces: tabOptions(tabs.Spaces, true),');
-        expect(shell).toContain('Home: tabOptions(tabs.Home, false),');
+        expect(shell).toContain("Chats: tabOptions('Chats', tabs.Chats, true),");
+        expect(shell).toContain("Spaces: tabOptions('Spaces', tabs.Spaces, true),");
+        expect(shell).toContain("Home: tabOptions('Home', tabs.Home, false),");
         // In the tabs' layout, so a badge shows before its tab is ever opened.
         expect(shell).toContain('<TabBadge');
         expect(shell).not.toContain('InboxScreen');
@@ -137,10 +138,9 @@ describe('the tab table', () => {
         expect(new Set(ids).size).toBe(ids.length);
         const screens = staticTabs(stand(), 'ios');
         for (const name of TAB_NAMES) {
-            expect(screens[name].options).toMatchObject({
-                title: TABS[name].label,
-                tabBarButtonTestID: TABS[name].testID,
-            });
+            // The title is said as the tabs' layout renders (`tabOptions`), in the app's language.
+            expect(screens[name].options).toMatchObject({ tabBarButtonTestID: TABS[name].testID });
+            expect(read('navigation/shell-tabs.tsx')).toContain('title: sayNow(TABS[name].label),');
             // A tab's own path, if any, with its root as the first screen of its stack, so a link to
             // one of its pages opens over the root.
             const path = (TABS[name] as TabSpec).linking;
@@ -237,8 +237,10 @@ describe('the navigation built from it', () => {
         expect(stack).toContain('screenOptions: ({ theme }) => ({ headerTintColor: theme.colors.text }),');
         expect(stack).toContain('hasLiquidGlass(),');
         const tab = read('navigation/tab-stack.tsx');
-        expect(tab).toContain('tabRoot(title, bar)');
-        expect(tab).toContain('options: onPlatform(rootOptions, Platform.OS, hasLiquidGlass()),');
+        // The root's title is the tab's label, said each time the stack's options are read, so a
+        // language change shows on the next render (`TabLanguage` in shell-tabs.tsx).
+        expect(tab).toContain('const rootOptions = () => tabRoot(sayNow(label), bar);');
+        expect(tab).toContain('options: () => onPlatform(rootOptions(), Platform.OS, hasLiquidGlass()),');
         expect(tab).toContain('screenOptions: ({ theme }) => ({ headerTintColor: theme.colors.text }),');
         // The tab's pages, each with its preset as the platform takes it (routes.ts `staticTabScreens`).
         expect(tab).toContain(

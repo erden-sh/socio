@@ -17,9 +17,11 @@ import { LOCALE_FILES } from './locale-files';
 /**
  * The namespaces the app uses. `common` holds the product's name and the words shared with the
  * web (`@socio/shared`'s, such as DEACTIVATED_KEY); `app.getting-in` the screens before a workspace;
- * `app.settings` Settings and its pages (Notifications, Language, Legal).
+ * `app.settings` Settings and its pages (Notifications, Language, Legal); `app.shell` the frame every
+ * screen shares (the tab bar's labels, the workspace drawer); `app.spaces` the Spaces list, a Space and
+ * New Space.
  */
-export const APP_NAMESPACES = ['common', 'app.getting-in', 'app.settings'] as const;
+export const APP_NAMESPACES = ['common', 'app.getting-in', 'app.settings', 'app.shell', 'app.spaces'] as const;
 
 export type AppNamespace = (typeof APP_NAMESPACES)[number];
 

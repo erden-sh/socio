@@ -16,6 +16,7 @@ import {
     tablesLine,
 } from '../../src/shell/space-items';
 import type { HeldItem } from '../../src/sync/space-items';
+import { en, enLabel } from '../helpers/words';
 
 // Datasets in Spaces (CB-469): the flag, who sees the placing controls, the
 // tree with datasets under pages, the Private group, the Move sheet's Spaces
@@ -96,7 +97,7 @@ describe('a Space’s tree with its datasets', () => {
         const collapsed = libraryTree(pages, items, 'sp', new Set());
         const alpha = collapsed.find((row) => row.kind === 'page' && row.row.id === 'p2');
         expect(alpha).toMatchObject({ row: { children: 1, expanded: false } });
-        expect(alpha?.kind === 'page' && alpha.row.accessibilityLabel).toBe('Alpha, 1 item');
+        expect(alpha?.kind === 'page' && enLabel(alpha.row.label)).toBe('Alpha, 1 item');
         expect(collapsed.some((row) => row.kind === 'item' && row.item.id === 'alpha-ds')).toBe(false);
         const p1 = collapsed.find((row) => row.kind === 'page' && row.row.id === 'p1');
         expect(p1).toMatchObject({ row: { children: 3 } });
@@ -125,11 +126,11 @@ describe('the Private group and the dataset rows', () => {
             ds('b', null, '2', { socio: { id: 's', name: 'Scout' } } as Partial<HeldItem>),
             ds('a', null, '1', { plugin: { id: 'ev', name: 'Events' } } as Partial<HeldItem>),
         ]);
-        expect(rows.map((row) => [row.id, row.badge])).toEqual([
+        expect(rows.map((row) => [row.id, en(row.badge)])).toEqual([
             ['a', 'Written by Events'],
             ['b', 'Scout'],
         ]);
-        expect(rows[0]?.accessibilityLabel).toBe('Dataset, A, 3 rows, Written by Events');
+        expect(enLabel(rows[0]!.label)).toBe('Dataset, A, 3 rows, Written by Events');
         expect(tablesLine({ tables: [] })).toBe('0 tables');
         expect(tablesLine({ tables: [{ name: 'a', title: 'A', rows: 1, analytical: false }] })).toBe('1 row');
         expect(
