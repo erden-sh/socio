@@ -122,7 +122,7 @@ function TableSection(props: {
     const [note, setNote] = useState<string | null>(null);
     useEffect(() => {
         let live = true;
-        readViewList(source, scope.pages.tableViews, { datasetId, table: table.name, spaceId })
+        readViewList(source, scope.pages.tableViews, { datasetId, table: table.name })
             .then((read) => {
                 if (live) {
                     setViews(read.list);
@@ -138,7 +138,7 @@ function TableSection(props: {
         return () => {
             live = false;
         };
-    }, [source, scope, datasetId, table.name, spaceId, props.reload, props.version]);
+    }, [source, scope, datasetId, table.name, props.reload, props.version]);
     const open = (viewId?: string) =>
         navigation.dispatch(
             datasetViewAction({

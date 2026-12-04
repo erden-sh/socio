@@ -10,17 +10,20 @@ import {
     type StoredViewList,
     type StoredViewPages,
     VIEW_PAGES_KIND,
-    type ViewPlace,
+    VIEW_PLACES,
+    type ViewPages,
 } from '../../src/sync/view-pages';
 import { COPY_DROPPED, createViewReader, readViewList, type ViewReader } from '../../src/sync/view-reader';
-import { type ViewSource, ViewSourceError } from '../../src/sync/view-source';
+import { type TableRef, type ViewSource, ViewSourceError } from '../../src/sync/view-source';
 
 import { syncSetup } from './helpers';
 
 // A dataset view's stored pages against every way the phone stops holding
 // them (CB-469 step 8): a Space the person lost (told by /api/workspace alone,
-// and as the store opens after a kill), a dataset no longer read, a deleted
-// view, and the scope ending. Readers open on a dropped copy show nothing of it.
+// and as the store opens after a kill), through each dataset's recorded Space
+// whichever route opened it, a dataset moved to another Space, a dataset no
+// longer read, a deleted view, an answer that lands after a drop, and the
+// scope ending. Readers open on a dropped copy show nothing of it.
 // The sign-out wipe and Remove from this device are tests/data/wipe.test.ts's.
 
 type Setup = Awaited<ReturnType<typeof syncSetup>>;
@@ -35,8 +38,14 @@ afterEach(async () => {
     }
 });
 
-const IN_SPACE: ViewPlace = { spaceId: 'everyday', datasetId: 'ds-1', table: 'bookings' };
-const PRIVATE: ViewPlace = { spaceId: null, datasetId: 'ds-2', table: 'bookings' };
+const IN_SPACE: TableRef = { datasetId: 'ds-1', table: 'bookings' };
+const PRIVATE: TableRef = { datasetId: 'ds-2', table: 'bookings' };
+
+/** A view's pages stored for a dataset whose Space (null: Private) the phone recorded. */
+async function storedIn(pages: ViewPages, ref: TableRef, spaceId: string | null, viewId: string) {
+    await pages.learn(ref.datasetId, spaceId);
+    await pages.put(ref, viewId, stored(viewId));
+}
 
 const page: ViewRowsPage = {
     ...TABLE_FIXTURE.page,
@@ -99,8 +108,17 @@ function heldList(spaceId: string | null) {
         },
         definition: async () => ({ ...TABLE_FIXTURE.definition, view: { ...TABLE_FIXTURE.definition.view, id: 'v1' } }),
         rows: async () => page,
-        index: () => new Promise<never>(() => {}),
-        lookup: () => new Promise<never>(() => {}),
+        // The stored rows, unchanged: a reopen keeps every one.
+        index: async (_ref: TableRef, viewId: string) => ({
+            schema: 1,
+            viewId,
+            viewVersion: page.viewVersion,
+            datasetToken: 'g1.1',
+            entries: page.rows.map((row) => ({ key: row.key, stamp: row.stamp ?? '' })),
+            next: null,
+        }),
+        lookup: async () => ({ schema: 1, token: 'g1.1', rows: [], users: {}, files: {} }),
+        lookupPeople: async () => ({ schema: 1, users: {} }),
     } as unknown as ViewSource;
     return { source, listing, answer };
 }
@@ -138,21 +156,27 @@ async function setup() {
         await close(options);
     };
     await s.workspace.pull('', null);
+    const records = async () =>
+        (
+            await s.db.all<{ key: string; json: string }>(
+                'SELECT key, json FROM rows WHERE collection = ? ORDER BY key',
+                [VIEW_PLACES],
+            )
+        ).map((row) => [row.key, (JSON.parse(row.json) as { spaceId: string | null }).spaceId]);
     const onDisk = async () =>
         (
             await s.db.all<{ scope: string }>('SELECT scope FROM rows WHERE collection = ? ORDER BY scope', [
                 VIEW_PAGES_KIND,
             ])
         ).map((row) => row.scope);
-    return Object.assign(s, { makeStore, onDisk });
+    return Object.assign(s, { makeStore, onDisk, records });
 }
 
-function readerOn(store: PagesStore, place: ViewPlace, viewId: string) {
+function readerOn(store: PagesStore, ref: TableRef, viewId: string, source: ViewSource = silent()) {
     const made = createViewReader({
-        source: silent(),
+        source,
         pages: store.tableViews,
-        ref: { datasetId: place.datasetId, table: place.table },
-        spaceId: place.spaceId,
+        ref,
         viewId,
         timeZone: 'UTC',
         request: (view, layout) => firstRequest(view, layout, null),
@@ -176,25 +200,31 @@ const lost = (made: ViewReader) =>
         error: { kind: 'gone', code: COPY_DROPPED },
     });
 
+/** The workspace's Spaces now: `everyday`, and `garden` when asked. */
+async function spaces(s: Awaited<ReturnType<typeof setup>>, ids: readonly string[]) {
+    s.server.change('workspace', (data) => {
+        data.spaces = ids.map((id) => ({ id, name: id, description: '', createdAt: 1 }));
+    });
+    await s.workspace.pull('', s.workspace.cursor());
+}
+
 describe('a Space the person lost', () => {
     it('drops its datasets’ views and lists, told by /api/workspace alone, and clears an open reader (Sol’s repro)', async () => {
         const s = await setup();
         const pages = s.makeStore();
-        await pages.tableViews.put(IN_SPACE, 'v1', stored('v1'));
+        await storedIn(pages.tableViews, IN_SPACE, 'everyday', 'v1');
         await pages.tableViews.putList(IN_SPACE, list());
-        await pages.tableViews.put(PRIVATE, 'v9', stored('v9'));
+        await storedIn(pages.tableViews, PRIVATE, null, 'v9');
         await pages.flush();
         const made = readerOn(pages, IN_SPACE, 'v1');
         await showing(made);
 
-        s.server.change('workspace', (data) => {
-            data.spaces = [];
-        });
         // No view route is asked: the workspace's list says the Space went.
-        await s.workspace.pull('', s.workspace.cursor());
+        await spaces(s, []);
         await vi.waitFor(() => lost(made));
         await pages.flush();
-        expect(await s.onDisk()).toEqual(['view-pages:2:/ds-2/bookings/v9/']);
+        expect(await s.onDisk()).toEqual(['view-pages:3:ds-2/bookings/v9/']);
+        expect(await s.records()).toEqual([['ds-2', null]]);
         expect(await pages.tableViews.read(IN_SPACE, 'v1')).toBeNull();
         expect(await pages.tableViews.readList(IN_SPACE)).toBeNull();
 
@@ -205,10 +235,11 @@ describe('a Space the person lost', () => {
         expect(again.state()).toMatchObject({ page: null, from: 'none' });
     });
 
-    it('drops them as the store opens, when a kill came between the list and the drop', async () => {
+    it('drops them as the store opens, through the recorded Space, when a kill came between the list and the drop', async () => {
         const s = await setup();
         const pages = s.makeStore();
-        await pages.tableViews.put(IN_SPACE, 'v1', stored('v1'));
+        await storedIn(pages.tableViews, IN_SPACE, 'everyday', 'v1');
+        await storedIn(pages.tableViews, PRIVATE, null, 'v9');
         await pages.flush();
         await pages.close();
         s.server.change('workspace', (data) => {
@@ -216,26 +247,54 @@ describe('a Space the person lost', () => {
         });
         await s.workspace.pull('', s.workspace.cursor());
         await s.cache.flush();
-        expect(await s.onDisk()).toHaveLength(1);
+        expect(await s.onDisk()).toHaveLength(2);
 
         const next = s.makeStore();
-        await vi.waitFor(async () => expect(await s.onDisk()).toEqual([]));
+        await vi.waitFor(async () => expect(await s.onDisk()).toEqual(['view-pages:3:ds-2/bookings/v9/']));
+        await next.flush();
+        expect(await s.records()).toEqual([['ds-2', null]]);
         expect(await next.tableViews.read(IN_SPACE, 'v1')).toBeNull();
     });
 });
 
+describe('a dataset moved to another Space', () => {
+    it('follows the move: losing the new Space drops it, and the old route finds nothing offline (Sol’s repro)', async () => {
+        const s = await setup();
+        await spaces(s, ['everyday', 'garden']);
+        const pages = s.makeStore();
+        // Read in `everyday`, through its tree.
+        await readerOn(pages, IN_SPACE, 'v1', answering('everyday')).open();
+        await pages.flush();
+        expect(await s.records()).toEqual([['ds-1', 'everyday']]);
+        // Moved to `garden`, a refresh learns it: the record moves, the copy stays the dataset's.
+        await readViewList(answering('garden'), pages.tableViews, IN_SPACE);
+        await pages.flush();
+        expect(await s.records()).toEqual([['ds-1', 'garden']]);
+        expect(await s.onDisk()).toEqual(['view-pages:3:ds-1/bookings/', 'view-pages:3:ds-1/bookings/v1/']);
+
+        // `garden` revoked: the dataset goes, though `everyday` stays.
+        await spaces(s, ['everyday']);
+        await vi.waitFor(async () => expect(await s.onDisk()).toEqual([]));
+        await pages.flush();
+        expect(await s.records()).toEqual([]);
+        // Reopened offline through the old route (everyday's tree): nothing shows.
+        const again = readerOn(pages, IN_SPACE, 'v1');
+        void again.open();
+        await vi.waitFor(() => expect(again.state().opening).toBe(true));
+        expect(again.state()).toMatchObject({ list: null, page: null, from: 'none' });
+    });
+});
+
 describe('a dataset no longer read', () => {
-    it('drops its views in every Space it was opened in, tells every reader of it, and keeps other datasets', async () => {
+    it('drops its views and its record, tells every reader of it, and keeps other datasets', async () => {
         const s = await setup();
         const pages = s.makeStore();
-        const elsewhere: ViewPlace = { ...IN_SPACE, spaceId: 'other' };
-        const otherDataset: ViewPlace = { ...IN_SPACE, datasetId: 'ds-3' };
-        await pages.tableViews.put(IN_SPACE, 'v1', stored('v1'));
-        await pages.tableViews.put(elsewhere, 'v1', stored('v1'));
-        await pages.tableViews.put(otherDataset, 'v1', stored('v1'));
+        const otherDataset: TableRef = { ...IN_SPACE, datasetId: 'ds-3' };
+        await storedIn(pages.tableViews, IN_SPACE, 'everyday', 'v1');
+        await storedIn(pages.tableViews, otherDataset, 'everyday', 'v1');
         await pages.flush();
         const here = readerOn(pages, IN_SPACE, 'v1');
-        const there = readerOn(pages, elsewhere, 'v1');
+        const there = readerOn(pages, IN_SPACE, 'v1');
         const kept = readerOn(pages, otherDataset, 'v1');
         await showing(here);
         await showing(there);
@@ -246,7 +305,8 @@ describe('a dataset no longer read', () => {
         lost(there);
         expect(kept.state().from).toBe('stored');
         await pages.flush();
-        expect(await s.onDisk()).toEqual(['view-pages:2:everyday/ds-3/bookings/v1/']);
+        expect(await s.onDisk()).toEqual(['view-pages:3:ds-3/bookings/v1/']);
+        expect(await s.records()).toEqual([['ds-3', 'everyday']]);
     });
 });
 
@@ -254,7 +314,7 @@ describe('a deleted view', () => {
     it('drops that view alone, and clears only its readers', async () => {
         const s = await setup();
         const pages = s.makeStore();
-        await pages.tableViews.put(IN_SPACE, 'v1', stored('v1'));
+        await storedIn(pages.tableViews, IN_SPACE, 'everyday', 'v1');
         await pages.tableViews.put(IN_SPACE, 'v2', stored('v2'));
         await pages.tableViews.putList(IN_SPACE, list());
         await pages.flush();
@@ -268,10 +328,22 @@ describe('a deleted view', () => {
         expect(gone.state().list).not.toBeNull();
         expect(other.state().from).toBe('stored');
         await pages.flush();
-        expect(await s.onDisk()).toEqual([
-            'view-pages:2:everyday/ds-1/bookings/',
-            'view-pages:2:everyday/ds-1/bookings/v2/',
-        ]);
+        expect(await s.onDisk()).toEqual(['view-pages:3:ds-1/bookings/', 'view-pages:3:ds-1/bookings/v2/']);
+    });
+});
+
+describe('a dataset with no recorded Space', () => {
+    it('keeps its pages off disk, then stores them once a list names its Space', async () => {
+        const s = await setup();
+        const pages = s.makeStore();
+        await pages.tableViews.put(IN_SPACE, 'v1', stored('v1'));
+        await pages.flush();
+        expect(await s.onDisk()).toEqual([]);
+
+        await readViewList(answering('everyday'), pages.tableViews, IN_SPACE);
+        await pages.tableViews.put(IN_SPACE, 'v1', stored('v1'));
+        await pages.flush();
+        expect(await s.onDisk()).toEqual(['view-pages:3:ds-1/bookings/', 'view-pages:3:ds-1/bookings/v1/']);
     });
 });
 
@@ -280,7 +352,7 @@ describe('the scope ending', () => {
         const a = await setup();
         const b = await setup();
         const pages = a.makeStore();
-        await pages.tableViews.put(IN_SPACE, 'v1', stored('v1'));
+        await storedIn(pages.tableViews, IN_SPACE, 'everyday', 'v1');
         await pages.flush();
         const made = readerOn(pages, IN_SPACE, 'v1');
         await showing(made);
@@ -292,41 +364,34 @@ describe('the scope ending', () => {
         expect(await other.heldSpaces()).toEqual(new Set());
         await other.close();
         // A's copy stays in A's cache.db alone, for A's next open.
-        expect(await a.onDisk()).toEqual(['view-pages:2:everyday/ds-1/bookings/v1/']);
+        expect(await a.onDisk()).toEqual(['view-pages:3:ds-1/bookings/v1/']);
     });
 
-    it('drops copies of the older key layout as the store opens', async () => {
+    it('drops copies of the older key layouts (by the Space) as the store opens', async () => {
         const s = await setup();
-        const old = 'view-pages:1:ds-1/bookings/v1/';
-        await s.db.run('INSERT INTO rows VALUES (?, ?, ?, ?, ?, ?)', [VIEW_PAGES_KIND, old, 'v', '{}', null, 1]);
-        await s.db.run('INSERT INTO scopes (scope, lastUsed, bytes) VALUES (?, ?, ?)', [old, 1, 2]);
+        for (const old of ['view-pages:1:ds-1/bookings/v1/', 'view-pages:2:everyday/ds-1/bookings/v1/']) {
+            await s.db.run('INSERT INTO rows VALUES (?, ?, ?, ?, ?, ?)', [VIEW_PAGES_KIND, old, 'v', '{}', null, 1]);
+            await s.db.run('INSERT INTO scopes (scope, lastUsed, bytes) VALUES (?, ?, ?)', [old, 1, 2]);
+        }
         const pages = s.makeStore();
         await pages.flush();
         await vi.waitFor(async () =>
             expect(await s.db.all('SELECT scope FROM scopes WHERE scope LIKE ?', ['view-pages:%'])).toEqual([]),
         );
+        expect(await s.db.all('SELECT scope FROM rows WHERE collection = ?', [VIEW_PAGES_KIND])).toEqual([]);
     });
 });
 
 it('keeps the error a reader already shows for its own loss', async () => {
     const s = await setup();
     const pages = s.makeStore();
-    await pages.tableViews.put(IN_SPACE, 'v1', stored('v1'));
+    await storedIn(pages.tableViews, IN_SPACE, 'everyday', 'v1');
     await pages.flush();
     const refused: ViewSource = {
         ...silent(),
         list: () => Promise.reject(new ViewSourceError('refused', 'server text', 403, 'read_only')),
     };
-    const made = createViewReader({
-        source: refused,
-        pages: pages.tableViews,
-        ref: { datasetId: IN_SPACE.datasetId, table: IN_SPACE.table },
-        spaceId: IN_SPACE.spaceId,
-        viewId: 'v1',
-        timeZone: 'UTC',
-        request: (view, layout) => firstRequest(view, layout, null),
-    });
-    readers.push(made);
+    const made = readerOn(pages, IN_SPACE, 'v1', refused);
     await made.open();
     await pages.flush();
     expect(made.state()).toMatchObject({ page: null, error: { kind: 'refused' } });
@@ -334,49 +399,40 @@ it('keeps the error a reader already shows for its own loss', async () => {
 });
 
 describe('a dataset opened through a link that names no Space', () => {
-    const LINKED: ViewPlace = { spaceId: null, datasetId: 'ds-1', table: 'bookings' };
-
-    it('stores its views under the Space the server names for it, so losing that Space drops them', async () => {
+    it('shares its stored pages with its Space’s route, and losing that Space drops them', async () => {
         const s = await setup();
         const pages = s.makeStore();
-        expect(await readViewList(answering('everyday'), pages.tableViews, LINKED, () => 5)).toMatchObject({
-            from: 'live',
-        });
-        const made = createViewReader({
-            source: answering('everyday'),
-            pages: pages.tableViews,
-            ref: { datasetId: LINKED.datasetId, table: LINKED.table },
-            spaceId: LINKED.spaceId,
-            viewId: 'v1',
-            timeZone: 'UTC',
-            request: (view, layout) => firstRequest(view, layout, null),
-        });
-        readers.push(made);
-        await made.open();
-        expect(made.state()).toMatchObject({ from: 'live', error: null });
+        // Read through its Space's tree; reopened through a link, online then offline.
+        await readerOn(pages, IN_SPACE, 'v1', answering('everyday')).open();
         await pages.flush();
-        expect(await s.onDisk()).toEqual([
-            'view-pages:2:everyday/ds-1/bookings/',
-            'view-pages:2:everyday/ds-1/bookings/v1/',
-        ]);
-
-        s.server.change('workspace', (data) => {
-            data.spaces = [];
+        const linked = readerOn(pages, IN_SPACE, 'v1', answering('everyday'));
+        await linked.open();
+        // Reconciled over the copy its Space's route stored, not read anew.
+        expect(linked.state()).toMatchObject({
+            from: 'live',
+            error: null,
+            reconciled: { kept: page.rows.length, fetched: 0, dropped: 0 },
         });
-        await s.workspace.pull('', s.workspace.cursor());
-        await vi.waitFor(() => lost(made));
+        const offline = readerOn(pages, IN_SPACE, 'v1');
+        await showing(offline);
+        expect(offline.state().page?.rows).toHaveLength(page.rows.length);
+
+        await spaces(s, []);
+        await vi.waitFor(() => lost(linked));
+        lost(offline);
         await pages.flush();
         expect(await s.onDisk()).toEqual([]);
-        expect(await pages.tableViews.readList(LINKED)).toBeNull();
-        expect(await pages.tableViews.read(LINKED, 'v1')).toBeNull();
+        expect(await pages.tableViews.readList(IN_SPACE)).toBeNull();
     });
 
     it('keeps a private dataset’s views under the Private group', async () => {
         const s = await setup();
         const pages = s.makeStore();
-        await readViewList(answering(null), pages.tableViews, LINKED, () => 5);
+        await readViewList(answering(null), pages.tableViews, IN_SPACE, () => 5);
         await pages.flush();
-        expect(await s.onDisk()).toEqual(['view-pages:2:/ds-1/bookings/']);
+        expect(await s.onDisk()).toEqual(['view-pages:3:ds-1/bookings/']);
+        expect(await s.records()).toEqual([['ds-1', null]]);
+        expect(await pages.tableViews.heldSpaces()).toEqual(new Set());
     });
 });
 
@@ -392,6 +448,7 @@ describe('an answer to a read that began before a drop', () => {
         expect(await reading).toMatchObject({ list: null, from: 'none', error: { kind: 'gone', code: COPY_DROPPED } });
         await pages.flush();
         expect(await s.onDisk()).toEqual([]);
+        expect(await s.records()).toEqual([]);
     });
 
     it('is not kept by a list read that began before its dataset was dropped', async () => {
@@ -407,20 +464,11 @@ describe('an answer to a read that began before a drop', () => {
         expect(await s.onDisk()).toEqual([]);
     });
 
-    it('is not kept by a reader opened through a link, when the Space the list names was lost while it read', async () => {
+    it('is not kept by a reader, when the Space the list names was lost while it read', async () => {
         const s = await setup();
         const pages = s.makeStore();
         const held = heldList('everyday');
-        const made = createViewReader({
-            source: held.source,
-            pages: pages.tableViews,
-            ref: { datasetId: 'ds-1', table: 'bookings' },
-            spaceId: null,
-            viewId: 'v1',
-            timeZone: 'UTC',
-            request: (view, layout) => firstRequest(view, layout, null),
-        });
-        readers.push(made);
+        const made = readerOn(pages, IN_SPACE, 'v1', held.source);
         const opening = made.open();
         await held.listing;
         await pages.tableViews.dropSpace('everyday');
@@ -429,5 +477,6 @@ describe('an answer to a read that began before a drop', () => {
         lost(made);
         await pages.flush();
         expect(await s.onDisk()).toEqual([]);
+        expect(await s.records()).toEqual([]);
     });
 });

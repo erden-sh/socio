@@ -16,7 +16,7 @@ import { readViewDefinition } from '@socio/shared/dataset-views/fallback';
 import { DATASET_VIEWS_SCHEMA } from '@socio/shared/dataset-views/schema';
 import { lookupBatches, planReconcile } from '@socio/shared/dataset-views/sync';
 
-import type { StoredViewPages, ViewPages, ViewPagesDrop, ViewPagesMark, ViewPlace } from './view-pages';
+import type { StoredViewPages, ViewPages, ViewPagesDrop, ViewPagesMark } from './view-pages';
 import { type TableRef, type ViewSource, ViewSourceError, viewUrls } from './view-source';
 
 // One dataset view as a screen reads it (CB-469 step 8): its table's list, its
@@ -69,13 +69,8 @@ export interface ViewReaderOptions {
     readonly source: ViewSource;
     /** The stored pages, or none (the dev preview's fixtures keep nothing). */
     readonly pages?: ViewPages | null;
+    /** The table; its stored copy is the dataset's, whichever route opened it. */
     readonly ref: TableRef;
-    /**
-     * The Space the table was opened in (null: the Private group, or a link that named none): where
-     * a stored copy is looked for. What the reader stores goes under the Space the server's list
-     * names for the dataset (`dataset.spaceId`), never this one.
-     */
-    readonly spaceId: string | null;
     /** The view to read; null opens the table's last-used one. */
     readonly viewId: string | null;
     /** The device's zone: a stored copy read in another is read again. */
@@ -136,6 +131,12 @@ const asError = (error: unknown) =>
 
 /** The code of an answer read at another version of the view than the definition it goes with. */
 export const VIEW_MOVED = 'view_version_moved';
+
+/** The Space a table's list names for its dataset (null: the Private group); undefined when it names none. */
+export function spaceOfList(list: ViewListResponse): string | null | undefined {
+    const spaceId = (list.dataset as { spaceId?: unknown } | undefined)?.spaceId;
+    return spaceId === null || typeof spaceId === 'string' ? spaceId : undefined;
+}
 
 /**
  * A read the view outlived: rows of another version than their definition (`sameVersion`), or the
@@ -301,10 +302,8 @@ export async function reconcileRows(
 
 export function createViewReader(options: ViewReaderOptions): ViewReader {
     const { source, ref, timeZone } = options;
-    /** Where the copy is: the route's Space until the server's list names the dataset's own. */
-    let place: ViewPlace = { datasetId: ref.datasetId, table: ref.table, spaceId: options.spaceId };
     const pages = options.pages ?? null;
-    /** The drops as the run began: what it read after its place's drop is never stored. */
+    /** The drops as the run began: what it read after its dataset's or Space's drop is never stored. */
     let mark: ViewPagesMark | null = pages?.mark() ?? null;
     const now = options.now ?? Date.now;
     const onError = options.onError ?? (() => {});
@@ -332,27 +331,18 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
     const tagOf = (path: string) => source.tags?.get(path)?.etag ?? null;
 
     /**
-     * Where a copy of `list`'s dataset is stored: the Space the server names for it, so losing
-     * that Space drops it however the dataset was opened. Null stores nothing (no store, a list
-     * that names no Space, or a drop of that place since the run began, which then ends the run).
+     * Whether what the run read of `list`'s dataset may be stored: not when the dataset, or the
+     * Space the list names for it, was dropped since the run began (that ends the run as a drop).
      */
-    function storeAt(list: ViewListResponse): ViewPlace | null {
-        const spaceId = (list.dataset as { spaceId?: unknown } | undefined)?.spaceId;
-        if (pages === null || closed || (spaceId !== null && typeof spaceId !== 'string')) {
-            return null;
+    function storable(list: ViewListResponse) {
+        if (pages === null || closed) {
+            return false;
         }
-        const at: ViewPlace = { datasetId: ref.datasetId, table: ref.table, spaceId };
-        if (mark !== null && pages.droppedSince(mark, at)) {
+        if (mark !== null && pages.droppedSince(mark, ref.datasetId, spaceOfList(list) ?? null)) {
             dropped({ why: 'dataset' });
-            return null;
+            return false;
         }
-        if (at.spaceId !== place.spaceId) {
-            // Its drops are told to this reader from now on.
-            unwatch();
-            place = at;
-            unwatch = pages.watch(place, dropped);
-        }
-        return at;
+        return true;
     }
 
     /** A new run: what an earlier one reads is dropped, and drops count from here. */
@@ -369,8 +359,7 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
         if (request === null) {
             return;
         }
-        const at = storeAt(list);
-        if (at === null) {
+        if (!storable(list)) {
             return;
         }
         const stored: StoredViewPages = {
@@ -384,14 +373,19 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
             page,
             storedAt: now(),
         };
-        pages.put(at, viewId, stored).catch(onError);
+        pages.put(ref, viewId, stored).catch(onError);
     }
 
+    /** Keeps the table's list, and records the dataset's Space it names: its pages may reach disk from then on. */
     function keepList(list: ViewListResponse) {
-        const at = storeAt(list);
-        if (pages !== null && at !== null) {
-            pages.putList(at, { v: 1, kind: 'list', list, listTag, storedAt: now() }).catch(onError);
+        if (pages === null || !storable(list)) {
+            return;
         }
+        const spaceId = spaceOfList(list);
+        if (spaceId !== undefined) {
+            pages.learn(ref.datasetId, spaceId).catch(onError);
+        }
+        pages.putList(ref, { v: 1, kind: 'list', list, listTag, storedAt: now() }).catch(onError);
     }
 
     /** Seeds the source's ETags with a stored copy's, so an unchanged list or definition is a 304. */
@@ -583,7 +577,7 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
             set({ list: null, definition: null, page: null, from: 'none', storedAt: null, reconciled: null });
         } else if (failed.kind === 'gone' && state.viewId !== null) {
             // This view alone was deleted.
-            pages?.drop(place, state.viewId).catch(onError);
+            pages?.drop(ref, state.viewId).catch(onError);
             set({ page: null, from: 'none', storedAt: null });
         }
         if (failed.kind === 'analytical') {
@@ -668,7 +662,7 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
                 : { list: null, definition: null, page: null, unavailable: null, reconciled: null };
         set({ ...cleared, from: 'none', storedAt: null, opening: false, more: 'idle', error });
     }
-    let unwatch = pages?.watch(place, dropped) ?? (() => {});
+    const unwatch = pages?.watch(ref, dropped) ?? (() => {});
 
     const reader: ViewReader = {
         state: () => state,
@@ -685,10 +679,10 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
                     let viewId = state.viewId;
                     let storedList = null;
                     if (viewId === null) {
-                        storedList = await pages.readList(place);
+                        storedList = await pages.readList(ref);
                         viewId = storedList?.list.lastUsedViewId ?? null;
                     }
-                    const copy = viewId === null ? null : await pages.read(place, viewId);
+                    const copy = viewId === null ? null : await pages.read(ref, viewId);
                     if (mine !== run) {
                         return;
                     }
@@ -803,28 +797,24 @@ export interface ViewListRead {
 }
 
 /**
- * Reads a table's list of views and keeps it, under the Space the list names for the dataset
- * (`ref.spaceId`, the route's, is only where a stored copy is looked for); when the server doesn't
- * answer, the stored copy (offline, with its time). A server without the routes shows none,
- * whatever is stored, and a dataset the person no longer reads drops every stored view of it. An
- * answer to a read that began before its dataset or Space was dropped is neither kept nor shown.
+ * Reads a table's list of views and keeps it, with the dataset's Space it names (`learn`); when
+ * the server doesn't answer, the stored copy (offline, with its time). A server without the
+ * routes shows none, whatever is stored, and a dataset the person no longer reads drops every
+ * stored view of it. An answer to a read that began before its dataset or Space was dropped is
+ * neither kept nor shown.
  */
 export async function readViewList(
     source: ViewSource,
     pages: ViewPages | null,
-    ref: ViewPlace,
+    ref: TableRef,
     now: () => number = Date.now,
 ): Promise<ViewListRead> {
     const mark = pages?.mark() ?? null;
     try {
         const list = await source.list(ref);
         if (pages !== null && mark !== null) {
-            const spaceId = (list.dataset as { spaceId?: unknown } | undefined)?.spaceId;
-            const at: ViewPlace | null =
-                spaceId === null || typeof spaceId === 'string'
-                    ? { datasetId: ref.datasetId, table: ref.table, spaceId }
-                    : null;
-            if (pages.droppedSince(mark, ref) || (at !== null && pages.droppedSince(mark, at))) {
+            const spaceId = spaceOfList(list);
+            if (pages.droppedSince(mark, ref.datasetId, spaceId ?? null)) {
                 const dropped = new ViewSourceError(
                     'gone',
                     'This dataset’s views were dropped while they were read: the person no longer reads them.',
@@ -833,10 +823,11 @@ export async function readViewList(
                 );
                 return { list: null, from: 'none', storedAt: null, error: dropped };
             }
-            if (at !== null) {
-                const listTag = source.tags?.get(viewUrls(ref).list)?.etag ?? null;
-                await pages.putList(at, { v: 1, kind: 'list', list, listTag, storedAt: now() });
+            if (spaceId !== undefined) {
+                await pages.learn(ref.datasetId, spaceId);
             }
+            const listTag = source.tags?.get(viewUrls(ref).list)?.etag ?? null;
+            await pages.putList(ref, { v: 1, kind: 'list', list, listTag, storedAt: now() });
         }
         return { list, from: 'live', storedAt: null, error: null };
     } catch (error) {

@@ -948,11 +948,13 @@ fake server and a real `cache.db` (`node:sqlite`):
   (`view_no_stamps`, a 413) read the first page again, and a view with totals or groups reads its first
   page's on every reopen online (they count rows past the copy). Pages follow the signed cursor (Screen's `onNearEnd`, or Load more rows), appending, never while
   the view opens again (a new read resets paging); a stale cursor reopens the view and its rows together. Every page read goes to `view-pages`, a bounded kind
-  of cache.db with local keys only (`<space>/<dataset>/<table>/<view>/`, each encoded, the Space the
-  server's list names for the dataset (`dataset.spaceId`, never the route's, so a dataset opened through
-  a link that names no Space is still stored under its own), empty for the Private group; a table's list at `<space>/<dataset>/<table>/`;
-  format 2), 60 views and about 20 M characters, never one over 4 MB; offline the copy shows
+  of cache.db with local keys only (`<dataset>/<table>/<view>/`, each encoded, no Space, so every
+  route to a dataset, a link that names no Space too, reads and writes one copy; a table's list at
+  `<dataset>/<table>/`; format 3), 60 views and about 20 M characters, never one over 4 MB; offline the copy shows
   with its time ("Offline. Showing this view as of …"), and the dataset's screen lists the stored views.
+  Each dataset's Space is a record of its own (`view-places` rows: the Space, null for the Private
+  group, and when it was learned), from the table's list of views (`dataset.spaceId`, `learn`); a move
+  updates it alone. A dataset with no record never reaches disk (the kind's `memoryOnly`).
   Every rows page and index page goes with the definition it was asked under: an answer at another
   `viewVersion` (the view saved between the two reads; `sameVersion`, code `view_version_moved`) reads
   the definition and the first page again, once, and if they still disagree what shows stays, as a copy;
@@ -961,9 +963,9 @@ fake server and a real `cache.db` (`node:sqlite`):
   (`ViewReader.written`): whether it still matches the filter, its place and the totals are the server's.
   A deleted view (`dataspace.view_not_found`) drops its copy; a dataset the person no longer reads (a
   403, or another coded 404 such as `dataspace.dataset_not_found`) drops every view and list of it and
-  shows none, on a later page as on the first, in every Space it was opened in. A Space the person
-  lost drops its datasets' views and lists with its bodies (`dropSpace`, and the store's open sweeps
-  one a kill left: `heldSpaces`), told by `/api/workspace` alone. Open readers `watch` their table:
+  shows none, on a later page as on the first, with its record. A Space the person lost drops every
+  dataset recorded in it with its bodies (`dropSpace`, and the store's open sweeps one a kill left over
+  the records' `heldSpaces`), told by `/api/workspace` alone. Open readers `watch` their table:
   a drop under them stops what they read and shows the loss as a refused read does
   (`view_pages_dropped`); drops are counted (`mark`, `droppedSince`), so an answer to a read that began
   before its dataset's or Space's drop is neither stored nor shown (the reader's runs, `readViewList`). The sign-out wipe and Remove from this device delete cache.db whole;

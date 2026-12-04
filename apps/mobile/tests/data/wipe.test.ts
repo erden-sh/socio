@@ -31,7 +31,7 @@ import {
 import type { AuthedFetch } from '../../src/net/authed-fetch';
 import { createRelayFetch } from '../../src/net/relay-fetch';
 import { createRelayClient, type RelayWriteOutcome, retryPushRevocations } from '../../src/push';
-import { createViewPages, type ViewPlace } from '../../src/sync/view-pages';
+import { createViewPages } from '../../src/sync/view-pages';
 import { addWorkspace, type AddedWorkspace, kill, launch, phone, type Phone, sha256 } from '../helpers/store';
 import { fakeFetch } from '../net/helpers';
 
@@ -297,12 +297,13 @@ describe('wipe', () => {
         const { store } = await launch(device);
         const ada = await addWorkspace(store, 'https://acme.example.test', 'u-ada');
         const bob = await addWorkspace(store, 'http://localhost:4352', 'u-bob');
-        const place: ViewPlace = { spaceId: 'everyday', datasetId: 'ds-1', table: 'bookings' };
+        const place = { datasetId: 'ds-1', table: 'bookings' };
         const noFetch = (() => Promise.reject(new Error('no network'))) as unknown as AuthedFetch;
         const keep = async (id: string) => {
             const key = await store.keys.read(workspaceKeyName(id, 'cache'));
             const cache = await openCacheDb(store.driver, workspaceLayout(store.root, id).directory, key!);
             const pages = createViewPages({ db: cache.db, fetch: noFetch });
+            await pages.learn(place.datasetId, 'everyday');
             await pages.putList(place, {
                 v: 1,
                 kind: 'list',

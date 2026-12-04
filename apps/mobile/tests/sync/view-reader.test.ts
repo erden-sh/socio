@@ -14,7 +14,7 @@ import { TABLE_FIXTURE } from '@socio/shared/dataset-views/fixtures/index';
 
 import { storedLine } from '../../src/shell/dataset-reads';
 import { firstRequest } from '../../src/shell/dataset-view';
-import { createViewPages, type StoredViewPages, type ViewPages, type ViewPlace } from '../../src/sync/view-pages';
+import { createViewPages, type StoredViewPages, type ViewPages } from '../../src/sync/view-pages';
 import {
     appendPage,
     createViewReader,
@@ -49,7 +49,7 @@ afterEach(async () => {
 
 const REF: TableRef = { datasetId: 'ds 1', table: 'bookings' };
 /** Where the tests open it: a Space, so its stored pages go with it. */
-const PLACE: ViewPlace = { ...REF, spaceId: 'everyday' };
+const PLACE: TableRef = REF;
 const VIEW: ViewDefinition = {
     ...TABLE_FIXTURE.definition.view,
     id: 'v_big',
@@ -219,7 +219,6 @@ function reader(source: ViewSource, pages: ViewPages | null, timeZone = 'America
         source,
         pages,
         ref: REF,
-        spaceId: PLACE.spaceId,
         viewId,
         timeZone,
         request: (view, layout) => firstRequest(view, layout, null),
@@ -769,6 +768,7 @@ describe('stored pages and reconcile', () => {
             page: TABLE_FIXTURE.page,
             storedAt: 5,
         };
+        await pages.learn(REF.datasetId, 'everyday');
         await pages.put(PLACE, VIEW.id, stored);
         const tags = createViewTags();
         const source = { ...pagingServer(1).source, tags };
