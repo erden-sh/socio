@@ -1004,3 +1004,39 @@ it('keeps a new row’s try locked through a refusal after a lost answer, until 
     expect(sent[2]).toEqual(sent[0]);
     expect(sent[1]).toEqual(sent[0]);
 });
+
+it('keeps an open cell’s draft when its rows are read again in another order', async () => {
+    stubRoutes();
+    render(<TableView datasetId="d1" table="deals" refreshed={1} />);
+    await until(() => !!host.querySelector('tbody tr[data-key]'), 'rows');
+    act(() => cellAt('0:0').focus());
+    key(cellAt('0:0'), 'Enter');
+    type(editor()!, 'Typed');
+    replies[`POST ${ROWS}/views/v1/rows`] = [{ status: 200, body: page([row(2), row(1)]) }];
+    render(<TableView datasetId="d1" table="deals" refreshed={2} />);
+    await until(
+        () => host.querySelector('tbody tr[data-key]')!.getAttribute('data-key') === JSON.stringify('k2'),
+        'reordered',
+    );
+    expect(editor()!.value).toBe('Typed');
+    expect(editor()!.closest('tr')!.getAttribute('data-key')).toBe(JSON.stringify('k1'));
+    replies[`PATCH ${rowPath(1)}`] = [{ status: 200, body: written(row(1, { title: 'Typed' })) }];
+    key(editor()!, 'Enter');
+    await until(() => patches().length === 1, 'the edit');
+    expect(patches()[0]).toMatchObject({ path: rowPath(1), body: { field: 'title', from: 'Deal 1', to: 'Typed' } });
+});
+
+it('keeps a value that can’t be read, and the focus, when the cell is left, until it is put right or canceled', async () => {
+    await openView();
+    act(() => cellAt('0:2').focus());
+    key(cellAt('0:2'), 'Enter');
+    type(editor()!, '-');
+    act(() => cellAt('1:0').focus());
+    await settle();
+    expect(editor()!.value).toBe('-');
+    expect(host.querySelector('[data-part="value-problem"]')!.textContent).toBe('Type a number.');
+    expect(document.activeElement).toBe(editor());
+    key(editor()!, 'Escape');
+    expect(editor()).toBeNull();
+    expect(patches()).toEqual([]);
+});

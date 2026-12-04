@@ -226,21 +226,33 @@ export type EditEnd = {
     left?: boolean;
 };
 
+/** What an open editor holds, kept by the table so it outlives a remount (rows read again, reordered). */
+export interface EditorMemory {
+    opened: Cell;
+    draft: Draft;
+    touched: boolean;
+}
+
 /**
  * A cell being edited (CB-451, step 9), spreadsheet style: Enter (Shift+Enter in long text
  * keeps a new line) saves, Tab and Shift+Tab save and move on, Escape cancels, and leaving
- * the cell saves. A value that can't be read (a number that isn't one) is told beside it on
- * Enter or Tab; leaving the cell with it cancels.
+ * the cell saves. A value that can't be read (a number that isn't one) is told beside it, and
+ * the editor keeps it and the focus until it is put right or Escape cancels it.
  */
 export function CellEditor({
     field,
     value,
     users,
+    memory,
+    remember,
     onEnd,
 }: {
     field: FieldDisplay;
     value: Cell | undefined;
     users: Record<string, ViewUser>;
+    /** What this editor held before a remount: taken up again as it was. */
+    memory?: EditorMemory;
+    remember?: (memory: EditorMemory) => void;
     onEnd: (end: EditEnd) => void;
 }) {
     const { t } = useTranslation(['dataspace.views']);
@@ -248,14 +260,14 @@ export function CellEditor({
     const zone = viewerTimeZone();
     // The value the editor opened on: the edit's baseline, even if the rows are read again
     // meanwhile (a change from elsewhere then answers as a conflict, never overwritten unseen).
-    const [opened] = useState(() => value ?? null);
-    const [draft, setDraft] = useState<Draft>(() => draftOf(opened, field, zone));
+    const [opened] = useState(() => (memory ? memory.opened : (value ?? null)));
+    const [draft, setDraft] = useState<Draft>(() => (memory ? memory.draft : draftOf(opened, field, zone)));
     const [problem, setProblem] = useState<DraftProblem>();
     const box = useRef<HTMLDivElement>(null);
     const ended = useRef(false);
     // Nothing typed or chosen: nothing is sent, whatever the editor shows (a datetime's input
     // holds minutes only, so reading it back would drop the seconds it was stored with).
-    const touched = useRef(false);
+    const touched = useRef(memory?.touched ?? false);
     const latest = useRef({ draft, onEnd });
     latest.current = { draft, onEnd };
 
@@ -276,12 +288,11 @@ export function CellEditor({
         }
         const read = readDraft(latest.current.draft, field, zone, opened);
         if (!read.ok) {
-            if (how === 'leave') {
-                ended.current = true;
-                latest.current.onEnd({ left: true });
-                return;
-            }
             setProblem(read.problem);
+            if (how === 'leave') {
+                // Kept, not dropped: the focus comes back to it.
+                setTimeout(() => box.current?.querySelector<HTMLElement>('input, select, textarea')?.focus(), 0);
+            }
             return;
         }
         ended.current = true;
@@ -327,6 +338,7 @@ export function CellEditor({
                     touched.current = true;
                     setProblem(undefined);
                     setDraft(next);
+                    remember?.({ opened, draft: next, touched: true });
                 }}
                 onKeyDown={keyDown}
             />

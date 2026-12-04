@@ -15,7 +15,7 @@ import { fieldShowsAs } from '@socio/shared/dataset-views/fallback';
 import { formatCell, isChecked } from '@socio/shared/dataset-views/format';
 import { activeLocale, dateTimeFormat, formatNumber } from '@socio/shared/locale';
 
-import { CellEditor, type EditEnd } from './CellEditor';
+import { CellEditor, type EditEnd, type EditorMemory } from './CellEditor';
 import { editorOf } from './row-writes';
 
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -137,7 +137,10 @@ export function ViewTable({
     // The cell being edited: its place, and its row's key and field (rows read again keep it
     // open; a row shown in two groups opens in the one chosen).
     const [open, setOpen] = useState<string>();
-    const openId = (index: number, key: string, field: string) => `${index}\n${cellId(key, field)}`;
+    // By group, row and field, not place: rows read again in another order keep it open.
+    const openId = (row: ViewRow, field: string) => `${row.group ?? ''}\n${cellId(row.key, field)}`;
+    // What the open editor holds, so a remount (its rows read again) takes it up as it was.
+    const memory = useRef<{ id: string; memory: EditorMemory }>(undefined);
     // Where the focus goes once an editor has closed: back to its cell, or the next one.
     const refocus = useRef<[number, number]>(undefined);
     useEffect(() => {
@@ -161,11 +164,13 @@ export function ViewTable({
             return true;
         }
         setActive([index, column]);
-        setOpen(openId(index, row.key, field.field));
+        memory.current = undefined;
+        setOpen(openId(row, field.field));
         return true;
     };
     const endEdit = (row: ViewRow, field: FieldDisplay, index: number, column: number, end: EditEnd) => {
         setOpen(undefined);
+        memory.current = undefined;
         if (end.to !== undefined) {
             editing?.onEdit(row, field, end.to, end.from ?? null);
         }
@@ -259,7 +264,7 @@ export function ViewTable({
                                             const value = text(row.values[field.field], field);
                                             const wrap = entry.get(field.field)?.wrap;
                                             const id = cellId(row.key, field.field);
-                                            const isOpen = open === openId(index, row.key, field.field);
+                                            const isOpen = open === openId(row, field.field);
                                             const pending = editing?.pending.has(id);
                                             return (
                                                 <TableCell
@@ -285,6 +290,14 @@ export function ViewTable({
                                                 >
                                                     {isOpen ? (
                                                         <CellEditor
+                                                            memory={
+                                                                memory.current?.id === open
+                                                                    ? memory.current.memory
+                                                                    : undefined
+                                                            }
+                                                            remember={(kept) =>
+                                                                (memory.current = { id: open!, memory: kept })
+                                                            }
                                                             field={field}
                                                             value={row.values[field.field]}
                                                             users={users}
