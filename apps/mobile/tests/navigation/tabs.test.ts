@@ -140,7 +140,7 @@ describe('the tab table', () => {
         for (const name of TAB_NAMES) {
             // The title is said as the tabs' layout renders (`tabOptions`), in the app's language.
             expect(screens[name].options).toMatchObject({ tabBarButtonTestID: TABS[name].testID });
-            expect(read('navigation/shell-tabs.tsx')).toContain('title: sayNow(TABS[name].label),');
+            expect(read('navigation/shell-tabs.tsx')).toContain('...tabLabelOptions(name, sayNow),');
             // A tab's own path, if any, with its root as the first screen of its stack, so a link to
             // one of its pages opens over the root.
             const path = (TABS[name] as TabSpec).linking;

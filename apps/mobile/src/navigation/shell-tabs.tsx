@@ -15,7 +15,7 @@ import { hidesTabBar } from './routes';
 import { ScreenBoundary } from './screen-boundary';
 import { ShellDrawer } from './shell-drawer';
 import { tabStack } from './tab-stack';
-import { TabWords } from './tab-words';
+import { tabLabelOptions, TabWords } from './tab-words';
 import { BADGED_TABS, staticTabs, tabBadge, type TabName, TABS } from './tabs';
 
 // The shell's tabs (tabs.ts): React Navigation's native bottom tabs,
@@ -63,7 +63,7 @@ function tabOptions<Tab extends { readonly options: object }>(name: TabName, tab
             const hidden = hidesTabBar(getFocusedRouteNameFromRoute(route));
             return {
                 ...tab.options,
-                title: sayNow(TABS[name].label),
+                ...tabLabelOptions(name, sayNow),
                 ...(count === undefined ? {} : { tabBarBadge: count }),
                 ...(hidden ? { tabBarStyle: { display: 'none' as const } } : {}),
             };

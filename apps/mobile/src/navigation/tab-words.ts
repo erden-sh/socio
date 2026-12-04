@@ -1,13 +1,23 @@
 import { useEffect } from 'react';
 
 import { useSay } from '../i18n/use-t';
-import type { Line } from '../i18n/words';
+import type { Words } from '../i18n/words';
 
-import { TAB_NAMES, TAB_WORDS_PARAM, TABS } from './tabs';
+import { TAB_NAMES, TAB_WORDS_PARAM, type TabName, TABS } from './tabs';
 
 /** The tabs' labels as they are said now, one per line: what a tab's options show. */
-export const tabWords = (say: (line: Line) => string): string =>
+export const tabWords = (say: (line: Words) => string): string =>
     TAB_NAMES.map((name) => say(TABS[name].label)).join('\n');
+
+/**
+ * A tab's label in its options, said now: `title`, and `tabBarLabel`, which the native tabs show in
+ * place of a system item's own label (Search's on iOS, `tabBarSystemItem: 'search'`, ignores `title`),
+ * so every tab follows the app's language rather than the phone's.
+ */
+export const tabLabelOptions = (name: TabName, say: (line: Words) => string) => {
+    const label = say(TABS[name].label);
+    return { title: label, tabBarLabel: label };
+};
 
 /** A navigation action, as the tabs' layout hands `navigation.dispatch` one. */
 export interface TabWordsAction {

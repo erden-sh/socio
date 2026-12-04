@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { createElement as h } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -5,7 +8,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { I18nextProvider } from '@socio/i18n/react';
 
 import { createAppI18n } from '../../src/i18n/instance';
-import { TabWords, type TabWordsAction } from '../../src/navigation/tab-words';
+import { say, type Translate, type Words } from '../../src/i18n/words';
+import { tabLabelOptions, TabWords, type TabWordsAction } from '../../src/navigation/tab-words';
 import { TAB_NAMES, TAB_WORDS_PARAM } from '../../src/navigation/tabs';
 
 // The tab bar's words, rendered (PR #172's review): the native tabs read their options only as the
@@ -109,5 +113,21 @@ describe('the tabs’ words', () => {
             );
         });
         expect(sent.map((action) => action.source)).toEqual(['Home-key']);
+    });
+});
+
+describe('a tab’s label in its options', () => {
+    it('is the title and the tab bar’s label, so iOS’s Search system item says the app’s words too', () => {
+        const { i18n } = createAppI18n('en-XA');
+        const t: Translate = (key, options) => i18n.t(key, options as never) as unknown as string;
+        const pseudo = (line: Words) => say(t, line);
+        for (const name of TAB_NAMES) {
+            const options = tabLabelOptions(name, pseudo);
+            expect(options.title, name).toMatch(/^\[/);
+            expect(options.tabBarLabel, name).toBe(options.title);
+        }
+        expect(tabLabelOptions('Search', (line) => say(t, line)).tabBarLabel).not.toBe('Search');
+        const shell = readFileSync(join(import.meta.dirname, '../../src/navigation/shell-tabs.tsx'), 'utf8');
+        expect(shell).toContain('...tabLabelOptions(name, sayNow),');
     });
 });
