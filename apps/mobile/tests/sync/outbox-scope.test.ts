@@ -14,6 +14,7 @@ import type { OutboxKind } from '../../src/sync/outbox';
 import { COALESCE_MS } from '../../src/sync/scheduler';
 import { openWorkspaceScope, type WorkspaceScope } from '../../src/sync/scope';
 import { launch, phone, type Phone } from '../helpers/store';
+import { enView } from '../helpers/words';
 import { clocks, T0 } from '../net/helpers';
 
 import { fakeAppState, fakeNetwork, WIFI } from './fakes';
@@ -150,9 +151,9 @@ describe('the outbox across a workspace switch', () => {
                 const rows = await store.registry.list();
                 expect(rows.find((row) => row.id === ids.a)?.waiting).toBe(1);
                 const drawer = drawerWorkspaces(rows, ids.b, device.root);
-                expect(drawer.find((row) => row.id === ids.a)).toMatchObject({
+                expect(enView(drawer.find((row) => row.id === ids.a))).toMatchObject({
                     notice: 'Waiting to send',
-                    accessibilityLabel: expect.stringContaining('Waiting to send'),
+                    label: expect.stringContaining('Waiting to send'),
                 });
                 expect(drawer.find((row) => row.id === ids.b)?.notice).toBeNull();
                 await vi.advanceTimersByTimeAsync(120_000);

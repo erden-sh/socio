@@ -22,6 +22,7 @@ import type { UnsentWrite } from '../../src/sync/outbox';
 import type { OverlayItem } from '../../src/sync/outbox-overlay';
 import { PAGE_COVER_KIND, PAGE_DELETE_KIND, PAGE_MANAGE_REFUSALS, PAGE_MOVE_KIND } from '../../src/sync/page-manage';
 import { PAGE_CREATE_KIND } from '../../src/sync/page-save';
+import { enLabel } from '../helpers/words';
 
 // A Space's New page and page menus: the web's delete rule with the
 // server's subtree rule, the confirm's words, the menu, the move's choices,
@@ -182,7 +183,7 @@ describe('pending writes over the library', () => {
             ['local-page-1', true, null],
             ['notes', true, 'up-1'],
         ]);
-        expect(recent[0]!.accessibilityLabel).toMatch(/Waiting to send$/);
+        expect(enLabel(recent[0]!.label)).toMatch(/Waiting to send$/);
     });
 
     it('drops an upload’s picture once a cover is set or removed after it', () => {

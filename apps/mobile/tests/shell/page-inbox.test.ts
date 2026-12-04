@@ -21,6 +21,7 @@ import {
     pageConflictLane,
     pageLane,
 } from '../../src/sync/page-save';
+import { en, enLabel } from '../helpers/words';
 
 // Page conflicts in the Inbox, the library's badges and the Unsent list's
 // words for page writes, under Node.
@@ -143,13 +144,13 @@ describe('the library’s conflict badge', () => {
             ['p2', false],
             ['p1', true],
         ]);
-        expect(recent.find((row) => row.id === 'p1')?.accessibilityLabel).toMatch(
-            new RegExp(`^Roadmap, ${CHANGED_ELSEWHERE}, Edited`),
+        expect(enLabel(recent.find((row) => row.id === 'p1')!.label)).toMatch(
+            new RegExp(`^Roadmap, ${en(CHANGED_ELSEWHERE)}, Edited`),
         );
         const tree = pageTree(pages, 's1', new Set(['p1']), new Set(['p2']));
-        expect(tree.map((row) => [row.id, row.conflict, row.accessibilityLabel])).toEqual([
+        expect(tree.map((row) => [row.id, row.conflict, enLabel(row.label)])).toEqual([
             ['p1', false, 'Roadmap, 1 subpage'],
-            ['p2', true, `Notes, ${CHANGED_ELSEWHERE}`],
+            ['p2', true, `Notes, ${en(CHANGED_ELSEWHERE)}`],
         ]);
         // None by default.
         expect(recentPages(pages, 's1').some((row) => row.conflict)).toBe(false);
@@ -163,7 +164,9 @@ describe('the library’s conflict badge', () => {
             waiting: true,
             coverUpload: 'u1',
         });
-        expect(row?.accessibilityLabel).toMatch(new RegExp(`^Roadmap, ${CHANGED_ELSEWHERE}, Edited .+, ${WAITING}$`));
+        expect(enLabel(row!.label)).toMatch(
+            new RegExp(`^Roadmap, ${en(CHANGED_ELSEWHERE)}, Edited .+, ${en(WAITING)}$`),
+        );
     });
 });
 

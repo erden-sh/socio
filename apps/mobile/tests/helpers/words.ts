@@ -34,3 +34,33 @@ export function says(text: string | RegExp) {
         toAsymmetricMatcher: () => `says(${JSON.stringify(String(text))})`,
     };
 }
+
+/** A label a view model gives as parts (`readonly Line[]`), in en-US words, joined as the screen joins them. */
+export function enLabel(parts: readonly (Words | string)[], separator = ', '): string {
+    return parts.map((part) => en(part)).join(separator);
+}
+
+const isWords = (value: unknown): value is Words =>
+    typeof value === 'object' && value !== null && typeof (value as Words).key === 'string';
+
+/**
+ * A view model's row in en-US words: every line said, and a `label` of parts joined by ", " as the
+ * screens join them, so a test can hold the whole row to the English it shows.
+ */
+export function enView<T>(view: T): unknown {
+    if (isWords(view)) {
+        return en(view);
+    }
+    if (Array.isArray(view)) {
+        return view.map((item) => enView(item));
+    }
+    if (typeof view === 'object' && view !== null) {
+        return Object.fromEntries(
+            Object.entries(view).map(([key, value]) => [
+                key,
+                key === 'label' && Array.isArray(value) ? enLabel(value as (Words | string)[]) : enView(value),
+            ]),
+        );
+    }
+    return view;
+}

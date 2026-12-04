@@ -3,6 +3,7 @@ import type { PageSummary } from '@socio/shared/pages/page-library';
 import type { SpaceDatasetItem } from '@socio/shared/spaces/space-items';
 import type { Space } from '@socio/shared/types';
 
+import { type Line, spaces as line, type Words } from '../i18n/words';
 import type { ShellWorkspace } from '../sync/shell';
 import type { HeldItem } from '../sync/space-items';
 import { DATASETS_IN_SPACES } from '../sync/space-items';
@@ -16,7 +17,9 @@ import { pageTree, type TreeRow } from './space-library';
 // library reads it; the server checks every placement again), the Move sheet's
 // choices, and a dataset's own screen (its tables). All of it only with the
 // workspace's `datasets-in-spaces` flag, read as the app reads its other flags
-// (`workspace.flags.on`). No React Native, so tests/shell runs it under Node.
+// (`workspace.flags.on`). The rows on the Spaces list and a Space say keys of `app.spaces`
+// (words.ts); the Move sheet's and the dataset's screen's words stay English until the dataset
+// screens' wave. No React Native, so tests/shell runs it under Node.
 
 /** Whether the person has datasets in Spaces: the web's flag, as the server evaluated it for them. */
 export const datasetsInSpaces = (workspace: Pick<ShellWorkspace, 'flags'> | null): boolean =>
@@ -25,10 +28,16 @@ export const datasetsInSpaces = (workspace: Pick<ShellWorkspace, 'flags'> | null
 /** Whether the person may place datasets in the Space, or move them within it: its editors only. */
 export const canPlaceIn = (space: Pick<Space, 'access'> | undefined): boolean => space?.access === 'editor';
 
+/** The group's name in the Move sheet and on a dataset's screen (English until their wave). */
 export const PRIVATE_GROUP = 'Private';
-export const PRIVATE_EMPTY = 'No private datasets';
-export const NOT_SUPPORTED = 'Not supported in this version';
+/** The Private group on the Spaces list: its title, and its row and line with nothing in it. */
+export const PRIVATE_TITLE = line('private.title');
+export const PRIVATE_EMPTY = line('private.empty');
+export const PRIVATE_EMPTY_LINE = line('private.empty-line');
+export const NOT_SUPPORTED = line('items.not-supported');
 export const UNTITLED_DATASET = 'Untitled dataset';
+/** A dataset row's hint. */
+export const OPENS_DATASET = line('items.opens');
 export const MOVE_DATASET = 'Move…';
 export const PLACE_DATASET = 'Move to a Space…';
 
@@ -37,7 +46,7 @@ const isDataset = (item: HeldItem): item is SpaceDatasetItem => item.kind === 'd
 const byPosition = (a: HeldItem, b: HeldItem) =>
     a.position < b.position ? -1 : a.position > b.position ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 
-/** "3 tables", or a one-table dataset's rows ("120 rows"). */
+/** "3 tables", or a one-table dataset's rows ("120 rows"): the dataset's screen's, English until its wave. */
 export function tablesLine(item: Pick<SpaceDatasetItem, 'tables'>): string {
     const tables = item.tables ?? [];
     if (tables.length === 1) {
@@ -49,22 +58,34 @@ export function tablesLine(item: Pick<SpaceDatasetItem, 'tables'>): string {
     return `${tables.length} ${tables.length === 1 ? 'table' : 'tables'}`;
 }
 
+/** "3 tables", or a one-table dataset's rows ("120 rows"), as a Space's rows say it. */
+export function tablesWords(item: Pick<SpaceDatasetItem, 'tables'>): Words {
+    const tables = item.tables ?? [];
+    const rows = tables.length === 1 ? tables[0]?.rows : null;
+    return rows === null || rows === undefined
+        ? line('items.tables', { count: tables.length })
+        : line('items.rows', { count: rows });
+}
+
 /** One item that isn't a page: a dataset, or a kind a later server added. */
 export interface ItemRow {
     readonly id: string;
     readonly kind: 'dataset' | 'unknown';
-    readonly title: string;
+    /** Its title, else "Untitled dataset" (or "Untitled" for a kind this version doesn't know). */
+    readonly title: Line;
     /** "3 tables" for a dataset; "Not supported in this version" for an unknown kind. */
-    readonly subtitle: string;
+    readonly subtitle: Words;
     /** A socio's scratch dataset, or a plugin's: who it is ("Written by Events"). */
-    readonly badge: string | null;
+    readonly badge: Line | null;
     /** Only a dataset opens. */
     readonly opens: boolean;
-    readonly accessibilityLabel: string;
+    /** What a screen reader says for it, its parts joined by ", ". */
+    readonly label: readonly Line[];
 }
 
 export function itemRow(item: HeldItem): ItemRow {
-    const title = item.title.trim() || (isDataset(item) ? UNTITLED_DATASET : 'Untitled');
+    const title: Line =
+        item.title.trim() || (isDataset(item) ? line('items.untitled-dataset') : line('items.untitled'));
     if (!isDataset(item)) {
         return {
             id: item.id,
@@ -73,15 +94,15 @@ export function itemRow(item: HeldItem): ItemRow {
             subtitle: NOT_SUPPORTED,
             badge: null,
             opens: false,
-            accessibilityLabel: `${title}, ${NOT_SUPPORTED}`,
+            label: [title, NOT_SUPPORTED],
         };
     }
-    const subtitle = tablesLine(item);
-    const badge =
+    const subtitle = tablesWords(item);
+    const badge: Line | null =
         item.plugin !== undefined
-            ? `Written by ${item.plugin.name}`
+            ? line('items.written-by', { name: item.plugin.name })
             : item.socio !== undefined
-              ? (item.socio.name ?? 'A socio’s')
+              ? (item.socio.name ?? line('items.socio'))
               : null;
     return {
         id: item.id,
@@ -90,7 +111,7 @@ export function itemRow(item: HeldItem): ItemRow {
         subtitle,
         badge,
         opens: true,
-        accessibilityLabel: ['Dataset', title, subtitle, badge].filter(Boolean).join(', '),
+        label: [line('items.dataset'), title, subtitle, badge].filter((part) => part !== null),
     };
 }
 
@@ -147,9 +168,9 @@ function walk(
         const open = children > 0 && expanded.has(row.id);
         const label =
             row.children === 0 && extra.length > 0
-                ? `${row.accessibilityLabel}, ${children} ${children === 1 ? 'item' : 'items'}`
-                : row.accessibilityLabel;
-        out.push({ kind: 'page', row: { ...row, children, expanded: open, accessibilityLabel: label } });
+                ? [...row.label, line('library.items', { count: children })]
+                : row.label;
+        out.push({ kind: 'page', row: { ...row, children, expanded: open, label } });
         // Its subpages (with theirs) follow it in `rows`: walked here, then its own datasets.
         let end = index + 1;
         while (end < rows.length && rows[end]!.depth > row.depth) {
@@ -174,7 +195,7 @@ export const spaceItemRows = (items: readonly HeldItem[]): ItemRow[] =>
         .map(itemRow);
 
 /** "2 datasets". */
-export const datasetCount = (n: number) => `${n} ${n === 1 ? 'dataset' : 'datasets'}`;
+export const datasetCount = (n: number): Words => line('library.datasets', { count: n });
 
 /** The Private group's rows: the person's datasets in no Space, oldest first (the server's order). */
 export const privateRows = (items: readonly HeldItem[]): ItemRow[] => spaceItemRows(items);

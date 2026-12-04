@@ -3,6 +3,8 @@ import type { ComponentType, ReactNode } from 'react';
 import { Platform } from 'react-native';
 import { SafeAreaInsetsContext, SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import type { Words } from '../i18n/words';
+import { sayNow } from '../platform/locale';
 import { BUILD_VARIANT } from '../platform/variant';
 import { hasLiquidGlass } from '../ui/glass';
 
@@ -50,9 +52,12 @@ function TabPageInsets(props: { readonly children: ReactNode }) {
     );
 }
 
-/** The tab's own stack, its root titled with the tab's label: a large title unless `large: false`. */
-export function tabStack(tab: TabName, title: string, Root: ComponentType, bar: { readonly large?: boolean } = {}) {
-    const rootOptions = tabRoot(title, bar);
+/**
+ * The tab's own stack, its root titled with the tab's label: a large title unless `large: false`. The
+ * label is said as the stack renders, which new words make it do (tabs.ts `TAB_WORDS_PARAM`).
+ */
+export function tabStack(tab: TabName, label: Words, Root: ComponentType, bar: { readonly large?: boolean } = {}) {
+    const rootOptions = () => tabRoot(sayNow(label), bar);
     return createNativeStackNavigator({
         initialRouteName: tabRootName(tab),
         screenOptions: ({ theme }) => ({ headerTintColor: theme.colors.text }),
@@ -69,7 +74,7 @@ export function tabStack(tab: TabName, title: string, Root: ComponentType, bar: 
                 screen: Root,
                 // Its own path, if any (the Spaces list's, CB-459); a link opens the tab on it.
                 linking: tabRootPath(tab),
-                options: onPlatform(rootOptions, Platform.OS, hasLiquidGlass()),
+                options: () => onPlatform(rootOptions(), Platform.OS, hasLiquidGlass()),
             },
             ...staticTabScreens(tab, TAB_ROUTE_COMPONENTS, BUILD_VARIANT, Platform.OS, hasLiquidGlass()),
         },

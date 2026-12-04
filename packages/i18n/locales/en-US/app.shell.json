@@ -1,0 +1,35 @@
+{
+    "tabs": {
+        "home": "Home",
+        "chats": "Chats",
+        "spaces": "Spaces",
+        "more": "More",
+        "search": "Search"
+    },
+    "drawer": {
+        "title": "Workspaces",
+        "close": "Close workspaces",
+        "done": "Done",
+        "add-workspace": "Add a workspace",
+        "settings": "Settings",
+        "help": "Help",
+        "opens-web": "Opens in your browser",
+        "current": "current workspace",
+        "unread": "{{count, number}} unread",
+        "notice": {
+            "ended": "Signed out",
+            "locked": "Locked",
+            "failed": "Didn’t open",
+            "waiting": "Waiting to send"
+        },
+        "menu": {
+            "settings": "Settings",
+            "reorder": "Reorder workspaces",
+            "remove": "Remove from this device",
+            "move-up": "Move up",
+            "move-down": "Move down"
+        },
+        "reorder-row": "{{name}}, {{host}}, {{position, number}} of {{total, number}}",
+        "reorder-handle": "Reorder {{name}}"
+    }
+}

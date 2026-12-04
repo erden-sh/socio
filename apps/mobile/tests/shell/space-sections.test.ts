@@ -15,6 +15,7 @@ import {
 } from '../../src/shell/space-sections';
 import type { BoundedItemState } from '../../src/sync/bounded-kind';
 import type { SpaceSection } from '../../src/sync/space-sections';
+import { en, enLabel, enView } from '../helpers/words';
 
 // A Space's radar and memory: the web's tabs, the radar's three
 // sections and the memory's proposals and entries in the web's words, and
@@ -104,59 +105,62 @@ const state = (fields: Partial<BoundedItemState<SpaceSection>>): BoundedItemStat
 
 describe('the Space’s tabs', () => {
     it('are the web’s Pages, Memory and Radar, Settings left to the web', () => {
-        expect(SPACE_TABS.map((tab) => tab.label)).toEqual(['Pages', 'Memory', 'Radar']);
+        expect(SPACE_TABS.map((tab) => en(tab.label))).toEqual(['Pages', 'Memory', 'Radar']);
         expect(spaceSectionPath('every day', 'memory')).toBe('/spaces/every%20day/memory');
     });
 
     it('say where a section stands: loading, nothing offline, an older copy with its age, or fresh', () => {
         expect(sectionStatus(state({ refreshing: true }))).toEqual({ kind: 'loading' });
-        expect(sectionStatus(state({ settled: true, failed: true }))).toEqual({ kind: 'offline', line: OPEN_ONLINE });
+        expect(enView(sectionStatus(state({ settled: true, failed: true })))).toEqual({
+            kind: 'offline',
+            line: OPEN_ONLINE,
+        });
         const value: SpaceSection = { section: 'radar', radar: RADAR };
         expect(sectionStatus(state({ value, fetchedAt: NOV_8, settled: true }))).toEqual({ kind: 'shown', note: null });
         const older = sectionStatus(state({ value, fetchedAt: NOV_8, settled: true, failed: true }));
         expect(older).toMatchObject({ kind: 'shown' });
-        expect(older.kind === 'shown' ? older.note : null).toMatch(/^Updated Nov 8, /);
+        expect(older.kind === 'shown' ? en(older.note) : null).toMatch(/^Updated Nov 8, /);
     });
 });
 
 describe('the radar', () => {
     it('lists recent changes, open decisions and stale pages in the web’s order and words', () => {
         const view = radarView(RADAR);
-        expect(view.scope).toBe(
+        expect(en(view.scope)).toBe(
             '4 live pages in this Space. Stale is older than 30 days. Markers are a simple heuristic, not a deep scan.',
         );
-        expect(view.sections.map((section) => section.title)).toEqual([
+        expect(view.sections.map((section) => en(section.title))).toEqual([
             'Recent changes',
             'Open decisions & experiments',
             'Potentially stale',
         ]);
         const [recent, open, stale] = view.sections;
-        expect(recent?.rows).toEqual([
+        expect(enView(recent?.rows)).toEqual([
             {
                 id: 'p1',
                 title: 'Untitled page',
                 excerpt: 'Plans for Q1',
                 meta: 'Nov 8, 2026 · 3 revisions kept',
-                accessibilityLabel: 'Untitled page, Nov 8, 2026 · 3 revisions kept',
+                label: 'Untitled page, Nov 8, 2026 · 3 revisions kept',
             },
             {
                 id: 'p2',
                 title: 'Page p2',
                 excerpt: null,
                 meta: 'Nov 8, 2026 · 1 revision kept',
-                accessibilityLabel: 'Page p2, Nov 8, 2026 · 1 revision kept',
+                label: 'Page p2, Nov 8, 2026 · 1 revision kept',
             },
         ]);
-        expect(open?.rows[0]).toMatchObject({ title: 'Pricing', meta: 'decision, tbd · Nov 8, 2026' });
-        expect(stale?.rows[0]).toMatchObject({ meta: '45 days since the last edit' });
+        expect(enView(open?.rows[0])).toMatchObject({ title: 'Pricing', meta: 'decision, tbd · Nov 8, 2026' });
+        expect(enView(stale?.rows[0])).toMatchObject({ meta: '45 days since the last edit' });
     });
 
     it('says the age as the web does, and each empty section in its words', () => {
-        expect(staleAge(0)).toBe('Updated today');
-        expect(staleAge(1)).toBe('1 day since the last edit');
+        expect(en(staleAge(0))).toBe('Updated today');
+        expect(en(staleAge(1))).toBe('1 day since the last edit');
         const empty = radarView({ ...RADAR, recent: [], open: [], stale: [], total: 1 });
-        expect(empty.scope).toMatch(/^1 live page in this Space\./);
-        expect(empty.sections.map((section) => [section.rows.length, section.empty])).toEqual([
+        expect(en(empty.scope)).toMatch(/^1 live page in this Space\./);
+        expect(empty.sections.map((section) => [section.rows.length, en(section.empty)])).toEqual([
             [0, 'No pages yet.'],
             [
                 0,
@@ -169,21 +173,21 @@ describe('the radar', () => {
 
 describe('the memory', () => {
     it('says who proposed a version, for whom, in which chat and when', () => {
-        expect(provenance(version('a'))).toBe('Proposed by Ada · Nov 8, 2026');
-        expect(provenance(MEMORY.proposals[0]!)).toBe('Proposed by Mingo for Ada in Planning · Nov 8, 2026');
+        expect(en(provenance(version('a')))).toBe('Proposed by Ada · Nov 8, 2026');
+        expect(en(provenance(MEMORY.proposals[0]!))).toBe('Proposed by Mingo for Ada in Planning · Nov 8, 2026');
         // A chat's title without its id isn't named, as on the web.
-        expect(provenance(version('b', { chatTitle: 'Planning' }))).toBe('Proposed by Ada · Nov 8, 2026');
+        expect(en(provenance(version('b', { chatTitle: 'Planning' })))).toBe('Proposed by Ada · Nov 8, 2026');
     });
 
     it('lists an editor’s proposals waiting, then the entries in use, with no retired ones', () => {
         const view = memoryView(MEMORY, false);
-        expect(view.audience).toBe(
+        expect(enLabel(view.audience, ' ')).toBe(
             'Everyone in the workspace reads this Space’s memory. Socios with this Space use matching entries in ' +
                 'chats, and in a chat with other people only when every one of them can read it. Socios’ proposals ' +
                 'wait for you or another editor.',
         );
-        expect(view.proposalsTitle).toBe('Waiting for approval');
-        expect(view.proposals).toEqual([
+        expect(en(view.proposalsTitle)).toBe('Waiting for approval');
+        expect(enView(view.proposals)).toEqual([
             {
                 id: 'v3',
                 text: 'Fact v3',
@@ -191,10 +195,10 @@ describe('the memory', () => {
                 version: null,
                 proposed: 'Proposed by Mingo for Ada in Planning · Nov 8, 2026',
                 approved: null,
-                accessibilityLabel: 'Changes: “Fact v1”, Fact v3, Proposed by Mingo for Ada in Planning · Nov 8, 2026',
+                label: 'Changes: “Fact v1”, Fact v3, Proposed by Mingo for Ada in Planning · Nov 8, 2026',
             },
         ]);
-        expect(view.entries.map((row) => [row.text, row.version, row.approved])).toEqual([
+        expect(view.entries.map((row) => [row.text, en(row.version), en(row.approved)])).toEqual([
             ['Fact v1', null, 'Approved by Grace · Nov 9, 2026'],
             ['Fact v2', 'Version 2', 'Approved by an editor'],
         ]);
@@ -202,14 +206,16 @@ describe('the memory', () => {
 
     it('tells a reader of a private Space who reads it, and that their proposals wait', () => {
         const view = memoryView({ ...MEMORY, access: 'reader', proposals: [] }, true);
-        expect(view.audience).toMatch(/^This Space is private: only its people and workspace admins read its memory\./);
-        expect(view.audience).toMatch(/What you propose waits for its editors\.$/);
-        expect(view.proposalsTitle).toBe('Your proposals');
+        expect(enLabel(view.audience, ' ')).toMatch(
+            /^This Space is private: only its people and workspace admins read its memory\./,
+        );
+        expect(enLabel(view.audience, ' ')).toMatch(/What you propose waits for its editors\.$/);
+        expect(en(view.proposalsTitle)).toBe('Your proposals');
         expect(view.proposals).toEqual([]);
     });
 
     it('names a change of an entry it doesn’t hold as an earlier entry', () => {
         const view = memoryView({ ...MEMORY, entries: [] }, false);
-        expect(view.proposals[0]?.changes).toBe('Changes: “an earlier entry”');
+        expect(en(view.proposals[0]!.changes)).toBe('Changes: “an earlier entry”');
     });
 });

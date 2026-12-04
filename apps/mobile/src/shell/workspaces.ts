@@ -4,7 +4,7 @@ import type { MenuAction } from '../chat/long-press';
 import { joinPath, workspaceLayout } from '../data/layout';
 import { LOGO_FILE } from '../data/logo';
 import type { WorkspaceRow } from '../data/registry';
-import { settings, type Words } from '../i18n/words';
+import { type Line, settings, shell as line, type Words } from '../i18n/words';
 
 import { HELP_HREF, switcherRows } from './account';
 
@@ -34,6 +34,9 @@ import { HELP_HREF, switcherRows } from './account';
 // owns the long-press on both platforms. The new order is kept in the registry
 // as each drag lands (`setOrder`); a workspace added later goes at the end. A
 // screen reader moves a row with its Move up and Move down actions.
+//
+// Its words are keys of `app.shell` (words.ts), the frame's, which the drawer
+// panel says; names and hosts are data.
 
 export interface DrawerWorkspace {
     readonly id: string;
@@ -47,10 +50,19 @@ export interface DrawerWorkspace {
     /** The open workspace: highlighted, and tapping it only closes the drawer. */
     readonly active: boolean;
     /** Signed out, Locked or Didn’t open; else Waiting to send while its outbox holds rows; null while it is fine. */
-    readonly notice: string | null;
+    readonly notice: Words | null;
     readonly testID: string;
-    readonly accessibilityLabel: string;
+    /** What a screen reader says for it, its parts joined by ", ". */
+    readonly label: readonly Line[];
 }
+
+/** A drawer row's notice for each switcher badge that says one (account.ts `switcherRows`). */
+const NOTICES = {
+    ended: line('drawer.notice.ended'),
+    locked: line('drawer.notice.locked'),
+    failed: line('drawer.notice.failed'),
+} as const;
+const WAITING = line('drawer.notice.waiting');
 
 type Source = Pick<
     WorkspaceRow,
@@ -83,7 +95,12 @@ export function drawerWorkspaces(
     const logos = new Map(rows.map((row) => [row.id, row.logo]));
     return switcherRows(rows, openId, { failed }).map((row) => {
         const logo = logos.get(row.id) ?? null;
-        const notice = row.badge === 'open' || row.badge === 'signed-in' ? row.waitingLabel : row.badgeLabel;
+        const notice =
+            row.badge === 'open' || row.badge === 'signed-in'
+                ? row.waitingLabel === null
+                    ? null
+                    : WAITING
+                : NOTICES[row.badge];
         return {
             id: row.id,
             name: row.name,
@@ -93,58 +110,64 @@ export function drawerWorkspaces(
             active: row.open,
             notice,
             testID: `drawer-workspace-${row.host}`,
-            accessibilityLabel: [
+            label: [
                 row.name,
                 row.host,
-                row.open ? 'current workspace' : null,
+                row.open ? line('drawer.current') : null,
                 notice,
-                row.unread === null ? null : `${row.unread} unread`,
-            ]
-                .filter((part) => part !== null)
-                .join(', '),
+                row.unread === null ? null : line('drawer.unread', { count: row.unread }),
+            ].filter((part) => part !== null),
         };
     });
 }
 
+/** A drawer menu's action: a `MenuAction` whose label is a line, which the panel says. */
+export type DrawerAction = Omit<MenuAction, 'label'> & { readonly label: Words };
+
 /** The open workspace's Settings, as the drawer's footer row opens it. */
-export const WORKSPACE_SETTINGS: MenuAction = { name: 'workspace-settings', label: 'Settings' };
+export const WORKSPACE_SETTINGS: DrawerAction = { name: 'workspace-settings', label: line('drawer.menu.settings') };
 
 /** Signs out of the workspace on this phone and deletes its copy here (CB-573). */
-export const REMOVE_WORKSPACE: MenuAction = {
+export const REMOVE_WORKSPACE: DrawerAction = {
     name: 'remove-workspace',
-    label: 'Remove from this device',
+    label: line('drawer.menu.remove'),
     destructive: true,
 };
 
 /** Turns the list into its edit mode, each row with a handle to drag (CB-590). */
-export const REORDER_WORKSPACES: MenuAction = { name: 'reorder-workspaces', label: 'Reorder workspaces' };
+export const REORDER_WORKSPACES: DrawerAction = { name: 'reorder-workspaces', label: line('drawer.menu.reorder') };
 
 /**
  * A row's long-press menu: Settings for the open workspace, Reorder
  * workspaces while there are two or more (`count`), then Remove from this device.
  */
-export function workspaceMenu(row: Pick<DrawerWorkspace, 'active'>, count = 1): MenuAction[] {
+export function workspaceMenu(row: Pick<DrawerWorkspace, 'active'>, count = 1): DrawerAction[] {
     return [...(row.active ? [WORKSPACE_SETTINGS] : []), ...(count > 1 ? [REORDER_WORKSPACES] : []), REMOVE_WORKSPACE];
 }
 
+/** The drawer's heading, and its button that closes it. */
+export const DRAWER_TITLE = line('drawer.title');
+export const CLOSE_DRAWER = line('drawer.close');
+
 /** The edit mode's way out, in the header where Close was. */
-export const REORDER_DONE = 'Done';
+export const REORDER_DONE = line('drawer.done');
 
 /** A screen reader's way to move a row in the edit mode, one place at a time. */
-export const MOVE_UP: MenuAction = { name: 'move-up', label: 'Move up' };
-export const MOVE_DOWN: MenuAction = { name: 'move-down', label: 'Move down' };
+export const MOVE_UP: DrawerAction = { name: 'move-up', label: line('drawer.menu.move-up') };
+export const MOVE_DOWN: DrawerAction = { name: 'move-down', label: line('drawer.menu.move-down') };
 
 /** The edit mode's actions for the row at `index` of `count`: none past either end. */
-export function reorderActions(index: number, count: number): MenuAction[] {
+export function reorderActions(index: number, count: number): DrawerAction[] {
     return [...(index > 0 ? [MOVE_UP] : []), ...(index < count - 1 ? [MOVE_DOWN] : [])];
 }
 
 /** What a screen reader says for a row in the edit mode: its name, host and place. */
 export const reorderRowLabel = (row: Pick<DrawerWorkspace, 'name' | 'host'>, index: number, count: number) =>
-    `${row.name}, ${row.host}, ${index + 1} of ${count}`;
+    line('drawer.reorder-row', { name: row.name, host: row.host, position: index + 1, total: count });
 
 /** What a screen reader says for a row's handle in the edit mode. */
-export const reorderHandleLabel = (row: Pick<DrawerWorkspace, 'name'>) => `Reorder ${row.name}`;
+export const reorderHandleLabel = (row: Pick<DrawerWorkspace, 'name'>) =>
+    line('drawer.reorder-handle', { name: row.name });
 
 /** `ids` with the one at `from` moved to `to` (each clamped to the list), the others in their order. */
 export function moveWorkspace(ids: readonly string[], from: number, to: number): string[] {
@@ -216,7 +239,7 @@ export type DrawerFooterAction =
 
 export interface DrawerFooterRow {
     readonly key: 'add-workspace' | 'settings' | 'help';
-    readonly label: string;
+    readonly label: Words;
     readonly action: DrawerFooterAction;
     readonly testID: string;
 }
@@ -224,23 +247,26 @@ export interface DrawerFooterRow {
 /** Settings: its page, for the open workspace (the footer's row, and a row's menu). */
 export const DRAWER_SETTINGS: DrawerFooterRow = {
     key: 'settings',
-    label: 'Settings',
+    label: line('drawer.settings'),
     action: { kind: 'settings', id: MODULE_IDS.settings },
     testID: 'drawer-settings',
 };
+
+/** A footer row's hint when it opens a page of the web. */
+export const OPENS_ON_THE_WEB = line('drawer.opens-web');
 
 /** Under the list, as Slack's: Add a workspace, Settings (its page) and Help (the web's). */
 export const DRAWER_FOOTER: readonly DrawerFooterRow[] = [
     {
         key: 'add-workspace',
-        label: 'Add a workspace',
+        label: line('drawer.add-workspace'),
         action: { kind: 'add-workspace' },
         testID: 'drawer-add-workspace',
     },
     DRAWER_SETTINGS,
     {
         key: 'help',
-        label: 'Help',
+        label: line('drawer.help'),
         action: { kind: 'web', href: HELP_HREF },
         testID: 'drawer-help',
     },

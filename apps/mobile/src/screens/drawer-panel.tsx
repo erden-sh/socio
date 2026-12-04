@@ -16,18 +16,21 @@ import { useHasWorkspaceScope, useWorkspaceScope } from '../live';
 import type { MoreItem } from '../navigation/tabs';
 import { listWorkspaces, reorderWorkspaces, startAdding, storeRoot, switchTo } from '../platform/active-scope';
 import { useHaptics } from '../platform/device-settings';
-import { OPENS_ON_THE_WEB } from '../shell/account';
 import { moduleEntry } from '../shell/modules';
 import { LONG_PRESS_TO_MENU } from '../shell/native-menu';
 import {
+    CLOSE_DRAWER,
+    type DrawerAction,
     DRAWER_FOOTER,
     DRAWER_SETTINGS,
+    DRAWER_TITLE,
     type DrawerFooterRow,
     type DrawerWorkspace,
     drawerWorkspaces,
     MOVE_DOWN,
     MOVE_UP,
     moveWorkspace,
+    OPENS_ON_THE_WEB,
     REMOVE_WORKSPACE,
     REORDER_DONE,
     REORDER_WORKSPACES,
@@ -177,12 +180,12 @@ function PanelBody(props: DrawerPanelProps & { openId: string | null; onWeb: ((h
                         numberOfLines={1}
                         className="flex-1"
                     >
-                        Workspaces
+                        {say(DRAWER_TITLE)}
                     </Text>
                     {editing ? (
                         <Button
                             variant="ghost"
-                            label={REORDER_DONE}
+                            label={say(REORDER_DONE)}
                             onPress={() => setReordering(false)}
                             testID="reorder-done"
                         />
@@ -191,7 +194,7 @@ function PanelBody(props: DrawerPanelProps & { openId: string | null; onWeb: ((h
                             variant="ghost"
                             iconOnly
                             icon="x"
-                            label="Close workspaces"
+                            label={say(CLOSE_DRAWER)}
                             onPress={props.onClose}
                             testID="close-drawer"
                         />
@@ -218,13 +221,13 @@ function PanelBody(props: DrawerPanelProps & { openId: string | null; onWeb: ((h
                             key={row.key}
                             testID={row.testID}
                             accessibilityRole={row.action.kind === 'web' ? 'link' : 'button'}
-                            accessibilityLabel={row.label}
-                            accessibilityHint={row.action.kind === 'web' ? OPENS_ON_THE_WEB : undefined}
+                            accessibilityLabel={say(row.label)}
+                            accessibilityHint={row.action.kind === 'web' ? say(OPENS_ON_THE_WEB) : undefined}
                             onPress={() => footer(row)}
                             className="min-h-11 flex-row items-center gap-3 rounded-md px-3 py-2 active:bg-tab-bar-active"
                         >
                             <AppSymbol name={FOOTER_ICONS[row.key]} size={20} color="tab-bar-muted-foreground" />
-                            <Text className="min-w-0 flex-1">{row.label}</Text>
+                            <Text className="min-w-0 flex-1">{say(row.label)}</Text>
                             {row.action.kind === 'web' ? (
                                 <AppSymbol name="external-link" size={16} color="tab-bar-muted-foreground" />
                             ) : null}
@@ -253,13 +256,14 @@ function WorkspaceRowView({
     onAction: (name: string) => void;
 }) {
     const colors = colorsOf(useScheme());
-    const actions = workspaceMenu(row, count);
+    const say = useSay();
+    const actions = saidActions(workspaceMenu(row, count), say);
     return (
         <ActionMenu request={{ title: row.name, actions, onAction }} trigger="longPress">
             <Pressable
                 testID={row.testID}
                 accessibilityRole="button"
-                accessibilityLabel={row.accessibilityLabel}
+                accessibilityLabel={row.label.map(say).join(', ')}
                 accessibilityState={{ selected: row.active }}
                 accessibilityActions={accessibilityActionsOf(actions)}
                 onAccessibilityAction={(event) => onAction(event.nativeEvent.actionName)}
@@ -289,13 +293,17 @@ function WorkspaceRowView({
                         {row.name}
                     </Text>
                     <Text variant="footnote" tone="muted" numberOfLines={1}>
-                        {row.notice === null ? row.host : `${row.host} · ${row.notice}`}
+                        {row.notice === null ? row.host : `${row.host} · ${say(row.notice)}`}
                     </Text>
                 </View>
             </Pressable>
         </ActionMenu>
     );
 }
+
+/** A drawer menu's actions with their labels said, as the system's menu and screen readers take them. */
+const saidActions = (actions: readonly DrawerAction[], say: (line: DrawerAction['label']) => string) =>
+    actions.map((action) => ({ ...action, label: say(action.label) }));
 
 /** The registry's workspaces and the store's root, read again each time the drawer opens. */
 type Rows = { list: readonly WorkspaceRow[]; root: string };
@@ -431,7 +439,8 @@ function ReorderRowView({
             transform: [{ scale: lifted ? 1.03 : 1 }],
         };
     });
-    const actions = reorderActions(index, count);
+    const say = useSay();
+    const actions = saidActions(reorderActions(index, count), say);
     const move = (event: { nativeEvent: { actionName: string } }) => {
         const name = event.nativeEvent.actionName;
         if (name === MOVE_UP.name) {
@@ -457,7 +466,7 @@ function ReorderRowView({
                 {/* The row's words and its handle are two elements, as in iOS's own edit mode, each with Move up and Move down. */}
                 <View
                     accessible
-                    accessibilityLabel={reorderRowLabel(row, index, count)}
+                    accessibilityLabel={say(reorderRowLabel(row, index, count))}
                     accessibilityActions={accessibilityActionsOf(actions)}
                     onAccessibilityAction={move}
                     className="min-w-0 flex-1 flex-row items-center gap-3"
@@ -476,7 +485,7 @@ function ReorderRowView({
                     <View
                         testID={`reorder-handle-${row.host}`}
                         accessible
-                        accessibilityLabel={reorderHandleLabel(row)}
+                        accessibilityLabel={say(reorderHandleLabel(row))}
                         accessibilityActions={accessibilityActionsOf(actions)}
                         onAccessibilityAction={move}
                         className="min-h-11 w-11 items-center justify-center"

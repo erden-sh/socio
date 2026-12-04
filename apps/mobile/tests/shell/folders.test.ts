@@ -28,6 +28,7 @@ import type { PageConflict } from '../../src/sync/page-conflicts';
 import { heldFolder, isFolder, knowsFolders, loadHeldFolders, PAGE_FOLDER_KIND } from '../../src/sync/page-manage';
 import { PAGES, PAGES_SNAPSHOT } from '../../src/sync/pages';
 import type { ServerSearchState } from '../../src/sync/server-search';
+import { en, enLabel, enView } from '../helpers/words';
 
 // Folders in Spaces (CB-426): a folder is a page marked as one, its body kept
 // but hidden. The release owner's rule: nothing derived from a folder's body
@@ -172,12 +173,18 @@ describe('a folder in the library', () => {
     it('Recent says what it holds where a page shows its excerpt, never the excerpt', () => {
         const rows = recentPages(pages, 'ops');
         const plans = rows.find((row) => row.id === 'plans')!;
-        expect(plans).toMatchObject({ folder: true, excerpt: 'Folder · 3 inside' });
-        expect(rows.find((row) => row.id === 'archive')).toMatchObject({ folder: true, excerpt: 'Folder · 1 inside' });
-        expect(rows.find((row) => row.id === 'handbook')).toMatchObject({ folder: false, excerpt: 'How we work' });
+        expect(enView(plans)).toMatchObject({ folder: true, excerpt: 'Folder · 3 inside' });
+        expect(enView(rows.find((row) => row.id === 'archive'))).toMatchObject({
+            folder: true,
+            excerpt: 'Folder · 1 inside',
+        });
+        expect(enView(rows.find((row) => row.id === 'handbook'))).toMatchObject({
+            folder: false,
+            excerpt: 'How we work',
+        });
         expect(json(rows)).not.toContain(SECRET);
-        expect(plans.accessibilityLabel).toContain('Folder · 3 inside');
-        expect(folderLine(0)).toBe('Empty folder');
+        expect(enLabel(plans.label)).toContain('Folder · 3 inside');
+        expect(en(folderLine(0))).toBe('Empty folder');
     });
 
     it('the tree marks folders and counts what they hold in the web’s words', () => {
@@ -189,7 +196,7 @@ describe('a folder in the library', () => {
             ['q1', false, 1],
             ['q2', false, 1],
         ]);
-        expect(rows[1]!.accessibilityLabel).toBe('Plans, Folder · 3 inside');
+        expect(enLabel(rows[1]!.label)).toBe('Plans, Folder · 3 inside');
         const withItems = libraryTree(pages, [], 'ops', new Set(['plans']));
         expect(withItems.find((row) => row.kind === 'page' && row.row.id === 'archive')).toMatchObject({
             row: { folder: true },
@@ -230,7 +237,7 @@ describe('a folder in the library', () => {
             now: D,
         });
         expect(held.text).toMatchObject([{ id: 'archive', folder: true, snippet: '' }]);
-        expect(held.text[0]!.accessibilityLabel).toContain(FOLDER);
+        expect(enLabel(held.text[0]!.label)).toContain(en(FOLDER));
         expect(json([byBody, byTitle, held])).not.toContain(SECRET);
     });
 

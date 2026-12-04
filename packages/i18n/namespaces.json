@@ -15,6 +15,14 @@
         "label": "Mobile app · Settings",
         "where": "The phone app's Settings and its pages: appearance, your name, the language, sign-in methods, notifications, the local cache, spaces kept offline, Advanced mode, removing the workspace from the phone, the legal links and the version footer."
     },
+    "app.shell": {
+        "label": "Mobile app · Tab bar and workspaces panel",
+        "where": "The phone app's frame, on every screen: the labels of the bottom tab bar (Home, Chats, Spaces, More, Search) and the side panel that lists the workspaces on the phone, with its menus."
+    },
+    "app.spaces": {
+        "label": "Mobile app · Spaces",
+        "where": "The phone app's Spaces tab: the list of Spaces and your private datasets, a Space's pages (Recent, All pages, search), its Memory and Radar, and the New Space form."
+    },
     "approvals": {
         "label": "Approvals · Approvals page",
         "where": "The Approvals page, where you see requests waiting for you, choose per socio how each kind of action is approved (manual, auto or bypass), write guidance for auto review, and browse recent decisions and the audit log."

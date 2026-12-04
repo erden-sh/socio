@@ -7,6 +7,7 @@ import { MODULE_TONE_PLACE } from '../../src/navigation/bar-items';
 import { ISSUE_SEARCH_LABEL, ISSUE_SEARCH_PLACEHOLDER, STATUS_RING } from '../../src/shell/board';
 import { spaceHeading, spaceIntro } from '../../src/shell/space-library';
 import { SPACES_INTRO } from '../../src/shell/spaces';
+import { en, enLabel } from '../helpers/words';
 
 // The page headings and controls the PWA comparison asked for, where the
 // screens draw them (read as source, as tests/ui/type-roles.test.ts reads the
@@ -41,8 +42,8 @@ describe('the big titles (CB-420: the bar’s large title, the web’s words)', 
         const pages: Record<string, RegExp> = {
             'screens/board.tsx': /subtitle=\{view\.subtitle\}/,
             'screens/memories.tsx': /subtitle=\{MEMORIES_INTRO\}/,
-            'screens/spaces.tsx': /subtitle=\{SPACES_INTRO\}/,
-            'screens/space.tsx': /subtitle=\{spaceIntro\(heading, recent\.length\)\}/,
+            'screens/spaces.tsx': /subtitle=\{say\(SPACES_INTRO\)\}/,
+            'screens/space.tsx': /subtitle=\{spaceIntro\(heading, recent\.length\)\.map\(say\)\.join\(' · '\)\}/,
             'screens/settings.tsx': /subtitle=\{say\(SETTINGS_HEADING\.description\)\}/,
             'screens/approvals.tsx': /subtitle=\{APPROVALS_INTRO\}/,
             'screens/runs.tsx': /subtitle=\{admin \? RUNS_INTRO_ADMIN : RUNS_INTRO_MEMBER\}/,
@@ -62,20 +63,23 @@ describe('the big titles (CB-420: the bar’s large title, the web’s words)', 
 
     it('give the Spaces the web’s Spaces description as their first line', () => {
         expect(web('modules/spaces/module.tsx')).toContain(`description: 'modules.details:description.spaces'`);
-        expect(moduleDetails.description.spaces).toBe(SPACES_INTRO);
+        expect(moduleDetails.description.spaces).toBe(en(SPACES_INTRO));
     });
 
     it('give a Space with no description its pages counted as its first line', () => {
         const space = { id: 'ops', name: 'Ops', createdAt: 1 } as Parameters<typeof spaceHeading>[0][number];
-        expect(spaceIntro(spaceHeading([space], 'ops'), 3)).toBe('3 pages');
-        expect(spaceIntro(spaceHeading([{ ...space, description: 'Runbooks' }], 'ops'), 3)).toBe('Runbooks');
-        expect(spaceIntro(spaceHeading([{ ...space, private: true }], 'ops'), 1)).toBe('Private');
-        expect(spaceIntro(null, 1)).toBe('1 page');
+        const intro = (line: ReturnType<typeof spaceIntro>) => enLabel(line, ' · ');
+        expect(intro(spaceIntro(spaceHeading([space], 'ops'), 3))).toBe('3 pages');
+        expect(intro(spaceIntro(spaceHeading([{ ...space, description: 'Runbooks' }], 'ops'), 3))).toBe('Runbooks');
+        expect(intro(spaceIntro(spaceHeading([{ ...space, private: true }], 'ops'), 1))).toBe('Private');
+        expect(intro(spaceIntro(null, 1))).toBe('1 page');
     });
 
     it('give a Space’s library the Space’s name, in the Spaces tone', () => {
         const space = src('screens/space.tsx');
-        expect(space).toMatch(/useNativeBar\(\{\s+title: heading\?\.name \?\? SPACES\.title,\s+tone: SPACES\.tone,/);
+        expect(space).toMatch(
+            /useNativeBar\(\{\s+title: heading\?\.name \?\? say\(TABS\.Spaces\.label\),\s+tone: SPACES\.tone,/,
+        );
         expect(space).toContain('tile={{ tone: SPACES.tone, icon: MODULE_ICONS[SPACES.icon] }}');
         expect(space).not.toContain('HeaderBar');
     });
@@ -118,8 +122,10 @@ describe('the search fields', () => {
         expect(board).not.toContain('<Field');
         const space = src('screens/space.tsx');
         expect(space).toContain('const inBar = barSearch(Platform.OS);');
-        expect(space).toMatch(/\{inBar \? null : \(\s+<SearchField\s+ref=\{fieldRef\}\s+label=\{PAGE_SEARCH_LABEL\}/);
-        expect(space).toContain('search: { placeholder: PAGE_SEARCH_LABEL, onChange: setQuery, ref: barField }');
+        expect(space).toMatch(
+            /\{inBar \? null : \(\s+<SearchField\s+ref=\{fieldRef\}\s+label=\{say\(PAGE_SEARCH_LABEL\)\}/,
+        );
+        expect(space).toContain('search: { placeholder: say(PAGE_SEARCH_LABEL), onChange: setQuery, ref: barField }');
     });
 });
 

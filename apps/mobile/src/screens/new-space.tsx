@@ -6,6 +6,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { MODULE_IDS } from '@socio/shared/modules';
 
+import { useSay } from '../i18n/use-t';
+import type { Words } from '../i18n/words';
 import { useCollections, useHasWorkspaceScope, useLiveQuery, useWorkspaceScope } from '../live';
 import { pageSheetTopInset } from '../navigation/presets';
 import { isHandOff } from '../navigation/shell-actions';
@@ -13,12 +15,14 @@ import { moduleEntry } from '../shell/modules';
 import {
     AUDIENCE_LEGEND,
     audienceChoices,
+    CANCEL_ACTION,
     canSubmitSpace,
     CREATE_ACTION,
     DISCARD_SPACE,
     DISCARD_SPACE_QUESTION,
     DESCRIPTION_LABEL,
     NAME_LABEL,
+    NEW_SPACE_LABEL,
     NEW_SPACE_TITLE,
     newSpaceAsks,
     newSpaceStart,
@@ -51,6 +55,7 @@ export function NewSpaceScreen() {
 
 function NewSpace() {
     const navigation = useNavigation();
+    const say = useSay();
     const insets = useSafeAreaInsets();
     const { spaceCreate } = useWorkspaceScope();
     const collections = useCollections();
@@ -63,7 +68,7 @@ function NewSpace() {
     const [name, setName] = useState('');
     const [description, setDescription] = useState('');
     const [privateSpace, setPrivateSpace] = useState(start.private);
-    const [notice, setNotice] = useState<string | null>(null);
+    const [notice, setNotice] = useState<Words | null>(null);
     const descriptionField = useRef<TextInputInstance>(null);
     const ask = useActionMenu();
     // Something typed: Cancel, the page sheet's swipe down and Back ask first;
@@ -74,8 +79,8 @@ function NewSpace() {
             return;
         }
         ask.open({
-            title: DISCARD_SPACE_QUESTION,
-            actions: [DISCARD_SPACE],
+            title: say(DISCARD_SPACE_QUESTION),
+            actions: [{ ...DISCARD_SPACE, label: say(DISCARD_SPACE.label) }],
             onAction: () => navigation.dispatch(data.action),
         });
     });
@@ -112,15 +117,15 @@ function NewSpace() {
                 <View className="h-16 flex-row items-center gap-2 px-4">
                     <Button
                         variant="ghost"
-                        label="Cancel"
+                        label={say(CANCEL_ACTION)}
                         onPress={() => navigation.goBack()}
                         testID="new-space-cancel"
                     />
                     <Text accessibilityRole="header" numberOfLines={1} className="min-w-0 flex-1 text-center">
-                        New Space
+                        {say(NEW_SPACE_LABEL)}
                     </Text>
                     <Button
-                        label={CREATE_ACTION}
+                        label={say(CREATE_ACTION)}
                         onPress={create}
                         disabled={!canSubmitSpace(name, busy, blocked)}
                         busy={busy}
@@ -138,16 +143,16 @@ function NewSpace() {
                     <View className="flex-row items-center gap-3">
                         <ToneTile tone={SPACES.tone} icon={MODULE_ICONS[SPACES.icon]} />
                         <Text variant="title" className="min-w-0 flex-1" testID="new-space-title">
-                            {NEW_SPACE_TITLE}
+                            {say(NEW_SPACE_TITLE)}
                         </Text>
                     </View>
                     {shown === null ? null : (
                         <Text tone="destructive" accessibilityLiveRegion="polite" testID="new-space-notice">
-                            {shown}
+                            {say(shown)}
                         </Text>
                     )}
                     <Field
-                        label={NAME_LABEL}
+                        label={say(NAME_LABEL)}
                         value={name}
                         onChangeText={setName}
                         maxLength={SPACE_NAME_MAX}
@@ -160,7 +165,7 @@ function NewSpace() {
                     />
                     <Field
                         ref={descriptionField}
-                        label={DESCRIPTION_LABEL}
+                        label={say(DESCRIPTION_LABEL)}
                         value={description}
                         onChangeText={setDescription}
                         maxLength={SPACE_DESCRIPTION_MAX}
@@ -170,9 +175,9 @@ function NewSpace() {
                         textAlignVertical="top"
                         testID="new-space-description"
                     />
-                    <View className="gap-2" accessibilityRole="radiogroup" accessibilityLabel={AUDIENCE_LEGEND}>
+                    <View className="gap-2" accessibilityRole="radiogroup" accessibilityLabel={say(AUDIENCE_LEGEND)}>
                         <Text weight="medium" accessibilityElementsHidden importantForAccessibility="no">
-                            {AUDIENCE_LEGEND}
+                            {say(AUDIENCE_LEGEND)}
                         </Text>
                         {audienceChoices(admin).map((choice) => {
                             const on = choice.private === shut;
@@ -182,8 +187,8 @@ function NewSpace() {
                                     key={choice.testID}
                                     testID={choice.testID}
                                     accessibilityRole="radio"
-                                    accessibilityLabel={choice.title}
-                                    accessibilityHint={choice.detail}
+                                    accessibilityLabel={say(choice.title)}
+                                    accessibilityHint={say(choice.detail)}
                                     accessibilityState={{ checked: on, disabled: off }}
                                     disabled={off}
                                     onPress={() => setPrivateSpace(choice.private)}
@@ -203,13 +208,13 @@ function NewSpace() {
                                     </View>
                                     <View className="min-w-0 flex-1 gap-0.5">
                                         <View className="flex-row items-center gap-1.5">
-                                            <Text weight="medium">{choice.title}</Text>
+                                            <Text weight="medium">{say(choice.title)}</Text>
                                             {choice.private ? (
                                                 <AppSymbol name="lock" size={14} color="muted-foreground" />
                                             ) : null}
                                         </View>
                                         <Text variant="footnote" tone="muted">
-                                            {choice.detail}
+                                            {say(choice.detail)}
                                         </Text>
                                     </View>
                                 </Pressable>

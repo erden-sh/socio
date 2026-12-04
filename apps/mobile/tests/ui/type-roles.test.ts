@@ -143,7 +143,7 @@ describe('the screens', () => {
         expect(page).toMatch(/variant="document-title"\s+testID="page-title"/);
         expect(page).toContain('<Text variant="meta" testID="page-edited">');
         expect(page).toContain('prose="page"');
-        expect(src('screens/space.tsx')).toContain('<Text variant="meta">{page.edited}</Text>');
+        expect(src('screens/space.tsx')).toContain('<Text variant="meta">{say(page.edited)}</Text>');
         const board = src('screens/board.tsx');
         expect(board).toContain('<Text variant="meta">{row.label}</Text>');
         expect(board).toContain('<Text variant="meta">{column.count}</Text>');

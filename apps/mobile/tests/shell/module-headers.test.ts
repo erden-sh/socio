@@ -34,7 +34,7 @@ describe('the module pages’ headers (CB-420)', () => {
         ['activity.tsx', 'activity-heading', 'ACTIVITY_TITLE'],
         ['schedules.tsx', 'schedules-heading', 'SCHEDULES_TITLE'],
         ['runs.tsx', 'runs-heading', 'RUNS_TITLE'],
-        ['spaces.tsx', 'spaces-heading', 'SPACES.title'],
+        ['spaces.tsx', 'spaces-heading', 'say(TABS.Spaces.label)'],
     ];
 
     it.each(HEADINGS)(

@@ -33,6 +33,28 @@ export function settings(key: string, values?: Words['values']): Words {
     return values === undefined ? { key: `${SETTINGS}:${key}` } : { key: `${SETTINGS}:${key}`, values };
 }
 
+/**
+ * What a row shows where its words may be data: a name or title as it is (a string), or a line of the
+ * app's own (an untitled page's "Untitled page"). A screen says either with `useSay`.
+ */
+export type Line = string | Words;
+
+/** The app's Spaces surface's namespace (the Spaces list, a Space's library, Memory and Radar, New Space). */
+export const SPACES = 'app.spaces';
+
+/** A Spaces line: `key` in SPACES. */
+export function spaces(key: string, values?: Words['values']): Words {
+    return values === undefined ? { key: `${SPACES}:${key}` } : { key: `${SPACES}:${key}`, values };
+}
+
+/** The app's frame, on every screen: the tab bar's labels and the workspace drawer. */
+export const SHELL = 'app.shell';
+
+/** A frame line: `key` in SHELL. */
+export function shell(key: string, values?: Words['values']): Words {
+    return values === undefined ? { key: `${SHELL}:${key}` } : { key: `${SHELL}:${key}`, values };
+}
+
 /** A `t`, as the hook gives it (or an instance's, in tests). */
 export type Translate = (key: string, options?: Record<string, unknown>) => string;
 
