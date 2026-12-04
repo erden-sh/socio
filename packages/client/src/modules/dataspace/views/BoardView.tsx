@@ -80,9 +80,13 @@ export function BoardView({
     const refocus = useRef<string>(undefined);
     useEffect(() => {
         const key = refocus.current;
-        if (key) {
+        const card = key
+            ? board.current?.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"] [data-part="open"]`)
+            : undefined;
+        // Kept until the card is drawn in its new column.
+        if (card) {
             refocus.current = undefined;
-            board.current?.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"] [data-part="open"]`)?.focus();
+            card.focus();
         }
     });
     const canMove = !!props.editing?.canEdit(groupField);
@@ -94,9 +98,9 @@ export function BoardView({
             return;
         }
         props.editing.onEdit(row, groupField, boardColumnValue(groupField, to.key), from);
-        setSaid(
-            t('dataspace.views:board.moved', { card: title(row, props.fields, props.titleField), column: name(to) }),
-        );
+        setSaid(t('dataspace.views:board.moved', { card: title(row, props.title), column: name(to) }));
+        // A folded column opens to take the card, so it stays in sight.
+        setUnfolded((before) => (before.has(columnId(to.key)) ? before : new Set(before).add(columnId(to.key))));
         if (fromKeyboard) {
             refocus.current = row.key;
         }
@@ -198,7 +202,7 @@ export function BoardView({
                         </header>
                         <ul className="grid gap-2" aria-labelledby={heading}>
                             {inColumn.map((row) => {
-                                const cardTitle = title(row, props.fields, props.titleField);
+                                const cardTitle = title(row, props.title);
                                 return (
                                     <li
                                         key={row.key}

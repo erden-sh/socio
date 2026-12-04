@@ -561,3 +561,49 @@ it('reads a calendar’s visible days in the viewer’s zone across a daylight-s
     await until(() => reads().length === 3, 'the week');
     expect(reads()[2]!.body).toMatchObject({ range: { from: '2026-11-29', to: '2026-12-05' } });
 });
+
+it('titles entries by a hidden field too, the key when no visible field is text', async () => {
+    const list = view({ layout: 'list', fields: [{ field: 'stage' }], options: {} });
+    await open(list, page([row(1), row(2)], { fields: [FIELDS[2]!], compact: ['stage'] }), 'view-list');
+    expect([...host.querySelectorAll('[data-slot="view-list"] li .font-medium')].map((e) => e.textContent)).toEqual([
+        'k1',
+        'k2',
+    ]);
+});
+
+it('opens a folded column a card moves into, and keeps the card’s focus', async () => {
+    await open(boardView, boardPage(), 'view-board');
+    replies[`PATCH ${rowPath(1)}`] = [{ status: 200, body: written(row(1, { stage: 'lost' })) }];
+    // Held: the board read again after the move answers as the first page did.
+    click(button('Move Deal 1 to another column')!);
+    click(document.querySelector('[data-move-to=\'"lost"\']')!);
+    expect(column('lost').hasAttribute('data-folded')).toBe(false);
+    expect(cardsIn('lost')).toContain('"k1"');
+    expect(document.activeElement?.closest('li')?.getAttribute('data-key')).toBe('"k1"');
+});
+
+it('opens the view again when a refresh finds it saved in another layout', async () => {
+    const list = view({ layout: 'list' });
+    stub(list, page([row(1)]));
+    act(() => root.render(<TableView datasetId="d1" table="deals" refreshed={0} />));
+    await until(() => !!host.querySelector('[data-slot="view-list"]'), 'the list');
+    const calendar = view({ layout: 'calendar', options: { dateField: 'starts' }, version: 4 });
+    replies[`GET ${BASE}/views/v1`] = [
+        { status: 200, body: { schema: 1, view: calendar, skipped: [], fields: FIELDS } },
+    ];
+    replies[ROWS] = [
+        {
+            status: 400,
+            body: {
+                error: 'A calendar reads a range: send { from, to }.',
+                code: 'invalid',
+                problems: [{ path: '$.range', message: 'A calendar reads a range: send { from, to }.' }],
+            },
+        },
+        { status: 200, body: page([], { viewVersion: 4 }) },
+    ];
+    act(() => root.render(<TableView datasetId="d1" table="deals" refreshed={1} />));
+    await until(() => !!host.querySelector('[data-slot="view-calendar"]'), 'the calendar');
+    expect(reads().at(-1)!.body).toHaveProperty('range');
+    expect(toast.error).not.toHaveBeenCalled();
+});

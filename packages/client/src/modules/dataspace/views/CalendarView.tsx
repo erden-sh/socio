@@ -218,7 +218,7 @@ export function CalendarView({
                                         {shown.map(({ row, days: d }) => {
                                             const multi = d.end > d.start;
                                             const starts = d.start === day;
-                                            const entryTitle = title(row, props.fields, props.titleField);
+                                            const entryTitle = title(row, props.title);
                                             return (
                                                 <button
                                                     key={row.key}

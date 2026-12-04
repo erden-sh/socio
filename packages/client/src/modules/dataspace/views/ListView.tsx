@@ -40,9 +40,7 @@ export function ListView({ label, ...props }: LayoutRows & { label: string }) {
                         )}
                         onClick={() => props.onOpen(row)}
                     >
-                        <span className="truncate text-sm font-medium">
-                            {title(row, props.fields, props.titleField)}
-                        </span>
+                        <span className="truncate text-sm font-medium">{title(row, props.title)}</span>
                         <EntryFields row={row} {...entryProps(props)} />
                     </button>
                 </li>
@@ -119,9 +117,7 @@ export function GalleryView({
                                 </span>
                             )}
                             <span className="grid gap-1 p-3">
-                                <span className="truncate text-sm font-medium">
-                                    {title(row, props.fields, props.titleField)}
-                                </span>
+                                <span className="truncate text-sm font-medium">{title(row, props.title)}</span>
                                 <EntryFields row={row} {...entryProps(props)} />
                             </span>
                         </button>

@@ -500,6 +500,14 @@ export const TableView = onDemand(
                     void reopen.current?.(id);
                     return;
                 }
+                // A read the server refuses as malformed for the view's layout (a calendar's range sent,
+                // or not, for a view someone has since saved in another layout): open the view again,
+                // its definition with its rows, once; a second refusal is told.
+                if (status === 400 && codeOf(data) === 'invalid' && !shown?.retried) {
+                    toast.info(latest.current.t('dataspace.views:changed'));
+                    void reopen.current?.(id, true);
+                    return;
+                }
                 // Read forgivingly: what a newer server added is kept; an answer that isn't a page is an error.
                 const parsed = viewRowsPage.safeParse(data);
                 if (status !== 200 || !parsed.success) {
@@ -1216,6 +1224,7 @@ export const TableView = onDemand(
         const layout = rows?.layout ?? reading?.layout ?? 'table';
         const byDef = rows?.by ?? working;
         const titleField = byDef ? resolveTitleField(byDef, fields) : null;
+        const titleMeta = fields.find((f) => !f.missing && f.field === titleField);
         const present = fields.filter((f) => !f.missing);
         const boardField = present.find((f) => f.field === byDef?.options.groupField);
         const dateField = present.find((f) => f.field === (rows?.page.range?.dateField ?? byDef?.options.dateField));
@@ -1227,6 +1236,7 @@ export const TableView = onDemand(
             fields: rows?.page.fields ?? [],
             compact: rows?.page.compact ?? [],
             titleField,
+            title: titleMeta,
             rows: rows?.rows ?? [],
             users: rows?.page.users ?? {},
             files: rows?.page.files ?? {},
@@ -1499,7 +1509,7 @@ export const TableView = onDemand(
                 )}
                 <RowDetail
                     row={openRow}
-                    title={openRow ? entryTitle(openRow, rows?.page.fields ?? [], titleField) : ''}
+                    title={openRow ? entryTitle(openRow, titleMeta) : ''}
                     fields={rows?.page.fields ?? []}
                     users={rows?.page.users ?? {}}
                     files={rows?.page.files ?? {}}

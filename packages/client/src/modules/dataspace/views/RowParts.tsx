@@ -20,6 +20,11 @@ export interface LayoutRows {
     compact: readonly string[];
     /** The field an entry is titled by (`resolveTitleField`); null for none. */
     titleField: string | null;
+    /**
+     * The title field's metadata: from every field of the table, since a hidden
+     * field (the key, say) may title the entries too.
+     */
+    title?: FieldDisplay;
     rows: readonly ViewRow[];
     users: Record<string, ViewUser>;
     files: Record<string, ViewFile>;
@@ -62,8 +67,7 @@ export function entryFields(fields: readonly FieldDisplay[], compact: readonly s
 export function useEntryTitle(users: Record<string, ViewUser>, files: Record<string, ViewFile>) {
     const { t } = useTranslation(['dataspace.views']);
     const text = useCellText(users, files);
-    return (row: ViewRow, fields: readonly FieldDisplay[], titleField: string | null) => {
-        const field = fields.find((f) => f.field === titleField);
+    return (row: ViewRow, field: FieldDisplay | undefined) => {
         const value = field ? text(row.values[field.field], field) : '';
         return value || t('dataspace.views:untitled');
     };
