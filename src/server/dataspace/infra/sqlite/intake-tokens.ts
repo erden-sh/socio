@@ -150,19 +150,22 @@ export class SqliteIntakeTokens extends SqliteRepository implements IntakeTokenR
             .get();
     }
 
-    attachmentBySha(
-        datasetId: string,
-        tableName: string,
-        rowKey: string,
-        sha256: string,
-    ): IntakeAttachmentRow | undefined {
+    attachmentBySha(cardId: string, sha256: string): IntakeAttachmentRow | undefined {
         return this.db
             .select()
             .from(a)
-            .where(
-                and(eq(a.datasetId, datasetId), eq(a.tableName, tableName), eq(a.rowKey, rowKey), eq(a.sha256, sha256)),
-            )
+            .where(and(eq(a.cardId, cardId), eq(a.sha256, sha256)))
             .get();
+    }
+
+    attachmentCount(cardId: string): number {
+        return (
+            this.db
+                .select({ n: sql<number>`count(*)` })
+                .from(a)
+                .where(eq(a.cardId, cardId))
+                .get()?.n ?? 0
+        );
     }
 
     addAttachmentNow(row: IntakeAttachmentRow, max: number): boolean {
@@ -170,7 +173,7 @@ export class SqliteIntakeTokens extends SqliteRepository implements IntakeTokenR
         const result = this.db.run(sql`
             INSERT INTO data_intake_attachments (id, tokenId, datasetId, tableName, rowKey, cardId, sha256, name, mediaType, size, data, answer, createdBy, createdAt, attempts, nextAt, claimedAt, issueAttachmentId, attachedAt, failedAt, lastError)
             SELECT ${row.id}, ${row.tokenId}, ${row.datasetId}, ${row.tableName}, ${row.rowKey}, ${row.cardId}, ${row.sha256}, ${row.name}, ${row.mediaType}, ${row.size}, ${row.data}, ${row.answer}, ${row.createdBy}, ${row.createdAt}, ${row.attempts}, ${row.nextAt}, ${row.claimedAt}, ${row.issueAttachmentId}, ${row.attachedAt}, ${row.failedAt}, ${row.lastError}
-            WHERE (SELECT count(*) FROM data_intake_attachments WHERE datasetId = ${row.datasetId} AND tableName = ${row.tableName} AND rowKey = ${row.rowKey}) < ${max}
+            WHERE (SELECT count(*) FROM data_intake_attachments WHERE cardId = ${row.cardId}) < ${max}
             ON CONFLICT DO NOTHING`);
         return Number(result.changes) > 0;
     }

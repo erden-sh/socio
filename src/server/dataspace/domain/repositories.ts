@@ -380,15 +380,12 @@ export interface IntakeTokenRepository {
     cardsOf(tokenId: string): IntakeCardRow[];
     /** The newest card a token filed for a row, by its table and key. */
     cardForRow(datasetId: string, tableName: string, rowKey: string, tokenId: string): IntakeCardRow | undefined;
-    /** A row's image by its SHA-256. */
-    attachmentBySha(
-        datasetId: string,
-        tableName: string,
-        rowKey: string,
-        sha256: string,
-    ): IntakeAttachmentRow | undefined;
+    /** A card's image by its SHA-256. */
+    attachmentBySha(cardId: string, sha256: string): IntakeAttachmentRow | undefined;
+    /** How many images a card has, waiting or on it. */
+    attachmentCount(cardId: string): number;
     /**
-     * Adds an image unless the row has `max` already or this one (by
+     * Adds an image unless its card has `max` already or this one (by
      * SHA-256): in one statement, so two runtimes can't pass the count
      * together. Whether it added it.
      */

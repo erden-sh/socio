@@ -1702,10 +1702,16 @@ export class DatasetEngine {
                     const sent = row[primary];
                     const select = `SELECT ${quoted(primary)} AS k FROM ${quoted(table)} WHERE`;
                     try {
+                        const statement =
+                            sent === undefined || sent === null
+                                ? db.prepare(`${select} rowid=?`)
+                                : db.prepare(`${select} ${quoted(primary)}=? LIMIT 1`);
+                        // A key past 2^53 reads exactly, as a bigint.
+                        statement.setReadBigInts(true);
                         const found = (
                             sent === undefined || sent === null
-                                ? db.prepare(`${select} rowid=?`).get(rowid)
-                                : db.prepare(`${select} ${quoted(primary)}=? LIMIT 1`).get(bindable(sent, primary))
+                                ? statement.get(rowid)
+                                : statement.get(bindable(sent, primary))
                         ) as { k: unknown } | undefined;
                         return found ? rowKeyText(found.k) : undefined;
                     } catch {
@@ -1797,9 +1803,10 @@ export class DatasetEngine {
                 return undefined;
             }
             const primary = quoted(keyed[0]!.name);
-            const found = db
-                .prepare(`SELECT ${primary} AS k FROM ${quoted(table)} WHERE ${primary}=? LIMIT 1`)
-                .get(key) as { k: unknown } | undefined;
+            const statement = db.prepare(`SELECT ${primary} AS k FROM ${quoted(table)} WHERE ${primary}=? LIMIT 1`);
+            // A key past 2^53 reads exactly, as a bigint.
+            statement.setReadBigInts(true);
+            const found = statement.get(key) as { k: unknown } | undefined;
             return found ? rowKeyText(found.k) : undefined;
         });
     }

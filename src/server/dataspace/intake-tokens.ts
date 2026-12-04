@@ -617,7 +617,8 @@ export class IntakeTokens {
             throw new DataError('This row has no board card to add images to.', 409, 'dataspace.attachment_no_card');
         }
         const sha256 = createHash('sha256').update(input.data).digest('hex');
-        const first = this.repo.attachmentBySha(...where, sha256);
+        // Everything per card, not per key: a row deleted and added again under its key has a new card.
+        const first = this.repo.attachmentBySha(card.id, sha256);
         if (first) {
             return { status: 200, body: { id: first.id, sha256, card: await this.answerOf(first) } };
         }
@@ -628,7 +629,7 @@ export class IntakeTokens {
                 'dataspace.attachment_limit',
                 { max: INTAKE_ATTACHMENTS_PER_ROW },
             );
-        const count = this.repo.attachmentsOf(...where).length;
+        const count = this.repo.attachmentCount(card.id);
         if (count >= INTAKE_ATTACHMENTS_PER_ROW) {
             throw limit();
         }
@@ -664,7 +665,7 @@ export class IntakeTokens {
         try {
             if (!this.repo.addAttachmentNow(row, INTAKE_ATTACHMENTS_PER_ROW)) {
                 // Another request added it, or the row's last free place, meanwhile.
-                const raced = this.repo.attachmentBySha(...where, sha256);
+                const raced = this.repo.attachmentBySha(card.id, sha256);
                 if (raced) {
                     return { status: 200, body: { id: raced.id, sha256, card: await this.answerOf(raced) } };
                 }

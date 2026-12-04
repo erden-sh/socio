@@ -821,6 +821,65 @@ describe('images for a row’s card', () => {
         expect(stored('r1').map((entry) => entry.id)).toEqual([mine.body.id]);
     });
 
+    it('starts afresh for a row added again under a key it had: its new card, its own five', async () => {
+        const { alice, admin, sponsors, make, add, send, tokens, rowsPath, card, issues } = await images();
+        await add('r1');
+        await tokens.drainCards();
+        const image = png('kept');
+        const old = await send('r1', image);
+        expect(old.status).toBe(201);
+        for (let index = 1; index < INTAKE_ATTACHMENTS_PER_ROW; index++) {
+            expect((await send('r1', png(`old ${index}`))).status).toBe(201);
+        }
+        expect((await send('r1', png('too many'))).status).toBe(409);
+        // Someone deletes the row; another form adds a row with the same key.
+        expect(
+            (
+                await admin(`/data/datasets/${sponsors}/batch`, 'POST', {
+                    statements: [{ sql: "DELETE FROM inquiries WHERE id='r1'" }],
+                })
+            ).status,
+        ).toBe(200);
+        const second = await make({ name: 'Second form', card: { titleTemplate: 'Again {id}' } });
+        expect((await second.api(rowsPath, 'POST', { rows: [{ id: 'r1' }], key: ['id'] })).status).toBe(200);
+        await tokens.drainCards();
+        // The same image is new to the new card, which has all five places.
+        const again = await send('r1', image, {}, { token: second.token });
+        expect(again).toMatchObject({ status: 201, body: { card: 'attached' } });
+        expect(again.body.id).not.toBe(old.body.id);
+        for (let index = 1; index < INTAKE_ATTACHMENTS_PER_ROW; index++) {
+            expect((await send('r1', png(`new ${index}`), {}, { token: second.token })).status).toBe(201);
+        }
+        // Each card has its own five; the old one kept its own.
+        expect((await card('r1'))?.attachments).toHaveLength(INTAKE_ATTACHMENTS_PER_ROW);
+        const fresh = (await issues()).find((entry) => entry.title === 'Again r1')!;
+        const detail = (await alice(`/issues/${fresh.number}`)).body as unknown as {
+            attachments: Array<{ sha256: string }>;
+        };
+        expect(detail.attachments).toHaveLength(INTAKE_ATTACHMENTS_PER_ROW);
+        expect(detail.attachments[0]!.sha256).toBe(sha(image));
+    });
+
+    it('names a row by a numeric key past 2^53 exactly', async () => {
+        const { admin, sponsors, make, send, tokens } = await images();
+        const made = await admin(`/data/datasets/${sponsors}/tables`, 'POST', {
+            table: 'big',
+            columns: [{ name: 'id', type: 'NUMERIC', primaryKey: true }],
+        });
+        expect(made.status, JSON.stringify(made.body)).toBe(200);
+        const big = await make({ name: 'Big', table: 'big', card: { titleTemplate: 'Big {id}' } });
+        const key = '9007199254740993';
+        expect(
+            (await big.api(`/data/datasets/${sponsors}/tables/big/rows`, 'POST', { rows: [{ id: key }] })).status,
+        ).toBe(200);
+        await tokens.drainCards();
+        expect(tokens.cards(big.intakeToken.id).map((entry) => entry.rowKey)).toEqual([key]);
+        const sent = await send(key, png('big'), {}, { token: big.token, table: 'big' });
+        expect(sent).toMatchObject({ status: 201, body: { card: 'attached' } });
+        // Its neighbor, which a rounded key would be, is no row.
+        expect((await send('9007199254740992', png('x'), {}, { token: big.token, table: 'big' })).status).toBe(404);
+    });
+
     it('refuses any type but PNG, JPEG and WebP, and bytes that aren’t what they say', async () => {
         const { add, send, tokens, stored } = await images();
         await add('r1');
