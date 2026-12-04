@@ -107,9 +107,19 @@ export interface CompileInput {
      * the fields out. Each row then ends with its own sort values.
      * `rowid` (the table's rowid alias) ends a keyed table's order, since
      * SQLite lets rows share a NULL key: the order then names one row.
-     * SQLite only.
+     * SQLite only. `within` narrows the page to a layout's span (a board
+     * column, a calendar's range) and `skip` leaves a span out (what lies
+     * above today when a view opens there), both beside the spec's own
+     * filter: built by the server, not checked as a person's filter is.
      */
-    page?: { limit: number; after?: AfterValue[]; keysOnly?: boolean; rowid?: string };
+    page?: {
+        limit: number;
+        after?: AfterValue[];
+        keysOnly?: boolean;
+        rowid?: string;
+        within?: FilterNode;
+        skip?: FilterNode;
+    };
     /** The key columns in key order (`PRAGMA table_info`'s `pk`); default: in column order. */
     keys?: readonly string[];
     /** The engine the statement is for: SQLite (the default) or DuckDB. */
@@ -784,7 +794,13 @@ class Compiler {
 
     private compileRows(): CompiledSpec {
         const spec = this.spec;
-        const where = spec.filter ? this.filter(spec.filter) : '1';
+        const span = this.input.page;
+        const where = and([
+            ...(spec.filter ? [this.filter(spec.filter)] : []),
+            ...(span?.within ? [this.filter(span.within)] : []),
+            // A filter is 1 or 0, never null: NOT leaves out exactly its rows.
+            ...(span?.skip ? [`NOT ${this.filter(span.skip)}`] : []),
+        ]);
         const shown = [...this.input.fields.values()].filter(
             (f) => f.nameable && f.kind !== 'blob' && f.baseKind !== 'blob',
         );

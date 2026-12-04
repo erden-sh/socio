@@ -1,5 +1,5 @@
 /**
- * Dataset views, table layout (CB-451, build step 8): the view routes
+ * Dataset views (CB-451, build steps 8 and 10): the view routes
  * under `/api/data/datasets/:id/tables/:table`, answering in the native
  * view contract, as the person asking. Definitions, drafts and saves with
  * their version check, rows by keyset with signed cursors and stamps, the
@@ -171,6 +171,8 @@ it('answers as absent while the dataset-views flag is off', async () => {
         [f.routes.views, 'GET'],
         [f.routes.view('default'), 'GET'],
         [f.routes.rowsPage('default'), 'POST', { schema: 1 }],
+        [f.routes.rowsPage('default'), 'POST', { schema: 1, group: 'cash' }],
+        [f.routes.rowsPage('default'), 'POST', { schema: 1, range: { from: '2026-11-01', to: '2026-11-30' } }],
         [f.routes.index('default'), 'POST', { schema: 1 }],
         [f.routes.lookup, 'POST', { schema: 1, keys: ['"p01"'] }],
         [f.routes.views, 'POST', { schema: 1, definition: draftOf(f.dataset.id) }],
@@ -206,6 +208,8 @@ it('lists the default view, reads only for people who may read the dataset, and 
         [f.routes.views, 'GET'],
         [f.routes.view('default'), 'GET'],
         [f.routes.rowsPage('default'), 'POST', { schema: 1 }],
+        [f.routes.rowsPage('default'), 'POST', { schema: 1, group: 'cash' }],
+        [f.routes.rowsPage('default'), 'POST', { schema: 1, range: { from: '2026-11-01', to: '2026-11-30' } }],
         [f.routes.index('default'), 'POST', { schema: 1 }],
         [f.routes.lookup, 'POST', { schema: 1, keys: ['"p01"'] }],
         [f.routes.views, 'POST', { schema: 1, definition: draftOf(f.dataset.id, { visibility: 'personal' }) }],
@@ -684,23 +688,24 @@ it('counts the first page’s total when that is cheap, and leaves it out otherw
     }
 });
 
-it('refuses a layout it doesn’t serve by its own code, and lists the ones it does', async () => {
+it('serves every layout of schema 1, and refuses a later one by its own code', async () => {
     const f = await fixture();
     const list = viewListResponse.parse(await json<ViewListResponse>(f.alice(f.routes.views)));
-    expect(list.layouts).toEqual(['table']);
+    expect(list.layouts).toEqual(['table', 'list', 'board', 'calendar', 'gallery']);
     const refusal = async (response: Response | Promise<Response>, layout: string) => {
         const body = viewLayoutUnsupported.parse(await json<ViewLayoutUnsupported>(response, 400));
-        expect(body).toMatchObject({ code: VIEW_READ_CODES.viewLayoutUnsupported, layout, layouts: ['table'] });
+        expect(body).toMatchObject({ code: VIEW_READ_CODES.viewLayoutUnsupported, layout, layouts: list.layouts });
     };
-    // Saving: a layout of this schema a later release serves, and one of a later schema.
-    for (const layout of ['board', 'timeline']) {
-        await refusal(
-            f.alice(f.routes.views, 'POST', { schema: 1, definition: draftOf(f.dataset.id, { layout }) }),
-            layout,
-        );
-    }
-    const board = { ...draftOf(f.dataset.id, { layout: 'board' }), id: 'default', version: 0 };
-    await refusal(f.alice(f.routes.draft('default'), 'PUT', { schema: 1, definition: board, baseVersion: 0 }), 'board');
+    // Saving: a layout of a later schema.
+    await refusal(
+        f.alice(f.routes.views, 'POST', { schema: 1, definition: draftOf(f.dataset.id, { layout: 'timeline' }) }),
+        'timeline',
+    );
+    const later = { ...draftOf(f.dataset.id, { layout: 'timeline' }), id: 'default', version: 0 };
+    await refusal(
+        f.alice(f.routes.draft('default'), 'PUT', { schema: 1, definition: later, baseVersion: 0 }),
+        'timeline',
+    );
     // Reading: a view whose layout came from elsewhere (a later release's save).
     const views = (f.platform.data as unknown as { repos: { views: { saveDraftNow(draft: unknown): void } } }).repos
         .views;
@@ -709,12 +714,12 @@ it('refuses a layout it doesn’t serve by its own code, and lists the ones it d
         tableName: 'payments',
         viewId: 'default',
         userId: 'alice',
-        definition: { ...board, options: { groupField: 'kind' } },
+        definition: later,
         baseVersion: 0,
         updatedAt: Date.now(),
     });
-    await refusal(f.alice(f.routes.rowsPage('default'), 'POST', { schema: 1 }), 'board');
-    await refusal(f.alice(f.routes.index('default'), 'POST', { schema: 1 }), 'board');
+    await refusal(f.alice(f.routes.rowsPage('default'), 'POST', { schema: 1 }), 'timeline');
+    await refusal(f.alice(f.routes.index('default'), 'POST', { schema: 1 }), 'timeline');
     // Without the draft, the table reads.
     expect((await f.alice(f.routes.rowsPage('default'), 'POST', { schema: 1, useDraft: false })).status).toBe(200);
 });
