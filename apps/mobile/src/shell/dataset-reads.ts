@@ -1,4 +1,4 @@
-import type { ViewListRead, ViewReadState, ViewUnavailable } from '../sync/view-reader';
+import { type ViewListRead, type ViewReadState, type ViewUnavailable, VIEW_MOVED } from '../sync/view-reader';
 import type { ViewSourceError } from '../sync/view-source';
 
 // A dataset view's reads on the phone (CB-469 step 8), in words: why a view
@@ -29,7 +29,9 @@ export function readErrorCopy(error: Pick<ViewSourceError, 'kind' | 'code'> | nu
         case 'invalid':
             return 'This server can’t read this view yet. Open it on the web.';
         case 'cursor-stale':
-            return 'This view changed while you scrolled. Pull to read it again.';
+            return error.code === VIEW_MOVED
+                ? 'This view changed while it was being read. Pull to read it again.'
+                : 'This view changed while you scrolled. Pull to read it again.';
         case 'analytical':
             return 'Analytical tables open on the web for now.';
         case 'offline':

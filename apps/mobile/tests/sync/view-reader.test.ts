@@ -15,7 +15,14 @@ import { TABLE_FIXTURE } from '@socio/shared/dataset-views/fixtures/index';
 import { storedLine } from '../../src/shell/dataset-reads';
 import { firstRequest } from '../../src/shell/dataset-view';
 import { createViewPages, type StoredViewPages, type ViewPages } from '../../src/sync/view-pages';
-import { appendPage, createViewReader, laterRequest, readViewList, type ViewReader } from '../../src/sync/view-reader';
+import {
+    appendPage,
+    createViewReader,
+    laterRequest,
+    readViewList,
+    VIEW_MOVED,
+    type ViewReader,
+} from '../../src/sync/view-reader';
 import { createViewTags, type TableRef, type ViewSource, ViewSourceError, viewUrls } from '../../src/sync/view-source';
 
 import { syncSetup } from './helpers';
@@ -370,6 +377,183 @@ describe('a row the person wrote', () => {
         });
         expect(made.state().page?.rows[2]?.values.title).toBe('Moved');
         expect(storedLine(made.state(), 'UTC')).toMatch(/^Offline\. Showing this view as of /);
+    });
+});
+
+describe('a definition and its rows, of one version', () => {
+    /** The routes, someone saving the view (a new version) once, right after the read named by `after`. */
+    function savedBetween(server: ReturnType<typeof pagingServer>, after: 'definition' | 'index') {
+        let armed = false;
+        const source: ViewSource = {
+            ...server.source,
+            async definition(ref: TableRef, viewId: string) {
+                const answer = await server.source.definition(ref, viewId);
+                if (armed && after === 'definition') {
+                    armed = false;
+                    server.bump();
+                }
+                return answer;
+            },
+            async index(ref: TableRef, viewId: string, request: ViewIndexRequest) {
+                const answer = await server.source.index(ref, viewId, request);
+                if (armed && after === 'index') {
+                    armed = false;
+                    server.bump();
+                }
+                return answer;
+            },
+        };
+        return {
+            source,
+            arm() {
+                armed = true;
+            },
+        };
+    }
+
+    const versions = (made: ViewReader) => ({
+        definition: made.state().definition?.view.version,
+        page: made.state().page?.viewVersion,
+    });
+
+    async function storedAtOne(count = 30) {
+        const pages = await storedPages();
+        const server = pagingServer(count);
+        const first = reader(server.source, pages);
+        await first.open();
+        await pages.flush();
+        first.close();
+        return { pages, server };
+    }
+
+    it('refuses a reconcile’s index of a version saved after the definition, and reads both again (Sol’s repro)', async () => {
+        const { pages, server } = await storedAtOne();
+        const moving = savedBetween(server, 'definition');
+        moving.arm();
+        server.calls.length = 0;
+        const again = reader(moving.source, pages);
+        await again.open();
+        expect(server.calls.map((c) => c.route)).toEqual(['list', 'definition', 'index', 'list', 'definition', 'rows']);
+        expect(versions(again)).toEqual({ definition: 2, page: 2 });
+        expect(again.state()).toMatchObject({ from: 'live', error: null });
+        await pages.flush();
+        const kept = await pages.read(REF, VIEW.id);
+        expect([kept?.definition.view.version, kept?.page.viewVersion]).toEqual([2, 2]);
+    });
+
+    it('shows the stored copy, stale, when the definition and the rows still disagree after reading both again', async () => {
+        const { pages, server } = await storedAtOne();
+        server.bump();
+        // A server whose definition still says version 1 while its rows and index are at 2.
+        const apart: ViewSource = {
+            ...server.source,
+            async definition(ref: TableRef, viewId: string) {
+                const answer = await server.source.definition(ref, viewId);
+                return { ...answer, view: { ...answer.view, version: 1 } };
+            },
+        };
+        server.calls.length = 0;
+        const again = reader(apart, pages);
+        await again.open();
+        expect(server.calls.map((c) => c.route)).toEqual(['list', 'definition', 'index', 'list', 'definition', 'rows']);
+        expect(versions(again)).toEqual({ definition: 1, page: 1 });
+        expect(again.state()).toMatchObject({
+            from: 'stored',
+            opening: false,
+            error: { kind: 'cursor-stale', code: VIEW_MOVED },
+        });
+        expect(storedLine(again.state(), 'UTC')).toMatch(
+            /^This view changed while it was being read\. Pull to read it again\. Showing this view as of /,
+        );
+        await pages.flush();
+        expect((await pages.read(REF, VIEW.id))?.page.viewVersion).toBe(1);
+    });
+
+    it('reads the first page again with its definition when the first page came at another version', async () => {
+        const server = pagingServer(250);
+        const moving = savedBetween(server, 'definition');
+        moving.arm();
+        const made = reader(moving.source, null);
+        await made.open();
+        expect(server.calls.map((c) => c.route)).toEqual(['list', 'definition', 'rows', 'list', 'definition', 'rows']);
+        expect(versions(made)).toEqual({ definition: 2, page: 2 });
+        expect(made.state()).toMatchObject({ from: 'live', error: null });
+    });
+
+    it('does the same on a refresh', async () => {
+        const server = pagingServer(250);
+        const moving = savedBetween(server, 'definition');
+        const made = reader(moving.source, null);
+        await made.open();
+        moving.arm();
+        server.calls.length = 0;
+        await made.reload();
+        expect(server.calls.map((c) => c.route)).toEqual(['list', 'definition', 'rows', 'list', 'definition', 'rows']);
+        expect(versions(made)).toEqual({ definition: 2, page: 2 });
+        expect(made.state()).toMatchObject({ from: 'live', error: null });
+    });
+
+    it('takes a later page of another version as a stale cursor: the view and its rows again, together', async () => {
+        const server = pagingServer(250);
+        let skew = true;
+        const source: ViewSource = {
+            ...server.source,
+            async rows(ref: TableRef, viewId: string, request: ViewRowsRequest) {
+                const page = await server.source.rows(ref, viewId, request);
+                if (skew && request.cursor !== undefined) {
+                    skew = false;
+                    return { ...page, viewVersion: page.viewVersion + 1 };
+                }
+                return page;
+            },
+        };
+        const made = reader(source, null);
+        await made.open();
+        server.calls.length = 0;
+        await made.more();
+        expect(server.calls.map((c) => c.route)).toEqual(['rows', 'list', 'definition', 'rows']);
+        expect(versions(made)).toEqual({ definition: 1, page: 1 });
+        expect(keysOf(made)).toHaveLength(100);
+        expect(made.state()).toMatchObject({ from: 'live', more: 'idle', error: null });
+    });
+
+    it('does the same for the read after a written row', async () => {
+        const { pages, server } = await storedAtOne();
+        const moving = savedBetween(server, 'definition');
+        const made = reader(moving.source, pages);
+        await made.open();
+        moving.arm();
+        server.calls.length = 0;
+        await made.written({ ...server.rows[1]!, stamp: 'g1.900' });
+        expect(server.calls.map((c) => c.route)).toEqual(['list', 'definition', 'index', 'list', 'definition', 'rows']);
+        expect(versions(made)).toEqual({ definition: 2, page: 2 });
+        expect(made.state()).toMatchObject({ from: 'live', error: null });
+    });
+
+    it('and for the totals a reconcile reads again, when the view was saved after its index', async () => {
+        const pages = await storedPages();
+        const server = pagingServer(30);
+        server.summed(true);
+        const first = reader(server.source, pages);
+        await first.open();
+        await pages.flush();
+        first.close();
+        const moving = savedBetween(server, 'index');
+        moving.arm();
+        server.calls.length = 0;
+        const again = reader(moving.source, pages);
+        await again.open();
+        expect(server.calls.map((c) => c.route)).toEqual([
+            'list',
+            'definition',
+            'index',
+            'rows',
+            'list',
+            'definition',
+            'rows',
+        ]);
+        expect(versions(again)).toEqual({ definition: 2, page: 2 });
+        expect(again.state()).toMatchObject({ from: 'live', error: null });
     });
 });
 

@@ -128,6 +128,26 @@ const asError = (error: unknown) =>
         ? error
         : new ViewSourceError('failed', error instanceof Error ? error.message : String(error));
 
+/** The code of an answer read at another version of the view than the definition it goes with. */
+export const VIEW_MOVED = 'view_version_moved';
+
+const isMoved = (error: unknown) => error instanceof ViewSourceError && error.code === VIEW_MOVED;
+
+/**
+ * Rows and index pages go with the definition they were asked for: an answer at another version
+ * (someone saved the view between the two reads) is refused as a stale read, never shown under it.
+ */
+export function sameVersion(answer: { readonly viewVersion: number }, expected: number): void {
+    if (answer.viewVersion !== expected) {
+        throw new ViewSourceError(
+            'cursor-stale',
+            `The view moved from version ${expected} to ${answer.viewVersion} while it was read.`,
+            409,
+            VIEW_MOVED,
+        );
+    }
+}
+
 /** The view's own 404: the view was deleted, the dataset still reads. */
 const VIEW_GONE = 'dataspace.view_not_found';
 
@@ -193,6 +213,8 @@ export async function reconcileRows(
     viewId: string,
     request: ViewRowsRequest,
     held: readonly ViewRow[],
+    /** The version of the definition the rows show under: an index page at another is refused. */
+    version: number,
 ): Promise<{
     rows: ViewRow[];
     next: string | null;
@@ -212,6 +234,7 @@ export async function reconcileRows(
     let indexRequest: ViewIndexRequest = { ...open, schema: DATASET_VIEWS_SCHEMA, limit: chunk(depth) };
     for (;;) {
         const page = await source.index(ref, viewId, indexRequest);
+        sameVersion(page, version);
         entries.push(...page.entries);
         datasetToken = page.datasetToken;
         next = page.next;
@@ -368,6 +391,7 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
     /** The first page, from the server, shown with its head. */
     async function readFirst(mine: number, head: Head, first: ViewRowsRequest) {
         const page = await source.rows(ref, head.viewId, first);
+        sameVersion(page, head.definition.view.version);
         if (mine === run) {
             request = first;
             publish(head, {
@@ -412,7 +436,7 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
         }
         let result: Awaited<ReturnType<typeof reconcileRows>>;
         try {
-            result = await reconcileRows(source, ref, viewId, first, stored.page.rows);
+            result = await reconcileRows(source, ref, viewId, first, stored.page.rows, definition.view.version);
         } catch (error) {
             const failed = asError(error);
             // An index the server can't give (no stamps, too long a key): read the view again.
@@ -436,6 +460,7 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
         const answered = new Set(Object.keys(result.looked.users));
         if (aggregates) {
             const fresh = await source.rows(ref, viewId, first);
+            sameVersion(fresh, definition.view.version);
             if (mine !== run) {
                 return;
             }
@@ -521,25 +546,47 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
         set({ opening: false, error: failed });
     }
 
+    /** The list, the definition and the first page, fresh from the server, shown together. */
+    async function readFresh(mine: number) {
+        const head = await readHead(mine);
+        if (head === null) {
+            return;
+        }
+        const effective = effectiveOf(head.definition);
+        const unavailable = unavailableOf(source, head.list, effective);
+        if (unavailable !== null) {
+            request = null;
+            publish(head, { page: null, from: 'live', opening: false, unavailable, error: null });
+            return;
+        }
+        await readFirst(mine, head, options.request(effective, readViewDefinition(effective, 'phone').layout));
+    }
+
+    /**
+     * A run's read, then its end: rows of another version than their definition (the view saved
+     * between the two reads) read the definition and the first page again, once; still apart, what
+     * shows stays, as a copy.
+     */
+    async function settle(mine: number, read: () => Promise<void>) {
+        try {
+            await read();
+        } catch (error) {
+            if (!isMoved(error) || mine !== run) {
+                await failedRun(mine, error);
+                return;
+            }
+            try {
+                await readFresh(mine);
+            } catch (again) {
+                await failedRun(mine, again);
+            }
+        }
+    }
+
     async function reload() {
         const mine = ++run;
         set({ opening: true, more: 'idle', error: null });
-        try {
-            const head = await readHead(mine);
-            if (head === null) {
-                return;
-            }
-            const effective = effectiveOf(head.definition);
-            const unavailable = unavailableOf(source, head.list, effective);
-            if (unavailable !== null) {
-                request = null;
-                publish(head, { page: null, from: 'live', opening: false, unavailable, error: null });
-                return;
-            }
-            await readFirst(mine, head, options.request(effective, readViewDefinition(effective, 'phone').layout));
-        } catch (error) {
-            await failedRun(mine, error);
-        }
+        await settle(mine, () => readFresh(mine));
     }
 
     const reader: ViewReader = {
@@ -586,11 +633,7 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
                 // A copy that can't be read is no copy: the server's answer comes next.
                 onError(error);
             }
-            try {
-                await readLive(mine, stored);
-            } catch (error) {
-                await failedRun(mine, error);
-            }
+            await settle(mine, () => readLive(mine, stored));
         },
         reload,
         async more() {
@@ -610,6 +653,10 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
             set({ more: 'loading' });
             try {
                 const next = await source.rows(ref, viewId, laterRequest(request, page.next));
+                if (state.definition !== null) {
+                    // A later page of another version is a cursor the view outlived.
+                    sameVersion(next, state.definition.view.version);
+                }
                 if (mine !== run || state.page !== page) {
                     return;
                 }

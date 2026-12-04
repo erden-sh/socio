@@ -10,6 +10,7 @@ import {
     tableNote,
     unavailableCopy,
 } from '../../src/shell/dataset-reads';
+import { VIEW_MOVED } from '../../src/sync/view-reader';
 import { ViewSourceError } from '../../src/sync/view-source';
 import { NEAR_END, nearEnd } from '../../src/ui/near-end';
 
@@ -32,6 +33,12 @@ describe('a read in words', () => {
         expect(readErrorCopy(error('too-large', 'dataspace.view_index_incomplete'))).toMatch(/shorter field/);
         expect(readErrorCopy(error('too-large', 'dataspace.view_key_too_long'))).toMatch(/keys too long/);
         expect(readErrorCopy(error('refused'))).toBe('You can’t read this table.');
+        expect(readErrorCopy(error('cursor-stale', 'cursor_stale'))).toBe(
+            'This view changed while you scrolled. Pull to read it again.',
+        );
+        expect(readErrorCopy(error('cursor-stale', VIEW_MOVED))).toBe(
+            'This view changed while it was being read. Pull to read it again.',
+        );
         expect(readErrorCopy(null)).toBe('Couldn’t reach the server. Pull to try again.');
         for (const kind of [
             'not-served',
