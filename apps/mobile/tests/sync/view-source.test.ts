@@ -1,15 +1,24 @@
 import { describe, expect, it } from 'vitest';
 
 import type { RowChanges, ViewRow } from '@socio/shared/dataset-views/contract';
-import { PEOPLE_DIRECTORY_PATH, PEOPLE_LOOKUP_PATH, viewRoutes } from '@socio/shared/dataset-views/contract';
+import {
+    PEOPLE_DIRECTORY_PATH,
+    PEOPLE_LOOKUP_PATH,
+    VIEW_READ_CODES,
+    VIEW_WRITE_LIMITS,
+    viewRoutes,
+} from '@socio/shared/dataset-views/contract';
 import { ACME_MINE, TABLE_FIXTURE, WRITE_FIXTURES } from '@socio/shared/dataset-views/fixtures/index';
 import { ACME_DATASET, ACME_TABLE } from '@socio/shared/dataset-views/fixtures/writes';
 
 import type { AuthedRequestInit } from '../../src/net/authed-fetch';
+import { HttpError } from '../../src/sync/errors';
 import { createFixtureViewSource, FIXTURE_REF } from '../../src/sync/fixture-source';
 import {
     attachmentName,
     createLiveViewSource,
+    READ_CODE_KINDS,
+    readErrorOf,
     refusedOf,
     reconcileSpan,
     type ViewSource,
@@ -92,6 +101,61 @@ describe('the live view source', () => {
         await expect(stale.rows(ref, 'v_table', { schema: 1, cursor: 'c' })).rejects.toMatchObject({
             kind: 'cursor-stale',
         });
+    });
+
+    it('places every shared read code by the contract’s own status for it', () => {
+        const statusOf: Record<string, number> = {
+            [VIEW_READ_CODES.flagsUnavailable]: 404,
+            [VIEW_READ_CODES.datasetNotFound]: 404,
+            [VIEW_READ_CODES.tableMissing]: 404,
+            [VIEW_READ_CODES.viewNotFound]: 404,
+            [VIEW_READ_CODES.tokenUserOnly]: 403,
+            [VIEW_READ_CODES.cursorStale]: 409,
+            [VIEW_READ_CODES.viewIndexIncomplete]: 413,
+            [VIEW_READ_CODES.viewRowTooLarge]: 413,
+            [VIEW_READ_CODES.viewKeyTooLong]: 413,
+            [VIEW_READ_CODES.viewTooLarge]: 413,
+            [VIEW_READ_CODES.queryRateLimited]: 429,
+            [VIEW_READ_CODES.queryTimeout]: 504,
+        };
+        for (const code of Object.values(VIEW_READ_CODES)) {
+            const error = readErrorOf(new HttpError('/x', statusOf[code] ?? 400, 'server text', code, null));
+            expect(error.kind, code).toBe(READ_CODE_KINDS[code]);
+            expect(error.code).toBe(code);
+        }
+        const kind = (status: number, code?: string) => readErrorOf(new HttpError('/x', status, 'x', code, null)).kind;
+        expect(kind(400, VIEW_READ_CODES.viewLayoutUnsupported)).toBe('layout');
+        expect(kind(400, VIEW_READ_CODES.cursorInvalid)).toBe('cursor-stale');
+        // A newer server's `dataspace.` 404 is still the view or dataset gone; an uncoded one not served.
+        expect(kind(404, 'dataspace.something_new')).toBe('gone');
+        expect(kind(404)).toBe('not-served');
+        expect(kind(404, 'api.not_found')).toBe('not-served');
+        expect(kind(413, 'dataspace.something_new')).toBe('too-large');
+        expect(kind(400, 'dataspace.something_new')).toBe('failed');
+    });
+
+    it('looks people up at POST /api/people/lookup, at most 500 ids a call, unknown ids left out', async () => {
+        const ids = Array.from({ length: 1_201 }, (_, n) => `u_${n}`);
+        const { fetch, sent } = fakeFetch((_path, init) => {
+            const asked = (init!.json as { ids: string[] }).ids;
+            return json({
+                schema: 1,
+                users: Object.fromEntries(
+                    asked
+                        .filter((id) => id !== 'u_7')
+                        .map((id) => [id, { name: id, avatar: null, active: id !== 'u_3' }]),
+                ),
+            });
+        });
+        const answer = await createLiveViewSource({ fetch }).lookupPeople([...ids, 'u_0']);
+        expect(sent.map((s) => [s.path, s.init?.method, (s.init!.json as { ids: string[] }).ids.length])).toEqual([
+            [PEOPLE_LOOKUP_PATH, 'POST', VIEW_WRITE_LIMITS.lookupPeople],
+            [PEOPLE_LOOKUP_PATH, 'POST', VIEW_WRITE_LIMITS.lookupPeople],
+            [PEOPLE_LOOKUP_PATH, 'POST', 201],
+        ]);
+        expect(answer.users.u_3).toMatchObject({ active: false });
+        expect(answer.users.u_7).toBeUndefined();
+        expect(Object.keys(answer.users)).toHaveLength(1_200);
     });
 
     it('sends the device’s zone with every rows and index read, and none with the GETs', async () => {

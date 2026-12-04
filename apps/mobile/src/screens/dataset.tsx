@@ -10,7 +10,7 @@ import { useCollections, useHasWorkspaceScope, useLiveQuery, useWorkspaceScope }
 import { useNativeBar } from '../navigation/native-bar';
 import { datasetViewAction } from '../navigation/tabs';
 import { useFirstFrameWithData } from '../platform/cold-start';
-import { tableNote } from '../shell/dataset-reads';
+import { tableNote, viewRowSubtitle } from '../shell/dataset-reads';
 import { layoutIcon } from '../shell/dataset-view';
 import { moduleEntry } from '../shell/modules';
 import { itemsQuery, spacesQuery } from '../shell/queries';
@@ -171,12 +171,7 @@ function TableSection(props: {
                     leadingSize={44}
                     leading={<ToneTile tone={DATA.tone} icon={layoutIcon(item.layout)} surface="card" />}
                     title={item.name}
-                    subtitle={[
-                        item.visibility === 'personal' ? 'Only you' : 'Shared',
-                        item.hasDraft ? 'Changed for you' : null,
-                    ]
-                        .filter(Boolean)
-                        .join(' · ')}
+                    subtitle={viewRowSubtitle(item, views?.layouts)}
                     accessibilityLabel={item.name}
                     accessibilityHint="Opens the view"
                     onPress={() => open(item.id)}

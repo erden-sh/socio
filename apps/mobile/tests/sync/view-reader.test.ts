@@ -22,6 +22,7 @@ import {
     readViewList,
     VIEW_MOVED,
     type ViewReader,
+    withTotal,
 } from '../../src/sync/view-reader';
 import { createViewTags, type TableRef, type ViewSource, ViewSourceError, viewUrls } from '../../src/sync/view-source';
 
@@ -48,6 +49,8 @@ afterEach(async () => {
 });
 
 const REF: TableRef = { datasetId: 'ds 1', table: 'bookings' };
+/** The fixture's first page without its `total`: what a server before #164 sends. */
+const { total: _total, ...UNCOUNTED } = TABLE_FIXTURE.page;
 /** Where the tests open it: a Space, so its stored pages go with it. */
 const PLACE: TableRef = REF;
 const VIEW: ViewDefinition = {
@@ -73,6 +76,8 @@ function pagingServer(count: number) {
     let layout = 'table';
     let down = false;
     let summed = false;
+    let counted = false;
+    let served: string[] | undefined;
     let spaceId: string | null = 'everyday';
     let people: Record<string, ViewUser> = { ...TABLE_FIXTURE.page.users };
     const calls: Array<{ route: string; request?: unknown }> = [];
@@ -103,12 +108,13 @@ function pagingServer(count: number) {
         const limit = request.limit ?? 100;
         const slice = rows.slice(from, from + limit);
         return {
-            ...TABLE_FIXTURE.page,
+            ...UNCOUNTED,
             viewId: VIEW.id,
             viewVersion: version,
             draftUsed: false,
             rows: slice,
             totals: summed ? { amount: sum() } : undefined,
+            ...(counted && request.cursor === undefined ? { total: rows.length } : {}),
             next: from + limit < rows.length ? `c:${version}:${from + limit}` : null,
             truncated: false,
             at: 1,
@@ -126,6 +132,7 @@ function pagingServer(count: number) {
                 table: { ...TABLE_FIXTURE.list.table, analytical },
                 views: [{ ...TABLE_FIXTURE.list.views[0]!, id: VIEW.id, version, layout }],
                 lastUsedViewId: VIEW.id,
+                ...(served === undefined ? {} : { layouts: served }),
             };
         },
         async definition(): Promise<ViewDefinitionResponse> {
@@ -197,6 +204,14 @@ function pagingServer(count: number) {
         },
         summed(on: boolean) {
             summed = on;
+        },
+        /** The first page's `total` (#164). */
+        counted(on: boolean) {
+            counted = on;
+        },
+        /** The list's `layouts` (#164, #173); undefined: a server before it. */
+        served(layouts: string[] | undefined) {
+            served = layouts;
         },
         /** The Space the list names for the dataset. */
         space(id: string | null) {
@@ -1026,6 +1041,185 @@ describe('what a workspace doesn’t read yet', () => {
         );
         await made.open();
         expect(made.state()).toMatchObject({ unavailable: 'analytical', error: null });
+    });
+});
+
+describe('layouts the phone doesn’t draw, and the server’s layouts (#164, #173)', () => {
+    it.each(['list', 'board', 'calendar', 'gallery'])(
+        'opens a %s view with its definition and no rows, not as an error',
+        async (layout) => {
+            const server = pagingServer(10);
+            server.layout(layout);
+            server.served(['table', 'list', 'board', 'calendar', 'gallery']);
+            const made = reader(server.source, null);
+            await made.open();
+            expect(made.state()).toMatchObject({ unavailable: 'layout', page: null, error: null, opening: false });
+            expect(made.state().definition?.view.layout).toBe(layout);
+            expect(server.calls.map((c) => c.route)).toEqual(['list', 'definition']);
+        },
+    );
+
+    it('reads no rows of a table view the server’s list leaves out of `layouts`', async () => {
+        const server = pagingServer(10);
+        server.served(['board']);
+        const made = reader(server.source, null);
+        await made.open();
+        expect(made.state()).toMatchObject({ unavailable: 'layout', error: null });
+        expect(server.calls.some((c) => c.route === 'rows')).toBe(false);
+    });
+
+    it('reads a table view as before from a server that sends no `layouts`, or lists the table', async () => {
+        for (const layouts of [undefined, ['table']]) {
+            const server = pagingServer(10);
+            server.served(layouts);
+            const made = reader(server.source, null);
+            await made.open();
+            expect(made.state()).toMatchObject({ unavailable: null, from: 'live', error: null });
+            expect(keysOf(made)).toHaveLength(10);
+        }
+    });
+
+    it('takes a rows read’s 400 view_layout_unsupported as the open-on-web state, with its list and definition', async () => {
+        const server = pagingServer(10);
+        const made = reader(
+            {
+                ...server.source,
+                rows: () =>
+                    Promise.reject(
+                        new ViewSourceError('layout', 'server text', 400, 'dataspace.view_layout_unsupported'),
+                    ),
+            },
+            null,
+        );
+        await made.open();
+        expect(made.state()).toMatchObject({ unavailable: 'layout', page: null, error: null, opening: false });
+        expect(made.state().list?.views[0]?.id).toBe(VIEW.id);
+        expect(made.state().definition?.view.id).toBe(VIEW.id);
+    });
+
+    it('takes a reconcile’s index refused for its layout the same way', async () => {
+        const pages = await storedPages();
+        const server = pagingServer(20);
+        const first = reader(server.source, pages);
+        await first.open();
+        await pages.flush();
+        first.close();
+        const again = reader(
+            {
+                ...server.source,
+                index: () =>
+                    Promise.reject(
+                        new ViewSourceError('layout', 'server text', 400, 'dataspace.view_layout_unsupported'),
+                    ),
+            },
+            pages,
+        );
+        await again.open();
+        expect(again.state()).toMatchObject({ unavailable: 'layout', page: null, error: null, opening: false });
+    });
+
+    it('takes a later page refused for its layout as the open-on-web state, not a failed load', async () => {
+        const server = pagingServer(250);
+        let refuse = false;
+        const made = reader(
+            {
+                ...server.source,
+                rows: (...args: Parameters<typeof server.source.rows>) =>
+                    refuse
+                        ? Promise.reject(
+                              new ViewSourceError('layout', 'server text', 400, 'dataspace.view_layout_unsupported'),
+                          )
+                        : server.source.rows(...args),
+            },
+            null,
+        );
+        await made.open();
+        expect(keysOf(made)).toHaveLength(100);
+        refuse = true;
+        await made.more();
+        expect(made.state()).toMatchObject({
+            unavailable: 'layout',
+            page: null,
+            error: null,
+            more: 'idle',
+            opening: false,
+        });
+        expect(made.state().definition?.view.id).toBe(VIEW.id);
+        // Nothing more to read: the view opens on the web.
+        await made.more();
+        expect(made.state().page).toBeNull();
+    });
+});
+
+describe('the first page’s total (#164)', () => {
+    it('keeps the first page’s total as later pages append, and has none from a server before it', async () => {
+        const server = pagingServer(250);
+        server.counted(true);
+        const made = reader(server.source, null);
+        await made.open();
+        expect(made.state().page?.total).toBe(250);
+        await made.more();
+        expect(keysOf(made)).toHaveLength(200);
+        expect(made.state().page?.total).toBe(250);
+
+        const older = pagingServer(250);
+        const plain = reader(older.source, null);
+        await plain.open();
+        expect(plain.state().page).not.toHaveProperty('total');
+    });
+
+    it('never shows a stored total as live after a reconcile that stops short of the end', async () => {
+        const pages = await storedPages();
+        const server = pagingServer(250);
+        server.counted(true);
+        const first = reader(server.source, pages);
+        await first.open();
+        await pages.flush();
+        first.close();
+        server.rows = [...server.rows, rowAt(250), rowAt(251)];
+        const again = reader(server.source, pages);
+        await again.open();
+        expect(again.state().reconciled).not.toBeNull();
+        expect(again.state().page).not.toHaveProperty('total');
+    });
+
+    it('counts the rows held as the total after a reconcile that read to the end', async () => {
+        const pages = await storedPages();
+        const server = pagingServer(40);
+        server.counted(true);
+        const first = reader(server.source, pages);
+        await first.open();
+        await pages.flush();
+        first.close();
+        server.rows = server.rows.slice(0, 37);
+        const again = reader(server.source, pages);
+        await again.open();
+        expect(again.state().reconciled).toMatchObject({ dropped: 3 });
+        expect(again.state().page?.total).toBe(37);
+    });
+
+    it('takes a fresh first page’s total when totals make a reconcile read it again', async () => {
+        const pages = await storedPages();
+        const server = pagingServer(250);
+        server.counted(true);
+        server.summed(true);
+        const first = reader(server.source, pages);
+        await first.open();
+        await pages.flush();
+        first.close();
+        server.rows = [...server.rows, rowAt(250)];
+        const again = reader(server.source, pages);
+        await again.open();
+        expect(again.state().page?.total).toBe(251);
+    });
+
+    it('withTotal: as it came when fresh or absent; the rows held at the end; else left out', () => {
+        const meta = { ...TABLE_FIXTURE.page, total: 9 };
+        const rows = [rowAt(1), rowAt(2)];
+        expect(withTotal(meta, true, { rows, next: 'c' }).total).toBe(9);
+        expect(withTotal(UNCOUNTED, false, { rows, next: null })).not.toHaveProperty('total');
+        expect(withTotal(meta, false, { rows, next: null }).total).toBe(2);
+        expect(withTotal(meta, false, { rows, next: 'c' })).not.toHaveProperty('total');
     });
 });
 

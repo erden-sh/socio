@@ -1,44 +1,85 @@
-import { type ViewListRead, type ViewReadState, type ViewUnavailable, VIEW_MOVED } from '../sync/view-reader';
-import type { ViewSourceError } from '../sync/view-source';
+import { VIEW_READ_CODES, type ViewReadCode, type ViewSummary } from '@socio/shared/dataset-views/contract';
+
+import {
+    LIVE_LAYOUTS,
+    readsLayout,
+    type ViewListRead,
+    type ViewReadState,
+    type ViewUnavailable,
+    VIEW_MOVED,
+} from '../sync/view-reader';
+import { isReadCode, type ViewSourceError } from '../sync/view-source';
 
 // A dataset view's reads on the phone (CB-469 step 8), in words: why a view
 // didn't open (by the read's kind and the server's `code`, never its text),
 // a view the phone doesn't read rows of yet, the stored copy shown offline,
 // and the paging footer. No React Native: tests/shell runs it under Node.
 
-/** What the 413s say, by code: the server refused to send what the view holds. */
-const TOO_LARGE: Readonly<Record<string, string>> = {
-    'dataspace.view_row_too_large':
-        'A row in this view is too large to send to the phone. Hide some of its fields, or open it on the web.',
-    'dataspace.view_index_incomplete':
+/**
+ * Every shared read code (`VIEW_READ_CODES`) in plain words. A `Record` over the codes, so a code
+ * shared adds fails the app's typecheck until it is worded here (and placed in `READ_CODE_KINDS`).
+ * The write routes answer these too (a view gone, a body too large): `refusalCopy` words them so.
+ */
+export const READ_CODE_COPY: Readonly<Record<ViewReadCode, string>> = {
+    [VIEW_READ_CODES.flagsUnavailable]: 'This server doesn’t serve dataset views yet. They open here once it does.',
+    [VIEW_READ_CODES.datasetNotFound]: 'This dataset was deleted, or you no longer have access to it.',
+    [VIEW_READ_CODES.tableMissing]: 'This table isn’t in its dataset anymore.',
+    [VIEW_READ_CODES.viewNotFound]: 'This view was deleted, or you no longer have access to its dataset.',
+    [VIEW_READ_CODES.tokenUserOnly]: 'You can’t read this table.',
+    [VIEW_READ_CODES.viewAnalytical]: 'Analytical tables open on the web for now.',
+    [VIEW_READ_CODES.viewLayoutUnsupported]: 'This server can’t show this kind of view yet. Open it on the web.',
+    [VIEW_READ_CODES.viewNoStamps]: 'Couldn’t check this view for changes. Pull to read it again.',
+    [VIEW_READ_CODES.viewNoRowid]: 'This table’s rows have nothing that tells them apart, so they can’t be shown here.',
+    [VIEW_READ_CODES.cursorInvalid]: 'This view changed while you scrolled. Pull to read it again.',
+    [VIEW_READ_CODES.cursorStale]: 'This view changed while you scrolled. Pull to read it again.',
+    [VIEW_READ_CODES.specProblems]: 'This view’s totals or groups can’t be counted here. Open it on the web.',
+    [VIEW_READ_CODES.viewIndexIncomplete]:
         'This view is sorted by values too long to page through. Sort it by a shorter field to read it here.',
-    'dataspace.view_key_too_long': 'This table’s rows have keys too long to send to the phone.',
+    [VIEW_READ_CODES.viewRowTooLarge]:
+        'A row in this view is too large to send to the phone. Hide some of its fields, or open it on the web.',
+    [VIEW_READ_CODES.viewKeyTooLong]: 'This table’s rows have keys too long to send to the phone.',
+    [VIEW_READ_CODES.viewTooLarge]: 'This view is too large to save. Remove some of its filters or fields.',
+    [VIEW_READ_CODES.queryRateLimited]: 'Too many reads at once. Wait a minute, then pull to try again.',
+    [VIEW_READ_CODES.queryTimeout]: 'This view took too long to read. Narrow its filter, or pull to try again.',
 };
 
 /** Why a read failed, in plain words; null is no answer at all. */
 export function readErrorCopy(error: Pick<ViewSourceError, 'kind' | 'code'> | null): string {
     switch (error?.kind) {
         case 'not-served':
-            return 'This server doesn’t serve dataset views yet. They open here once it does.';
+            return READ_CODE_COPY[VIEW_READ_CODES.flagsUnavailable];
         case 'gone':
-            return 'This view was deleted, or you no longer have access to its dataset.';
+            // A view's or a table's own 404 says which; anything else (the dataset, a copy dropped) the view's.
+            return error.code === VIEW_READ_CODES.tableMissing || error.code === VIEW_READ_CODES.datasetNotFound
+                ? READ_CODE_COPY[error.code]
+                : READ_CODE_COPY[VIEW_READ_CODES.viewNotFound];
         case 'refused':
             return 'You can’t read this table.';
         case 'too-large':
-            return TOO_LARGE[error.code ?? ''] ?? 'This view holds more than the phone can be sent.';
+            return isReadCode(error.code) && error.code !== VIEW_READ_CODES.viewTooLarge
+                ? READ_CODE_COPY[error.code]
+                : 'This view holds more than the phone can be sent.';
         case 'invalid':
-            return 'This server can’t read this view yet. Open it on the web.';
+            return isReadCode(error.code)
+                ? READ_CODE_COPY[error.code]
+                : 'This server can’t read this view yet. Open it on the web.';
         case 'cursor-stale':
             return error.code === VIEW_MOVED
                 ? 'This view changed while it was being read. Pull to read it again.'
                 : 'This view changed while you scrolled. Pull to read it again.';
         case 'analytical':
-            return 'Analytical tables open on the web for now.';
+            return READ_CODE_COPY[VIEW_READ_CODES.viewAnalytical];
+        case 'layout':
+            return READ_CODE_COPY[VIEW_READ_CODES.viewLayoutUnsupported];
         case 'offline':
         case undefined:
             return 'Couldn’t reach the server. Pull to try again.';
-        default:
-            return 'Couldn’t read this view. Pull to try again.';
+        default: {
+            const code = error?.code ?? null;
+            return code === VIEW_READ_CODES.queryRateLimited || code === VIEW_READ_CODES.queryTimeout
+                ? READ_CODE_COPY[code]
+                : 'Couldn’t read this view. Pull to try again.';
+        }
     }
 }
 
@@ -49,19 +90,51 @@ const LAYOUT_NAMES: Readonly<Record<string, string>> = {
     list: 'list',
 };
 
-/** A view the phone opens without its rows: an analytical table, or a layout the server reads later. */
+/** The button a view the phone doesn't show offers: the dataset on the web. */
+export const OPEN_ON_WEB = 'Open on the web';
+
+/** The web's page of a dataset, where its views open (the web has no path per view). */
+export const datasetWebPath = (datasetId: string) => `/data/datasets/${encodeURIComponent(datasetId)}`;
+
+/**
+ * A view the phone opens without its rows, with the web's button under it: an analytical table,
+ * or a layout the phone doesn't draw yet (list, board, calendar, gallery) or the server doesn't
+ * read. Not an error: the view is there, on the web.
+ */
 export function unavailableCopy(kind: ViewUnavailable, layout: string): { headline: string; line: string } {
     if (kind === 'analytical') {
         return {
-            headline: 'Not on the phone yet',
+            headline: 'Open this view on the web',
             line: 'Analytical tables open on the web for now.',
         };
     }
-    const name = LAYOUT_NAMES[layout] ?? 'this kind of';
+    const name = LAYOUT_NAMES[layout];
     return {
-        headline: 'Not on the phone yet',
-        line: `A ${name} view opens here once this server reads it. Open it on the web for now.`,
+        headline: 'Open this view on the web',
+        line: LIVE_LAYOUTS.includes(layout)
+            ? 'This server doesn’t send this view to the phone yet. It opens on the web.'
+            : name === undefined
+              ? 'The phone doesn’t show this kind of view yet. It opens on the web.'
+              : `The phone doesn’t show ${name} views yet. It opens on the web.`,
     };
+}
+
+/**
+ * A view's line in the dataset's list: who sees it, a draft, and "Opens on the web" for a layout
+ * the phone doesn't show (`readsLayout`, with the server's `layouts`).
+ */
+export function viewRowSubtitle(
+    view: Pick<ViewSummary, 'layout' | 'visibility' | 'hasDraft'>,
+    served: readonly string[] | undefined,
+    live = true,
+): string {
+    return [
+        view.visibility === 'personal' ? 'Only you' : 'Shared',
+        view.hasDraft ? 'Changed for you' : null,
+        live && !readsLayout(view.layout, served) ? 'Opens on the web' : null,
+    ]
+        .filter(Boolean)
+        .join(' · ');
 }
 
 const when = (at: number, timeZone?: string) =>
@@ -100,18 +173,25 @@ export function pageMore(read: Pick<ViewReadState, 'page' | 'more'>): PageMore {
     return read.page.next === null ? 'none' : 'more';
 }
 
-/** The line under the rows: how many show, and whether more come. */
-export function footerLine(rows: number, truncated: boolean, more: PageMore): string {
-    const count = `${rows.toLocaleString('en-US')} ${rows === 1 ? 'row' : 'rows'}`;
+/**
+ * The line under the rows: how many show, and whether more come. With the first page's `total`
+ * (the rows the filter matches) it says "100 of 240 rows"; without one, as before.
+ */
+export function footerLine(rows: number, truncated: boolean, more: PageMore, total?: number): string {
+    const plural = (n: number) => (n === 1 ? 'row' : 'rows');
+    const shown =
+        total !== undefined && total > rows
+            ? `${rows.toLocaleString('en-US')} of ${total.toLocaleString('en-US')} ${plural(total)}`
+            : `${rows.toLocaleString('en-US')} ${plural(rows)}`;
     switch (more) {
         case 'more':
-            return `${count}, more below`;
+            return `${shown}, more below`;
         case 'loading':
-            return `${count}, loading more…`;
+            return `${shown}, loading more…`;
         case 'failed':
-            return `${count}. Couldn’t load more.`;
+            return `${shown}. Couldn’t load more.`;
         default:
-            return truncated ? `${count}, more on the next read` : count;
+            return truncated ? `${shown}, more on the next read` : shown;
     }
 }
 

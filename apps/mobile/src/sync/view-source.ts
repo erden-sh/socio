@@ -40,8 +40,11 @@ import {
     viewIndexPage,
     type ViewIndexPage,
     type ViewIndexRequest,
+    VIEW_READ_CODES,
+    VIEW_WRITE_CODES,
     viewListResponse,
     type ViewListResponse,
+    type ViewReadCode,
     type ViewRow,
     viewRoutes,
     viewRowsPage,
@@ -172,28 +175,63 @@ export type FieldSave = Omit<FieldSettingsRequest, 'schema'>;
  *   `dataset-views` flag off: `flags.unavailable`);
  * - `gone`: a 404 the data routes coded (`dataspace.view_not_found`, a dataset the person
  *   no longer reads);
- * - `cursor-stale`: `409 cursor_stale`, the view changed since its first page: read it again
- *   from the top, its definition with it;
+ * - `cursor-stale`: `409 cursor_stale`, the view changed since its first page, or a cursor the
+ *   server didn't take (`dataspace.cursor_invalid`): read it again from the top, its definition
+ *   with it;
  * - `analytical`: `dataspace.view_analytical`, an analytical table's views read no rows yet;
- * - `invalid`: a 400 the read can't be sent as (`invalid`, a layout the server doesn't read yet);
+ * - `layout`: `dataspace.view_layout_unsupported`, a layout this server doesn't read yet;
+ * - `invalid`: a 400 the read can't be sent as (`invalid`, `dataspace.spec_problems`,
+ *   `dataspace.view_no_rowid`);
  * - `too-large`: a 413 (`dataspace.view_row_too_large`, `…view_index_incomplete`,
- *   `…view_key_too_long`);
+ *   `…view_key_too_long`, `…view_too_large`);
  * - `no-stamps`: an index of a table without a key (`dataspace.view_no_stamps`): read it again;
  * - `refused`: 403;
  * - `offline`: no answer at all;
- * - `failed`: anything else.
+ * - `failed`: anything else (the query limits among them: `dataspace.query_rate_limited`,
+ *   `dataspace.query_timeout`).
  */
 export type ViewSourceErrorKind =
     | 'not-served'
     | 'gone'
     | 'cursor-stale'
     | 'analytical'
+    | 'layout'
     | 'invalid'
     | 'too-large'
     | 'no-stamps'
     | 'refused'
     | 'offline'
     | 'failed';
+
+/**
+ * Every read code of the shared contract (`VIEW_READ_CODES`) and the kind a refused read with it
+ * is. A `Record` over the codes, so a code shared adds fails the app's typecheck until it is
+ * placed here (and worded: `READ_CODE_COPY`, src/shell/dataset-reads.ts).
+ */
+export const READ_CODE_KINDS: Readonly<Record<ViewReadCode, ViewSourceErrorKind>> = {
+    [VIEW_READ_CODES.flagsUnavailable]: 'not-served',
+    [VIEW_READ_CODES.datasetNotFound]: 'gone',
+    [VIEW_READ_CODES.tableMissing]: 'gone',
+    [VIEW_READ_CODES.viewNotFound]: 'gone',
+    [VIEW_READ_CODES.tokenUserOnly]: 'refused',
+    [VIEW_READ_CODES.viewAnalytical]: 'analytical',
+    [VIEW_READ_CODES.viewLayoutUnsupported]: 'layout',
+    [VIEW_READ_CODES.viewNoStamps]: 'no-stamps',
+    [VIEW_READ_CODES.viewNoRowid]: 'invalid',
+    [VIEW_READ_CODES.cursorInvalid]: 'cursor-stale',
+    [VIEW_READ_CODES.cursorStale]: 'cursor-stale',
+    [VIEW_READ_CODES.specProblems]: 'invalid',
+    [VIEW_READ_CODES.viewIndexIncomplete]: 'too-large',
+    [VIEW_READ_CODES.viewRowTooLarge]: 'too-large',
+    [VIEW_READ_CODES.viewKeyTooLong]: 'too-large',
+    [VIEW_READ_CODES.viewTooLarge]: 'too-large',
+    [VIEW_READ_CODES.queryRateLimited]: 'failed',
+    [VIEW_READ_CODES.queryTimeout]: 'failed',
+};
+
+/** Whether a code is one of the shared contract's read codes. */
+export const isReadCode = (code: string | null | undefined): code is ViewReadCode =>
+    typeof code === 'string' && Object.hasOwn(READ_CODE_KINDS, code);
 
 export class ViewSourceError extends Error {
     override name = 'ViewSourceError';
@@ -330,27 +368,28 @@ const NOT_SERVED = 'This server doesn’t serve dataset views yet.';
 /** The data routes' own codes: a 404 with one is the view or dataset gone, not the route. */
 const DATA_CODE = /^dataspace\./;
 
-/** What a refused read is, by its status and `code` alone (never the server's text). */
+/**
+ * What a refused read is, by its status and `code` alone (never the server's text): a shared read
+ * code by `READ_CODE_KINDS`, with a 404's `flags.unavailable` and any uncoded 404 not served, and a
+ * newer server's `dataspace.` 404 gone; otherwise by the status.
+ */
 export function readErrorOf(error: HttpError): ViewSourceError {
     const { status, code = null } = error;
+    const known = isReadCode(code) ? READ_CODE_KINDS[code] : null;
     const kind: ViewSourceErrorKind =
         status === 404
-            ? code !== null && DATA_CODE.test(code)
+            ? known === 'gone' || (known === null && code !== null && DATA_CODE.test(code))
                 ? 'gone'
                 : 'not-served'
-            : status === 409 && code === 'cursor_stale'
-              ? 'cursor-stale'
-              : code === 'dataspace.view_analytical'
-                ? 'analytical'
-                : code === 'dataspace.view_no_stamps'
-                  ? 'no-stamps'
-                  : status === 413
-                    ? 'too-large'
-                    : status === 400 && code === 'invalid'
-                      ? 'invalid'
-                      : status === 403
-                        ? 'refused'
-                        : 'failed';
+            : known !== null
+              ? known
+              : status === 413
+                ? 'too-large'
+                : status === 400 && code === VIEW_WRITE_CODES.invalid
+                  ? 'invalid'
+                  : status === 403
+                    ? 'refused'
+                    : 'failed';
     return new ViewSourceError(kind, kind === 'not-served' ? NOT_SERVED : error.message, status, code);
 }
 
@@ -371,7 +410,8 @@ export function refusedOf(status: number, body: unknown, retryAfter: string | nu
     const given = typeof parsed.code === 'string' && parsed.code !== '' ? parsed.code : null;
     // A 404 the view routes didn't code (`flags.unavailable`, the API's `api.not_found`) is a route
     // this server doesn't serve: cell edits and new rows come after step 8.
-    const notServed = status === 404 && (given === null || !(given === 'row_gone' || DATA_CODE.test(given)));
+    const notServed =
+        status === 404 && (given === null || !(given === VIEW_WRITE_CODES.rowGone || DATA_CODE.test(given)));
     const code =
         given !== null && !notServed
             ? given
@@ -558,7 +598,7 @@ export function createLiveViewSource({
                 },
             });
             if (isRefused(answer)) {
-                const conflict = conflictOf<ViewConflict>(answer, 'view_conflict', viewConflict);
+                const conflict = conflictOf<ViewConflict>(answer, VIEW_WRITE_CODES.viewConflict, viewConflict);
                 return conflict === null
                     ? answer
                     : 'found' in conflict
@@ -582,7 +622,7 @@ export function createLiveViewSource({
                 json: { schema: DATASET_VIEWS_SCHEMA, field: edit.field, from: edit.from ?? null, to: edit.to },
             });
             if (isRefused(answer)) {
-                const conflict = conflictOf<CellConflict>(answer, 'cell_conflict', cellConflict);
+                const conflict = conflictOf<CellConflict>(answer, VIEW_WRITE_CODES.cellConflict, cellConflict);
                 return conflict === null
                     ? answer
                     : 'found' in conflict
@@ -600,7 +640,7 @@ export function createLiveViewSource({
                 json: { schema: DATASET_VIEWS_SCHEMA, values, ...(createId === undefined ? {} : { createId }) },
             });
             if (isRefused(answer)) {
-                if (answer.status === 400 && answer.code === 'invalid') {
+                if (answer.status === 400 && answer.code === VIEW_WRITE_CODES.invalid) {
                     return parsed(invalidWrite, 400, answer.body, (invalid) => ({
                         outcome: 'invalid' as const,
                         invalid,
@@ -620,11 +660,11 @@ export function createLiveViewSource({
                 json: { ...save, schema: DATASET_VIEWS_SCHEMA },
             });
             if (isRefused(answer)) {
-                const conflict = conflictOf<FieldConflict>(answer, 'field_conflict', fieldConflict);
+                const conflict = conflictOf<FieldConflict>(answer, VIEW_WRITE_CODES.fieldConflict, fieldConflict);
                 if (conflict !== null) {
                     return 'found' in conflict ? { outcome: 'conflict', conflict: conflict.found } : conflict;
                 }
-                const inUse = conflictOf<OptionsInUse>(answer, 'options_in_use', optionsInUse);
+                const inUse = conflictOf<OptionsInUse>(answer, VIEW_WRITE_CODES.optionsInUse, optionsInUse);
                 if (inUse !== null) {
                     return 'found' in inUse ? { outcome: 'in-use', inUse: inUse.found } : inUse;
                 }
@@ -679,7 +719,7 @@ export function createLiveViewSource({
                     // Not the API's JSON: worded by its status.
                 }
                 const refused = refusedOf(response.status, body, response.headers.get('retry-after'));
-                if (response.status === 413 && refused.code === 'too_many_rows') {
+                if (response.status === 413 && refused.code === VIEW_WRITE_CODES.tooManyRows) {
                     return parsed(exportTooLarge, 413, body, (tooLarge) => ({
                         outcome: 'too-large' as const,
                         tooLarge,

@@ -2,7 +2,13 @@ import { type StaticScreenProps, useNavigation } from '@react-navigation/native'
 import { useEffect, useState } from 'react';
 import { Switch, View } from 'react-native';
 
-import type { FieldDisplay, ViewFile, ViewListResponse, WriteCell } from '@socio/shared/dataset-views/contract';
+import {
+    type FieldDisplay,
+    VIEW_WRITE_CODES,
+    type ViewFile,
+    type ViewListResponse,
+    type WriteCell,
+} from '@socio/shared/dataset-views/contract';
 import type { ViewDefinition } from '@socio/shared/dataset-views/definition';
 import { formatCell, isChecked } from '@socio/shared/dataset-views/format';
 import { MODULE_IDS } from '@socio/shared/modules';
@@ -13,12 +19,13 @@ import { randomId } from '../platform/crypto';
 import { editText, fieldEditor, parseEdit } from '../shell/dataset-view';
 import {
     createIdOf,
+    mayHaveSaved,
     missingRequired,
     newRowFields,
+    newRowRefusalCopy,
     newRowValues,
     problemsByField,
     REFUSAL_COPY,
-    refusalCopy,
     withFile,
     withoutFile,
 } from '../shell/dataset-writes';
@@ -42,7 +49,9 @@ import { StatusBanners } from './shell-parts';
 // system's date picker, files through the attach picker. Save in the bar is
 // `POST …/rows` with the values set and a `createId` made once per form, so
 // Save again after no answer (offline, a dropped connection) answers the row
-// the first one made rather than adding a second. Online only, never queued:
+// the first one made rather than adding a second (a 200 replay is success).
+// A replay's `row_gone` (that row deleted since) and `key_taken` have their
+// own lines (`newRowRefusalCopy`); after `row_gone` the form takes a new id. Online only, never queued:
 // the outbox kind waits for the live server. A 400's problems show
 // under their fields, `key_taken` under the key, anything else in words above.
 
@@ -82,7 +91,9 @@ function DatasetNewRow({ params }: { params: Params }) {
     const [saving, setSaving] = useState(false);
     const [files, setFiles] = useState<Record<string, ViewFile>>({});
     const [picking, setPicking] = useState<FieldDisplay | null>(null);
-    const [createId] = useState(() => createIdOf(randomId()));
+    const [createId, setCreateId] = useState(() => createIdOf(randomId()));
+    // An earlier Save got no clear answer: the server may hold the row, and the next Save is a replay.
+    const [replay, setReplay] = useState(false);
     const uploads = useDatasetUpload(source, params.datasetId);
 
     useEffect(() => {
@@ -156,17 +167,20 @@ function DatasetNewRow({ params }: { params: Params }) {
             setBanner(other.length > 0 ? other.join(' ') : REFUSAL_COPY.invalid);
             return;
         }
-        if (result.code === 'key_taken') {
+        if (result.code === VIEW_WRITE_CODES.keyTaken) {
             const key = loaded.list.fields.find((f) => f.isKey);
             if (key !== undefined) {
-                setErrors({ [key.field]: REFUSAL_COPY.key_taken });
+                setErrors({ [key.field]: REFUSAL_COPY[VIEW_WRITE_CODES.keyTaken] });
             }
         }
-        setBanner(
-            result.code === 'network'
-                ? `${REFUSAL_COPY.network} Your row isn’t saved yet; Save sends it again, once.`
-                : refusalCopy(result),
-        );
+        setBanner(newRowRefusalCopy(result, replay));
+        if (replay && result.code === VIEW_WRITE_CODES.rowGone) {
+            // The row that Save made is gone: the next Save adds a new one, under a new id.
+            setCreateId(createIdOf(randomId()));
+            setReplay(false);
+        } else if (mayHaveSaved(result)) {
+            setReplay(true);
+        }
     };
 
     useNativeBar({

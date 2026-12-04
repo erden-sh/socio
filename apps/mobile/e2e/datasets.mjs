@@ -18,6 +18,8 @@ export const BOOKING_ROWS = 240;
 export const DATASET_NAME = 'Room bookings';
 export const BOOKINGS_TABLE = 'bookings';
 export const SHARED_VIEW = 'Largest first';
+/** A board of the bookings by room: a layout the phone opens on the web (CB-469 wave A). */
+export const BOARD_VIEW = 'By room';
 
 const ROOMS = ['North', 'South', 'East', 'West'];
 const PEOPLE = ['Ada', 'Ben', 'Cy', 'Dee', 'Eve'];
@@ -135,10 +137,43 @@ export async function seedDatasets(server, ada, say) {
             },
         })
     ).json();
+    // A board needs a select to group by: the room becomes one (its values are the options' ids),
+    // then Ada shares a board of the bookings by room.
+    const room = await ada('PUT', `${base}/tables/${BOOKINGS_TABLE}/fields/room`, {
+        schema: 1,
+        kind: 'select',
+        label: 'Room',
+        settings: {
+            options: ROOMS.map((id, i) => ({ id, label: id, color: ['blue', 'green', 'orange', 'purple'][i] })),
+        },
+        baseVersion: 0,
+    });
+    if (!room.ok) {
+        throw new Error(`${server.letter}: the room field answered ${room.status}: ${await room.text()}`);
+    }
+    const board = await (
+        await ada('POST', views, {
+            schema: 1,
+            definition: {
+                schema: 1,
+                dataset: dataset.id,
+                table: BOOKINGS_TABLE,
+                name: BOARD_VIEW,
+                layout: 'board',
+                query: { sort: [{ field: 'amount', dir: 'desc' }] },
+                fields: [{ field: 'title' }, { field: 'room' }, { field: 'amount' }],
+                options: { groupField: 'room' },
+                visibility: 'dataset',
+            },
+        })
+    ).json();
+    if (typeof board?.view?.id !== 'string') {
+        throw new Error(`${server.letter}: the board view wasn't saved: ${JSON.stringify(board)}`);
+    }
     say(
-        `${server.letter}: dataset "${DATASET_NAME}" in "${server.space}" with ${rows.length} bookings; view "${SHARED_VIEW}" (${made.view.id})`,
+        `${server.letter}: dataset "${DATASET_NAME}" in "${server.space}" with ${rows.length} bookings; views "${SHARED_VIEW}" (${made.view.id}), "${BOARD_VIEW}" (${board.view.id})`,
     );
-    return { datasetId: dataset.id, viewId: made.view.id, token };
+    return { datasetId: dataset.id, viewId: made.view.id, boardViewId: board.view.id, token };
 }
 
 /**
@@ -149,7 +184,7 @@ export async function seedDatasets(server, ada, say) {
  * `POST /web/dataset-delete` deletes the dataset (the phone loses it: 404 dataset_not_found);
  * `GET /web/dataset` the dataset's ids.
  * @param {{ port: number }} server
- * @param {{ datasetId: string, viewId: string, token: string }} seeded
+ * @param {{ datasetId: string, viewId: string, boardViewId: string, token: string }} seeded
  * @param {(method: string, path: string, body?: unknown) => Promise<{ status: number, body: any }>} web webSession's caller
  */
 export function datasetControl(server, seeded, web) {

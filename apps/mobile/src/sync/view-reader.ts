@@ -1,6 +1,7 @@
 import {
     type RowLookup,
     sameJson,
+    VIEW_READ_CODES,
     VIEW_READ_LIMITS,
     type ViewDefinitionResponse,
     type ViewFile,
@@ -32,15 +33,28 @@ import { type TableRef, type ViewSource, ViewSourceError, viewUrls } from './vie
 // - **Paging** follows the signed keyset cursor (`next`) a page at a time,
 //   appending; a cursor the view outlived (`409 cursor_stale`) reopens the
 //   view and its rows together, from the top.
-// - Servers at step 8 read rows of the table layout only (`LIVE_LAYOUTS`), and
-//   of no analytical table: those open with their definition and say so,
-//   rather than ask for rows the server refuses.
+// - The phone draws the table layout only (`LIVE_LAYOUTS`), and reads rows of
+//   no analytical table, nor of a layout the server's list doesn't name in
+//   `layouts`: those open with their definition and "Open this view on the
+//   web", rather than ask for rows the server refuses. A rows read the server
+//   answers `400 dataspace.view_layout_unsupported` opens the same way.
 // No React Native: tests/sync runs it under Node.
 
-/** The layouts whose rows a workspace serves (step 8: the table). The fixtures read every one. */
+/**
+ * The layouts the phone draws from a workspace's rows (the table; the others are later waves). The
+ * fixtures read every one.
+ */
 export const LIVE_LAYOUTS: readonly string[] = ['table'];
 
-/** Why a view's rows aren't read on the phone: an analytical table, or a layout the server doesn't read yet. */
+/**
+ * Whether the phone reads a layout's rows from a workspace: one it draws (`LIVE_LAYOUTS`) that the
+ * server serves (`ViewListResponse.layouts`; a server before that list serves the table).
+ */
+export function readsLayout(layout: string, served: readonly string[] | undefined): boolean {
+    return LIVE_LAYOUTS.includes(layout) && (served === undefined || served.includes(layout));
+}
+
+/** Why a view's rows aren't read on the phone: an analytical table, or a layout it can't draw or the server can't read. */
 export type ViewUnavailable = 'analytical' | 'layout';
 
 export interface ViewReadState {
@@ -161,7 +175,7 @@ export function sameVersion(answer: { readonly viewVersion: number }, expected: 
 }
 
 /** The view's own 404: the view was deleted, the dataset still reads. */
-const VIEW_GONE = 'dataspace.view_not_found';
+const VIEW_GONE = VIEW_READ_CODES.viewNotFound;
 /** The code of a stored copy dropped under an open reader (its Space or dataset lost). */
 export const COPY_DROPPED = 'view_pages_dropped';
 
@@ -171,6 +185,24 @@ export const COPY_DROPPED = 'view_pages_dropped';
  */
 export const lostDataset = (error: Pick<ViewSourceError, 'kind' | 'code'>) =>
     error.kind === 'refused' || (error.kind === 'gone' && error.code !== VIEW_GONE);
+
+/**
+ * A reconciled page's `total` (the rows the filter matches, first page only): a fresh first page's
+ * as it came; a stored one's only while the reconcile read to the end, where it is the rows held,
+ * else left out (rows may have come or gone past the copy), so the screen says "more" rather than
+ * an old count.
+ */
+export function withTotal(
+    meta: ViewRowsPage,
+    fresh: boolean,
+    reconciled: { readonly rows: readonly ViewRow[]; readonly next: string | null },
+): ViewRowsPage {
+    if (fresh || meta.total === undefined) {
+        return meta;
+    }
+    const { total: _stale, ...rest } = meta;
+    return reconciled.next === null ? { ...rest, total: reconciled.rows.length } : rest;
+}
 
 /** Rows the same as keyed: one key per group (a multi-value row comes once per group). */
 const rowId = (row: ViewRow) => `${row.group ?? ''}\u0000${row.key}`;
@@ -203,7 +235,7 @@ export function laterRequest(first: ViewRowsRequest, cursor: string): ViewRowsRe
 /** Whether a view's rows are read here: an analytical table's aren't, nor a layout the server can't read. */
 export function unavailableOf(
     source: Pick<ViewSource, 'live'>,
-    list: Pick<ViewListResponse, 'table'>,
+    list: Pick<ViewListResponse, 'table' | 'layouts'>,
     view: Pick<ViewDefinition, 'layout'>,
 ): ViewUnavailable | null {
     if (!source.live) {
@@ -212,7 +244,7 @@ export function unavailableOf(
     if (list.table.analytical) {
         return 'analytical';
     }
-    return LIVE_LAYOUTS.includes(view.layout) ? null : 'layout';
+    return readsLayout(view.layout, list.layouts) ? null : 'layout';
 }
 
 /**
@@ -434,9 +466,33 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
         set({ viewId: head.viewId, list: head.list, definition: head.definition, ...change });
     }
 
+    /**
+     * A rows or index read the server refused for the view's layout (`400
+     * dataspace.view_layout_unsupported`): the view opens with its head, on the web for its rows,
+     * as one whose layout the list leaves out does. True when it was that refusal.
+     */
+    function layoutRefused(mine: number, head: Head, error: unknown): boolean {
+        if (!(error instanceof ViewSourceError) || error.kind !== 'layout') {
+            return false;
+        }
+        if (mine === run) {
+            request = null;
+            publish(head, { page: null, from: 'live', opening: false, unavailable: 'layout', error: null });
+        }
+        return true;
+    }
+
     /** The first page, from the server, shown with its head. */
     async function readFirst(mine: number, head: Head, first: ViewRowsRequest) {
-        const page = await source.rows(ref, head.viewId, first);
+        let page: ViewRowsPage;
+        try {
+            page = await source.rows(ref, head.viewId, first);
+        } catch (error) {
+            if (layoutRefused(mine, head, error)) {
+                return;
+            }
+            throw error;
+        }
         sameVersion(page, head.definition.view.version);
         if (mine === run) {
             request = first;
@@ -485,6 +541,9 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
             result = await reconcileRows(source, ref, viewId, first, stored.page.rows, definition.view.version);
         } catch (error) {
             const failed = asError(error);
+            if (layoutRefused(mine, head, failed)) {
+                return;
+            }
             // An index the server can't give (no stamps, too long a key): read the view again.
             if (failed.kind === 'no-stamps' || failed.kind === 'too-large') {
                 await readFirst(mine, head, first);
@@ -529,7 +588,7 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
         publish(head, {
             unavailable: null,
             page: {
-                ...meta,
+                ...withTotal(meta, aggregates, result),
                 rows: result.rows,
                 next: result.next,
                 datasetToken: result.datasetToken ?? meta.datasetToken,
@@ -580,8 +639,10 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
             pages?.drop(ref, state.viewId).catch(onError);
             set({ page: null, from: 'none', storedAt: null });
         }
-        if (failed.kind === 'analytical') {
-            set({ opening: false, unavailable: 'analytical', page: null, error: null });
+        if (failed.kind === 'analytical' || failed.kind === 'layout') {
+            // Not an error: the view opens with its definition, on the web for its rows.
+            request = null;
+            set({ opening: false, unavailable: failed.kind, page: null, error: null });
             return;
         }
         // A stored copy stays shown, with its time, whatever the read said (offline, the server away);
@@ -748,8 +809,14 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
                     await reload();
                     return;
                 }
-                if (lostDataset(failed) || failed.kind === 'gone') {
-                    // Access lost, or the view deleted, past the first page: the same as on it.
+                if (
+                    lostDataset(failed) ||
+                    failed.kind === 'gone' ||
+                    failed.kind === 'layout' ||
+                    failed.kind === 'analytical'
+                ) {
+                    // Access lost, the view deleted, or its layout refused, past the first page: the
+                    // same as on it (a refused layout opens on the web, with no rows).
                     set({ more: 'idle' });
                     await failedRun(mine, failed);
                     return;

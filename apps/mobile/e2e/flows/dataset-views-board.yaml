@@ -1,0 +1,46 @@
+# After dataset-views.yaml, workspace A still up (CB-469 wave A): the phone
+# draws the table layout only, so the dataset's list marks Ada's board "By
+# room" as one that opens on the web, and opening it shows "Open this view on
+# the web" with its button, not an error and no rows. Back on the list, the
+# shared table view opens as before, where dataset-views-revoked.yaml goes on.
+appId: ${APP_ID}
+name: dataset-views-board
+---
+- runFlow: common/back.yaml
+- extendedWaitUntil:
+    visible:
+      text: '.*By room.*'
+    timeout: 30000
+# The view's row says it (iOS reads the row by its own label, so only Android's text is checked).
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - assertVisible:
+          text: '.*Opens on the web.*'
+- takeScreenshot: dataset-views-board-list
+- tapOn:
+    text: '.*By room.*'
+- extendedWaitUntil:
+    visible:
+      id: dataset-view-unavailable
+    timeout: 30000
+- assertVisible: 'Open this view on the web'
+- assertVisible:
+    id: dataset-view-open-web
+- assertNotVisible:
+    id: dataset-view-error
+- assertNotVisible:
+    id: dataset-table
+- takeScreenshot: dataset-views-board-web
+- runFlow: common/back.yaml
+- extendedWaitUntil:
+    visible:
+      text: '.*Largest first.*'
+    timeout: 30000
+- tapOn:
+    text: '.*Largest first.*'
+- extendedWaitUntil:
+    visible:
+      id: dataset-table
+    timeout: 30000
