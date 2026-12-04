@@ -5,13 +5,41 @@ import { createRoot, type Root } from 'react-dom/client';
 import { getI18n } from 'react-i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { BarChart, LineChart } from '@socio/plugin-ui/blocks';
-import { bookingsBySpace, membersByMonth, revenueByWeek, salesByMonth } from '@socio/shared/dashboards/fixtures';
+import {
+    BarChart,
+    Callout,
+    ChecksCard,
+    DataTable,
+    LineChart,
+    Notes,
+    StatTile,
+    StatusPill,
+    TextBlock,
+    Tiles,
+} from '@socio/plugin-ui/blocks';
+import {
+    bookingsBySpace,
+    bookingsChecks,
+    membersByMonth,
+    occupancyTile,
+    payoutsByWeek,
+    payoutsTile,
+    revenueByWeek,
+    salesByMonth,
+    salesByRegion,
+    salesChecks,
+    salesSpark,
+    salesThisMonth,
+    salesTiles,
+    truncatedTable,
+    westByCategory,
+} from '@socio/shared/dashboards/fixtures';
 import { activeLocale, setActiveLocale } from '@socio/shared/locale';
 
-// Dashboard blocks (CB-452): every chart in each of its states passes axe
+// Dashboard blocks (CB-452): every block in each of its states passes axe
 // in light and dark; charts move a tooltip by keyboard and read it out;
-// a Chart/Table switch shows the same figures; stacked bars are patterned.
+// a Chart/Table switch shows the same figures; stacked bars are patterned;
+// tables open their detail; text binds figures as text, never Markdown.
 // jsdom computes no colors, so color contrast is theme-contrast.test.ts's.
 
 declare global {
@@ -56,7 +84,39 @@ const channels = [
     { column: 'in_store', label: 'In store' },
     { column: 'wholesale', label: 'Wholesale' },
 ];
+const regionColumns = [
+    { column: 'orders', label: 'Orders' },
+    { column: 'net', label: 'Net sales' },
+    { column: 'net', label: 'vs previous year', show: 'change' as const, comparison: 'net:previous_year' },
+    { column: 'net', label: 'Share', show: 'share' as const },
+];
+
 const every: [string, ReactNode][] = [
+    [
+        'tiles',
+        <Tiles
+            key="t"
+            label="Key figures"
+            tiles={[
+                {
+                    label: 'Net sales',
+                    result: salesTiles,
+                    measure: 'net',
+                    comparison: 'net:previous_year',
+                    comparisonLabel: 'vs previous year',
+                    highlight: true,
+                    spark: { result: salesSpark, measure: 'net' },
+                },
+                { label: 'December', result: salesThisMonth, measure: 'net' },
+                { label: 'Payouts', result: payoutsTile, measure: 'payouts', unverified: true },
+                { label: 'Cash', result: payoutsTile, measure: 'payouts', warning: { mark: 'Below target' } },
+                { label: 'Ledger', measure: 'x', state: { status: 'no-access', source: 'Ledger' } },
+                { label: 'Refunds', measure: 'x', state: { status: 'empty' } },
+                { label: 'Invoices', measure: 'x', state: { status: 'error', onRetry: () => undefined } },
+                { label: 'Bookings', measure: 'x', state: { status: 'loading' } },
+            ]}
+        />,
+    ],
     [
         'bar chart',
         <BarChart
@@ -103,6 +163,63 @@ const every: [string, ReactNode][] = [
         'chart empty',
         <BarChart key="ce" title="Empty" result={{ ...membersByMonth, rows: [] }} {...months} series={channels} />,
     ],
+    [
+        'table with detail',
+        <DataTable
+            key="d"
+            title="Sales by region"
+            result={salesByRegion}
+            label={{ column: 'region', label: 'Region' }}
+            columns={regionColumns}
+            loadDetail={() => Promise.resolve(westByCategory)}
+        />,
+    ],
+    [
+        'table with unverified figures',
+        <DataTable
+            key="u"
+            title="Payouts by week"
+            result={payoutsByWeek}
+            label={{ column: 'week', label: 'Week of', bucket: 'week' }}
+            columns={[{ column: 'payout', label: 'Payout' }]}
+        />,
+    ],
+    [
+        'table cut short',
+        <DataTable
+            key="ts"
+            title="Cut short"
+            result={truncatedTable}
+            label={{ column: 'region', label: 'Region' }}
+            columns={regionColumns.slice(0, 2)}
+        />,
+    ],
+    [
+        'table without access',
+        <DataTable
+            key="tn"
+            title="Ledger"
+            label={{ column: 'a', label: 'Account' }}
+            columns={[]}
+            state={{ status: 'no-access', source: 'Ledger' }}
+        />,
+    ],
+    ['checks', <ChecksCard key="c" checks={bookingsChecks} gaps={['14 bookings had no end time.']} now={0} />],
+    [
+        'status pills',
+        [<StatusPill key="p1" checks={salesChecks} href="#c" />, <StatusPill key="p2" checks={bookingsChecks} />],
+    ],
+    [
+        'text, callouts and notes',
+        [
+            <TextBlock key="x" label="Summary" text="Net sales are {{ net }}." bindings={{ net: '$1,418,240' }}>
+                <Notes text="- Net sales are charges less refunds." />
+            </TextBlock>,
+            <Callout key="ci" tone="info" lead="Old figures." text="Imported once." />,
+            <Callout key="cw" tone="warning" lead="Payouts don’t match." text="See the check." />,
+            <Callout key="cs" tone="success" lead="Reconciled." />,
+        ],
+    ],
 ];
 
 describe.each(['light', 'dark'])('in %s', (scheme) => {
@@ -110,7 +227,7 @@ describe.each(['light', 'dark'])('in %s', (scheme) => {
         document.documentElement.classList.toggle('dark', scheme === 'dark');
         const view = render(node);
         await act(async () => undefined);
-        expect(view.querySelector('.data-block')).not.toBeNull();
+        expect(view.querySelector('.data-block, .status-pill')).not.toBeNull();
         expect(await axeViolations(view)).toEqual([]);
     });
 });
@@ -481,5 +598,192 @@ describe('charts', () => {
         expect(retry).toHaveBeenCalledOnce();
         render(<BarChart title="Loading" {...months} series={channels} state={{ status: 'loading' }} />);
         expect(host.querySelector('[aria-busy="true"]')!.textContent).toContain('Loading…');
+    });
+});
+
+describe('tiles', () => {
+    it('says the change with an arrow, a word and the comparison, colored by whether it is good', () => {
+        const view = render(
+            <StatTile
+                label="Net sales"
+                result={salesTiles}
+                measure="net"
+                comparison="net:previous_year"
+                comparisonLabel="vs previous year"
+                showPrevious
+            />,
+        );
+        expect(view.querySelector('.tile-value')!.textContent).toBe('$1,418,240');
+        expect(view.querySelector('.tile-line')!.textContent).toBe('Up8.6%vs previous year($1,305,910)');
+        expect(view.querySelector('.tile-delta')!.getAttribute('data-tone')).toBe('good');
+        render(
+            <StatTile label="Refunds" result={salesTiles} measure="net" comparison="net:previous_year" better="down" />,
+        );
+        expect(host.querySelector('.tile-delta')!.getAttribute('data-tone')).toBe('bad');
+    });
+
+    it('reads a percent’s change in points, and marks partial, unverified and checked figures with words', () => {
+        const view = render(
+            <StatTile
+                label="Occupancy"
+                result={occupancyTile}
+                measure="occupancy"
+                comparison="occupancy:previous_quarter"
+            />,
+        );
+        expect(view.querySelector('.tile-line')!.textContent).toBe('Down2.1 pts');
+        render(<StatTile label="December" result={salesThisMonth} measure="net" />);
+        expect(host.querySelector('.tile-label')!.textContent).toBe('DecemberPartial');
+        render(<StatTile label="Payouts" result={payoutsTile} measure="payouts" unverified />);
+        expect(host.querySelector('[data-unverified]')!.textContent).toBe(
+            'PayoutsUnverified$188,950Left out of totals until checks pass',
+        );
+        render(<StatTile label="Ledger" measure="x" state={{ status: 'no-access', source: 'Ledger' }} />);
+        expect(host.textContent).toBe('LedgerYou don’t have access to Ledger');
+    });
+});
+
+describe('tables', () => {
+    it('totals with the database’s figures, shows shares and changes, and opens a row’s detail', async () => {
+        const load = vi.fn(() => Promise.resolve(westByCategory));
+        const kept = vi.fn();
+        const view = render(
+            <DataTable
+                title="Sales by region"
+                result={salesByRegion}
+                label={{ column: 'region', label: 'Region' }}
+                columns={regionColumns}
+                loadDetail={load}
+                onExpandedChange={kept}
+            />,
+        );
+        const cells = (row: Element) => [...row.children].map((cell) => cell.textContent);
+        const body = () => [...view.querySelectorAll('tbody tr')];
+        expect(cells(body()[0]!)).toEqual(['Northeast', '5,412', '$431,060', '+11.2%', '30.4%']);
+        expect(cells(body()[2]!)[3]).toBe('−2.4%');
+        expect(cells(body().at(-1)!)).toEqual(['Total', '18,204', '$1,418,240', '+7.8%', '']);
+        const west = view.querySelectorAll<HTMLButtonElement>('button.block-fold')[3]!;
+        expect(west.getAttribute('aria-expanded')).toBe('false');
+        await act(async () => west.click());
+        expect(west.getAttribute('aria-expanded')).toBe('true');
+        expect(load).toHaveBeenCalledWith(salesByRegion.rows[3]);
+        expect(kept).toHaveBeenCalledWith(['West']);
+        const detail = body().filter((row) => row.hasAttribute('data-detail'));
+        expect(detail.map((row) => cells(row).slice(0, 3))).toEqual([
+            ['Furniture', '1,302', '$171,240'],
+            ['Lighting', '1,488', '$98,310'],
+            ['Textiles', '1,316', '$66,330'],
+        ]);
+        expect(document.getElementById(west.getAttribute('aria-controls')!)).toBe(detail[0]);
+    });
+
+    it('loads the detail of rows the host kept open, and offers to try again when it fails', async () => {
+        const load = vi.fn(() => Promise.reject(new Error('down')));
+        const view = render(
+            <DataTable
+                title="Regions"
+                result={salesByRegion}
+                label={{ column: 'region', label: 'Region' }}
+                columns={regionColumns.slice(0, 2)}
+                loadDetail={load}
+                expanded={['Midwest']}
+            />,
+        );
+        await act(async () => undefined);
+        expect(load).toHaveBeenCalledOnce();
+        expect(view.querySelector('tr[data-detail] [role="alert"]')!.textContent).toContain(
+            'Couldn’t load this figure',
+        );
+    });
+
+    it('marks the partial row and shows unverified figures on their own row under the total', () => {
+        const view = render(
+            <DataTable
+                title="Payouts"
+                result={payoutsByWeek}
+                label={{ column: 'week', label: 'Week of', bucket: 'week' }}
+                columns={[{ column: 'payout', label: 'Payout' }]}
+            />,
+        );
+        const rows = [...view.querySelectorAll('tbody tr')].map((row) => row.textContent);
+        expect(rows[4]).toBe('Nov 30, 2026Partial$3,026');
+        expect(rows.slice(-2)).toEqual(['Total$71,414', 'Unverified, not in total$2,310']);
+        render(
+            <DataTable
+                title="Cut"
+                result={truncatedTable}
+                label={{ column: 'region', label: 'Region' }}
+                columns={[]}
+            />,
+        );
+        expect(host.querySelector('[data-slot="block-truncated"]')!.textContent).toBe(
+            'Showing the first 3 rows. Totals count every row.',
+        );
+    });
+});
+
+describe('checks', () => {
+    it('gives every check a word for its icon, its figures, or why it can’t run', () => {
+        const view = render(
+            <ChecksCard
+                checks={bookingsChecks}
+                gaps={['14 bookings had no end time.']}
+                now={bookingsChecks[0]!.at + 4 * 60_000}
+                format={{ kind: 'currency', currency: 'USD' }}
+            />,
+        );
+        expect(view.querySelector('.block-description')!.textContent).toBe('Checked 4 minutes ago');
+        expect([...view.querySelectorAll('.block-checks li')].map((li) => li.textContent)).toEqual([
+            'Failed:Payouts match charges$71,420 and $69,110. Difference $2,310, over the $100 allowed.',
+            'Passed:Every booking has a space1,126 rows checked, 0 unmatched.',
+            'Can’t run:Invoices match the ledgerYou don’t have access to Ledger, so this check can’t run for you.',
+        ]);
+        expect(view.querySelector('.block-gaps')!.textContent).toBe('Known gaps14 bookings had no end time.');
+    });
+
+    it('sums up the worst state in the status pill', () => {
+        const pill = (checks: { status: 'pass' | 'fail' | 'unknown' }[]) => {
+            render(<StatusPill checks={checks} href="#checks" />);
+            return host.querySelector('.status-pill')!.textContent;
+        };
+        expect(pill([{ status: 'pass' }, { status: 'pass' }])).toBe('All checks pass');
+        expect(pill([{ status: 'fail' }, { status: 'unknown' }, { status: 'fail' }])).toBe('2 checks failing');
+        expect(pill([{ status: 'unknown' }, { status: 'pass' }])).toBe('1 check can’t run');
+        expect(host.querySelector('a.status-pill')!.getAttribute('href')).toBe('#checks');
+    });
+});
+
+describe('text', () => {
+    it('binds figures as bold text, never as Markdown or HTML, and keeps only safe links', () => {
+        const view = render(
+            <TextBlock
+                text={
+                    'Net is {{ net }}. <b>raw</b> [safe](https://example.com/a) [bad](javascript:alert(1)) [plain](http://example.com) ![x](https://example.com/x.png) [in](/spaces/1)'
+                }
+                bindings={{ net: '**$5** <i>x</i>' }}
+            />,
+        );
+        const bound = view.querySelector('strong.bound')!;
+        expect(bound.textContent).toBe('**$5** <i>x</i>');
+        expect(bound.children).toHaveLength(0);
+        expect(view.querySelector('b, img, i')).toBeNull();
+        expect([...view.querySelectorAll('a')].map((a) => a.getAttribute('href'))).toEqual([
+            'https://example.com/a',
+            '/spaces/1',
+        ]);
+        render(<TextBlock text="A {{ missing }} value." />);
+        expect(host.querySelector('strong.bound')!.textContent).toBe('—');
+    });
+
+    it('starts a callout with a word for its icon and a bold first sentence, and folds the notes', () => {
+        const view = render(
+            <Callout tone="warning" lead="Payouts don’t match." text="Unverified until **they** match." />,
+        );
+        expect(view.querySelector('.block-callout[role="note"]')!.textContent).toBe(
+            'Warning: Payouts don’t match. Unverified until they match.',
+        );
+        render(<Notes text="Built from charges." />);
+        expect(host.querySelector('details summary')!.textContent).toBe('How these numbers are built');
+        expect(host.querySelector('details')!.open).toBe(false);
     });
 });

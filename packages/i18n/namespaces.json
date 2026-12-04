@@ -57,7 +57,7 @@
     },
     "blocks": {
         "label": "Dashboards · Blocks",
-        "where": "The parts of a dashboard that show figures: bar and line charts with their tooltip, legend and Chart/Table switch, and what a block shows while it loads, fails, is empty or is cut short."
+        "where": "The parts of a dashboard that show figures: number tiles, bar and line charts with their tooltip and Chart/Table switch, tables with totals, the data checks card and its status pill, callouts, and the folded notes on how the numbers are built."
     },
     "charts": {
         "label": "Charts · Descriptions",

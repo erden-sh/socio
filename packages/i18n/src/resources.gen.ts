@@ -1249,6 +1249,17 @@ export interface EnglishResources {
         mark: {
             partial: 'Partial';
             unverified: 'Unverified';
+            checked: 'Checked';
+            error: 'Error';
+        };
+        tile: {
+            empty: 'No figures in this period';
+            'unverified-line': 'Left out of totals until checks pass';
+            direction: 'Change';
+            direction_up: 'Up';
+            direction_down: 'Down';
+            direction_flat: 'No change';
+            points: '{{value, number(maximumFractionDigits: 1)}} pts';
         };
         chart: {
             total: 'Total';
@@ -1262,6 +1273,52 @@ export interface EnglishResources {
             partial: '* {{label}} is partial';
             'partial-days_one': '* {{label}} is partial ({{done, number}} of {{count, number}} day)';
             'partial-days_other': '* {{label}} is partial ({{done, number}} of {{count, number}} days)';
+        };
+        table: {
+            total: 'Total';
+            excluded: 'Unverified, not in total';
+        };
+        checks: {
+            title: 'Data confidence';
+            checked: 'Checked';
+            checked_now: 'Checked just now';
+            checked_minutes_one: 'Checked {{count, number}} minute ago';
+            checked_minutes_other: 'Checked {{count, number}} minutes ago';
+            checked_hours_one: 'Checked {{count, number}} hour ago';
+            checked_hours_other: 'Checked {{count, number}} hours ago';
+            checked_days_one: 'Checked {{count, number}} day ago';
+            checked_days_other: 'Checked {{count, number}} days ago';
+            none: 'No checks yet';
+            status: 'Status:';
+            status_pass: 'Passed:';
+            status_fail: 'Failed:';
+            status_unknown: 'Can’t run:';
+            'cant-run': 'This check couldn’t run.';
+            compare: '<b>{{left}}</b> and <b>{{right}}</b>. Difference <b>{{difference}}</b>.';
+            compare_within: '<b>{{left}}</b> and <b>{{right}}</b>. Difference <b>{{difference}}</b>, within the <b>{{tolerance}}</b> allowed.';
+            compare_over: '<b>{{left}}</b> and <b>{{right}}</b>. Difference <b>{{difference}}</b>, over the <b>{{tolerance}}</b> allowed.';
+            count_one: '<b>{{count, number}}</b> row checked, <b>{{unmatched, number}}</b> unmatched.';
+            count_other: '<b>{{count, number}}</b> rows checked, <b>{{unmatched, number}}</b> unmatched.';
+            gaps: 'Known gaps';
+        };
+        pill: {
+            status_one: '{{count, number}} check';
+            status_other: '{{count, number}} checks';
+            status_pass_one: 'All checks pass';
+            status_pass_other: 'All checks pass';
+            status_fail_one: '{{count, number}} check failing';
+            status_fail_other: '{{count, number}} checks failing';
+            status_unknown_one: '{{count, number}} check can’t run';
+            status_unknown_other: '{{count, number}} checks can’t run';
+        };
+        callout: {
+            tone: 'Note:';
+            tone_info: 'Note:';
+            tone_warning: 'Warning:';
+            tone_success: 'Done:';
+        };
+        notes: {
+            summary: 'How these numbers are built';
         };
     };
     charts: {
