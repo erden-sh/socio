@@ -1,0 +1,17 @@
+# Brings the Review button of the page review just asked for into view: the card's button,
+# `chat-card-<call>-review` (screens/chat.tsx, chat-cards.tsx), there while the review waits. The card
+# comes in under the message just sent; on Android, once the keyboard is hidden, it can sit below the
+# transcript's end, under the composer, so the flow scrolls down to it. The flow then taps it by that id.
+appId: ${APP_ID}
+name: show-review
+---
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: 'chat-card-.*-review'
+    direction: DOWN
+    timeout: 60000

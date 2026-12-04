@@ -59,18 +59,11 @@ name: a3-tour
     visible:
       id: memory-edit-text
     timeout: 10000
-- tapOn:
-    id: memory-edit-text
-# iOS puts the cursor where the tap lands: a triple tap selects the paragraph first.
+# The memory's text replaced as a whole (a tap puts the cursor where it lands).
 - runFlow:
-    when:
-      platform: iOS
-    commands:
-      - tapOn:
-          id: memory-edit-text
-          repeat: 3
-          delay: 80
-- eraseText: 120
+    file: common/clear-field.yaml
+    env:
+      ID: memory-edit-text
 - inputText: 'XB3: Ada reviews the board on Mondays.'
 - extendedWaitUntil:
     visible:

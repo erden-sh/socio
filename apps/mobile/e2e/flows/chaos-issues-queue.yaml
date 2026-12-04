@@ -142,8 +142,13 @@ name: chaos-issues-queue
     env:
       OUTBOX: 'Outbox: (queued 5 · inflight 0 · unknown 0|queued 4 · inflight 0 · unknown 1|queued 3 · inflight 0 · unknown 2|queued 2 · inflight 0 · unknown 3|queued 1 · inflight 0 · unknown 4|queued 0 · inflight 0 · unknown 5) · held 0 · sent 0 · unsent 0'
       SHOT: chaos-issues-cleared
-# Reopened cold after the clear, still offline: the five still wait, none sent or refused.
+# Reopened cold after the clear, still offline: the five still wait, none sent or refused. The
+# link to Diagnostics goes once the app shows a screen: one sent while it starts is lost on Android.
 - runFlow: common/open.yaml
+- extendedWaitUntil:
+    visible:
+      id: '[a-z-]+-screen'
+    timeout: 180000
 - runFlow:
     file: common/outbox-line.yaml
     env:

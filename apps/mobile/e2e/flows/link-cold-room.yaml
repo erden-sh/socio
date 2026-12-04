@@ -11,6 +11,10 @@
 # tap once (socio-push's takeLaunchTap) and opens the room in the Chats tab, in
 # place of the kept chat, so Back leads to the chat list.
 # The real tap, through FCM, is a check of its own.
+# Debug builds only: the debug hook is the debug build type's DebugPushReceiver
+# (modules/socio-push/android/src/debug), which a release APK doesn't have.
+# There debug-push.mjs exits 3 ("only in a debug build"), and nothing reaches
+# the shade: skip this flow on a release build.
 appId: ${APP_ID}
 name: link-cold-room
 ---

@@ -136,6 +136,20 @@ export async function fakeTelegramAt(root) {
 }
 
 /**
+ * A message's text as its reader sees it: a quoted-printable message (the server's emails are, since
+ * they carry the person's language) with its soft line breaks joined and each `=XX` decoded as UTF-8,
+ * so the code link reads `code=ABCDEFGH`, not `code=3DABCDEFGH`. Any other message is as it is.
+ * @param {string} text
+ */
+export function mailText(text) {
+    if (!/^Content-Transfer-Encoding:\s*quoted-printable\s*$/im.test(text)) {
+        return text;
+    }
+    const joined = text.replace(/=\r?\n/g, '');
+    return joined.replace(/(?:=[0-9A-F]{2})+/g, (run) => Buffer.from(run.replaceAll('=', ''), 'hex').toString('utf8'));
+}
+
+/**
  * The sign-in code in a message: the code link's `code=` (`…/c#code=…&ws=…`),
  * else the first 8-symbol code with or without its dash. Null with none.
  * @param {string} text
@@ -304,7 +318,10 @@ export function socialCodeIn(text) {
  */
 export function outbox(sink, telegram) {
     return {
-        mail: sink.mail.map((entry) => ({ ...entry, code: codeIn(entry.text), socialCode: socialCodeIn(entry.text) })),
+        mail: sink.mail.map((entry) => {
+            const text = mailText(entry.text);
+            return { ...entry, code: codeIn(text), socialCode: socialCodeIn(text) };
+        }),
         telegram: (telegram?.calls ?? [])
             .filter((call) => call.method === 'sendMessage')
             .map((call) => {
