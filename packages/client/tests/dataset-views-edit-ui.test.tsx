@@ -979,3 +979,28 @@ it('exports again once a reset settles a draft that could not be saved', async (
     await until(() => calls.some((c) => c.path.endsWith('/export.csv')), 'the export');
     clicked.mockRestore();
 });
+
+it('keeps a new row’s try locked through a refusal after a lost answer, until the server settles it', async () => {
+    await openView();
+    const form = await openForm();
+    type(form.querySelector<HTMLInputElement>('[aria-label="Id (required)"]')!, 'k6');
+    type(form.querySelector<HTMLInputElement>('[aria-label="Title (required)"]')!, 'Lost');
+    replies[`POST ${ROWS}/rows`] = [
+        'offline',
+        { status: 503, body: { error: 'Busy.', code: 'unavailable' } },
+        { status: 200, body: written(row(6, { title: 'Lost' })) },
+    ];
+    click(button('Add row', form)!);
+    await until(() => !!button('Try again', form), 'the retry');
+    click(button('Try again', form)!);
+    await until(() => calls.filter((c) => c.method === 'POST' && c.path === `${ROWS}/rows`).length === 2, 'refused');
+    await settle();
+    // Still unsettled: locked, the same values next.
+    expect(form.querySelector('fieldset')!.disabled).toBe(true);
+    expect(button('Try again', form)).toBeDefined();
+    click(button('Try again', form)!);
+    await until(() => !document.querySelector('[data-slot="new-row"]'), 'closed');
+    const sent = calls.filter((c) => c.method === 'POST' && c.path === `${ROWS}/rows`).map((c) => c.body);
+    expect(sent[2]).toEqual(sent[0]);
+    expect(sent[1]).toEqual(sent[0]);
+});

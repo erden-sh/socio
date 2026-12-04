@@ -146,7 +146,7 @@ export function NewRowDialog({
         // that, so the server's replay answers it, or it is made now; never other values
         // under the same create id (a correction would be lost to the replay).
         if (unsent) {
-            await send(unsent);
+            await send(unsent, true);
             return;
         }
         const values: Record<string, WriteCell> = {};
@@ -179,14 +179,20 @@ export function NewRowDialog({
         await send(values);
     };
 
-    const send = async (values: Record<string, WriteCell>) => {
+    const send = async (values: Record<string, WriteCell>, retrying = false) => {
         setBusy(true);
         setProblems({});
         setFailure(undefined);
         const outcome = await sendRowCreate(datasetId, table, values, createId.current);
         setBusy(false);
         // Only a lost answer leaves the try open; any other answer settles it.
-        setUnsent(outcome.kind === 'offline' ? values : undefined);
+        // Whether this create id may have made a row: only a new row, or an answer the server
+        // gives after it looked the id up and found none (`invalid`, `key_taken`) or its row
+        // deleted (`row_gone`), settles that. Until then the same values go with every try.
+        const code = outcome.kind === 'refused' ? readApiErrorBody(outcome.body)?.code : undefined;
+        const settled =
+            outcome.kind === 'created' || outcome.kind === 'invalid' || code === 'key_taken' || code === 'row_gone';
+        setUnsent(settled ? undefined : outcome.kind === 'offline' || retrying ? values : undefined);
         switch (outcome.kind) {
             case 'created':
                 onCreated(outcome.answer, outcome.replayed);
