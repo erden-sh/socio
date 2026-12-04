@@ -89,6 +89,26 @@ export function BoardView({
             card.focus();
         }
     });
+    // An opened folded column the board's first page left without its cards (it was read
+    // again, after a move, say) reads its first page again, one column at a time, once per read.
+    const reloaded = useRef(new Map<string, readonly ViewGroup[]>());
+    useEffect(() => {
+        if (loading) {
+            return;
+        }
+        const missing = groups.find(
+            (g) =>
+                g.folded &&
+                unfolded.has(columnId(g.key)) &&
+                g.count > 0 &&
+                reloaded.current.get(columnId(g.key)) !== groups &&
+                !props.rows.some((row) => boardColumnKey(groupField, row.values[groupField.field]) === g.key),
+        );
+        if (missing) {
+            reloaded.current.set(columnId(missing.key), groups);
+            onLoadColumn(missing.key, columnNext[columnId(missing.key)] ?? undefined);
+        }
+    });
     const canMove = !!props.editing?.canEdit(groupField);
     const at = (row: ViewRow) => boardColumnKey(groupField, row.values[groupField.field]);
     const name = (g: ViewGroup) => columnLabel(groupField, g.key, g.label);
@@ -150,12 +170,8 @@ export function BoardView({
                                 variant="ghost"
                                 size="icon"
                                 aria-label={t('dataspace.views:board.unfold', { column: name(g), count })}
-                                onClick={() => {
-                                    setUnfolded((before) => new Set(before).add(id));
-                                    if (!inColumn.length && g.count > 0) {
-                                        onLoadColumn(g.key, next ?? undefined);
-                                    }
-                                }}
+                                // Its cards are read by the effect above.
+                                onClick={() => setUnfolded((before) => new Set(before).add(id))}
                             >
                                 <ChevronsLeftRight />
                             </Button>

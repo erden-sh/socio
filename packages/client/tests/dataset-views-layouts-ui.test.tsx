@@ -580,6 +580,48 @@ it('opens a folded column a card moves into, and keeps the card’s focus', asyn
     expect(column('lost').hasAttribute('data-folded')).toBe(false);
     expect(cardsIn('lost')).toContain('"k1"');
     expect(document.activeElement?.closest('li')?.getAttribute('data-key')).toBe('"k1"');
+    // Saved, the board is read again: the folded column's cards come with its own read.
+    replies[ROWS] = [
+        {
+            status: 200,
+            body: page([row(2, {}, 'open'), row(3, { stage: 'won' }, 'won')], {
+                groups: boardPage().groups!.map((g) => (g.key === 'lost' ? { ...g, count: 5 } : g)),
+            }),
+        },
+        { status: 200, body: page([row(1, { stage: 'lost' }, 'lost'), row(9, { stage: 'lost' }, 'lost')]) },
+    ];
+    await until(() => reads().length === 3, 'the board and the opened column');
+    expect(reads()[2]!.body).toEqual({ schema: 1, cursor: 'c.lost.0', group: 'lost' });
+    await until(() => cardsIn('lost').length === 2, 'the column’s cards');
+    expect(cardsIn('lost')).toEqual(['"k1"', '"k9"']);
+});
+
+it('orders a checkbox board’s columns as true and false only', async () => {
+    const done = field('done', { kind: 'checkbox' });
+    const checkbox = view({ layout: 'board', options: { groupField: 'done' } });
+    await open(
+        checkbox,
+        page([row(1, { done: 1 }, 'true')], {
+            groups: [
+                { key: 'true', label: 'Checked', count: 1, next: null, folded: false },
+                { key: 'false', label: 'Not checked', count: 0, next: null, folded: false },
+            ],
+        }),
+        'view-board',
+        { fields: [...FIELDS, done] },
+    );
+    replies[`PUT ${BASE}/views/v1/draft`] = [
+        { status: 200, body: { schema: 1, draft: { definition: checkbox, baseVersion: 3, updatedAt: 2 } } },
+    ];
+    click(host.querySelector('[data-tool="Layout"]')!);
+    const columns = document.querySelector('[aria-label="Columns: shown and their order"]')!;
+    expect([...columns.querySelectorAll('li')].map((li) => li.textContent)).toEqual(['Checked', 'Not checked']);
+    click(columns.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')[1]!);
+    await until(() => calls.some((c) => c.method === 'PUT'), 'the draft');
+    expect((calls.find((c) => c.method === 'PUT')!.body!.definition as ViewDefinition).options.columns).toEqual([
+        { value: true },
+        { value: false, hidden: true },
+    ]);
 });
 
 it('opens the view again when a refresh finds it saved in another layout', async () => {

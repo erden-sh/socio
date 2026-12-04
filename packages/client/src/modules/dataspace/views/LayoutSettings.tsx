@@ -84,8 +84,11 @@ export function LayoutSettings({
         onChange(withOption(view, key, field));
     const layout = view.layout as ViewLayout;
     const group = present.find((f) => f.field === view.options.groupField);
+    // A checkbox board's columns are true and false only: an empty box reads as false.
     const columns = group
-        ? boardColumns(view, group, group.kind === 'person' ? [...personColumns] : undefined)
+        ? boardColumns(view, group, group.kind === 'person' ? [...personColumns] : undefined).filter(
+              (c) => !(group.kind === 'checkbox' && c.value === null),
+          )
         : undefined;
     const writeColumns = (next: NonNullable<typeof columns>) =>
         onChange(
