@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactElement } from 'react';
+import { toast } from 'sonner';
 
 import { useTranslation } from '@socio/i18n/react';
 import type { Cell, FieldDisplay, ViewFile, ViewUser, WriteCell } from '@socio/shared/dataset-views/contract';
@@ -30,6 +31,8 @@ export interface FileContext {
     onUploaded: (files: Record<string, ViewFile>) => void;
     /** While an upload is out. */
     onBusy?: (busy: boolean) => void;
+    /** A batch's refusals, in words, once it is in (before `onBusy(false)`). */
+    onRefused?: (problems: string[]) => void;
     /** No upload or removal now (a new row's try is out, or locked for its retry). */
     disabled?: boolean;
 }
@@ -119,6 +122,7 @@ export function ValueInput({
                     invalid={!!problem}
                     describedBy={common['aria-describedby']}
                     onBusy={fileContext.onBusy}
+                    onRefused={fileContext.onRefused}
                     disabled={fileContext.disabled}
                     onChange={(ids, uploaded, clean) => {
                         if (Object.keys(uploaded).length) {
@@ -342,6 +346,18 @@ export function CellEditor({
     latest.current = { draft, onEnd };
     // A file field's upload still out: the editor stays open whatever has the focus.
     const uploading = useRef(false);
+    // The person left the cell while an upload was out: once it is in, what went in is saved
+    // and the editor closes, its refusals told in a toast (the editor that showed them is gone).
+    const leftDuring = useRef(false);
+    const refused = useRef<string[]>([]);
+    const leaveNow = () => {
+        leftDuring.current = false;
+        if (refused.current.length) {
+            toast.error(refused.current.join(' '));
+            refused.current = [];
+        }
+        finish('leave');
+    };
     const files = editorOf(field) === 'files';
 
     /** Ends the edit once: with the value when it reads and changed anything. */
@@ -397,11 +413,19 @@ export function CellEditor({
             ref={box}
             className="relative min-w-40"
             data-slot="cell-editor"
+            // Back in the cell: nothing to save on its behalf.
+            onFocus={() => (leftDuring.current = false)}
             onBlur={(event) => {
                 // Leaving the cell, not moving within it (a list of choices), saves. A file
                 // field's editor stays while its upload is out, and while the browser's file
                 // picker (another window) has the focus.
-                if (files && (uploading.current || !document.hasFocus())) {
+                if (files && !document.hasFocus()) {
+                    return;
+                }
+                if (files && uploading.current) {
+                    if (!box.current?.contains(event.relatedTarget as Node | null)) {
+                        leftDuring.current = true;
+                    }
                     return;
                 }
                 if (!box.current?.contains(event.relatedTarget as Node | null)) {
@@ -422,6 +446,18 @@ export function CellEditor({
                         onBusy: (busy) => {
                             uploading.current = busy;
                             fileContext.onBusy?.(busy);
+                            if (!busy && leftDuring.current) {
+                                // Nothing went in (every file refused): close all the same, once
+                                // a draft that did come in has had its turn.
+                                setTimeout(() => {
+                                    if (leftDuring.current && !ended.current) {
+                                        leaveNow();
+                                    }
+                                }, 0);
+                            }
+                        },
+                        onRefused: (problems) => {
+                            refused.current = problems;
                         },
                     }
                 }
@@ -430,7 +466,10 @@ export function CellEditor({
                     setProblem(undefined);
                     setDraft(next);
                     remember?.({ opened, draft: next, touched: true });
-                    if (files && commit) {
+                    if (files && leftDuring.current) {
+                        latest.current.draft = next;
+                        leaveNow();
+                    } else if (files && commit) {
                         // An upload or a removal is written at once, as a compare-and-set from
                         // the files the editor opened on. With a refusal to read, it waits for
                         // the person to leave the cell.

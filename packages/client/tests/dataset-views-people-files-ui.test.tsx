@@ -765,6 +765,35 @@ it('tells each refusal in words, by file, and writes only the files that went in
     expect(host.querySelector('[data-slot="file-input"]')).toBeNull();
 });
 
+it('saves what went in once an upload the person left is in, and tells its refusals', async () => {
+    await openView();
+    openCell('0:3');
+    choose([png('ok.png'), png('page.html')]);
+    // The person clicks another cell while the upload is out: the editor waits for it.
+    act(() => cellAt('0:0').focus());
+    expect(host.querySelector('[data-slot="file-input"]')).not.toBeNull();
+    replies[`PATCH ${rowPath(1)}`] = [{ status: 200, body: written(row(1, { docs: '["f1"]' }), { f1: PNG }) }];
+    uploadReplies = [
+        uploaded('f1', PNG),
+        {
+            status: 415,
+            body: { error: 'Datasets take PNG, JPEG, GIF and WebP images and PDFs.', code: 'unsupported_file' },
+        },
+    ];
+    await until(() => uploads.length === 1, 'the first upload');
+    await answerUploads();
+    await until(() => uploads.length === 1, 'the second upload');
+    await answerUploads();
+    await until(() => patches().length === 1, 'the edit');
+    expect(patches()[0]!.body).toMatchObject({ field: 'docs', from: null, to: ['f1'] });
+    expect(host.querySelector('[data-slot="file-input"]')).toBeNull();
+    expect(vi.mocked(toast.error)).toHaveBeenCalledWith(
+        'page.html was not added: Datasets take PNG, JPEG, GIF and WebP images and PDFs.',
+    );
+    // The focus stays where the person put it.
+    expect(document.activeElement).toBe(cellAt('0:0'));
+});
+
 it('takes a dropped file, and answers a write someone beat with the conflict', async () => {
     await openView();
     openCell('0:3');

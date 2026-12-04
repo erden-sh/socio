@@ -145,6 +145,7 @@ export function FileInput({
     disabled,
     onChange,
     onBusy,
+    onRefused,
     onKeyDown,
 }: {
     datasetId: string;
@@ -159,6 +160,8 @@ export function FileInput({
     /** `clean`: every file of the batch went in (a removal is always clean). */
     onChange: (ids: string[], uploaded: Record<string, ViewFile>, clean: boolean) => void;
     onBusy?: (busy: boolean) => void;
+    /** A batch's refusals in words, once it is in, before `onBusy(false)`. */
+    onRefused?: (problems: string[]) => void;
     onKeyDown?: (event: KeyboardEvent<HTMLElement>) => void;
 }) {
     const { t } = useTranslation(['dataspace.views']);
@@ -170,8 +173,8 @@ export function FileInput({
     const [over, setOver] = useState(false);
     const control = useRef<AbortController>(undefined);
     const seq = useRef(0);
-    const latest = useRef({ ids, onChange, onBusy });
-    latest.current = { ids, onChange, onBusy };
+    const latest = useRef({ ids, onChange, onBusy, onRefused });
+    latest.current = { ids, onChange, onBusy, onRefused };
     // An editor closed mid-upload stops it.
     useEffect(() => () => control.current?.abort(), []);
     const busy = sending.some((s) => !s.problem);
@@ -235,6 +238,7 @@ export function FileInput({
         if (problems.length) {
             setSaid(problems.join(' '));
         }
+        latest.current.onRefused?.(problems);
         latest.current.onBusy?.(false);
         if (addedIds.length) {
             latest.current.onChange([...latest.current.ids, ...addedIds], added, !problems.length);
