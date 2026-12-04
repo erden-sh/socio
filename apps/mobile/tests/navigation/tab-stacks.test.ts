@@ -168,6 +168,20 @@ describe("a tab's page over the tab bar", () => {
         );
     });
 
+    it('pads Home’s first run (no chats) too, giving it up to the keyboard', () => {
+        const home = read('screens/home.tsx');
+        // Home with no chats draws FirstRun with the tab's edges (its default), not its lists' Screen.
+        const firstRunUse = home.slice(home.indexOf('<FirstRun'), home.indexOf('</FirstRun>'));
+        expect(firstRunUse).not.toContain('edges=');
+        const firstRun = read('screens/first-run.tsx');
+        expect(firstRun).toMatch(
+            /props\.edges === undefined && tabRootPadsBottom\(Platform\.OS\) \? \(\s*<TabBarPadded>\{content\}<\/TabBarPadded>/,
+        );
+        expect(firstRun).toMatch(/function TabBarPadded[\s\S]*keyboardFooterInset\(insets\.bottom, progress\.value\)/);
+        // NewChat passes its own edges (pinned composer, no tab bar), so it is never padded for one.
+        expect(read('screens/new-chat.tsx')).toContain('edges={PAGE_EDGES}');
+    });
+
     it('floats toasts and refused changes above the tab bar, not over it', () => {
         expect(overlayBottom(0)).toBe(OVERLAY_MARGIN);
         expect(overlayBottom(withTabBar(24))).toBe(16 + 24 + MATERIAL_NAVIGATION_BAR);

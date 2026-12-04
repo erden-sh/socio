@@ -7,9 +7,10 @@ name: only one workspace
     visible:
       id: home-screen
     timeout: 30000
-- extendedWaitUntil:
-    visible:
+- scrollUntilVisible:
+    element:
       text: '.*${SHOWN}.*'
+    direction: DOWN
     timeout: 30000
 - assertNotVisible:
     text: '.*${HIDDEN_1}.*'

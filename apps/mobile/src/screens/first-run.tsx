@@ -1,6 +1,6 @@
 import { StackActions, useNavigation } from '@react-navigation/native';
 import { Fragment, type ReactNode, useState } from 'react';
-import { Pressable, View } from 'react-native';
+import { Platform, Pressable, View } from 'react-native';
 import {
     KeyboardAvoidingView,
     KeyboardController,
@@ -15,6 +15,7 @@ import type { ModelChoice } from '@socio/shared/inference';
 import { composerView, SEND_FAILED } from '../chat/composer';
 import { MODEL_PICKER_HINT, modelPickerView } from '../chat/model-picker';
 import { useCollections, useLiveQuery, useWorkspaceScope } from '../live';
+import { tabRootPadsBottom } from '../navigation/tab-bar-inset';
 import { chatAction } from '../navigation/tabs';
 import { randomId } from '../platform/crypto';
 import {
@@ -210,10 +211,29 @@ export function FirstRun(props: {
                     {content}
                     <PinnedComposer>{composer}</PinnedComposer>
                 </View>
+            ) : props.edges === undefined && tabRootPadsBottom(Platform.OS) ? (
+                <TabBarPadded>{content}</TabBarPadded>
             ) : (
                 content
             )}
         </KeyboardAvoidingView>
+    );
+}
+
+/**
+ * A tab root's first run on Android (Home with no chats): the frame ends above the bottom
+ * navigation, which its safe area counts (navigation/tab-bar-inset.ts), so the last rows (Diagnostics)
+ * clear it. As the keyboard comes it gives that up, as `PinnedComposer` does, since the
+ * KeyboardAvoidingView lifts the screen by the keyboard's height, which covers the bar.
+ */
+function TabBarPadded({ children }: { children: ReactNode }) {
+    const insets = useSafeAreaInsets();
+    const { progress } = useReanimatedKeyboardAnimation();
+    const bottom = useAnimatedStyle(() => ({ paddingBottom: keyboardFooterInset(insets.bottom, progress.value) }));
+    return (
+        <Animated.View testID="first-run-tab-bar-padded" style={[{ flex: 1 }, bottom]}>
+            {children}
+        </Animated.View>
     );
 }
 
