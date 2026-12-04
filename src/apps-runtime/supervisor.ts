@@ -135,7 +135,7 @@ export const ATTEMPTS_RESPONSE_BYTES = 512 * 1024;
 /** Characters kept of one line of output. */
 export const LINE_CHARS = 1000;
 /** Characters of a raw line read at most (color codes leave less). */
-const RAW_CHARS = 4 * LINE_CHARS;
+export const RAW_CHARS = 4 * LINE_CHARS;
 /**
  * Lines of one attempt taken per second; past it, the newest `HELD_LINES`
  * wait for the next second, stderr's first. Output is always read at
