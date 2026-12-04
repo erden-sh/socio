@@ -1,5 +1,5 @@
 {
-    "release": "v0.61.0",
+    "release": "v0.62.0",
     "checksums": {
         "actors 1": "9fc7cb2d0be2e471",
         "agent-grants 1": "a35fe99c70199332",
@@ -87,6 +87,9 @@
         "data 16": "048d0e534e90eb07",
         "data 17": "f0abd9602b6f399a",
         "data 18": "be6f09c3f3cc4b4f",
+        "data 19": "4a44bfbfab4f1513",
+        "data 20": "440452e7598aec53",
+        "data 21": "5372b892808b69c4",
         "dispatch 1": "1d89ed0c3f6653e9",
         "dispatch 2": "df47e824bc2c001c",
         "dispatch 3": "f4feaed95260354c",
@@ -144,6 +147,7 @@
         "operations 2": "70d5e0ef99273a1a",
         "operations 3": "a629c1f7fcda893d",
         "operations 4": "3f26022297922e70",
+        "operations 5": "512e6be51533ea66",
         "pages 1": "be352e32ef4ab9a4",
         "pages 2": "4a649d00c9bfa2f4",
         "pages 3": "c6b341a283a43af2",

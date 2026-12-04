@@ -29,7 +29,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
-### Summary
+## v0.62.0 (2026-12-04)
 
 Intake tokens can now put screenshots on the board cards they file, and charts use colors that people with color blindness can tell apart, in every palette. In the Socio app you can select part of a message to copy or share it. Query specs also run on analytical tables, and most of the rest prepares dataset views, which stay off for now.
 
