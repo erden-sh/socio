@@ -1122,10 +1122,11 @@ try {
             throw new Error(`Tab B asked for the deleted chat ${late.length} times after it left: ${paths.join(', ')}`);
         }
         await notReloaded();
-        const early = asks.length - late.length;
+        // Sent after the delete but before tab B heard of it: tolerated, counted.
+        const early = asks.filter(({ at }) => at >= deletedAt && at < leftAt).length;
         step(
             `deleted it in tab A: tab B left it in ${left} ms, and never asked for it again` +
-                (early ? ` (${early} asked before it heard)` : ''),
+                (early ? ` (${early} sent before it heard)` : ''),
         );
         // Back into view: Media's data is its loader's alone, so a return
         // revalidates it (a `.data` request); the shell is its poll's.
