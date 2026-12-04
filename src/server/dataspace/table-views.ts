@@ -64,6 +64,7 @@ import {
     type ViewConflict,
     type ViewDefinitionResponse,
     type ViewDraftSaved,
+    type ViewFile,
     type ViewGroup,
     type ViewIndexPage,
     type ViewLayoutUnsupported,
@@ -83,7 +84,7 @@ import {
     type ViewDefinition,
     type ViewQuery,
 } from '@socio/shared/dataset-views/definition';
-import { UNKNOWN_OPTION } from '@socio/shared/dataset-views/format';
+import { cellItems, UNKNOWN_OPTION } from '@socio/shared/dataset-views/format';
 import { resolveCompact, visibleFields } from '@socio/shared/dataset-views/presentation';
 import {
     answerSchema,
@@ -102,7 +103,7 @@ import { checkSpec, specFields } from './query-spec/check.js';
 import { compileSpec, type AfterValue, type SqlParam } from './query-spec/compile.js';
 import type { CellEdit, CellEditOutcome, RowCreate, RowCreateOutcome, RowRef, StoredRow } from './row-edits.js';
 import { identifier } from './sql.js';
-import { checkWriteCell, exportCell, sameCell, type PeopleCheck } from './view-writes.js';
+import { checkWriteCell, exportCell, sameCell, type WriteRefs } from './view-writes.js';
 
 /** The implicit view's id, in every route. */
 export const DEFAULT_VIEW_ID = 'default';
@@ -166,6 +167,10 @@ export interface TableViewSources {
     keyIsRowid(datasetId: string, table: string): boolean;
     /** Whether a socio exists (a person field's `socio:<id>`). */
     socio(id: string): boolean;
+    /** Which of these ids are files in the dataset's attachment namespace. */
+    datasetFiles(datasetId: string, ids: readonly string[]): Set<string>;
+    /** The `files` map of these ids: those in the dataset's namespace and not deleted. */
+    fileMap(datasetId: string, ids: readonly string[]): Record<string, ViewFile>;
     /** The key cursors are signed with. */
     cursorKey: Uint8Array;
     now?(): number;
@@ -528,7 +533,7 @@ export class TableViews {
             ...(groups ? { groups } : {}),
             ...(totals ? { totals } : {}),
             users: this.users(page.rows, fields),
-            files: {},
+            files: this.files(read.t, page.rows),
             next: page.next,
             truncated: page.truncated,
             ...(total !== undefined ? { total } : {}),
@@ -666,7 +671,7 @@ export class TableViews {
             token,
             rows: stamped,
             users: this.users(stamped, fields),
-            files: {},
+            files: this.files(t, stamped),
         };
     }
 
@@ -694,7 +699,7 @@ export class TableViews {
             throw this.fieldReadOnly(field);
         }
         const ref = this.rowRef(t, key);
-        const checked = checkWriteCell(field, this.column(t, field), body.to, this.peopleCheck());
+        const checked = checkWriteCell(field, this.column(t, field), body.to, this.refs(t));
         // Refused in the write, once the cell is known not to hold `to`: a
         // replay that landed answers unchanged even if `to` no longer fits
         // (an option removed, a person deactivated since).
@@ -727,10 +732,10 @@ export class TableViews {
                 current: row.values[field.field] ?? null,
                 row,
                 users,
-                files: {},
+                files: this.files(t, [row]),
             } satisfies CellConflict);
         }
-        return { schema: answerSchema(body.schema), row, users, files: {} };
+        return { schema: answerSchema(body.schema), row, users, files: this.files(t, [row]) };
     }
 
     /**
@@ -757,7 +762,7 @@ export class TableViews {
         // replay answers the row it made even if its values no longer fit
         // (an option removed, a person deactivated since).
         const checkValues = () => {
-            const people = this.peopleCheck();
+            const people = this.refs(t);
             const problems: SpecProblem[] = [];
             const values: Record<string, unknown> = {};
             for (const [name, value] of Object.entries(body.values)) {
@@ -839,7 +844,12 @@ export class TableViews {
         const row = this.viewRow(t, outcome.row);
         return {
             status: outcome.kind === 'created' ? 201 : 200,
-            body: { schema: answerSchema(body.schema), row, users: this.users([row], t.fields), files: {} },
+            body: {
+                schema: answerSchema(body.schema),
+                row,
+                users: this.users([row], t.fields),
+                files: this.files(t, [row]),
+            },
         };
     }
 
@@ -989,14 +999,19 @@ export class TableViews {
         return 'rowid' in read ? { rowid: read.rowid } : { values: read.values };
     }
 
-    private peopleCheck(): PeopleCheck {
+    /** What a write's values may name: active people, socios, and the files uploaded to this dataset. */
+    private refs(t: ViewTable): WriteRefs {
         const active = new Set(
             this.sources
                 .people()
                 .filter((p) => p.active)
                 .map((p) => p.id),
         );
-        return { person: (id) => active.has(id), socio: (id) => this.sources.socio(id) };
+        return {
+            person: (id) => active.has(id),
+            socio: (id) => this.sources.socio(id),
+            file: (id) => this.sources.datasetFiles(t.dataset.id, [id]).has(id),
+        };
     }
 
     /** A row a write read in its transaction, as the wire carries it. */
@@ -1739,6 +1754,22 @@ export class TableViews {
             }
             return { key, label, count: Number(row.values[count] ?? 0), next: null, folded: false };
         });
+    }
+
+    /** Names, sizes and types of the files the rows' file fields hold, from the dataset's namespace only. */
+    private files(t: ViewTable, rows: readonly ViewRow[]): Record<string, ViewFile> {
+        const fileFields = t.fields.filter((f) => !f.missing && f.kind === 'file').map((f) => f.field);
+        const ids = new Set<string>();
+        for (const row of rows) {
+            for (const name of fileFields) {
+                for (const id of cellItems(row.values[name])) {
+                    if (typeof id === 'string' && id) {
+                        ids.add(id);
+                    }
+                }
+            }
+        }
+        return ids.size ? this.sources.fileMap(t.dataset.id, [...ids]) : {};
     }
 
     /** Names for the people the rows' person fields hold. */

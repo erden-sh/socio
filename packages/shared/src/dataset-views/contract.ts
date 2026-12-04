@@ -1311,6 +1311,14 @@ export interface DirectoryPerson extends Open {
     avatar: string | null;
 }
 
+/** The bounds of a directory read. */
+export const PEOPLE_DIRECTORY_LIMITS = {
+    /** People one page lists by default, and at most: a workspace's whole directory, usually. */
+    page: 1_000,
+    /** A search's length. */
+    query: 100,
+} as const;
+
 /**
  * `GET /api/people`: the workspace's directory, for picking people.
  * Every signed-in member reads it. Only active people are
@@ -1318,15 +1326,35 @@ export interface DirectoryPerson extends Open {
  * stays resolvable by id through `PEOPLE_LOOKUP_PATH` and every page's
  * `users` map. Socios for a field with `allowSocios` come from the
  * workspace's socios, not from here. Conditional (ETag, 304).
+ *
+ * `?q=` keeps the people whose name holds it (without regard to case or
+ * accents); a page lists at most `limit` (`PEOPLE_DIRECTORY_LIMITS.page`
+ * by default), and `next`, when there are more, is the `cursor` of the
+ * next page. Without either, the first page is the whole directory of
+ * all but the largest workspaces.
  */
 export interface PeopleDirectory extends Open {
     schema: number;
     people: DirectoryPerson[];
+    /** The next page's `cursor`; null or absent on the last. */
+    next?: string | null;
 }
 
 export const peopleDirectory: z.ZodType<PeopleDirectory> = z.looseObject({
     schema: schemaField,
     people: z.array(z.looseObject({ id: z.string().min(1), name: z.string(), avatar: z.string().nullable() })),
+    next: z.string().nullable().optional(),
+});
+
+/** `GET /api/people`'s query: all optional. */
+export const peopleDirectoryQuery = z.object({
+    schema: z.string().optional(),
+    q: z.string().max(PEOPLE_DIRECTORY_LIMITS.query).optional(),
+    limit: z.coerce.number().int().min(1).max(PEOPLE_DIRECTORY_LIMITS.page).optional(),
+    cursor: z
+        .string()
+        .regex(/^\d{1,7}$/)
+        .optional(),
 });
 
 /** `POST /api/people/lookup`: names for up to 500 ids, as a page's `users` map has them. */

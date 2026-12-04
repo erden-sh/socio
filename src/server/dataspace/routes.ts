@@ -17,6 +17,7 @@ import type { DataSpaceState, DataUsageState } from '@socio/shared/data-types';
 import { specRunBody } from '@socio/shared/dataset-query/result';
 import { specValidateBody } from '@socio/shared/dataset-query/spec';
 import { VIEW_NO_ACCESS, VIEW_NO_ACCESS_CODE, viewQueryBody } from '@socio/shared/dataset-view';
+import { DATASET_UPLOAD_NAME_HEADER, VIEW_WRITE_CODES } from '@socio/shared/dataset-views/contract';
 import { answerSchema } from '@socio/shared/dataset-views/schema';
 import { DATA_API_TOKENS_PATH, dataApiTokenCreateBody, type DataApiScope } from '@socio/shared/dataspace/api-tokens';
 import {
@@ -27,6 +28,7 @@ import {
 } from '@socio/shared/dataspace/intake-tokens';
 import { type DataApiOperation } from '@socio/shared/dataspace/operations';
 import { ISSUE_ATTACHMENT_MAX_BYTES } from '@socio/shared/issues/issue-types';
+import { UPLOAD_HEADER } from '@socio/shared/media-types';
 import { isAdmin } from '@socio/shared/roles';
 import { ianaTimeZone } from '@socio/shared/time-zone';
 
@@ -35,6 +37,7 @@ import type { SpacesShape } from '../workspace/contract.js';
 
 import { type AgentActor, type DataActor, type DataCountersShape, type DataQueryTimingsShape } from './contract.js';
 import { dataView } from './data-views.js';
+import { contentDisposition, servedDatasetFile } from './dataset-files.js';
 import { APPROVAL_HEADER, DataAuthority, OBO_HEADER } from './obo.js';
 import { BatchExpectationError } from './query-runner.js';
 import { SpecRunner } from './query-spec/run.js';
@@ -86,16 +89,22 @@ export const INTAKE_ROWS_PATH = /^\/api\/data\/datasets\/([^/]+)\/tables\/([^/]+
 /** And images for a row's card, by POST: the raw bytes, under the board's limit, read by the route. */
 export const INTAKE_ATTACHMENTS_PATH = /^\/api\/data\/datasets\/([^/]+)\/tables\/([^/]+)\/rows\/[^/]+\/attachments$/;
 
+/** A dataset's attachment upload (CB-451): its raw bytes, read by its route under `fileMaxBytes`. */
+export const DATASET_FILES_PATH = /^\/api\/data\/datasets\/[^/]+\/files$/;
+
 /**
  * A request's body, read up to `max` bytes: past that (or a Content-Length
- * over it) it stops reading, cancels the rest and refuses with 413, so an
- * oversized body is never held whole.
+ * over it) it stops reading, cancels the rest and refuses with 413
+ * (`tooLarge`; an image's by default), so an oversized body is never held whole.
  */
-export async function cappedBody(request: Request, max: number): Promise<Uint8Array> {
-    const tooLarge = () =>
+export async function cappedBody(
+    request: Request,
+    max: number,
+    tooLarge: () => DataError = () =>
         new DataError(`Images can be at most ${max / 1_048_576} MB.`, 413, 'dataspace.attachment_too_large', {
             max: max / 1_048_576,
-        });
+        }),
+): Promise<Uint8Array> {
     const length = Number(request.headers.get('content-length') ?? Number.NaN);
     if (Number.isFinite(length) && length > max) {
         throw tooLarge();
@@ -952,6 +961,99 @@ export function dataRoutes(
             },
             { apiScope: 'data:admin' },
         ),
+    );
+    // People and files for person and file fields (CB-451, build step
+    // 10), behind `dataset-views`. Only a signed-in person: never a data
+    // token, a service key or a plugin's service (`peopleOnly`).
+    const peopleOnly: MiddlewareHandler<AppEnv> = async (c, next) => {
+        if (c.get('dataToken') || c.get('serviceKey') || c.get('pluginService')) {
+            return c.json(
+                {
+                    error: 'A data token can’t do this; the user does it in the app.',
+                    code: 'dataspace.token_user_only',
+                },
+                403,
+            );
+        }
+        await next();
+    };
+    // The workspace's directory: active people by name, searched and paged.
+    app.get(
+        '/people',
+        peopleOnly,
+        viewsGate,
+        handle((c) => conditionalJson(c, () => space.peopleDirectory(c.req.query()))),
+    );
+    // Names for ids, deactivated people included (at most 500).
+    app.post(
+        '/people/lookup',
+        peopleOnly,
+        viewsGate,
+        viewBody,
+        handle(async (c) => space.peopleLookup(c.get('user').id, await json(c))),
+    );
+    // An upload into the dataset's attachment namespace: the raw bytes as
+    // `application/octet-stream` with `X-CB-Upload: 1` (the edge lets them
+    // past the JSON rule and the API's body limit), read here under the
+    // data space's `fileMaxBytes`. Nothing is set in a row.
+    app.post(
+        '/data/datasets/:id/files',
+        peopleOnly,
+        viewsGate,
+        handle(async (c) => {
+            if (
+                c.req.header(UPLOAD_HEADER) !== '1' ||
+                !c.req.header('content-type')?.startsWith('application/octet-stream')
+            ) {
+                throw new DataError(
+                    `Upload the file's bytes as application/octet-stream with ${UPLOAD_HEADER}: 1.`,
+                    415,
+                    'dataspace.upload_format',
+                    { header: UPLOAD_HEADER },
+                );
+            }
+            const max = space.limits.fileMaxBytes;
+            const uploaded = await space.uploadDatasetFile(c.get('user').id, param(c, 'id'), {
+                fileName: c.req.header(DATASET_UPLOAD_NAME_HEADER),
+                body: () =>
+                    cappedBody(
+                        c.req.raw,
+                        max,
+                        () =>
+                            new DataError(
+                                `Files can be at most ${Math.round(max / 1_048_576)} MB.`,
+                                413,
+                                VIEW_WRITE_CODES.fileTooLarge,
+                                { max: Math.round(max / 1_048_576) },
+                            ),
+                    ),
+            });
+            return c.json({ ...uploaded, schema: answerSchema(c.req.query('schema')) }, 201);
+        }),
+    );
+    // An attachment's bytes: only from the dataset's namespace, for people
+    // who may read it, served so a browser never runs them.
+    app.get(
+        '/data/datasets/:id/files/:fileId',
+        peopleOnly,
+        viewsGate,
+        handle(async (c) => {
+            const { name, data } = await space.datasetFile(c.get('user').id, param(c, 'id'), param(c, 'fileId'));
+            const etag = `"${createHash('sha256').update(data).digest('base64url')}"`;
+            // Through c.header: these replace what the API middleware set.
+            c.header('ETag', etag);
+            c.header('Cache-Control', 'private, no-cache');
+            c.header('X-Content-Type-Options', 'nosniff');
+            c.header('Content-Security-Policy', "default-src 'none'; sandbox");
+            const sent = (c.req.header('if-none-match') ?? '').split(',').map((tag) => tag.trim().replace(/^W\//, ''));
+            if (sent.includes(etag)) {
+                return c.body(null, 304);
+            }
+            const served = servedDatasetFile(data, c.req.query('download') === '1');
+            c.header('Content-Type', served.contentType);
+            c.header('Content-Disposition', contentDisposition(served.inline, name));
+            return c.body(new Uint8Array(data));
+        }),
     );
     app.get(
         '/data/datasets/:id/export.csv',

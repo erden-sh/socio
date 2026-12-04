@@ -470,6 +470,17 @@ export interface ViewRepository {
     usedSoon(userId: string, datasetId: string, table: string, viewId: string, at: number): void;
 }
 
+/**
+ * A dataset's attachment namespace (CB-451, `data_dataset_files`): the
+ * files uploaded to it. Its reads are synchronous, as the write checks
+ * that read it are; its write is a unit of work of its own.
+ */
+export interface DatasetFileRepository {
+    add(row: { datasetId: string; fileId: string; addedBy: string; addedAt: number }): Promise<void>;
+    /** The ids of `fileIds` that are in the dataset's namespace. */
+    within(datasetId: string, fileIds: readonly string[]): Set<string>;
+}
+
 export interface DataSpaceRepositories {
     datasets: DatasetRepository;
     grants: GrantRepository;
@@ -481,4 +492,5 @@ export interface DataSpaceRepositories {
     apiTokens: DataApiTokenRepository;
     intakeTokens: IntakeTokenRepository;
     views: ViewRepository;
+    datasetFiles: DatasetFileRepository;
 }

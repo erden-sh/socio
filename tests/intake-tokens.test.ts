@@ -215,6 +215,32 @@ describe('making, listing and revoking', () => {
 });
 
 describe('insert only, into its one table', () => {
+    it('names in a file field only files uploaded to its own dataset (CB-451)', async () => {
+        const { f, admin, make, sponsors, other, rowsPath, rows } = await setup();
+        expect(
+            (
+                await admin(`/data/datasets/${sponsors}/tables/inquiries/fields/message`, 'PUT', {
+                    schema: 1,
+                    kind: 'file',
+                    settings: {},
+                    baseVersion: 0,
+                })
+            ).status,
+        ).toBe(200);
+        const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1]);
+        const upload = (datasetId: string) =>
+            f.platform.data.uploadDatasetFile('alice', datasetId, { fileName: 'a.png', body: async () => png });
+        const foreign = (await upload(other)).file.id;
+        const own = (await upload(sponsors)).file.id;
+        const { api } = await make();
+        for (const message of ['f_unknown', foreign, [own, foreign]]) {
+            const refused = await api(rowsPath, 'POST', { rows: [{ id: 'f1', message }] });
+            expect([refused.status, refused.body.code]).toEqual([400, 'dataspace.file_not_in_dataset']);
+        }
+        expect(await rows()).toEqual([]);
+        expect((await api(rowsPath, 'POST', { rows: [{ id: 'f2', message: own }] })).status).toBe(200);
+    });
+
     it('refuses reads, updates, deletes, schema, other tables, other datasets and every other route', async () => {
         const { make, sponsors, other, rowsPath, rows } = await setup();
         const { api } = await make();

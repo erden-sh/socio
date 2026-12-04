@@ -251,5 +251,17 @@ export const dataSchema: SchemaSet = {
       CREATE TABLE data_intake_attachments(id TEXT PRIMARY KEY, tokenId TEXT NOT NULL, datasetId TEXT NOT NULL, tableName TEXT NOT NULL, rowKey TEXT NOT NULL, cardId TEXT NOT NULL, sha256 TEXT NOT NULL, name TEXT NOT NULL, mediaType TEXT NOT NULL, size INTEGER NOT NULL, data BLOB, answer TEXT CHECK(answer IN ('attached','pending')), createdBy TEXT NOT NULL, createdAt INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, nextAt INTEGER NOT NULL, claimedAt INTEGER, issueAttachmentId TEXT, attachedAt INTEGER, failedAt INTEGER, lastError TEXT, UNIQUE(cardId, sha256));
       CREATE INDEX data_intake_attachments_card ON data_intake_attachments(cardId) WHERE attachedAt IS NULL AND failedAt IS NULL;`,
         },
+        {
+            // CB-451, build step 10: each dataset's attachment namespace.
+            // A file becomes a dataset's attachment only by being uploaded
+            // to it (`POST /api/data/datasets/:id/files`); a file cell may
+            // name only these, and only these are served through the
+            // dataset. Written by the data space alone. Expand only: a new
+            // table no older build reads.
+            version: 21,
+            name: 'dataset files',
+            up: `CREATE TABLE data_dataset_files(datasetId TEXT NOT NULL, fileId TEXT NOT NULL, addedBy TEXT NOT NULL, addedAt INTEGER NOT NULL, PRIMARY KEY(datasetId, fileId));
+      CREATE INDEX data_dataset_files_file ON data_dataset_files(fileId);`,
+        },
     ],
 };

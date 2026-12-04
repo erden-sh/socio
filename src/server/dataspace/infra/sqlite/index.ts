@@ -4,6 +4,7 @@ import type { DataSpaceRepositories } from '../../domain/repositories.js';
 
 import { SqliteDataApiTokens } from './api-tokens.js';
 import { SqliteDataAudit } from './audit.js';
+import { SqliteDatasetFiles } from './dataset-files.js';
 import { SqliteDatasets } from './datasets.js';
 import { SqliteFieldSettings } from './field-settings.js';
 import { SqliteFiles } from './files.js';
@@ -16,8 +17,8 @@ import { SqliteViews } from './views.js';
 /**
  * The data space's repositories on a migrated connection (CB-110): every
  * write `DataSpace` makes to its datasets, grants, files, audit, plugin
- * bindings, plugin budgets, field settings, data API tokens, intake tokens
- * and dataset views.
+ * bindings, plugin budgets, field settings, data API tokens, intake tokens,
+ * dataset views and datasets' attachment namespaces.
  */
 export function sqliteDataSpaceRepositories(data: SqliteData): DataSpaceRepositories {
     return {
@@ -31,5 +32,6 @@ export function sqliteDataSpaceRepositories(data: SqliteData): DataSpaceReposito
         apiTokens: new SqliteDataApiTokens(data),
         intakeTokens: new SqliteIntakeTokens(data),
         views: new SqliteViews(data),
+        datasetFiles: new SqliteDatasetFiles(data),
     };
 }

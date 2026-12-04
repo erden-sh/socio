@@ -33,6 +33,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 - **Query specs on analytical tables (CB-452).** `POST /api/data/specs/run` now runs a spec on an analytical table as well, compiled to DuckDB and run in the analytics process under its limits, with the same answer as the same rows would give in a transactional table: windows and time zones, comparison windows, running values, segments, totals and unverified rows. Anyone who may read the dataset may run one, as themselves and only through a spec (at most 30 a minute each); raw DuckDB SQL stays with the plugin and admins. Removing a select option now counts the analytical rows that still use it, as it does for transactional ones.
 - **Images on an intake token's cards.** An intake token can now add images to the board card of a row it filed, such as the screenshots that came with a form: `POST /api/data/datasets/:id/tables/:table/rows/:key/attachments` with a PNG, JPEG or WebP image of up to 5 MB as the body, at most 5 a row. Sending the same image again changes nothing, and an image sent before its card is filed goes on the card once it is. Only for a row of the token's own table, named by its primary key, and each image counts toward the token's budget.
+- **People and files for dataset views, on the server (CB-451, behind the `dataset-views` dev flag).** `GET /api/people` lists the workspace's active people by name for a person field's picker (searched with `q`, paged with `limit` and `cursor`), and `POST /api/people/lookup` names up to 500 ids, deactivated people included; neither lists service accounts. A person field takes only an active person. `POST /api/data/datasets/:id/files` uploads a PNG, JPEG, GIF, WebP or PDF (checked by its content, within the per-file limit and the owner's quota, at most 60 a minute per person) into the dataset's own attachments, by people who may write it, and `GET /api/data/datasets/:id/files/:fileId` serves one only to people who may read that dataset, with `nosniff` and a sandboxing CSP. A file field, from a view, a token, a plugin or a socio's insert, names only files uploaded to its dataset.
 
 ### Fixed
 
@@ -41,6 +42,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 ### Upgrading
 
 - **Images on intake cards.** Data migration 20 (expand only) adds the `tableName` and `rowKey` columns to `data_intake_cards` and the `data_intake_attachments` table. The release before runs on both; no setting to apply.
+- **Dataset attachments.** Data migration 21 (expand only) adds the `data_dataset_files` table. The release before runs on both; no setting to apply.
 
 ## v0.61.0 (2026-12-01)
 

@@ -71,5 +71,7 @@
     "unknown_release": "That release isn’t in the feed’s last answer: check for updates first.",
     "updater_unavailable": "The updater is unreachable.",
     "usage_hidden": "Only this room’s admins see its use and limits.",
-    "wrong_variant": "This code was made for another build of the app."
+    "wrong_variant": "This code was made for another build of the app.",
+    "file_too_large": "Files can be at most {{max, number}} MB.",
+    "unsupported_file": "Datasets take PNG, JPEG, GIF and WebP images and PDFs."
 }

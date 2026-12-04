@@ -71,5 +71,7 @@
     "unknown_release": "Settings › Platform › Updates: the release chosen isn't known yet.",
     "updater_unavailable": "Settings › Platform › Updates: the updater service didn't answer as expected.",
     "usage_hidden": "A room member opened the room's usage, which only its admins see.",
-    "wrong_variant": "A QR or sign-in code was made for another build of the mobile app (for example the preview build)."
+    "wrong_variant": "A QR or sign-in code was made for another build of the mobile app (for example the preview build).",
+    "file_too_large": "A file uploaded to a dataset's file field is over the workspace's per-file limit. {{max}}: the limit, in megabytes.",
+    "unsupported_file": "A file uploaded to a dataset's file field is not a type datasets take; only the listed image types and PDF are accepted, checked by the file's contents."
 }

@@ -269,6 +269,18 @@ export const dataViewRecent = sqliteTable(
     (table) => [primaryKey({ columns: [table.userId, table.datasetId, table.tableName] })],
 );
 
+/** A dataset's attachment namespace (CB-451): the files uploaded to it. */
+export const dataDatasetFiles = sqliteTable(
+    'data_dataset_files',
+    {
+        datasetId: id().notNull(),
+        fileId: id().notNull(),
+        addedBy: str().notNull(),
+        addedAt: ms().notNull(),
+    },
+    (table) => [primaryKey({ columns: [table.datasetId, table.fileId] })],
+);
+
 /** Every table the data space's migrations make, for the drift test. */
 export const dataTables = [
     dataDatasets,
@@ -286,4 +298,5 @@ export const dataTables = [
     dataViews,
     dataViewDrafts,
     dataViewRecent,
+    dataDatasetFiles,
 ] as const;

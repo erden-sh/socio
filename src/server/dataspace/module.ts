@@ -32,6 +32,9 @@ const MB = 1048576;
  */
 export const makeDataModule = (jobRoutes: (services: ModuleServicesAccess) => Hono<AppEnv>): ServerModule => ({
     ...dataSchema,
+    // `/api/people`: the workspace's directory for person fields (CB-451),
+    // whose path the native view contract fixes (`PEOPLE_DIRECTORY_PATH`).
+    paths: [dataSchema.id, 'people'],
     routes: ({ services }) => {
         const spaces = services.get(Spaces);
         return dataRoutes(
