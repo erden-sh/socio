@@ -7,6 +7,7 @@ import type {
     ViewRow,
     ViewRowsPage,
     ViewRowsRequest,
+    ViewUser,
 } from '@socio/shared/dataset-views/contract';
 import type { ViewDefinition } from '@socio/shared/dataset-views/definition';
 import { TABLE_FIXTURE } from '@socio/shared/dataset-views/fixtures/index';
@@ -63,6 +64,7 @@ function pagingServer(count: number) {
     let layout = 'table';
     let down = false;
     let summed = false;
+    let people: Record<string, ViewUser> = { ...TABLE_FIXTURE.page.users };
     const calls: Array<{ route: string; request?: unknown }> = [];
     const view = () => ({ ...VIEW, version, layout, ...(summed ? { totals: { amount: 'sum' as const } } : {}) });
     const sum = () => rows.reduce((total, row) => total + Number(row.values.amount), 0);
@@ -152,6 +154,14 @@ function pagingServer(count: number) {
                 files: {},
             };
         },
+        async lookupPeople(ids: readonly string[]) {
+            offline();
+            calls.push({ route: 'people', request: ids });
+            return {
+                schema: 1,
+                users: Object.fromEntries(ids.filter((id) => people[id] !== undefined).map((id) => [id, people[id]!])),
+            };
+        },
     } as unknown as ViewSource;
     return {
         source,
@@ -176,6 +186,9 @@ function pagingServer(count: number) {
         },
         summed(on: boolean) {
             summed = on;
+        },
+        person(id: string, change: Partial<ViewUser>) {
+            people = { ...people, [id]: { ...people[id]!, ...change } };
         },
     };
 }
@@ -272,6 +285,48 @@ describe('paging a view', () => {
         server.down(false);
         await made.more();
         expect(made.state().more).toBe('idle');
+        expect(keysOf(made)).toHaveLength(200);
+    });
+});
+
+describe('paging and a refresh together', () => {
+    it('lets a later page be read after a refresh failed while a page was loading', async () => {
+        const server = pagingServer(250);
+        let release: () => void = () => {};
+        let hold = false;
+        const source: ViewSource = {
+            ...server.source,
+            async rows(ref: TableRef, viewId: string, request: ViewRowsRequest) {
+                if (hold && request.cursor !== undefined) {
+                    await new Promise<void>((resolve) => {
+                        release = resolve;
+                    });
+                }
+                return server.source.rows(ref, viewId, request);
+            },
+        };
+        const made = reader(source, null);
+        await made.open();
+        hold = true;
+        const paging = made.more();
+        expect(made.state().more).toBe('loading');
+        server.down(true);
+        const refresh = made.open();
+        expect(made.state()).toMatchObject({ opening: true, more: 'idle' });
+        // No later page while the view opens again.
+        await made.more();
+        expect(made.state().more).toBe('idle');
+        await refresh;
+        hold = false;
+        release();
+        await paging;
+        expect(made.state()).toMatchObject({ opening: false, more: 'idle', error: { kind: 'offline' } });
+        expect(keysOf(made)).toHaveLength(100);
+
+        server.down(false);
+        await made.more();
+        // The page comes; the refresh's failure still says the rows are a copy until one succeeds.
+        expect(made.state()).toMatchObject({ more: 'idle', from: 'stored' });
         expect(keysOf(made)).toHaveLength(200);
     });
 });

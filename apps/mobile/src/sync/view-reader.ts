@@ -484,7 +484,7 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
 
     async function reload() {
         const mine = ++run;
-        set({ opening: true, error: null });
+        set({ opening: true, more: 'idle', error: null });
         try {
             const head = await readHead(mine);
             if (head === null) {
@@ -511,7 +511,7 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
         },
         async open() {
             const mine = ++run;
-            set({ opening: true, error: null });
+            set({ opening: true, more: 'idle', error: null });
             let stored: StoredViewPages | null = null;
             try {
                 if (pages !== null) {
@@ -555,8 +555,16 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
         },
         reload,
         async more() {
-            const { page, viewId, more } = state;
-            if (page === null || page.next === null || viewId === null || request === null || more === 'loading') {
+            const { page, viewId, more, opening } = state;
+            // Nothing past the first page while the view opens again: that read replaces the pages.
+            if (
+                opening ||
+                page === null ||
+                page.next === null ||
+                viewId === null ||
+                request === null ||
+                more === 'loading'
+            ) {
                 return;
             }
             const mine = run;
