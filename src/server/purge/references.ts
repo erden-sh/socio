@@ -447,6 +447,10 @@ export const REFERENCES: Reference[] = [
     owns('data_view_drafts', 'userId', 'users'),
     owns('data_view_recent', 'datasetId', 'datasets'),
     owns('data_view_recent', 'userId', 'users'),
+    // A dataset's attachment namespace (CB-451) goes with its dataset; who
+    // uploaded each file is history (the file itself is its owner's).
+    owns('data_dataset_files', 'datasetId', 'datasets'),
+    history('data_dataset_files', 'addedBy', 'users'),
     owns('data_files', 'ownerUserId', 'owners'),
     history('data_files', 'createdByDotId', 'socios'),
     history('data_files', 'deletedBy', 'users'),
