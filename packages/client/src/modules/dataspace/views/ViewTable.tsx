@@ -90,7 +90,8 @@ function FileViewer({
 }) {
     const box = useRef<HTMLDivElement>(null);
     useEffect(() => {
-        box.current?.querySelector<HTMLElement>('a, [tabindex]')?.focus();
+        // Its first link; with none (only files no longer available), the viewer itself.
+        (box.current?.querySelector<HTMLElement>('a[href]') ?? box.current)?.focus();
     }, []);
     return (
         <div

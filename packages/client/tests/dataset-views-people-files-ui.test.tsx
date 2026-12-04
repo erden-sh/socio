@@ -562,6 +562,44 @@ it('closes a file viewer whose row is gone, and other cells open again', async (
     expect(host.querySelector('[data-slot="cell-editor"] input')).not.toBeNull();
 });
 
+it('focuses a viewer of only unavailable files, so Escape closes it', async () => {
+    await openView({ write: false, rows: [row(1, { docs: '["gone"]' })] });
+    openCell('0:3');
+    const viewer = host.querySelector<HTMLElement>('[data-slot="file-viewer"]')!;
+    expect(document.activeElement).toBe(viewer);
+    key(viewer, 'Escape');
+    expect(host.querySelector('[data-slot="file-viewer"]')).toBeNull();
+    await settle();
+    expect(document.activeElement).toBe(cellAt('0:3'));
+});
+
+it('moves by Tab among an editable cell’s files before leaving it', async () => {
+    await openView({ rows: [row(1, { docs: '["f2"]' })], files: { f2: PDF } });
+    openCell('0:3');
+    const shift = (element: Element) =>
+        act(() =>
+            element.dispatchEvent(
+                new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }),
+            ),
+        );
+    const add = button('Add files', host)!;
+    shift(add);
+    expect(document.activeElement).toBe(button('Remove Brief.pdf', host));
+    shift(document.activeElement!);
+    const link = host.querySelector<HTMLAnchorElement>('[data-slot="file-input"] a')!;
+    expect(document.activeElement).toBe(link);
+    expect(link.getAttribute('href')).toBe(`${FILES}/f2?download=1`);
+    // Forward again, then past the first stop: the editor's Shift+Tab, to the cell before.
+    key(link, 'Tab');
+    expect(document.activeElement).toBe(button('Remove Brief.pdf', host));
+    shift(document.activeElement!);
+    shift(document.activeElement!);
+    expect(host.querySelector('[data-slot="file-input"]')).toBeNull();
+    await settle();
+    expect(document.activeElement).toBe(cellAt('0:2'));
+    expect(patches()).toEqual([]);
+});
+
 it('uploads a file with its progress told, then writes its id as a compare-and-set', async () => {
     await openView({ rows: [row(1, { docs: '["f1"]' })], files: { f1: PDF } });
     openCell('0:3');

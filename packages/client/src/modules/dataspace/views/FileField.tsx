@@ -271,11 +271,26 @@ export function FileInput({
                     setSending([]);
                     latest.current.onBusy?.(false);
                 }
-                if (event.key === 'Tab' && busy) {
-                    // An upload out keeps the editor: Tab waits for it (Escape stops it).
-                    event.preventDefault();
-                    event.stopPropagation();
-                    return;
+                if (event.key === 'Tab') {
+                    // Tab moves among the files' links, their remove buttons and Add files; past
+                    // the first or the last it is the editor's (saves and moves on), except while
+                    // an upload is out (Escape stops it).
+                    const stops = [
+                        ...event.currentTarget.querySelectorAll<HTMLElement>('a[href], button:not([disabled])'),
+                    ];
+                    const at = stops.indexOf(event.target as HTMLElement);
+                    const leaving = at === -1 || (event.shiftKey ? at === 0 : at === stops.length - 1);
+                    if (!leaving) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        stops[at + (event.shiftKey ? -1 : 1)]?.focus();
+                        return;
+                    }
+                    if (busy) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        return;
+                    }
                 }
                 if (event.key === 'Escape' || event.key === 'Tab') {
                     onKeyDown?.(event);
