@@ -595,6 +595,23 @@ describe('lists and galleries', () => {
         });
         const top = await read('events', later.id, { around: 'today' });
         expect([top.opensAt, keys(top)]).toEqual([undefined, [10, 13, 12].map(key)]);
+        // Rows above today and an undated one, but none on or after today: it opens at the top too.
+        const past = save('events', {
+            layout: 'list',
+            query: {
+                filter: {
+                    any: [
+                        { field: 'id', op: 'eq', value: 1 },
+                        { field: 'id', op: 'eq', value: 11 },
+                    ],
+                },
+                sort: [{ field: 'at', dir: 'asc' }],
+            },
+        });
+        const opened = await read('events', past.id, { around: 'today' });
+        expect([opened.opensAt, keys(opened), opened.next]).toEqual([undefined, [1, 11].map(key), null]);
+        const pastIndex = await views().index(ME, f.dataset.id, 'events', past.id, { schema: 1, around: 'today' }, NY);
+        expect(pastIndex.entries.map((e) => e.key)).toEqual([1, 11].map(key));
     });
 
     it('checks what a layout names when saved, and forgives it when loaded', async () => {

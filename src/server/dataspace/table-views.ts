@@ -1733,11 +1733,13 @@ export class TableViews {
         }
         // What lies above today in this order: a date before it (an empty one sorts last).
         const above: FilterNode = { field: field.field, op: 'before', value: 'today' };
-        if (!(await this.page(read, 1, true, { within: above })).rows.length) {
+        // Opening needs rows above and a dated row on or after today: an undated one isn't today.
+        const exists = async (within: FilterNode) => (await this.page(read, 1, true, { within })).rows.length > 0;
+        if (!(await exists(above)) || !(await exists({ field: field.field, op: 'on_or_after', value: 'today' }))) {
             return undefined;
         }
         const page = await this.page(read, limit, keysOnly, { skip: above });
-        return page.rows.length ? { page, opensAt: { group: null, row: page.rows[0]!.key } } : undefined;
+        return { page, opensAt: { group: null, row: page.rows[0]!.key } };
     }
 
     // Reading rows -------------------------------------------------------------------
