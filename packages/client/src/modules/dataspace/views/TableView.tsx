@@ -1,4 +1,4 @@
-import { ArrowUpDown, Columns3, Download, Filter, Layers, Plus } from 'lucide-react';
+import { ArrowUpDown, Columns3, Download, Filter, LayoutGrid, Layers, Plus } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { toast } from 'sonner';
 
@@ -17,12 +17,14 @@ import {
     type Cell,
     type FieldDisplay,
     type RowWritten,
+    VIEW_READ_LIMITS,
     type ViewRow,
     type ViewSaved,
     type WriteCell,
 } from '@socio/shared/dataset-views/contract';
 import type { ViewDefinition } from '@socio/shared/dataset-views/definition';
-import { readViewDefinition } from '@socio/shared/dataset-views/fallback';
+import { fallbackLayout, readViewDefinition } from '@socio/shared/dataset-views/fallback';
+import { calendarOpening, resolveTitleField } from '@socio/shared/dataset-views/presentation';
 import { DATASET_VIEWS_SCHEMA } from '@socio/shared/dataset-views/schema';
 
 import { useErrorText } from '../../../i18n/error-text';
@@ -32,10 +34,16 @@ import { postWrite } from '../../../lib/change-channel';
 import { forgetOnSignOut } from '../../../shell/auth-channel';
 import { fieldClass } from '../format';
 
+import { BoardView, useColumnLabel } from './BoardView';
+import { CalendarView } from './CalendarView';
 import { CellConflictDialog, type CellClash } from './CellConflictDialog';
 import { ConflictDialog } from './ConflictDialog';
+import { boardSum, calendarDays, columnId, todayIn, weekStart, type CalendarSpan } from './layouts';
+import { LayoutSettings } from './LayoutSettings';
+import { GalleryView, ListView } from './ListView';
 import { NewRowDialog, newRowFields } from './NewRowDialog';
 import { cellEditable, fetchExport, rowsWritable, saveFile, sendCellEdit } from './row-writes';
+import { RowDetail, useEntryTitle } from './RowParts';
 import { DEFAULT_VIEW, asNewView, fieldEntries, groupField, withGroup, withQuery } from './view-model';
 import { FieldsEditor, FilterEditor, GroupEditor, SortEditor } from './ViewEditors';
 import { ViewSwitcher } from './ViewSwitcher';
@@ -145,7 +153,27 @@ interface Rows {
     page: ViewRowsPage;
     /** Every row read so far, the pages joined. */
     rows: ViewRowsPage['rows'];
+    /** The layout the rows were read for, and the definition. */
+    layout: string;
+    by?: ViewDefinition;
+    /** A board's columns' next cursors, by `columnId`. */
+    columns?: Record<string, string | null>;
 }
+
+/** Where a calendar is: the range it shows and a day in it. */
+interface CalendarAt {
+    span: CalendarSpan;
+    anchor: string;
+}
+
+/** Where a calendar opens: today, in the view's range (a day view opens as its week, an agenda as its month). */
+function calendarFor(def: ViewDefinition): CalendarAt {
+    const mode = calendarOpening(def, 'web');
+    return { span: mode === 'week' || mode === 'day' ? 'week' : 'month', anchor: todayIn(viewerTimeZone()) };
+}
+
+/** The layouts whose date-ordered views open at today (`around`); a table reads from the top as before. */
+const OPENS_AT_TODAY = ['list', 'gallery'];
 
 /** A toolbar button that opens one editor. */
 function Tool({
@@ -408,12 +436,27 @@ export const TableView = onDemand(
 
         // `open`, for a rows read that finds the view changed (it is defined after `readRows`).
         const reopen = useRef<(id: string, retried?: boolean) => Promise<void>>(undefined);
+        // The definition the server reads rows by (the stored view, or the person's draft once it is
+        // saved): its layout says what a read sends (a calendar's range, a board column's group).
+        const readBy = useRef<ViewDefinition>(undefined);
+        // A calendar's range and day, view state kept here (never in the definition).
+        const [calendarAt, setCalendarAt] = useState<CalendarAt>();
+        const calendarNow = useRef<CalendarAt>(undefined);
+        // A list or gallery the person scrolled up from today in: read from the top.
+        const fromTop = useRef(false);
+
         /**
          * Reads a page of rows. A first page carries `shown`, the definition the editors show:
          * the stored version, and whether the person's draft is in it.
          */
         const readRows = useCallback(
-            async (id: string, cursor?: string, shown?: { version: number; draft: boolean; retried?: boolean }) => {
+            async (
+                id: string,
+                cursor?: string,
+                shown?: { version: number; draft: boolean; retried?: boolean },
+                /** A board column's key: its first page, or (with `cursor`) its next. */
+                group?: string | null,
+            ) => {
                 // A read for a view already left (after a save's await, say) must not take
                 // the turn from the view on screen, or both answers are dropped.
                 if (showing.current !== id) {
@@ -422,13 +465,28 @@ export const TableView = onDemand(
                 const mine = ++turn.current;
                 // The row writes answered so far: a row answered after this read began is newer here.
                 const since = writeSeq.current;
+                const def = readBy.current;
+                const layout = def ? fallbackLayout(def.layout, 'web').layout : 'table';
+                const body: Record<string, unknown> = { schema: DATASET_VIEWS_SCHEMA, ...(cursor ? { cursor } : {}) };
+                if (group !== undefined) {
+                    body.group = group;
+                }
+                if (layout === 'calendar' && def) {
+                    calendarNow.current ??= calendarFor(def);
+                    const days = calendarDays(calendarNow.current.anchor, calendarNow.current.span, weekStart());
+                    body.range = { from: days[0], to: days.at(-1) };
+                    // A calendar shows every entry of its range: as many a page as a read takes.
+                    body.limit = VIEW_READ_LIMITS.maxRows;
+                } else if (!cursor && OPENS_AT_TODAY.includes(layout) && !fromTop.current) {
+                    body.around = 'today';
+                }
                 setLoading(true);
                 // A connection that fails reads as a failed answer: loading ends, the error
                 // shows, and the rows and cursor stay, so Load more can be tried again.
                 const { status, data } = await send<ViewRowsPage>(
                     `${routes.rowsPage(id)}?timeZone=${encodeURIComponent(viewerTimeZone())}`,
                     'POST',
-                    { schema: DATASET_VIEWS_SCHEMA, ...(cursor ? { cursor } : {}) },
+                    body,
                 ).catch(() => OFFLINE as { status: number; data: ViewRowsPage });
                 if (mine !== turn.current || showing.current !== id) {
                     return;
@@ -480,8 +538,23 @@ export const TableView = onDemand(
                             }
                             return { ...r, values };
                         });
+                    if (group !== undefined && before) {
+                        // One board column's page: its cards join the board's, and its cursor goes on.
+                        const known = new Set(before.rows.map((r) => r.key));
+                        return {
+                            ...before,
+                            page: {
+                                ...before.page,
+                                users: { ...before.page.users, ...read.users },
+                                files: { ...before.page.files, ...read.files },
+                            },
+                            rows: [...before.rows, ...rowsRead.filter((r) => !known.has(r.key))],
+                            columns: { ...before.columns, [columnId(group)]: read.next },
+                        };
+                    }
                     return cursor && before
                         ? {
+                              ...before,
                               page: {
                                   ...before.page,
                                   next: read.next,
@@ -491,7 +564,15 @@ export const TableView = onDemand(
                               },
                               rows: [...before.rows, ...rowsRead],
                           }
-                        : { page: read, rows: rowsRead };
+                        : {
+                              page: read,
+                              rows: rowsRead,
+                              layout,
+                              by: def,
+                              ...(read.groups && layout === 'board'
+                                  ? { columns: Object.fromEntries(read.groups.map((g) => [columnId(g.key), g.next])) }
+                                  : {}),
+                          };
                 });
             },
             [routes, fail],
@@ -542,7 +623,12 @@ export const TableView = onDemand(
                     draftsUnsaved.delete(keyOf(id));
                 }
                 setDefinition(parsed.data);
-                setWorking(parsed.data.draft?.definition ?? parsed.data.view);
+                const shownDef = parsed.data.draft?.definition ?? parsed.data.view;
+                setWorking(shownDef);
+                readBy.current = shownDef;
+                fromTop.current = false;
+                calendarNow.current = shownDef.layout === 'calendar' ? calendarFor(shownDef) : undefined;
+                setCalendarAt(calendarNow.current);
                 await readRows(id, undefined, {
                     version: parsed.data.view.version,
                     draft: parsed.data.draft !== undefined,
@@ -645,6 +731,11 @@ export const TableView = onDemand(
                     return;
                 }
                 setDefinition((before) => before && { ...before, draft: data.draft });
+                readBy.current = data.draft.definition;
+                if (data.draft.definition.layout === 'calendar' && !calendarNow.current) {
+                    calendarNow.current = calendarFor(data.draft.definition);
+                    setCalendarAt(calendarNow.current);
+                }
                 void readRows(id);
             };
             void queueWrite(key, write).catch((error: unknown) => {
@@ -749,6 +840,7 @@ export const TableView = onDemand(
             setConflict(undefined);
             setDefinition({ ...definition, view: saved, draft: undefined });
             setWorking(saved);
+            readBy.current = saved;
             toast.success(latest.current.t('dataspace.views:saved', { name: saved.name }));
             await loadList();
             if (opened.current !== epoch) {
@@ -848,6 +940,7 @@ export const TableView = onDemand(
                     }
                 }
                 return {
+                    ...before,
                     page: extra
                         ? {
                               ...before.page,
@@ -923,6 +1016,14 @@ export const TableView = onDemand(
                     case 'written':
                         applyRow(outcome.answer.row, outcome.answer);
                         setSaid(t('dataspace.views:edit.saved', { field: field.label }));
+                        // A card moved: the board's counts and sums are read again.
+                        if (
+                            readBy.current?.layout === 'board' &&
+                            readBy.current.options.groupField === field.field &&
+                            showing.current
+                        ) {
+                            void readRows(showing.current);
+                        }
                         return;
                     case 'conflict':
                         applyRow(outcome.conflict.row, outcome.conflict);
@@ -1046,6 +1147,25 @@ export const TableView = onDemand(
             }
         };
 
+        /** A calendar moved to another range or day: its rows are read for the days it now shows. */
+        const navigateCalendar = (anchor: string, span: CalendarSpan) => {
+            calendarNow.current = { anchor, span };
+            setCalendarAt(calendarNow.current);
+            if (viewId) {
+                void readRows(viewId);
+            }
+        };
+        /** A list or gallery opened at today, read from the top (or back at today). */
+        const readFromTop = (top: boolean) => {
+            fromTop.current = top;
+            if (viewId) {
+                void readRows(viewId);
+            }
+        };
+        const [openKey, setOpenKey] = useState<string>();
+        const columnLabel = useColumnLabel(rows?.page.users ?? {});
+        const entryTitle = useEntryTitle(rows?.page.users ?? {}, rows?.page.files ?? {});
+
         const reset = () => whileBusy(resetNow, 'dataspace.views:reset-failed');
         const save = (over?: ViewDefinition) => whileBusy(() => saveNow(over), 'dataspace.views:save-failed');
         const takeTheirs = () => whileBusy(takeTheirsNow, 'dataspace.views:reset-failed');
@@ -1092,6 +1212,28 @@ export const TableView = onDemand(
                   pending,
               }
             : undefined;
+        // What the rows on screen were read as: their layout and the fields it draws from.
+        const layout = rows?.layout ?? reading?.layout ?? 'table';
+        const byDef = rows?.by ?? working;
+        const titleField = byDef ? resolveTitleField(byDef, fields) : null;
+        const present = fields.filter((f) => !f.missing);
+        const boardField = present.find((f) => f.field === byDef?.options.groupField);
+        const dateField = present.find((f) => f.field === (rows?.page.range?.dateField ?? byDef?.options.dateField));
+        const sumName = byDef ? boardSum(byDef) : undefined;
+        const sumField = present.find((f) => f.field === sumName);
+        const rowsLabel = t('dataspace.views:rows-label', { view: viewName, table });
+        const openRow = openKey ? rows?.rows.find((r) => r.key === openKey) : undefined;
+        const layoutRows = {
+            fields: rows?.page.fields ?? [],
+            compact: rows?.page.compact ?? [],
+            titleField,
+            rows: rows?.rows ?? [],
+            users: rows?.page.users ?? {},
+            files: rows?.page.files ?? {},
+            busy: loading,
+            editing,
+            onOpen: (row: ViewRow) => setOpenKey(row.key),
+        };
         const formFields = newRowFields(
             fields.filter((f) => !f.missing),
             (field) => cellEditable(field, list),
@@ -1148,20 +1290,39 @@ export const TableView = onDemand(
                                 onChange={(sort) => edit(withQuery(working, 'sort', sort))}
                             />
                         </Tool>
-                        <Tool
-                            icon={<Layers />}
-                            label={t('dataspace.views:tools.group')}
-                            count={working.query.groupBy?.length}
-                            busy={busy}
-                        >
-                            <GroupEditor
-                                group={groupField(working.query.groupBy)}
-                                fields={fields}
-                                readOnly={reading.readOnly.groupBy}
-                                onChange={(group) =>
-                                    edit(withQuery(working, 'groupBy', withGroup(working.query.groupBy, group)))
-                                }
-                            />
+                        {/* A board and a calendar group by their own field or dates, never by `groupBy`. */}
+                        {reading.layout !== 'board' && reading.layout !== 'calendar' && (
+                            <Tool
+                                icon={<Layers />}
+                                label={t('dataspace.views:tools.group')}
+                                count={working.query.groupBy?.length}
+                                busy={busy}
+                            >
+                                <GroupEditor
+                                    group={groupField(working.query.groupBy)}
+                                    fields={fields}
+                                    readOnly={reading.readOnly.groupBy}
+                                    onChange={(group) =>
+                                        edit(withQuery(working, 'groupBy', withGroup(working.query.groupBy, group)))
+                                    }
+                                />
+                            </Tool>
+                        )}
+                        <Tool icon={<LayoutGrid />} label={t('dataspace.views:tools.layout')} busy={busy}>
+                            {reading.layoutNote ? (
+                                <p className="text-sm text-muted-foreground">{t('dataspace.views:newer-layout')}</p>
+                            ) : (
+                                <LayoutSettings
+                                    view={working}
+                                    fields={fields}
+                                    personColumns={(rows?.layout === 'board' ? (rows.page.groups ?? []) : []).flatMap(
+                                        (g) => (g.key === null ? [] : [g.key]),
+                                    )}
+                                    columnLabel={(field, key) => columnLabel(field, key)}
+                                    calendarModeReadOnly={reading.readOnly.calendarMode}
+                                    onChange={edit}
+                                />
+                            )}
                         </Tool>
                         <Tool icon={<Columns3 />} label={t('dataspace.views:tools.fields')} busy={busy}>
                             <FieldsEditor
@@ -1245,44 +1406,106 @@ export const TableView = onDemand(
                         </ul>
                     </div>
                 )}
-                <ViewTable
-                    label={t('dataspace.views:rows-label', { view: viewName, table })}
-                    fields={rows?.page.fields ?? []}
-                    entries={entries}
-                    rows={rows?.rows ?? []}
-                    groups={rows?.page.groups}
-                    totals={rows?.page.totals}
-                    totalOps={working?.totals}
-                    users={rows?.page.users ?? {}}
-                    files={rows?.page.files ?? {}}
-                    busy={loading}
-                    editing={editing}
-                />
+                {layout === 'list' ? (
+                    <ListView label={rowsLabel} {...layoutRows} />
+                ) : layout === 'gallery' ? (
+                    <GalleryView
+                        label={rowsLabel}
+                        {...layoutRows}
+                        cover={rows?.by?.options.cardCover}
+                        fileUrl={(id, thumb) => routes.file(id, { thumb })}
+                    />
+                ) : layout === 'board' && boardField ? (
+                    <BoardView
+                        label={rowsLabel}
+                        {...layoutRows}
+                        groupField={boardField}
+                        groups={rows?.page.groups ?? []}
+                        columnNext={rows?.columns ?? {}}
+                        sumField={sumField}
+                        loading={loading}
+                        onLoadColumn={(key, cursor) => void readRows(viewId, cursor, undefined, key)}
+                    />
+                ) : layout === 'calendar' && dateField && calendarAt ? (
+                    <CalendarView
+                        label={rowsLabel}
+                        {...layoutRows}
+                        dateField={dateField}
+                        endField={fields.find((f) => !f.missing && f.field === rows?.page.range?.endField)}
+                        span={calendarAt.span}
+                        anchor={calendarAt.anchor}
+                        today={todayIn(viewerTimeZone())}
+                        timeZone={viewerTimeZone()}
+                        firstDay={weekStart()}
+                        onNavigate={navigateCalendar}
+                    />
+                ) : (
+                    <ViewTable
+                        label={rowsLabel}
+                        fields={rows?.page.fields ?? []}
+                        entries={entries}
+                        rows={rows?.rows ?? []}
+                        groups={rows?.page.groups}
+                        totals={rows?.page.totals}
+                        totalOps={working?.totals}
+                        users={rows?.page.users ?? {}}
+                        files={rows?.page.files ?? {}}
+                        busy={loading}
+                        editing={editing}
+                    />
+                )}
                 <p className="sr-only" aria-live="polite" data-slot="edit-status">
                     {said}
                 </p>
-                <div className="flex flex-wrap items-center gap-2 text-sm">
-                    <span aria-live="polite" className="text-muted-foreground" data-slot="view-count">
-                        {rows
-                            ? rows.page.next
-                                ? t('dataspace.views:shown-more', { count: rows.rows.length })
-                                : t('dataspace.views:shown', { count: rows.rows.length })
-                            : ''}
-                    </span>
-                    {rows?.page.next && (
-                        <Button
-                            variant="outline"
-                            size="sm"
-                            disabled={loading}
-                            onClick={() => void readRows(viewId, rows.page.next!)}
-                        >
-                            {t('dataspace.views:load-more')}
-                        </Button>
-                    )}
-                    {rows?.page.truncated && !rows.page.next && (
-                        <span className="text-muted-foreground">{t('dataspace.views:truncated')}</span>
-                    )}
-                </div>
+                {layout !== 'board' && (
+                    <div className="flex flex-wrap items-center gap-2 text-sm">
+                        <span aria-live="polite" className="text-muted-foreground" data-slot="view-count">
+                            {rows
+                                ? rows.page.next
+                                    ? t('dataspace.views:shown-more', { count: rows.rows.length })
+                                    : t('dataspace.views:shown', { count: rows.rows.length })
+                                : ''}
+                        </span>
+                        {rows?.page.next && (
+                            <Button
+                                variant="outline"
+                                size="sm"
+                                disabled={loading}
+                                onClick={() => void readRows(viewId, rows.page.next!)}
+                            >
+                                {t('dataspace.views:load-more')}
+                            </Button>
+                        )}
+                        {rows?.page.opensAt && (
+                            <Button
+                                variant="ghost"
+                                size="sm"
+                                data-part="from-top"
+                                disabled={loading}
+                                onClick={() => readFromTop(true)}
+                            >
+                                {t('dataspace.views:opens-at.earlier')}
+                            </Button>
+                        )}
+                        {fromTop.current && OPENS_AT_TODAY.includes(layout) && (
+                            <Button variant="ghost" size="sm" disabled={loading} onClick={() => readFromTop(false)}>
+                                {t('dataspace.views:calendar.today')}
+                            </Button>
+                        )}
+                        {rows?.page.truncated && !rows.page.next && (
+                            <span className="text-muted-foreground">{t('dataspace.views:truncated')}</span>
+                        )}
+                    </div>
+                )}
+                <RowDetail
+                    row={openRow}
+                    title={openRow ? entryTitle(openRow, rows?.page.fields ?? [], titleField) : ''}
+                    fields={rows?.page.fields ?? []}
+                    users={rows?.page.users ?? {}}
+                    files={rows?.page.files ?? {}}
+                    editing={editing}
+                    onClose={() => setOpenKey(undefined)}
+                />
                 <ConflictDialog
                     conflict={conflict}
                     fields={fields}
