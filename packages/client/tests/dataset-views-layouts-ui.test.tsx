@@ -594,6 +594,8 @@ it('opens a folded column a card moves into, and keeps the card’s focus', asyn
     expect(reads()[2]!.body).toEqual({ schema: 1, cursor: 'c.lost.0', group: 'lost' });
     await until(() => cardsIn('lost').length === 2, 'the column’s cards');
     expect(cardsIn('lost')).toEqual(['"k1"', '"k9"']);
+    // The card read again in its column has the focus back.
+    await until(() => document.activeElement?.closest('li')?.getAttribute('data-key') === '"k1"', 'the focus');
 });
 
 it('orders a checkbox board’s columns as true and false only', async () => {

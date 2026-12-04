@@ -7,7 +7,7 @@ import { formatNumber } from '@socio/shared/locale';
 
 import { boardColumnKey, boardColumnValue, columnId } from './layouts';
 import { EntryFields, entryProps, pendingRow, useEntryTitle, type LayoutRows } from './RowParts';
-import { useCellText } from './ViewTable';
+import { cellId, useCellText } from './ViewTable';
 
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -80,13 +80,19 @@ export function BoardView({
     const refocus = useRef<string>(undefined);
     useEffect(() => {
         const key = refocus.current;
-        const card = key
-            ? board.current?.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"] [data-part="open"]`)
-            : undefined;
-        // Kept until the card is drawn in its new column.
-        if (card) {
-            refocus.current = undefined;
+        if (!key) {
+            return;
+        }
+        const card = board.current?.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"] [data-part="open"]`);
+        // Taken back whenever the card is drawn again and the focus fell to the page (its
+        // column read again after the save), never from where the person put it since.
+        const active = document.activeElement;
+        if (card && (!active || active === document.body || active === card)) {
             card.focus();
+        }
+        // Kept until the move is answered and the board's reads are in.
+        if (card && !loading && !props.editing?.pending.has(cellId(key, groupField.field))) {
+            refocus.current = undefined;
         }
     });
     // An opened folded column the board's first page left without its cards (it was read
