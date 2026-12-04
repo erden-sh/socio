@@ -400,6 +400,9 @@ const filedIssues = [];
 const createdPages = [];
 // A console message a step expects (a request it wants refused).
 let tolerated;
+// Resource URLs a step expects to answer 404: the tabs scenario's requests
+// for a chat that another tab deleted before this one knew.
+const tolerated404s = new Set();
 // The auto scenario's policy and guidance, restored at the end.
 let autoRestore;
 // Datasets the data scenario made (owner id, dataset id), deleted at the end.
@@ -467,6 +470,9 @@ try {
             }
             // A step that expects a refusal (the data scenario's DELETE query).
             if (tolerated?.test(text)) {
+                return;
+            }
+            if (/status of 404/.test(text) && tolerated404s.has(message.location()?.url)) {
                 return;
             }
             if (message.type() === 'error') {
@@ -1075,13 +1081,20 @@ try {
             throw new Error(`Tab B saw the rename after ${renameFollowed} ms`);
         }
         step(`renamed a chat in tab A: tab B's header shows it in ${renameFollowed} ms`);
-        const captures = [];
-        const watchCaptures = (request) => {
-            if (new URL(request.url()).pathname === `/api/conversations/${thread.id}/capture`) {
-                captures.push(Date.now());
+        // Tab B's requests for the chat. One it sends after the server
+        // deleted the chat but before it heard so (its capture poll, its
+        // reactions) gets a 404 and is no fault; one after it left is.
+        const asks = [];
+        let leftAt;
+        const watchChat = (request) => {
+            if (new URL(request.url()).pathname.startsWith(`/api/conversations/${thread.id}/`)) {
+                asks.push({ url: request.url(), at: Date.now() });
+                if (leftAt === undefined) {
+                    tolerated404s.add(request.url());
+                }
             }
         };
-        other.on('request', watchCaptures);
+        other.on('request', watchChat);
         await openMenu();
         await page.getByRole('menuitem', { name: 'Delete' }).click();
         const confirm = page.getByRole('alertdialog');
@@ -1095,19 +1108,25 @@ try {
         await deleted;
         const deletedAt = Date.now();
         await other.getByText('Conversation not found.').waitFor({ timeout: 10_000 });
-        const left = Date.now() - deletedAt;
+        leftAt = Date.now();
+        const left = leftAt - deletedAt;
         if (left > 1500) {
             throw new Error(`Tab B left the deleted chat after ${left} ms`);
         }
-        // Two capture polls' worth: none asks for the deleted chat.
+        // Two capture polls' worth: once it left, none asks for the deleted chat.
         await other.waitForTimeout(6500);
-        other.off('request', watchCaptures);
-        const late = captures.filter((at) => at >= deletedAt);
+        other.off('request', watchChat);
+        const late = asks.filter(({ at }) => at >= leftAt);
         if (late.length) {
-            throw new Error(`Tab B asked for the deleted chat's capture ${late.length} times`);
+            const paths = [...new Set(late.map(({ url }) => new URL(url).pathname))];
+            throw new Error(`Tab B asked for the deleted chat ${late.length} times after it left: ${paths.join(', ')}`);
         }
         await notReloaded();
-        step(`deleted it in tab A: tab B left it in ${left} ms, and never asked for it again (no 404)`);
+        const early = asks.length - late.length;
+        step(
+            `deleted it in tab A: tab B left it in ${left} ms, and never asked for it again` +
+                (early ? ` (${early} asked before it heard)` : ''),
+        );
         // Back into view: Media's data is its loader's alone, so a return
         // revalidates it (a `.data` request); the shell is its poll's.
         await goto(`${base}/media`, other);
