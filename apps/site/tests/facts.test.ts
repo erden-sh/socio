@@ -69,7 +69,12 @@ describe('the menu paths the pages give', () => {
             ['packages/i18n/locales/en-US/shell.help.json', '"sign-out": "Sign out",'],
         ],
         'Settings & setup': [['apps/mobile/src/shell/modules.ts', "navLabel: 'Settings & setup'"]],
-        Notifications: [['apps/mobile/src/screens/settings.tsx', '<Section title="Notifications"']],
+        // The app's Settings section (its en-US words, `notifications.title`).
+        Notifications: [
+            ['apps/mobile/src/screens/settings.tsx', '<Section title={say(NOTIFICATIONS_TITLE)}'],
+            ['apps/mobile/src/shell/notification-settings.ts', "export const NOTIFICATIONS_TITLE = line('title');"],
+            ['packages/i18n/locales/en-US/app.settings.json', '"notifications": {\n        "title": "Notifications",'],
+        ],
         'Add a device': [['packages/i18n/locales/en-US/shell.help.json', '"add-device": "Add a device",']],
         // The web, for admins: Settings (the sidebar's section, its en-US words), its People entry,
         // and the person page's footer button.
