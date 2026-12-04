@@ -56,8 +56,12 @@ describe('the facts the policies state', () => {
 describe('the menu paths the pages give', () => {
     /** Where each client shows each label today: [file, the source text that shows it]. */
     const SHOWN: Record<string, [string, string][]> = {
-        // The app: the More tab, its Account row and the account screen's Sign out.
-        More: [['apps/mobile/src/navigation/tabs.ts', "label: 'More'"]],
+        // The app: the More tab (its en-US words, `tabs.more`), its Account row and the account
+        // screen's Sign out.
+        More: [
+            ['apps/mobile/src/navigation/tabs.ts', "label: shell('tabs.more')"],
+            ['packages/i18n/locales/en-US/app.shell.json', '"more": "More",'],
+        ],
         Account: [
             ['apps/mobile/src/screens/more.tsx', 'title="Account"'],
             // The web: the settings nav's second group (its en-US words).
