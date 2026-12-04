@@ -17,6 +17,7 @@ import type {
 import type { ViewDefinition } from '@socio/shared/dataset-views/definition';
 
 import { readDraft, unchanged } from '../src/modules/dataspace/views/row-writes';
+import { RowDetail } from '../src/modules/dataspace/views/RowParts';
 import { TableView } from '../src/modules/dataspace/views/TableView';
 import { ViewTable } from '../src/modules/dataspace/views/ViewTable';
 import { forgetSessionMemory } from '../src/shell/auth-channel';
@@ -905,6 +906,41 @@ it('takes no file in the new-row form while its try is out or locked for a retry
     const sent = calls.filter((c) => c.method === 'POST' && c.path === `${ROWS}/rows`).map((c) => c.body!);
     expect(sent[1]).toEqual(sent[0]);
     expect((sent[1]!.values as Record<string, unknown>).docs).toBeUndefined();
+});
+
+it('shows and uploads a row’s files in its detail, opened from another layout', async () => {
+    const edits: unknown[] = [];
+    const open = row(1, { docs: '["f2"]' });
+    render(
+        <RowDetail
+            datasetId="d1"
+            row={open}
+            title="Deal 1"
+            fields={FIELDS.filter((f) => SHOWN.includes(f.field))}
+            users={USERS}
+            files={{ f2: PDF }}
+            editing={{
+                canEdit: () => true,
+                onEdit: (r, f, to, from) => edits.push([r.key, f.field, from, to]),
+                pending: new Set(),
+                onUploaded: () => {},
+            }}
+            onClose={() => {}}
+        />,
+    );
+    const detail = document.querySelector('[data-slot="row-detail"]')!;
+    const docs = detail.querySelector('[data-field="docs"]')!;
+    expect(docs.querySelector('a')!.getAttribute('href')).toBe(`${FILES}/f2?download=1`);
+    click(button('Edit Docs', detail)!);
+    act(() => {
+        const input = docs.querySelector<HTMLInputElement>('[data-part="file-picker"]')!;
+        Object.defineProperty(input, 'files', { value: [png('a.png')], configurable: true });
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    uploadReplies = [uploaded('f9', PNG)];
+    await answerUploads();
+    await until(() => edits.length === 1, 'the edit');
+    expect(edits).toEqual([[open.key, 'docs', '["f2"]', ['f2', 'f9']]]);
 });
 
 it('offers no upload, removal or picker where rows are read-only', async () => {

@@ -1528,6 +1528,7 @@ export const TableView = onDemand(
                     </div>
                 )}
                 <RowDetail
+                    datasetId={datasetId}
                     row={openRow}
                     title={openRow ? entryTitle(openRow, titleMeta) : ''}
                     fields={rows?.page.fields ?? []}

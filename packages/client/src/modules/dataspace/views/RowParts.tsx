@@ -2,9 +2,11 @@ import { useState } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
 import type { Cell, FieldDisplay, ViewFile, ViewRow, ViewUser } from '@socio/shared/dataset-views/contract';
-import { isChecked } from '@socio/shared/dataset-views/format';
+import { fieldShowsAs } from '@socio/shared/dataset-views/fallback';
+import { cellItems, isChecked } from '@socio/shared/dataset-views/format';
 
 import { CellEditor } from './CellEditor';
+import { FileChips } from './FileField';
 import { editorOf } from './row-writes';
 import { cellId, useCellText, type TableEditing } from './ViewTable';
 
@@ -123,6 +125,7 @@ export function EntryFields({
  * cell opens (the same compare-and-set, conflict and refusal handling).
  */
 export function RowDetail({
+    datasetId,
     row,
     title,
     fields,
@@ -131,6 +134,8 @@ export function RowDetail({
     editing,
     onClose,
 }: {
+    /** The dataset the row is of: its files open, and upload, there. */
+    datasetId: string;
     row: ViewRow | undefined;
     title: string;
     fields: readonly FieldDisplay[];
@@ -173,6 +178,9 @@ export function RowDetail({
                             const value = row.values[field.field];
                             const canEdit = !!editing?.canEdit(field);
                             const pending = editing?.pending.has(cellId(row.key, field.field));
+                            const shows = fieldShowsAs(field);
+                            const isFile = shows.known && shows.kind === 'file';
+                            const fileIds = isFile ? cellItems(value ?? null).map(String) : [];
                             return (
                                 <div key={field.field} className="contents" data-field={field.field}>
                                     <dt className="font-medium text-muted-foreground">{field.label}</dt>
@@ -185,6 +193,11 @@ export function RowDetail({
                                                 field={field}
                                                 value={value}
                                                 users={users}
+                                                fileContext={
+                                                    isFile && editing
+                                                        ? { datasetId, files, onUploaded: editing.onUploaded }
+                                                        : undefined
+                                                }
                                                 onEnd={(end) => {
                                                     setOpen(undefined);
                                                     if (end.to !== undefined) {
@@ -194,7 +207,13 @@ export function RowDetail({
                                             />
                                         ) : (
                                             <span className="flex items-start gap-2">
-                                                <span className="min-w-0 flex-1">{text(value, field) || '—'}</span>
+                                                <span className="min-w-0 flex-1">
+                                                    {fileIds.length ? (
+                                                        <FileChips datasetId={datasetId} ids={fileIds} files={files} />
+                                                    ) : (
+                                                        text(value, field) || '—'
+                                                    )}
+                                                </span>
                                                 {canEdit && open === undefined && (
                                                     <Button
                                                         type="button"
