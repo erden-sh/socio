@@ -1,6 +1,6 @@
 import { useNavigation } from '@react-navigation/native';
 import { useState } from 'react';
-import { Alert, FlatList, View } from 'react-native';
+import { Alert, FlatList, Platform, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { Conversation } from '@socio/shared/types';
@@ -28,6 +28,7 @@ import {
     useWorkspaceScope,
 } from '../live';
 import { useNativeBar } from '../navigation/native-bar';
+import { tabRootPadsBottom } from '../navigation/tab-bar-inset';
 import { newChatAction } from '../navigation/tabs';
 import { useFirstFrameWithData } from '../platform/cold-start';
 import { randomId } from '../platform/crypto';
@@ -43,7 +44,7 @@ import { markRoomReadFromList } from '../sync/room-send';
 import { Text, usePullToRefresh } from '../ui';
 import type { SymbolName } from '../ui/symbols';
 
-import { ActionMenu, type MenuRequest, NotSavedNotice, TextPrompt, UndoToast } from './action-menu';
+import { ActionMenu, BottomOverlay, type MenuRequest, NotSavedNotice, TextPrompt, UndoToast } from './action-menu';
 import { ATTENTION_SYNCED, AttentionSections, useAttention } from './attention';
 import { CHAT_MARK_KINDS, ChatListRow, useChatListItems } from './chat-rows';
 import { StatusBanners, useOpenChat, useRememberScreen } from './shell-parts';
@@ -130,7 +131,13 @@ function Chats() {
             testID="chats-screen"
             className="flex-1 bg-screen"
             collapsable={false}
-            style={{ paddingLeft: insets.left, paddingRight: insets.right }}
+            // Android's bottom navigation lies over the tab's bottom, in its safe area (tab-bar-inset.ts);
+            // on iOS UIKit insets the list by the glass tab bar.
+            style={{
+                paddingLeft: insets.left,
+                paddingRight: insets.right,
+                paddingBottom: tabRootPadsBottom(Platform.OS) ? insets.bottom : 0,
+            }}
         >
             <SwipeGroupProvider value={swipes.value}>
                 <FlatList
@@ -242,7 +249,7 @@ function useChatManage(chats: readonly Conversation[], refused: readonly NotSave
                 />
             )}
             {archived === null && refused[0] !== undefined ? (
-                <View pointerEvents="box-none" className="absolute right-0 bottom-0 left-0 p-4">
+                <BottomOverlay>
                     <NotSavedNotice
                         item={refused[0]}
                         onRetry={(id) => {
@@ -253,7 +260,7 @@ function useChatManage(chats: readonly Conversation[], refused: readonly NotSave
                         }}
                         testID="chat-not-saved"
                     />
-                </View>
+                </BottomOverlay>
             ) : null}
             {archived === null ? null : (
                 <UndoToast

@@ -8,9 +8,10 @@ import { sayNow } from '../platform/locale';
 import { BUILD_VARIANT } from '../platform/variant';
 import { hasLiquidGlass } from '../ui/glass';
 
-import { MATERIAL_NAVIGATION_BAR, onPlatform, tabRoot } from './presets';
+import { onPlatform, tabRoot } from './presets';
 import { hidesTabBar, staticTabScreens } from './routes';
 import { ScreenBoundary } from './screen-boundary';
+import { tabScreenInsets, withTabBar } from './tab-bar-inset';
 import { TAB_ROUTE_COMPONENTS } from './tab-screens';
 import { tabRootName, tabRootPath, type TabName } from './tabs';
 
@@ -32,21 +33,24 @@ import { tabRootName, tabRootPath, type TabName } from './tabs';
 // A page pushed in a tab lies under the tab bar, which floats over its bottom
 // (iOS 26's glass, and Android's bottom navigation, edge to edge). Its bottom
 // safe area counts the bar (`TabPageInsets`), so a bottom edge (the chat's
-// composer, a page's own bottom bar) and a padded page clear it: on iOS a safe
-// area provider of the page's own, measured by UIKit, which counts the tab
-// bar; on Android Material's navigation bar height on top of the window's.
-// The tab's root keeps the window's, as it did, and so do the pages that hide
-// the tab bar (a chat, a room, New chat: CB-491), whose composer sits on the
-// home indicator and the keyboard with no tab bar's room left over.
+// composer, a page's own bottom bar), a padded page and a toast clear it: on
+// iOS a safe area provider of the page's own, measured by UIKit, which counts
+// the tab bar; on Android Material's navigation bar height on top of the
+// window's. On Android the tab's root counts it too (tab-bar-inset.ts): its
+// last rows and its toasts sat under the bar at 420 dpi. On iOS the root keeps
+// the window's (UIKit insets its scroll view by the glass bar), and so do the
+// pages that hide the tab bar (a chat, a room, New chat: CB-491) on both, whose
+// composer sits on the home indicator and the keyboard with no tab bar's room
+// left over.
 
-/** A tab page's safe area: the window's, with the tab bar in its bottom. */
+/** A tab screen's safe area: the window's, with the tab bar in its bottom (`tabScreenInsets`). */
 function TabPageInsets(props: { readonly children: ReactNode }) {
     const insets = useSafeAreaInsets();
     if (Platform.OS === 'ios') {
         return <SafeAreaProvider>{props.children}</SafeAreaProvider>;
     }
     return (
-        <SafeAreaInsetsContext.Provider value={{ ...insets, bottom: insets.bottom + MATERIAL_NAVIGATION_BAR }}>
+        <SafeAreaInsetsContext.Provider value={{ ...insets, bottom: withTabBar(insets.bottom) }}>
             {props.children}
         </SafeAreaInsetsContext.Provider>
     );
@@ -62,7 +66,10 @@ export function tabStack(tab: TabName, label: Words, Root: ComponentType, bar: {
         initialRouteName: tabRootName(tab),
         screenOptions: ({ theme }) => ({ headerTintColor: theme.colors.text }),
         screenLayout: (props) =>
-            props.route.name === tabRootName(tab) || hidesTabBar(props.route.name) ? (
+            tabScreenInsets(Platform.OS, {
+                root: props.route.name === tabRootName(tab),
+                hidesTabBar: hidesTabBar(props.route.name),
+            }) === 'window' ? (
                 <ScreenBoundary {...props} />
             ) : (
                 <TabPageInsets>

@@ -115,6 +115,10 @@ A root native stack, with a native stack per tab, in `src/navigation/`:
   page in another tab, over its root). A pushed page counts the tab bar in its bottom safe area
   (`TabPageInsets`: on iOS a safe area provider of its own, which UIKit measures with the tab bar; on
   Android `MATERIAL_NAVIGATION_BAR` on top of the window's), so a page's bottom edge clears the bar.
+  On Android a tab's root counts it too and keeps its bottom edge (`tabScreenInsets` in
+  `tab-bar-inset.ts`), and a toast or refused change floats above the safe area (`BottomOverlay`), so
+  the last rows and Undo never sit under the bar; iOS's roots keep the window's, UIKit insetting their
+  scroll views by the glass bar.
   The pages that hide it keep the window's, so a composer sits on the home indicator and the keyboard.
   `presencePath` reads the shown tab's stack. `tests/navigation/tab-stacks.test.ts` and
   `tests/linking.test.ts` (through `tests/helpers/route-tree.ts`) run them under Node; Maestro's

@@ -7,6 +7,13 @@ import { MATERIAL_NAVIGATION_BAR } from '../../src/navigation/presets';
 import { hidesTabBar, routeTab, staticTabScreens, TAB_ROUTE_NAMES } from '../../src/navigation/routes';
 import { handOffAction, isHandOff, redirectSteps, tabPageRedirect } from '../../src/navigation/shell-actions';
 import {
+    OVERLAY_MARGIN,
+    overlayBottom,
+    tabRootPadsBottom,
+    tabScreenInsets,
+    withTabBar,
+} from '../../src/navigation/tab-bar-inset';
+import {
     chatAction,
     inOwnTabAction,
     inTabAction,
@@ -115,16 +122,66 @@ describe('the Spaces tab (CB-459)', () => {
 
 describe("a tab's page over the tab bar", () => {
     const stack = readFileSync(join(import.meta.dirname, '../../src/navigation/tab-stack.tsx'), 'utf8');
+    const read = (path: string) => readFileSync(join(import.meta.dirname, '../../src', path), 'utf8');
 
-    it('counts the tab bar in its bottom safe area; the root and the pages that hide the bar keep the window’s', () => {
+    it('counts the tab bar in its bottom safe area; the pages that hide the bar keep the window’s', () => {
         expect(stack).toMatch(
-            /props\.route\.name === tabRootName\(tab\) \|\| hidesTabBar\(props\.route\.name\) \? \(\s*<ScreenBoundary \{\.\.\.props\} \/>\s*\) : \(\s*<TabPageInsets>/,
+            /tabScreenInsets\(Platform\.OS, \{\s*root: props\.route\.name === tabRootName\(tab\),\s*hidesTabBar: hidesTabBar\(props\.route\.name\),\s*\}\) === 'window' \? \(\s*<ScreenBoundary \{\.\.\.props\} \/>\s*\) : \(\s*<TabPageInsets>/,
         );
         // iOS: a provider of the page's own, which UIKit's safe area (tab bar included) measures.
         expect(stack).toContain('return <SafeAreaProvider>{props.children}</SafeAreaProvider>;');
         // Android: Material's navigation bar lies over the page, edge to edge.
-        expect(stack).toContain('bottom: insets.bottom + MATERIAL_NAVIGATION_BAR');
+        expect(stack).toContain('bottom: withTabBar(insets.bottom)');
         expect(MATERIAL_NAVIGATION_BAR).toBe(80);
+        expect(withTabBar(24)).toBe(24 + MATERIAL_NAVIGATION_BAR);
+    });
+
+    it('counts it under a tab’s root on Android too, where the bottom navigation covers the last rows', () => {
+        // 420 dpi: Home's Diagnostics link and a recent chat's row sat under Search.
+        expect(tabScreenInsets('android', { root: true, hidesTabBar: false })).toBe('tab-bar');
+        expect(tabScreenInsets('android', { root: false, hidesTabBar: false })).toBe('tab-bar');
+        // iOS's root scrolls under the glass bar, UIKit insetting it; a pushed page measures its own.
+        expect(tabScreenInsets('ios', { root: true, hidesTabBar: false })).toBe('window');
+        expect(tabScreenInsets('ios', { root: false, hidesTabBar: false })).toBe('uikit');
+        // A chat, a room and New chat hide the bar (CB-491): the window's, the composer on the home indicator.
+        for (const os of ['ios', 'android']) {
+            expect(tabScreenInsets(os, { root: false, hidesTabBar: true }), os).toBe('window');
+        }
+    });
+
+    it('keeps a tab root’s bottom edge, so on Android its Screen pads by the bar', () => {
+        // iOS: a scrolling Screen under a bar leaves the bottom to UIKit (no padding, ui/screen.tsx).
+        expect(read('screens/tab-edges.ts')).toContain(
+            "TAB_STACK_EDGES: readonly Edge[] = ['right', 'bottom', 'left']",
+        );
+        expect(read('ui/screen.tsx')).toContain(
+            "paddingBottom: edges.includes('bottom') && !(uikit && scroll) ? insets.bottom : 0",
+        );
+        // Every tab root's Screen takes those edges; Chats' list pads its own frame on Android.
+        for (const screen of ['home', 'spaces', 'more', 'search']) {
+            expect(read(`screens/${screen}.tsx`), screen).toContain('edges={TAB_STACK_EDGES}');
+        }
+        expect(tabRootPadsBottom('android')).toBe(true);
+        expect(tabRootPadsBottom('ios')).toBe(false);
+        expect(read('screens/chats.tsx')).toContain(
+            'paddingBottom: tabRootPadsBottom(Platform.OS) ? insets.bottom : 0',
+        );
+    });
+
+    it('floats toasts and refused changes above the tab bar, not over it', () => {
+        expect(overlayBottom(0)).toBe(OVERLAY_MARGIN);
+        expect(overlayBottom(withTabBar(24))).toBe(16 + 24 + MATERIAL_NAVIGATION_BAR);
+        const menu = read('screens/action-menu.tsx');
+        expect(menu).toContain('style={{ paddingBottom: overlayBottom(insets.bottom) }}');
+        // Every bottom overlay goes through it: none sits on the screen's edge with p-4 alone.
+        for (const screen of ['action-menu', 'chats', 'page-menus', 'page-conflict']) {
+            const source = read(`screens/${screen}.tsx`);
+            const bare = source.match(
+                /<View pointerEvents="box-none" className="absolute right-0 bottom-0 left-0 p-4">/g,
+            );
+            expect(bare, screen).toBeNull();
+        }
+        expect(menu.match(/<BottomOverlay>/g)?.length).toBe(1);
     });
 });
 
