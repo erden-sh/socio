@@ -271,6 +271,12 @@ export function FileInput({
                     setSending([]);
                     latest.current.onBusy?.(false);
                 }
+                if (event.key === 'Tab' && busy) {
+                    // An upload out keeps the editor: Tab waits for it (Escape stops it).
+                    event.preventDefault();
+                    event.stopPropagation();
+                    return;
+                }
                 if (event.key === 'Escape' || event.key === 'Tab') {
                     onKeyDown?.(event);
                 } else {

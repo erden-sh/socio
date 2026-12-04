@@ -100,6 +100,8 @@ let host: HTMLElement;
 let calls: Array<{ method: string; path: string; search: string; body?: Record<string, unknown> }>;
 type Reply = { status: number; body: unknown } | 'offline';
 let replies: Record<string, Reply[]>;
+/** Per route: answers held back until released. */
+let held: Record<string, Promise<void>>;
 
 const ROWS = '/api/data/datasets/d1/tables/deals';
 const FILES = '/api/data/datasets/d1/files';
@@ -112,6 +114,7 @@ const people = (n: number) =>
 
 function stubRoutes(patch: { write?: boolean; rows?: ViewRow[]; files?: Record<string, ViewFile> } = {}) {
     calls = [];
+    held = {};
     const list: ViewListResponse = {
         schema: 1,
         dataset: { id: 'd1', name: 'Sales', spaceId: 's1', version: 1 },
@@ -156,6 +159,7 @@ function stubRoutes(patch: { write?: boolean; rows?: ViewRow[]; files?: Record<s
             const end = from + listed.length;
             return Response.json({ schema: 1, people: listed, next: end < found.length ? String(end) : null });
         }
+        await held[`${method} ${url.pathname}`];
         const queue = replies[`${method} ${url.pathname}`];
         const reply = (queue && queue.length > 1 ? queue.shift() : queue?.[0]) ?? { status: 200, body: { ok: true } };
         if (reply === 'offline') {
@@ -373,6 +377,32 @@ it('names an id the view hasn’t through the lookup, and one nobody has as an u
     key(picker(), 'Escape');
 });
 
+it('keeps nothing a lookup answers after a sign-out: the next session asks again', async () => {
+    await openView({ rows: [row(1, { owner: 'socio:s1' })] });
+    let release!: () => void;
+    held['POST /api/people/lookup'] = new Promise((resolve) => (release = resolve));
+    replies['POST /api/people/lookup'] = [
+        {
+            status: 200,
+            body: { schema: 1, users: { 'socio:s1': { name: 'Private helper', avatar: null, active: true } } },
+        },
+        { status: 200, body: { schema: 1, users: {} } },
+    ];
+    openCell('0:1');
+    await until(() => calls.some((c) => c.path === '/api/people/lookup'), 'the lookup');
+    key(picker(), 'Escape');
+    // Signed out while it is out; its answer comes after.
+    forgetSessionMemory();
+    release();
+    await settle();
+    delete held['POST /api/people/lookup'];
+    openCell('0:1');
+    await until(() => calls.filter((c) => c.path === '/api/people/lookup').length === 2, 'a new lookup');
+    await until(() => !host.textContent!.includes('Looking up'), 'its answer');
+    expect(chips()).toEqual(['Unknown person']);
+    key(picker(), 'Escape');
+});
+
 it('shows a deactivated person as such, removable, and never offers them', async () => {
     await openView({ rows: [row(1, { team: '["zed"]' })] });
     openCell('0:2');
@@ -503,6 +533,39 @@ it('uploads a file with its progress told, then writes its id as a compare-and-s
     ]);
     await until(() => !cellAt('0:3').hasAttribute('aria-busy'), 'the answer');
     expect(host.querySelector('[data-slot="edit-status"]')!.textContent).toBe('Saved Docs.');
+});
+
+it('keeps an upload going through Tab and Shift+Tab, and Escape stops it', async () => {
+    await openView();
+    openCell('0:3');
+    choose([png('slow.png')]);
+    const [xhr] = uploads;
+    const add = button('Add files', host)!;
+    key(add, 'Tab');
+    act(() =>
+        add.dispatchEvent(
+            new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }),
+        ),
+    );
+    expect(host.querySelector('[data-slot="file-input"]')).not.toBeNull();
+    expect(xhr!.aborted).toBe(false);
+    expect(patches()).toEqual([]);
+    // Then it is written as usual.
+    replies[`PATCH ${rowPath(1)}`] = [{ status: 200, body: written(row(1, { docs: '["f9"]' }), { f9: PNG }) }];
+    uploadReplies = [uploaded('f9', PNG)];
+    await answerUploads();
+    await until(() => patches().length === 1, 'the edit');
+    expect(patches()[0]!.body).toMatchObject({ field: 'docs', to: ['f9'] });
+    await until(() => !cellAt('0:3').hasAttribute('aria-busy'), 'the answer');
+    // Escape stops one and closes the editor, writing nothing.
+    openCell('0:3');
+    choose([png('stopped.png')]);
+    const [second] = uploads;
+    key(button('Add files', host)!, 'Escape');
+    expect(second!.aborted).toBe(true);
+    expect(host.querySelector('[data-slot="file-input"]')).toBeNull();
+    await settle();
+    expect(patches()).toHaveLength(1);
 });
 
 it('tells each refusal in words, by file, and writes only the files that went in', async () => {

@@ -346,6 +346,10 @@ export function CellEditor({
         if (ended.current) {
             return;
         }
+        // A file field's upload still out is never cut short by a save: only Escape stops it.
+        if (uploading.current && how !== 'cancel') {
+            return;
+        }
         if (how === 'cancel') {
             ended.current = true;
             latest.current.onEnd({ move });

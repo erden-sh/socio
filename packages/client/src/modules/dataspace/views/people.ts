@@ -33,7 +33,13 @@ const named = new Map<string, ViewUser | null>();
 const asking = new Map<string, Promise<void>>();
 /** Ids a lookup couldn't answer (offline, refused): shown as unknown, asked again when next shown. */
 const unanswered = new Set<string>();
+/**
+ * The signed-in session the cache is for: a lookup started in one never writes into the next
+ * (another person, who may not see what the first could, such as a private socio's name).
+ */
+let session = 0;
 forgetOnSignOut(() => {
+    session++;
     named.clear();
     asking.clear();
     unanswered.clear();
@@ -63,8 +69,13 @@ export async function readPeoplePage(
 
 /** Names `ids` through the lookup, in batches the route takes; ids it leaves out are remembered as unknown. */
 async function lookUp(ids: readonly string[]) {
+    const startedIn = session;
     for (let at = 0; at < ids.length; at += VIEW_WRITE_LIMITS.lookupPeople) {
         const batch = ids.slice(at, at + VIEW_WRITE_LIMITS.lookupPeople);
+        if (startedIn !== session) {
+            // Signed out meanwhile: the rest is not asked, and nothing is kept.
+            return;
+        }
         try {
             const response = await fetch(PEOPLE_LOOKUP_PATH, {
                 method: 'POST',
@@ -72,6 +83,9 @@ async function lookUp(ids: readonly string[]) {
                 body: JSON.stringify({ schema: DATASET_VIEWS_SCHEMA, ids: batch }),
             });
             const parsed = response.ok ? peopleLookup.safeParse(await response.json()) : undefined;
+            if (startedIn !== session) {
+                return;
+            }
             if (!parsed?.success) {
                 // Not answered: asked again the next time they are shown.
                 batch.forEach((id) => unanswered.add(id));
@@ -83,7 +97,9 @@ async function lookUp(ids: readonly string[]) {
             }
         } catch {
             // Offline: the same.
-            batch.forEach((id) => unanswered.add(id));
+            if (startedIn === session) {
+                batch.forEach((id) => unanswered.add(id));
+            }
         }
     }
 }
@@ -108,7 +124,10 @@ export function usePeopleNames(
         let live = true;
         const fresh = missing.filter((id) => !asking.has(id));
         if (fresh.length) {
-            const run = lookUp(fresh).finally(() => fresh.forEach((id) => asking.delete(id)));
+            const run: Promise<void> = lookUp(fresh).finally(() =>
+                // Only this lookup's own entries: a sign-out may have cleared them for newer ones.
+                fresh.forEach((id) => asking.get(id) === run && asking.delete(id)),
+            );
             fresh.forEach((id) => asking.set(id, run));
         }
         void Promise.all(missing.map((id) => asking.get(id))).then(() => live && setAnswered((n) => n + 1));
