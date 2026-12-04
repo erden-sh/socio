@@ -7,9 +7,13 @@ words, grouped by screen.
 
 ## 0.2.11 (build pending)
 
-Sign-in codes in boxes, like the web.
+Sign-in codes in boxes, like the web; select part of a message; and more of the dataset views from the web.
 
 **What to test**
+
+First open after updating
+
+- The app rebuilds its saved copy of your workspace once, so the first open after updating may take a moment longer. After that it should open as fast as before.
 
 Sign in with a code
 
@@ -26,19 +30,30 @@ Sign in with a passkey
 Chats
 
 - On Android, tap a link to a page in a socio's reply (for example a page in one of your Spaces): it now opens the page in the app, as it does on iPhone. A link to another website still opens in the browser, and pressing and holding a reply still shows its menu.
+- Press and hold a message, yours or a reply, in a chat or a room: the menu has Copy, Select text and Share. Choose Select text: the message opens on its own, where you can select just part of it (for example only a link or a sentence) and copy or share that part.
 
 Workspaces
 
 - With two or more workspaces, open the Workspaces list, press and hold one, and choose Reorder workspaces. Drag a workspace by the handle on its right to a new place, then tap Done. The order stays after you switch workspaces and after you close and reopen the app, and a workspace you add later goes at the end.
 
+Everywhere (Android)
+
+- On Home, Chats, Spaces, More and Search, scroll to the bottom: nothing hides under the tab bar anymore. On Home, check the last row and Diagnostics can be tapped and open what they say, not the Search tab.
+- In a Space, remove a page's cover: "Cover removed" shows above the tab bar, and Undo brings the cover back.
+
 Language
 
+- Nothing should change in English. This build reads its words from translation files, so look for any blank or odd text: on the sign-in screens, in Settings, on the Spaces tab and inside a Space, on the tab names and in the workspaces side menu. In Settings, the cache size now reads like "348.2 kB".
 - Everything should look exactly as before, in English, whatever your phone's language. In your phone's Settings, Socio now appears with a language choice (English, Spanish and Portuguese are listed, but the app still shows English until translations arrive): pick one, come back to Socio and check nothing breaks or goes blank.
 
 Datasets (on a workspace that has dataset views turned on)
 
 - Open a dataset in a Space, then one of its views: the first rows show at once, and scrolling down loads the rest, a page at a time, until the count under the table says all of them. Turn on airplane mode and open the view again: it shows what you last saw, every page of it, with a line saying when it was saved. Back online, pull down to refresh it.
 - Change a view (hide a field in Filter and sort), then Save for everyone after someone else saved the same view on the web: Socio shows both versions, and Keep mine, Take theirs or Save as a new view settles it.
+- Board, calendar, gallery and list views say "Opens on the web" in the list. Opening one says "Open this view on the web", with a button that opens the dataset in your browser. Table views open in the app as before.
+- The line under a table says how many rows there are in all, for example "100 of 240 rows".
+- Edit a cell that someone changed on the web after you opened it: Socio says someone else changed this cell, with Take theirs or Keep mine.
+- A person who was removed from the workspace shows as "Unknown person".
 
 ## 0.2.10 (build 4033, 2026-11-28)
 
