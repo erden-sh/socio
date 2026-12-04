@@ -1,5 +1,6 @@
 import { isAdmin } from '@socio/shared/roles';
 
+import { settings } from '../i18n/words';
 import type { PushRefresh, PushStatus } from '../push/subscription';
 import type { UnsentWrite } from '../sync/outbox';
 import type { PendingWrite } from '../sync/pending';
@@ -51,10 +52,10 @@ export const NO_LANES = 'Nothing waiting to send.';
 /** What the screen says when Advanced mode is off (it was turned off while it showed). */
 export const ADVANCED_OFF = 'Turn on Advanced mode in Settings to see technical details.';
 
-/** Settings' row to this screen, under Advanced mode while it is on. */
+/** Settings' row to this screen, under Advanced mode while it is on: Settings' words (`app.settings`). */
 export const TECHNICAL_DETAILS_ROW = {
-    title: 'Technical details',
-    subtitle: 'Versions, sync and the outbox, with links to coding sessions and computers on the web.',
+    title: settings('advanced.details'),
+    subtitle: settings('advanced.details-note'),
     testID: 'settings-technical-details',
 } as const;
 

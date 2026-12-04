@@ -4,8 +4,9 @@ import type { MenuAction } from '../chat/long-press';
 import { joinPath, workspaceLayout } from '../data/layout';
 import { LOGO_FILE } from '../data/logo';
 import type { WorkspaceRow } from '../data/registry';
+import { settings, type Words } from '../i18n/words';
 
-import { HELP_HREF, type SignOutQuestion, switcherRows } from './account';
+import { HELP_HREF, switcherRows } from './account';
 
 // The workspace drawer's rows (Slack's): every ready workspace on
 // the phone, in the person's order (account.ts `switcherOrder`; CB-590), each with its logo (the staged file the registry
@@ -173,32 +174,38 @@ export function dragSlot(start: number, translationY: number, rowHeight: number,
     return Math.min(count - 1, Math.max(0, start + moved));
 }
 
+/** The question before Remove from this device, in words (keys of `app.settings`, words.ts). */
+export interface RemoveWorkspaceQuestion {
+    readonly title: Words;
+    readonly message: Words;
+    readonly confirm: Words;
+    readonly cancel: Words;
+}
+
 /**
  * The question before Remove from this device, always asked: what goes and
  * what stays, and the unsent items it loses (`unsent`, null when they couldn't
  * be counted, which is never taken as none). Cancel is the default.
  */
-export function removeWorkspaceQuestion(name: string, unsent: number | null): SignOutQuestion {
-    const lost =
-        unsent === 0
-            ? ''
-            : unsent === null
-              ? ' Anything you haven’t sent yet will be deleted too.'
-              : ` ${unsent === 1 ? '1 unsent item' : `${unsent} unsent items`} will be deleted too.`;
+export function removeWorkspaceQuestion(name: string, unsent: number | null): RemoveWorkspaceQuestion {
     return {
-        title: `Remove ${name}?`,
+        title: settings('remove.question.title', { name }),
         message:
-            `You’ll be signed out of ${name} on this device, and its chats, files and drafts here will be deleted. ` +
-            `Your account and the workspace stay as they are; you can add it again anytime.${lost}`,
-        confirm: 'Remove',
-        cancel: 'Cancel',
+            unsent === 0
+                ? settings('remove.question.message', { name })
+                : unsent === null
+                  ? settings('remove.question.message', { name, context: 'unknown' })
+                  : settings('remove.question.message', { name, count: unsent, context: 'unsent' }),
+        confirm: settings('remove.question.confirm'),
+        cancel: settings('remove.question.cancel'),
     };
 }
 
-/** Settings' section for Remove from this device (CB-573): its title and the note under it. */
-export const REMOVE_SECTION_TITLE = 'On this device';
-export const removeWorkspaceNote = (name: string) =>
-    `Signs you out of ${name} on this device and deletes its copy here. Your account and the workspace stay as they are.`;
+/** Settings' section for Remove from this device (CB-573): its title, its row and the note under it. */
+export const REMOVE_SECTION_TITLE = settings('remove.title');
+export const REMOVE_ROW = settings('remove.row');
+export const removeRowLabel = (name: string) => settings('remove.label', { name });
+export const removeWorkspaceNote = (name: string) => settings('remove.note', { name });
 
 /** What a footer row does: start adding a workspace, open Settings' page, or open a page of the web. */
 export type DrawerFooterAction =

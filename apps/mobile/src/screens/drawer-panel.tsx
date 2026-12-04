@@ -11,6 +11,7 @@ import Animated, {
 
 import { accessibilityActionsOf } from '../chat/long-press';
 import type { WorkspaceRow } from '../data/registry';
+import { useSay } from '../i18n/use-t';
 import { useHasWorkspaceScope, useWorkspaceScope } from '../live';
 import type { MoreItem } from '../navigation/tabs';
 import { listWorkspaces, reorderWorkspaces, startAdding, storeRoot, switchTo } from '../platform/active-scope';
@@ -100,6 +101,7 @@ function ScopedPanel(props: DrawerPanelProps) {
 
 function PanelBody(props: DrawerPanelProps & { openId: string | null; onWeb: ((href: string) => void) | null }) {
     const { onWeb } = props;
+    const say = useSay();
     const [rows, setRows] = useWorkspaces(props.open);
     const workspaces = rows === null ? [] : drawerWorkspaces(rows.list, props.openId, rows.root);
     const [reordering, setReordering] = useState(false);
@@ -158,7 +160,7 @@ function PanelBody(props: DrawerPanelProps & { openId: string | null; onWeb: ((h
             setReordering(true);
         } else if (name === REMOVE_WORKSPACE.name) {
             props.onClose();
-            void askThenRemoveWorkspace(row.id, row.name);
+            void askThenRemoveWorkspace(row.id, row.name, say);
         }
     };
     // A web row needs an open workspace: with none, it isn't shown.

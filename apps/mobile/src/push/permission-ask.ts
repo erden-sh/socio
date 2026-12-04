@@ -1,4 +1,5 @@
 import type { Registry } from '../data/registry';
+import { settings, type Words } from '../i18n/words';
 
 import type { PushPermission } from './subscription';
 
@@ -102,16 +103,15 @@ export function askDecision(input: AskInput): AskDecision {
     return { kind: 'ask' };
 }
 
-export const UNAVAILABLE = 'Notifications aren’t available in this build';
-export const TURN_ON = 'Turn on notifications';
+/** The Inbox's denied row's words (src/shell/inbox.ts), English until the Inbox's wave. */
 export const NOTIFICATIONS_OFF = 'Notifications are off';
 export const NOTIFICATIONS_OFF_HINT = 'Turn them on in your phone’s Settings to hear from your socios.';
 
-/** Settings' notifications row: what it says, and what a tap does. */
+/** Settings' notifications row: what it says (keys of `app.settings`), and what a tap does. */
 export type SettingsNotificationRow =
-    | { readonly kind: 'unavailable'; readonly title: string; readonly testID: string }
-    | { readonly kind: 'turn-on'; readonly title: string; readonly subtitle: string; readonly testID: string }
-    | { readonly kind: 'denied'; readonly title: string; readonly subtitle: string; readonly testID: string };
+    | { readonly kind: 'unavailable'; readonly title: Words; readonly testID: string }
+    | { readonly kind: 'turn-on'; readonly title: Words; readonly subtitle: Words; readonly testID: string }
+    | { readonly kind: 'denied'; readonly title: Words; readonly subtitle: Words; readonly testID: string };
 
 /** Settings' row, or null while it isn't known yet or notifications are on. */
 export function settingsRow(
@@ -119,7 +119,11 @@ export function settingsRow(
     permission: PushPermission | null,
 ): SettingsNotificationRow | null {
     if (availability === 'build') {
-        return { kind: 'unavailable', title: UNAVAILABLE, testID: 'settings-notifications-unavailable' };
+        return {
+            kind: 'unavailable',
+            title: settings('notifications.unavailable'),
+            testID: 'settings-notifications-unavailable',
+        };
     }
     if (availability === 'unknown' || permission === null || permission === 'granted') {
         return null;
@@ -127,11 +131,16 @@ export function settingsRow(
     return permission === 'denied'
         ? {
               kind: 'denied',
-              title: NOTIFICATIONS_OFF,
-              subtitle: NOTIFICATIONS_OFF_HINT,
+              title: settings('notifications.off'),
+              subtitle: settings('notifications.off-note'),
               testID: 'settings-notifications-off',
           }
-        : { kind: 'turn-on', title: TURN_ON, subtitle: ASK_TEXT, testID: 'settings-notifications-turn-on' };
+        : {
+              kind: 'turn-on',
+              title: settings('notifications.turn-on'),
+              subtitle: settings('notifications.turn-on-note'),
+              testID: 'settings-notifications-turn-on',
+          };
 }
 
 /** The phone's notifications are denied for a build that could have them: the Inbox's row. */

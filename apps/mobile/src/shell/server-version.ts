@@ -13,6 +13,8 @@
 import { isReleaseVersion } from '@socio/shared/updates/release-seen';
 import type { ReleasesResponse } from '@socio/shared/updates/releases';
 
+import { settings, type Words } from '../i18n/words';
+
 /** Where the commit is read: the web's footer asks the same (packages/client's app-version.ts). */
 export const SERVER_RELEASES_PATH = '/api/releases?limit=0';
 
@@ -40,9 +42,35 @@ export function parseServerBuild(body: unknown): ServerBuild | null {
  * is the one shown.
  */
 export function serverVersionLine(version: string | null, build: ServerBuild | null, offline: boolean): string | null {
+    const shown = shownServer(version, build);
+    if (shown === null) {
+        return null;
+    }
+    const { commit } = shown;
+    return `Server: Socio v${shown.version}${commit === null ? '' : ` (${commit})`}${offline ? ' · last known' : ''}`;
+}
+
+/** The version shown and its commit's first 7 characters, or null while no version is known. */
+function shownServer(version: string | null, build: ServerBuild | null) {
     if (version === null || !isReleaseVersion(version) || version === '0.0.0') {
         return null;
     }
     const commit = build !== null && build.version === version ? build.commit : null;
-    return `Server: Socio v${version}${commit === null ? '' : ` (${commit.slice(0, 7)})`}${offline ? ' · last known' : ''}`;
+    return { version, commit: commit === null ? null : commit.slice(0, 7) };
+}
+
+/**
+ * The footer's server line as Settings says it (`app.settings`), the same parts as
+ * `serverVersionLine`, which stays English for what the footer copies into a bug report.
+ */
+export function serverVersionWords(version: string | null, build: ServerBuild | null, offline: boolean): Words | null {
+    const shown = shownServer(version, build);
+    if (shown === null) {
+        return null;
+    }
+    const line =
+        shown.commit === null
+            ? settings('build.server', { version: shown.version })
+            : settings('build.server', { version: shown.version, commit: shown.commit, context: 'commit' });
+    return offline ? settings('build.last-known', { line }) : line;
 }

@@ -794,7 +794,12 @@ describe('linking and unlinking, signed in', () => {
             expect(socialProblemLine('apple', done.problem, 'unlink')).toEqual(LAST_METHOD);
         }
         expect(en(LAST_METHOD)).toMatch(/^It's your only way to sign in/);
-        expect(unlinkQuestion('apple')).toMatchObject({ title: 'Unlink Apple?', confirm: 'Unlink', cancel: 'Cancel' });
+        const question = unlinkQuestion('apple');
+        expect([en(question.title), en(question.confirm), en(question.cancel)]).toEqual([
+            'Unlink Apple?',
+            'Unlink',
+            'Cancel',
+        ]);
     });
 
     it('an older server without the links is unsupported, and the section hides', async () => {

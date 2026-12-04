@@ -1,5 +1,6 @@
 import { Linking, Pressable, View } from 'react-native';
 
+import { useSay } from '../i18n/use-t';
 import { notificationAsk } from '../platform/notification-ask';
 import type { SettingsNotificationRow } from '../push';
 import { AppSymbol, Text } from '../ui';
@@ -12,17 +13,18 @@ import { AppSymbol, Text } from '../ui';
 // grows with them.
 
 export function NotificationPermissionRow({ row }: { row: SettingsNotificationRow }) {
+    const say = useSay();
     if (row.kind === 'unavailable') {
         return (
             <View
                 testID={row.testID}
                 accessible
-                accessibilityLabel={row.title}
+                accessibilityLabel={say(row.title)}
                 className="flex-row items-center gap-3 p-3"
                 style={{ minHeight: 44 }}
             >
                 <AppSymbol name="bell-off" color="muted-foreground" />
-                <Text className="min-w-0 flex-1">{row.title}</Text>
+                <Text className="min-w-0 flex-1">{say(row.title)}</Text>
             </View>
         );
     }
@@ -30,17 +32,17 @@ export function NotificationPermissionRow({ row }: { row: SettingsNotificationRo
         <Pressable
             testID={row.testID}
             accessibilityRole="button"
-            accessibilityLabel={row.title}
-            accessibilityHint={row.subtitle}
+            accessibilityLabel={say(row.title)}
+            accessibilityHint={say(row.subtitle)}
             onPress={() => (row.kind === 'denied' ? void Linking.openSettings() : notificationAsk.turnOn())}
             className="flex-row items-center gap-3 p-3 active:bg-accent"
             style={{ minHeight: 56 }}
         >
             <AppSymbol name={row.kind === 'denied' ? 'bell-off' : 'bell'} color="muted-foreground" />
             <View className="min-w-0 flex-1 gap-0.5">
-                <Text weight="medium">{row.title}</Text>
+                <Text weight="medium">{say(row.title)}</Text>
                 <Text variant="footnote" tone="muted">
-                    {row.subtitle}
+                    {say(row.subtitle)}
                 </Text>
             </View>
             <AppSymbol name="chevron-right" color="muted-foreground" />

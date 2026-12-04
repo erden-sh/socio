@@ -20,15 +20,21 @@ name: notifications
     visible:
       id: home-screen
     timeout: 30000
-# Settings shows the row to the screen while a workspace is open.
+# Settings shows the row to the screen while a workspace is open, below Language in a test build
+# (en-XA makes two languages) and Sign-in methods on servers.mjs --social, so the flow scrolls to it.
 - runFlow:
     file: common/link.yaml
     env:
       LINK: ${APP_SCHEME}://settings
 - extendedWaitUntil:
     visible:
-      id: settings-notifications-screen
+      id: settings-screen
     timeout: 10000
+- scrollUntilVisible:
+    element:
+      id: settings-notifications-screen
+    direction: DOWN
+    timeout: 20000
 - takeScreenshot: notifications-settings-row
 - tapOn:
     id: settings-notifications-screen

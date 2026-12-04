@@ -4,22 +4,31 @@ import { AccessibilityInfo, Pressable, Switch, View } from 'react-native';
 import type { ChannelPreference, NotificationChannelView } from '@socio/shared/notifications';
 import { roomsOn } from '@socio/shared/rooms/room-view';
 
+import { useSay } from '../i18n/use-t';
+import type { Words } from '../i18n/words';
 import { useCollections, useHasWorkspaceScope, useLiveQuery, useWorkspaceScope } from '../live';
+import { useNativeBar } from '../navigation/native-bar';
 import { useNotificationAsk } from '../platform/notification-ask';
 import { pushRegistration, showText, usePushStatus, useShowText } from '../platform/push';
 import { settingsRow, ShowTextHandOverError } from '../push';
 import {
     BLOCK_COPY,
     CHANNELS_NOTE,
+    channelOnLabel,
     channelRows,
+    channelShowsLabel,
+    channelSwitch,
     CONTENT_CHOICES,
     INTRO,
     LOAD_FAILED,
     LOADING,
+    NOTIFICATIONS_TITLE,
     outcomeCopy,
+    phoneLabelLine,
     PRESENCE_ROW,
     presenceHidden,
     SAVE_FAILED,
+    SECTION_TITLES,
     SHOW_TEXT_PENDING,
     SHOW_TEXT_ROW,
     TEST_COPY,
@@ -46,9 +55,13 @@ import { Section } from './shell-parts';
 // every device on it), "Hide my presence in rooms" while rooms are on, and the
 // test. Every workspace change is online only (`scope.notificationSettings`):
 // offline the controls say "Needs a connection" and send nothing. The words
-// and rows are src/shell/notification-settings.ts's.
+// and rows are src/shell/notification-settings.ts's (keys of `app.settings`),
+// said here at each render; a channel's label and a device's name are the
+// server's, shown as they are.
 
 export function NotificationsScreen() {
+    const say = useSay();
+    useNativeBar({ title: say(NOTIFICATIONS_TITLE) });
     return (
         <Screen testID="notifications-screen" edges={['right', 'bottom', 'left']}>
             <ThisPhone />
@@ -58,26 +71,38 @@ export function NotificationsScreen() {
 }
 
 /** The scope's notification settings, with why they can't send and whether one is going. */
-function useNotificationSettings(): { settings: NotificationSettings; blocked: string | null; busy: boolean } {
+function useNotificationSettings(): {
+    settings: NotificationSettings;
+    blocked: Words | null;
+    offline: boolean;
+    busy: boolean;
+} {
     const { notificationSettings: settings } = useWorkspaceScope();
     const reason = useSyncExternalStore(settings.subscribe, () => settings.blocked());
     const busy = useSyncExternalStore(settings.subscribe, () => settings.busy());
-    return { settings, blocked: reason === null ? null : BLOCK_COPY[reason], busy };
+    return {
+        settings,
+        blocked: reason === null ? null : BLOCK_COPY[reason],
+        offline: reason === 'offline' || reason === 'away',
+        busy,
+    };
 }
 
-function say(words: string | null, set: (words: string | null) => void) {
-    set(words);
-    if (words !== null) {
-        AccessibilityInfo.announceForAccessibility(words);
+/** Shows `line` and has screen readers say it. */
+function tell(line: Words | null, set: (line: Words | null) => void, say: (line: Words) => string) {
+    set(line);
+    if (line !== null) {
+        AccessibilityInfo.announceForAccessibility(say(line));
     }
 }
 
 /** This phone: the permission while it isn't on, and the show-text setting. */
 function ThisPhone() {
+    const say = useSay();
     const { availability, permission } = useNotificationAsk();
     const row = settingsRow(availability, permission);
     const shown = useShowText();
-    const [notice, setNotice] = useState<string | null>(null);
+    const [notice, setNotice] = useState<Words | null>(null);
     const toggle = () => {
         if (shown === null) {
             return;
@@ -85,18 +110,18 @@ function ThisPhone() {
         setNotice(null);
         showText.set(!shown).catch((error: unknown) => {
             console.warn('[notifications] could not keep show-text', error);
-            say(error instanceof ShowTextHandOverError ? SHOW_TEXT_PENDING : SAVE_FAILED, setNotice);
+            tell(error instanceof ShowTextHandOverError ? SHOW_TEXT_PENDING : SAVE_FAILED, setNotice, say);
         });
     };
     return (
         <View className="gap-2">
-            <Section title="This phone" testID="notifications-this-phone">
+            <Section title={say(SECTION_TITLES.thisPhone)} testID="notifications-this-phone">
                 {row === null ? null : <NotificationPermissionRow row={row} />}
                 <ToggleRow
                     first={row === null}
                     testID={SHOW_TEXT_ROW.testID}
-                    title={SHOW_TEXT_ROW.title}
-                    subtitle={SHOW_TEXT_ROW.subtitle}
+                    title={say(SHOW_TEXT_ROW.title)}
+                    subtitle={say(SHOW_TEXT_ROW.subtitle)}
                     on={shown ?? true}
                     disabled={shown === null}
                     onToggle={toggle}
@@ -104,7 +129,7 @@ function ThisPhone() {
             </Section>
             {notice === null ? null : (
                 <Text variant="footnote" tone="muted" testID="notifications-this-phone-notice">
-                    {notice}
+                    {say(notice)}
                 </Text>
             )}
         </View>
@@ -113,15 +138,15 @@ function ThisPhone() {
 
 /** The open workspace's channels, room presence and test. */
 function WorkspaceNotifications() {
+    const say = useSay();
     const scope = useWorkspaceScope();
-    const { settings, blocked, busy } = useNotificationSettings();
+    const { settings, blocked, offline, busy } = useNotificationSettings();
     const { data: shell } = useLiveQuery({ query: shellQuery(useCollections()) });
     const { state, workspace } = shellRows(shell);
     const [channels, setChannels] = useState<readonly NotificationChannelView[] | null>(null);
-    const [problem, setProblem] = useState<string | null>(null);
+    const [problem, setProblem] = useState<Words | null>(null);
     const [attempt, setAttempt] = useState(0);
-    const [notice, setNotice] = useState<string | null>(null);
-    const offline = blocked === BLOCK_COPY.offline;
+    const [notice, setNotice] = useState<Words | null>(null);
     // Read as the screen opens, again when the connection comes back with none read, and on Try again.
     useEffect(() => {
         if (channels !== null || offline) {
@@ -161,7 +186,7 @@ function WorkspaceNotifications() {
             .then((outcome) => {
                 if (outcome.kind !== 'done') {
                     setChannels(before);
-                    say(outcomeCopy(outcome, SAVE_FAILED), setNotice);
+                    tell(outcomeCopy(outcome, SAVE_FAILED), setNotice, say);
                 }
             })
             .catch(() => setChannels(before));
@@ -177,7 +202,7 @@ function WorkspaceNotifications() {
             .then((outcome) => {
                 setPendingHidden(null);
                 if (outcome.kind !== 'done') {
-                    say(outcomeCopy(outcome, SAVE_FAILED), setNotice);
+                    tell(outcomeCopy(outcome, SAVE_FAILED), setNotice, say);
                 }
             })
             .catch(() => setPendingHidden(null));
@@ -188,31 +213,31 @@ function WorkspaceNotifications() {
         <>
             {label === null ? null : (
                 <Text variant="footnote" tone="muted" testID="notifications-phone-label">
-                    {`This phone is “${label}” in ${scope.workspace.name}’s devices.`}
+                    {say(phoneLabelLine(label, scope.workspace.name))}
                 </Text>
             )}
             <Text variant="subheadline" tone="muted" testID="notifications-intro">
-                {INTRO}
+                {say(INTRO)}
             </Text>
             {blocked === null ? null : (
                 <Text variant="footnote" tone="muted" testID="notifications-blocked">
-                    {blocked}
+                    {say(blocked)}
                 </Text>
             )}
             {notice === null ? null : (
                 <Text variant="footnote" tone="muted" testID="notifications-notice">
-                    {notice}
+                    {say(notice)}
                 </Text>
             )}
             {channels === null ? (
                 <View className="items-start gap-2">
                     <Text variant="subheadline" tone="muted" testID="notifications-loading">
-                        {problem ?? (offline ? blocked : LOADING)}
+                        {say(problem ?? (offline && blocked !== null ? blocked : LOADING))}
                     </Text>
                     {problem === null ? null : (
                         <Button
                             variant="ghost"
-                            label={TRY_AGAIN}
+                            label={say(TRY_AGAIN)}
                             onPress={() => {
                                 setProblem(null);
                                 setAttempt((count) => count + 1);
@@ -230,22 +255,27 @@ function WorkspaceNotifications() {
                                 <ToggleRow
                                     first
                                     testID={`${channel.testID}-on`}
-                                    title={channel.enabled ? 'On' : 'Off'}
-                                    accessibilityLabel={`${channel.label} on`}
-                                    subtitle={channel.reaches}
+                                    title={say(channelSwitch(channel.enabled))}
+                                    accessibilityLabel={say(channelOnLabel(channel.label))}
+                                    subtitle={
+                                        typeof channel.reaches === 'string' ? channel.reaches : say(channel.reaches)
+                                    }
                                     on={channel.enabled}
                                     disabled={disabled}
-                                    hint={blocked}
+                                    hint={blocked === null ? null : say(blocked)}
                                     onToggle={() => save(channel.id, { enabled: !channel.enabled })}
                                 />
-                                <View accessibilityRole="radiogroup" accessibilityLabel={`What ${channel.label} shows`}>
+                                <View
+                                    accessibilityRole="radiogroup"
+                                    accessibilityLabel={say(channelShowsLabel(channel.label))}
+                                >
                                     {CONTENT_CHOICES.map((choice) => (
                                         <Pressable
                                             key={choice.value}
                                             testID={`${channel.testID}-${choice.value}`}
                                             accessibilityRole="radio"
-                                            accessibilityLabel={choice.label}
-                                            accessibilityHint={blocked ?? choice.note}
+                                            accessibilityLabel={say(choice.label)}
+                                            accessibilityHint={say(blocked ?? choice.note)}
                                             accessibilityState={{ checked: channel.content === choice.value, disabled }}
                                             disabled={disabled}
                                             onPress={() =>
@@ -257,9 +287,9 @@ function WorkspaceNotifications() {
                                             style={{ minHeight: 56 }}
                                         >
                                             <View className="min-w-0 flex-1 gap-0.5">
-                                                <Text weight="medium">{choice.label}</Text>
+                                                <Text weight="medium">{say(choice.label)}</Text>
                                                 <Text variant="footnote" tone="muted">
-                                                    {choice.note}
+                                                    {say(choice.note)}
                                                 </Text>
                                             </View>
                                             <View className="w-5">
@@ -274,20 +304,20 @@ function WorkspaceNotifications() {
                         </View>
                     ))}
                     <Text variant="footnote" tone="muted" testID="notifications-channels-note">
-                        {CHANNELS_NOTE}
+                        {say(CHANNELS_NOTE)}
                     </Text>
                 </>
             )}
             {state === null || !roomsOn(state) ? null : (
-                <Section title="Rooms" testID="notifications-rooms">
+                <Section title={say(SECTION_TITLES.rooms)} testID="notifications-rooms">
                     <ToggleRow
                         first
                         testID={PRESENCE_ROW.testID}
-                        title={PRESENCE_ROW.title}
-                        subtitle={PRESENCE_ROW.subtitle}
+                        title={say(PRESENCE_ROW.title)}
+                        subtitle={say(PRESENCE_ROW.subtitle)}
                         on={pendingHidden ?? hidden}
                         disabled={disabled}
-                        hint={blocked}
+                        hint={blocked === null ? null : say(blocked)}
                         onToggle={setPresence}
                     />
                 </Section>
@@ -301,46 +331,48 @@ function WorkspaceNotifications() {
 function TestSection(props: {
     settings: NotificationSettings;
     channels: readonly NotificationChannelView[] | null;
-    blocked: string | null;
+    blocked: Words | null;
     busy: boolean;
 }) {
+    const say = useSay();
     const [sending, setSending] = useState(false);
-    const [result, setResult] = useState<string | null>(null);
+    const [result, setResult] = useState<Words | null>(null);
     const send = () => {
         setSending(true);
         setResult(null);
         props.settings
             .sendTest()
             .then((outcome) =>
-                say(
+                tell(
                     outcome.kind === 'done'
                         ? testLine(outcome.value, props.channels ?? [])
-                        : outcomeCopy(outcome, 'Couldn’t send the test notification.'),
+                        : outcomeCopy(outcome, TEST_COPY.failed),
                     setResult,
+                    say,
                 ),
             )
             .catch(() => {})
             .finally(() => setSending(false));
     };
     return (
-        <Section title="Test" testID="notifications-test">
+        <Section title={say(SECTION_TITLES.test)} testID="notifications-test">
             <View className="items-start gap-3 p-3">
                 <Text variant="footnote" tone="muted">
-                    {TEST_COPY.note}
+                    {say(TEST_COPY.note)}
                 </Text>
                 <Button
                     variant="secondary"
-                    label={sending ? TEST_COPY.sending : TEST_COPY.title}
+                    label={say(sending ? TEST_COPY.sending : TEST_COPY.title)}
                     icon="send"
                     busy={sending}
                     disabled={props.blocked !== null || props.busy}
-                    accessibilityHint={props.blocked ?? undefined}
+                    accessibilityHint={props.blocked === null ? undefined : say(props.blocked)}
                     onPress={send}
                     testID="notifications-send-test"
                 />
                 {result === null ? null : (
                     <Text variant="footnote" tone="muted" testID="notifications-test-result">
-                        {result}
+                        {say(result)}
                     </Text>
                 )}
             </View>

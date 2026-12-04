@@ -39,6 +39,7 @@ import {
     workspaceMenu,
 } from '../../src/shell/workspaces';
 import { systemSpring } from '../../src/ui/motion';
+import { en, says } from '../helpers/words';
 
 // The workspace drawer (Slack's):
 // its workspace rows and footer, how a drag settles and Reduce Motion, when a
@@ -177,15 +178,15 @@ describe('a workspace row’s long-press menu (CB-573)', () => {
 
     it('always asks first, saying what goes, what stays and the unsent items it loses', () => {
         const none = removeWorkspaceQuestion('Acme', 0);
-        expect(none).toMatchObject({ title: 'Remove Acme?', confirm: 'Remove', cancel: 'Cancel' });
-        expect(none.message).toBe(
+        expect(none).toMatchObject({ title: says('Remove Acme?'), confirm: says('Remove'), cancel: says('Cancel') });
+        expect(en(none.message)).toBe(
             'You’ll be signed out of Acme on this device, and its chats, files and drafts here will be deleted. ' +
                 'Your account and the workspace stay as they are; you can add it again anytime.',
         );
-        expect(removeWorkspaceQuestion('Acme', 1).message).toMatch(/ 1 unsent item will be deleted too\.$/);
-        expect(removeWorkspaceQuestion('Acme', 4).message).toMatch(/ 4 unsent items will be deleted too\.$/);
+        expect(en(removeWorkspaceQuestion('Acme', 1).message)).toMatch(/ 1 unsent item will be deleted too\.$/);
+        expect(en(removeWorkspaceQuestion('Acme', 4).message)).toMatch(/ 4 unsent items will be deleted too\.$/);
         // A count that failed is never taken as none.
-        expect(removeWorkspaceQuestion('Acme', null).message).toMatch(
+        expect(en(removeWorkspaceQuestion('Acme', null).message)).toMatch(
             /Anything you haven’t sent yet will be deleted too\.$/,
         );
     });
@@ -200,11 +201,11 @@ describe('a workspace row’s long-press menu (CB-573)', () => {
     });
 
     it('removes through the sign-out, after a destructive confirm whose default is Cancel', () => {
-        expect(read('screens/drawer-panel.tsx')).toContain('void askThenRemoveWorkspace(row.id, row.name);');
+        expect(read('screens/drawer-panel.tsx')).toContain('void askThenRemoveWorkspace(row.id, row.name, say);');
         const ask = read('screens/remove-workspace.ts');
         expect(ask).toContain('removeWorkspaceQuestion(name, await unsentItems(id))');
-        expect(ask).toContain("{ text: question.cancel, style: 'cancel', onPress: () => resolve(false) }");
-        expect(ask).toContain("{ text: question.confirm, style: 'destructive', onPress: () => resolve(true) }");
+        expect(ask).toContain("{ text: say(question.cancel), style: 'cancel', onPress: () => resolve(false) }");
+        expect(ask).toContain("{ text: say(question.confirm), style: 'destructive', onPress: () => resolve(true) }");
         expect(ask).toContain('await signOut(id);');
         // Removing another workspace keeps the open one; removing the open one opens the most recent left.
         const signOut = read('platform/sign-out.ts');
@@ -317,9 +318,9 @@ describe('Remove from this device without the gesture (CB-573)', () => {
     it('is a red row of its own in Settings while a workspace is open, with what it does under it', () => {
         const settings = read('screens/settings.tsx');
         expect(settings).toContain('{open ? <RemoveWorkspaceSection /> : null}');
-        expect(settings).toContain('onPress={() => void askThenRemoveWorkspace(scope.workspace.id, name)}');
-        expect(REMOVE_SECTION_TITLE).toBe('On this device');
-        expect(removeWorkspaceNote('Acme')).toBe(
+        expect(settings).toContain('onPress={() => void askThenRemoveWorkspace(scope.workspace.id, name, say)}');
+        expect(en(REMOVE_SECTION_TITLE)).toBe('On this device');
+        expect(en(removeWorkspaceNote('Acme'))).toBe(
             'Signs you out of Acme on this device and deletes its copy here. Your account and the workspace stay as they are.',
         );
     });

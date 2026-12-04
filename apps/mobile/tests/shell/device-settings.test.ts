@@ -12,6 +12,7 @@ import {
     SETTINGS_HEADING,
     WEB_SETTINGS_ROW,
 } from '../../src/shell/settings';
+import { en, says } from '../helpers/words';
 
 // The phone's own settings in memory:
 // the defaults until launch loads the registry's, a change shown at once and
@@ -89,11 +90,12 @@ describe('the device settings', () => {
 
 describe('Settings’ words', () => {
     it('say the cache size in plain words, and never "Dot"', () => {
-        expect(cacheLine(null)).toBe('Measuring…');
-        expect(cacheLine(512)).toBe('512 B on this phone');
-        expect(cacheLine(3.4 * 1048576)).toBe('3.4 MB on this phone');
+        expect(en(cacheLine(null))).toBe('Measuring…');
+        expect(en(cacheLine(512))).toBe('512 byte on this phone');
+        // Decimal units, one decimal, through Intl (the `bytes` formatter).
+        expect(en(cacheLine(3_400_000))).toBe('3.4 MB on this phone');
         for (const row of [HAPTICS_ROW, ADVANCED_ROW]) {
-            expect(`${row.title} ${row.subtitle}`).not.toMatch(/\bDot\b/);
+            expect(`${en(row.title)} ${en(row.subtitle)}`).not.toMatch(/\bDot\b/);
         }
     });
 });
@@ -130,28 +132,28 @@ describe('Appearance', () => {
 
 describe('Settings’ items', () => {
     it('offer Light, Dark or System, each said with its place in the group', () => {
-        expect(APPEARANCE_CHOICES.map((choice) => choice.label)).toEqual(['Light', 'Dark', 'System']);
-        expect(appearanceLabel('dark')).toBe('Appearance: Dark, 2 of 3');
-        expect(appearanceLabel('system')).toBe('Appearance: System, 3 of 3');
+        expect(APPEARANCE_CHOICES.map((choice) => en(choice.label))).toEqual(['Light', 'Dark', 'System']);
+        expect(en(appearanceLabel('dark'))).toBe('Appearance: Dark, 2 of 3');
+        expect(en(appearanceLabel('system'))).toBe('Appearance: System, 3 of 3');
     });
 
     it('show the person’s name, read-only, from the workspace’s user or what sign-in kept', () => {
         expect(accountRow({ name: 'Ada', email: 'ada@example.test' })).toEqual({
             name: 'Ada',
             email: 'ada@example.test',
-            accessibilityLabel: 'Your name, Ada, ada@example.test',
+            accessibilityLabel: says('Your name, Ada, ada@example.test'),
         });
         expect(accountRow({ name: '  ', email: 'ada@example.test' })).toEqual({
             name: 'ada@example.test',
             email: null,
-            accessibilityLabel: 'Your name, ada@example.test',
+            accessibilityLabel: says('Your name, ada@example.test'),
         });
         expect(accountRow({ name: null, email: null })).toBeNull();
     });
 
     it('link everything else to the workspace’s settings on the web, under a big title', () => {
-        expect(WEB_SETTINGS_ROW).toMatchObject({ title: 'Everything else', href: '/settings' });
-        expect(SETTINGS_HEADING.title).toBe('Settings');
-        expect(SETTINGS_HEADING.description).not.toMatch(/\bDot\b/);
+        expect(WEB_SETTINGS_ROW).toMatchObject({ title: says('Everything else'), href: '/settings' });
+        expect(en(SETTINGS_HEADING.title)).toBe('Settings');
+        expect(en(SETTINGS_HEADING.description)).not.toMatch(/\bDot\b/);
     });
 });

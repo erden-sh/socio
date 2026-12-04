@@ -358,6 +358,195 @@ export interface EnglishResources {
             'switch-cancelled': 'Nothing changed on this device. Your password is set: sign in from the workspace’s address when you’re ready.';
         };
     };
+    'app.settings': {
+        title: 'Settings';
+        description: 'How $t(common:product) looks and works on this phone. Everything else is in your workspace’s settings on the web.';
+        appearance: {
+            title: 'Appearance';
+            hint: 'System follows your phone’s light or dark mode.';
+            light: 'Light';
+            dark: 'Dark';
+            system: 'System';
+            label: '{{group}}: {{choice}}, {{position, number}} of {{total, number}}';
+        };
+        feedback: {
+            title: 'Feedback';
+            haptics: 'Haptics';
+            'haptics-note': 'A light tap when you send, stop or finish something.';
+        };
+        account: {
+            title: 'Account';
+            note: 'Your name as your workspace shows it. Change it in your profile on the web.';
+            label: 'Your name, {{name}}';
+            label_email: 'Your name, {{name}}, {{email}}';
+        };
+        language: {
+            title: 'Language';
+            note: 'The language $t(common:product) shows you on this workspace, on every device.';
+            'match-device': 'Match my device';
+            'match-device-currently': 'Match my device (currently {{language}})';
+            failed: 'Couldn’t save your language. It stays as it was.';
+            names: {
+                'en-US': 'English (United States)';
+                'es-419': 'Spanish (Latin America)';
+                'es-US': 'Spanish (United States)';
+                'pt-BR': 'Portuguese (Brazil)';
+                'en-XA': 'Pseudo-locale (for testing)';
+            };
+        };
+        cache: {
+            title: 'Local cache';
+            workspace: 'This workspace';
+            measuring: 'Measuring…';
+            size: '{{size, bytes}} on this phone';
+            label: 'Local cache, {{line}}';
+            note: 'Copies of chats, pages and pictures kept so the app opens fast and works offline. Clearing them downloads them again; messages waiting to send stay.';
+            clear: 'Clear cache';
+            question: {
+                title: 'Clear cache?';
+                message: 'The app downloads this workspace again. Messages waiting to send stay.';
+                cancel: 'Cancel';
+                confirm: 'Clear cache';
+            };
+            failed: 'Couldn’t clear the cache. Try again.';
+        };
+        kept: {
+            title: 'Spaces kept offline';
+            note: 'Every page of these spaces stays on this phone and updates when you’re online. Clear cache keeps the choice and downloads them again.';
+            line_one: '{{count, number}} page · {{size, bytes}}';
+            line_other: '{{count, number}} pages · {{size, bytes}}';
+            label: '{{name}}, kept offline, {{line}}';
+            toggle: 'Keep offline';
+            'toggle-hint': 'Keeps every page of this space on this phone, so you can read them offline.';
+            'needs-update': 'Update $t(common:product) to change which spaces are kept offline.';
+            failed: 'Couldn’t change that. Try again.';
+        };
+        advanced: {
+            title: 'Advanced';
+            mode: 'Advanced mode';
+            'mode-note': 'For software engineers: shows tool calls, models, tokens, ids and error codes. It never changes what you can do.';
+            details: 'Technical details';
+            'details-note': 'Versions, sync and the outbox, with links to coding sessions and computers on the web.';
+        };
+        web: {
+            title: 'On the web';
+            row: 'Everything else';
+            'row-note': 'People, permissions, socios and the rest of your workspace’s settings.';
+            hint: 'Opens in your browser';
+        };
+        remove: {
+            title: 'On this device';
+            row: 'Remove from this device';
+            label: 'Remove from this device, {{name}}';
+            note: 'Signs you out of {{name}} on this device and deletes its copy here. Your account and the workspace stay as they are.';
+            question: {
+                title: 'Remove {{name}}?';
+                message: 'You’ll be signed out of {{name}} on this device, and its chats, files and drafts here will be deleted. Your account and the workspace stay as they are; you can add it again anytime.';
+                message_unknown: 'You’ll be signed out of {{name}} on this device, and its chats, files and drafts here will be deleted. Your account and the workspace stay as they are; you can add it again anytime. Anything you haven’t sent yet will be deleted too.';
+                message_unsent_one: 'You’ll be signed out of {{name}} on this device, and its chats, files and drafts here will be deleted. Your account and the workspace stay as they are; you can add it again anytime. {{count, number}} unsent item will be deleted too.';
+                message_unsent_other: 'You’ll be signed out of {{name}} on this device, and its chats, files and drafts here will be deleted. Your account and the workspace stay as they are; you can add it again anytime. {{count, number}} unsent items will be deleted too.';
+                cancel: 'Cancel';
+                confirm: 'Remove';
+            };
+        };
+        legal: {
+            title: 'Legal';
+            privacy: 'Privacy Policy';
+            terms: 'Terms of Service';
+            'delete-account': 'Delete your account';
+            support: 'Help & support';
+            hint: 'Opens in your browser';
+            publisher: '$t(common:product) by Ingenio Ventures Inc.';
+        };
+        build: {
+            version: 'Version {{version}}';
+            version_number: 'Version {{version}} ({{build}})';
+            'with-variant': '{{line}} · {{variant}}';
+            development: 'Development';
+            preview: 'Preview';
+            commit: 'Commit {{commit}}';
+            built: 'Built {{date, datetime(dateStyle: medium; timeZone: UTC)}}';
+            built_raw: 'Built {{date}}';
+            origin: '{{commit}} · {{built}}';
+            server: 'Server: $t(common:product) v{{version}}';
+            server_commit: 'Server: $t(common:product) v{{version}} ({{commit}})';
+            'last-known': '{{line}} · last known';
+            'copy-hint': 'Copies the version';
+            copied: 'Copied';
+        };
+        notifications: {
+            title: 'Notifications';
+            row: 'Notifications';
+            'row-note': 'Where socios reach you, what they show, and a test.';
+            unavailable: 'Notifications aren’t available in this build';
+            'turn-on': 'Turn on notifications';
+            'turn-on-note': 'Get told when someone mentions you, a socio replies in a room, or a socio sends a report.';
+            off: 'Notifications are off';
+            'off-note': 'Turn them on in your phone’s Settings to hear from your socios.';
+            'this-phone': 'This phone';
+            'show-text': 'Show message text in notifications';
+            'show-text-note': 'On this phone only. Off, notifications say only that something is new in the workspace.';
+            'show-text-pending': 'Saved. Notifications follow it the next time $t(common:product) starts.';
+            'phone-label': 'This phone is “{{label}}” in {{workspace}}’s devices.';
+            intro: 'A socio can notify you when something needs you: unattended work that finished, a problem, a decision only you can make. It goes to the channels you turn on here, and only while you aren’t using $t(common:product). While you are, it shows in the app instead.';
+            'channels-note': 'What each channel shows applies to every device on it, this phone’s included.';
+            on: 'On';
+            'off-switch': 'Off';
+            'channel-on': '{{channel}} on';
+            'channel-shows': 'What {{channel}} shows';
+            'goes-to': 'Goes to {{targets, list(type: unit)}}.';
+            nowhere: 'It reaches nowhere yet.';
+            content: {
+                message: 'Show the message';
+                'message-note': 'The socio’s name, its message and, where the device shows one, its image.';
+                private: 'Private (“<socio> needs you”)';
+                'private-note': 'Only which socio needs you: the message stays in $t(common:product) until you open it.';
+            };
+            rooms: 'Rooms';
+            presence: 'Hide my presence in rooms';
+            'presence-note': 'Room members won’t see your avatar while you have their room open.';
+            test: {
+                title: 'Test';
+                send: 'Send a test notification';
+                note: 'Sends a test to every device and channel that’s on, even while you’re here.';
+                sending: 'Sending…';
+                nothing: 'No channel is on, so nothing was sent. Turn one on above.';
+                sent: 'Sent to {{reports, list}}.';
+                report: '{{channel}} ({{counts, list(type: unit)}})';
+                'sent-count': '{{count, number}} sent';
+                'failed-count': '{{count, number}} failed';
+                failed: 'Couldn’t send the test notification.';
+            };
+            loading: 'Loading…';
+            'load-failed': 'Couldn’t load your notifications.';
+            'save-failed': 'Couldn’t save that. Try again.';
+            'try-again': 'Try again';
+        };
+        requests: {
+            offline: 'Needs a connection';
+            'sign-in': 'Sign in again to do this';
+            update: 'Update $t(common:product) to do this';
+            'no-answer': 'No answer from the workspace. Check before you try again.';
+        };
+        methods: {
+            title: 'Sign-in methods';
+            note: 'Link your Google or Apple account to sign in to this workspace with it on your phone. Nothing is linked by your email alone.';
+            link: 'Link';
+            unlink: 'Unlink';
+            'not-linked': 'Not linked';
+            linked: 'Linked';
+            label: '{{provider}}, {{line}}';
+            'link-hint': 'Links your {{provider}} account';
+            'unlink-hint': 'Unlinks {{provider}}';
+            unread: "Couldn't load your sign-in methods. Check your connection.";
+            question: {
+                title: 'Unlink {{provider}}?';
+                message: "You won't be able to sign in to this workspace with this {{provider}} account anymore. Phones that signed in with it are signed out, this one too if it did.";
+                cancel: 'Cancel';
+                confirm: 'Unlink';
+            };
+        };
+    };
     approvals: {
         title: 'Approvals';
         description: 'Actions with side effects wait for you: a new dataset, changes to a shared one, access to your data. Approve or deny them here or in the chat, or let auto review decide the routine ones. Reading and querying data a socio may use never needs approval.';

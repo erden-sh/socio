@@ -1,6 +1,6 @@
 import type { SocialProvider } from '@socio/shared/device-sign-in';
 
-import { gettingIn, type Words } from '../i18n/words';
+import { gettingIn, settings, type Words } from '../i18n/words';
 
 import type { SignInProblem } from './sign-in';
 import { DEACTIVATED, SERVER_ERROR, signInCopy, SOCIAL_NONCE_INVALID, tooManyTries, UNREACHABLE } from './sign-in-copy';
@@ -9,7 +9,7 @@ import { PROVIDER_NAMES, SOCIAL_CODE_TRIES, type SocialProblem } from './social-
 // The words for Google and Apple sign-in and linking (CB-570), by the problem's kind and the
 // provider, never the server's text. The SignIn screen and Settings → Account show them; test
 // builds add the status and code under them. The lines are keys of `app.getting-in` (words.ts), the
-// provider's name a value, never translated; Settings' own labels below stay English for now.
+// provider's name a value, never translated; Settings' own labels below are keys of `app.settings`.
 
 /** A line naming the provider ("Google", "Apple"). */
 const named = (key: string, provider: SocialProvider) => gettingIn(key, { provider: PROVIDER_NAMES[provider] });
@@ -97,14 +97,20 @@ export function socialProblemLine(
 }
 
 /** Settings → Account's section: its title and the line under it. */
-export const SIGN_IN_METHODS_TITLE = 'Sign-in methods';
-export const SIGN_IN_METHODS_NOTE =
-    'Link your Google or Apple account to sign in to this workspace with it on your phone. Nothing is linked by your email alone.';
-export const LINK = 'Link';
-export const UNLINK = 'Unlink';
-export const NOT_LINKED = 'Not linked';
+export const SIGN_IN_METHODS_TITLE = settings('methods.title');
+export const SIGN_IN_METHODS_NOTE = settings('methods.note');
+export const LINK = settings('methods.link');
+export const UNLINK = settings('methods.unlink');
+export const NOT_LINKED = settings('methods.not-linked');
 /** A link the server listed without an email (Apple may give none). */
-export const LINKED = 'Linked';
+export const LINKED = settings('methods.linked');
+/** A method's row for screen readers: the provider, then its email or state. */
+export const methodLabel = (provider: SocialProvider, line: Words | string) =>
+    settings('methods.label', { provider: PROVIDER_NAMES[provider], line });
+export const linkHint = (provider: SocialProvider) =>
+    settings('methods.link-hint', { provider: PROVIDER_NAMES[provider] });
+export const unlinkHint = (provider: SocialProvider) =>
+    settings('methods.unlink-hint', { provider: PROVIDER_NAMES[provider] });
 
 export const LINK_SIGNED_OUT = gettingIn('social.link-signed-out');
 export const linkOffLine = (provider: SocialProvider) => named('social.link-off', provider);
@@ -113,18 +119,16 @@ export const LAST_METHOD = gettingIn('social.last-method');
 export const linkUnavailableLine = (provider: SocialProvider) => named('social.link-unavailable', provider);
 export const LINKS_CHANGED = gettingIn('social.links-changed');
 export const LINK_GENERIC = gettingIn('social.link-generic');
-export const LINKS_UNREAD = "Couldn't load your sign-in methods. Check your connection.";
-
-export const linkedLine = (provider: SocialProvider) => `${PROVIDER_NAMES[provider]} is linked.`;
+export const LINKS_UNREAD = settings('methods.unread');
 
 /** Asked before an unlink; Cancel is the default. */
 export function unlinkQuestion(provider: SocialProvider) {
-    const name = PROVIDER_NAMES[provider];
+    const name = { provider: PROVIDER_NAMES[provider] };
     return {
-        title: `Unlink ${name}?`,
-        message: `You won't be able to sign in to this workspace with this ${name} account anymore. Phones that signed in with it are signed out, this one too if it did.`,
-        confirm: UNLINK,
-        cancel: 'Cancel',
+        title: settings('methods.question.title', name),
+        message: settings('methods.question.message', name),
+        confirm: settings('methods.question.confirm'),
+        cancel: settings('methods.question.cancel'),
     };
 }
 

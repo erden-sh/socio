@@ -280,19 +280,22 @@ describe('the app', () => {
             },
         });
         cleanup.push(dispose);
-        const login = await app.request('/api/auth/mock/login', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ userId: 'alice' }),
-        });
-        const cookie = login.headers.get('set-cookie')!.split(';')[0]!;
-        const preferences = (body?: unknown) =>
+        const signIn = async (userId: string) => {
+            const login = await app.request('/api/auth/mock/login', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ userId }),
+            });
+            return login.headers.get('set-cookie')!.split(';')[0]!;
+        };
+        const preferencesAs = (cookie: string) => (body?: unknown) =>
             app.request('/api/preferences', {
                 method: body === undefined ? 'GET' : 'PATCH',
                 headers: { cookie, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
                 ...(body === undefined ? {} : { body: JSON.stringify(body) }),
             });
-        return { app, preferences };
+        const preferences = preferencesAs(await signIn('alice'));
+        return { app, preferences, preferencesOf: async (userId: string) => preferencesAs(await signIn(userId)) };
     }
 
     it('serves the dictionaries without a session', async () => {
@@ -317,5 +320,18 @@ describe('the app', () => {
         expect((await (await preferences()).json()).locale).toBe('es-US');
         const cleared = await preferences({ locale: null });
         expect((await cleared.json()).locale).toBeNull();
+    });
+
+    it('keeps the language per person: one person’s choice never changes another’s', async () => {
+        // The web's Settings › Language and the phone app's both save it here (`PATCH /api/preferences`).
+        const { preferences, preferencesOf } = await runtime();
+        const bob = await preferencesOf('bob');
+        expect((await preferences({ locale: 'en-XA' })).status).toBe(200);
+        expect((await (await bob()).json()).locale).toBeUndefined();
+        expect((await bob({ locale: 'es-US' })).status).toBe(200);
+        expect((await (await preferences()).json()).locale).toBe('en-XA');
+        expect((await (await bob()).json()).locale).toBe('es-US');
+        await bob({ locale: null });
+        expect((await (await preferences()).json()).locale).toBe('en-XA');
     });
 });
