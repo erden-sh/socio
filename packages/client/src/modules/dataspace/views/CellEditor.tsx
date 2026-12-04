@@ -202,6 +202,8 @@ export function useProblemText() {
 /** How an edit in a cell ended: sent with the value, or left (Escape, nothing changed), and where focus goes. */
 export type EditEnd = {
     to?: WriteCell;
+    /** With `to`: the value the editor opened on, whatever the row read since holds. */
+    from?: Cell;
     move?: 'next' | 'previous';
     /** Ended by the focus leaving the cell: it is not taken back. */
     left?: boolean;
@@ -227,7 +229,10 @@ export function CellEditor({
     const { t } = useTranslation(['dataspace.views']);
     const problemText = useProblemText();
     const zone = viewerTimeZone();
-    const [draft, setDraft] = useState<Draft>(() => draftOf(value, field, zone));
+    // The value the editor opened on: the edit's baseline, even if the rows are read again
+    // meanwhile (a change from elsewhere then answers as a conflict, never overwritten unseen).
+    const [opened] = useState(() => value ?? null);
+    const [draft, setDraft] = useState<Draft>(() => draftOf(opened, field, zone));
     const [problem, setProblem] = useState<DraftProblem>();
     const box = useRef<HTMLDivElement>(null);
     const ended = useRef(false);
@@ -252,7 +257,7 @@ export function CellEditor({
             latest.current.onEnd({ move, left: how === 'leave' || undefined });
             return;
         }
-        const read = readDraft(latest.current.draft, field, zone, value);
+        const read = readDraft(latest.current.draft, field, zone, opened);
         if (!read.ok) {
             if (how === 'leave') {
                 ended.current = true;
@@ -264,7 +269,9 @@ export function CellEditor({
         }
         ended.current = true;
         const left = how === 'leave' || undefined;
-        latest.current.onEnd(unchanged(value, read.value, field) ? { move, left } : { to: read.value, move, left });
+        latest.current.onEnd(
+            unchanged(opened, read.value, field) ? { move, left } : { to: read.value, from: opened, move, left },
+        );
     };
     const keyDown = (event: KeyboardEvent<HTMLElement>) => {
         // The table's own keys (arrows, Home, End) stay in the editor.

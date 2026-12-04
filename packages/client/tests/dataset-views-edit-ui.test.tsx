@@ -749,3 +749,45 @@ it('sends a row’s edits one after another, so an earlier answer never undoes a
     await until(() => !cellAt('0:1').hasAttribute('aria-busy'), 'both answered');
     expect([cellAt('0:0').textContent, cellAt('0:1').textContent]).toEqual(['First', 'Won']);
 });
+
+it('keeps the value an editor opened on as the baseline when the rows are read again meanwhile', async () => {
+    stubRoutes();
+    render(<TableView datasetId="d1" table="deals" refreshed={1} />);
+    await until(() => !!host.querySelector('tbody tr[data-key]'), 'rows');
+    act(() => cellAt('0:0').focus());
+    key(cellAt('0:0'), 'Enter');
+    type(editor()!, 'Mine');
+    // Another tab changes the cell; this page reads its rows again while the editor is open.
+    replies[`POST ${ROWS}/views/v1/rows`] = [{ status: 200, body: page([row(1, { title: 'Theirs' }), row(2)]) }];
+    render(<TableView datasetId="d1" table="deals" refreshed={2} />);
+    await until(() => calls.filter((c) => c.path === `${ROWS}/views/v1/rows`).length === 2, 'the read');
+    await settle();
+    expect(editor()!.value).toBe('Mine');
+    key(editor()!, 'Enter');
+    await until(() => patches().length === 1, 'the edit');
+    // From what the person saw: the server answers with the conflict, nothing is overwritten unseen.
+    expect(patches()[0]!.body).toMatchObject({ field: 'title', from: 'Deal 1', to: 'Mine' });
+});
+
+it('shows the value the server stands by when every edit still out is refused', async () => {
+    await openView();
+    let release!: () => void;
+    held[`PATCH ${rowPath(1)}`] = new Promise((resolve) => (release = resolve));
+    const refused = { status: 403, body: { error: 'Read-only.', code: 'read_only' } };
+    replies[`PATCH ${rowPath(1)}`] = [refused, refused];
+    for (const text of ['B', 'C']) {
+        act(() => cellAt('0:0').focus());
+        key(cellAt('0:0'), 'Enter');
+        type(editor()!, text);
+        key(editor()!, 'Enter');
+    }
+    expect(cellAt('0:0').textContent).toBe('C');
+    delete held[`PATCH ${rowPath(1)}`];
+    release();
+    await until(() => patches().length === 2 && !cellAt('0:0').hasAttribute('aria-busy'), 'both refused');
+    expect(patches().map((p) => [p.body!.from, p.body!.to])).toEqual([
+        ['Deal 1', 'B'],
+        ['B', 'C'],
+    ]);
+    expect(cellAt('0:0').textContent).toBe('Deal 1');
+});

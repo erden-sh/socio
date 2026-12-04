@@ -14,6 +14,7 @@ import {
     type ViewDraftSaved,
     type ViewListResponse,
     type ViewRowsPage,
+    type Cell,
     type FieldDisplay,
     type RowWritten,
     type ViewRow,
@@ -293,7 +294,9 @@ export const TableView = onDemand(
         const [conflict, setConflict] = useState<ViewConflict>();
         const [savingAs, setSavingAs] = useState(false);
         // Row writes (step 9): cell edits still out, by cell, each with the value it sent.
-        const cellsOut = useRef(new Map<string, { count: number; to: WriteCell }>());
+        // `confirmed` is the cell's last value the server stood by: what it shows again when
+        // its edits still out are all refused.
+        const cellsOut = useRef(new Map<string, { count: number; to: WriteCell; confirmed: Cell }>());
         const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
         // Cell edits someone beat, the first one shown.
         const [clashes, setClashes] = useState<CellClash[]>([]);
@@ -779,7 +782,14 @@ export const TableView = onDemand(
         // Row writes ------------------------------------------------------------------
 
         /** A row as the server sent it, in place of every copy on screen; cells with an edit still out keep it. */
-        const applyRow = (row: ViewRow, extra?: Pick<RowWritten, 'users' | 'files'>) =>
+        const applyRow = (row: ViewRow, extra?: Pick<RowWritten, 'users' | 'files'>) => {
+            // What the server holds now is what a cell with edits still out falls back to.
+            for (const [id, out] of cellsOut.current) {
+                const [key, field] = id.split('\n') as [string, string];
+                if (key === row.key) {
+                    out.confirmed = row.values[field] ?? null;
+                }
+            }
             setRows((before) => {
                 if (!before) {
                     return before;
@@ -802,6 +812,7 @@ export const TableView = onDemand(
                     rows: before.rows.map((r) => (r.key === row.key ? { ...row, group: r.group, values } : r)),
                 };
             });
+        };
         /** One cell's value on screen, in every copy of its row. */
         const showCell = (key: string, field: string, value: WriteCell) =>
             setRows(
@@ -813,16 +824,23 @@ export const TableView = onDemand(
                         ),
                     },
             );
-        const countOut = (id: string, by: 1 | -1, to?: WriteCell) => {
+        /** An edit of a cell sent: the value it shows, and (the first one out) the value read. */
+        const editOut = (id: string, to: WriteCell, from: Cell) => {
             const now = cellsOut.current.get(id);
-            const count = (now?.count ?? 0) + by;
-            if (count > 0) {
-                cellsOut.current.set(id, { count, to: by > 0 ? to! : now!.to });
+            cellsOut.current.set(id, { count: (now?.count ?? 0) + 1, to, confirmed: now ? now.confirmed : from });
+            setPending(new Set(cellsOut.current.keys()));
+        };
+        /** An edit of a cell answered: how many are still out, and the value the server stands by. */
+        const editIn = (id: string) => {
+            const now = cellsOut.current.get(id)!;
+            const left = now.count - 1;
+            if (left > 0) {
+                now.count = left;
             } else {
                 cellsOut.current.delete(id);
             }
             setPending(new Set(cellsOut.current.keys()));
-            return count;
+            return { left, confirmed: now.confirmed };
         };
 
         /**
@@ -835,7 +853,7 @@ export const TableView = onDemand(
             const id = cellId(key, field.field);
             const madeIn = session;
             showCell(key, field.field, to);
-            countOut(id, 1, to);
+            editOut(id, to, from);
             const run = (cellChains.current.get(key) ?? Promise.resolve()).then(async () => {
                 const outcome =
                     madeIn === session
@@ -844,7 +862,7 @@ export const TableView = onDemand(
                 if (!mounted.current || !outcome) {
                     return;
                 }
-                const left = countOut(id, -1);
+                const { left, confirmed } = editIn(id);
                 const { t, message } = latest.current;
                 switch (outcome.kind) {
                     case 'written':
@@ -858,7 +876,7 @@ export const TableView = onDemand(
                         return;
                     case 'offline':
                         if (!left) {
-                            showCell(key, field.field, from);
+                            showCell(key, field.field, confirmed as WriteCell);
                         }
                         toast.error(t('dataspace.views:edit.offline', { field: field.label }), {
                             action: {
@@ -874,7 +892,7 @@ export const TableView = onDemand(
                                 (before) => before && { ...before, rows: before.rows.filter((r) => r.key !== key) },
                             );
                         } else if (!left) {
-                            showCell(key, field.field, from);
+                            showCell(key, field.field, confirmed as WriteCell);
                         }
                         toast.error(message(why, t('dataspace.views:edit.failed', { field: field.label })));
                     }
@@ -1003,8 +1021,7 @@ export const TableView = onDemand(
         const editing: TableEditing | undefined = writable
             ? {
                   canEdit: (field) => cellEditable(field, list),
-                  onEdit: (row, field, to) =>
-                      editCell(row.key, field, (row.values[field.field] ?? null) as WriteCell, to),
+                  onEdit: (row, field, to, from) => editCell(row.key, field, from as WriteCell, to),
                   pending,
               }
             : undefined;

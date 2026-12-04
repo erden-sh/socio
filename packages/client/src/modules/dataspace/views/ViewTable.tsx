@@ -56,7 +56,8 @@ export const cellId = (key: string, field: string) => `${key}\n${field}`;
 /** What makes a table's cells editable: which fields, the edit itself, and the cells whose edit is out. */
 export interface TableEditing {
     canEdit: (field: FieldDisplay) => boolean;
-    onEdit: (row: ViewRow, field: FieldDisplay, to: WriteCell) => void;
+    /** `from`: the value the person saw when the edit began, the compare-and-set's baseline. */
+    onEdit: (row: ViewRow, field: FieldDisplay, to: WriteCell, from: Cell) => void;
     /** `cellId`s whose edit is out: shown as sent, not yet saved. */
     pending: ReadonlySet<string>;
 }
@@ -155,7 +156,8 @@ export function ViewTable({
             return false;
         }
         if (editorOf(field) === 'checkbox') {
-            editing.onEdit(row, field, !isChecked(row.values[field.field]));
+            const from = row.values[field.field] ?? null;
+            editing.onEdit(row, field, !isChecked(from), from);
             return true;
         }
         setActive([index, column]);
@@ -165,7 +167,7 @@ export function ViewTable({
     const endEdit = (row: ViewRow, field: FieldDisplay, index: number, column: number, end: EditEnd) => {
         setOpen(undefined);
         if (end.to !== undefined) {
-            editing?.onEdit(row, field, end.to);
+            editing?.onEdit(row, field, end.to, end.from ?? null);
         }
         if (end.left) {
             // The person moved elsewhere (a click on another cell or button): the focus stays there.
