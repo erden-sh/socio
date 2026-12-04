@@ -820,9 +820,17 @@ export class DataSpace implements DataSpaceShape {
         if (rowKey === undefined) {
             throw new DataError('No row of this table has that key.', 404, 'dataspace.row_not_found');
         }
-        // A card a crash left in the dataset file reaches the outbox first.
-        if (!this.repos.intakeTokens.cardForRow(row.id, input.table, rowKey, actor.apiToken.id)) {
-            this.relayIntakeCards(row.id);
+        // Cards still in the dataset file reach the outbox first, so the
+        // row's newest card is the one found. One that can't be moved yet
+        // (the row deleted and added again under its key, its new card stuck)
+        // refuses the image for now: an older card of the key is never used.
+        this.relayIntakeCards(row.id);
+        if (this.engine.intentWaiting(path, { tokenId: actor.apiToken.id, table: input.table, rowKey })) {
+            throw new DataError(
+                'This row’s board card isn’t ready yet; try again in a minute.',
+                503,
+                'dataspace.attachment_card_not_ready',
+            );
         }
         const result = await this.intakeTokens.attach({
             token: { id: actor.apiToken.id, createdBy: actor.apiToken.createdBy },

@@ -1838,6 +1838,25 @@ export class DatasetEngine {
         });
     }
     /**
+     * Whether a kept card for a token's row (by table and key, as the card
+     * records them) waits in the file, not yet relayed to the workspace outbox.
+     */
+    intentWaiting(path: string, row: { tokenId: string; table: string; rowKey: string }): boolean {
+        if (!existsSync(path)) {
+            return false;
+        }
+        return this.read(path, (db) => {
+            if (!this.hiddenNames(db).includes(INTAKE_CARDS_TABLE)) {
+                return false;
+            }
+            return !!db
+                .prepare(
+                    `SELECT 1 FROM ${INTAKE_CARDS_TABLE} WHERE relayedAt IS NULL AND tokenId=? AND json_extract(card, '$.table')=? AND json_extract(card, '$.rowKey')=? LIMIT 1`,
+                )
+                .get(row.tokenId, row.table, row.rowKey);
+        });
+    }
+    /**
      * Marks kept cards relayed (they are in the workspace outbox now), and
      * forgets those relayed more than `keepMs` ago. Maintenance: never
      * measured or held to the quota.

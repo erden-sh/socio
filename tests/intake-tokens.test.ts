@@ -860,6 +860,61 @@ describe('images for a row’s card', () => {
         expect(detail.attachments[0]!.sha256).toBe(sha(image));
     });
 
+    it('never puts an image on an older card of the key while the row’s new card can’t reach the outbox', async () => {
+        const { alice, admin, sponsors, add, send, tokens, issues } = await images();
+        await add('r1');
+        await tokens.drainCards();
+        const kept = png('on the old card');
+        const old = await send('r1', kept);
+        expect(old).toMatchObject({ status: 201, body: { card: 'attached' } });
+        // The row is deleted and added again under its key, while moving its new card keeps failing.
+        expect(
+            (
+                await admin(`/data/datasets/${sponsors}/batch`, 'POST', {
+                    statements: [{ sql: "DELETE FROM inquiries WHERE id='r1'" }],
+                })
+            ).status,
+        ).toBe(200);
+        const relay = vi.spyOn(tokens, 'acceptIntents').mockImplementation(() => {
+            throw new Error('database is locked');
+        });
+        await add('r1');
+        const fresh = png('for the new row');
+        for (const data of [fresh, kept]) {
+            expect(await send('r1', data)).toMatchObject({
+                status: 503,
+                body: { code: 'dataspace.attachment_card_not_ready' },
+            });
+        }
+        const titled = async () => {
+            const found = (await issues()).filter((entry) => entry.title.includes('Org r1'));
+            return Promise.all(
+                found.map(async (entry) =>
+                    (
+                        (await alice(`/issues/${entry.number}`)).body as unknown as {
+                            attachments: Array<{ sha256: string }>;
+                        }
+                    ).attachments.map((file) => file.sha256),
+                ),
+            );
+        };
+        expect(await titled()).toEqual([[sha(kept)]]);
+        // Once the move works again, the next image moves the card first and goes on it.
+        relay.mockRestore();
+        const sent = await send('r1', fresh);
+        expect(sent.status, JSON.stringify(sent.body)).toBe(201);
+        expect(sent.body.id).not.toBe(old.body.id);
+        const again = await send('r1', kept);
+        expect(again.status).toBe(201);
+        expect(again.body.id).not.toBe(old.body.id);
+        await tokens.drainCards(Date.now() + 60 * 60_000);
+        const cards = await titled();
+        expect(cards).toHaveLength(2);
+        expect(cards.map((shas) => [...shas].sort())).toEqual(
+            expect.arrayContaining([[sha(kept)], [sha(fresh), sha(kept)].sort()]),
+        );
+    });
+
     it('names a row by a numeric key past 2^53 exactly', async () => {
         const { admin, sponsors, make, send, tokens } = await images();
         const made = await admin(`/data/datasets/${sponsors}/tables`, 'POST', {

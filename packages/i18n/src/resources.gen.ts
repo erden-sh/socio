@@ -3139,6 +3139,7 @@ export interface EnglishResources {
         approval_shape: 'x-cb-approval is not an approval id.';
         approval_stray: 'x-cb-approval goes with an app’s data token and x-cb-obo.';
         approval_unusable: 'That approval can’t be used for this call: it isn’t approved, was used, or was for something else.';
+        attachment_card_not_ready: 'This row’s board card isn’t ready yet; try again in a minute.';
         attachment_intake_only: 'Only an intake token adds images to a row’s card.';
         attachment_limit: 'A row can have at most {{max, number}} images.';
         attachment_no_card: 'This row has no board card to add images to.';
