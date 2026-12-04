@@ -1,0 +1,22 @@
+# select-text.yaml's: the system's Copy for the selection, never the chat row's Copy button
+# behind the sheet (a tap there lands on the sheet's backdrop and closes it): the selection
+# toolbar's Copy on Android (its items are android:id/floating_toolbar_menu_item_text), the
+# edit menu's on iOS (beside Look Up, Share or Select All).
+appId: ${APP_ID}
+name: select-text-copy
+---
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - tapOn:
+          id: '.*floating_toolbar_menu_item_text'
+          text: 'Copy'
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn:
+          text: 'Copy'
+          childOf:
+            containsChild: '(Select All|Look Up|Share.*)'

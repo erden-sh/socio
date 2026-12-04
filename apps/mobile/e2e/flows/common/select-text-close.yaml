@@ -1,0 +1,16 @@
+# select-text.yaml's: closes the Select text sheet (common/close-sheet.yaml: Android's back key,
+# iOS's swipe down), once more on Android when the first back only cleared the selection.
+appId: ${APP_ID}
+name: select-text-close
+---
+- runFlow: close-sheet.yaml
+- runFlow:
+    when:
+      visible:
+        id: select-text-sheet
+    commands:
+      - runFlow: close-sheet.yaml
+- extendedWaitUntil:
+    notVisible:
+      id: select-text-sheet
+    timeout: 10000
