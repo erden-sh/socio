@@ -941,13 +941,13 @@ fake server and a real `cache.db` (`node:sqlite`):
   the definition (their ETags seeded from the copy, so unchanged is a 304), then the rows: when the
   definition, its draft, the first read and the zone are the stored ones, the stored rows are reconciled
   by the view's index (a paged `{ key, stamp }` list as deep as the copy holds, changed and new keys
-  looked up 500 at a time, the rest kept; the index's `next` there is the rows' cursor), never a full
-  resync; anything else reads the first page. The list and definition show only with the rows read
+  looked up 500 at a time, the rest kept; the index's `next` there is the rows' cursor, and the people
+  the kept rows name looked up again, since a rename moves no row's stamp), never a full resync; anything else reads the first page. The list and definition show only with the rows read
   for them: a refresh whose rows fail keeps the old snapshot whole, shown as a copy of when it was read.
   A grouped view and an index the server can't give
   (`view_no_stamps`, a 413) read the first page again, and a view with totals or groups reads its first
-  page's on every reopen online (they count rows past the copy). Pages follow the signed cursor (Screen's `onNearEnd`, or Load more rows), appending; a stale
-  cursor reopens the view and its rows together. Every page read goes to `view-pages`, a bounded kind
+  page's on every reopen online (they count rows past the copy). Pages follow the signed cursor (Screen's `onNearEnd`, or Load more rows), appending, never while
+  the view opens again (a new read resets paging); a stale cursor reopens the view and its rows together. Every page read goes to `view-pages`, a bounded kind
   of cache.db with local keys only (`<dataset>/<table>/<view>/`, each encoded; a table's list at
   `<dataset>/<table>/`), 60 views and about 20 M characters, never one over 4 MB; offline the copy shows
   with its time ("Offline. Showing this view as of …"), and the dataset's screen lists the stored views.

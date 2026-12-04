@@ -375,7 +375,7 @@ describe('stored pages and reconcile', () => {
         const again = reader(server.source, pages);
         await again.open();
         const routes = server.calls.map((c) => c.route);
-        expect(routes).toEqual(['list', 'definition', 'index', 'lookup']);
+        expect(routes).toEqual(['list', 'definition', 'index', 'lookup', 'people']);
         expect(server.calls[2]?.request).toEqual({ schema: 1, limit: 200 });
         expect(server.calls[3]?.request).toEqual(['"b0003"', '"b0019a"', '"b0150"']);
         expect(again.state().reconciled).toEqual({ kept: 197, fetched: 3, dropped: 1 });
@@ -436,6 +436,30 @@ describe('stored pages and reconcile', () => {
         expect(server.calls.map((c) => c.route)).toEqual(['list', 'definition', 'index', 'rows']);
         await pages.flush();
         expect((await pages.read(REF, VIEW.id))?.page.totals).toEqual({ amount: 40_876 });
+    });
+
+    it('names people as they are now on a reopen where no row changed: a rename, a deactivation', async () => {
+        const pages = await storedPages();
+        const server = pagingServer(30);
+        const first = reader(server.source, pages);
+        await first.open();
+        await pages.flush();
+        first.close();
+        const [renamed, deactivated] = Object.keys(TABLE_FIXTURE.page.users);
+        expect(renamed).toBeDefined();
+        expect(deactivated).toBeDefined();
+        server.person(renamed!, { name: 'Renamed Person' });
+        server.person(deactivated!, { active: false });
+
+        server.calls.length = 0;
+        const again = reader(server.source, pages);
+        await again.open();
+        expect(again.state()).toMatchObject({ from: 'live', reconciled: { fetched: 0, dropped: 0 } });
+        expect(server.calls.map((c) => c.route)).toEqual(['list', 'definition', 'index', 'people']);
+        expect(again.state().page?.users[renamed!]?.name).toBe('Renamed Person');
+        expect(again.state().page?.users[deactivated!]?.active).toBe(false);
+        await pages.flush();
+        expect((await pages.read(REF, VIEW.id))?.page.users[renamed!]?.name).toBe('Renamed Person');
     });
 
     it('reads the first page again when the definition changed, or the copy was read in another zone', async () => {

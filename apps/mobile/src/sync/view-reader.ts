@@ -424,16 +424,26 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
             stored.page.totals !== undefined ||
             stored.page.groups !== undefined ||
             Object.keys(effective.totals ?? {}).length > 0;
+        const answered = new Set(Object.keys(result.looked.users));
         if (aggregates) {
             const fresh = await source.rows(ref, viewId, first);
             if (mine !== run) {
                 return;
+            }
+            for (const id of Object.keys(fresh.users)) {
+                answered.add(id);
             }
             meta = {
                 ...fresh,
                 users: { ...stored.page.users, ...fresh.users },
                 files: { ...stored.page.files, ...fresh.files },
             };
+        }
+        // People are the workspace's, not the rows': a rename or a deactivation moves no row's stamp,
+        // so everyone the kept rows name is looked up again.
+        const people = await readPeople(Object.keys(meta.users).filter((id) => !answered.has(id)));
+        if (mine !== run) {
+            return;
         }
         request = first;
         publish(head, {
@@ -443,7 +453,7 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
                 rows: result.rows,
                 next: result.next,
                 datasetToken: result.datasetToken ?? meta.datasetToken,
-                users: { ...meta.users, ...result.looked.users },
+                users: { ...meta.users, ...people, ...result.looked.users },
                 files: { ...meta.files, ...result.looked.files },
             },
             from: 'live',
@@ -454,6 +464,26 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
             reconciled: { kept: result.kept, fetched: result.fetched, dropped: result.dropped },
         });
         keep();
+    }
+
+    /**
+     * The people `ids` name now (deactivated ones too). No answer fails the run, so the copy stays
+     * a copy; a server that refuses or lacks the lookup leaves the stored names.
+     */
+    async function readPeople(ids: readonly string[]): Promise<Record<string, ViewUser>> {
+        if (ids.length === 0) {
+            return {};
+        }
+        try {
+            return (await source.lookupPeople(ids)).users;
+        } catch (error) {
+            const failed = asError(error);
+            if (failed.kind === 'offline' || failed.kind === 'failed') {
+                throw failed;
+            }
+            onError(failed);
+            return {};
+        }
     }
 
     async function failedRun(mine: number, error: unknown) {
