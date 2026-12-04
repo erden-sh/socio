@@ -571,7 +571,9 @@ export class TableViews {
         }
         const body = parsed.data;
         const read = this.prepare(userId, datasetId, table, viewId, body, timeZone);
-        const limit = rowsLimit(read.def.layout, body.limit);
+        // A board column reads at most its 50 cards a page, however many are asked for.
+        const asked = rowsLimit(read.def.layout, body.limit);
+        const limit = read.groupField ? Math.min(asked, VIEW_READ_LIMITS.boardRows) : asked;
         const first = !body.cursor;
         const fields = read.t.fields.filter((f) => !f.missing);
         const shown = visibleFields(read.def, fields);
@@ -1588,7 +1590,7 @@ export class TableViews {
      * A select's columns are its options, and any value rows hold that
      * the field no longer has (as "Unknown option"); a checkbox's, true
      * and false (an empty checkbox reads as false); a person field's, the
-     * people rows name and the people `options.columns` lists. Empty
+     * people rows name and the ids `options.columns` lists. Empty
      * columns stay, so a card can be moved into one.
      */
     private async boardColumns(read: Read, userId: string) {
@@ -1631,8 +1633,9 @@ export class TableViews {
                   : [
                         ...new Set([
                             ...found,
+                            // Listed people stay, someone no longer in the workspace too (by id).
                             ...(read.def.options.columns ?? []).flatMap((c) =>
-                                typeof c.value === 'string' && people.has(c.value) ? [c.value] : [],
+                                typeof c.value === 'string' ? [c.value] : [],
                             ),
                         ]),
                     ];

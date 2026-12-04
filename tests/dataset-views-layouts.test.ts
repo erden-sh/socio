@@ -377,6 +377,23 @@ describe('boards', () => {
         }
     });
 
+    it('reads at most a column’s page of cards, however many are asked for', async () => {
+        const limits = VIEW_READ_LIMITS as { boardRows: number };
+        const was = limits.boardRows;
+        limits.boardRows = 2;
+        try {
+            const view = board();
+            const first = await read('cards', view.id, { limit: 500 });
+            expect(first.rows.filter((r) => r.group === 's_a').map((r) => r.key)).toEqual([12, 9].map(key));
+            const doing = first.groups!.find((g) => g.key === 's_a')!;
+            expect(doing.next).toEqual(expect.any(String));
+            const column = await read('cards', view.id, { group: 's_a', limit: 500 });
+            expect([keys(column), typeof column.next]).toEqual([[12, 9].map(key), 'string']);
+        } finally {
+            limits.boardRows = was;
+        }
+    });
+
     it('groups by a checkbox and by a person', async () => {
         const done = await read('cards', board({ options: { groupField: 'done' }, fields: [{ field: 'title' }] }).id, {
             limit: 1,
@@ -396,23 +413,28 @@ describe('boards', () => {
         const owners = await read(
             'cards',
             board({
-                options: { groupField: 'owner', columns: [{ value: 'ada' }, { value: 'u_cam', hidden: true }] },
+                options: {
+                    groupField: 'owner',
+                    columns: [{ value: 'ada' }, { value: 'u_cam', hidden: true }, { value: 'u_gone' }],
+                },
             }).id,
             { limit: 1 },
         );
         // Listed people first (an empty column kept to move a card into), then the people rows name.
         const columns = owners.groups!.map((g) => [g.key, g.label, g.count, g.folded]);
-        expect(columns.slice(0, 2)).toEqual([
+        // Someone no longer in the workspace keeps their listed column, named by id.
+        expect(columns.slice(0, 3)).toEqual([
             ['ada', 'Ada', 0, false],
             ['u_cam', 'Cam Lee', 2, true],
+            ['u_gone', 'u_gone', 0, false],
         ]);
-        expect(new Set(columns.slice(2, 4).map((c) => JSON.stringify(c)))).toEqual(
+        expect(new Set(columns.slice(3, 5).map((c) => JSON.stringify(c)))).toEqual(
             new Set([
                 JSON.stringify(['u_ana', 'Ana Ruiz', 5, false]),
                 JSON.stringify(['u_ben', 'Ben Okafor', 3, false]),
             ]),
         );
-        expect(columns.slice(4)).toEqual([[null, 'No Owner', 2, false]]);
+        expect(columns.slice(5)).toEqual([[null, 'No Owner', 2, false]]);
     });
 
     it('moves a card with a cell edit, and a stale move is a conflict with the current value', async () => {
