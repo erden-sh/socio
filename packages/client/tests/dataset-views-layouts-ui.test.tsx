@@ -430,29 +430,25 @@ it('draws a board’s columns with their counts and sums, folded ones closed, ea
     expect(reads()[2]!.body).toEqual({ schema: 1, cursor: 'c.lost.0', group: 'lost' });
 });
 
-it('moves a card with the keyboard as a cell edit, shown at once, and reads the counts again', async () => {
+it('moves a card with the keyboard as a cell edit, shown at once with its count and sum, keeping the rows loaded', async () => {
     await open(boardView, boardPage(), 'view-board');
     replies[`PATCH ${rowPath(1)}`] = [{ status: 200, body: written(row(1, { stage: 'won' })) }];
-    const after = page([row(2, {}, 'open'), row(1, { stage: 'won' }, 'won'), row(3, { stage: 'won' }, 'won')], {
-        groups: [
-            { key: 'open', label: 'Open', count: 2, totals: { amount: 500 }, next: null, folded: false },
-            { key: 'won', label: 'Won', count: 2, totals: { amount: 400 }, next: null, folded: false },
-        ],
-    });
-    replies[ROWS] = [{ status: 200, body: after }];
     click(button('Move Deal 1 to another column')!);
     click(document.querySelector('[data-move-to=\'"won"\']')!);
     expect(cardsIn('won')).toContain('"k1"');
     expect(column('won').querySelector('h3')!.textContent).toBe('Won, 2 rows');
+    expect(column('open').querySelector('h3')!.textContent).toBe('Open, 2 rows');
+    // The sums move with the card: $3.00 + $1.00 in Won, $6.00 - $1.00 in Open.
+    expect(column('won').querySelector('[data-part="column-total"]')!.textContent).toBe('Sum of Amount: $4.00');
+    expect(column('open').querySelector('[data-part="column-total"]')!.textContent).toBe('Sum of Amount: $5.00');
     expect(host.querySelector('[data-slot="board-status"]')!.textContent).toBe('Moved Deal 1 to Won.');
     await until(() => patches().length === 1, 'the move');
     expect(patches()[0]!.body).toEqual({ schema: 1, field: 'stage', from: 'open', to: 'won' });
-    await until(() => reads().length === 2, 'the board again');
-    await until(
-        () => column('won').querySelector('[data-part="column-total"]')!.textContent!.includes('$4.00'),
-        'sums',
-    );
-    // The card keeps the focus in its new column.
+    await settle();
+    // Saved: nothing is read again, so no loaded card leaves, and the card keeps the focus.
+    expect(reads()).toHaveLength(1);
+    expect(cardsIn('won')).toContain('"k1"');
+    expect(column('won').querySelector('h3')!.textContent).toBe('Won, 2 rows');
     expect(document.activeElement?.closest('li')?.getAttribute('data-key')).toBe('"k1"');
 });
 
@@ -574,28 +570,22 @@ it('titles entries by a hidden field too, the key when no visible field is text'
 it('opens a folded column a card moves into, and keeps the card’s focus', async () => {
     await open(boardView, boardPage(), 'view-board');
     replies[`PATCH ${rowPath(1)}`] = [{ status: 200, body: written(row(1, { stage: 'lost' })) }];
-    // Held: the board read again after the move answers as the first page did.
     click(button('Move Deal 1 to another column')!);
     click(document.querySelector('[data-move-to=\'"lost"\']')!);
     expect(column('lost').hasAttribute('data-folded')).toBe(false);
     expect(cardsIn('lost')).toContain('"k1"');
     expect(document.activeElement?.closest('li')?.getAttribute('data-key')).toBe('"k1"');
-    // Saved, the board is read again: the folded column's cards come with its own read.
+    await until(() => patches().length === 1, 'the move');
+    await settle();
+    expect(document.activeElement?.closest('li')?.getAttribute('data-key')).toBe('"k1"');
+    // The column's own first page brings the rest of its cards, the moved one once.
     replies[ROWS] = [
-        {
-            status: 200,
-            body: page([row(2, {}, 'open'), row(3, { stage: 'won' }, 'won')], {
-                groups: boardPage().groups!.map((g) => (g.key === 'lost' ? { ...g, count: 5 } : g)),
-            }),
-        },
         { status: 200, body: page([row(1, { stage: 'lost' }, 'lost'), row(9, { stage: 'lost' }, 'lost')]) },
     ];
-    await until(() => reads().length === 3, 'the board and the opened column');
-    expect(reads()[2]!.body).toEqual({ schema: 1, cursor: 'c.lost.0', group: 'lost' });
+    click(button('Load more', column('lost'))!);
     await until(() => cardsIn('lost').length === 2, 'the column’s cards');
+    expect(reads()[1]!.body).toEqual({ schema: 1, cursor: 'c.lost.0', group: 'lost' });
     expect(cardsIn('lost')).toEqual(['"k1"', '"k9"']);
-    // The card read again in its column has the focus back.
-    await until(() => document.activeElement?.closest('li')?.getAttribute('data-key') === '"k1"', 'the focus');
 });
 
 it('orders a checkbox board’s columns as true and false only', async () => {

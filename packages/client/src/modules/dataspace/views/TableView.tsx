@@ -1024,14 +1024,6 @@ export const TableView = onDemand(
                     case 'written':
                         applyRow(outcome.answer.row, outcome.answer);
                         setSaid(t('dataspace.views:edit.saved', { field: field.label }));
-                        // A card moved: the board's counts and sums are read again.
-                        if (
-                            readBy.current?.layout === 'board' &&
-                            readBy.current.options.groupField === field.field &&
-                            showing.current
-                        ) {
-                            void readRows(showing.current);
-                        }
                         return;
                     case 'conflict':
                         applyRow(outcome.conflict.row, outcome.conflict);

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type DragEvent } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
 import type { FieldDisplay, ViewGroup, ViewRow, ViewUser } from '@socio/shared/dataset-views/contract';
+import { cellNumber } from '@socio/shared/dataset-views/format';
 import { formatNumber } from '@socio/shared/locale';
 
 import { boardColumnKey, boardColumnValue, columnId } from './layouts';
@@ -155,10 +156,22 @@ export function BoardView({
                 const id = columnId(g.key);
                 const inColumn = cards.filter((row) => at(row) === g.key);
                 // The count read, with the cards moved in or out since.
-                const count =
-                    g.count +
-                    inColumn.filter((row) => row.group !== g.key).length -
-                    cards.filter((row) => row.group === g.key && at(row) !== g.key).length;
+                // The count and sum read, with the cards moved in or out since (until the board is
+                // read again, a moved card keeps the column it was read in as its `group`).
+                const movedIn = inColumn.filter((row) => row.group !== g.key);
+                const movedOut = cards.filter((row) => row.group === g.key && at(row) !== g.key);
+                const count = g.count + movedIn.length - movedOut.length;
+                const sum = (rows: readonly ViewRow[]) =>
+                    sumField
+                        ? rows.reduce((total, row) => total + (cellNumber(row.values[sumField.field]) ?? 0), 0)
+                        : 0;
+                const read = sumField ? g.totals?.[sumField.field] : undefined;
+                const total =
+                    sumField && g.totals && sumField.field in g.totals
+                        ? movedIn.length || movedOut.length
+                            ? (typeof read === 'number' ? read : 0) + sum(movedIn) - sum(movedOut)
+                            : read
+                        : undefined;
                 const next = columnNext[id] ?? null;
                 const heading = `board-column-${index}`;
                 if (g.folded && !unfolded.has(id)) {
@@ -213,12 +226,12 @@ export function BoardView({
                                     {t('dataspace.views:group-count', { count })}
                                 </span>
                             </h3>
-                            {sumField && g.totals && sumField.field in g.totals && (
+                            {sumField && total !== undefined && (
                                 <span className="text-xs text-muted-foreground tabular-nums" data-part="column-total">
                                     <span className="sr-only">
                                         {t('dataspace.views:board.sum', { field: sumField.label })}{' '}
                                     </span>
-                                    {text(g.totals[sumField.field], sumField) || formatNumber(0)}
+                                    {text(total, sumField) || formatNumber(0)}
                                 </span>
                             )}
                         </header>
