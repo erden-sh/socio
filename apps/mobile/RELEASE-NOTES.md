@@ -5,7 +5,7 @@ build's "What to Test" in TestFlight (AGENTS.md, Versions). An entry is `## <ver
 <YYYY-MM-DD>)`, or `(build pending)` until it is uploaded, then a short **What to test** list in plain
 words, grouped by screen.
 
-## 0.2.11 (build pending)
+## 0.2.11 (build 4493, 2026-12-04)
 
 Sign-in codes in boxes, like the web; select part of a message; and more of the dataset views from the web.
 
