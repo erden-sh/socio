@@ -10,7 +10,8 @@ import { ISSUE_LABELS, type IssueLabel } from '../issues/issue-types.js';
  * updates, deletes or schema). A row whose key is already there is ignored,
  * never overwritten. It lives until revoked, or an optional expiry, and
  * stops when its maker stops being an active admin. Optionally, each new
- * row files a card on the Improvements board.
+ * row files a card on the Improvements board, and the token may add images
+ * to the card of a row its table holds.
  */
 
 /** Where admins list, make and revoke them. */
@@ -69,6 +70,28 @@ export interface IntakeInsertResult {
     table: string;
     inserted: number[];
     existing: number[];
+}
+
+/**
+ * `POST /api/data/datasets/:id/tables/:table/rows/:key/attachments` with an
+ * intake token: an image for the board card of a row its table holds, by
+ * the row's one-column primary key. The raw bytes are the body.
+ */
+export const INTAKE_ATTACHMENT_TYPES = ['image/png', 'image/jpeg', 'image/webp'] as const;
+export type IntakeAttachmentType = (typeof INTAKE_ATTACHMENT_TYPES)[number];
+/** Images one row may have. */
+export const INTAKE_ATTACHMENTS_PER_ROW = 5;
+/** The optional header naming the file, and its longest form once cleaned. */
+export const INTAKE_FILE_NAME_HEADER = 'x-file-name';
+export const INTAKE_FILE_NAME_MAX = 120;
+
+/** What an intake attachment answers: 201 when new, 200 with the first answer when sent again. */
+export interface IntakeAttachmentResult {
+    id: string;
+    /** The image's SHA-256, in hex: with its row, what makes a repeat a repeat. */
+    sha256: string;
+    /** On the row's card already, or kept until the card is filed. */
+    card: 'attached' | 'pending';
 }
 
 export interface IntakeTokenView {

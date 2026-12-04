@@ -430,6 +430,9 @@ export const REFERENCES: Reference[] = [
     history('data_intake_tokens', 'revokedBy', 'users'),
     history('data_intake_cards', 'createdBy', 'users'),
     history('data_intake_cards', 'datasetId', 'datasets'),
+    // An image waiting for (or on) its row's card goes with its dataset; its maker is credited.
+    owns('data_intake_attachments', 'datasetId', 'datasets'),
+    history('data_intake_attachments', 'createdBy', 'users'),
     // A column's field setting (CB-451) goes with its dataset; who last saved it is history.
     owns('data_field_settings', 'datasetId', 'datasets'),
     history('data_field_settings', 'updatedBy', 'users'),

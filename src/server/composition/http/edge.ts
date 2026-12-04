@@ -16,7 +16,7 @@ import { securityHeaders } from '@socio/foundation/http/security-headers';
 import { UPLOAD_HEADER } from '@socio/shared/media-types';
 
 import type { AuthSetup } from '../../auth/contract.js';
-import { DATA_APPEND_PATH, DATA_UPLOAD_PATH } from '../../dataspace/routes.js';
+import { DATA_APPEND_PATH, DATA_UPLOAD_PATH, INTAKE_ATTACHMENTS_PATH } from '../../dataspace/routes.js';
 import { ATTACHMENT_UPLOAD_PATH } from '../../issues/routes.js';
 import { MEDIA_UPLOAD_PATH } from '../../media/contract.js';
 import { TRANSCRIPTION_PATH } from '../../voice/contract.js';
@@ -68,7 +68,9 @@ export function mountBodyLimit(app: Hono<AppEnv>) {
                 MEDIA_UPLOAD_PATH.test(c.req.path) ||
                 c.req.path === TRANSCRIPTION_PATH ||
                 // CB-369: an analytical append streams to disk under its own limit.
-                DATA_APPEND_PATH.test(c.req.path))) ||
+                DATA_APPEND_PATH.test(c.req.path) ||
+                // An intake image: its route reads it under the board's limit.
+                INTAKE_ATTACHMENTS_PATH.test(c.req.path))) ||
         (c.req.method === 'PUT' && DATA_UPLOAD_PATH.test(c.req.path)) ||
         c.req.path.startsWith(CHAT_RUNTIME_PREFIX)
             ? next()

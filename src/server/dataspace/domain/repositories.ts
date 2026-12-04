@@ -309,6 +309,44 @@ export interface IntakeCardRow {
     failedAt: number | null;
     lastError: string | null;
     createdAt: number;
+    /** The row it was filed for: its table and one-column primary key, as stored (none before data 20). */
+    tableName?: string | null;
+    rowKey?: string | null;
+}
+
+/** An image an intake token added to a row's card (`data_intake_attachments`). */
+export interface IntakeAttachmentRow {
+    id: string;
+    tokenId: string;
+    datasetId: string;
+    tableName: string;
+    rowKey: string;
+    /** The row's card in the outbox (`data_intake_cards.id`). */
+    cardId: string;
+    sha256: string;
+    name: string;
+    mediaType: string;
+    size: number;
+    /** The bytes, until they are on the board. */
+    data: Uint8Array | null;
+    /** What its first request was answered: none while that request is still deciding. Set once. */
+    answer: 'attached' | 'pending' | null;
+    /** Who it is attached as: the token's maker. */
+    createdBy: string;
+    createdAt: number;
+    attempts: number;
+    nextAt: number;
+    claimedAt: number | null;
+    /** The board's attachment (`issue_attachments.id`), once there. */
+    issueAttachmentId: string | null;
+    attachedAt: number | null;
+    failedAt: number | null;
+    lastError: string | null;
+}
+
+/** An attachment due to go on its card, with the card it goes on. */
+export interface DueIntakeAttachment extends IntakeAttachmentRow {
+    issueId: string;
 }
 
 /** Intake tokens and their cards' outbox. Synchronous, as data API tokens'. */
@@ -340,6 +378,37 @@ export interface IntakeTokenRepository {
     cardFailedNow(id: string, attempts: number, error: string, next: { at: number } | 'failed', now: number): void;
     /** A token's cards (tests and the list): every row. */
     cardsOf(tokenId: string): IntakeCardRow[];
+    /** Every card ever filed for a row key of a table, by any token. */
+    cardsForKey(datasetId: string, tableName: string, rowKey: string): IntakeCardRow[];
+    /** A card's image by its SHA-256. */
+    attachmentBySha(cardId: string, sha256: string): IntakeAttachmentRow | undefined;
+    /** How many images a card has, waiting or on it. */
+    attachmentCount(cardId: string): number;
+    /**
+     * Adds an image unless its card has `max` already or this one (by
+     * SHA-256): in one statement, so two runtimes can't pass the count
+     * together. Whether it added it.
+     */
+    addAttachmentNow(row: IntakeAttachmentRow, max: number): boolean;
+    /** Claims the images due to go on cards that are filed now, up to `limit`. */
+    claimDueAttachmentsNow(at: number, leaseMs: number, limit: number): DueIntakeAttachment[];
+    /** An image is on the board: its bytes are dropped here. */
+    attachmentDoneNow(id: string, at: number, issueAttachmentId: string): void;
+    /** Sets an image's answer unless it has one; the answer that stands (none: no such image). */
+    answerNow(id: string, answer: 'attached' | 'pending'): 'attached' | 'pending' | undefined;
+    attachmentById(id: string): IntakeAttachmentRow | undefined;
+    /** A failed try, as `cardFailedNow`. */
+    attachmentFailedNow(
+        id: string,
+        attempts: number,
+        error: string,
+        next: { at: number } | 'failed',
+        now: number,
+    ): void;
+    /** When the next image waiting on a filed card may be claimed. */
+    nextAttachmentAt(leaseMs: number): number | undefined;
+    /** A row's images, oldest first (tests). */
+    attachmentsOf(datasetId: string, tableName: string, rowKey: string): IntakeAttachmentRow[];
 }
 
 /** A saved dataset view (CB-451), as `data_views` keeps it. */

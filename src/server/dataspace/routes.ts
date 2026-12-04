@@ -19,8 +19,14 @@ import { specValidateBody } from '@socio/shared/dataset-query/spec';
 import { VIEW_NO_ACCESS, VIEW_NO_ACCESS_CODE, viewQueryBody } from '@socio/shared/dataset-view';
 import { answerSchema } from '@socio/shared/dataset-views/schema';
 import { DATA_API_TOKENS_PATH, dataApiTokenCreateBody, type DataApiScope } from '@socio/shared/dataspace/api-tokens';
-import { INTAKE_TOKENS_PATH, intakeRowsBody, intakeTokenCreateBody } from '@socio/shared/dataspace/intake-tokens';
+import {
+    INTAKE_FILE_NAME_HEADER,
+    INTAKE_TOKENS_PATH,
+    intakeRowsBody,
+    intakeTokenCreateBody,
+} from '@socio/shared/dataspace/intake-tokens';
 import { type DataApiOperation } from '@socio/shared/dataspace/operations';
+import { ISSUE_ATTACHMENT_MAX_BYTES } from '@socio/shared/issues/issue-types';
 import { isAdmin } from '@socio/shared/roles';
 import { ianaTimeZone } from '@socio/shared/time-zone';
 
@@ -77,6 +83,49 @@ export const DATA_UPLOAD_PATH = /^\/api\/data\/files$/;
 export const DATA_APPEND_PATH = /^\/api\/data\/datasets\/[^/]+\/tables\/[^/]+\/append$/;
 /** The one route an intake token reaches: its table's rows, by POST. */
 export const INTAKE_ROWS_PATH = /^\/api\/data\/datasets\/([^/]+)\/tables\/([^/]+)\/rows$/;
+/** And images for a row's card, by POST: the raw bytes, under the board's limit, read by the route. */
+export const INTAKE_ATTACHMENTS_PATH = /^\/api\/data\/datasets\/([^/]+)\/tables\/([^/]+)\/rows\/[^/]+\/attachments$/;
+
+/**
+ * A request's body, read up to `max` bytes: past that (or a Content-Length
+ * over it) it stops reading, cancels the rest and refuses with 413, so an
+ * oversized body is never held whole.
+ */
+export async function cappedBody(request: Request, max: number): Promise<Uint8Array> {
+    const tooLarge = () =>
+        new DataError(`Images can be at most ${max / 1_048_576} MB.`, 413, 'dataspace.attachment_too_large', {
+            max: max / 1_048_576,
+        });
+    const length = Number(request.headers.get('content-length') ?? Number.NaN);
+    if (Number.isFinite(length) && length > max) {
+        throw tooLarge();
+    }
+    if (!request.body) {
+        return new Uint8Array();
+    }
+    const reader = request.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    for (;;) {
+        const { done, value } = await reader.read();
+        if (done) {
+            break;
+        }
+        size += value.byteLength;
+        if (size > max) {
+            await reader.cancel().catch(() => undefined);
+            throw tooLarge();
+        }
+        chunks.push(value);
+    }
+    const data = new Uint8Array(size);
+    let at = 0;
+    for (const chunk of chunks) {
+        data.set(chunk, at);
+        at += chunk.byteLength;
+    }
+    return data;
+}
 /** The idempotency key of an append: a retried one adds nothing. */
 export const APPEND_ID_HEADER = 'x-cb-append-id';
 
@@ -1143,6 +1192,28 @@ export function dataRoutes(
             return result;
         });
         space.intakeTokens.used(token.apiToken.id, { status: response.status, inserted, ignored });
+        return response;
+    });
+    // An intake token's image for a row's card (the row by its one-column
+    // primary key): the raw bytes, PNG, JPEG or WebP, under the board's
+    // size limit. Any other caller is refused by the data space.
+    app.post('/data/datasets/:id/tables/:table/rows/:key/attachments', async (c) => {
+        const token = c.get('dataToken');
+        const response = await run(c, async () => {
+            const result = await space.intakeAttach(actorOf(c) as AgentActor, {
+                datasetId: param(c, 'id'),
+                table: param(c, 'table'),
+                key: param(c, 'key'),
+                contentType: c.req.header('content-type'),
+                fileName: c.req.header(INTAKE_FILE_NAME_HEADER),
+                body: () => cappedBody(c.req.raw, ISSUE_ATTACHMENT_MAX_BYTES),
+            });
+            return c.json(result.body, result.status);
+        });
+        // One use of the token, whatever the answer.
+        if (token?.apiToken?.intake) {
+            space.intakeTokens.used(token.apiToken.id, { status: response.status, inserted: 0, ignored: 0 });
+        }
         return response;
     });
     app.post(

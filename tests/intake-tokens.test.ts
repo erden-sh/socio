@@ -1,11 +1,19 @@
+import { createHash } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { CreatedDataApiToken } from '@socio/shared/dataspace/api-tokens';
-import type { CreatedIntakeToken, IntakeTokenList } from '@socio/shared/dataspace/intake-tokens';
+import {
+    INTAKE_ATTACHMENTS_PER_ROW,
+    type CreatedIntakeToken,
+    type IntakeTokenList,
+} from '@socio/shared/dataspace/intake-tokens';
+import { ISSUE_ATTACHMENT_MAX_BYTES } from '@socio/shared/issues/issue-types';
 import type { User } from '@socio/shared/types';
 
 import { cardBody, cardTitle, escapeMarkdown, plainValue } from '../src/server/dataspace/intake-cards.js';
-import { CARD_RETRY_MS } from '../src/server/dataspace/intake-tokens.js';
+import { CARD_RETRY_MS, type IntakeCardFiler } from '../src/server/dataspace/intake-tokens.js';
 
 import { cleanup, world } from './helpers/plugin-world.js';
 
@@ -535,5 +543,843 @@ describe('the card, from untrusted values', () => {
         expect(long.length).toBeLessThan(320);
         expect(escapeMarkdown('a_b*c')).toBe('a\\_b\\*c');
         expect(plainValue({ nested: true })).toBe('{"nested":true}');
+    });
+});
+
+describe('images for a row’s card', () => {
+    const MAX = ISSUE_ATTACHMENT_MAX_BYTES;
+    const bytes = (head: number[], seed: string, size = 64) => {
+        const data = new Uint8Array(size);
+        data.set(head);
+        data.set(new TextEncoder().encode(seed).slice(0, size - head.length - 4), head.length + 4);
+        return data;
+    };
+    const png = (seed: string, size?: number) => bytes([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], seed, size);
+    const jpeg = (seed: string) => bytes([0xff, 0xd8, 0xff, 0xe0], seed);
+    const webp = (seed: string) => {
+        const data = bytes([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50], seed);
+        return data;
+    };
+    const gif = (seed: string) => bytes([0x47, 0x49, 0x46, 0x38, 0x39, 0x61], seed);
+    const sha = (data: Uint8Array) => createHash('sha256').update(data).digest('hex');
+
+    async function images(setting: typeof CARD | null = CARD, extra: Record<string, unknown> = {}) {
+        const s = await setup();
+        const made = await s.make({ ...(setting ? { card: setting } : {}), ...extra });
+        /** `POST …/rows/:key/attachments` with raw bytes. */
+        const send = async (
+            key: string,
+            body: Uint8Array | ReadableStream<Uint8Array> | string | undefined,
+            headers: Record<string, string> = {},
+            options: { token?: string; dataset?: string; table?: string; method?: string } = {},
+        ) => {
+            const response = await s.f.http.request(
+                `http://company-brain-app:4310/api/data/datasets/${options.dataset ?? s.sponsors}/tables/${options.table ?? 'inquiries'}/rows/${encodeURIComponent(key)}/attachments`,
+                {
+                    method: options.method ?? 'POST',
+                    headers: {
+                        authorization: `Bearer ${options.token ?? made.token}`,
+                        'content-type': 'image/png',
+                        ...headers,
+                    },
+                    ...(body === undefined ? {} : { body }),
+                    ...(body instanceof ReadableStream ? { duplex: 'half' } : {}),
+                } as RequestInit,
+            );
+            const text = await response.text();
+            let json: Record<string, unknown> = {};
+            try {
+                json = JSON.parse(text) as Record<string, unknown>;
+            } catch {
+                json = { text };
+            }
+            return { status: response.status, body: json };
+        };
+        const add = async (...ids: string[]) => {
+            const sent = await made.api(s.rowsPath, 'POST', {
+                rows: ids.map((id) => ({ id, org_name: `Org ${id}` })),
+                key: ['id'],
+            });
+            expect(sent.status, JSON.stringify(sent.body)).toBe(200);
+        };
+        const tokens = s.f.platform.data.intakeTokens;
+        const stored = (key: string, table = 'inquiries') => tokens.attachmentsOf(s.sponsors, table, key);
+        /** The board card filed for a row's title, with its attachments. */
+        const card = async (org: string) => {
+            const issue = (await s.issues()).find((entry) => entry.title.includes(`Org ${org}`));
+            if (!issue) {
+                return undefined;
+            }
+            const detail = (await s.alice(`/issues/${issue.number}`)).body as unknown as {
+                attachments: Array<{
+                    name: string;
+                    mediaType: string;
+                    size: number;
+                    sha256: string;
+                    uploaderId: string;
+                }>;
+            };
+            return { number: issue.number, attachments: detail.attachments };
+        };
+        /** Holds the board's filing (the real filer behind it) until let go. */
+        const holdFiling = () => {
+            const real = (tokens as unknown as { filer: IntakeCardFiler }).filer;
+            const state = { hold: true, attached: 0 };
+            s.f.platform.data.useIntakeCards({
+                file: (input) => (state.hold ? Promise.reject(new Error('board busy')) : real.file(input)),
+                attach: (input) => {
+                    state.attached++;
+                    return real.attach!(input);
+                },
+            });
+            return state;
+        };
+        return { ...s, ...made, send, add, tokens, stored, card, holdFiling };
+    }
+
+    it('puts an image on a filed card at once, and answers a repeat as it answered the first', async () => {
+        const { add, send, tokens, card, stored } = await images();
+        await add('r1');
+        await tokens.drainCards();
+        const image = png('first');
+        const first = await send('r1', image);
+        expect(first.status, JSON.stringify(first.body)).toBe(201);
+        expect(first.body).toEqual({ id: expect.any(String), sha256: sha(image), card: 'attached' });
+        const again = await send('r1', image);
+        expect(again).toEqual({ status: 200, body: first.body });
+        const on = await card('r1');
+        expect(on?.attachments).toEqual([
+            expect.objectContaining({
+                name: 'screenshot-1.png',
+                mediaType: 'image/png',
+                size: image.byteLength,
+                sha256: sha(image),
+                uploaderId: 'alice',
+            }),
+        ]);
+        // Its bytes live on the board alone, once there.
+        expect(stored('r1')).toEqual([expect.objectContaining({ answer: 'attached', data: null })]);
+        // JPEG and WebP too.
+        expect((await send('r1', jpeg('second'), { 'content-type': 'image/jpeg' })).status).toBe(201);
+        expect((await send('r1', webp('third'), { 'content-type': 'image/webp; charset=binary' })).status).toBe(201);
+        expect((await card('r1'))?.attachments.map((file) => [file.name, file.mediaType])).toEqual([
+            ['screenshot-1.png', 'image/png'],
+            ['screenshot-2.jpg', 'image/jpeg'],
+            ['screenshot-3.webp', 'image/webp'],
+        ]);
+    });
+
+    it('names a file from X-File-Name: no folders, control or direction characters, its extension, 120 at most', async () => {
+        const { add, send, tokens, card } = await images();
+        await add('r1');
+        await tokens.drainCards();
+        const named = async (seed: string, name: string, type = 'image/png') => {
+            const data = type === 'image/jpeg' ? jpeg(seed) : png(seed);
+            const sent = await send('r1', data, { 'content-type': type, 'x-file-name': name });
+            expect(sent.status, JSON.stringify(sent.body)).toBe(201);
+        };
+        await named('a', encodeURIComponent('../../folder/Screen\u202eshot\u0007  one.png'));
+        await named('b', `${'a'.repeat(300)}.PNG`);
+        await named('c', 'photo.gif');
+        await named('d', encodeURIComponent('\u200f..\u2066'));
+        await named('e', 'C:\\Users\\Ada\\café.JPEG', 'image/jpeg');
+        expect((await card('r1'))?.attachments.map((file) => file.name)).toEqual([
+            'Screen shot one.png',
+            `${'a'.repeat(116)}.PNG`,
+            'photo.gif.png',
+            'screenshot-4.png',
+            'café.JPEG',
+        ]);
+    });
+
+    it('keeps an image pending until its row’s card is filed, then puts it on the card', async () => {
+        const { add, send, tokens, card, stored, holdFiling } = await images();
+        const board = holdFiling();
+        await add('r1');
+        await tokens.drainCards();
+        expect(await card('r1')).toBeUndefined();
+        const image = png('pending');
+        const sent = await send('r1', image, { 'x-file-name': 'crash.png' });
+        expect(sent).toEqual({ status: 201, body: { id: expect.any(String), sha256: sha(image), card: 'pending' } });
+        expect(stored('r1')).toEqual([
+            expect.objectContaining({ answer: 'pending', attachedAt: null, size: image.byteLength }),
+        ]);
+        expect(stored('r1')[0]!.data).toEqual(image);
+        // A repeat while it waits: the same answer, nothing new.
+        expect(await send('r1', image)).toEqual({ status: 200, body: sent.body });
+        board.hold = false;
+        await tokens.drainCards(Date.now() + CARD_RETRY_MS[0]! + 1);
+        expect((await card('r1'))?.attachments).toEqual([
+            expect.objectContaining({ name: 'crash.png', sha256: sha(image), uploaderId: 'alice' }),
+        ]);
+        expect(stored('r1')).toEqual([
+            expect.objectContaining({ answer: 'pending', attachedAt: expect.any(Number), data: null }),
+        ]);
+        expect(board.attached).toBe(1);
+        // The first answer stands; another drain adds nothing.
+        expect(await send('r1', image)).toEqual({ status: 200, body: sent.body });
+        await tokens.drainCards(Date.now() + 60 * 60_000);
+        expect((await card('r1'))?.attachments).toHaveLength(1);
+    });
+
+    it('tries a failed image again as a card is, adding it once even after a crash past the board', async () => {
+        const { f, add, send, tokens, card, stored } = await images();
+        await add('r1');
+        await tokens.drainCards();
+        const repo = (tokens as unknown as { repo: { attachmentDoneNow: (...args: unknown[]) => void } }).repo;
+        const mark = vi.spyOn(repo, 'attachmentDoneNow').mockImplementationOnce(() => {
+            throw new Error('database is locked');
+        });
+        const sent = await send('r1', png('crash'));
+        expect(sent.body).toMatchObject({ card: 'pending' });
+        expect(stored('r1')[0]).toMatchObject({ attempts: 1, attachedAt: null, lastError: 'database is locked' });
+        await tokens.drainCards(Date.now() + CARD_RETRY_MS[0]! + 1);
+        expect(stored('r1')[0]).toMatchObject({ attachedAt: expect.any(Number), data: null });
+        // On the board once: the second try found it there by its SHA-256.
+        expect((await card('r1'))?.attachments).toHaveLength(1);
+        expect(mark).toHaveBeenCalledTimes(2);
+        // One the board keeps refusing is given up after its last try, and kept.
+        const logs: string[] = [];
+        (tokens as unknown as { deps: { log: (line: string) => void } }).deps.log = (line) => logs.push(line);
+        f.platform.data.useIntakeCards({
+            file: async () => ({ issueId: 'gone' }),
+            attach: async () => {
+                throw new Error('its card is gone');
+            },
+        });
+        expect((await send('r1', png('refused'))).body).toMatchObject({ card: 'pending' });
+        let at = Date.now();
+        for (const wait of CARD_RETRY_MS) {
+            at += wait + 1;
+            await tokens.drainCards(at);
+        }
+        expect(stored('r1')[1]).toMatchObject({
+            attempts: CARD_RETRY_MS.length + 1,
+            failedAt: expect.any(Number),
+            attachedAt: null,
+        });
+        expect(stored('r1')[1]!.data).not.toBeNull();
+        expect(logs.at(-1)).toContain('after 5 tries');
+    });
+
+    it('answers a repeat sent while the first is still at the board exactly as the first', async () => {
+        const { f, add, send, tokens, card, stored } = await images();
+        await add('r1', 'r2');
+        await tokens.drainCards();
+        const real = (tokens as unknown as { filer: IntakeCardFiler }).filer;
+        const gates: Array<() => void> = [];
+        f.platform.data.useIntakeCards({
+            file: (input) => real.file(input),
+            attach: async (input) => {
+                await new Promise<void>((resolve) => gates.push(resolve));
+                return real.attach!(input);
+            },
+        });
+        // In this runtime: the repeat waits for the first's answer.
+        const image = png('slow');
+        const first = send('r1', image);
+        await vi.waitFor(() => expect(gates).toHaveLength(1));
+        const repeat = send('r1', image);
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        gates.shift()!();
+        const [one, two] = await Promise.all([first, repeat]);
+        expect(one).toMatchObject({ status: 201, body: { card: 'attached' } });
+        expect(two).toEqual({ status: 200, body: one.body });
+        expect((await card('r1'))?.attachments).toHaveLength(1);
+        // From another runtime (no promise to wait for here): it waits a few
+        // seconds, then settles the answer from where the image is, and the
+        // first request answers the same once it is back.
+        const other = png('other runtime');
+        const held = send('r2', other);
+        await vi.waitFor(() => expect(gates).toHaveLength(1));
+        (tokens as unknown as { answering: Map<string, unknown> }).answering.clear();
+        const settled = await send('r2', other);
+        expect(settled).toMatchObject({ status: 200, body: { card: 'pending' } });
+        gates.shift()!();
+        const late = await held;
+        expect(late).toEqual({ status: 201, body: settled.body });
+        expect(stored('r2')).toEqual([expect.objectContaining({ answer: 'pending', attachedAt: expect.any(Number) })]);
+        expect(await send('r2', other)).toEqual({ status: 200, body: settled.body });
+    }, 20_000);
+
+    it('reaches only the cards its own token filed, even on the same table', async () => {
+        const { make, add, send, tokens, stored } = await images();
+        await add('r1');
+        await tokens.drainCards();
+        const image = png('mine');
+        const mine = await send('r1', image);
+        expect(mine.status).toBe(201);
+        // Another token for the same table, with cards or without: not this card,
+        // not even a repeat of its image, and none of its row's five places.
+        for (const other of [await make({ name: 'Second form', card: CARD }), await make({ name: 'Plain form' })]) {
+            for (const data of [image, png('theirs')]) {
+                expect(await send('r1', data, {}, { token: other.token })).toMatchObject({
+                    status: 409,
+                    body: { code: 'dataspace.attachment_no_card' },
+                });
+            }
+        }
+        expect(stored('r1').map((entry) => entry.id)).toEqual([mine.body.id]);
+    });
+
+    // The rule: an image goes only on the card of a row key that has had
+    // exactly one card ever (by any token, waiting or moved), when the
+    // sender's token filed it and the row is there. A key used again is
+    // refused for good (409 attachment_key_reused), never an older card.
+    describe('a key with more than one card never takes an image', () => {
+        type Who = 'A' | 'B';
+        type Want = { status: number; code?: string; on?: boolean };
+        const ok: Want = { status: 201, on: true };
+        const again: Want = { status: 200, on: true };
+        const reused: Want = { status: 409, code: 'dataspace.attachment_key_reused' };
+        const notTheirs: Want = { status: 409, code: 'dataspace.attachment_no_card' };
+        const notReady: Want = { status: 503, code: 'dataspace.attachment_card_not_ready' };
+        const gone: Want = { status: 404, code: 'dataspace.row_not_found' };
+        const cases: Array<{
+            name: string;
+            /** Its first card stuck in the dataset file, so nothing is on it yet. */
+            firstStuck?: boolean;
+            readd: Who | 'hand' | 'none' | null;
+            stuck?: boolean;
+            /** The second card made in the same millisecond as the first. */
+            tie?: boolean;
+            sender: Who;
+            /** A new image, and the image put on the first card before. */
+            fresh: Want;
+            prior: Want;
+        }> = [
+            { name: 'one card, A sends', readd: null, sender: 'A', fresh: ok, prior: again },
+            { name: 'one card, B sends', readd: null, sender: 'B', fresh: notTheirs, prior: notTheirs },
+            {
+                name: 'one card still waiting, A sends',
+                firstStuck: true,
+                readd: null,
+                sender: 'A',
+                fresh: notReady,
+                prior: notReady,
+            },
+            {
+                name: 'one card still waiting, B sends',
+                firstStuck: true,
+                readd: null,
+                sender: 'B',
+                fresh: notTheirs,
+                prior: notTheirs,
+            },
+            { name: 'A adds it again (moved), A sends', readd: 'A', sender: 'A', fresh: reused, prior: reused },
+            { name: 'A adds it again (moved), B sends', readd: 'A', sender: 'B', fresh: reused, prior: reused },
+            { name: 'B adds it again (moved), A sends', readd: 'B', sender: 'A', fresh: reused, prior: reused },
+            { name: 'B adds it again (moved), B sends', readd: 'B', sender: 'B', fresh: reused, prior: reused },
+            {
+                name: 'A adds it again (stuck), A sends',
+                readd: 'A',
+                stuck: true,
+                sender: 'A',
+                fresh: reused,
+                prior: reused,
+            },
+            {
+                name: 'B adds it again (stuck), A sends',
+                readd: 'B',
+                stuck: true,
+                sender: 'A',
+                fresh: reused,
+                prior: reused,
+            },
+            {
+                name: 'B adds it again (stuck), B sends',
+                readd: 'B',
+                stuck: true,
+                sender: 'B',
+                fresh: reused,
+                prior: reused,
+            },
+            {
+                name: 'B adds it again in the same millisecond, A sends',
+                readd: 'B',
+                tie: true,
+                sender: 'A',
+                fresh: reused,
+                prior: reused,
+            },
+            {
+                name: 'B adds it again in the same millisecond, B sends',
+                readd: 'B',
+                tie: true,
+                sender: 'B',
+                fresh: reused,
+                prior: reused,
+            },
+            // Key reuse isn't supported: a row added again by hand files no card, so the key's one card stands.
+            { name: 'added again by hand, A sends', readd: 'hand', sender: 'A', fresh: ok, prior: again },
+            { name: 'deleted, not added again, A sends', readd: 'none', sender: 'A', fresh: gone, prior: gone },
+        ];
+        for (const entry of cases) {
+            it(entry.name, async () => {
+                const {
+                    f,
+                    alice,
+                    admin,
+                    sponsors,
+                    make,
+                    send,
+                    tokens,
+                    rowsPath,
+                    issues,
+                    api: apiA,
+                    token: tokenA,
+                } = await images();
+                const b = await make({ name: 'Second form', card: { titleTemplate: 'B: {org_name}' } });
+                const insert = (who: Who, org: string) =>
+                    (who === 'A' ? apiA : b.api)(rowsPath, 'POST', {
+                        rows: [{ id: 'r1', org_name: org }],
+                        key: ['id'],
+                    });
+                const stick = () =>
+                    vi.spyOn(tokens, 'acceptIntents').mockImplementation(() => {
+                        throw new Error('database is locked');
+                    });
+                const at = Date.now();
+                const clock = entry.tie ? vi.spyOn(Date, 'now').mockReturnValue(at) : undefined;
+                let relay = entry.firstStuck ? stick() : undefined;
+                expect((await insert('A', 'first')).status).toBe(200);
+                await tokens.drainCards();
+                const prior = png('on the first card');
+                const before = entry.firstStuck ? undefined : await send('r1', prior);
+                if (before) {
+                    expect(before).toMatchObject({ status: 201, body: { card: 'attached' } });
+                }
+                if (entry.readd !== null) {
+                    expect(
+                        (
+                            await admin(`/data/datasets/${sponsors}/batch`, 'POST', {
+                                statements: [{ sql: "DELETE FROM inquiries WHERE id='r1'" }],
+                            })
+                        ).status,
+                    ).toBe(200);
+                }
+                relay ??= entry.stuck ? stick() : undefined;
+                if (entry.readd === 'A' || entry.readd === 'B') {
+                    expect((await insert(entry.readd, 'second')).status).toBe(200);
+                } else if (entry.readd === 'hand') {
+                    expect(
+                        (
+                            await admin(`/data/datasets/${sponsors}/tables/inquiries/rows`, 'POST', {
+                                rows: [{ id: 'r1', org_name: 'second' }],
+                            })
+                        ).status,
+                    ).toBe(200);
+                }
+                clock?.mockRestore();
+                if (entry.tie) {
+                    // Both cards were made in the same millisecond.
+                    const made = f.workspace.db
+                        .prepare("SELECT DISTINCT createdAt FROM data_intake_cards WHERE rowKey='r1'")
+                        .all();
+                    expect(made).toHaveLength(1);
+                }
+                await tokens.drainCards();
+                const token = entry.sender === 'A' ? tokenA : b.token;
+                const fresh = png('new');
+                const outcome = async (data: Uint8Array, want: Want, earlier?: unknown) => {
+                    const one = await send('r1', data, {}, { token });
+                    expect(one.status, `${entry.name}: ${JSON.stringify(one.body)}`).toBe(want.status);
+                    if (want.code) {
+                        expect(one.body.code).toBe(want.code);
+                    }
+                    if (want.status === 200) {
+                        expect(one.body).toEqual(earlier);
+                    }
+                    // A repeat: a 201 answers 200 with the same body; anything else the same again.
+                    const two = await send('r1', data, {}, { token });
+                    expect(two).toEqual(want.status === 201 ? { status: 200, body: one.body } : one);
+                };
+                await outcome(fresh, entry.fresh);
+                if (before) {
+                    await outcome(prior, entry.prior, before.body);
+                } else {
+                    await outcome(prior, entry.prior);
+                }
+                relay?.mockRestore();
+                // Stuck cards move at boot or on the tick, as here; then everything is filed.
+                f.platform.data.relayIntakeCards();
+                await tokens.drainCards(Date.now() + 60 * 60_000);
+                const on = async (title: string) => {
+                    const issue = (await issues()).find((item) => item.title.startsWith(title));
+                    if (!issue) {
+                        return undefined;
+                    }
+                    return (
+                        (await alice(`/issues/${issue.number}`)).body as unknown as {
+                            attachments: Array<{ sha256: string }>;
+                        }
+                    ).attachments
+                        .map((file) => file.sha256)
+                        .sort();
+                };
+                // The first card has what was put on it before, and a new image only when it was taken.
+                const first = await on('Sponsor inquiry: first');
+                expect(first, 'the first card').toEqual(
+                    [
+                        ...(before ? [sha(prior)] : []),
+                        ...(entry.fresh.on ? [sha(fresh)] : []),
+                        ...(!before && entry.prior.on ? [sha(prior)] : []),
+                    ].sort(),
+                );
+                // A second card, when there is one, never has an image.
+                if (entry.readd === 'A' || entry.readd === 'B') {
+                    expect(await on(entry.readd === 'B' ? 'B: second' : 'Sponsor inquiry: second')).toEqual([]);
+                }
+            });
+        }
+
+        it('records the key the insert made, even when a column named rowid hides the rowid', async () => {
+            const { f, alice, sponsors, make, send, tokens, issues } = await images();
+            const owner = f.workspace.db.prepare('SELECT ownerUserId FROM data_datasets WHERE id=?').get(sponsors) as {
+                ownerUserId: string;
+            };
+            const file = new DatabaseSync(
+                f.platform.data.datasetPath({ id: sponsors, ownerUserId: owner.ownerUserId }),
+            );
+            file.exec('CREATE TABLE reports (id INTEGER PRIMARY KEY, rowid INTEGER, title TEXT)');
+            // Row 1, added by hand, its rowid column saying 2.
+            file.exec("INSERT INTO reports (id, rowid, title) VALUES (1, 2, 'By hand')");
+            file.close();
+            const a = await make({ name: 'Reports', table: 'reports', card: { titleTemplate: 'Report: {title}' } });
+            const added = await a.api(`/data/datasets/${sponsors}/tables/reports/rows`, 'POST', {
+                rows: [{ rowid: 99, title: 'New submission' }],
+            });
+            expect(added.status, JSON.stringify(added.body)).toBe(200);
+            await tokens.drainCards();
+            // The new row is id 2, and its card says so.
+            const cards = f.workspace.db
+                .prepare("SELECT rowKey FROM data_intake_cards WHERE tableName='reports'")
+                .all() as Array<{ rowKey: string }>;
+            expect(cards.map((card) => card.rowKey)).toEqual(['2']);
+            const reports = { table: 'reports', token: a.token };
+            // Row 1 has no card: an image for it goes nowhere.
+            expect(await send('1', png('for row 1'), {}, reports)).toMatchObject({
+                status: 409,
+                body: { code: 'dataspace.attachment_no_card' },
+            });
+            expect(await send('2', png('for row 2'), {}, reports)).toMatchObject({
+                status: 201,
+                body: { card: 'attached' },
+            });
+            const issue = (await issues()).find((item) => item.title === 'Report: New submission');
+            const files = (
+                (await alice(`/issues/${issue!.number}`)).body as unknown as { attachments: Array<{ sha256: string }> }
+            ).attachments.map((one) => one.sha256);
+            expect(files).toEqual([sha(png('for row 2'))]);
+        });
+
+        it('holds in a WITHOUT ROWID table too', async () => {
+            const { f, admin, sponsors, make, send, tokens } = await images();
+            // Tables have their own route, which makes rowid tables: this one is made in the file.
+            const owner = f.workspace.db.prepare('SELECT ownerUserId FROM data_datasets WHERE id=?').get(sponsors) as {
+                ownerUserId: string;
+            };
+            const file = new DatabaseSync(
+                f.platform.data.datasetPath({ id: sponsors, ownerUserId: owner.ownerUserId }),
+            );
+            file.exec('CREATE TABLE plain (id TEXT PRIMARY KEY, note TEXT) WITHOUT ROWID');
+            file.close();
+            const a = await make({ name: 'Plain A', table: 'plain', card: { titleTemplate: 'Plain {id}' } });
+            const b = await make({ name: 'Plain B', table: 'plain', card: { titleTemplate: 'Plain B {id}' } });
+            const path = `/data/datasets/${sponsors}/tables/plain/rows`;
+            const plain = { table: 'plain' };
+            expect((await a.api(path, 'POST', { rows: [{ id: 'k1' }, { id: 'k2' }] })).status).toBe(200);
+            await tokens.drainCards();
+            expect((await send('k1', png('one'), {}, { ...plain, token: a.token })).status).toBe(201);
+            // Deleted and added again by either token: two cards, refused for good.
+            for (const [key, who] of [
+                ['k1', a],
+                ['k2', b],
+            ] as const) {
+                expect(
+                    (
+                        await admin(`/data/datasets/${sponsors}/batch`, 'POST', {
+                            statements: [{ sql: `DELETE FROM plain WHERE id='${key}'` }],
+                        })
+                    ).status,
+                ).toBe(200);
+                expect((await who.api(path, 'POST', { rows: [{ id: key }] })).status).toBe(200);
+                await tokens.drainCards();
+                for (const token of [a.token, b.token]) {
+                    expect(await send(key, png('two'), {}, { ...plain, token })).toMatchObject({
+                        status: 409,
+                        body: { code: 'dataspace.attachment_key_reused' },
+                    });
+                }
+            }
+        });
+    });
+
+    it('names a row by a numeric key past 2^53 exactly', async () => {
+        const { admin, sponsors, make, send, tokens } = await images();
+        const made = await admin(`/data/datasets/${sponsors}/tables`, 'POST', {
+            table: 'big',
+            columns: [{ name: 'id', type: 'NUMERIC', primaryKey: true }],
+        });
+        expect(made.status, JSON.stringify(made.body)).toBe(200);
+        const big = await make({ name: 'Big', table: 'big', card: { titleTemplate: 'Big {id}' } });
+        const key = '9007199254740993';
+        expect(
+            (await big.api(`/data/datasets/${sponsors}/tables/big/rows`, 'POST', { rows: [{ id: key }] })).status,
+        ).toBe(200);
+        await tokens.drainCards();
+        expect(tokens.cards(big.intakeToken.id).map((entry) => entry.rowKey)).toEqual([key]);
+        const sent = await send(key, png('big'), {}, { token: big.token, table: 'big' });
+        expect(sent).toMatchObject({ status: 201, body: { card: 'attached' } });
+        // Its neighbor, which a rounded key would be, is no row.
+        expect((await send('9007199254740992', png('x'), {}, { token: big.token, table: 'big' })).status).toBe(404);
+    });
+
+    it('refuses any type but PNG, JPEG and WebP, and bytes that aren’t what they say', async () => {
+        const { add, send, tokens, stored } = await images();
+        await add('r1');
+        await tokens.drainCards();
+        const refused: Array<[string, Uint8Array | string | undefined, Record<string, string>]> = [
+            ['a GIF', gif('x'), { 'content-type': 'image/gif' }],
+            ['a GIF sent as PNG', gif('x'), {}],
+            ['a JPEG sent as PNG', jpeg('x'), {}],
+            ['a PNG sent as WebP', png('x'), { 'content-type': 'image/webp' }],
+            ['text', 'just text', { 'content-type': 'text/plain' }],
+            ['JSON', '{"rows":[]}', { 'content-type': 'application/json' }],
+            ['SVG', '<svg xmlns="http://www.w3.org/2000/svg"/>', { 'content-type': 'image/svg+xml' }],
+            ['no type', png('x'), { 'content-type': '' }],
+            ['an empty body', undefined, {}],
+            ['a PNG signature cut short', new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {}],
+        ];
+        for (const [what, body, headers] of refused) {
+            const answer = await send('r1', body, headers);
+            expect(answer, what).toMatchObject({ status: 415, body: { code: 'dataspace.attachment_type' } });
+        }
+        expect(stored('r1')).toEqual([]);
+    });
+
+    it('caps the size while reading: an oversized body is refused without being held', async () => {
+        const { add, send, tokens, stored } = await images();
+        await add('r1');
+        await tokens.drainCards();
+        // Its Content-Length says too much: refused before a byte is read.
+        let pulled = 0;
+        let canceled = false;
+        const CHUNK = 64 * 1024;
+        const endless = () =>
+            new ReadableStream<Uint8Array>({
+                pull(controller) {
+                    const chunk = new Uint8Array(CHUNK);
+                    if (!pulled) {
+                        chunk.set(png('big'));
+                    }
+                    pulled += CHUNK;
+                    controller.enqueue(chunk);
+                },
+                cancel() {
+                    canceled = true;
+                },
+            });
+        const declared = await send('r1', endless(), { 'content-length': String(MAX + 1) });
+        expect(declared).toMatchObject({
+            status: 413,
+            body: { code: 'dataspace.attachment_too_large', params: { max: 5 } },
+        });
+        expect(pulled).toBeLessThanOrEqual(2 * CHUNK);
+        // None said: read up to the limit, then cut off, the rest never pulled.
+        pulled = 0;
+        canceled = false;
+        const streamed = await send('r1', endless());
+        expect(streamed).toMatchObject({ status: 413, body: { code: 'dataspace.attachment_too_large' } });
+        expect(pulled).toBeGreaterThan(MAX);
+        expect(pulled).toBeLessThanOrEqual(MAX + 3 * CHUNK);
+        expect(canceled).toBe(true);
+        // One byte over is refused; the limit itself is taken.
+        expect((await send('r1', png('over', MAX + 1))).status).toBe(413);
+        const full = await send('r1', png('full', MAX));
+        expect(full.status, JSON.stringify(full.body)).toBe(201);
+        expect(stored('r1').map((image) => image.size)).toEqual([MAX]);
+    });
+
+    it('takes at most five images a row', async () => {
+        const { add, send, tokens } = await images();
+        await add('r1', 'r2');
+        await tokens.drainCards();
+        const sent = [];
+        for (let index = 0; index < INTAKE_ATTACHMENTS_PER_ROW; index++) {
+            const answer = await send('r1', png(`image ${index}`));
+            expect(answer.status).toBe(201);
+            sent.push(answer);
+        }
+        expect(await send('r1', png('one more'))).toMatchObject({
+            status: 409,
+            body: { code: 'dataspace.attachment_limit', params: { max: 5 } },
+        });
+        // A repeat still answers as the first; another row has its own five.
+        expect(await send('r1', png('image 0'))).toEqual({ status: 200, body: sent[0]!.body });
+        expect((await send('r2', png('one more'))).status).toBe(201);
+    });
+
+    it('reaches only rows its own table holds, by their key, and no other token’s', async () => {
+        const { f, alice, admin, sponsors, other, make, add, send, tokens, token, intakeToken, stored } =
+            await images();
+        await add('r1');
+        await tokens.drainCards();
+        // A row by an exact key, URL-encoded; none by another.
+        expect(await send('nope', png('x'))).toMatchObject({
+            status: 404,
+            body: { code: 'dataspace.row_not_found' },
+        });
+        expect((await send('R1', png('x'))).status).toBe(404);
+        await add('a b/é?');
+        await tokens.drainCards();
+        expect((await send('a b/é?', png('x'))).status).toBe(201);
+        // Rows of another table, or of the same table in another dataset, are out of reach.
+        for (const [dataset, table] of [
+            [sponsors, 'notes'],
+            [other, 'inquiries'],
+        ] as const) {
+            expect(
+                (
+                    await admin(`/data/datasets/${dataset}/tables/${table}/rows`, 'POST', {
+                        rows: [{ id: 'r1' }],
+                    })
+                ).status,
+            ).toBe(200);
+            expect(await send('r1', png('elsewhere'), {}, { dataset, table })).toMatchObject({
+                status: 403,
+                body: { code: 'dataspace.intake_token_rows_only' },
+            });
+        }
+        // Another intake token, for another table, can't reach this one's rows.
+        const notes = await make({ name: 'Notes', table: 'notes', card: { titleTemplate: 'Note {id}' } });
+        expect(await send('r1', png('other token'), {}, { token: notes.token })).toMatchObject({
+            status: 403,
+            body: { code: 'dataspace.intake_token_rows_only' },
+        });
+        // Nor a data API token, a person or a stranger.
+        const api = await alice('/data/api-tokens', 'POST', { name: 'Script', scopes: ['data:write'] });
+        const apiToken = (api.body as unknown as CreatedDataApiToken).token;
+        expect(await send('r1', '{}', { 'content-type': 'application/json' }, { token: apiToken })).toMatchObject({
+            status: 403,
+            body: { code: 'dataspace.attachment_intake_only' },
+        });
+        expect((await send('r1', png('x'), {}, { token: apiToken })).status).toBe(415);
+        expect(await send('r1', png('x'), {}, { token: `${token}x` })).toMatchObject({
+            status: 401,
+            body: { code: 'dataspace.data_token_invalid' },
+        });
+        const login = await f.http.request('/api/auth/mock/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ userId: 'alice' }),
+        });
+        const cookie = login.headers.get('set-cookie')!.split(';')[0]!;
+        const person = await f.http.request(`/api/data/datasets/${sponsors}/tables/inquiries/rows/r1/attachments`, {
+            method: 'POST',
+            headers: { cookie, 'content-type': 'application/json' },
+            body: '{}',
+        });
+        expect(person.status).toBe(403);
+        expect(((await person.json()) as { code: string }).code).toBe('dataspace.attachment_intake_only');
+        // Only by POST.
+        expect((await send('r1', undefined, {}, { method: 'GET' })).status).toBe(403);
+        // A revoked token: no more.
+        expect((await alice(`/data/intake-tokens/${intakeToken.id}`, 'DELETE')).status).toBe(200);
+        expect((await send('r1', png('late'))).status).toBe(401);
+        expect(stored('r1')).toEqual([]);
+        expect(stored('a b/é?')).toHaveLength(1);
+    });
+
+    it('refuses a row without a card, and a table without a one-column primary key (404)', async () => {
+        const { admin, sponsors, make, add, send, tokens, rowsPath } = await images();
+        // A row someone else added has no card.
+        expect(
+            (await admin(`/data/datasets/${sponsors}/tables/inquiries/rows`, 'POST', { rows: [{ id: 'by-hand' }] }))
+                .status,
+        ).toBe(200);
+        expect(await send('by-hand', png('x'))).toMatchObject({
+            status: 409,
+            body: { code: 'dataspace.attachment_no_card' },
+        });
+        // Nor does a row of a token that files none.
+        const plain = await make({ name: 'No cards' });
+        expect((await plain.api(rowsPath, 'POST', { rows: [{ id: 'quiet' }] })).status).toBe(200);
+        expect((await send('quiet', png('x'), {}, { token: plain.token })).status).toBe(409);
+        await add('r1');
+        await tokens.drainCards();
+        // Tables whose rows no one key names: every row is “not found”.
+        for (const [table, columns] of [
+            [
+                'pairs',
+                [
+                    { name: 'a', type: 'TEXT', primaryKey: true },
+                    { name: 'b', type: 'TEXT', primaryKey: true },
+                ],
+            ],
+            ['loose', [{ name: 'a', type: 'TEXT' }]],
+        ] as const) {
+            const made = await admin(`/data/datasets/${sponsors}/tables`, 'POST', { table, columns });
+            expect(made.status, JSON.stringify(made.body)).toBe(200);
+            const token = await make({ name: table, table, card: { titleTemplate: 'Row {a}' } });
+            const row = table === 'pairs' ? { a: 'x', b: 'y' } : { a: 'x' };
+            expect(
+                (await token.api(`/data/datasets/${sponsors}/tables/${table}/rows`, 'POST', { rows: [row] })).status,
+            ).toBe(200);
+            await tokens.drainCards();
+            expect(await send('x', png('x'), {}, { token: token.token, table })).toMatchObject({
+                status: 404,
+                body: { code: 'dataspace.row_not_found' },
+            });
+        }
+    });
+
+    it('names a row whose key the table assigns by its rowid', async () => {
+        const { admin, sponsors, make, send, tokens, stored } = await images();
+        const made = await admin(`/data/datasets/${sponsors}/tables`, 'POST', {
+            table: 'reports',
+            columns: [
+                { name: 'id', type: 'INTEGER', primaryKey: true },
+                { name: 'title', type: 'TEXT' },
+            ],
+        });
+        expect(made.status, JSON.stringify(made.body)).toBe(200);
+        const reports = await make({ name: 'Reports', table: 'reports', card: { titleTemplate: 'Report {title}' } });
+        expect(
+            (
+                await reports.api(`/data/datasets/${sponsors}/tables/reports/rows`, 'POST', {
+                    rows: [{ title: 'First' }, { title: 'Second' }],
+                })
+            ).status,
+        ).toBe(200);
+        await tokens.drainCards();
+        const sent = await send('2', png('second'), {}, { token: reports.token, table: 'reports' });
+        expect(sent).toMatchObject({ status: 201, body: { card: 'attached' } });
+        expect(stored('2', 'reports')).toHaveLength(1);
+        const filed = tokens.cards(reports.intakeToken.id).map((entry) => [entry.title, entry.rowKey]);
+        expect(filed.sort()).toEqual([
+            ['Report First', '1'],
+            ['Report Second', '2'],
+        ]);
+    });
+
+    it('counts each image as one use of its budget, refused ones too', async () => {
+        const { alice, add, send, tokens, intakeToken, lines } = await images(CARD, { rowsPerMinute: 4 });
+        await add('r1');
+        await tokens.drainCards();
+        expect((await send('r1', png('one'))).status).toBe(201);
+        expect((await send('r1', gif('bad'), { 'content-type': 'image/gif' })).status).toBe(415);
+        expect((await send('r1', png('one'))).status).toBe(200);
+        const over = await send('r1', png('two'));
+        expect(over).toMatchObject({ status: 429, body: { code: 'dataspace.api_token_rate_limited' } });
+        tokens.flush();
+        // The row's request was summed up at once; the images', at the flush.
+        const summaries = lines().filter((line) => line.action === 'use' && line.targetId === intakeToken.id);
+        expect(summaries.map((line) => line.detail.replace(/ since \S+:/, ':'))).toEqual([
+            '“Website form”, made by alice: 1 request(s): 1 row(s) added, 0 already there, 0 refused',
+            '“Website form”, made by alice: 4 request(s): 0 row(s) added, 0 already there, 2 refused',
+        ]);
+        const list = (await alice('/data/intake-tokens')).body as unknown as IntakeTokenList;
+        expect(list.tokens.find((entry) => entry.id === intakeToken.id)).toMatchObject({ uses: 5, rowsAdded: 1 });
     });
 });

@@ -1,6 +1,6 @@
 import { primaryKey, sqliteTable } from 'drizzle-orm/sqlite-core';
 
-import { enumText, id, int, json, ms, str } from '@socio/data/columns.sqlite';
+import { bytes, enumText, id, int, json, ms, str } from '@socio/data/columns.sqlite';
 import type { StorageDriver } from '@socio/data/object-store';
 import type { GrantAccess } from '@socio/shared/data-types';
 import type { ViewDefinition } from '@socio/shared/dataset-views/definition';
@@ -166,6 +166,33 @@ export const dataIntakeCards = sqliteTable('data_intake_cards', {
     failedAt: ms(),
     lastError: str(),
     createdAt: ms().notNull(),
+    tableName: str(),
+    rowKey: str(),
+});
+
+/** An image an intake token adds to a row's card: kept until the card is filed and it is on the board. */
+export const dataIntakeAttachments = sqliteTable('data_intake_attachments', {
+    id: id().primaryKey(),
+    tokenId: str().notNull(),
+    datasetId: str().notNull(),
+    tableName: str().notNull(),
+    rowKey: str().notNull(),
+    cardId: str().notNull(),
+    sha256: str().notNull(),
+    name: str().notNull(),
+    mediaType: str().notNull(),
+    size: int().notNull(),
+    data: bytes(),
+    answer: enumText(['attached', 'pending']),
+    createdBy: str().notNull(),
+    createdAt: ms().notNull(),
+    attempts: int().notNull(),
+    nextAt: ms().notNull(),
+    claimedAt: ms(),
+    issueAttachmentId: str(),
+    attachedAt: ms(),
+    failedAt: ms(),
+    lastError: str(),
 });
 
 /** An admin's data operation budget for one plugin's token (CB-473). */
@@ -255,6 +282,7 @@ export const dataTables = [
     dataApiTokens,
     dataIntakeTokens,
     dataIntakeCards,
+    dataIntakeAttachments,
     dataViews,
     dataViewDrafts,
     dataViewRecent,

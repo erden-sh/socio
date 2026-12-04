@@ -6,6 +6,8 @@
  * and escaped for the board's Markdown (and the HTML under it).
  */
 
+import { INTAKE_FILE_NAME_MAX, type IntakeAttachmentType } from '@socio/shared/dataspace/intake-tokens';
+
 /** The longest value a card shows, and how many columns it lists. */
 export const CARD_VALUE_MAX = 300;
 export const CARD_COLUMNS_MAX = 40;
@@ -83,4 +85,47 @@ export function cardBody(input: {
         `Filed for the intake token ${escapeMarkdown(plainValue(input.token, 60))}.`,
     ].join('\n');
     return body.length > BODY_MAX ? `${body.slice(0, BODY_MAX - 1)}…` : body;
+}
+
+/** What a file name loses: control, line and direction characters, and the quote. */
+// oxlint-disable-next-line no-control-regex -- control characters are what this removes
+const NAME_STRIP = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069"]+/g;
+/** An intake image's extension, and the ones its name may already end in. */
+const EXTENSION: Record<IntakeAttachmentType, string[]> = {
+    'image/png': ['png'],
+    'image/jpeg': ['jpg', 'jpeg'],
+    'image/webp': ['webp'],
+};
+
+/**
+ * An intake image's name on the card, from its optional `X-File-Name`
+ * (percent-encoded UTF-8 is decoded): no folders, no control or direction
+ * characters, spaces collapsed, ending in an extension of its type (added
+ * when it doesn't), at most 120 characters. `screenshot-<n>.<ext>` when
+ * none is sent or nothing is left.
+ */
+export function intakeFileName(sent: string | undefined, n: number, type: IntakeAttachmentType): string {
+    const extensions = EXTENSION[type];
+    const fallback = `screenshot-${n}.${extensions[0]}`;
+    let text = sent ?? '';
+    try {
+        text = decodeURIComponent(text);
+    } catch {
+        // Not percent-encoded: taken as sent.
+    }
+    const base = text
+        .split(/[\\/]/)
+        .pop()!
+        .replace(NAME_STRIP, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .replace(/^[.\s]+/, '');
+    const dot = base.lastIndexOf('.');
+    const named = dot > 0 && extensions.includes(base.slice(dot + 1).toLowerCase());
+    const suffix = named ? base.slice(dot) : `.${extensions[0]}`;
+    const stem = [...(named ? base.slice(0, dot) : base)]
+        .slice(0, INTAKE_FILE_NAME_MAX - suffix.length)
+        .join('')
+        .trim();
+    return stem ? `${stem}${suffix}` : fallback;
 }

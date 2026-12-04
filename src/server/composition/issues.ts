@@ -142,6 +142,21 @@ const IssueComponentSourcesLive = Layer.effectDiscard(
                     makerId,
                     `intake:${key}`,
                 ),
+            // Its images, as its maker, through the board's own attachments
+            // (their checks and limits); one already there (by SHA-256) is
+            // that one, so a retry after a crash adds nothing.
+            attach: async ({ issueId, name, mediaType, data, sha256, makerId }) => {
+                const issue = await board.issues.byId(issueId);
+                if (!issue) {
+                    throw new Error('its card is gone');
+                }
+                const there = (await board.issues.attachments(issueId)).find((file) => file.sha256 === sha256);
+                if (there) {
+                    return { attachmentId: there.id };
+                }
+                const saved = await board.issues.addAttachment(issue.number, { name, mediaType, data }, makerId);
+                return { attachmentId: saved.id };
+            },
         });
         board.components.useSources(
             issueComponentSources({
