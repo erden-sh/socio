@@ -1,0 +1,83 @@
+# Select text (a TestFlight report, 2026-12-03: "Allow selecting specific parts of a
+# message on long tap"), with workspace A up (servers.mjs; run.mjs --credentials):
+# Ada sends a message with a link, long-presses it and picks Select text: its words
+# show in a sheet, and a long-press there selects one word, not the whole message,
+# with the system's handles. Then the same for the socio's reply (its Markdown source).
+appId: ${APP_ID}
+name: select-text
+---
+# quote-reply.yaml's way in: the chat from the Chats tab (on a short screen Home's row for it
+# can sit under the tab bar).
+- runFlow: launch.yaml
+- runFlow:
+    file: common/add-workspace.yaml
+    env:
+      ORIGIN: ${ORIGIN_A}
+- runFlow:
+    file: common/sign-in.yaml
+    env:
+      EMAIL: ada@example.test
+      SECRET: ${PASSWORD}
+- extendedWaitUntil:
+    visible:
+      id: home-screen
+    timeout: 30000
+- runFlow:
+    file: common/tab.yaml
+    env:
+      TAB: Chats
+- extendedWaitUntil:
+    visible:
+      text: '.*${CHAT_A}.*'
+    timeout: 30000
+- tapOn:
+    text: '.*${CHAT_A}.*'
+- extendedWaitUntil:
+    visible:
+      text: '(?s).*That is the end of the long answer.*'
+    timeout: 30000
+- tapOn:
+    id: chat-composer-input
+- inputText: 'Your thoughts please https://example.com/assets/pdf/notes.pdf#page=7'
+- tapOn:
+    id: chat-composer-send
+- extendedWaitUntil:
+    visible:
+      text: '(?s).*Your thoughts please.*'
+    timeout: 10000
+- hideKeyboard
+- longPressOn:
+    text: '(?s).*Your thoughts please.*'
+- extendedWaitUntil:
+    visible: 'Select text'
+    timeout: 10000
+- takeScreenshot: select-text-menu-own
+- tapOn: 'Select text'
+- extendedWaitUntil:
+    visible:
+      id: select-text-words
+    timeout: 10000
+- assertVisible: 'Select any part to copy or share it.'
+- takeScreenshot: select-text-sheet-own
+# A long-press in the sheet selects the word under the finger, with the system's handles and menu.
+- longPressOn:
+    id: select-text-words
+- takeScreenshot: select-text-selected-own
+- back
+- back
+# The socio's reply: its words, Markdown source included.
+- extendedWaitUntil:
+    visible:
+      text: '(?s).*That is the end of the long answer.*'
+    timeout: 30000
+- longPressOn:
+    text: '(?s).*That is the end of the long answer.*'
+- tapOn: 'Select text'
+- extendedWaitUntil:
+    visible:
+      id: select-text-words
+    timeout: 10000
+- takeScreenshot: select-text-sheet-reply
+- longPressOn:
+    id: select-text-words
+- takeScreenshot: select-text-selected-reply
