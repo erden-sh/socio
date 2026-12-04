@@ -142,6 +142,7 @@ export function FileInput({
     autoFocus,
     describedBy,
     invalid,
+    disabled,
     onChange,
     onBusy,
     onKeyDown,
@@ -153,6 +154,8 @@ export function FileInput({
     autoFocus?: boolean;
     describedBy?: string;
     invalid?: boolean;
+    /** Takes no files and removes none (a form whose try is out or locked). */
+    disabled?: boolean;
     /** `clean`: every file of the batch went in (a removal is always clean). */
     onChange: (ids: string[], uploaded: Record<string, ViewFile>, clean: boolean) => void;
     onBusy?: (busy: boolean) => void;
@@ -195,7 +198,7 @@ export function FileInput({
     };
 
     const upload = async (chosen: readonly File[]) => {
-        if (!chosen.length || busy) {
+        if (!chosen.length || busy || disabled) {
             return;
         }
         const batch = chosen.map((file) => ({ file, key: ++seq.current }));
@@ -241,6 +244,9 @@ export function FileInput({
     const drop = (event: DragEvent<HTMLElement>) => {
         event.preventDefault();
         setOver(false);
+        if (disabled) {
+            return;
+        }
         void upload([...event.dataTransfer.files]);
     };
 
@@ -255,7 +261,7 @@ export function FileInput({
             aria-invalid={invalid || undefined}
             aria-busy={busy || undefined}
             onDragOver={(event) => {
-                if ([...event.dataTransfer.types].includes('Files')) {
+                if (!disabled && [...event.dataTransfer.types].includes('Files')) {
                     event.preventDefault();
                     event.dataTransfer.dropEffect = 'copy';
                     setOver(true);
@@ -304,7 +310,7 @@ export function FileInput({
                 ids={ids}
                 files={files}
                 onRemove={
-                    busy
+                    busy || disabled
                         ? undefined
                         : (id) =>
                               latest.current.onChange(
@@ -345,6 +351,7 @@ export function FileInput({
                     autoFocus={autoFocus}
                     // Not `disabled` while an upload is out: the focus stays on it, in the editor.
                     aria-disabled={busy || undefined}
+                    disabled={disabled}
                     data-part="file-add"
                     onClick={() => !busy && picker.current?.click()}
                 >

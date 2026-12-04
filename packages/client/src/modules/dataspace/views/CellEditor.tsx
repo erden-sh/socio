@@ -30,6 +30,8 @@ export interface FileContext {
     onUploaded: (files: Record<string, ViewFile>) => void;
     /** While an upload is out. */
     onBusy?: (busy: boolean) => void;
+    /** No upload or removal now (a new row's try is out, or locked for its retry). */
+    disabled?: boolean;
 }
 
 /**
@@ -117,6 +119,7 @@ export function ValueInput({
                     invalid={!!problem}
                     describedBy={common['aria-describedby']}
                     onBusy={fileContext.onBusy}
+                    disabled={fileContext.disabled}
                     onChange={(ids, uploaded, clean) => {
                         if (Object.keys(uploaded).length) {
                             fileContext.onUploaded(uploaded);

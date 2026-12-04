@@ -320,6 +320,9 @@ export function NewRowDialog({
                                     problem={problems[field.field]}
                                     fileContext={{
                                         datasetId,
+                                        // A try out, or locked for its retry, sends the values it
+                                        // froze: no file added now could go with it.
+                                        disabled: busy || !!unsent,
                                         files: uploaded,
                                         onUploaded: (files) => setUploaded((before) => ({ ...before, ...files })),
                                         onBusy: (out) =>

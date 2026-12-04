@@ -844,6 +844,40 @@ it('uploads in the new-row form and sends the ids with the row, waiting for uplo
     });
 });
 
+it('takes no file in the new-row form while its try is out or locked for a retry', async () => {
+    await openView();
+    click(host.querySelector('[data-part="new-row-button"]')!);
+    await until(() => button('Add row', document)?.disabled === false, 'the form');
+    const form = document.querySelector<HTMLElement>('[data-slot="new-row"]')!;
+    type(form.querySelector<HTMLInputElement>('[aria-label="Id (required)"]')!, 'k9');
+    const drop = () =>
+        act(() => {
+            const event = new Event('drop', { bubbles: true, cancelable: true });
+            Object.defineProperty(event, 'dataTransfer', { value: { files: [png('late.png')], types: ['Files'] } });
+            form.querySelector('[data-slot="file-input"]')!.dispatchEvent(event);
+        });
+    // While the try is out.
+    let release!: () => void;
+    held[`POST ${ROWS}/rows`] = new Promise((resolve) => (release = resolve));
+    replies[`POST ${ROWS}/rows`] = ['offline', { status: 201, body: written(row(9)) }];
+    click(button('Add row', form)!);
+    drop();
+    expect(uploads).toEqual([]);
+    release();
+    // Locked for its retry: the same values go again, and no file is taken meanwhile.
+    await until(() => !!form.querySelector('[data-part="new-row-locked"]'), 'the lock');
+    delete held[`POST ${ROWS}/rows`];
+    drop();
+    expect(uploads).toEqual([]);
+    expect(form.querySelector('[data-part="file-chip"], [data-part="file-upload"]')).toBeNull();
+    expect(button('Add files', form)!.disabled).toBe(true);
+    click(button('Try again', form)!);
+    await until(() => calls.filter((c) => c.method === 'POST' && c.path === `${ROWS}/rows`).length === 2, 'the retry');
+    const sent = calls.filter((c) => c.method === 'POST' && c.path === `${ROWS}/rows`).map((c) => c.body!);
+    expect(sent[1]).toEqual(sent[0]);
+    expect((sent[1]!.values as Record<string, unknown>).docs).toBeUndefined();
+});
+
 it('offers no upload, removal or picker where rows are read-only', async () => {
     await openView({ write: false, rows: [row(1, { docs: '["f1"]' })], files: { f1: PNG } });
     expect(host.querySelector('[data-part="new-row-button"]')).toBeNull();
