@@ -398,6 +398,35 @@ it('adds a person’s row with defaults, a required check, key_taken and a repla
         400,
     );
     expect(unique.code).toBe('dataspace.database_error');
+
+    // A column's own ON CONFLICT REPLACE or IGNORE (an imported table): the
+    // write aborts instead of deleting the other row or adding none.
+    const data = f.platform.data as unknown as { row(id: string): { id: string; ownerUserId: string } };
+    const db = new DatabaseSync(f.platform.data.datasetPath(data.row(f.dataset.id)));
+    db.exec(
+        "CREATE TABLE tags (id INTEGER PRIMARY KEY, label TEXT UNIQUE ON CONFLICT REPLACE); INSERT INTO tags VALUES (1, 'a'), (2, 'b'); CREATE TABLE marks (id INTEGER PRIMARY KEY, label TEXT UNIQUE ON CONFLICT IGNORE); INSERT INTO marks VALUES (1, 'a');",
+    );
+    db.close();
+    const tags = viewRoutes(f.dataset.id, 'tags');
+    const clash = await json<{ code: string }>(
+        f.alice(tags.row('1'), 'PATCH', { schema: 1, field: 'label', from: 'a', to: 'b' }),
+        400,
+    );
+    expect(clash.code).toBe('dataspace.database_error');
+    const left = await json<{ rows: unknown[] }>(f.alice(tags.rowsPage('default'), 'POST', { schema: 1 }));
+    expect(left.rows).toHaveLength(2);
+    const marks = viewRoutes(f.dataset.id, 'marks');
+    const ignored = await json<{ code: string }>(
+        f.alice(marks.rows, 'POST', { schema: 1, values: { label: 'a' }, createId: 'c-0011-acme' }),
+        400,
+    );
+    expect(ignored.code).toBe('dataspace.database_error');
+    // Nothing was kept: the create id isn't bound to the existing row.
+    const retried = await json<{ code: string }>(
+        f.alice(marks.rows, 'POST', { schema: 1, values: { label: 'a' }, createId: 'c-0011-acme' }),
+        400,
+    );
+    expect(retried.code).toBe('dataspace.database_error');
 });
 
 it('assigns only a rowid key: a BIGINT key, a DESC one or a WITHOUT ROWID table’s must be sent', async () => {
@@ -629,7 +658,7 @@ it('exports what the view shows through the formula guard, and refuses one past 
             f.alice(`${f.routes.exportCsv('default')}?schema=1`),
             413,
         );
-        expect(big).toMatchObject({ code: 'too_many_rows', rows: 3, limit: 2 });
+        expect(big).toMatchObject({ code: 'too_many_rows', rows: 3, limit: 2, params: { rows: 3, limit: 2 } });
         // Rows added after the count: the stream fails before it passes the limit.
         limits.exportRows = 3;
         const growing = await f.alice(`${f.routes.exportCsv('default')}?schema=1`);

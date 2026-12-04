@@ -868,6 +868,8 @@ export class TableViews {
                 code: VIEW_WRITE_CODES.tooManyRows,
                 rows,
                 limit,
+                // The words' variables, for a translation (`errors.common:too_many_rows`).
+                params: { rows, limit },
             } satisfies ExportTooLarge);
         }
         const fields = read.t.fields.filter((f) => !f.missing);

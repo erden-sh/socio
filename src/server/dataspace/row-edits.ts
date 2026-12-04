@@ -178,10 +178,20 @@ export function applyCellEdit(
         throw new NothingWritten<CellEditOutcome>({ kind: 'conflict', row: before });
     }
     const where = rowWhere(keyColumns(db, table), edit.ref, alias)!;
+    // OR ABORT: a column's own ON CONFLICT REPLACE would delete the row
+    // holding the value, and IGNORE would answer written for nothing.
     const update = as('dml', () =>
-        db.prepare(`UPDATE ${identifier(table)} SET ${identifier(edit.field, 'column')} = ? WHERE ${where.sql}`),
+        db.prepare(
+            `UPDATE OR ABORT ${identifier(table)} SET ${identifier(edit.field, 'column')} = ? WHERE ${where.sql}`,
+        ),
     );
-    writing(update).run(bindable(to, edit.field), ...where.params);
+    if (Number(writing(update).run(bindable(to, edit.field), ...where.params).changes) !== 1) {
+        throw new DataError(
+            `The edit of "${edit.field}" changed no row of "${table}".`,
+            400,
+            'dataspace.database_error',
+        );
+    }
     return { kind: 'written', row: findRow(db, table, edit.ref, alias)! };
 }
 
@@ -275,12 +285,16 @@ export function applyRowCreate(
     const insert = as('dml', () =>
         db.prepare(
             names.length
-                ? `INSERT INTO ${identifier(table)} (${names.map((n) => identifier(n, 'column')).join(', ')}) VALUES (${names.map(() => '?').join(', ')})`
-                : `INSERT INTO ${identifier(table)} DEFAULT VALUES`,
+                ? `INSERT OR ABORT INTO ${identifier(table)} (${names.map((n) => identifier(n, 'column')).join(', ')}) VALUES (${names.map(() => '?').join(', ')})`
+                : `INSERT OR ABORT INTO ${identifier(table)} DEFAULT VALUES`,
         ),
     );
-    // A rowid past 2^53 reads back exactly.
+    // OR ABORT, as for an edit: a column's own REPLACE or IGNORE never
+    // deletes another row or adds none; a rowid past 2^53 reads back exactly.
     const result = writing(insert).run(...names.map((name) => bindable(values[name], name)));
+    if (Number(result.changes) !== 1) {
+        throw new DataError(`The new row of "${table}" was not added.`, 400, 'dataspace.database_error');
+    }
     const row = alias
         ? findRow(db, table, { rowid: String(result.lastInsertRowid) }, alias)
         : findRow(db, table, { values: keys.map((k) => values[k] as KeyValue) }, alias);
