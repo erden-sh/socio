@@ -294,7 +294,7 @@ describe('boards', () => {
         const first = await read('cards', view.id, { limit: 2 });
         expect(first.groups!.map(({ next, ...g }) => ({ ...g, next: next !== null }))).toEqual([
             { key: 's_b', label: 'Review', count: 3, totals: { amount: 200 }, next: true, folded: false },
-            { key: 's_c', label: 'Shipped', count: 0, totals: { amount: null }, next: false, folded: true },
+            { key: 's_c', label: 'Shipped', count: 0, totals: { amount: null }, next: true, folded: true },
             { key: 's_a', label: 'Doing', count: 6, totals: { amount: 390 }, next: true, folded: false },
             { key: 's_old', label: 'Unknown option', count: 1, totals: { amount: 50 }, next: false, folded: false },
             { key: null, label: 'No Stage', count: 2, totals: { amount: 140 }, next: false, folded: false },
@@ -367,7 +367,7 @@ describe('boards', () => {
             expect(capped.groups!.map((g) => [g.key, g.folded, g.next !== null])).toEqual([
                 ['s_a', false, true],
                 ['s_b', true, true],
-                ['s_c', false, false],
+                ['s_c', true, true],
                 ['s_old', true, true],
                 [null, true, true],
             ]);
@@ -420,9 +420,7 @@ describe('boards', () => {
         const count = async (group: string | null) =>
             (await read('cards', view.id)).groups!.find((g) => g.key === group)!.count;
         expect([await count('s_b'), await count('s_c')]).toEqual([3, 0]);
-        // Counts are cached by the dataset's last write time: each write here is a moment later.
-        const later = () => vi.setSystemTime(Date.now() + 1_000);
-        later();
+        // The clock stands still: every read and write here is in one millisecond.
         const moved = views().editCell(ME, f.dataset.id, 'cards', key(2), {
             schema: 1,
             field: 'stage',
@@ -450,11 +448,10 @@ describe('boards', () => {
             views().editCell(ME, f.dataset.id, 'cards', key(2), { schema: 1, field: 'stage', from: 's_b', to: 's_c' })
                 .row.values.stage,
         ).toBe('s_c');
-        later();
         views().editCell(ME, f.dataset.id, 'cards', key(2), { schema: 1, field: 'stage', from: 's_c', to: null });
         expect(keys(await read('cards', view.id, { group: null }))).toContain(key(2));
         views().editCell(ME, f.dataset.id, 'cards', key(2), { schema: 1, field: 'stage', from: null, to: 's_b' });
-        vi.setSystemTime(FIXTURE_CONTEXT.now);
+        expect(Date.now()).toBe(FIXTURE_CONTEXT.now);
     });
 
     it('exports every column, whatever the board', async () => {
@@ -734,6 +731,16 @@ it('opens at the top when the row it would open at is too large to send', async 
             NY,
         );
         expect([page.opensAt, keys(page), typeof page.next]).toEqual([undefined, [key(1)], 'string']);
+        // The index of the same span opens alike: from the top, both rows.
+        const index = await small.space.tableViews.index(
+            ME,
+            small.dataset.id,
+            'notes',
+            view.id,
+            { schema: 1, around: 'today' },
+            NY,
+        );
+        expect(index.entries.map((e) => e.key)).toEqual([key(1), key(2)]);
     } finally {
         small.close();
     }

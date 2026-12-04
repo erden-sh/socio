@@ -1679,16 +1679,15 @@ export class TableViews {
      * A board's first page: the cards of its first visible columns, each
      * column with its own `next`. Hidden columns, and visible ones past
      * `VIEW_READ_LIMITS.boardColumns`, come folded with the cursor of
-     * their first page; an empty column has none.
+     * their first page. Every visible column within the limit is read,
+     * whatever its count: a count is the aggregate's, read apart from the
+     * rows, and a card moved in between must still show.
      */
     private async boardPage(read: Read, limit: number, board: Awaited<ReturnType<TableViews['boardColumns']>>) {
         const rows: ViewRow[] = [];
         let truncated = false;
         let filled = 0;
         for (const [i, group] of board.groups.entries()) {
-            if (!group.count) {
-                continue;
-            }
             const column = this.boardColumn(read, group.key);
             if (board.hidden[i] || filled >= VIEW_READ_LIMITS.boardColumns) {
                 group.folded = true;
@@ -1739,9 +1738,10 @@ export class TableViews {
             return undefined;
         }
         const page = await this.page(read, limit, keysOnly, { skip: above });
-        const row = page.rows[0];
-        // Nothing to open at after all (its first row too large to send, or deleted
-        // since): read from the top, which says itself when it stops short.
+        // Opened at the first row a rows read can send: an index reads it whole
+        // too, so both open alike. None (too large to send, or deleted since):
+        // read from the top, which says itself when it stops short.
+        const row = keysOnly ? (await this.page(read, 1, false, { skip: above })).rows[0] : page.rows[0];
         return row ? { page, opensAt: { group: null, row: row.key } } : undefined;
     }
 

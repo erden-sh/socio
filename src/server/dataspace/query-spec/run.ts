@@ -33,8 +33,8 @@ import { DUCKDB } from './duckdb.js';
 export interface SpecRunSources {
     /** The dataset and its tables, through the person's own read access (404 otherwise). */
     detailFor(userId: string, datasetId: string): DatasetDetail;
-    /** The dataset's version (`Dataset.updatedAt`), for the cache; through the same access. */
-    datasetVersion(userId: string, datasetId: string): number;
+    /** The dataset's version, for the cache: it changes with every write; through the same access. */
+    datasetVersion(userId: string, datasetId: string): number | string;
     /** The table's field settings; none without it. */
     fieldSettings?(datasetId: string, table: string): FieldSetting[];
     /** The workspace's people, to sort and name person fields. */

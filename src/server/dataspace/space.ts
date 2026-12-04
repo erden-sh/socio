@@ -3247,9 +3247,15 @@ export class DataSpace implements DataSpaceShape {
             updatedAt: row.updatedAt,
         };
     }
-    /** A dataset's version for a person who may read it (the query spec cache, CB-451). */
-    datasetVersion(userId: string, id: string): number {
-        return this.readable(userId, id).updatedAt;
+    /**
+     * A dataset's version for a person who may read it (the query spec
+     * cache, CB-451): its last change's time and its file's sync token,
+     * which every write raises, so two writes in one millisecond never
+     * share a version.
+     */
+    datasetVersion(userId: string, id: string): string {
+        const row = this.readable(userId, id);
+        return `${row.updatedAt}:${this.engine.stampToken(this.datasetPath(row))}`;
     }
     /**
      * The workspace's people as the dataset views name them (CB-451):
