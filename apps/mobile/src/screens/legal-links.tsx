@@ -14,30 +14,31 @@ import { Section } from './shell-parts';
 
 /** Settings' Legal rows: Privacy Policy, Terms of Service, Delete your account, Help & support. */
 export function LegalSection() {
+    const say = useSay();
     return (
         <View className="gap-2">
-            <Section title={LEGAL_SECTION.title} testID={LEGAL_SECTION.testID}>
+            <Section title={say(LEGAL_SECTION.title)} testID={LEGAL_SECTION.testID}>
                 {LEGAL_ROWS.map((row, index) => (
                     <Pressable
                         key={row.id}
                         testID={row.testID}
                         accessibilityRole="link"
-                        accessibilityLabel={row.title}
-                        accessibilityHint={LEGAL_SECTION.hint}
+                        accessibilityLabel={say(row.title)}
+                        accessibilityHint={say(LEGAL_SECTION.hint)}
                         onPress={() => openLegalPage(row.href)}
                         className="flex-row items-center gap-3 p-3 active:bg-accent"
                         style={{ minHeight: 48 }}
                     >
                         {index > 0 ? <RowSeparator inset={ROW_INSET} /> : null}
                         <Text weight="medium" className="min-w-0 flex-1">
-                            {row.title}
+                            {say(row.title)}
                         </Text>
                         <AppSymbol name="external-link" color="muted-foreground" />
                     </Pressable>
                 ))}
             </Section>
             <Text variant="footnote" tone="muted" className="px-3" testID="settings-legal-publisher">
-                {LEGAL_SECTION.publisher}
+                {say(LEGAL_SECTION.publisher)}
             </Text>
         </View>
     );

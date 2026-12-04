@@ -10,6 +10,8 @@
 //   (was 2790)" or "Older build installed: 2790 (was 2829)". The first run keeps the number and says
 //   nothing. The new number is kept before the notice shows, so it never shows twice.
 
+import { settings, type Words } from '../i18n/words';
+
 export type BuildVariant = 'development' | 'preview' | 'production';
 
 export interface BuildInfo {
@@ -36,6 +38,46 @@ export function versionLine(info: BuildInfo): string {
     const build = info.build === null ? '' : ` (${info.build})`;
     const variant = VARIANT_LABELS[info.variant];
     return `Version ${info.version}${build}${variant === null ? '' : ` · ${variant}`}`;
+}
+
+/**
+ * The footer's first line as Settings says it (`app.settings`): `versionLine`'s parts. `versionLine`
+ * and `originLine` stay English for Diagnostics (test builds) and what the footer copies.
+ */
+export function versionWords(info: BuildInfo): Words {
+    const version =
+        info.build === null
+            ? settings('build.version', { version: info.version })
+            : settings('build.version', { version: info.version, build: String(info.build), context: 'number' });
+    return info.variant === 'production'
+        ? version
+        : settings('build.with-variant', { line: version, variant: settings(`build.${info.variant}`) });
+}
+
+/** The footer's second line as Settings says it, the build date in the language's own format; null when the build knows neither. */
+export function originWords(info: BuildInfo): Words | null {
+    const commit = info.commit === null ? null : settings('build.commit', { commit: info.commit.slice(0, 7) });
+    const day = info.date === null ? null : calendarDay(info.date);
+    const built =
+        info.date === null
+            ? null
+            : day === null
+              ? settings('build.built', { date: info.date, context: 'raw' })
+              : settings('build.built', { date: day });
+    if (commit !== null && built !== null) {
+        return settings('build.origin', { commit, built });
+    }
+    return commit ?? built;
+}
+
+/** The build's ISO date's calendar day as UTC midnight (its words format it in UTC, so no time zone shifts it), or null. */
+function calendarDay(iso: string): number | null {
+    const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
+    if (match === null) {
+        return null;
+    }
+    const day = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+    return Number.isNaN(day) ? null : day;
 }
 
 /** The footer's second line, "Commit 1a2b3c4 · Built Nov 9, 2026", or null when the build knows neither. */

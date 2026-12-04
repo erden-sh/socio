@@ -1,11 +1,13 @@
 import { useNavigation } from '@react-navigation/native';
 import * as Clipboard from 'expo-clipboard';
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { Alert, Pressable, Switch, View } from 'react-native';
+import { AccessibilityInfo, Alert, Pressable, Switch, View } from 'react-native';
 
 import { MODULE_IDS } from '@socio/shared/modules';
 
 import type { Appearance, DeviceSettings } from '../data/registry';
+import { useSay } from '../i18n/use-t';
+import type { Words } from '../i18n/words';
 import {
     useCollections,
     useHasWorkspaceScope,
@@ -15,13 +17,16 @@ import {
     useWorkspaceScope,
 } from '../live';
 import { useNativeBar } from '../navigation/native-bar';
+import { routeInVariant } from '../navigation/routes';
 import { clearLocalCache, localCacheSize } from '../platform/active-scope';
 import { BUILD_INFO } from '../platform/build-info';
 import { deviceSettings, useDeviceSettings } from '../platform/device-settings';
+import { APP_LOCALES, appLocale } from '../platform/locale';
 import { useNotificationAsk } from '../platform/notification-ask';
+import { BUILD_VARIANT } from '../platform/variant';
 import { settingsRow } from '../push';
 import { accountView } from '../shell/account';
-import { buildCopyText, originLine, versionLine } from '../shell/build-info';
+import { buildCopyText, originWords, versionWords } from '../shell/build-info';
 import {
     KEEP_FAILED,
     KEEP_NEEDS_UPDATE,
@@ -30,30 +35,48 @@ import {
     type KeptSpaceSizeLike,
     KEPT_SPACES_SECTION,
 } from '../shell/keep-offline';
+import {
+    chooseLanguage,
+    LANGUAGE_COPY,
+    languageRows,
+    offeredLanguages,
+    savedLanguage,
+    showsLanguagePicker,
+} from '../shell/language';
 import { moduleEntry } from '../shell/modules';
-import { NOTIFICATIONS_ROW } from '../shell/notification-settings';
+import { NOTIFICATIONS_ROW, NOTIFICATIONS_TITLE } from '../shell/notification-settings';
 import { shellQuery, shellRows, spacesQuery } from '../shell/queries';
-import { parseServerBuild, SERVER_RELEASES_PATH, type ServerBuild, serverVersionLine } from '../shell/server-version';
+import {
+    parseServerBuild,
+    SERVER_RELEASES_PATH,
+    type ServerBuild,
+    serverVersionLine,
+    serverVersionWords,
+} from '../shell/server-version';
 import {
     ACCOUNT_NOTE,
     ACCOUNT_TITLE,
     accountRow,
     ADVANCED_ROW,
+    ADVANCED_TITLE,
     APPEARANCE_CHOICES,
     APPEARANCE_HINT,
     APPEARANCE_TITLE,
     appearanceLabel,
-    CACHE_NOTE,
+    BUILD_COPY,
+    CACHE_COPY,
+    cacheLabel,
     cacheLine,
     CLEAR_CACHE_FAILED,
     CLEAR_CACHE_QUESTION,
+    FEEDBACK_TITLE,
     HAPTICS_ROW,
     SETTINGS_HEADING,
     type SwitchRow,
     WEB_SETTINGS_ROW,
 } from '../shell/settings';
 import { TECHNICAL_DETAILS_ROW } from '../shell/technical-details';
-import { REMOVE_SECTION_TITLE, REMOVE_WORKSPACE, removeWorkspaceNote } from '../shell/workspaces';
+import { REMOVE_ROW, REMOVE_SECTION_TITLE, removeRowLabel, removeWorkspaceNote } from '../shell/workspaces';
 import { readAnswer } from '../sync/outbox-answers';
 import { useScheme } from '../theme/scheme';
 import { colorsOf } from '../theme/theme';
@@ -87,38 +110,46 @@ import { SignInMethodsSection } from './sign-in-methods';
 // with a workspace open, the Notifications screen. Legal, with or
 // without a workspace: socio.sh's privacy, terms, account deletion and support
 // pages in the in-app browser (screens/legal-links.tsx), then who publishes it.
+// With a workspace open and more than one language to choose, Language
+// (src/shell/language.ts): the person's own language on that workspace, saved
+// on its server. Every word is a key of `app.settings` (src/shell/settings.ts
+// and the other view models), said here at each render; names, emails and the
+// copied build text (for bug reports) are as they are.
 
 const SETTINGS_MODULE = moduleEntry(MODULE_IDS.settings);
-/** Haptics' group, under Appearance. */
-const FEEDBACK_TITLE = 'Feedback';
+
+/** Test builds (development and preview) offer en-XA too, as they have Diagnostics. */
+const OFFERED_LANGUAGES = offeredLanguages(APP_LOCALES, routeInVariant('Diagnostics', BUILD_VARIANT));
 
 export function SettingsScreen() {
+    const say = useSay();
     const settings = useDeviceSettings();
     const open = useHasWorkspaceScope();
-    useNativeBar({ title: SETTINGS_HEADING.title, tone: SETTINGS_MODULE.tone });
+    useNativeBar({ title: say(SETTINGS_HEADING.title), tone: SETTINGS_MODULE.tone });
     return (
         // iOS's Settings: an inset grouped list on the system's grouped colors, no borders, the
         // notes under each section as its footer.
         <Screen testID="settings-screen" edges={['right', 'bottom', 'left']} grouped>
             <PageIntro
-                subtitle={SETTINGS_HEADING.description}
+                subtitle={say(SETTINGS_HEADING.description)}
                 subtitleLines={0}
                 tile={{ tone: SETTINGS_MODULE.tone, icon: MODULE_ICONS[SETTINGS_MODULE.icon] }}
                 testID="settings-heading"
             />
-            <Section title={APPEARANCE_TITLE} testID="settings-appearance" footer={APPEARANCE_HINT}>
+            <Section title={say(APPEARANCE_TITLE)} testID="settings-appearance" footer={say(APPEARANCE_HINT)}>
                 <AppearancePicker value={settings.appearance} />
             </Section>
             {/* Its own group, so each footer speaks for the rows above it (iOS's Settings). */}
-            <Section title={FEEDBACK_TITLE} testID="settings-feedback" footer={HAPTICS_ROW.subtitle}>
+            <Section title={say(FEEDBACK_TITLE)} testID="settings-feedback" footer={say(HAPTICS_ROW.subtitle)}>
                 <SwitchRowView row={HAPTICS_ROW} settings={settings} first footer />
             </Section>
             {open ? <AccountSection /> : null}
+            {open && showsLanguagePicker(OFFERED_LANGUAGES) ? <LanguageSection /> : null}
             {open ? <SignInMethodsSection /> : null}
             <NotificationsSection />
             {open ? <LocalCache /> : null}
             {open ? <KeptSpacesSection /> : null}
-            <Section title="Advanced" testID="settings-advanced-section" footer={ADVANCED_ROW.subtitle}>
+            <Section title={say(ADVANCED_TITLE)} testID="settings-advanced-section" footer={say(ADVANCED_ROW.subtitle)}>
                 <SwitchRowView row={ADVANCED_ROW} settings={settings} first footer />
                 {settings.advanced ? <TechnicalDetailsRow /> : null}
             </Section>
@@ -132,6 +163,7 @@ export function SettingsScreen() {
 
 /** Light, Dark or System: the platform's segmented control, its hint the section's footer. */
 function AppearancePicker({ value }: { value: Appearance }) {
+    const say = useSay();
     const choose = (appearance: Appearance) => {
         deviceSettings
             .set({ appearance })
@@ -142,11 +174,12 @@ function AppearancePicker({ value }: { value: Appearance }) {
             <SegmentedControl
                 options={APPEARANCE_CHOICES.map((choice) => ({
                     ...choice,
-                    accessibilityLabel: appearanceLabel(choice.value),
+                    label: say(choice.label),
+                    accessibilityLabel: say(appearanceLabel(choice.value)),
                 }))}
                 selected={value}
                 onSelect={choose}
-                accessibilityLabel={APPEARANCE_TITLE}
+                accessibilityLabel={say(APPEARANCE_TITLE)}
                 testID="settings-appearance-picker"
             />
         </View>
@@ -155,6 +188,7 @@ function AppearancePicker({ value }: { value: Appearance }) {
 
 /** The person's name in the open workspace, read-only: it changes on the web. */
 function AccountSection() {
+    const say = useSay();
     const scope = useWorkspaceScope();
     const { data: shell } = useLiveQuery({ query: shellQuery(useCollections()) });
     const { workspace, state } = shellRows(shell);
@@ -164,10 +198,10 @@ function AccountSection() {
         return null;
     }
     return (
-        <Section title={ACCOUNT_TITLE} testID="settings-account" footer={ACCOUNT_NOTE}>
+        <Section title={say(ACCOUNT_TITLE)} testID="settings-account" footer={say(ACCOUNT_NOTE)}>
             <View
                 accessible
-                accessibilityLabel={row.accessibilityLabel}
+                accessibilityLabel={say(row.accessibilityLabel)}
                 className="gap-0.5 p-3"
                 style={{ minHeight: 56 }}
                 testID="settings-account-name"
@@ -183,25 +217,94 @@ function AccountSection() {
     );
 }
 
+/**
+ * Language: the person's own language on this workspace (`preferences.locale`), as the web's
+ * Settings › Language saves it; Match my device saves null. The check stays on the saved choice
+ * while a change saves, and the language changes only once the server kept it; otherwise a plain
+ * line says so and the old choice stands.
+ */
+function LanguageSection() {
+    const say = useSay();
+    const { notificationSettings: saver } = useWorkspaceScope();
+    const busy = useSyncExternalStore(saver.subscribe, () => saver.busy());
+    const { data: shell } = useLiveQuery({ query: shellQuery(useCollections()) });
+    const saved = savedLanguage(shellRows(shell).workspace?.preferences);
+    const device = useSyncExternalStore(appLocale.subscribe, appLocale.deviceLocale);
+    const [saving, setSaving] = useState(false);
+    const [problem, setProblem] = useState<Words | null>(null);
+    const choose = (next: string | null) => {
+        if (next === saved || saving) {
+            return;
+        }
+        setSaving(true);
+        setProblem(null);
+        void chooseLanguage(next, saver, (preference) => appLocale.setPreference(preference)).then((line) => {
+            setSaving(false);
+            setProblem(line);
+            if (line !== null) {
+                AccessibilityInfo.announceForAccessibility(say(line));
+            }
+        });
+    };
+    const disabled = saving || busy;
+    return (
+        <Section title={say(LANGUAGE_COPY.title)} testID="settings-language" footer={say(LANGUAGE_COPY.note)}>
+            <View accessibilityRole="radiogroup" accessibilityLabel={say(LANGUAGE_COPY.title)}>
+                {languageRows(OFFERED_LANGUAGES, device).map((row, index) => (
+                    <Pressable
+                        key={row.testID}
+                        testID={row.testID}
+                        accessibilityRole="radio"
+                        accessibilityLabel={say(row.label)}
+                        accessibilityState={{ checked: row.value === saved, disabled }}
+                        disabled={disabled}
+                        onPress={() => choose(row.value)}
+                        className="flex-row items-center gap-3 p-3 active:bg-accent disabled:opacity-50"
+                        style={{ minHeight: 48 }}
+                    >
+                        {index > 0 ? <RowSeparator inset={ROW_INSET} /> : null}
+                        <Text className="min-w-0 flex-1">{say(row.label)}</Text>
+                        <View className="w-5">
+                            {row.value === saved ? <AppSymbol name="check" size={20} color="primary" /> : null}
+                        </View>
+                    </Pressable>
+                ))}
+            </View>
+            {problem === null ? null : (
+                <View className="p-3">
+                    <Text variant="footnote" tone="muted" testID="settings-language-problem">
+                        {say(problem)}
+                    </Text>
+                </View>
+            )}
+        </Section>
+    );
+}
+
 /** Remove from this device (CB-573): the open workspace, after the drawer's question. */
 function RemoveWorkspaceSection() {
+    const say = useSay();
     const scope = useWorkspaceScope();
     const { data: shell } = useLiveQuery({ query: shellQuery(useCollections()) });
     const { workspace, state } = shellRows(shell);
     const name = accountView(scope.workspace, workspace, state).workspaceName;
     return (
-        <Section title={REMOVE_SECTION_TITLE} testID="settings-remove-workspace" footer={removeWorkspaceNote(name)}>
+        <Section
+            title={say(REMOVE_SECTION_TITLE)}
+            testID="settings-remove-workspace"
+            footer={say(removeWorkspaceNote(name))}
+        >
             <Pressable
                 testID="settings-remove-workspace-row"
                 accessibilityRole="button"
-                accessibilityLabel={`${REMOVE_WORKSPACE.label}, ${name}`}
-                onPress={() => void askThenRemoveWorkspace(scope.workspace.id, name)}
+                accessibilityLabel={say(removeRowLabel(name))}
+                onPress={() => void askThenRemoveWorkspace(scope.workspace.id, name, say)}
                 className="flex-row items-center gap-3 p-3 active:bg-accent"
                 style={{ minHeight: 44 }}
             >
                 <AppSymbol name="log-out" color="destructive" />
                 <Text tone="destructive" className="min-w-0 flex-1">
-                    {REMOVE_WORKSPACE.label}
+                    {say(REMOVE_ROW)}
                 </Text>
             </Pressable>
         </Section>
@@ -210,22 +313,23 @@ function RemoveWorkspaceSection() {
 
 /** "Everything else": the workspace's own settings page, in the browser. */
 function WebSettingsSection() {
+    const say = useSay();
     const openLink = useOpenLink();
     return (
-        <Section title="On the web" testID="settings-web-section">
+        <Section title={say(WEB_SETTINGS_ROW.section)} testID="settings-web-section">
             <Pressable
                 testID={WEB_SETTINGS_ROW.testID}
                 accessibilityRole="link"
-                accessibilityLabel={WEB_SETTINGS_ROW.title}
-                accessibilityHint={`${WEB_SETTINGS_ROW.subtitle} ${WEB_SETTINGS_ROW.hint}`}
+                accessibilityLabel={say(WEB_SETTINGS_ROW.title)}
+                accessibilityHint={`${say(WEB_SETTINGS_ROW.subtitle)} ${say(WEB_SETTINGS_ROW.hint)}`}
                 onPress={() => openLink(WEB_SETTINGS_ROW.href, { web: true })}
                 className="flex-row items-center gap-3 p-3 active:bg-accent"
                 style={{ minHeight: 56 }}
             >
                 <View className="min-w-0 flex-1 gap-0.5">
-                    <Text>{WEB_SETTINGS_ROW.title}</Text>
+                    <Text>{say(WEB_SETTINGS_ROW.title)}</Text>
                     <Text variant="footnote" tone="muted">
-                        {WEB_SETTINGS_ROW.subtitle}
+                        {say(WEB_SETTINGS_ROW.subtitle)}
                     </Text>
                 </View>
                 <AppSymbol name="external-link" color="muted-foreground" />
@@ -239,6 +343,7 @@ function WebSettingsSection() {
  * (`settingsRow`), then the Notifications screen while a workspace is open.
  */
 function NotificationsSection() {
+    const say = useSay();
     const navigation = useNavigation();
     const { availability, permission } = useNotificationAsk();
     const row = settingsRow(availability, permission);
@@ -247,15 +352,15 @@ function NotificationsSection() {
         return null;
     }
     return (
-        <Section title="Notifications" testID="settings-notifications">
+        <Section title={say(NOTIFICATIONS_TITLE)} testID="settings-notifications">
             {row === null ? null : <NotificationPermissionRow row={row} />}
             {open ? (
                 // Its words wrap and the row grows with them, with no line limit as a ListRow's subtitle has.
                 <Pressable
                     testID={NOTIFICATIONS_ROW.testID}
                     accessibilityRole="button"
-                    accessibilityLabel={NOTIFICATIONS_ROW.title}
-                    accessibilityHint={NOTIFICATIONS_ROW.subtitle}
+                    accessibilityLabel={say(NOTIFICATIONS_ROW.title)}
+                    accessibilityHint={say(NOTIFICATIONS_ROW.subtitle)}
                     onPress={() => navigation.navigate('Notifications' as never)}
                     className="flex-row items-center gap-3 p-3 active:bg-accent"
                     style={{ minHeight: 56 }}
@@ -263,9 +368,9 @@ function NotificationsSection() {
                     {row === null ? null : <RowSeparator inset={separatorInset(20)} />}
                     <AppSymbol name="sliders-horizontal" color="muted-foreground" />
                     <View className="min-w-0 flex-1 gap-0.5">
-                        <Text>{NOTIFICATIONS_ROW.title}</Text>
+                        <Text>{say(NOTIFICATIONS_ROW.title)}</Text>
                         <Text variant="footnote" tone="muted">
-                            {NOTIFICATIONS_ROW.subtitle}
+                            {say(NOTIFICATIONS_ROW.subtitle)}
                         </Text>
                     </View>
                     <AppSymbol name="chevron-right" color="muted-foreground" />
@@ -309,7 +414,12 @@ function WorkspaceBuildFooter() {
             live = false;
         };
     }, [scope, version, reconnecting]);
-    return <BuildFooter server={serverVersionLine(version, build, reconnecting)} />;
+    return (
+        <BuildFooter
+            server={serverVersionWords(version, build, reconnecting)}
+            serverCopy={serverVersionLine(version, build, reconnecting)}
+        />
+    );
 }
 
 /**
@@ -317,7 +427,15 @@ function WorkspaceBuildFooter() {
  * commit and build date when the build has them (src/shell/build-info.ts), then the server's line
  * (`server`, CB-501) while a workspace is open. Tapping it copies them all.
  */
-function BuildFooter({ server }: { readonly server: string | null }) {
+function BuildFooter({
+    server,
+    serverCopy,
+}: {
+    readonly server: Words | null;
+    /** The server's line as the copy says it, in English for a bug report. */
+    readonly serverCopy?: string | null;
+}) {
+    const say = useSay();
     const [copied, setCopied] = useState(false);
     useEffect(() => {
         if (!copied) {
@@ -326,11 +444,15 @@ function BuildFooter({ server }: { readonly server: string | null }) {
         const timer = setTimeout(() => setCopied(false), COPIED_MS);
         return () => clearTimeout(timer);
     }, [copied]);
-    const version = versionLine(BUILD_INFO);
-    const origin = originLine(BUILD_INFO);
+    const version = say(versionWords(BUILD_INFO));
+    const originWordsShown = originWords(BUILD_INFO);
+    const origin = originWordsShown === null ? null : say(originWordsShown);
+    const serverLine = server === null ? null : say(server);
+    // What's copied stays English (versionLine, originLine): it goes into bug reports.
     const copy = () => {
         const text = buildCopyText(BUILD_INFO);
-        Clipboard.setStringAsync(server === null ? text : `${text}\n${server}`).then(
+        const copiedServer = serverCopy ?? null;
+        Clipboard.setStringAsync(copiedServer === null ? text : `${text}\n${copiedServer}`).then(
             () => setCopied(true),
             (error: unknown) => console.warn('[settings] could not copy the version', error),
         );
@@ -339,9 +461,9 @@ function BuildFooter({ server }: { readonly server: string | null }) {
         <Pressable
             testID="settings-build"
             accessibilityRole="button"
-            accessibilityLabel={[version, origin, server].filter((line) => line !== null).join('. ')}
-            accessibilityHint="Copies the version"
-            accessibilityValue={copied ? { text: 'Copied' } : undefined}
+            accessibilityLabel={[version, origin, serverLine].filter((line) => line !== null).join('. ')}
+            accessibilityHint={say(BUILD_COPY.hint)}
+            accessibilityValue={copied ? { text: say(BUILD_COPY.copied) } : undefined}
             onPress={copy}
             className="items-center gap-0.5 py-3"
         >
@@ -352,7 +474,7 @@ function BuildFooter({ server }: { readonly server: string | null }) {
                 </Text>
                 {copied ? (
                     <Text variant="footnote" tone="muted" testID="settings-build-copied">
-                        {' · Copied'}
+                        {` · ${say(BUILD_COPY.copied)}`}
                     </Text>
                 ) : null}
             </View>
@@ -361,9 +483,9 @@ function BuildFooter({ server }: { readonly server: string | null }) {
                     {origin}
                 </Text>
             )}
-            {server === null ? null : (
+            {serverLine === null ? null : (
                 <Text variant="footnote" tone="muted" className="text-center" testID="settings-build-server">
-                    {server}
+                    {serverLine}
                 </Text>
             )}
         </Pressable>
@@ -372,17 +494,18 @@ function BuildFooter({ server }: { readonly server: string | null }) {
 
 /** Advanced mode's screen of versions, sync and the outbox, while it is on. */
 function TechnicalDetailsRow() {
+    const say = useSay();
     const navigation = useNavigation();
     return (
         <ListRow
             testID={TECHNICAL_DETAILS_ROW.testID}
-            title={TECHNICAL_DETAILS_ROW.title}
-            subtitle={TECHNICAL_DETAILS_ROW.subtitle}
+            title={say(TECHNICAL_DETAILS_ROW.title)}
+            subtitle={say(TECHNICAL_DETAILS_ROW.subtitle)}
             subtitleLines={2}
             leadingSize={0}
             trailing={<AppSymbol name="chevron-right" color="muted-foreground" />}
-            accessibilityLabel={TECHNICAL_DETAILS_ROW.title}
-            accessibilityHint={TECHNICAL_DETAILS_ROW.subtitle}
+            accessibilityLabel={say(TECHNICAL_DETAILS_ROW.title)}
+            accessibilityHint={say(TECHNICAL_DETAILS_ROW.subtitle)}
             onPress={() => navigation.navigate('TechnicalDetails' as never)}
         />
     );
@@ -401,6 +524,7 @@ function SwitchRowView({
     /** Its words are the section's footer, so the row shows its title alone (iOS's Settings). */
     footer?: boolean;
 }) {
+    const say = useSay();
     const colors = colorsOf(useScheme());
     const on = settings[row.key];
     const toggle = () => {
@@ -412,8 +536,8 @@ function SwitchRowView({
         <Pressable
             testID={row.testID}
             accessibilityRole="switch"
-            accessibilityLabel={row.title}
-            accessibilityHint={row.subtitle}
+            accessibilityLabel={say(row.title)}
+            accessibilityHint={say(row.subtitle)}
             accessibilityState={{ checked: on }}
             onPress={toggle}
             className="flex-row items-center gap-3 p-3"
@@ -422,10 +546,10 @@ function SwitchRowView({
         >
             {first === true ? null : <RowSeparator inset={ROW_INSET} />}
             <View className="min-w-0 flex-1 gap-0.5">
-                <Text>{row.title}</Text>
+                <Text>{say(row.title)}</Text>
                 {footer === true ? null : (
                     <Text variant="footnote" tone="muted">
-                        {row.subtitle}
+                        {say(row.subtitle)}
                     </Text>
                 )}
             </View>
@@ -445,6 +569,7 @@ function SwitchRowView({
 
 /** The open workspace's local cache: its size, and Clear cache after asking. */
 function LocalCache() {
+    const say = useSay();
     const id = useWorkspaceScope().workspace.id;
     const [bytes, setBytes] = useState<number | null>(null);
     const [clearing, setClearing] = useState(false);
@@ -464,19 +589,19 @@ function LocalCache() {
     }, [id]);
     const clear = () => {
         Alert.alert(
-            CLEAR_CACHE_QUESTION.title,
-            CLEAR_CACHE_QUESTION.message,
+            say(CLEAR_CACHE_QUESTION.title),
+            say(CLEAR_CACHE_QUESTION.message),
             [
-                { text: CLEAR_CACHE_QUESTION.cancel, style: 'cancel' },
+                { text: say(CLEAR_CACHE_QUESTION.cancel), style: 'cancel' },
                 {
-                    text: CLEAR_CACHE_QUESTION.confirm,
+                    text: say(CLEAR_CACHE_QUESTION.confirm),
                     style: 'destructive',
                     onPress: () => {
                         setClearing(true);
                         // The workspace closes and opens again, so this screen is gone when it ends.
                         clearLocalCache(id).catch((error: unknown) => {
                             console.warn('[settings] could not clear the cache', error);
-                            Alert.alert(CLEAR_CACHE_FAILED);
+                            Alert.alert(say(CLEAR_CACHE_FAILED));
                         });
                     },
                 },
@@ -485,23 +610,23 @@ function LocalCache() {
         );
     };
     return (
-        <Section title="Local cache" testID="settings-cache" footer={CACHE_NOTE}>
+        <Section title={say(CACHE_COPY.title)} testID="settings-cache" footer={say(CACHE_COPY.note)}>
             <View className="flex-row items-center gap-3 p-3" style={{ minHeight: 68 }}>
                 {/* The size is one element, the button another: a screen reader reaches both. */}
                 <View
                     accessible
-                    accessibilityLabel={`Local cache, ${cacheLine(bytes)}`}
+                    accessibilityLabel={say(cacheLabel(bytes))}
                     className="min-w-0 flex-1 gap-0.5"
                     testID="settings-cache-size"
                 >
-                    <Text>This workspace</Text>
+                    <Text>{say(CACHE_COPY.workspace)}</Text>
                     <Text variant="footnote" tone="muted">
-                        {cacheLine(bytes)}
+                        {say(cacheLine(bytes))}
                     </Text>
                 </View>
                 <Button
                     variant="secondary"
-                    label="Clear cache"
+                    label={say(CACHE_COPY.clear)}
                     icon="trash-2"
                     busy={clearing}
                     onPress={clear}
@@ -514,6 +639,7 @@ function LocalCache() {
 
 /** The Spaces kept offline: each with its pages and size, and a switch that stops keeping it. */
 function KeptSpacesSection() {
+    const say = useSay();
     const scope = useWorkspaceScope();
     const { ids, kept } = useKeptSpaces();
     const { data: spaces } = useLiveQuery({ query: spacesQuery(useCollections()) });
@@ -538,16 +664,20 @@ function KeptSpacesSection() {
     }
     const stop = (row: KeptSpaceRow) => {
         if (!kept.writable) {
-            Alert.alert(KEEP_NEEDS_UPDATE);
+            Alert.alert(say(KEEP_NEEDS_UPDATE));
             return;
         }
         kept.set(row.id, false).catch((error: unknown) => {
             console.warn('[settings] could not stop keeping the space', error);
-            Alert.alert(KEEP_FAILED);
+            Alert.alert(say(KEEP_FAILED));
         });
     };
     return (
-        <Section title={KEPT_SPACES_SECTION.title} testID="settings-kept-spaces" footer={KEPT_SPACES_SECTION.note}>
+        <Section
+            title={say(KEPT_SPACES_SECTION.title)}
+            testID="settings-kept-spaces"
+            footer={say(KEPT_SPACES_SECTION.note)}
+        >
             {rows.map((row, index) => (
                 <KeptSpaceRowView key={row.id} row={row} first={index === 0} onStop={() => stop(row)} />
             ))}
@@ -557,12 +687,13 @@ function KeptSpacesSection() {
 
 /** One kept Space: the row is the switch for screen readers, on while it is kept. */
 function KeptSpaceRowView({ row, first, onStop }: { row: KeptSpaceRow; first: boolean; onStop: () => void }) {
+    const say = useSay();
     const colors = colorsOf(useScheme());
     return (
         <Pressable
             testID={row.testID}
             accessibilityRole="switch"
-            accessibilityLabel={`${row.name}, kept offline, ${row.line}`}
+            accessibilityLabel={say(row.label)}
             accessibilityState={{ checked: true }}
             onPress={onStop}
             className="flex-row items-center gap-3 p-3"
@@ -572,7 +703,7 @@ function KeptSpaceRowView({ row, first, onStop }: { row: KeptSpaceRow; first: bo
             <View className="min-w-0 flex-1 gap-0.5">
                 <Text numberOfLines={1}>{row.name}</Text>
                 <Text variant="footnote" tone="muted">
-                    {row.line}
+                    {say(row.line)}
                 </Text>
             </View>
             <View importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>

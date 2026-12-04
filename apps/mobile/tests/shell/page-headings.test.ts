@@ -43,7 +43,7 @@ describe('the big titles (CB-420: the bar’s large title, the web’s words)', 
             'screens/memories.tsx': /subtitle=\{MEMORIES_INTRO\}/,
             'screens/spaces.tsx': /subtitle=\{SPACES_INTRO\}/,
             'screens/space.tsx': /subtitle=\{spaceIntro\(heading, recent\.length\)\}/,
-            'screens/settings.tsx': /subtitle=\{SETTINGS_HEADING\.description\}/,
+            'screens/settings.tsx': /subtitle=\{say\(SETTINGS_HEADING\.description\)\}/,
             'screens/approvals.tsx': /subtitle=\{APPROVALS_INTRO\}/,
             'screens/runs.tsx': /subtitle=\{admin \? RUNS_INTRO_ADMIN : RUNS_INTRO_MEMBER\}/,
             'screens/schedules.tsx': /subtitle=\{SCHEDULES_INTRO\}/,
@@ -89,8 +89,8 @@ describe('the big titles (CB-420: the bar’s large title, the web’s words)', 
 
     it('give Settings its title, tone and description', () => {
         const settings = src('screens/settings.tsx');
-        expect(settings).toContain('useNativeBar({ title: SETTINGS_HEADING.title, tone: SETTINGS_MODULE.tone });');
-        expect(settings).toMatch(/<PageIntro\s+subtitle=\{SETTINGS_HEADING\.description\}/);
+        expect(settings).toContain('useNativeBar({ title: say(SETTINGS_HEADING.title), tone: SETTINGS_MODULE.tone });');
+        expect(settings).toMatch(/<PageIntro\s+subtitle=\{say\(SETTINGS_HEADING\.description\)\}/);
     });
 });
 

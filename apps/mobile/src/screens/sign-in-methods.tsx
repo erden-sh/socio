@@ -13,7 +13,9 @@ import { AbortedError } from '../net/errors';
 import {
     LINK,
     LINKED,
+    linkHint,
     LINKS_UNREAD,
+    methodLabel,
     NO_GOOGLE_ACCOUNT,
     nativeFailedLine,
     nativeUnavailableLine,
@@ -22,6 +24,7 @@ import {
     SIGN_IN_METHODS_TITLE,
     socialProblemLine,
     UNLINK,
+    unlinkHint,
     unlinkQuestion,
 } from '../net/social-copy';
 import {
@@ -51,6 +54,7 @@ import { Section } from './shell-parts';
 // the section shows and after every change; a change that ended this phone's own session (an
 // unlink of the provider it signed in with) is met by that read's 401, which locks the copy as
 // Ended. Every refusal is worded from social-copy.ts by its code; test builds add it under the line.
+// Every label is a key (`app.settings`); the provider's name and the linked email are data.
 
 const TEST_BUILD = routeInVariant('Diagnostics', BUILD_VARIANT);
 
@@ -88,15 +92,15 @@ function linkProblem(provider: SocialProvider, outcome: SocialLinkOutcome): Prob
 }
 
 /** Asks before an unlink; resolves true on Unlink. Cancel, back and a tap outside keep it. */
-function confirmUnlink(provider: SocialProvider): Promise<boolean> {
+function confirmUnlink(provider: SocialProvider, say: (line: Words) => string): Promise<boolean> {
     const question = unlinkQuestion(provider);
     return new Promise((resolve) => {
         Alert.alert(
-            question.title,
-            question.message,
+            say(question.title),
+            say(question.message),
             [
-                { text: question.cancel, style: 'cancel', onPress: () => resolve(false) },
-                { text: question.confirm, style: 'destructive', onPress: () => resolve(true) },
+                { text: say(question.cancel), style: 'cancel', onPress: () => resolve(false) },
+                { text: say(question.confirm), style: 'destructive', onPress: () => resolve(true) },
             ],
             { cancelable: true, onDismiss: () => resolve(false) },
         );
@@ -192,7 +196,7 @@ export function SignInMethodsSection() {
     }
 
     const change = async (provider: SocialProvider, kind: 'link' | 'unlink') => {
-        if (kind === 'unlink' && !(await confirmUnlink(provider))) {
+        if (kind === 'unlink' && !(await confirmUnlink(provider, say))) {
             return;
         }
         setBusy(provider);
@@ -210,11 +214,15 @@ export function SignInMethodsSection() {
     };
 
     return (
-        <Section title={SIGN_IN_METHODS_TITLE} testID="settings-sign-in-methods" footer={SIGN_IN_METHODS_NOTE}>
+        <Section
+            title={say(SIGN_IN_METHODS_TITLE)}
+            testID="settings-sign-in-methods"
+            footer={say(SIGN_IN_METHODS_NOTE)}
+        >
             {links.kind === 'failed' ? (
                 <View className="p-3">
                     <Text variant="footnote" tone="muted" testID="settings-sign-in-methods-unread">
-                        {LINKS_UNREAD}
+                        {say(LINKS_UNREAD)}
                     </Text>
                 </View>
             ) : null}
@@ -231,6 +239,7 @@ export function SignInMethodsSection() {
             ))}
             {TEST_ACCOUNTS && showsTestAccount(manifest) ? (
                 // Development builds only: a made-up account stands in for Google and Apple (e2e/fake-cloud.mjs).
+                // A test build's own tool, so its words stay English, as Diagnostics' do.
                 <View className="p-3">
                     <Field
                         label="Test account (development)"
@@ -274,8 +283,10 @@ function MethodRow({
     readonly onLink: () => void;
     readonly onUnlink: () => void;
 }) {
+    const say = useSay();
     const name = PROVIDER_NAMES[row.provider];
-    const line = row.link === null ? NOT_LINKED : (row.link.email ?? LINKED);
+    // The linked email is data, shown as it is.
+    const line = row.link === null ? say(NOT_LINKED) : (row.link.email ?? say(LINKED));
     return (
         <View
             className="flex-row items-center gap-3 p-3"
@@ -285,7 +296,7 @@ function MethodRow({
             {first ? null : <RowSeparator inset={ROW_INSET} />}
             <View
                 accessible
-                accessibilityLabel={`${name}, ${line}`}
+                accessibilityLabel={say(methodLabel(row.provider, line))}
                 className="min-w-0 flex-1 gap-0.5"
                 testID={`settings-method-${row.provider}-state`}
             >
@@ -297,8 +308,8 @@ function MethodRow({
             {row.link !== null ? (
                 <Button
                     variant="secondary"
-                    label={UNLINK}
-                    accessibilityHint={`Unlinks ${name}`}
+                    label={say(UNLINK)}
+                    accessibilityHint={say(unlinkHint(row.provider))}
                     busy={busy}
                     disabled={disabled}
                     onPress={onUnlink}
@@ -307,8 +318,8 @@ function MethodRow({
             ) : row.canLink ? (
                 <Button
                     variant="secondary"
-                    label={LINK}
-                    accessibilityHint={`Links your ${name} account`}
+                    label={say(LINK)}
+                    accessibilityHint={say(linkHint(row.provider))}
                     busy={busy}
                     disabled={disabled}
                     onPress={onLink}

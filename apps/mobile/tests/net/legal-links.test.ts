@@ -11,6 +11,7 @@ import {
     openLegalLink,
     PRIVACY_FOOTER,
 } from '../../src/net/legal-links';
+import { en } from '../helpers/words';
 
 // socio.sh's legal pages (Google Play wants the privacy policy reachable in
 // the app, signed out too): the one module of their addresses, Settings'
@@ -31,13 +32,13 @@ describe('legal links', () => {
     });
 
     it("lists Settings' Legal rows in order, each with its page", () => {
-        expect(LEGAL_ROWS.map((row) => [row.title, row.href, row.testID])).toEqual([
+        expect(LEGAL_ROWS.map((row) => [en(row.title), row.href, row.testID])).toEqual([
             ['Privacy Policy', 'https://socio.sh/privacy', 'settings-legal-privacy'],
             ['Terms of Service', 'https://socio.sh/terms', 'settings-legal-terms'],
             ['Delete your account', 'https://socio.sh/delete-account', 'settings-legal-delete-account'],
             ['Help & support', 'https://socio.sh/support', 'settings-legal-support'],
         ]);
-        expect(LEGAL_SECTION.publisher).toBe('Socio by Ingenio Ventures Inc.');
+        expect(en(LEGAL_SECTION.publisher)).toBe('Socio by Ingenio Ventures Inc.');
         expect(PRIVACY_FOOTER.href).toBe('https://socio.sh/privacy');
     });
 

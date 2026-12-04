@@ -4,8 +4,11 @@
 // Words names only the app's own strings. The screen says it with the hook's `t` at each render
 // (`useSay`, use-t.ts), so it follows a language change. No React Native: tests run it under Node.
 
-/** A value of a line: a name or number as it is, or another line said first (`{{time}}` from a key). */
-export type WordValue = string | number | Words;
+/**
+ * A value of a line: a name or number as it is, another line said first (`{{time}}` from a key), or
+ * a list of either for a `list` formatter (`{{targets, list}}`), each item said first.
+ */
+export type WordValue = string | number | Words | readonly (string | Words)[];
 
 export interface Words {
     /** `ns:key`. */
@@ -22,10 +25,27 @@ export function gettingIn(key: string, values?: Words['values']): Words {
     return values === undefined ? { key: `${GETTING_IN}:${key}` } : { key: `${GETTING_IN}:${key}`, values };
 }
 
+/** The app's Settings surface's namespace (Settings, its Notifications, Language and Legal). */
+export const SETTINGS = 'app.settings';
+
+/** A Settings line: `key` in SETTINGS. */
+export function settings(key: string, values?: Words['values']): Words {
+    return values === undefined ? { key: `${SETTINGS}:${key}` } : { key: `${SETTINGS}:${key}`, values };
+}
+
 /** A `t`, as the hook gives it (or an instance's, in tests). */
 export type Translate = (key: string, options?: Record<string, unknown>) => string;
 
-const isWords = (value: WordValue): value is Words => typeof value === 'object' && value !== null;
+/** A value as i18next takes it: a nested line said, a list's items said, a name or number as it is. */
+function valueOf(t: Translate, value: WordValue): unknown {
+    if (typeof value !== 'object' || value === null) {
+        return value;
+    }
+    if (Array.isArray(value)) {
+        return (value as readonly (string | Words)[]).map((item) => (typeof item === 'string' ? item : say(t, item)));
+    }
+    return say(t, value as Words);
+}
 
 /** `line` in words, through `t`: nested lines first. */
 export function say(t: Translate, line: Words): string {
@@ -34,7 +54,7 @@ export function say(t: Translate, line: Words): string {
     }
     const values: Record<string, unknown> = {};
     for (const [name, value] of Object.entries(line.values)) {
-        values[name] = isWords(value) ? say(t, value) : value;
+        values[name] = valueOf(t, value);
     }
     return t(line.key, values);
 }

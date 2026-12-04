@@ -1,11 +1,13 @@
-import { gettingIn } from '../i18n/words';
+import { gettingIn, settings, type Words } from '../i18n/words';
 
 // Socio's public legal pages on socio.sh, the one place the app keeps their
 // addresses (Google Play asks for a privacy-policy link inside the app):
 // Settings' Legal rows, and the Privacy link on the first screen and the
 // sign-in screen, before any workspace is open. They open in the in-app
 // browser (src/platform/legal-links.ts), never through a workspace, so they
-// work signed out. No React Native here: tests/net runs it under Node.
+// work signed out. Their words are keys: Settings' of `app.settings`, the
+// Privacy link's of `app.getting-in` (words.ts). No React Native here:
+// tests/net runs it under Node.
 
 /** The site that publishes them. Nothing else opens through `openLegalLink`. */
 export const LEGAL_ORIGIN = 'https://socio.sh';
@@ -22,30 +24,30 @@ export type LegalLink = (typeof LEGAL_LINKS)[keyof typeof LEGAL_LINKS];
 
 export interface LegalRow {
     readonly id: 'privacy' | 'terms' | 'delete-account' | 'support';
-    readonly title: string;
+    readonly title: Words;
     readonly href: LegalLink;
     readonly testID: string;
 }
 
 /** Settings' Legal section, in this order. */
 export const LEGAL_SECTION = {
-    title: 'Legal',
+    title: settings('legal.title'),
     /** Under the section: who publishes the app. */
-    publisher: 'Socio by Ingenio Ventures Inc.',
-    hint: 'Opens in your browser',
+    publisher: settings('legal.publisher'),
+    hint: settings('legal.hint'),
     testID: 'settings-legal',
 } as const;
 
 export const LEGAL_ROWS: readonly LegalRow[] = [
-    { id: 'privacy', title: 'Privacy Policy', href: LEGAL_LINKS.privacy, testID: 'settings-legal-privacy' },
-    { id: 'terms', title: 'Terms of Service', href: LEGAL_LINKS.terms, testID: 'settings-legal-terms' },
+    { id: 'privacy', title: settings('legal.privacy'), href: LEGAL_LINKS.privacy, testID: 'settings-legal-privacy' },
+    { id: 'terms', title: settings('legal.terms'), href: LEGAL_LINKS.terms, testID: 'settings-legal-terms' },
     {
         id: 'delete-account',
-        title: 'Delete your account',
+        title: settings('legal.delete-account'),
         href: LEGAL_LINKS.deleteAccount,
         testID: 'settings-legal-delete-account',
     },
-    { id: 'support', title: 'Help & support', href: LEGAL_LINKS.support, testID: 'settings-legal-support' },
+    { id: 'support', title: settings('legal.support'), href: LEGAL_LINKS.support, testID: 'settings-legal-support' },
 ];
 
 /** The small link at the foot of the first screen and the sign-in screen, before signing in. */

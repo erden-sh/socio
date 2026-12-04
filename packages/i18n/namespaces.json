@@ -11,6 +11,10 @@
         "label": "Mobile app · Getting in",
         "where": "The phone app's screens before a workspace opens: adding a workspace (invite, QR code, web address), signing in with a password, a code, Google or Apple, signing in by a computer's QR code (Add a device), and joining from an invite."
     },
+    "app.settings": {
+        "label": "Mobile app · Settings",
+        "where": "The phone app's Settings and its pages: appearance, your name, the language, sign-in methods, notifications, the local cache, spaces kept offline, Advanced mode, removing the workspace from the phone, the legal links and the version footer."
+    },
     "approvals": {
         "label": "Approvals · Approvals page",
         "where": "The Approvals page, where you see requests waiting for you, choose per socio how each kind of action is approved (manual, auto or bypass), write guidance for auto review, and browse recent decisions and the audit log."

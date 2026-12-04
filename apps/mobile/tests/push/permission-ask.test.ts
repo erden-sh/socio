@@ -13,6 +13,7 @@ import {
     settingsRow,
 } from '../../src/push/permission-ask';
 import type { PushPermission } from '../../src/push/subscription';
+import { says } from '../helpers/words';
 
 // The notification ask: its rules with an injected clock, and the
 // manager over a fake registry, permission and system prompt.
@@ -73,13 +74,17 @@ describe('settingsRow', () => {
     it('says Turn on notifications before any ask, with the ask’s words', () => {
         expect(settingsRow('available', 'undetermined')).toMatchObject({
             kind: 'turn-on',
-            title: 'Turn on notifications',
-            subtitle: ASK_TEXT,
+            title: says('Turn on notifications'),
+            // The ask's own words, in Settings' namespace.
+            subtitle: says(ASK_TEXT),
         });
     });
 
     it('sends a denied phone to its Settings, the Inbox too', () => {
-        expect(settingsRow('available', 'denied')).toMatchObject({ kind: 'denied', title: 'Notifications are off' });
+        expect(settingsRow('available', 'denied')).toMatchObject({
+            kind: 'denied',
+            title: says('Notifications are off'),
+        });
         expect(notificationsDenied({ availability: 'available', permission: 'denied' })).toBe(true);
         expect(notificationsDenied({ availability: 'available', permission: 'undetermined' })).toBe(false);
         expect(notificationsDenied({ availability: 'build', permission: 'denied' })).toBe(false);
@@ -88,7 +93,7 @@ describe('settingsRow', () => {
     it('says a Personal Team build can’t have them', () => {
         expect(settingsRow('build', null)).toMatchObject({
             kind: 'unavailable',
-            title: 'Notifications aren’t available in this build',
+            title: says('Notifications aren’t available in this build'),
         });
     });
 

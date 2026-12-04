@@ -138,10 +138,11 @@ describe('lists', () => {
             'HAPTICS_ROW.subtitle',
             'ADVANCED_ROW.subtitle',
             'ACCOUNT_NOTE',
-            'CACHE_NOTE',
+            'CACHE_COPY.note',
             'KEPT_SPACES_SECTION.note',
+            'LANGUAGE_COPY.note',
         ]) {
-            expect(settings, footer).toContain(`footer={${footer}}`);
+            expect(settings, footer).toContain(`footer={say(${footer})}`);
         }
         expect(settings).not.toContain('border-t border-border');
         expect(read('screens/socio.tsx')).toContain('grouped onScrollY');

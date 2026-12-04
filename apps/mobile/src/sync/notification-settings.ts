@@ -12,7 +12,7 @@ import { readAnswer } from './outbox-answers';
 import type { WriteHold } from './session';
 import type { NetworkSource } from './triggers';
 
-// Settings → Notifications' requests, the scope's `notificationSettings`,
+// Settings → Notifications' requests and Language's, the scope's `notificationSettings`,
 // online only and never through the outbox:
 // - **The channels** (`GET /api/notifications/channels`): each channel's on/off,
 //   what it shows and where it goes (its targets), as the web's Notifications
@@ -23,6 +23,10 @@ import type { NetworkSource } from './triggers';
 //   then the listed channels, then the change. A channel the server didn't list
 //   keeps what was stored. What it shows is per channel, for every device.
 // - **Room presence** (`PATCH /api/preferences {roomPresence}`), the same rule.
+// - **The language** (`PATCH /api/preferences {locale}`, Settings' Language):
+//   the person's own preference on this server, the field and request the
+//   web's Settings › Language sends; null matches the device. Per person, never
+//   the workspace's: `/api/preferences` is the signed-in person's alone.
 // - **The test** (`POST /api/notifications/test`) goes to every channel that's
 //   on and every device on it, and links to `/settings/notifications`.
 // - **Refused before any request** (`blocked()`) while NetInfo says offline, the
@@ -96,6 +100,8 @@ export interface NotificationSettings {
         change: Partial<ChannelPreference>,
     ): Promise<NotificationSettingsOutcome<UserPreferences>>;
     setRoomPresence(hidden: boolean): Promise<NotificationSettingsOutcome<UserPreferences>>;
+    /** Saves the person's language (`locale`): a supported locale, or null to match the device. */
+    setLocale(locale: string | null): Promise<NotificationSettingsOutcome<UserPreferences>>;
     sendTest(): Promise<NotificationSettingsOutcome<readonly TestReport[]>>;
     /** Stops listening to the network; waiting reads and later requests answer `no-answer`, sending nothing. */
     dispose(): void;
@@ -278,6 +284,7 @@ export function createNotificationSettings(options: NotificationSettingsOptions)
             return patch({ notifications: mergedNotifications(stored()?.notifications, listed, channel, change) });
         },
         setRoomPresence: (hidden) => patch({ roomPresence: hidden ? 'hidden' : 'shown' }),
+        setLocale: (locale) => patch({ locale }),
         sendTest: () => once(TEST_PATH, { method: 'POST', json: {} }, readReports, true),
         dispose() {
             disposed = true;

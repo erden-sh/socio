@@ -19,6 +19,7 @@ import {
     mergedNotifications,
     type NotificationSettingsOptions,
 } from '../../src/sync/notification-settings';
+import { en } from '../helpers/words';
 
 import { fakeNetwork, OFFLINE, WIFI } from './fakes';
 
@@ -295,11 +296,12 @@ describe('the notification settings, online only', () => {
 
 describe('the Notifications screen’s view models', () => {
     it('words each channel’s reach, shows a change at once and finds this phone', () => {
-        expect(channelRows(LISTED).map((row) => [row.id, row.reaches, row.testID])).toEqual([
+        expect(channelRows(LISTED).map((row) => [row.id, en(row.reaches), row.testID])).toEqual([
             ['push', 'Goes to Socio app on Pixel, Firefox on Mac.', 'notifications-channel-push'],
+            // The server's note, as it is.
             ['telegram', 'Link Telegram first.', 'notifications-channel-telegram'],
         ]);
-        expect(channelRows([channel({ id: 'email' })])[0]!.reaches).toBe('It reaches nowhere yet.');
+        expect(en(channelRows([channel({ id: 'email' })])[0]!.reaches)).toBe('It reaches nowhere yet.');
         expect(withChange(LISTED, 'telegram', { enabled: true })[1]).toMatchObject({ enabled: true });
         expect(withChange(LISTED, 'telegram', { enabled: true })[0]).toBe(LISTED[0]);
         expect(thisPhoneLabel(LISTED, 'sub-phone')).toBe('Socio app on Pixel');
@@ -309,27 +311,32 @@ describe('the Notifications screen’s view models', () => {
 
     it('says what the test reached, the web’s words', () => {
         expect(
-            testLine(
-                [
-                    { channel: 'push', sent: 2, failed: 0 },
-                    { channel: 'telegram', sent: 0, failed: 1 },
-                    { channel: 'email', sent: 0, failed: 0 },
-                ],
-                LISTED,
+            en(
+                testLine(
+                    [
+                        { channel: 'push', sent: 2, failed: 0 },
+                        { channel: 'telegram', sent: 0, failed: 1 },
+                        { channel: 'email', sent: 0, failed: 0 },
+                    ],
+                    LISTED,
+                ),
             ),
         ).toBe('Sent to Push notifications (2 sent) and Telegram (1 failed).');
         expect(testLine([{ channel: 'push', sent: 0, failed: 0 }], LISTED)).toBe(TEST_COPY.nothing);
-        expect(testLine([{ channel: 'sms', sent: 1, failed: 0 }], LISTED)).toBe('Sent to sms (1 sent).');
+        expect(en(testLine([{ channel: 'sms', sent: 1, failed: 0 }], LISTED))).toBe('Sent to sms (1 sent).');
+        expect(en(testLine([{ channel: 'push', sent: 2, failed: 1 }], LISTED))).toBe(
+            'Sent to Push notifications (2 sent, 1 failed).',
+        );
     });
 
     it('words outcomes from their kind, never the server’s text', () => {
         expect(outcomeCopy({ kind: 'done', value: null }, SAVE_FAILED)).toBeNull();
         expect(outcomeCopy({ kind: 'busy' }, SAVE_FAILED)).toBeNull();
-        expect(outcomeCopy({ kind: 'blocked', reason: 'offline' }, SAVE_FAILED)).toBe('Needs a connection');
-        expect(outcomeCopy({ kind: 'blocked', reason: 'update' }, SAVE_FAILED)).toBe('Update Socio to do this');
-        expect(outcomeCopy({ kind: 'refused', reason: 'http-401' }, SAVE_FAILED)).toBe('Sign in again to do this');
+        expect(en(outcomeCopy({ kind: 'blocked', reason: 'offline' }, SAVE_FAILED))).toBe('Needs a connection');
+        expect(en(outcomeCopy({ kind: 'blocked', reason: 'update' }, SAVE_FAILED))).toBe('Update Socio to do this');
+        expect(en(outcomeCopy({ kind: 'refused', reason: 'http-401' }, SAVE_FAILED))).toBe('Sign in again to do this');
         expect(outcomeCopy({ kind: 'refused', reason: 'http-500' }, SAVE_FAILED)).toBe(SAVE_FAILED);
-        expect(outcomeCopy({ kind: 'no-answer' }, SAVE_FAILED)).toMatch(/No answer/);
+        expect(en(outcomeCopy({ kind: 'no-answer' }, SAVE_FAILED))).toMatch(/No answer/);
     });
 
     it('hides presence only when the person chose it', () => {

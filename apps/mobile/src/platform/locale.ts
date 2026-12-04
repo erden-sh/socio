@@ -28,7 +28,10 @@ export function deviceLanguages(): string[] {
     }
 }
 
-export const appLocale = createAppLocale(appLocales(BUNDLED, APP_NAMESPACES), (error) =>
+/** The locales this build may show (choice.ts): what a preference may name, and Settings' Language offers. */
+export const APP_LOCALES = appLocales(BUNDLED, APP_NAMESPACES);
+
+export const appLocale = createAppLocale(APP_LOCALES, (error) =>
     console.warn('[i18n] the language was not kept', error),
 );
 

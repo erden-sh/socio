@@ -398,7 +398,7 @@ export interface WorkspaceScope {
     readonly roomCreate: RoomCreate;
     /** A page's conversation, online only (page-conversation.ts, CB-499): the web's open and its page banner. */
     readonly pageChats: PageChats;
-    /** Settings → Notifications' online-only requests: the channels, the preferences, the test (notification-settings.ts). */
+    /** Settings' online-only requests: Notifications' and the language's (notification-settings.ts). */
     readonly notificationSettings: NotificationSettings;
     /** Whether `dispose` has been called. */
     readonly disposed: boolean;

@@ -1,6 +1,7 @@
 import type { NotificationChannelView, NotificationContent } from '@socio/shared/notifications';
 import type { UserPreferences } from '@socio/shared/voice/dictation';
 
+import { settings, type Words } from '../i18n/words';
 import type { NotificationSettingsBlock, NotificationSettingsOutcome, TestReport } from '../sync/notification-settings';
 
 // Settings → Notifications' words and rows, from the web's NotificationsSection
@@ -8,83 +9,95 @@ import type { NotificationSettingsBlock, NotificationSettingsOutcome, TestReport
 // each channel on or off and what it shows, which applies to every device on
 // it; whether rooms show the person; this phone's own "Show message text"; the
 // test, which goes to every device and channel that's on. No quiet hours: the
-// web has none. No React Native, so tests/shell runs it under
-// Node.
+// web has none. Every line is a key of `app.settings` (words.ts); a channel's
+// label and its devices' names are the server's data, shown as they are. No
+// React Native, so tests/shell runs it under Node.
 
-export const NOTIFICATIONS_TITLE = 'Notifications';
+const NOTIFICATIONS = 'notifications';
+const line = (key: string, values?: Words['values']) => settings(`${NOTIFICATIONS}.${key}`, values);
+
+export const NOTIFICATIONS_TITLE = line('title');
 
 /** Settings' row to the screen. */
 export const NOTIFICATIONS_ROW = {
-    title: 'Notifications',
-    subtitle: 'Where socios reach you, what they show, and a test.',
+    title: line('row'),
+    subtitle: line('row-note'),
     testID: 'settings-notifications-screen',
 } as const;
 
-export const INTRO =
-    'A socio can notify you when something needs you: unattended work that finished, a problem, a decision only you can make. It goes to the channels you turn on here, and only while you aren’t using Socio. While you are, it shows in the app instead.';
+export const INTRO = line('intro');
 
 /** Under the channels: what a channel's choice reaches. */
-export const CHANNELS_NOTE = 'What each channel shows applies to every device on it, this phone’s included.';
+export const CHANNELS_NOTE = line('channels-note');
+
+/** The screen's sections' titles. */
+export const SECTION_TITLES = {
+    thisPhone: line('this-phone'),
+    rooms: line('rooms'),
+    test: line('test.title'),
+} as const;
+
+/** A channel's switch: its state, and its name for screen readers. */
+export const channelSwitch = (enabled: boolean) => line(enabled ? 'on' : 'off-switch');
+export const channelOnLabel = (channel: string) => line('channel-on', { channel });
+/** The name of a channel's group of choices, for screen readers. */
+export const channelShowsLabel = (channel: string) => line('channel-shows', { channel });
 
 export const CONTENT_CHOICES: readonly {
     readonly value: NotificationContent;
-    readonly label: string;
-    readonly note: string;
+    readonly label: Words;
+    readonly note: Words;
 }[] = [
-    {
-        value: 'message',
-        label: 'Show the message',
-        note: 'The socio’s name, its message and, where the device shows one, its image.',
-    },
-    {
-        value: 'private',
-        label: 'Private (“<socio> needs you”)',
-        note: 'Only which socio needs you: the message stays in Socio until you open it.',
-    },
+    { value: 'message', label: line('content.message'), note: line('content.message-note') },
+    { value: 'private', label: line('content.private'), note: line('content.private-note') },
 ];
 
 /** This phone's own setting: shown here, kept on the phone (registry migration 7). */
 export const SHOW_TEXT_ROW = {
-    title: 'Show message text in notifications',
-    subtitle: 'On this phone only. Off, notifications say only that something is new in the workspace.',
+    title: line('show-text'),
+    subtitle: line('show-text-note'),
     testID: 'notifications-show-text',
 } as const;
 
 export const PRESENCE_ROW = {
-    title: 'Hide my presence in rooms',
-    subtitle: 'Room members won’t see your avatar while you have their room open.',
+    title: line('presence'),
+    subtitle: line('presence-note'),
     testID: 'notifications-hide-presence',
 } as const;
 
 export const TEST_COPY = {
-    title: 'Send a test notification',
-    note: 'Sends a test to every device and channel that’s on, even while you’re here.',
-    sending: 'Sending…',
-    nothing: 'No channel is on, so nothing was sent. Turn one on above.',
+    title: line('test.send'),
+    note: line('test.note'),
+    sending: line('test.sending'),
+    nothing: line('test.nothing'),
+    failed: line('test.failed'),
 } as const;
+
+/** The name the workspace lists this phone by, said in the workspace's devices. */
+export const phoneLabelLine = (label: string, workspace: string) => line('phone-label', { label, workspace });
 
 /**
  * Show-text was kept, but the phone's notifications didn't take it: they keep
  * the old setting until Socio next starts, which hands it over again.
  */
-export const SHOW_TEXT_PENDING = 'Saved. Notifications follow it the next time Socio starts.';
+export const SHOW_TEXT_PENDING = line('show-text-pending');
 
-export const LOADING = 'Loading…';
-export const SAVE_FAILED = 'Couldn’t save that. Try again.';
-export const LOAD_FAILED = 'Couldn’t load your notifications.';
-export const NO_ANSWER = 'No answer from the workspace. Check before you try again.';
-export const TRY_AGAIN = 'Try again';
+export const LOADING = line('loading');
+export const SAVE_FAILED = line('save-failed');
+export const LOAD_FAILED = line('load-failed');
+export const NO_ANSWER = settings('requests.no-answer');
+export const TRY_AGAIN = line('try-again');
 
-/** Why a request can't go now, in the screen's words. */
-export const BLOCK_COPY: Readonly<Record<NotificationSettingsBlock, string>> = {
-    offline: 'Needs a connection',
-    away: 'Needs a connection',
-    'sign-in': 'Sign in again to do this',
-    update: 'Update Socio to do this',
+/** Why a request can't go now, in the screen's words (Settings' Language says them too). */
+export const BLOCK_COPY: Readonly<Record<NotificationSettingsBlock, Words>> = {
+    offline: settings('requests.offline'),
+    away: settings('requests.offline'),
+    'sign-in': settings('requests.sign-in'),
+    update: settings('requests.update'),
 };
 
 /** What an outcome says on screen, or null when it worked (or another request is going). */
-export function outcomeCopy(outcome: NotificationSettingsOutcome<unknown>, failed: string): string | null {
+export function outcomeCopy(outcome: NotificationSettingsOutcome<unknown>, failed: Words): Words | null {
     switch (outcome.kind) {
         case 'done':
         case 'busy':
@@ -104,8 +117,8 @@ export interface ChannelRow {
     readonly label: string;
     readonly enabled: boolean;
     readonly content: NotificationContent;
-    /** Where it goes ("Goes to Pixel, Firefox on Mac."), or why it reaches nowhere. */
-    readonly reaches: string;
+    /** Where it goes ("Goes to Pixel, Firefox on Mac."), or why it reaches nowhere (the server's note, as it is). */
+    readonly reaches: Words | string;
     readonly testID: string;
 }
 
@@ -118,8 +131,8 @@ export function channelRows(channels: readonly NotificationChannelView[]): Chann
         content: channel.content,
         reaches:
             channel.targets.length > 0
-                ? `Goes to ${channel.targets.map((target) => target.label).join(', ')}.`
-                : (channel.note ?? 'It reaches nowhere yet.'),
+                ? line('goes-to', { targets: channel.targets.map((target) => target.label) })
+                : (channel.note ?? line('nowhere')),
         testID: `notifications-channel-${channel.id}`,
     }));
 }
@@ -149,14 +162,22 @@ export function thisPhoneLabel(
 export const presenceHidden = (preferences: UserPreferences | undefined) => preferences?.roomPresence === 'hidden';
 
 /** "Push notifications (2 sent)", "Telegram (1 failed)". */
-const reportLine = (label: string, sent: number, failed: number) =>
-    `${label} (${[sent > 0 ? `${sent} sent` : '', failed > 0 ? `${failed} failed` : ''].filter(Boolean).join(', ')})`;
+const reportLine = (channel: string, sent: number, failed: number): Words =>
+    line('test.report', {
+        channel,
+        counts: [
+            ...(sent > 0 ? [line('test.sent-count', { count: sent })] : []),
+            ...(failed > 0 ? [line('test.failed-count', { count: failed })] : []),
+        ],
+    });
 
 /** What the test's answer says, the web's words. */
-export function testLine(reports: readonly TestReport[], channels: readonly NotificationChannelView[]): string {
+export function testLine(reports: readonly TestReport[], channels: readonly NotificationChannelView[]): Words {
     const label = (id: string) => channels.find((channel) => channel.id === id)?.label ?? id;
     const reached = reports.filter((report) => report.sent > 0 || report.failed > 0);
     return reached.length === 0
         ? TEST_COPY.nothing
-        : `Sent to ${reached.map((report) => reportLine(label(report.channel), report.sent, report.failed)).join(' and ')}.`;
+        : line('test.sent', {
+              reports: reached.map((report) => reportLine(label(report.channel), report.sent, report.failed)),
+          });
 }
