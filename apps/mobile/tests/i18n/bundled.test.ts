@@ -54,25 +54,30 @@ describe('the bundled dictionaries', () => {
         }
     });
 
-    it('take a locale’s file as soon as it exists: es-419 today has none, an export’s file joins at once', () => {
-        // Today es-419 has no file of the app's namespaces, so it isn't bundled, and Spanish phones
-        // get English (es-419 isn't eligible).
-        expect(BUNDLED).not.toHaveProperty('es-419');
-        expect(appLocales(BUNDLED, APP_NAMESPACES).eligible).toEqual(['en-US']);
-
-        // A copy of the locales with an es-419 file of app.getting-in, as an export would add it.
+    it('take a locale’s file as soon as it exists, and bundled isn’t shown until it passes the gate', () => {
+        // A copy of the locales with no es-419 file of the app's namespaces, then with one, as an
+        // export would add it. The live catalog is left alone: which translations it holds changes
+        // with every export, which may touch only locale files.
         const copy = join(scratch, 'locales');
         cpSync(locales, copy, { recursive: true });
+        for (const ns of APP_NAMESPACES) {
+            rmSync(join(copy, 'es-419', `${ns}.json`), { force: true });
+        }
+        const { filter } = localeFilesCall();
+        const before = bundledFrom(contextOf(copy, filter));
+        expect(before).not.toHaveProperty('es-419');
+        expect(before['en-US']).toEqual(BUNDLED['en-US']);
+
         mkdirSync(join(copy, 'es-419'), { recursive: true });
         writeFileSync(
             join(copy, 'es-419', 'app.getting-in.json'),
             JSON.stringify({ probe: { empty: 'Ingresa la dirección.' } }),
         );
-        const bundled = bundledFrom(contextOf(copy, localeFilesCall().filter));
-        expect(bundled['es-419']).toEqual({ 'app.getting-in': { probe: { empty: 'Ingresa la dirección.' } } });
-        expect(bundled['en-US']).toEqual(BUNDLED['en-US']);
+        const after = bundledFrom(contextOf(copy, filter));
+        expect(after['es-419']).toEqual({ 'app.getting-in': { probe: { empty: 'Ingresa la dirección.' } } });
+        expect(after['en-US']).toEqual(BUNDLED['en-US']);
         // Bundled is not shown: one string of the app's words is far under the coverage gate.
-        expect(appLocales(bundled, APP_NAMESPACES).eligible).toEqual(['en-US']);
+        expect(appLocales(after, APP_NAMESPACES).eligible).toEqual(['en-US']);
     });
 
     it('unwrap a module’s default and leave out other namespaces’ files', () => {
