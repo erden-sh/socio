@@ -29,20 +29,39 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### Summary
+
+Intake tokens can now put screenshots on the board cards they file, and charts use colors that people with color blindness can tell apart, in every palette. In the Socio app you can select part of a message to copy or share it. Query specs also run on analytical tables, and most of the rest prepares dataset views, which stay off for now.
+
+- Screenshots on intake cards
+- Color-blind-safe chart colors in every palette
+- Select part of a message in the Socio app
+- Query specs on analytical tables (CB-452)
+
 ### New
 
-- **Query specs on analytical tables (CB-452).** `POST /api/data/specs/run` now runs a spec on an analytical table as well, compiled to DuckDB and run in the analytics process under its limits, with the same answer as the same rows would give in a transactional table: windows and time zones, comparison windows, running values, segments, totals and unverified rows. Anyone who may read the dataset may run one, as themselves and only through a spec (at most 30 a minute each); raw DuckDB SQL stays with the plugin and admins. Removing a select option now counts the analytical rows that still use it, as it does for transactional ones.
-- **Images on an intake token's cards.** An intake token can now add images to the board card of a row it filed, such as the screenshots that came with a form: `POST /api/data/datasets/:id/tables/:table/rows/:key/attachments` with a PNG, JPEG or WebP image of up to 5 MB as the body, at most 5 a row. Sending the same image again changes nothing, and an image sent before its card is filed goes on the card once it is. Only for a row of the token's own table, named by its primary key, and each image counts toward the token's budget.
-- **People and files for dataset views, on the server (CB-451, behind the `dataset-views` dev flag).** `GET /api/people` lists the workspace's active people by name for a person field's picker (searched with `q`, paged with `limit` and `cursor`), and `POST /api/people/lookup` names up to 500 ids, deactivated people included; neither lists service accounts. A person field takes only an active person. `POST /api/data/datasets/:id/files` uploads a PNG, JPEG, GIF, WebP or PDF (checked by its content, within the per-file limit and the owner's quota, at most 60 a minute per person) into the dataset's own attachments, by people who may write it, and `GET /api/data/datasets/:id/files/:fileId` serves one only to people who may read that dataset, with `nosniff` and a sandboxing CSP. A file field, from a view, a token, a plugin or a socio's insert, names only files uploaded to its dataset.
+- **Query specs on analytical tables (CB-452).** `POST /api/data/specs/run` now runs a spec on an analytical table as well, compiled to DuckDB and run in the analytics process under its limits, with the same answer as the same rows would give in a transactional table: windows and time zones, comparison windows, running values, segments, totals and unverified rows. Anyone who may read the dataset may run one, as themselves and only through a spec (at most 30 a minute each); raw DuckDB SQL stays with the plugin and admins. Removing a select option now counts the analytical rows that still use it, as it does for transactional ones. (#157)
+- **Images on an intake token's cards.** An intake token can now add images to the board card of a row it filed, such as the screenshots that came with a form: `POST /api/data/datasets/:id/tables/:table/rows/:key/attachments` with a PNG, JPEG or WebP image of up to 5 MB as the body, at most 5 a row. Sending the same image again changes nothing, and an image sent before its card is filed goes on the card once it is. Only for a row of the token's own table, named by its primary key, and each image counts toward the token's budget. (#167)
+- **Select text in the Socio app.** Press and hold a message, yours or a socio's, and choose **Select text** to pick just part of it, such as a link, and copy or share that. It comes with the next Socio app update. (#175)
+- **Dataset views (CB-451, behind the `dataset-views` dev flag).** A table in a dataset can be shown as saved table views, shared or personal, with filters, sorts and groups, and edited in place on the web: change a cell, add a row, and export what the view shows as CSV. Every refusal has a code and translated words. Only where dev features are on. (#158, #159, #162, #164, #171, #174)
+- **Dataset query timings on Health (CB-452, behind the `data-source-timings` dev flag).** Operations → Health gains a Data sources panel for admins: how fast dataset queries answer, how many failed or timed out, and the slowest sources. Queries are timed on every site; only the panel is behind the flag. (#160)
+- **People and files for dataset views, on the server (CB-451, behind the `dataset-views` dev flag).** `GET /api/people` lists the workspace's active people by name for a person field's picker (searched with `q`, paged with `limit` and `cursor`), and `POST /api/people/lookup` names up to 500 ids, deactivated people included; neither lists service accounts. A person field takes only an active person. `POST /api/data/datasets/:id/files` uploads a PNG, JPEG, GIF, WebP or PDF (checked by its content, within the per-file limit and the owner's quota, at most 60 a minute per person) into the dataset's own attachments, by people who may write it, and `GET /api/data/datasets/:id/files/:fileId` serves one only to people who may read that dataset, with `nosniff` and a sandboxing CSP. A file field, from a view, a token, a plugin or a socio's insert, names only files uploaded to its dataset. (#174)
+
+### Changed
+
+- **Chart colors that people with color blindness can tell apart.** Every palette, light and dark, now uses the same five chart colors, checked for color blindness and for contrast against each palette's cards. Status colors (good, warning, bad) are unchanged. (#165)
+- **The Socio app is getting ready for other languages.** The sign-in screens and Settings now read their words from translatable text, and the app can fetch translations from its workspace. It still shows English everywhere, and the new language picker in Settings appears only once a second language is ready. It comes with the next Socio app update. (#166, #168, #170)
 
 ### Fixed
 
-- **Grouping negative numbers by a step.** A query spec grouping whole numbers by `{ "step": 50 }` put -12 in the 0 group; it now goes in the -50 group, as fractions already did.
+- **Grouping negative numbers by a step.** A query spec grouping whole numbers by `{ "step": 50 }` put -12 in the 0 group; it now goes in the -50 group, as fractions already did. (#157)
+- **An intake card always names its own row.** When a token added a row without a key to a table that has its own column called `rowid`, the card could name another row. (#167)
 
 ### Upgrading
 
-- **Images on intake cards.** Data migration 20 (expand only) adds the `tableName` and `rowKey` columns to `data_intake_cards` and the `data_intake_attachments` table. The release before runs on both; no setting to apply.
-- **Dataset attachments.** Data migration 21 (expand only) adds the `data_dataset_files` table. The release before runs on both; no setting to apply.
+- **Dataset views.** Data migration 19 (expand only) adds the `data_views`, `data_view_drafts` and `data_view_recent` tables, and operations migration 5 (expand only) adds the `data_query_runs` table. The release before runs on both; no setting to apply. (#158, #160)
+- **Images on intake cards.** Data migration 20 (expand only) adds the `tableName` and `rowKey` columns to `data_intake_cards` and the `data_intake_attachments` table. The release before runs on both; no setting to apply. (#167)
+- **Dataset attachments.** Data migration 21 (expand only) adds the `data_dataset_files` table. The release before runs on both; no setting to apply. (#174)
 
 ## v0.61.0 (2026-12-01)
 
