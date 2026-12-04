@@ -201,6 +201,44 @@ describe('charts', () => {
         expect(host.querySelectorAll('svg path.comparison')).toHaveLength(12);
     });
 
+    it('breaks a line and its wash at missing values, dots a lone value, and dashes the comparison', () => {
+        const values = [10_000, null, 30_000, null, 20_000, 25_000];
+        const result = {
+            ...revenueByWeek,
+            rows: revenueByWeek.rows.slice(0, 6).map((row, i) => ({
+                values: {
+                    ...row.values,
+                    'revenue:this_quarter': values[i]!,
+                    'revenue:previous_quarter': i === 3 ? null : row.values['revenue:previous_quarter']!,
+                },
+            })),
+        };
+        const view = render(
+            <LineChart
+                title="Booked revenue"
+                result={result}
+                x="week"
+                xLabel="Week of"
+                bucket="week"
+                series={[{ column: 'revenue:this_quarter', label: 'This quarter' }]}
+                comparison={{ column: 'revenue:previous_quarter', label: 'Previous quarter' }}
+            />,
+        );
+        const svg = view.querySelector('svg[data-chart="line"]')!;
+        // One wash for the run of two; none across the gaps, none under a lone value.
+        expect(svg.querySelector('path.wash')!.getAttribute('d')!.match(/M/g)).toHaveLength(1);
+        expect(
+            svg.querySelector('path.line:not(.comparison):not(.partial)')!.getAttribute('d')!.match(/M/g),
+        ).toHaveLength(3);
+        // 10,000 and 30,000 stand alone: each gets a dot; the last value has its end dot.
+        expect(svg.querySelectorAll('circle.lone:not(.comparison)')).toHaveLength(2);
+        const compared = svg.querySelector<SVGPathElement>('path.line.comparison')!;
+        expect(compared.style.strokeDasharray).not.toBe('');
+        expect(compared.getAttribute('d')!.match(/M/g)).toHaveLength(2);
+        const swatch = view.querySelectorAll<SVGLineElement>('.chart-legend line')[1]!;
+        expect(swatch.style.strokeDasharray).toBe(compared.style.strokeDasharray);
+    });
+
     it('stacks negative values below zero instead of hiding them', () => {
         const result = {
             ...salesByMonth,

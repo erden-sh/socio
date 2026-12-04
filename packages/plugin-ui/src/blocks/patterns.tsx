@@ -24,6 +24,8 @@ export const seriesStroke = (slot: number) => `var(--chart-${COLORS[slot % SERIE
 export const seriesFill = (id: string, slot: number) => `url(#${id}-s${slot % SERIES_SLOTS})`;
 /** Lines are told apart by dashes: solid, dashed, dotted, dash-dot, … */
 export const lineDash = (slot: number) => [undefined, '6 3', '1.5 3', '8 3 2 3', '3 3', '10 4'][slot % SERIES_SLOTS];
+/** A comparison line's dash: gray and dashed, so it recedes and isn't told apart by color alone. */
+export const COMPARISON_DASH = '4 4';
 
 /** The `<defs>` a chart's (or a swatch's) fills refer to, under `id`. */
 export function PatternDefs({ id }: { id: string }) {
@@ -82,7 +84,7 @@ export function SeriesSwatch({ slot, kind }: { slot: number | 'comparison'; kind
                     y2={7}
                     style={{
                         stroke: slot === 'comparison' ? 'var(--chart-5)' : seriesStroke(slot),
-                        strokeDasharray: slot === 'comparison' ? undefined : lineDash(slot),
+                        strokeDasharray: slot === 'comparison' ? COMPARISON_DASH : lineDash(slot),
                     }}
                 />
             </svg>

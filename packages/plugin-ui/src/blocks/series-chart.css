@@ -80,7 +80,7 @@
     opacity: 0.6;
 }
 /* The comparison recedes: an outline over a light wash of the same gray. */
-.series-chart .marks .comparison:not(.line),
+.series-chart .marks path.comparison:not(.line),
 .series-swatch .comparison {
     fill: color-mix(in srgb, var(--chart-5) 18%, transparent);
     stroke: var(--chart-5);
@@ -88,6 +88,9 @@
 }
 .series-chart .line.comparison {
     stroke: var(--chart-5);
+}
+.series-chart .lone.comparison {
+    fill: var(--chart-5);
 }
 .series-chart .line.partial {
     stroke-dasharray: 2 3;

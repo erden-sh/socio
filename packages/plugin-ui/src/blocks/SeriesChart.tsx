@@ -6,7 +6,7 @@ import { BLOCK_STEPS, barPath, niceTicks, PAGE_STEPS } from '@socio/shared/dashb
 import { numberFormat } from '@socio/shared/locale';
 import type { OpsBucket } from '@socio/shared/operations/operations';
 
-import { PatternDefs, seriesFill, seriesStroke, lineDash } from './patterns';
+import { COMPARISON_DASH, PatternDefs, seriesFill, seriesStroke, lineDash } from './patterns';
 
 import { useInlinedOrOnDemand } from '@/i18n/on-demand';
 import './series-chart.css';
@@ -213,15 +213,29 @@ export function SeriesChart(props: PointsProps | ModelProps) {
         });
         return segments.join('');
     };
-    /** The wash under a lone series' line, across its gaps. */
+    /** The wash under a lone series' line: one shape for each run of values, none across a gap. */
     const areaPath = (points: readonly (number | null)[]) => {
-        const at = points.flatMap((value, i) => (value === null || value === undefined ? [] : [[cx(i), sy(value)]]));
-        if (at.length < 2) {
-            return '';
-        }
-        const edge = at.map(([px, py]) => `L${px!.toFixed(1)},${py!.toFixed(1)}`).join('');
-        return `M${at[0]![0]!.toFixed(1)},${zero}${edge}L${at.at(-1)![0]!.toFixed(1)},${zero}Z`;
+        const runs: [number, number][][] = [[]];
+        points.forEach((value, i) => {
+            if (value === null || value === undefined) {
+                runs.push([]);
+            } else {
+                runs.at(-1)!.push([cx(i), sy(value)]);
+            }
+        });
+        return runs
+            .filter((run) => run.length > 1)
+            .map((run) => {
+                const edge = run.map(([px, py]) => `L${px.toFixed(1)},${py.toFixed(1)}`).join('');
+                return `M${run[0]![0].toFixed(1)},${zero}${edge}L${run.at(-1)![0].toFixed(1)},${zero}Z`;
+            })
+            .join('');
     };
+    /** Values with a gap on both sides: no line reaches them, so they get a dot. */
+    const isolated = (points: readonly (number | null)[]) =>
+        points.flatMap((value, i) =>
+            value === null || value === undefined || points[i - 1] != null || points[i + 1] != null ? [] : [i],
+        );
     const pick = (clientX: number, rect: DOMRect) => {
         const px = ((clientX - rect.left) / rect.width) * drawn;
         const i =
@@ -424,7 +438,24 @@ export function SeriesChart(props: PointsProps | ModelProps) {
                             y2={margin.top + inner.h}
                         />
                     )}
-                    {comparison && <path className="line comparison" d={linePath(comparison.values, false)} />}
+                    {comparison && (
+                        <>
+                            <path
+                                className="line comparison"
+                                d={linePath(comparison.values, false)}
+                                style={{ strokeDasharray: COMPARISON_DASH }}
+                            />
+                            {isolated(comparison.values).map((i) => (
+                                <circle
+                                    key={i}
+                                    className="lone comparison"
+                                    cx={cx(i)}
+                                    cy={sy(comparison.values[i]!)}
+                                    r={2.5}
+                                />
+                            ))}
+                        </>
+                    )}
                     {block && series.length === 1 && (
                         <path className="wash" d={areaPath(series[0]!.values)} style={{ fill: seriesStroke(0) }} />
                     )}
@@ -435,6 +466,19 @@ export function SeriesChart(props: PointsProps | ModelProps) {
                                 d={linePath(s.values, block)}
                                 style={block ? { stroke: seriesStroke(si), strokeDasharray: lineDash(si) } : undefined}
                             />
+                            {block &&
+                                isolated(s.values).map((i) =>
+                                    i === s.values.findLastIndex((value) => value !== null) ? null : (
+                                        <circle
+                                            key={`lone-${i}`}
+                                            className="lone"
+                                            cx={cx(i)}
+                                            cy={sy(s.values[i]!)}
+                                            r={2.5}
+                                            style={{ fill: seriesStroke(si) }}
+                                        />
+                                    ),
+                                )}
                             {block &&
                                 s.values.map((value, i) => {
                                     const previous = s.values[i - 1];
