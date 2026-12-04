@@ -114,12 +114,21 @@ let host: HTMLElement;
 let calls: Array<{ method: string; path: string; search: string; body?: Record<string, unknown> }>;
 type Reply = { status: number; body: unknown; raw?: string; headers?: Record<string, string> } | 'offline';
 let replies: Record<string, Reply[]>;
+/** Per route: answers held back until released. */
+let held: Record<string, Promise<void>>;
 
 const ROWS = '/api/data/datasets/d1/tables/deals';
 const rowPath = (n: number) => `${ROWS}/rows/${encodeURIComponent(JSON.stringify(`k${n}`))}`;
 
-function stubRoutes(patch: { list?: Partial<ViewListResponse>; rows?: ViewRow[] } = {}) {
+const settings = (keyType: string) => ({
+    schema: 1,
+    canEdit: true,
+    fields: FIELDS.map((f) => ({ ...f, type: f.isKey ? keyType : 'TEXT', kinds: [f.kind], version: 0 })),
+});
+
+function stubRoutes(patch: { list?: Partial<ViewListResponse>; rows?: ViewRow[]; keyType?: string } = {}) {
     calls = [];
+    held = {};
     const list: ViewListResponse = {
         schema: 1,
         dataset: { id: 'd1', name: 'Sales', spaceId: 's1', version: 1 },
@@ -135,6 +144,7 @@ function stubRoutes(patch: { list?: Partial<ViewListResponse>; rows?: ViewRow[] 
         [`GET ${ROWS}/views`]: [{ status: 200, body: list }],
         [`GET ${ROWS}/views/v1`]: [{ status: 200, body: definition }],
         [`POST ${ROWS}/views/v1/rows`]: [{ status: 200, body: page(patch.rows ?? [row(1), row(2)]) }],
+        [`GET ${ROWS}/fields`]: [{ status: 200, body: settings(patch.keyType ?? 'TEXT') }],
     };
     vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
         const url = new URL(input, 'http://app.test');
@@ -145,6 +155,7 @@ function stubRoutes(patch: { list?: Partial<ViewListResponse>; rows?: ViewRow[] 
             search: url.search,
             ...(init?.body ? { body: JSON.parse(String(init.body)) } : {}),
         });
+        await held[`${method} ${url.pathname}`];
         const queue = replies[`${method} ${url.pathname}`];
         const reply = (queue && queue.length > 1 ? queue.shift() : queue?.[0]) ?? { status: 200, body: { ok: true } };
         if (reply === 'offline') {
@@ -213,7 +224,20 @@ const patches = () => calls.filter((c) => c.method === 'PATCH');
 async function openView(patch?: Parameters<typeof stubRoutes>[0]) {
     stubRoutes(patch);
     render(<TableView datasetId="d1" table="deals" />);
-    await until(() => !!host.querySelector('tbody tr[data-key]'), 'rows');
+    await until(
+        () =>
+            !!host.querySelector('tbody tr[data-key]') ||
+            (patch?.rows?.length === 0 && !!host.textContent?.includes('No rows match')),
+        'rows',
+    );
+}
+/** Opens the new-row form and waits until it knows its keys' types. */
+async function openForm() {
+    click(host.querySelector('[data-part="new-row-button"]')!);
+    await until(() => !!document.querySelector('[data-slot="new-row"]'), 'the form');
+    const form = document.querySelector('[data-slot="new-row"]')!;
+    await until(() => button('Add row', form)?.disabled === false, 'the key types');
+    return form;
 }
 
 // The pure parts -----------------------------------------------------------------
@@ -497,9 +521,7 @@ it('puts an unsent edit back, and tries the same edit again, which a landed one 
 
 it('adds a row with its required fields and one create id, sent again unchanged when the answer was lost', async () => {
     await openView();
-    click(host.querySelector('[data-part="new-row-button"]')!);
-    await until(() => !!document.querySelector('[data-slot="new-row"]'), 'the form');
-    const form = document.querySelector('[data-slot="new-row"]')!;
+    const form = await openForm();
     const input = (label: string) =>
         form.querySelector<HTMLInputElement & HTMLSelectElement>(`[aria-label="${label}"]`)!;
     // The key and the editable fields; the required ones say so.
@@ -557,9 +579,7 @@ it('adds a row with its required fields and one create id, sent again unchanged 
     expect(calls.filter((c) => c.path === `${ROWS}/views/v1/rows`).length).toBe(2);
 
     // The next row is another create id.
-    click(host.querySelector('[data-part="new-row-button"]')!);
-    await until(() => !!document.querySelector('[data-slot="new-row"]'), 'the form again');
-    const again = document.querySelector('[data-slot="new-row"]')!;
+    const again = await openForm();
     type(again.querySelector<HTMLInputElement>('[aria-label="Id (required)"]')!, 'k10');
     type(again.querySelector<HTMLInputElement>('[aria-label="Title (required)"]')!, 'Next');
     replies[`POST ${ROWS}/rows`] = [{ status: 201, body: written(row(10)) }];
@@ -658,12 +678,11 @@ it('opens a cell by double click', async () => {
     expect(editor()).toBeNull();
 });
 
-it('types a plain key whose rows hold numbers as a number, and leaves a lone one for the server to number', async () => {
+it('types a plain INTEGER key as a number, and leaves a lone one for the server to number, even in an empty table', async () => {
     const numbered = (n: number) => ({ ...row(n), key: String(n), values: { ...row(n).values, id: n } });
-    await openView({ rows: [numbered(1), numbered(2)] });
-    click(host.querySelector('[data-part="new-row-button"]')!);
-    await until(() => !!document.querySelector('[data-slot="new-row"]'), 'the form');
-    const form = document.querySelector('[data-slot="new-row"]')!;
+    // An empty table: its key's type comes from the field settings, not from rows.
+    await openView({ rows: [], keyType: 'INTEGER' });
+    const form = await openForm();
     expect(form.querySelector('[data-field="id"]')!.textContent).toContain(
         'Leave it empty to number the row automatically.',
     );
@@ -675,9 +694,7 @@ it('types a plain key whose rows hold numbers as a number, and leaves a lone one
         title: 'Numbered',
     });
     await until(() => !document.querySelector('[data-slot="new-row"]'), 'closed');
-    click(host.querySelector('[data-part="new-row-button"]')!);
-    await until(() => !!document.querySelector('[data-slot="new-row"]'), 'the form again');
-    const again = document.querySelector('[data-slot="new-row"]')!;
+    const again = await openForm();
     type(again.querySelector<HTMLInputElement>('[aria-label="Id"]')!, '42');
     type(again.querySelector<HTMLInputElement>('[aria-label="Title (required)"]')!, 'Forty-two');
     click(button('Add row', again)!);
@@ -686,4 +703,49 @@ it('types a plain key whose rows hold numbers as a number, and leaves a lone one
         id: 42,
         title: 'Forty-two',
     });
+});
+
+it('sends nothing for a cell opened and left untouched, so a datetime keeps its seconds', async () => {
+    const at = field('at', { kind: 'datetime' });
+    stubRoutes({ rows: [row(1, { at: '2026-01-31T14:30:45.123Z' })] });
+    const shown = { ...page([row(1, { at: '2026-01-31T14:30:45.123Z' })]), fields: [at] };
+    replies[`POST ${ROWS}/views/v1/rows`] = [{ status: 200, body: shown }];
+    render(<TableView datasetId="d1" table="deals" />);
+    await until(() => !!host.querySelector('tbody tr[data-key]'), 'rows');
+    act(() => cellAt('0:0').focus());
+    key(cellAt('0:0'), 'Enter');
+    expect(editor()!.type).toBe('datetime-local');
+    key(editor()!, 'Enter');
+    key(cellAt('0:0'), 'Enter');
+    key(editor()!, 'Tab');
+    await settle();
+    expect(patches()).toEqual([]);
+});
+
+it('sends a row’s edits one after another, so an earlier answer never undoes a later edit', async () => {
+    await openView();
+    let release!: () => void;
+    held[`PATCH ${rowPath(1)}`] = new Promise((resolve) => (release = resolve));
+    replies[`PATCH ${rowPath(1)}`] = [
+        { status: 200, body: written(row(1, { title: 'First' })) },
+        { status: 200, body: written(row(1, { title: 'First', stage: 'won' })) },
+    ];
+    act(() => cellAt('0:0').focus());
+    key(cellAt('0:0'), 'Enter');
+    type(editor()!, 'First');
+    key(editor()!, 'Enter');
+    act(() => cellAt('0:1').focus());
+    key(cellAt('0:1'), 'Enter');
+    type(editor()!, 'won');
+    key(editor()!, 'Enter');
+    await settle();
+    // The second waits for the first's answer.
+    expect(patches()).toHaveLength(1);
+    expect([cellAt('0:0').textContent, cellAt('0:1').textContent]).toEqual(['First', 'Won']);
+    delete held[`PATCH ${rowPath(1)}`];
+    release();
+    await until(() => patches().length === 2, 'the second edit');
+    expect(patches()[1]!.body).toMatchObject({ field: 'stage', from: 'open', to: 'won' });
+    await until(() => !cellAt('0:1').hasAttribute('aria-busy'), 'both answered');
+    expect([cellAt('0:0').textContent, cellAt('0:1').textContent]).toEqual(['First', 'Won']);
 });

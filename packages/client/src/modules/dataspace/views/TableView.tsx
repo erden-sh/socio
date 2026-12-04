@@ -301,7 +301,8 @@ export const TableView = onDemand(
         const [exporting, setExporting] = useState(false);
         // What a screen reader hears of a row write (saved, beaten): a toast says the failures.
         const [said, setSaid] = useState('');
-        // Each cell's edits go to the server one after another, in the order they were made.
+        // Each row's edits go to the server one after another, in the order they were made: each
+        // answer is the whole row, so a later one is never overtaken by an earlier one.
         const cellChains = useRef(new Map<string, Promise<void>>());
         const mounted = useRef(true);
         useEffect(() => {
@@ -835,7 +836,7 @@ export const TableView = onDemand(
             const madeIn = session;
             showCell(key, field.field, to);
             countOut(id, 1, to);
-            const run = (cellChains.current.get(id) ?? Promise.resolve()).then(async () => {
+            const run = (cellChains.current.get(key) ?? Promise.resolve()).then(async () => {
                 const outcome =
                     madeIn === session
                         ? await sendCellEdit(datasetId, table, key, { field: field.field, from, to })
@@ -880,10 +881,10 @@ export const TableView = onDemand(
                 }
             });
             const tail = run.catch(() => undefined);
-            cellChains.current.set(id, tail);
+            cellChains.current.set(key, tail);
             void tail.then(() => {
-                if (cellChains.current.get(id) === tail) {
-                    cellChains.current.delete(id);
+                if (cellChains.current.get(key) === tail) {
+                    cellChains.current.delete(key);
                 }
             });
         };
@@ -1007,18 +1008,8 @@ export const TableView = onDemand(
                   pending,
               }
             : undefined;
-        // A plain key reads as text whatever its column; one whose rows hold numbers is typed
-        // and sent as a number (and, alone, may be left for the server to number).
-        const keyFields = fields.map((f) =>
-            f.isKey &&
-            f.kind === 'id' &&
-            rows?.rows.length &&
-            rows.rows.every((r) => typeof r.values[f.field] === 'number')
-                ? { ...f, fallback: 'number' }
-                : f,
-        );
         const formFields = newRowFields(
-            keyFields.filter((f) => !f.missing),
+            fields.filter((f) => !f.missing),
             (field) => cellEditable(field, list),
         );
         // Why a person who may write the dataset can't edit its rows here.
@@ -1233,7 +1224,7 @@ export const TableView = onDemand(
                         datasetId={datasetId}
                         table={table}
                         fields={formFields}
-                        allFields={keyFields}
+                        allFields={fields}
                         users={rows?.page.users ?? {}}
                         onCreated={(_answer, replayed) => rowAdded(replayed)}
                         onClose={() => setAddingRow(false)}

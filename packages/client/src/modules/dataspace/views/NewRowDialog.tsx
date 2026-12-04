@@ -2,8 +2,17 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
 import { readApiErrorBody } from '@socio/shared/api-error';
+import { baseColumnType } from '@socio/shared/dataset-query/kinds';
 import { specPath } from '@socio/shared/dataset-query/spec';
-import type { FieldDisplay, RowWritten, ViewUser, WriteCell } from '@socio/shared/dataset-views/contract';
+import {
+    fieldSettingsResponse,
+    viewRoutes,
+    type FieldDisplay,
+    type RowWritten,
+    type ViewUser,
+    type WriteCell,
+} from '@socio/shared/dataset-views/contract';
+import { DATASET_VIEWS_SCHEMA } from '@socio/shared/dataset-views/schema';
 
 import { useErrorText } from '../../../i18n/error-text';
 import { ApiError } from '../../../lib/api';
@@ -42,12 +51,36 @@ export function newRowFields(fields: readonly FieldDisplay[], editable: (field: 
  * made when the form opens and sent again with every try, so a try whose answer was lost and
  * is sent again adds nothing (the server answers the row it made).
  */
+/**
+ * The column types of a table's keys, from its field settings (`GET …/fields`, which everyone
+ * who reads the dataset may read): a view's fields carry kinds, not types. Undefined until read;
+ * empty when they can't be read.
+ */
+async function readKeyTypes(datasetId: string, table: string): Promise<Record<string, string>> {
+    try {
+        const response = await fetch(`${viewRoutes(datasetId, table).fields}?schema=${DATASET_VIEWS_SCHEMA}`);
+        const parsed = fieldSettingsResponse.safeParse(await response.json());
+        if (!response.ok || !parsed.success) {
+            return {};
+        }
+        return Object.fromEntries(parsed.data.fields.filter((f) => f.isKey).map((f) => [f.field, f.type]));
+    } catch {
+        return {};
+    }
+}
+
+/** A plain key (`kind: id`) reads as text whatever its column: an INTEGER one is typed and sent as a number. */
+const typedKey = (field: FieldDisplay, types: Record<string, string> | undefined) =>
+    field.isKey && field.kind === 'id' && types?.[field.field] && baseColumnType(types[field.field]!) === 'INTEGER'
+        ? { ...field, fallback: 'number' }
+        : field;
+
 export function NewRowDialog({
     open,
     datasetId,
     table,
-    fields,
-    allFields,
+    fields: shownFields,
+    allFields: tableFields,
     users,
     onCreated,
     onClose,
@@ -72,6 +105,10 @@ export function NewRowDialog({
     const [touched, setTouched] = useState<ReadonlySet<string>>(new Set());
     const [failure, setFailure] = useState<string>();
     const [busy, setBusy] = useState(false);
+    // The keys' column types, read when the form opens: a lone INTEGER key may be left out.
+    const [keyTypes, setKeyTypes] = useState<Record<string, string>>();
+    const fields = shownFields.map((f) => typedKey(f, keyTypes));
+    const allFields = tableFields.map((f) => typedKey(f, keyTypes));
     // One per row meant: kept through every try until the row is made.
     const createId = useRef('');
     useEffect(() => {
@@ -82,7 +119,14 @@ export function NewRowDialog({
             setFailure(undefined);
             setBusy(false);
             createId.current = newCreateId();
+            setKeyTypes(undefined);
+            let live = true;
+            void readKeyTypes(datasetId, table).then((types) => live && setKeyTypes(types));
+            return () => {
+                live = false;
+            };
         }
+        return undefined;
         // Each opening starts a new row; the fields as they are when it opens.
         // oxlint-disable-next-line react-hooks/exhaustive-deps -- reset only when the form opens
     }, [open]);
@@ -92,7 +136,7 @@ export function NewRowDialog({
 
     const submit = async (event: FormEvent) => {
         event.preventDefault();
-        if (busy) {
+        if (busy || !keyTypes) {
             return;
         }
         const values: Record<string, WriteCell> = {};
@@ -186,7 +230,7 @@ export function NewRowDialog({
                     </DialogHeader>
                     <fieldset
                         disabled={busy}
-                        aria-busy={busy || undefined}
+                        aria-busy={busy || !keyTypes || undefined}
                         className="grid max-h-[60vh] gap-3 overflow-y-auto"
                     >
                         {fields.map((field) => (
@@ -228,7 +272,7 @@ export function NewRowDialog({
                         <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
                             {t('dataspace.views:cancel')}
                         </Button>
-                        <Button type="submit" disabled={busy}>
+                        <Button type="submit" disabled={busy || !keyTypes}>
                             {t('dataspace.views:new-row.add')}
                         </Button>
                     </DialogFooter>

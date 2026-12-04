@@ -231,6 +231,9 @@ export function CellEditor({
     const [problem, setProblem] = useState<DraftProblem>();
     const box = useRef<HTMLDivElement>(null);
     const ended = useRef(false);
+    // Nothing typed or chosen: nothing is sent, whatever the editor shows (a datetime's input
+    // holds minutes only, so reading it back would drop the seconds it was stored with).
+    const touched = useRef(false);
     const latest = useRef({ draft, onEnd });
     latest.current = { draft, onEnd };
 
@@ -242,6 +245,11 @@ export function CellEditor({
         if (how === 'cancel') {
             ended.current = true;
             latest.current.onEnd({ move });
+            return;
+        }
+        if (!touched.current) {
+            ended.current = true;
+            latest.current.onEnd({ move, left: how === 'leave' || undefined });
             return;
         }
         const read = readDraft(latest.current.draft, field, zone, value);
@@ -292,6 +300,7 @@ export function CellEditor({
                 problem={problemText(problem)}
                 autoFocus
                 onDraft={(next) => {
+                    touched.current = true;
                     setProblem(undefined);
                     setDraft(next);
                 }}
