@@ -3270,6 +3270,8 @@ export interface EnglishResources {
         updater_unavailable: 'The updater is unreachable.';
         usage_hidden: 'Only this room’s admins see its use and limits.';
         wrong_variant: 'This code was made for another build of the app.';
+        file_too_large: 'Files can be at most {{max, number}} MB.';
+        unsupported_file: 'Datasets take PNG, JPEG, GIF and WebP images and PDFs.';
     };
     'errors.computers': {
         socio_not_found: 'Socio not found.';
@@ -3625,6 +3627,10 @@ export interface EnglishResources {
         plugin_token_data_only: 'A plugin’s data token reaches the data API only.';
         intake_token_rows_only: 'This intake token only adds rows: POST /api/data/datasets/{{dataset}}/tables/{{table}}/rows.';
         api_token_data_only: 'A data API token reaches the data API only.';
+        upload_rate: 'Too many uploads: at most {{max, number}} a minute. Wait a moment and try again.';
+        upload_format: "Upload the file's bytes as application/octet-stream with {{header}}: 1.";
+        dataset_file_not_found: 'No such file in this dataset.';
+        file_not_in_dataset: '"{{file}}" is not a file of “{{dataset}}”: a file field names only files uploaded to its dataset.';
     };
     'errors.docs': {
         query_too_long: 'Query too long.';

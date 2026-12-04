@@ -48,12 +48,19 @@ import { specPath } from '@socio/shared/dataset-query/spec';
 import { VIEW_NO_ACCESS, VIEW_NO_ACCESS_CODE } from '@socio/shared/dataset-view';
 import {
     VIEW_WRITE_CODES,
+    DATASET_UPLOADS_PER_MINUTE,
     fieldSettingsRequest,
+    peopleDirectoryQuery,
+    peopleLookupRequest,
+    type DatasetFileUploaded,
     type FieldConflict,
     type FieldSettingsResponse,
     type FieldSettingsSaved,
     type InvalidWrite,
     type OptionsInUse,
+    type PeopleDirectory,
+    type PeopleLookup,
+    type ViewFile,
     type WriteRefusal,
 } from '@socio/shared/dataset-views/contract';
 import {
@@ -64,7 +71,8 @@ import {
     type FieldColumn,
     type StoredFieldSetting,
 } from '@socio/shared/dataset-views/field-settings';
-import { DATASET_VIEWS_SCHEMA } from '@socio/shared/dataset-views/schema';
+import { cellItems } from '@socio/shared/dataset-views/format';
+import { DATASET_VIEWS_SCHEMA, answerSchema } from '@socio/shared/dataset-views/schema';
 import {
     ANALYTICAL_RETAIN_DAYS_MAX,
     type AnalyticalRetention,
@@ -137,6 +145,7 @@ import type {
     Dataset,
 } from './contract.js';
 import { DEFAULT_DATA_LIMITS, type DataLimits } from './contract.js';
+import { datasetFileName, datasetFilePath, datasetFileType, UploadRate } from './dataset-files.js';
 import { readProblems, tablesAfter } from './domain/plugin-needs.js';
 import type { DataSpaceRepositories, DatasetSettings, FieldSettingRow, PluginBinding } from './domain/repositories.js';
 import type { DatasetSizeDays } from './domain/size-days.js';
@@ -145,6 +154,7 @@ import { sqliteDataSpaceRepositories } from './infra/sqlite/index.js';
 import { ownedDataItems } from './infra/sqlite/ownership.js';
 import { SqliteDatasetSizeDays } from './infra/sqlite/size-days.js';
 import { IntakeTokens, type IntakeCardFiler, type IntakeTokenAuditLine } from './intake-tokens.js';
+import { directoryPage, lookupPeople, type ViewPerson } from './people-directory.js';
 import { QueryRunner } from './query-runner.js';
 import { isJsonArray } from './query-spec/duckdb.js';
 import { SpecRunner } from './query-spec/run.js';
@@ -531,12 +541,7 @@ export class DataSpace implements DataSpaceShape {
                 }
                 return answer;
             },
-            people: () =>
-                options.workspace.users().map((user) => ({
-                    id: user.id,
-                    name: user.name,
-                    active: !options.workspace.deactivated?.(user.id),
-                })),
+            people: () => this.viewPeople(),
             audit: (userId, datasetId, action, outcome, target, detail) =>
                 this.audit({ kind: 'user', userId }, action, outcome, {
                     datasetId,
@@ -545,6 +550,8 @@ export class DataSpace implements DataSpaceShape {
                 }),
             writeRow: (userId, id, write) => this.writeViewRow(userId, id, write),
             socio: (id) => !!options.workspace.dot(id),
+            datasetFiles: (id, ids) => this.repos.datasetFiles.within(id, ids),
+            fileMap: (id, ids) => this.datasetFileMap(id, ids),
             keyIsRowid: (id, table) => this.engine.keyIsRowid(this.datasetPath(this.row(id)!), table),
             cursorKey: Buffer.from(hkdfSync('sha256', legacy, 'socio', 'dataset view cursors v1', 32)),
         });
@@ -3242,6 +3249,220 @@ export class DataSpace implements DataSpaceShape {
     datasetVersion(userId: string, id: string): number {
         return this.readable(userId, id).updatedAt;
     }
+    /**
+     * The workspace's people as the dataset views name them (CB-451):
+     * everyone who has used it, deactivated people with `active: false`;
+     * never a service account or an id no person may have.
+     */
+    viewPeople(): ViewPerson[] {
+        const services = this.serviceAccountIds();
+        return this.options.workspace
+            .users()
+            .filter((user) => !nonPersonOwnerId(user.id) && !services.has(user.id))
+            .map((user) => ({ id: user.id, name: user.name, active: !this.options.workspace.deactivated?.(user.id) }));
+    }
+    /** Service accounts' user ids (`service_accounts`); none on a connection without the table (a stand-in). */
+    private serviceAccountIds(): Set<string> {
+        try {
+            return new Set(
+                (this.db.prepare('SELECT userId FROM service_accounts').all() as Array<{ userId: string }>).map(
+                    (row) => row.userId,
+                ),
+            );
+        } catch {
+            return new Set();
+        }
+    }
+    /**
+     * `GET /api/people` (CB-451): the active people of the workspace, by
+     * name, for a person field's picker; `q` searches names, `limit` and
+     * `cursor` page. Every signed-in member reads it.
+     */
+    peopleDirectory(query: Record<string, string | undefined>): PeopleDirectory {
+        const parsed = peopleDirectoryQuery.safeParse(query);
+        if (!parsed.success) {
+            throw new DataError('Invalid directory query.', 400, 'dataspace.invalid_request');
+        }
+        return directoryPage(this.viewPeople(), parsed.data, answerSchema(parsed.data.schema));
+    }
+    /**
+     * `POST /api/people/lookup` (CB-451): names for up to 500 ids,
+     * deactivated people included; `socio:<id>` for a company socio or
+     * one of the person's own. Unknown ids are left out.
+     */
+    peopleLookup(userId: string, raw: unknown): PeopleLookup {
+        const parsed = peopleLookupRequest.safeParse(raw);
+        if (!parsed.success) {
+            throw new ViewRefusal(400, {
+                error: parsed.error.issues[0]?.message ?? 'Invalid request.',
+                code: VIEW_WRITE_CODES.invalid,
+                problems: parsed.error.issues.map((issue) => ({
+                    path: specPath(issue.path as Array<string | number>),
+                    message: issue.message,
+                })),
+            } satisfies InvalidWrite);
+        }
+        const socioName = (id: string) => {
+            const dot = this.options.workspace.dot(id);
+            return dot && (dot.ownerId == null || dot.ownerId === userId) ? dot.name : undefined;
+        };
+        return {
+            schema: answerSchema(parsed.data.schema),
+            users: lookupPeople(this.viewPeople(), parsed.data.ids, socioName),
+        };
+    }
+    /** Uploads a minute per person into datasets (`DATASET_UPLOADS_PER_MINUTE`). */
+    private uploadRate = new UploadRate();
+    /**
+     * `POST /api/data/datasets/:id/files` (CB-451, section 5.7): one file
+     * into the dataset's attachment namespace, by a person who may write
+     * the dataset. Its type is its bytes' (`DATASET_FILE_TYPES`), its size
+     * at most `fileMaxBytes` (`body` reads no more), and it is stored with
+     * `putFile` under the owner's `datasets/<id>/files/`, under their
+     * quota, then recorded in `data_dataset_files`. Nothing is set in a
+     * row. Refused in order: 404 (can't read), 403 `read_only`, 429, then
+     * the bytes (413 `file_too_large`, 415 `unsupported_file`).
+     */
+    async uploadDatasetFile(
+        userId: string,
+        id: string,
+        input: { fileName: string | undefined; body: () => Promise<Uint8Array> },
+    ): Promise<DatasetFileUploaded> {
+        const row = this.readable(userId, id);
+        const actor = { kind: 'user' as const, userId };
+        if (!this.manages(userId, row) || this.liveWriter(row.id)) {
+            this.audit(actor, 'dataset_file_add', 'denied', { datasetId: row.id, target: row.name });
+            throw new ViewRefusal(403, {
+                error: `Only people who may write “${row.name}” add files to it.`,
+                code: VIEW_WRITE_CODES.readOnly,
+            });
+        }
+        if (!this.uploadRate.take(userId)) {
+            throw new DataError(
+                `Too many uploads: at most ${DATASET_UPLOADS_PER_MINUTE} a minute. Wait a moment and try again.`,
+                429,
+                'dataspace.upload_rate',
+                { max: DATASET_UPLOADS_PER_MINUTE },
+            );
+        }
+        const bytes = await input.body();
+        const type = datasetFileType(bytes);
+        if (!type) {
+            throw new DataError(
+                'Datasets take PNG, JPEG, GIF and WebP images and PDFs.',
+                415,
+                VIEW_WRITE_CODES.unsupportedFile,
+            );
+        }
+        const name = datasetFileName(input.fileName, type);
+        const stored = await this.putFile(actor, datasetFilePath(row.id, type), bytes, type, {
+            name,
+            create: true,
+            owner: row.ownerUserId,
+        });
+        const file = (await this.repos.files.at(row.ownerUserId, stored.path))!;
+        this.repos.datasetFiles.addNow({ datasetId: row.id, fileId: file.id, addedBy: userId, addedAt: Date.now() });
+        this.audit(actor, 'dataset_file_add', 'ok', {
+            ...(nonPersonOwnerId(row.ownerUserId) ? { area: row.ownerUserId } : {}),
+            datasetId: row.id,
+            target: row.name,
+            detail: `${type}, ${bytes.length} bytes`,
+        });
+        return {
+            schema: DATASET_VIEWS_SCHEMA,
+            file: { id: file.id, name, size: bytes.length, type, thumb: false },
+        };
+    }
+    /**
+     * A dataset's attachment's bytes (CB-451, section 5.7): only a file in
+     * the dataset's namespace, and only for a person who may read the
+     * dataset. A row naming it decides nothing. A file outside the
+     * namespace, deleted, or whose bytes are gone is the same 404.
+     */
+    async datasetFile(userId: string, id: string, fileId: string): Promise<{ name: string; data: Uint8Array }> {
+        const row = this.readable(userId, id);
+        const missing = () => new DataError('No such file in this dataset.', 404, 'dataspace.dataset_file_not_found');
+        const file = this.repos.datasetFiles.within(row.id, [fileId]).has(fileId)
+            ? this.fileRowById(fileId)
+            : undefined;
+        if (!file) {
+            throw missing();
+        }
+        try {
+            return { name: file.name ?? file.path.split('/').pop()!, data: await this.open(file) };
+        } catch (error) {
+            if (error instanceof DataError && error.status === 404) {
+                throw missing();
+            }
+            throw error;
+        }
+    }
+    /** The `files` map of ids in a dataset's namespace whose files are still there (a page's, a write's). */
+    datasetFileMap(datasetId: string, ids: readonly string[]): Record<string, ViewFile> {
+        const within = [...this.repos.datasetFiles.within(datasetId, ids)];
+        const files: Record<string, ViewFile> = {};
+        for (let at = 0; at < within.length; at += 500) {
+            const part = within.slice(at, at + 500);
+            const rows = this.db
+                .prepare(
+                    `SELECT id, name, path, size, mediaType FROM data_files WHERE id IN (${part.map(() => '?').join(', ')}) AND ${LIVE}`,
+                )
+                .all(...part) as Array<Pick<FileRow, 'id' | 'name' | 'path' | 'size' | 'mediaType'>>;
+            for (const file of rows) {
+                files[file.id] = {
+                    name: file.name ?? file.path.split('/').pop()!,
+                    size: Number(file.size),
+                    type: file.mediaType,
+                    thumb: false,
+                };
+            }
+        }
+        return files;
+    }
+    /**
+     * Refuses rows that set a `file` field to a file outside the dataset's
+     * attachment namespace (CB-451, section 5.7): an insert or upsert by a
+     * token, a plugin or a socio's tool, as a view's cell edit is. A raw
+     * SQL statement isn't read here; serving checks the namespace anyway.
+     */
+    private refuseForeignFiles(row: DatasetRow, table: string | undefined, rows: unknown) {
+        if (!table || !Array.isArray(rows) || !rows.length) {
+            return;
+        }
+        const fields = this.repos.fields
+            .forTable(row.id, table)
+            .filter((setting) => setting.kind === 'file')
+            .map((setting) => setting.columnName.toLowerCase());
+        if (!fields.length) {
+            return;
+        }
+        const ids = new Set<string>();
+        for (const values of rows) {
+            if (!values || typeof values !== 'object') {
+                continue;
+            }
+            for (const [column, value] of Object.entries(values as Record<string, unknown>)) {
+                if (fields.includes(column.toLowerCase())) {
+                    for (const item of cellItems(value)) {
+                        ids.add(String(item));
+                    }
+                }
+            }
+        }
+        if (!ids.size) {
+            return;
+        }
+        const within = this.repos.datasetFiles.within(row.id, [...ids]);
+        const foreign = [...ids].find((fileId) => !within.has(fileId));
+        if (foreign !== undefined) {
+            throw new DataError(
+                `"${foreign.slice(0, 80)}" is not a file of “${row.name}”: a file field names only files uploaded to its dataset.`,
+                400,
+                'dataspace.file_not_in_dataset',
+                { file: foreign.slice(0, 80), dataset: row.name },
+            );
+        }
+    }
     /** The workspace's people by name, to sort and name person fields (CB-451). */
     specPeople(): Array<{ id: string; name: string }> {
         return this.options.workspace.users().map((user) => ({ id: user.id, name: user.name }));
@@ -5004,6 +5225,11 @@ export class DataSpace implements DataSpaceShape {
         };
         refuseShared(row);
         this.refuseNonWriter(actor, row, 'batch');
+        for (const statement of statements) {
+            if ('op' in statement && (statement.op === 'insert' || statement.op === 'upsert')) {
+                this.refuseForeignFiles(row, statement.table, statement.rows);
+            }
+        }
         const owner = row.ownerUserId;
         // DELETE: a plugin on a dataset it writes (CB-451).
         // `resolve` gave it write access within its token: it is the dataset's writer.
@@ -5211,6 +5437,7 @@ export class DataSpace implements DataSpaceShape {
                         { max: this.limits.insertMaxRows },
                     );
                 }
+                this.refuseForeignFiles(row, write.table, rows);
                 result = this.engine.insert(
                     path,
                     write.table,
@@ -5776,7 +6003,7 @@ export class DataSpace implements DataSpaceShape {
         rawPath: string,
         data: Uint8Array,
         mediaType = 'application/octet-stream',
-        options: { name?: string; create?: boolean } = {},
+        options: { name?: string; create?: boolean; owner?: string } = {},
     ): Promise<DataFileView> {
         let path: string;
         if (actor.kind === 'user') {
@@ -5793,8 +6020,9 @@ export class DataSpace implements DataSpaceShape {
                 { max: Math.round(this.limits.fileMaxBytes / 1048576) },
             );
         }
-        // A shared computer's files are the socio's shared area (CB-224).
-        const userId = dataOwner(actor);
+        // A shared computer's files are the socio's shared area (CB-224);
+        // a dataset's attachment, its owner's (`uploadDatasetFile`).
+        const userId = (actor.kind === 'user' && options.owner) || dataOwner(actor);
         return this.exclusive(userId, async () => {
             const existing = await this.repos.files.at(userId, path);
             if (existing && options.create) {

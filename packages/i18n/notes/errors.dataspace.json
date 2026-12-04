@@ -311,5 +311,9 @@
     "data_token_invalid": "A mini app, plugin or integration called the data API with a data token that is unknown or has expired; the app gets a new one by itself. Seen by integrations and developers rather than people.",
     "plugin_token_data_only": "A plugin used its data token outside the data API. Seen by integrations and developers rather than people.",
     "intake_token_rows_only": "An intake token (which can only add rows to one table) was used for anything else. Keep the address as it is. {{dataset}}: the dataset's id; {{table}}: the table's name. Seen by integrations and developers rather than people.",
-    "api_token_data_only": "An admin's data API token was used outside the data API. Seen by integrations and developers rather than people."
+    "api_token_data_only": "An admin's data API token was used outside the data API. Seen by integrations and developers rather than people.",
+    "upload_rate": "Someone uploaded too many files to datasets within a minute, from a dataset view's file field. {{max}}: how many uploads a minute are allowed.",
+    "upload_format": "A file upload to a dataset was sent in the wrong format, which only a broken or outdated app does. {{header}}: the name of the HTTP header the app must send (keep it as is).",
+    "dataset_file_not_found": "A file in a dataset view's file field can't be opened: it was deleted, or it was never one of this dataset's files.",
+    "file_not_in_dataset": "A write to a dataset (by a socio, an integration or a plugin) put a file id into a file field that isn't one of the dataset's own uploaded files. {{file}}: the file id; {{dataset}}: the dataset's name."
 }

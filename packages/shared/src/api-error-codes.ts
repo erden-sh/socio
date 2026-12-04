@@ -42,6 +42,7 @@ export const EXISTING_ERROR_CODES = [
     'expect_changes', // dataspace/routes.ts
     'expired', // rooms/routes.ts
     'field_conflict', // dataspace/routes.ts, dataspace/space.ts
+    'file_too_large', // dataspace/routes.ts (the view contract, CB-451)
     'insufficient_scope', // agents/mcp.ts
     'invalid', // context/pin-routes.ts, dataspace/routes.ts, dataspace/space.ts, rooms/notice-routes.ts, rooms/routes.ts, rooms/telegram-routes.ts, updates/routes.ts
     'invalid_hostname', // domains/routes.ts
@@ -87,6 +88,7 @@ export const EXISTING_ERROR_CODES = [
     'too_many_rows', // dataspace/table-views.ts (the view contract, CB-451)
     'unavailable', // cloud/routes.ts
     'unknown_release', // updates/routes.ts
+    'unsupported_file', // dataspace/space.ts (the view contract, CB-451)
     'updater_unavailable', // updates/routes.ts
     'usage_hidden', // rooms/routes.ts
     'wrong_variant', // auth/better-auth.ts, auth/device-sign-in.ts

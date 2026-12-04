@@ -24,6 +24,12 @@ export interface PeopleCheck {
     socio(id: string): boolean;
 }
 
+/** What a write's values may name: people and socios, and the dataset's own files. */
+export interface WriteRefs extends PeopleCheck {
+    /** A file in the dataset's attachment namespace (`data_dataset_files`). */
+    file(id: string): boolean;
+}
+
 export type CellCheck = { ok: true; stored: unknown } | { ok: false; message: string };
 
 const SOCIO_PREFIX = 'socio:';
@@ -91,16 +97,11 @@ function listOf(value: unknown, what: string): Array<string | number> | string {
 
 /**
  * A value a person writes into a field: checked against its kind and
- * settings (an option id, an active person, a day), and the value stored.
- * Null clears a cell, except a NOT NULL column's. A file field takes no
- * file yet (uploads come with the attachments of build step 10), only null.
+ * settings (an option id, an active person, a day, a file of the
+ * dataset's), and the value stored. Null clears a cell, except a NOT
+ * NULL column's.
  */
-export function checkWriteCell(
-    field: FieldDisplay,
-    column: ColumnInfo,
-    value: unknown,
-    people: PeopleCheck,
-): CellCheck {
+export function checkWriteCell(field: FieldDisplay, column: ColumnInfo, value: unknown, people: WriteRefs): CellCheck {
     if (value === null) {
         return column.notNull ? fail(`"${field.label}" can’t be empty.`) : { ok: true, stored: null };
     }
@@ -192,8 +193,19 @@ export function checkWriteCell(
             const problem = items.map((id) => personProblem(id, field, people)).find(Boolean);
             return problem ? fail(problem) : { ok: true, stored: items };
         }
-        case 'file':
-            return fail('Files are added to a dataset with a later release; a file field can only be cleared now.');
+        case 'file': {
+            // One id, or a list of them: each a file uploaded to this dataset.
+            const items = typeof value === 'string' ? [value] : listOf(value, 'files');
+            if (typeof items === 'string') {
+                return fail(items);
+            }
+            const foreign = items.find((id) => typeof id !== 'string' || !id || !people.file(id));
+            return foreign === undefined
+                ? { ok: true, stored: value }
+                : fail(
+                      `"${String(foreign).slice(0, 80)}" is not a file of this dataset: upload it to the dataset first.`,
+                  );
+        }
         default:
             return fail(`"${field.label}" isn’t written in a view.`);
     }
@@ -281,7 +293,7 @@ const text = (value: unknown) => (typeof value === 'string' ? value : JSON.strin
  * A cell as a view's CSV export writes it, before `csvField` guards and
  * quotes it. Numbers of number kinds stay numbers; an option a field no
  * longer has, a person not in the workspace and a file are written as
- * their raw ids (files have no names before the attachments of step 10).
+ * their raw ids.
  */
 export function exportCell(value: unknown, field: FieldDisplay, ctx: ExportContext): string | number | boolean | null {
     if (value === null || value === undefined || isBlob(value)) {
