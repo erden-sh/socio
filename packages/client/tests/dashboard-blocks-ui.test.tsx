@@ -696,6 +696,76 @@ describe('tables', () => {
         );
     });
 
+    it('reloads an open row’s detail when the answer refreshes, and drops an older answer', async () => {
+        const answers: ((result: typeof westByCategory) => void)[] = [];
+        const load = vi.fn(() => new Promise<typeof westByCategory>((resolve) => answers.push(resolve)));
+        const table = (result: typeof salesByRegion) => (
+            <DataTable
+                title="Regions"
+                result={result}
+                label={{ column: 'region', label: 'Region' }}
+                columns={regionColumns.slice(0, 2)}
+                loadDetail={load}
+                expanded={['West']}
+            />
+        );
+        const view = render(table(salesByRegion));
+        await act(async () => undefined);
+        expect(load).toHaveBeenCalledOnce();
+        // The answer refreshes before the first detail arrives: the detail is asked for again.
+        render(table({ ...salesByRegion, rows: [...salesByRegion.rows] }));
+        await act(async () => undefined);
+        expect(load).toHaveBeenCalledTimes(2);
+        const fresh = (orders: number) => ({
+            ...westByCategory,
+            rows: westByCategory.rows.slice(0, 1).map((row) => ({ values: { ...row.values, orders } })),
+        });
+        await act(async () => answers[1]!(fresh(20)));
+        await act(async () => answers[0]!(fresh(10)));
+        const detail = [...view.querySelectorAll('tr[data-detail]')].map((row) => row.children[1]!.textContent);
+        expect(detail).toEqual(['20']);
+    });
+
+    it('keeps rows apart whose labels are empty, missing or repeated', async () => {
+        const load = vi.fn(() => Promise.resolve(westByCategory));
+        const columns = [
+            { name: 'region', kind: 'select', role: 'group' },
+            { name: 'channel', kind: 'select', role: 'group' },
+            { name: 'orders', measure: 'orders', kind: 'number', role: 'measure' },
+        ] as const;
+        const result = {
+            ...salesByRegion,
+            columns: [...columns],
+            rows: [
+                { values: { region: null, channel: 'Online', orders: 1 } },
+                { values: { region: '', channel: 'Online', orders: 2 } },
+                { values: { region: 'West', channel: 'Online', orders: 3 } },
+                { values: { region: 'West', channel: 'Store', orders: 4 } },
+            ],
+        };
+        const kept = vi.fn();
+        const view = render(
+            <DataTable
+                title="Regions"
+                result={result}
+                label={{ column: 'region', label: 'Region' }}
+                columns={[{ column: 'orders', label: 'Orders' }]}
+                loadDetail={load}
+                onExpandedChange={kept}
+            />,
+        );
+        const folds = view.querySelectorAll<HTMLButtonElement>('button.block-fold');
+        await act(async () => folds[0]!.click());
+        await act(async () => folds[2]!.click());
+        expect(kept).toHaveBeenLastCalledWith(['[null,"Online"]', '["West","Online"]']);
+        expect([...folds].map((fold) => fold.getAttribute('aria-expanded'))).toEqual([
+            'true',
+            'false',
+            'true',
+            'false',
+        ]);
+    });
+
     it('marks the partial row and shows unverified figures on their own row under the total', () => {
         const view = render(
             <DataTable

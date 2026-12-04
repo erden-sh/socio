@@ -52,7 +52,18 @@ export interface DataTableProps {
     id?: string;
 }
 
-const rowKey = (row: SpecRow, label: string) => row.key ?? String(row.values[label] ?? '');
+/**
+ * A row's key, as `expanded` holds it: the row's own key, else its grouping values as JSON
+ * (`["West"]`, `["West","Chairs"]`), so `null` and `""` and repeated labels stay apart.
+ */
+export function tableRowKey(result: Pick<TableResult, 'columns'>, row: SpecRow, label: string): string {
+    if (row.key !== undefined) {
+        return row.key;
+    }
+    const groups = result.columns.filter((column) => column.role === 'group' || column.role === 'time');
+    const names = groups.length ? groups.map((column) => column.name) : [label];
+    return JSON.stringify(names.map((name) => row.values[name] ?? null));
+}
 
 type Detail = { status: 'loading' } | { status: 'ready'; result: TableResult } | { status: 'error' };
 
@@ -70,23 +81,36 @@ export function DataTable(props: DataTableProps) {
     const words = useBlockWords();
     const { result, label, columns, loadDetail } = props;
     const expanded = props.expanded ?? own;
-    const requested = useRef(new Set<string>());
+    // The latest request for each open row; an answer to an older one is dropped.
+    const requests = useRef(new Map<string, number>());
+    const counter = useRef(0);
     const load = (row: SpecRow, key: string) => {
         if (!loadDetail) {
             return;
         }
-        requested.current.add(key);
+        const request = ++counter.current;
+        requests.current.set(key, request);
+        const settle = (detail: Detail) => {
+            if (requests.current.get(key) === request) {
+                setDetails((current) => ({ ...current, [key]: detail }));
+            }
+        };
         setDetails((current) => ({ ...current, [key]: { status: 'loading' } }));
         loadDetail(row).then(
-            (detail) => setDetails((current) => ({ ...current, [key]: { status: 'ready', result: detail } })),
-            () => setDetails((current) => ({ ...current, [key]: { status: 'error' } })),
+            (answer) => settle({ status: 'ready', result: answer }),
+            () => settle({ status: 'error' }),
         );
     };
-    // Rows the host kept open (across a refresh) load their detail too.
+    // A new answer (a refresh, other filters) makes every row's detail stale.
+    useEffect(() => {
+        requests.current.clear();
+        setDetails({});
+    }, [result]);
+    // Open rows load their detail: after a refresh, and the ones the host kept open.
     useEffect(() => {
         for (const row of result?.rows ?? []) {
-            const key = rowKey(row, label.column);
-            if (expanded.includes(key) && !requested.current.has(key)) {
+            const key = tableRowKey(result!, row, label.column);
+            if (expanded.includes(key) && !requests.current.has(key)) {
                 load(row, key);
             }
         }
@@ -103,7 +127,11 @@ export function DataTable(props: DataTableProps) {
         const next = open ? expanded.filter((k) => k !== key) : [...expanded, key];
         setOwn(next);
         props.onExpandedChange?.(next);
-        if (!open && details[key]?.status !== 'ready' && details[key]?.status !== 'loading') {
+        if (open) {
+            // Closed, its detail goes: opening it again asks afresh.
+            requests.current.delete(key);
+            setDetails(({ [key]: _closed, ...rest }) => rest);
+        } else if (!requests.current.has(key)) {
             load(row, key);
         }
     };
@@ -170,7 +198,7 @@ export function DataTable(props: DataTableProps) {
                         </thead>
                         <tbody>
                             {result.rows.map((row, index) => {
-                                const key = rowKey(row, label.column);
+                                const key = tableRowKey(result!, row, label.column);
                                 const open = expanded.includes(key);
                                 const detail = details[key];
                                 const detailId = `${regionId}-d${index}`;
