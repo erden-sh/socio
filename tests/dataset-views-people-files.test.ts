@@ -322,6 +322,39 @@ it('records an upload in a unit of work of its own, whatever another request rol
     expect((await f.alice(f.routes.file(uploaded.id))).status).toBe(200);
 });
 
+it('rechecks the dataset under its owner’s file lock: an upload paused across a transfer adds nothing', async () => {
+    const f = await fixture();
+    const space = f.platform.data;
+    const db = (space as unknown as { db: DatabaseSync }).db;
+    let send!: (bytes: Uint8Array) => void;
+    const body = new Promise<Uint8Array>((resolve) => (send = resolve));
+    // Alice's upload has passed its first checks and waits for its body.
+    const uploading = space.uploadDatasetFile('alice', f.dataset.id, { fileName: 'late.png', body: () => body }).then(
+        () => 'uploaded',
+        (error: { status?: number }) => error.status,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    // Meanwhile her data space moves to Bob.
+    const handle = await space.prepareTransfer({ from: 'alice', to: 'bob', fromName: 'Alice', toName: 'Bob' });
+    db.exec('BEGIN');
+    try {
+        handle.commit();
+        db.exec('COMMIT');
+    } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+    }
+    await handle.finish();
+    send(PNG);
+    expect(await uploading).toBe(404);
+    // Nothing was stored for either of them, nor added to the dataset.
+    const stored = db
+        .prepare("SELECT COUNT(*) AS n FROM data_files WHERE path LIKE 'datasets/%' AND deletedAt IS NULL")
+        .get() as { n: number };
+    expect(stored.n).toBe(0);
+    expect((db.prepare('SELECT COUNT(*) AS n FROM data_dataset_files').get() as { n: number }).n).toBe(0);
+});
+
 it('counts uploads a minute per person', () => {
     const rate = new UploadRate();
     for (let i = 0; i < DATASET_UPLOADS_PER_MINUTE; i++) {

@@ -707,6 +707,8 @@ export class DataSpace implements DataSpaceShape {
             { id: actor.apiToken.id, createdBy: actor.apiToken.createdBy },
             { dataset: row.name, table: input.table, key: input.key },
         );
+        // A file field names only the dataset's own attachments (CB-451).
+        this.refuseForeignFiles(row, input.table, input.rows);
         let result: ReturnType<DatasetEngine['insertNew']>;
         try {
             result = this.engine.insertNew(path, input.table, input.rows, this.room(row), input.key, {
@@ -3355,24 +3357,37 @@ export class DataSpace implements DataSpaceShape {
             );
         }
         const name = datasetFileName(input.fileName, type);
-        const stored = await this.putFile(actor, datasetFilePath(row.id, type), bytes, type, {
+        let fileId = '';
+        await this.putFile(actor, datasetFilePath(row.id, type), bytes, type, {
             name,
             create: true,
             owner: row.ownerUserId,
+            // As it is now, under the owner's file lock: while the body was
+            // read, the dataset may have been deleted, transferred to
+            // someone else, or the person's right to write it ended.
+            guard: () => {
+                const now = this.row(row.id);
+                if (!now || now.ownerUserId !== row.ownerUserId) {
+                    throw new DataError('Dataset not found.', 404, 'dataspace.dataset_not_found');
+                }
+                this.readable(userId, row.id);
+                if (!this.manages(userId, now) || this.liveWriter(now.id)) {
+                    throw new ViewRefusal(403, {
+                        error: `Only people who may write “${now.name}” add files to it.`,
+                        code: VIEW_WRITE_CODES.readOnly,
+                    });
+                }
+            },
+            register: async (id) => {
+                fileId = id;
+                await this.repos.datasetFiles.add({
+                    datasetId: row.id,
+                    fileId: id,
+                    addedBy: userId,
+                    addedAt: Date.now(),
+                });
+            },
         });
-        const file = (await this.repos.files.at(row.ownerUserId, stored.path))!;
-        try {
-            await this.repos.datasetFiles.add({
-                datasetId: row.id,
-                fileId: file.id,
-                addedBy: userId,
-                addedAt: Date.now(),
-            });
-        } catch (error) {
-            // Not in the namespace: the stored copy would only take up room.
-            await this.deleteFile(row.ownerUserId, stored.path, { by: SYSTEM }).catch(() => undefined);
-            throw error;
-        }
         this.audit(actor, 'dataset_file_add', 'ok', {
             ...(nonPersonOwnerId(row.ownerUserId) ? { area: row.ownerUserId } : {}),
             datasetId: row.id,
@@ -3381,7 +3396,7 @@ export class DataSpace implements DataSpaceShape {
         });
         return {
             schema: DATASET_VIEWS_SCHEMA,
-            file: { id: file.id, name, size: bytes.length, type, thumb: false },
+            file: { id: fileId, name, size: bytes.length, type, thumb: false },
         };
     }
     /**
@@ -6014,7 +6029,15 @@ export class DataSpace implements DataSpaceShape {
         rawPath: string,
         data: Uint8Array,
         mediaType = 'application/octet-stream',
-        options: { name?: string; create?: boolean; owner?: string } = {},
+        options: {
+            name?: string;
+            create?: boolean;
+            owner?: string;
+            /** Checked first, under the owner's file lock (which a transfer takes too); may throw. */
+            guard?: () => void;
+            /** Written with the file's row, in its unit of work: both or neither. */
+            register?: (fileId: string) => Promise<void>;
+        } = {},
     ): Promise<DataFileView> {
         let path: string;
         if (actor.kind === 'user') {
@@ -6035,6 +6058,7 @@ export class DataSpace implements DataSpaceShape {
         // a dataset's attachment, its owner's (`uploadDatasetFile`).
         const userId = (actor.kind === 'user' && options.owner) || dataOwner(actor);
         return this.exclusive(userId, async () => {
+            options.guard?.();
             const existing = await this.repos.files.at(userId, path);
             if (existing && options.create) {
                 throw new DataError(`There is a file at ${path} already.`, 409, 'dataspace.file_exists', { path });
@@ -6080,61 +6104,70 @@ export class DataSpace implements DataSpaceShape {
             const dotId = actor.kind === 'user' ? null : actor.dotId;
             // One unit of work (a savepoint of an open one): the version and
             // the file change together (CB-110). The bytes are stored already.
-            await sqliteData(this.db).uow.run(
-                async () => {
-                    if (existing && version) {
-                        await this.repos.files.insert({
-                            id: version.id,
-                            ownerUserId: userId,
-                            path: existing.path,
-                            size: existing.size,
-                            storedSize: version.sealed.length,
-                            mediaType: existing.mediaType,
-                            createdByDotId: existing.createdByDotId,
-                            createdAt: existing.createdAt,
-                            updatedAt: existing.updatedAt,
-                            storage: driver,
-                            name: existing.name,
-                            sealKey: this.box.currentKey,
-                            deletedAt: now,
-                            deletedBy: actor.kind === 'user' ? userId : byDot(actor.dotId),
-                            deletedWith: deletedWith('file', id),
-                        });
-                    }
-                    if (existing && !sealed) {
-                        await this.repos.files.retype(id, mediaType, name, now);
-                    } else if (existing) {
-                        await this.repos.files.replaceContent(
-                            id,
-                            {
+            try {
+                await sqliteData(this.db).uow.run(
+                    async () => {
+                        if (existing && version) {
+                            await this.repos.files.insert({
+                                id: version.id,
+                                ownerUserId: userId,
+                                path: existing.path,
+                                size: existing.size,
+                                storedSize: version.sealed.length,
+                                mediaType: existing.mediaType,
+                                createdByDotId: existing.createdByDotId,
+                                createdAt: existing.createdAt,
+                                updatedAt: existing.updatedAt,
+                                storage: driver,
+                                name: existing.name,
+                                sealKey: this.box.currentKey,
+                                deletedAt: now,
+                                deletedBy: actor.kind === 'user' ? userId : byDot(actor.dotId),
+                                deletedWith: deletedWith('file', id),
+                            });
+                        }
+                        if (existing && !sealed) {
+                            await this.repos.files.retype(id, mediaType, name, now);
+                        } else if (existing) {
+                            await this.repos.files.replaceContent(
+                                id,
+                                {
+                                    size: data.length,
+                                    storedSize: sealed!.length,
+                                    mediaType,
+                                    storage: driver,
+                                    sealKey: this.box.currentKey,
+                                },
+                                name,
+                                now,
+                            );
+                        } else {
+                            await this.repos.files.insert({
+                                id,
+                                ownerUserId: userId,
+                                path,
                                 size: data.length,
                                 storedSize: sealed!.length,
                                 mediaType,
+                                createdByDotId: dotId,
+                                createdAt: now,
+                                updatedAt: now,
                                 storage: driver,
+                                name,
                                 sealKey: this.box.currentKey,
-                            },
-                            name,
-                            now,
-                        );
-                    } else {
-                        await this.repos.files.insert({
-                            id,
-                            ownerUserId: userId,
-                            path,
-                            size: data.length,
-                            storedSize: sealed!.length,
-                            mediaType,
-                            createdByDotId: dotId,
-                            createdAt: now,
-                            updatedAt: now,
-                            storage: driver,
-                            name,
-                            sealKey: this.box.currentKey,
-                        });
-                    }
-                },
-                { label: 'save file', savepoint: true },
-            );
+                            });
+                        }
+                        await options.register?.(id);
+                    },
+                    { label: 'save file', savepoint: true },
+                );
+            } catch (error) {
+                // A new file whose row wasn't kept (its `register` refused): its bytes go too.
+                if (!existing && sealed) {
+                    await this.objects.delete(this.key(driver, userId, id)).catch(() => undefined);
+                }
+                throw error;
+            }
             // Replaced in the other store: its old copy goes (the version keeps
             // its bytes). Best effort: an unreachable store keeps a sealed copy
             // nothing refers to.
