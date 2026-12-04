@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DEACTIVATED_MESSAGE } from '@socio/shared/auth';
 
+import type { Words } from '../../src/i18n/words';
 import { type JarStore, memoryJarStore, openCookieJar } from '../../src/net/cookie-jar';
 import { AbortedError } from '../../src/net/errors';
 import {
@@ -29,6 +30,7 @@ import {
     UNREACHABLE,
     WRONG_CREDENTIALS,
 } from '../../src/net/sign-in-copy';
+import { en } from '../helpers/words';
 
 import {
     answer,
@@ -260,7 +262,7 @@ describe('signInWithPassword: each refusal, by its code, to the copy table', () 
         name: string;
         reply: () => Response;
         kind: SignInProblem['kind'];
-        copy: string;
+        copy: string | Words;
         action?: 'retry' | 'open-web';
     }> = [
         {
@@ -351,7 +353,11 @@ describe('signInWithPassword: each refusal, by its code, to the copy table', () 
             const result = await signIn(workspace({ signIn: reply }), { stagingStore: store });
             const problem = problemOf(result);
             expect(problem.kind).toBe(kind);
-            expect(signInCopy(problem)).toEqual({ message: copy, action });
+            const words = signInCopy(problem);
+            expect({ message: en(words.message), action: words.action }).toEqual({
+                message: typeof copy === 'string' ? copy : en(copy),
+                action,
+            });
             expect(JSON.stringify(result)).not.toContain(SERVER_TEXT);
             emptied(store);
         });
@@ -371,10 +377,8 @@ describe('signInWithPassword: each refusal, by its code, to the copy table', () 
             json(429, { error: 'Too many requests. Please try again later.' }, { headers: { 'X-Retry-After': '42' } });
         const problem = problemOf(await signIn(workspace({ signIn: reply })));
         expect(problem).toEqual({ kind: 'rate-limited', status: 429, code: null, retryAfterSeconds: 42 });
-        expect(signInCopy(problem)).toEqual({
-            message: 'Too many tries. Wait 42 seconds, then try again.',
-            action: 'retry',
-        });
+        expect(en(signInCopy(problem).message)).toBe('Too many tries. Wait 42 seconds, then try again.');
+        expect(signInCopy(problem).action).toBe('retry');
     });
 
     it('a 429 takes a proxy’s Retry-After in seconds, and says "a minute" with none it can read', async () => {
@@ -382,14 +386,14 @@ describe('signInWithPassword: each refusal, by its code, to the copy table', () 
             await signIn(workspace({ signIn: () => answer(429, { headers: { 'Retry-After': '90' } }) })),
         );
         expect(proxy).toMatchObject({ kind: 'rate-limited', retryAfterSeconds: 90 });
-        expect(signInCopy(proxy).message).toBe('Too many tries. Wait 2 minutes, then try again.');
+        expect(en(signInCopy(proxy).message)).toBe('Too many tries. Wait 2 minutes, then try again.');
         const dated = problemOf(
             await signIn(
                 workspace({ signIn: () => answer(429, { headers: { 'Retry-After': httpDate(T0 + 60_000) } }) }),
             ),
         );
         expect(dated).toMatchObject({ kind: 'rate-limited', retryAfterSeconds: null });
-        expect(signInCopy(dated).message).toBe('Too many tries. Wait a minute, then try again.');
+        expect(en(signInCopy(dated).message)).toBe('Too many tries. Wait a minute, then try again.');
     });
 
     it('no answer at all, offline or TLS, is unreachable', async () => {

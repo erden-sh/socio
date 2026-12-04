@@ -7,6 +7,8 @@ import { formatCode } from '@socio/shared/device-sign-in';
 import type { PendingCodeView } from '../data/code-flow';
 import type { StagedLogo } from '../data/logo';
 import type { SignInOutcome } from '../data/sign-in-flow';
+import { useSay } from '../i18n/use-t';
+import { gettingIn, type Words } from '../i18n/words';
 import {
     CODE_FIELD_HINT,
     CODE_REQUEST_GONE,
@@ -74,6 +76,7 @@ const hostOf = (origin: string) => {
 
 export function SignInCodeScreen({ route }: StaticScreenProps<SignInCodeParams>) {
     const params = route.params;
+    const say = useSay();
     const [phase, setPhase] = useState<Phase>('loading');
     const [pending, setPending] = useState<PendingCodeView | null>(null);
     /** The workspace a link's pending request named (no params), kept when the request goes. */
@@ -88,7 +91,7 @@ export function SignInCodeScreen({ route }: StaticScreenProps<SignInCodeParams>)
      * The last wrong code's line, under the boxes (the field's error, as the web's): the keyboard stays
      * up for the next try and would cover the screen's banner. It goes with the next key.
      */
-    const [wrongLine, setWrongLine] = useState<string | null>(null);
+    const [wrongLine, setWrongLine] = useState<Words | null>(null);
     const [busy, setBusy] = useState(false);
     const [shown, setShown] = useState<Shown | null>(null);
     const [now, setNow] = useState(() => Date.now());
@@ -198,6 +201,8 @@ export function SignInCodeScreen({ route }: StaticScreenProps<SignInCodeParams>)
     };
 
     const field = readCodeField(codeText);
+    /** What the boxes say is wrong: what was typed, else the last wrong code. */
+    const fieldError = field.hint ?? wrongLine;
 
     const signIn = async (typed: string) => {
         if (busy || origin === null || readCodeField(typed).code === null) {
@@ -216,7 +221,7 @@ export function SignInCodeScreen({ route }: StaticScreenProps<SignInCodeParams>)
             } else if (redeemed.kind === 'outcome') {
                 startOver = redeemed.startOver;
                 wrongCode = isWrongCode(redeemed.outcome);
-                next = await settle(redeemed.outcome, (problem) => codeRefusal(problem).line);
+                next = await settle(redeemed.outcome, say, (problem) => codeRefusal(problem).line);
             }
         } catch (error) {
             console.warn('[code] sign-in failed', error instanceof Error ? error.name : 'unknown');
@@ -240,7 +245,7 @@ export function SignInCodeScreen({ route }: StaticScreenProps<SignInCodeParams>)
             setWrongLine(codeWrongLine(wrong + 1));
             next = null;
         }
-        setShown(next !== null && next.line === '' ? null : next);
+        setShown(next?.line == null ? null : next);
     };
 
     // A whole code goes as soon as nothing else is going and the request is in hand, through the
@@ -294,22 +299,28 @@ export function SignInCodeScreen({ route }: StaticScreenProps<SignInCodeParams>)
     return (
         <Screen testID="sign-in-code-screen" centered edges={['right', 'bottom', 'left']}>
             <Text accessibilityRole="header" variant="heading" className="text-center">
-                {phase === 'code' ? codeStepTitle(channel) : name === '' ? 'Sign in' : `Sign in to ${name}`}
+                {say(
+                    phase === 'code'
+                        ? codeStepTitle(channel)
+                        : name === ''
+                          ? gettingIn('actions.sign-in')
+                          : gettingIn('code.title', { name }),
+                )}
             </Text>
             {origin === null ? null : (
                 <WorkspaceHost host={params?.host ?? hostOf(origin)} testID="sign-in-code-host" />
             )}
-            {phase === 'loading' ? <ActivityIndicator accessibilityLabel="Loading" /> : null}
+            {phase === 'loading' ? <ActivityIndicator accessibilityLabel={say(gettingIn('actions.loading'))} /> : null}
             {phase === 'gone' ? (
                 <Banner tone="error" testID="sign-in-code-gone">
-                    {CODE_REQUEST_GONE}
+                    {say(CODE_REQUEST_GONE)}
                 </Banner>
             ) : null}
             {phase === 'email' ? (
                 <>
                     <Field
-                        label="Email"
-                        hint={codeEmailHint(channel)}
+                        label={say(gettingIn('actions.email'))}
+                        hint={say(codeEmailHint(channel))}
                         value={email}
                         onChangeText={setEmail}
                         keyboardType="email-address"
@@ -323,7 +334,7 @@ export function SignInCodeScreen({ route }: StaticScreenProps<SignInCodeParams>)
                         testID="sign-in-code-email"
                     />
                     <Button
-                        label="Send code"
+                        label={say(gettingIn('code.send'))}
                         onPress={() => void send(email)}
                         busy={busy}
                         disabled={email.trim() === ''}
@@ -334,12 +345,12 @@ export function SignInCodeScreen({ route }: StaticScreenProps<SignInCodeParams>)
             {phase === 'code' && pending !== null ? (
                 <>
                     <Text variant="subheadline" tone="muted" className="text-center" testID="sign-in-code-sent">
-                        {codeSentLine(channel, pending.email)}
+                        {say(codeSentLine(channel, pending.email))}
                     </Text>
                     <CodeBoxes
-                        label="Code"
-                        hint={field.hint === null && wrongLine === null ? CODE_FIELD_HINT : undefined}
-                        error={field.hint ?? wrongLine ?? undefined}
+                        label={say(gettingIn('actions.code'))}
+                        hint={field.hint === null && wrongLine === null ? say(CODE_FIELD_HINT) : undefined}
+                        error={fieldError === null ? undefined : say(fieldError)}
                         value={codeText}
                         onChangeText={changeCode}
                         groups={SIGN_IN_CODE_GROUPS}
@@ -354,35 +365,35 @@ export function SignInCodeScreen({ route }: StaticScreenProps<SignInCodeParams>)
                         <View
                             className="flex-row items-center justify-center gap-2"
                             accessible
-                            accessibilityLabel="Signing in"
+                            accessibilityLabel={say(gettingIn('actions.signing-in'))}
                             accessibilityLiveRegion="polite"
                             testID="sign-in-code-busy"
                         >
                             <ActivityIndicator size="small" />
                             <Text variant="subheadline" tone="muted">
-                                Signing in…
+                                {say(gettingIn('actions.signing-in-now'))}
                             </Text>
                         </View>
                     ) : null}
                     <Button
                         variant="secondary"
-                        label={sendAgainLabel(waitSeconds)}
+                        label={say(sendAgainLabel(waitSeconds))}
                         onPress={() => void send(pending.email)}
                         disabled={busy || waitSeconds > 0}
                         testID="sign-in-code-again"
                     />
                     <Button
                         variant="ghost"
-                        label="Use another email"
+                        label={say(gettingIn('code.another-email'))}
                         onPress={anotherEmail}
                         disabled={busy}
                         testID="sign-in-code-another"
                     />
                 </>
             ) : null}
-            {shown === null ? null : (
+            {shown?.line == null ? null : (
                 <Banner tone="error" testID="sign-in-code-problem">
-                    {shown.line}
+                    {say(shown.line)}
                 </Banner>
             )}
             {shown?.detail == null ? null : (

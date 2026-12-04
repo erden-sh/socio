@@ -13,6 +13,7 @@ import {
     codeBoxMetrics,
     codeLength,
 } from '../../src/shell/code-boxes';
+import { en } from '../helpers/words';
 
 // The one-time code in boxes (CB-575, the web's shadcn/ui InputOTP): one hidden field holds the
 // code, cleaned as it is typed or pasted; the boxes draw it; a whole code signs in once, with no
@@ -34,7 +35,7 @@ describe('cleaning what is typed or pasted', () => {
         }
         // Symbols a code never uses are kept, so the screen can say why it isn't one.
         expect(cleanCode('abcd-efg0', 'letters')).toBe('ABCDEFG0');
-        expect(readCodeField(cleanCode('abcd-efg0', 'letters')).hint).toMatch(/never use 0, 1, I, L, O or U/);
+        expect(en(readCodeField(cleanCode('abcd-efg0', 'letters')).hint)).toMatch(/never use 0, 1, I, L, O or U/);
     });
 
     it('keeps only the digits of a numeric code, so "123 456" and "123-456" fill every box', () => {
@@ -152,7 +153,7 @@ describe('signing in on the last symbol or a paste, once', () => {
         const long = field();
         long.change('ABCD-EFGHJ');
         expect(long.sent).toEqual([]);
-        expect(readCodeField(long.text).hint).toBe('A code has 8 letters and digits.');
+        expect(en(readCodeField(long.text).hint)).toBe('A code has 8 letters and digits.');
     });
 });
 
@@ -175,7 +176,8 @@ describe('the sign-in code screen', () => {
 
     it('says a wrong code under the boxes, where the keyboard that stays up doesn’t cover it', () => {
         expect(screen).toMatch(/setWrongLine\(codeWrongLine\(wrong \+ 1\)\)/);
-        expect(screen).toContain('error={field.hint ?? wrongLine ?? undefined}');
+        expect(screen).toContain('const fieldError = field.hint ?? wrongLine;');
+        expect(screen).toContain('error={fieldError === null ? undefined : say(fieldError)}');
         // The next key takes it away.
         expect(screen).toMatch(/if \(text !== ''\) \{\s*setWrongLine\(null\);/);
     });

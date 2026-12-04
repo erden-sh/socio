@@ -1,3 +1,4 @@
 {
-    "product": "The product's name, a brand: usually keep it as is. Shown, for example, as the author of automatic comments and history entries on an issue."
+    "product": "The product's name, a brand: usually keep it as is. Shown, for example, as the author of automatic comments and history entries on an issue.",
+    "deactivated": "What a deactivated person sees when they try to sign in, in any app and by any way. Only an admin can reactivate an account."
 }

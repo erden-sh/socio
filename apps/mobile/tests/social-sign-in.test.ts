@@ -57,6 +57,7 @@ import {
 import { testAccountsIn, testIdToken } from '../src/net/social-test-token';
 
 import { kill, launch, phone, type Phone, sha256 } from './helpers/store';
+import { en } from './helpers/words';
 import {
     answer,
     cookieValue,
@@ -637,22 +638,22 @@ describe('signing in with Google or Apple', { timeout: 20_000 }, () => {
             const outcome = await signInWithSocial(request(provider, testAccount('ada-test')), deps(store, server));
             expect(outcome).toMatchObject({ kind: 'signed', outcome: { kind: 'problem', problem: { kind, code } } });
             const problem = (outcome as { outcome: Extract<SignInOutcome, { kind: 'problem' }> }).outcome.problem;
-            expect(socialSignInLine(provider, problem)).toBe(line(provider));
-            expect(socialSignInLine(provider, problem)).not.toContain('Server words');
+            expect(en(socialSignInLine(provider, problem))).toBe(en(line(provider)));
+            expect(en(socialSignInLine(provider, problem))).not.toContain('Server words');
             expect(await store.registry.list()).toEqual([]);
             await kill(store);
         }
     });
 
     it('the given words for not_linked and provider_unavailable', () => {
-        expect(notLinkedLine('google')).toBe(
+        expect(en(notLinkedLine('google'))).toBe(
             'No Socio account uses this Google account. Sign in another way, then link it in Settings → Account.',
         );
-        expect(notLinkedLine('apple')).toBe(
+        expect(en(notLinkedLine('apple'))).toBe(
             'No Socio account uses this Apple account. Sign in another way, then link it in Settings → Account.',
         );
-        expect(unavailableLine('google')).toBe("Google sign-in isn't available right now. Sign in another way.");
-        expect(unavailableLine('apple')).toBe("Apple sign-in isn't available right now. Sign in another way.");
+        expect(en(unavailableLine('google'))).toBe("Google sign-in isn't available right now. Sign in another way.");
+        expect(en(unavailableLine('apple'))).toBe("Apple sign-in isn't available right now. Sign in another way.");
     });
 
     it('an account nobody linked is not_linked: no email is ever matched', async () => {
@@ -678,7 +679,7 @@ describe('signing in with Google or Apple', { timeout: 20_000 }, () => {
             const outcome = await signInWithSocial(request('apple', testAccount('ada-test')), deps(store, server));
             expect(outcome.kind).toBe('start-refused');
             if (outcome.kind === 'start-refused') {
-                expect(socialProblemLine('apple', outcome.problem, 'signin')).toBe(line);
+                expect(en(socialProblemLine('apple', outcome.problem, 'signin'))).toBe(en(line));
             }
         }
     });
@@ -760,7 +761,7 @@ describe('linking and unlinking, signed in', () => {
             });
             expect(outcome.kind).toBe('refused');
             if (outcome.kind === 'refused') {
-                expect(socialProblemLine('google', outcome.problem, 'link')).toBe(line);
+                expect(en(socialProblemLine('google', outcome.problem, 'link'))).toBe(en(line));
             }
         }
     });
@@ -790,9 +791,9 @@ describe('linking and unlinking, signed in', () => {
         const done = await unlinkSocial(fetch, 'apple');
         expect(done).toMatchObject({ ok: false, problem: { kind: 'last-method', status: 409 } });
         if (!done.ok) {
-            expect(socialProblemLine('apple', done.problem, 'unlink')).toBe(LAST_METHOD);
+            expect(socialProblemLine('apple', done.problem, 'unlink')).toEqual(LAST_METHOD);
         }
-        expect(LAST_METHOD).toMatch(/^It's your only way to sign in/);
+        expect(en(LAST_METHOD)).toMatch(/^It's your only way to sign in/);
         expect(unlinkQuestion('apple')).toMatchObject({ title: 'Unlink Apple?', confirm: 'Unlink', cancel: 'Cancel' });
     });
 

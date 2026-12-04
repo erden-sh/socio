@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 
 import { type AddProblem, addByAddress } from '../data/first-screen';
+import { useSay } from '../i18n/use-t';
+import { gettingIn, type Words } from '../i18n/words';
 import { routeInVariant } from '../navigation/routes';
 import { ADDRESS_COPY } from '../net/first-screen';
 import { openKnown, probe, stage } from '../platform/add-workspace';
@@ -20,10 +22,11 @@ const TEST_BUILD = routeInVariant('Diagnostics', BUILD_VARIANT);
 
 export function WorkspaceAddressScreen() {
     const navigation = useNavigation();
+    const say = useSay();
     const [text, setText] = useState('');
     const [busy, setBusy] = useState(false);
     const [problem, setProblem] = useState<AddProblem | null>(null);
-    const [failure, setFailure] = useState<string | null>(null);
+    const [failure, setFailure] = useState<Words | null>(null);
     const controller = useRef<AbortController | null>(null);
 
     useEffect(() => () => controller.current?.abort(), []);
@@ -56,17 +59,17 @@ export function WorkspaceAddressScreen() {
                 <ToneTile tone="emerald" icon="globe" />
             </View>
             <Text accessibilityRole="header" variant="heading" className="text-center">
-                {ADDRESS_COPY.title}
+                {say(ADDRESS_COPY.title)}
             </Text>
             <Text variant="subheadline" tone="muted" className="text-center">
-                {ADDRESS_COPY.lead}
+                {say(ADDRESS_COPY.lead)}
             </Text>
             <Field
-                label={ADDRESS_COPY.label}
-                placeholder={ADDRESS_COPY.placeholder}
+                label={say(ADDRESS_COPY.label)}
+                placeholder={say(ADDRESS_COPY.placeholder)}
                 value={text}
                 onChangeText={setText}
-                error={problem?.line}
+                error={problem === null ? undefined : say(problem.line)}
                 keyboardType="url"
                 autoCapitalize="none"
                 autoCorrect={false}
@@ -82,9 +85,9 @@ export function WorkspaceAddressScreen() {
                     {problem.detail}
                 </Text>
             )}
-            {failure === null ? null : <Banner tone="error">{failure}</Banner>}
+            {failure === null ? null : <Banner tone="error">{say(failure)}</Banner>}
             <Button
-                label="Continue"
+                label={say(gettingIn('actions.continue'))}
                 onPress={() => void submit()}
                 busy={busy}
                 disabled={text.trim() === ''}

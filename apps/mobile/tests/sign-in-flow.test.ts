@@ -32,6 +32,7 @@ import {
 } from '../src/net';
 
 import { addWorkspace, launch, phone, type Phone, sha256 } from './helpers/store';
+import { en } from './helpers/words';
 import {
     answer,
     cookieValue,
@@ -329,7 +330,7 @@ describe('signing in, end to end', () => {
         if (result.ok) {
             throw new Error('Expected BANNED_USER.');
         }
-        expect(signInCopy(result.problem).message).toBe(DEACTIVATED_MESSAGE);
+        expect(en(signInCopy(result.problem).message)).toBe(DEACTIVATED_MESSAGE);
         const check = await checkPerson(store, ORIGIN, { kind: 'deactivated', email: 'ada@example.test' });
         expect(check).toEqual({ kind: 'deactivated', wipe: [ada.id] });
         for (const id of check.kind === 'deactivated' ? check.wipe : []) {
@@ -548,7 +549,7 @@ describe('signInAndCommit with the manifest and the install id', { timeout: 20_0
             problem: { kind: 'workspace-changed', status: null, code: null },
             wiped: [],
         });
-        expect(signInCopy(outcome.kind === 'problem' ? outcome.problem : (null as never)).message).toMatch(
+        expect(en(signInCopy(outcome.kind === 'problem' ? outcome.problem : (null as never)).message)).toMatch(
             /different workspace/,
         );
         // Only the manifest was asked: no password went.

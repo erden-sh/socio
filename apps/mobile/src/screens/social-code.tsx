@@ -4,6 +4,8 @@ import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, type TextInputInstance, View } from 'react-native';
 
 import type { SocialCodePending } from '../data/social-sign-in';
+import { useSay } from '../i18n/use-t';
+import { gettingIn, type Words } from '../i18n/words';
 import { routeInVariant } from '../navigation/routes';
 import { AbortedError } from '../net/errors';
 import type { SignInProblem } from '../net/sign-in';
@@ -32,7 +34,7 @@ import { dropSocialCode, heldSocialCode, resendHeldSocialCode, verifyHeldSocialC
 import { BUILD_VARIANT } from '../platform/variant';
 import { Banner, Button, CodeBoxes, Screen, Text } from '../ui';
 
-import { COMMIT_FAILED, settle } from './sign-in';
+import { COMMIT_FAILED, type Say, settle } from './sign-in';
 import { WorkspaceHost } from './workspace-host';
 
 // A Google or Apple sign-in's emailed code (CB-570, docs/specs/SOCIAL-SIGN-IN-EMAIL-CODE.md), from
@@ -57,7 +59,7 @@ export type SocialCodeParams = {
 const TEST_BUILD = routeInVariant('Diagnostics', BUILD_VARIANT);
 
 interface Shown {
-    readonly line: string;
+    readonly line: Words;
     readonly detail: string | null;
 }
 
@@ -78,7 +80,7 @@ type VerifyStep =
     | { readonly kind: 'shown'; readonly shown: Shown | null };
 
 /** Checks the code and settles what it signed in (the another-person question included). */
-async function verifyStep(code: string, signal: AbortSignal): Promise<VerifyStep> {
+async function verifyStep(code: string, signal: AbortSignal, say: Say): Promise<VerifyStep> {
     try {
         const outcome = await verifyHeldSocialCode(code, signal);
         if (outcome === null) {
@@ -89,10 +91,10 @@ async function verifyStep(code: string, signal: AbortSignal): Promise<VerifyStep
                 ? { kind: 'wrong' }
                 : { kind: 'refused', problem: outcome.problem };
         }
-        const settled = await settle(outcome);
+        const settled = await settle(outcome, say);
         return {
             kind: 'shown',
-            shown: settled === null || settled.line === '' ? null : { line: settled.line, detail: settled.detail },
+            shown: settled?.line == null ? null : { line: settled.line, detail: settled.detail },
         };
     } catch (error) {
         if (error instanceof AbortedError || signal.aborted) {
@@ -131,13 +133,14 @@ async function resendStep(signal: AbortSignal): Promise<ResendStep> {
 export function SocialCodeScreen({ route }: StaticScreenProps<SocialCodeParams>) {
     const { host } = route.params;
     const navigation = useNavigation();
+    const say = useSay();
     const [pending, setPending] = useState<SocialCodePending | null>(() => heldSocialCode());
     const [codeText, setCodeText] = useState('');
     const [verifying, setVerifying] = useState(false);
     const [sending, setSending] = useState(false);
     const [wrong, setWrong] = useState(0);
-    const [wrongLine, setWrongLine] = useState<string | null>(null);
-    const [notice, setNotice] = useState<string | null>(null);
+    const [wrongLine, setWrongLine] = useState<Words | null>(null);
+    const [notice, setNotice] = useState<Words | null>(null);
     const [shown, setShown] = useState<Shown | null>(() =>
         heldSocialCode() === null ? { line: SOCIAL_CODE_GONE, detail: null } : null,
     );
@@ -206,7 +209,7 @@ export function SocialCodeScreen({ route }: StaticScreenProps<SocialCodeParams>)
         setVerifying(true);
         setShown(null);
         setNotice(null);
-        const step = await verifyStep(code, own.signal);
+        const step = await verifyStep(code, own.signal, say);
         if (step.kind === 'aborted' || !mounted.current || own.signal.aborted) {
             return;
         }
@@ -287,25 +290,25 @@ export function SocialCodeScreen({ route }: StaticScreenProps<SocialCodeParams>)
     return (
         <Screen testID="social-code-screen" centered edges={['right', 'bottom', 'left']}>
             <Text accessibilityRole="header" variant="heading" className="text-center">
-                {SOCIAL_CODE_TITLE}
+                {say(SOCIAL_CODE_TITLE)}
             </Text>
             <WorkspaceHost host={host} testID="social-code-host" />
             {pending === null ? null : (
                 <>
                     <Text variant="subheadline" className="text-center" testID="social-code-sent">
-                        {socialCodeSentLine(pending.email)}
+                        {say(socialCodeSentLine(pending.email))}
                     </Text>
                     <Text variant="footnote" tone="muted" className="text-center" testID="social-code-why">
-                        {socialCodeWhyLine(pending.provider)}
+                        {say(socialCodeWhyLine(pending.provider))}
                     </Text>
                 </>
             )}
             {dead || pending === null ? null : (
                 <>
                     <CodeBoxes
-                        label="Code"
-                        hint={wrongLine === null ? SOCIAL_CODE_HINT : undefined}
-                        error={wrongLine ?? undefined}
+                        label={say(gettingIn('actions.code'))}
+                        hint={wrongLine === null ? say(SOCIAL_CODE_HINT) : undefined}
+                        error={wrongLine === null ? undefined : say(wrongLine)}
                         value={codeText}
                         onChangeText={changeCode}
                         groups={SOCIAL_CODE_GROUPS}
@@ -327,13 +330,13 @@ export function SocialCodeScreen({ route }: StaticScreenProps<SocialCodeParams>)
                         <View
                             className="flex-row items-center justify-center gap-2"
                             accessible
-                            accessibilityLabel="Signing in"
+                            accessibilityLabel={say(gettingIn('actions.signing-in'))}
                             accessibilityLiveRegion="polite"
                             testID="social-code-busy"
                         >
                             <ActivityIndicator size="small" />
                             <Text variant="subheadline" tone="muted">
-                                Signing in…
+                                {say(gettingIn('actions.signing-in-now'))}
                             </Text>
                         </View>
                     ) : null}
@@ -345,12 +348,12 @@ export function SocialCodeScreen({ route }: StaticScreenProps<SocialCodeParams>)
                             accessibilityLiveRegion="polite"
                             testID="social-code-notice"
                         >
-                            {notice}
+                            {say(notice)}
                         </Text>
                     )}
                     <Button
                         variant="secondary"
-                        label={sendNewCodeLabel(canResend ? resendWait : 0)}
+                        label={say(sendNewCodeLabel(canResend ? resendWait : 0))}
                         onPress={() => void resend()}
                         busy={sending}
                         disabled={busy || !canResend || resendWait > 0}
@@ -358,12 +361,12 @@ export function SocialCodeScreen({ route }: StaticScreenProps<SocialCodeParams>)
                     />
                     {canResend ? null : (
                         <Text variant="footnote" tone="muted" className="text-center" testID="social-code-no-more">
-                            {NO_MORE_CODES}
+                            {say(NO_MORE_CODES)}
                         </Text>
                     )}
                     <Button
                         variant="ghost"
-                        label={SIGN_IN_ANOTHER_WAY}
+                        label={say(SIGN_IN_ANOTHER_WAY)}
                         onPress={leave}
                         disabled={busy}
                         testID="social-code-another-way"
@@ -372,7 +375,7 @@ export function SocialCodeScreen({ route }: StaticScreenProps<SocialCodeParams>)
             )}
             {shown === null ? null : (
                 <Banner tone="error" testID="social-code-problem">
-                    {shown.line}
+                    {say(shown.line)}
                 </Banner>
             )}
             {shown?.detail == null ? null : (
@@ -380,7 +383,7 @@ export function SocialCodeScreen({ route }: StaticScreenProps<SocialCodeParams>)
                     {shown.detail}
                 </Text>
             )}
-            {dead ? <Button label={START_OVER} onPress={leave} testID="social-code-start-over" /> : null}
+            {dead ? <Button label={say(START_OVER)} onPress={leave} testID="social-code-start-over" /> : null}
         </Screen>
     );
 }

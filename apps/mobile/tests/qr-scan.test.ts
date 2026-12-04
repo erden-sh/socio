@@ -21,6 +21,8 @@ import {
     type ScanState,
 } from '../src/net/qr-scan';
 
+import { en } from './helpers/words';
+
 // Add workspace's QR scanner (CB-566): what a scanned code is on each link host the builds use, the
 // hand-off to the link handling a tap from outside goes through, and the camera permission's steps.
 
@@ -137,13 +139,15 @@ describe('the scanner’s hand-off', () => {
     it('refuses another code with its line and keeps reading: the same code is passed over, another is read', () => {
         const off = handOff();
         const refused = scanCode(SCANNING, 'https://example.com', PRODUCTION, off);
-        expect(refused).toEqual({ step: 'refused', data: 'https://example.com', line: 'This isn’t a Socio code.' });
+        expect(refused).toEqual({ step: 'refused', data: 'https://example.com', line: SCAN_COPY.notSocio });
+        expect(en(SCAN_COPY.notSocio)).toBe('This isn’t a Socio code.');
         expect(scanCode(refused, 'https://example.com', PRODUCTION, off)).toBe(refused);
         expect(scanCode(refused, device(PREVIEW), PRODUCTION, off)).toEqual({
             step: 'refused',
             data: device(PREVIEW),
-            line: 'This code is for another version of the Socio app.',
+            line: SCAN_COPY.otherBuild,
         });
+        expect(en(SCAN_COPY.otherBuild)).toBe('This code is for another version of the Socio app.');
         expect(off.close).not.toHaveBeenCalled();
         expect(off.open).not.toHaveBeenCalled();
         // A Socio code while a refusal shows opens at once.
@@ -211,12 +215,12 @@ describe('the camera permission', () => {
     });
 
     it('says why and what to do, in short words: “device”, never “phone”', () => {
-        for (const words of Object.values(SCAN_COPY)) {
+        for (const words of Object.values(SCAN_COPY).map((line) => en(line))) {
             expect(words).not.toMatch(/phone/i);
             expect(words.length).toBeLessThanOrEqual(90);
         }
-        expect(SCAN_COPY.notSocio).toBe('This isn’t a Socio code.');
-        expect(SCAN_COPY.tryAgain).toBe('Try again');
-        expect(SCAN_COPY.openSettings).toBe('Open Settings');
+        expect(en(SCAN_COPY.notSocio)).toBe('This isn’t a Socio code.');
+        expect(en(SCAN_COPY.tryAgain)).toBe('Try again');
+        expect(en(SCAN_COPY.openSettings)).toBe('Open Settings');
     });
 });

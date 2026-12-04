@@ -1,5 +1,6 @@
 import { Pressable, View } from 'react-native';
 
+import { useSay } from '../i18n/use-t';
 import { LEGAL_ROWS, LEGAL_SECTION, PRIVACY_FOOTER } from '../net/legal-links';
 import { openLegalPage } from '../platform/legal-links';
 import { AppSymbol, ROW_INSET, RowSeparator, Text } from '../ui';
@@ -44,18 +45,19 @@ export function LegalSection() {
 
 /** A small Privacy Policy link for the screens before sign-in. */
 export function PrivacyLink({ testID }: { testID: string }) {
+    const say = useSay();
     return (
         <Pressable
             testID={testID}
             accessibilityRole="link"
-            accessibilityLabel={PRIVACY_FOOTER.label}
-            accessibilityHint={PRIVACY_FOOTER.hint}
+            accessibilityLabel={say(PRIVACY_FOOTER.label)}
+            accessibilityHint={say(PRIVACY_FOOTER.hint)}
             onPress={() => openLegalPage(PRIVACY_FOOTER.href)}
             hitSlop={8}
             className="min-h-11 items-center justify-center px-3"
         >
             <Text variant="footnote" tone="muted" className="underline">
-                {PRIVACY_FOOTER.label}
+                {say(PRIVACY_FOOTER.label)}
             </Text>
         </Pressable>
     );

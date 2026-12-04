@@ -1,0 +1,18 @@
+/// <reference types="expo/types/metro-require" />
+
+// Every file of the app's namespaces under packages/i18n/locales, found by Metro as it bundles
+// (`require.context`, which Expo's Metro config allows), so a locale's file is in the next build as
+// soon as it is on main: a translation export's pull request changes only files under
+// packages/i18n/locales (the i18n guard), so it can't add an import here.
+//
+// Metro reads the call's arguments as written, so the directory and the filter are literals. The
+// filter names APP_NAMESPACES' files; tests/i18n/bundled.test.ts holds the two to each other. Under
+// Node, which has no require.context, the tests alias this file to
+// tests/helpers/locale-files.ts, which reads the same directory with this filter.
+
+/** The files, by Metro's keys: `./<locale>/<namespace>.json`. */
+export const LOCALE_FILES = require.context(
+    '../../../../packages/i18n/locales',
+    true,
+    /^\.\/[A-Za-z0-9-]+\/(common|app\.getting-in)\.json$/,
+);

@@ -4,6 +4,8 @@ import { Alert, View } from 'react-native';
 import type { SocialProvider, WorkspaceManifest } from '@socio/shared/device-sign-in';
 
 import type { SocialLinkOutcome } from '../data/social-sign-in';
+import { useSay } from '../i18n/use-t';
+import type { Words } from '../i18n/words';
 import { useWorkspaceScope } from '../live';
 import { routeInVariant } from '../navigation/routes';
 import type { AuthedFetch } from '../net/authed-fetch';
@@ -53,7 +55,7 @@ import { Section } from './shell-parts';
 const TEST_BUILD = routeInVariant('Diagnostics', BUILD_VARIANT);
 
 interface Problem {
-    readonly line: string;
+    readonly line: Words;
     readonly detail: string | null;
 }
 
@@ -138,6 +140,7 @@ async function unlinkNow(fetch: AuthedFetch, provider: SocialProvider, signal: A
 
 export function SignInMethodsSection() {
     const scope = useWorkspaceScope();
+    const say = useSay();
     const [manifest, setManifest] = useState<WorkspaceManifest | null>(null);
     const [links, setLinks] = useState<SocialLinksRead | null>(null);
     const [busy, setBusy] = useState<SocialProvider | null>(null);
@@ -243,7 +246,7 @@ export function SignInMethodsSection() {
             {problem === null ? null : (
                 <View className="gap-1 p-3">
                     <Banner tone="error" testID="settings-sign-in-methods-problem">
-                        {problem.line}
+                        {say(problem.line)}
                     </Banner>
                     {problem.detail === null ? null : (
                         <Text variant="footnote" tone="muted" testID="settings-sign-in-methods-detail">

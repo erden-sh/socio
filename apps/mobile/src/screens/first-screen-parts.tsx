@@ -1,6 +1,7 @@
 import { ActivityIndicator, Pressable, View } from 'react-native';
 
-import type { FirstScreenView, FirstScreenWay } from '../net/first-screen';
+import { useSay } from '../i18n/use-t';
+import { type FirstScreenView, type FirstScreenWay, wayLabel } from '../net/first-screen';
 import type { ToneName } from '../theme/theme';
 import { AppSymbol, Text, ToneTile } from '../ui';
 import { cx } from '../ui/cx';
@@ -20,14 +21,15 @@ const WAY_LOOK: Record<FirstScreenWay['id'], { readonly icon: SymbolName; readon
 };
 
 function WayRow({ way, first, onPress }: { way: FirstScreenWay; first: boolean; onPress: () => void }) {
+    const say = useSay();
     const look = WAY_LOOK[way.id];
     const body = (
         <>
             <ToneTile tone={look.tone} icon={look.icon} surface="card" />
             <View className="min-w-0 flex-1 gap-0.5">
-                <Text weight="medium">{way.title}</Text>
+                <Text weight="medium">{say(way.title)}</Text>
                 <Text variant="subheadline" tone="muted">
-                    {way.detail}
+                    {say(way.detail)}
                 </Text>
             </View>
         </>
@@ -37,7 +39,7 @@ function WayRow({ way, first, onPress }: { way: FirstScreenWay; first: boolean; 
             <View
                 testID={way.testID}
                 accessible
-                accessibilityLabel={`${way.title}. ${way.detail}`}
+                accessibilityLabel={say(wayLabel(way))}
                 className={cx('flex-row items-center gap-3 p-3', !first && 'border-t border-border')}
             >
                 {body}
@@ -48,8 +50,8 @@ function WayRow({ way, first, onPress }: { way: FirstScreenWay; first: boolean; 
         <Pressable
             testID={way.testID}
             accessibilityRole="button"
-            accessibilityLabel={way.title}
-            accessibilityHint={way.detail}
+            accessibilityLabel={say(way.title)}
+            accessibilityHint={say(way.detail)}
             onPress={onPress}
             className={cx('flex-row items-center gap-3 p-3 active:bg-accent', !first && 'border-t border-border')}
             style={{ minHeight: 56 }}
@@ -82,6 +84,7 @@ export function FirstScreenWays({
 }
 
 export function LinkCard({ link }: { link: NonNullable<FirstScreenView['link']> }) {
+    const say = useSay();
     return (
         <View
             testID="first-screen-link"
@@ -96,7 +99,7 @@ export function LinkCard({ link }: { link: NonNullable<FirstScreenView['link']> 
                     className="text-center"
                     testID="first-screen-link-line"
                 >
-                    {link.line}
+                    {say(link.line)}
                 </Text>
             </View>
             {link.detail === null ? null : (

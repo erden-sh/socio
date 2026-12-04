@@ -1,6 +1,7 @@
 import type { SignInMethods } from '@socio/shared/auth';
 import type { AppVariant, WorkspaceManifest } from '@socio/shared/device-sign-in';
 
+import type { Words } from '../i18n/words';
 import { deviceLinkAddress } from '../net/add-device';
 import { AbortedError } from '../net/errors';
 import type { WorkspaceLink } from '../net/first-screen';
@@ -27,7 +28,7 @@ export interface FoundWorkspace {
 }
 
 export interface AddProblem {
-    readonly line: string;
+    readonly line: Words;
     /** Test builds only: the answer's status and origin, or the refusal's kind. */
     readonly detail: string | null;
 }

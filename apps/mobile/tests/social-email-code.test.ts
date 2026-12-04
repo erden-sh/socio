@@ -57,6 +57,7 @@ import { testIdToken } from '../src/net/social-test-token';
 import { cleanCode, codeBoxes, codeBoxesValue, codeBoxMetrics } from '../src/shell/code-boxes';
 
 import { launch, phone, type Phone, sha256 } from './helpers/store';
+import { en, says } from './helpers/words';
 import {
     answer,
     cookieValue,
@@ -363,7 +364,7 @@ describe('the 202 email_code_sent', () => {
         // No session check followed, and nothing was committed.
         expect(server.fetch.calls.some((call) => call.url.endsWith(SESSION_PATH))).toBe(false);
         expect(await store.registry.list()).toEqual([]);
-        expect(socialCodeSentLine(pending.email)).toBe(
+        expect(en(socialCodeSentLine(pending.email))).toBe(
             'We sent a code to the email on your account, a•••@example.test.',
         );
     });
@@ -400,8 +401,8 @@ describe('the code', { timeout: 20_000 }, () => {
             kinds.push(outcome.kind === 'problem' ? outcome.problem.kind : outcome.kind);
         }
         expect(kinds).toEqual(['code-invalid', 'code-invalid', 'code-invalid', 'code-invalid', 'code-expired']);
-        expect(socialCodeWrongLine(1)).toBe('That code isn’t right. 4 tries left.');
-        expect(socialCodeWrongLine(4)).toBe('That code isn’t right. 1 try left.');
+        expect(en(socialCodeWrongLine(1))).toBe('That code isn’t right. 4 tries left.');
+        expect(en(socialCodeWrongLine(4))).toBe('That code isn’t right. 1 try left.');
     });
 
     it.each([
@@ -417,7 +418,11 @@ describe('the code', { timeout: 20_000 }, () => {
         const outcome = await verifySocialEmailCode(pending, '123456', deps(store, server));
         expect(outcome).toMatchObject({ kind: 'problem', problem: { kind, code } });
         if (outcome.kind === 'problem') {
-            expect(socialCodeRefusal('google', outcome.problem)).toEqual({ line, dead, waitSeconds: null });
+            expect(socialCodeRefusal('google', outcome.problem)).toEqual({
+                line: says(en(line)),
+                dead,
+                waitSeconds: null,
+            });
         }
         expect(await store.registry.list()).toEqual([]);
     });
@@ -497,7 +502,7 @@ describe('a new code', { timeout: 20_000 }, () => {
         expect(waited).toMatchObject({ kind: 'refused', problem: { kind: 'rate-limited', retryAfterSeconds: 600 } });
         if (waited.kind === 'refused') {
             expect(socialCodeRefusal('google', waited.problem)).toEqual({
-                line: 'Too many tries. Wait 10 minutes, then try again.',
+                line: says('Too many tries. Wait 10 minutes, then try again.'),
                 dead: false,
                 waitSeconds: 600,
             });
@@ -516,10 +521,10 @@ describe('a new code', { timeout: 20_000 }, () => {
         expect(socialResendSeconds(T0, T0 + 30_000)).toBe(0);
         // A clock that went back waits the whole 30 s.
         expect(socialResendSeconds(T0, T0 - 1_000)).toBe(30);
-        expect(sendNewCodeLabel(25)).toBe('Send a new code in 25 s');
-        expect(sendNewCodeLabel(0)).toBe('Send a new code');
+        expect(en(sendNewCodeLabel(25))).toBe('Send a new code in 25 s');
+        expect(en(sendNewCodeLabel(0))).toBe('Send a new code');
         expect([1, 2, 3].map(socialCanResend)).toEqual([true, true, false]);
-        expect(NEW_CODE_SENT).toContain('new code');
+        expect(en(NEW_CODE_SENT)).toContain('new code');
     });
 });
 

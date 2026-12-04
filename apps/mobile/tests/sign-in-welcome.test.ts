@@ -11,6 +11,8 @@ import {
     welcomeLine,
 } from '../src/net/sign-in-copy';
 
+import { en } from './helpers/words';
+
 // From the 2026-11-18 parity audit (the owner, 2026-11-18): SignIn's header is the
 // web's, a large Local over "Welcome back." and "Sign in to <workspace>.", while the
 // ways in under it stay the app's own. Read as source: the screen
@@ -31,10 +33,10 @@ describe('the sign-in header', () => {
         ) as Record<string, string>;
         expect(words.welcome).toBe('Welcome back.');
         expect(words['sign-in-to']).toBe('Sign in to {{name}}.');
-        expect(WELCOME_HEADLINE).toBe('Welcome back.');
-        expect(welcomeLine('Workspace A')).toBe('Sign in to Workspace A.');
-        expect(screen).toContain('{WELCOME_HEADLINE}');
-        expect(screen).toContain('{welcomeLine(name)}');
+        expect(en(WELCOME_HEADLINE)).toBe('Welcome back.');
+        expect(en(welcomeLine('Workspace A'))).toBe('Sign in to Workspace A.');
+        expect(screen).toContain('{say(WELCOME_HEADLINE)}');
+        expect(screen).toContain('{say(welcomeLine(name))}');
         expect(screen).not.toContain('`Sign in to ${name}`');
     });
 
@@ -86,11 +88,11 @@ describe('the sheet’s button', () => {
     ) as Record<string, string>;
 
     it('says the web’s passkey words when the workspace has passkeys, else SSO', () => {
-        expect(SHEET_PASSKEY_LABEL).toBe(words.passkey);
-        expect(sheetButtonLabel({ passkey: true })).toBe('Sign in with a passkey');
+        expect(en(SHEET_PASSKEY_LABEL)).toBe(words.passkey);
+        expect(en(sheetButtonLabel({ passkey: true }))).toBe('Sign in with a passkey');
         expect(sheetButtonLabel({ passkey: false })).toBe(SHEET_SSO_LABEL);
         expect(sheetButtonLabel(null)).toBe(SHEET_SSO_LABEL);
-        expect(screen).toContain('label={sheetButtonLabel(manifest?.methods)}');
+        expect(screen).toContain('label={say(sheetButtonLabel(manifest?.methods))}');
         expect(screen).not.toContain('label="Continue"');
     });
 
@@ -118,7 +120,8 @@ describe('the sheet’s button', () => {
     it('has one "or", between the buttons and the password form', () => {
         expect(screen).not.toContain('or sign in with your password');
         expect(screen).not.toContain('sign-in-social-or');
-        expect(screen.match(/^\s+or$/gm)).toHaveLength(1);
+        expect(screen.match(/\{say\(gettingIn\('sign-in\.or'\)\)\}/g)).toHaveLength(1);
+        expect(en({ key: 'app.getting-in:sign-in.or' })).toBe('or');
         expect(screen).toContain('{buttonsAbove && password ? (');
         expect(screen).toContain('const buttonsAbove = sheet || social.length > 0 || channel !== null;');
     });

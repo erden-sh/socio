@@ -1,4 +1,3 @@
-import { DEACTIVATED_MESSAGE } from '@socio/shared/auth';
 import {
     type AppVariant,
     DEVICE_AUTH_PATH,
@@ -9,6 +8,8 @@ import {
     parseAppLink,
 } from '@socio/shared/device-sign-in';
 
+import { gettingIn, waitValues, type Words } from '../i18n/words';
+
 import { type AddressCheck, addressRules, checkAddress, LOCAL_HTTP_HOSTS } from './address';
 import { createAuthedFetch } from './authed-fetch';
 import { memoryJarStore, openCookieJar } from './cookie-jar';
@@ -16,7 +17,7 @@ import { AbortedError, NetworkError } from './errors';
 import type { FetchFunction } from './fetch-function';
 import { readJson, readText } from './read-body';
 import type { SignInProblem } from './sign-in';
-import { SERVER_ERROR, UNREACHABLE, waitText, WORKSPACE_CHANGED } from './sign-in-copy';
+import { DEACTIVATED, SERVER_ERROR, UNREACHABLE, WORKSPACE_CHANGED } from './sign-in-copy';
 
 // Add a device, on the new device, the parts with no React Native: the QR code's link read back,
 // the claim, and the words and view models the AddDevice screen draws from. src/data/add-device.ts
@@ -256,82 +257,93 @@ function onlyAbort(error: unknown): void {
 }
 
 // ---------------------------------------------------------------------------
-// The words: "Add a device", never "phone"; nothing about phone numbers.
+// The words: "Add a device", never "phone"; nothing about phone numbers. Keys of `app.getting-in`
+// (words.ts), which the screen says.
 
 /** The title before the claim and over the digits: what this screen does, never a question. */
-export const ADD_DEVICE_TITLE = 'Sign in on this device';
+export const ADD_DEVICE_TITLE = gettingIn('add-device.title');
 /** The first step's line: what Continue does. */
-export const ADD_DEVICE_LINE = 'Continue shows a code here. You type it on your computer to sign in.';
+export const ADD_DEVICE_LINE = gettingIn('add-device.line');
 /** Over the digits. */
-export const DIGITS_INSTRUCTION = 'On your computer, type this code';
+export const DIGITS_INSTRUCTION = gettingIn('add-device.instruction');
 /** Under the code while polls get an answer and the computer hasn't confirmed. */
-export const WAITING_LINE = 'Waiting for your computer…';
+export const WAITING_LINE = gettingIn('add-device.waiting');
 /** The claim ran out, by this device's clock or the server's answer. */
-export const EXPIRED_TITLE = 'This code expired';
+export const EXPIRED_TITLE = gettingIn('add-device.expired-title');
 /** How to start again: a new QR code from the computer (a used one is refused). */
-export const START_AGAIN_LINE =
-    'To try again, choose Add a device on your computer, then scan the new QR code with this device’s camera.';
+export const START_AGAIN_LINE = gettingIn('add-device.start-again');
 /** Any other end: a refusal before or after the claim. Its line says what happened. */
-export const NOT_SIGNED_IN_TITLE = 'Couldn’t sign in';
+export const NOT_SIGNED_IN_TITLE = gettingIn('add-device.not-signed-in-title');
 /** The countdown's last seconds: the bar and its words turn to the warning color. */
 export const URGENT_SECONDS = 20;
 
 /** Someone else's copy of the workspace is on this device: Cancel is the default. */
 export const otherAccountQuestion = (workspace: string, current: string | null, next: string) =>
     current === null
-        ? `This device is signed in to ${workspace} as someone else. Sign in as ${next} instead?`
-        : `This device is signed in to ${workspace} as ${current}. Sign in as ${next} instead?`;
+        ? gettingIn('add-device.other-question', { context: 'unknown', workspace, next })
+        : gettingIn('add-device.other-question', { workspace, current, next });
 
 /** Under the other-account question: what signing in as the other person deletes. */
-export function otherAccountLine(unsent: number | null): string {
-    const removed = 'Their copy of this workspace will be removed from this device.';
+export function otherAccountLine(unsent: number | null): Words {
     if (unsent === null) {
-        return `${removed} Anything they haven't sent yet will be deleted.`;
+        return gettingIn('add-device.other-line.uncounted');
     }
     if (unsent === 0) {
-        return `${removed} Nothing of theirs is waiting to be sent.`;
+        return gettingIn('add-device.other-line.none');
     }
-    return `${removed} ${unsent === 1 ? '1 unsent item' : `${unsent} unsent items`} will be deleted.`;
+    return gettingIn('add-device.other-line.unsent', { count: unsent });
 }
+
+/** "Sign in as <email>": the other-account question's going-on. */
+export const switchAccountLabel = (email: string) => gettingIn('add-device.switch', { email });
 
 /** The 6 digits as shown: two groups of three. */
 export const shownDigits = (digits: string) => `${digits.slice(0, 3)} ${digits.slice(3)}`;
 
 /** What a screen reader says for the code: each digit on its own, a pause between the groups. */
 export const digitsLabel = (digits: string) =>
-    `Code: ${digits.slice(0, 3).split('').join(' ')}, ${digits.slice(3).split('').join(' ')}`;
+    gettingIn('add-device.digits-label', {
+        first: digits.slice(0, 3).split('').join(' '),
+        second: digits.slice(3).split('').join(' '),
+    });
 
 /** Who this device signs in as, on one quiet line: "Ada · ada@example.com", or the email alone. */
 export const accountLine = (account: { readonly name: string; readonly email: string }) =>
-    account.name.trim() === '' ? account.email : `${account.name.trim()} · ${account.email}`;
+    account.name.trim() === ''
+        ? gettingIn('add-device.account', { context: 'email', email: account.email })
+        : gettingIn('add-device.account', { name: account.name.trim(), email: account.email });
 
 /** The same, as a screen reader says it. */
 export const accountLabel = (account: { readonly name: string; readonly email: string }) =>
     account.name.trim() === ''
-        ? `Signing in as ${account.email}`
-        : `Signing in as ${account.name.trim()}, ${account.email}`;
+        ? gettingIn('add-device.account-label', { context: 'email', email: account.email })
+        : gettingIn('add-device.account-label', { name: account.name.trim(), email: account.email });
 
 /** Whole seconds left of the claim, 0 once it ended. */
 export function secondsLeft(deadline: number, now: number): number {
     return Math.max(0, Math.ceil((deadline - now) / 1000));
 }
 
-/** "Expires in 1:42". */
-export function countdownLabel(seconds: number): string {
+/** "Expires in 1:42": minutes and seconds as a clock reads them. */
+export function countdownLabel(seconds: number): Words {
     const minutes = Math.floor(seconds / 60);
     const rest = seconds % 60;
-    return `Expires in ${minutes}:${String(rest).padStart(2, '0')}`;
+    return gettingIn('add-device.countdown', { clock: `${minutes}:${String(rest).padStart(2, '0')}` });
 }
 
-/** "Expires in 1 minute 42 seconds", as a screen reader says it. */
-export function countdownSpoken(seconds: number): string {
+/** "Expires in 1 minute 42 seconds", as a screen reader says it: the units in full, by plurals. */
+export function countdownSpoken(seconds: number): Words {
     const minutes = Math.floor(seconds / 60);
     const rest = seconds % 60;
-    const parts = [
-        ...(minutes > 0 ? [`${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`] : []),
-        ...(rest > 0 || minutes === 0 ? [`${rest} ${rest === 1 ? 'second' : 'seconds'}`] : []),
-    ];
-    return `Expires in ${parts.join(' ')}`;
+    const minuteWords = gettingIn('add-device.spoken-minutes', { count: minutes });
+    const secondWords = gettingIn('add-device.spoken-seconds', { count: rest });
+    const time =
+        minutes === 0
+            ? secondWords
+            : rest === 0
+              ? minuteWords
+              : gettingIn('add-device.spoken-both', { minutes: minuteWords, seconds: secondWords });
+    return gettingIn('add-device.countdown-spoken', { time });
 }
 
 /** The claim's time left: the bar's fill, its words, and whether it is nearly out. */
@@ -339,8 +351,8 @@ export interface Countdown {
     readonly seconds: number;
     /** What is left of the claim's 2 minutes, from 1 down to 0. */
     readonly fraction: number;
-    readonly label: string;
-    readonly spoken: string;
+    readonly label: Words;
+    readonly spoken: Words;
     readonly urgent: boolean;
 }
 
@@ -365,15 +377,15 @@ export type DigitsLook =
     | {
           readonly kind: 'code';
           readonly shown: string;
-          readonly label: string;
-          readonly account: string;
-          readonly accountLabel: string;
+          readonly label: Words;
+          readonly account: Words;
+          readonly accountLabel: Words;
           readonly countdown: Countdown;
           readonly status:
-              | { readonly kind: 'waiting'; readonly line: string }
-              | { readonly kind: 'offline'; readonly line: string };
+              | { readonly kind: 'waiting'; readonly line: Words }
+              | { readonly kind: 'offline'; readonly line: Words };
       }
-    | { readonly kind: 'expired'; readonly title: string; readonly line: string };
+    | { readonly kind: 'expired'; readonly title: Words; readonly line: Words };
 
 export function digitsLook(
     view: {
@@ -401,35 +413,30 @@ export function digitsLook(
 
 /** An end's look: the expired claim says how to start again; any other end says what happened. */
 export interface EndLook {
-    readonly title: string;
-    readonly line: string;
+    readonly title: Words;
+    readonly line: Words;
     readonly expired: boolean;
 }
 
-export function endLook(line: string): EndLook {
-    return line === CLAIM_EXPIRED
+export function endLook(line: Words): EndLook {
+    return line.key === CLAIM_EXPIRED.key
         ? { title: EXPIRED_TITLE, line: START_AGAIN_LINE, expired: true }
         : { title: NOT_SIGNED_IN_TITLE, line, expired: false };
 }
 
-export const CODE_USED = 'This code was already used. Make a new one on your computer.';
-export const CLAIM_WRONG_APP =
-    'This QR code was made for another Socio app on this device. Open it with that app, or make a new one on your computer.';
-export const CLAIM_EXPIRED = 'The 2 minutes ran out before your computer confirmed. Make a new code on your computer.';
-export const CLAIM_DENIED =
-    'Your computer didn’t confirm this sign-in: it was turned down there, the code was typed wrong 3 times, or the page was closed. Make a new code on your computer.';
-export const CLAIM_SIGNED_OUT =
-    'You signed out on your computer before this device finished. Sign in there again, then make a new code.';
-export const CLAIM_METHOD_OFF =
-    'The way you signed in on your computer is turned off for this workspace now. Sign in there another way, then make a new code.';
-export const CLAIM_DEAD = 'This sign-in can’t finish any more. Make a new code on your computer.';
+export const CODE_USED = gettingIn('add-device.code-used');
+export const CLAIM_WRONG_APP = gettingIn('add-device.wrong-app');
+export const CLAIM_EXPIRED = gettingIn('add-device.claim-expired');
+export const CLAIM_DENIED = gettingIn('add-device.claim-denied');
+export const CLAIM_SIGNED_OUT = gettingIn('add-device.claim-signed-out');
+export const CLAIM_METHOD_OFF = gettingIn('add-device.claim-method-off');
+export const CLAIM_DEAD = gettingIn('add-device.claim-dead');
 /** Polling got no answer: it keeps trying until the claim ends. */
-export const STILL_TRYING = 'Can’t reach the workspace right now. Still trying.';
-export const CLAIM_TOO_MANY = (seconds: number | null) =>
-    `Too many tries from this network. Wait ${waitText(seconds)}, then scan the code again.`;
+export const STILL_TRYING = gettingIn('add-device.still-trying');
+export const CLAIM_TOO_MANY = (seconds: number | null) => gettingIn('add-device.too-many', waitValues(seconds));
 
 /** The line for a claim that didn't work. */
-export function claimLine(problem: ClaimProblem): string {
+export function claimLine(problem: ClaimProblem): Words {
     switch (problem.kind) {
         case 'code-used':
             return CODE_USED;
@@ -454,7 +461,7 @@ export function claimLine(problem: ClaimProblem): string {
  */
 export type PollVerdict =
     | { readonly kind: 'wait'; readonly reaching: boolean }
-    | { readonly kind: 'ended'; readonly line: string };
+    | { readonly kind: 'ended'; readonly line: Words };
 
 export function pollVerdict(problem: SignInProblem, expired: boolean): PollVerdict {
     switch (problem.kind) {
@@ -475,7 +482,7 @@ export function pollVerdict(problem: SignInProblem, expired: boolean): PollVerdi
         case 'sheet-off':
             return { kind: 'ended', line: CLAIM_METHOD_OFF };
         case 'deactivated':
-            return { kind: 'ended', line: DEACTIVATED_MESSAGE };
+            return { kind: 'ended', line: DEACTIVATED };
         default:
             return { kind: 'ended', line: CLAIM_DEAD };
     }

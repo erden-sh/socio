@@ -8,6 +8,8 @@ import type { WorkspaceManifest } from '@socio/shared/device-sign-in';
 
 import MASCOT from '../../assets/icon-512.png';
 import type { StagedLogo } from '../data/logo';
+import { useSay } from '../i18n/use-t';
+import { gettingIn } from '../i18n/words';
 import { discardStaged } from '../platform/add-workspace';
 import { fileUri } from '../platform/file-system';
 import { Button, Screen, Text } from '../ui';
@@ -35,6 +37,7 @@ export type ConfirmWorkspaceParams = {
 
 export function ConfirmWorkspaceScreen({ route }: StaticScreenProps<ConfirmWorkspaceParams>) {
     const navigation = useNavigation();
+    const say = useSay();
     const { host, name, logo } = route.params;
 
     useEffect(
@@ -59,11 +62,16 @@ export function ConfirmWorkspaceScreen({ route }: StaticScreenProps<ConfirmWorks
             </Text>
             <WorkspaceHost host={host} testID="workspace-host" />
             <Button
-                label="Continue"
+                label={say(gettingIn('actions.continue'))}
                 onPress={() => navigation.navigate('SignIn', route.params)}
                 testID="confirm-workspace-continue"
             />
-            <Button variant="ghost" label="Back" onPress={() => navigation.goBack()} testID="confirm-workspace-back" />
+            <Button
+                variant="ghost"
+                label={say(gettingIn('actions.back'))}
+                onPress={() => navigation.goBack()}
+                testID="confirm-workspace-back"
+            />
         </Screen>
     );
 }

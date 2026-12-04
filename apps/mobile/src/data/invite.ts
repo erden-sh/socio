@@ -1,6 +1,6 @@
-import { DEACTIVATED_MESSAGE } from '@socio/shared/auth';
 import type { AppVariant, WorkspaceManifest } from '@socio/shared/device-sign-in';
 
+import { gettingIn, type Words } from '../i18n/words';
 import { deviceLinkAddress } from '../net/add-device';
 import { AbortedError } from '../net/errors';
 import {
@@ -15,7 +15,7 @@ import {
 } from '../net/invite';
 import type { ProbeResult } from '../net/probe';
 import { probeCopy } from '../net/probe-copy';
-import { signInCopy, UNFINISHED } from '../net/sign-in-copy';
+import { DEACTIVATED, signInCopy, UNFINISHED } from '../net/sign-in-copy';
 
 import type { SignInOutcome } from './sign-in-flow';
 import type { Store } from './wipe';
@@ -57,7 +57,7 @@ export async function knownWorkspaces(store: Store): Promise<KnownWorkspace[]> {
 const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 /** The warning for a workspace named `name` at `origin`, or null when none of that name is on the device. */
-export function sameNameLine(name: string, origin: string, known: readonly KnownWorkspace[]): string | null {
+export function sameNameLine(name: string, origin: string, known: readonly KnownWorkspace[]): Words | null {
     const matches = known.filter((row) => sameName(row.name, name));
     if (matches.length === 0) {
         return null;
@@ -91,15 +91,15 @@ export type InviteView =
     | { readonly step: 'idle' }
     | { readonly step: 'checking'; readonly host: string }
     /** The link can't be used: its host or the workspace refused. */
-    | { readonly step: 'refused'; readonly host: string; readonly line: string; readonly detail: string | null }
-    | { readonly step: 'join'; readonly host: string; readonly name: string; readonly warning: string | null }
+    | { readonly step: 'refused'; readonly host: string; readonly line: Words; readonly detail: string | null }
+    | { readonly step: 'join'; readonly host: string; readonly name: string; readonly warning: Words | null }
     /** The set-password form; `line` says why the last try didn't work. */
     | {
           readonly step: 'password';
           readonly host: string;
           readonly name: string;
           readonly busy: boolean;
-          readonly line: string | null;
+          readonly line: Words | null;
           readonly detail: string | null;
       }
     | { readonly step: 'signing-in'; readonly host: string; readonly name: string }
@@ -109,13 +109,13 @@ export type InviteView =
           readonly host: string;
           readonly name: string;
           readonly email: string;
-          readonly line: string;
+          readonly line: Words;
           readonly detail: string | null;
       }
     | { readonly step: 'commit-question'; readonly host: string; readonly name: string; readonly unsent: number | null }
     | { readonly step: 'signed-in' }
     /** Nothing more this invite can do here. */
-    | { readonly step: 'ended'; readonly host: string; readonly name: string; readonly line: string };
+    | { readonly step: 'ended'; readonly host: string; readonly name: string; readonly line: Words };
 
 export interface NewPasswordInput {
     readonly email: string;
@@ -142,14 +142,12 @@ export interface Invite {
 
 /** The email field: something with an `@` in it; the server says the rest. */
 const EMAIL = /^[^\s@]+@[^\s@]+$/;
-export const EMAIL_NEEDED = 'Type the email your invite was sent to.';
+export const EMAIL_NEEDED = gettingIn('invite.email-needed');
 /** Signing in with the new password: an email that doesn't match. */
-export const EMAIL_MISMATCH =
-    "Your password is set, but that email doesn't match this invite. Type the email the invite was sent to.";
-export const INVITE_COMMIT_FAILED = "Couldn't finish signing in on this device. Try again.";
+export const EMAIL_MISMATCH = gettingIn('invite.email-mismatch');
+export const INVITE_COMMIT_FAILED = gettingIn('invite.commit-failed');
 /** The commit's another-person question was cancelled. */
-export const INVITE_SWITCH_CANCELLED =
-    'Nothing changed on this device. Your password is set: sign in from the workspace’s address when you’re ready.';
+export const INVITE_SWITCH_CANCELLED = gettingIn('invite.switch-cancelled');
 
 export function createInvite(deps: InviteDeps): Invite {
     const listeners = new Set<() => void>();
@@ -181,7 +179,7 @@ export function createInvite(deps: InviteDeps): Invite {
             console.warn(`[invite] ${where}`, error instanceof Error ? error.name : 'unknown');
         }
     };
-    const end = (line: string) => {
+    const end = (line: Words) => {
         if (run === null) {
             return;
         }
@@ -270,8 +268,7 @@ export function createInvite(deps: InviteDeps): Invite {
             return;
         }
         const { host, name } = run;
-        const again = (line: string, detail: string | null) =>
-            set({ step: 'sign-in', host, name, email, line, detail });
+        const again = (line: Words, detail: string | null) => set({ step: 'sign-in', host, name, email, line, detail });
         switch (outcome.kind) {
             case 'committed':
                 run.password = null;
@@ -285,7 +282,7 @@ export function createInvite(deps: InviteDeps): Invite {
                         again(EMAIL_MISMATCH, problem.kind);
                         return;
                     case 'deactivated':
-                        end(DEACTIVATED_MESSAGE);
+                        end(DEACTIVATED);
                         return;
                     case 'method-off':
                     case 'password-disabled':

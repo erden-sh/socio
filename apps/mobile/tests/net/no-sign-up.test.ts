@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import type { SignInMethods } from '@socio/shared/auth';
 
 import { NEWCOMER_LINE, signInFooter } from '../../src/net/sign-in-copy';
+import { en } from '../helpers/words';
 
 // No sign-up in the app (Google Play's account-deletion
 // rule): accounts come only from an admin's invite, so no SignIn view offers to
@@ -33,8 +34,8 @@ describe('the SignIn footer', () => {
                     for (const given of [methods({ signUp, emailReset }), null, undefined]) {
                         const footer = signInFooter(given, password);
                         expect(footer.newcomer).toBe(NEWCOMER_LINE);
-                        expect(footer.newcomer).not.toMatch(OFFERS_SIGN_UP);
-                        expect(footer.newcomer).toMatch(/invite link your admin sent you/);
+                        expect(en(footer.newcomer)).not.toMatch(OFFERS_SIGN_UP);
+                        expect(en(footer.newcomer)).toMatch(/invite link your admin sent you/);
                     }
                 }
             }

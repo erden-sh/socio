@@ -1,3 +1,5 @@
+import { gettingIn } from '../i18n/words';
+
 // Socio's public legal pages on socio.sh, the one place the app keeps their
 // addresses (Google Play asks for a privacy-policy link inside the app):
 // Settings' Legal rows, and the Privacy link on the first screen and the
@@ -48,9 +50,9 @@ export const LEGAL_ROWS: readonly LegalRow[] = [
 
 /** The small link at the foot of the first screen and the sign-in screen, before signing in. */
 export const PRIVACY_FOOTER = {
-    label: 'Privacy Policy',
+    label: gettingIn('privacy.label'),
     href: LEGAL_LINKS.privacy,
-    hint: 'Opens in your browser',
+    hint: gettingIn('privacy.hint'),
 } as const;
 
 /** Whether `href` is one of socio.sh's pages over https: the only links `openLegalLink` opens. */

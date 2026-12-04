@@ -1,12 +1,14 @@
 import { parseAppLink } from '@socio/shared/device-sign-in';
 
+import { gettingIn, type Words } from '../i18n/words';
+
 import type { DeviceLinkConfig } from './add-device';
 import { createAuthedFetch } from './authed-fetch';
 import { memoryJarStore, openCookieJar } from './cookie-jar';
 import { AbortedError, NetworkError } from './errors';
 import type { FetchFunction } from './fetch-function';
 import { readJson, readText } from './read-body';
-import { SERVER_ERROR, UNREACHABLE, waitText } from './sign-in-copy';
+import { SERVER_ERROR, tooManyTries, UNREACHABLE } from './sign-in-copy';
 
 // Invites when the app is installed first, the parts
 // with no React Native: the link read back, the new password checked as the web
@@ -185,52 +187,52 @@ function onlyAbort(error: unknown): void {
 }
 
 // ---------------------------------------------------------------------------
-// The words: plain, for people who aren't technical; "device", never "phone".
+// The words: plain, for people who aren't technical; "device", never "phone". Keys of
+// `app.getting-in` (words.ts), which the screen says.
 
 /** The Join step's question, as a screen reader says it; the screen draws the host with WorkspaceHost. */
-export const joinQuestion = (name: string, host: string) => `Join ${name} (${host})?`;
+export const joinQuestion = (name: string, host: string) => gettingIn('invite.join-question', { name, host });
 /** The Join step's title beside the host. */
-export const joinTitle = (name: string) => `Join ${name}?`;
-export const JOIN_LINE = 'You were invited to this workspace. Choose a password to finish joining.';
+export const joinTitle = (name: string) => gettingIn('invite.join-title', { name });
+export const JOIN_LINE = gettingIn('invite.join-line');
 
 /**
  * A workspace of the same name is already on this device: at another host (a look-alike, or the
  * same company somewhere else), or this very one.
  */
-export function sameNameWarning(name: string, otherHost: string | null): string {
+export function sameNameWarning(name: string, otherHost: string | null): Words {
     return otherHost === null
-        ? `${name} is already on this device. Joining signs you in to it with this invite.`
-        : `A workspace called ${name} is already on this device, at ${otherHost}. Check the address above before you join.`;
+        ? gettingIn('invite.same-name', { name })
+        : gettingIn('invite.same-name', { context: 'elsewhere', name, host: otherHost });
 }
 
-export const PASSWORD_TITLE = 'Choose a password';
-export const PASSWORD_LINE = `At least ${MIN_PASSWORD_LENGTH} characters. This invite works once.`;
-export const EMAIL_HINT = 'The email your invite was sent to.';
+export const PASSWORD_TITLE = gettingIn('invite.password-title');
+export const PASSWORD_LINE = gettingIn('invite.password-line', { count: MIN_PASSWORD_LENGTH });
+export const EMAIL_HINT = gettingIn('invite.email-hint');
 
 /** A new password the form won't send, in words. */
-export function passwordRuleLine(rule: PasswordRule): string {
+export function passwordRuleLine(rule: PasswordRule): Words {
     switch (rule) {
         case 'too-short':
-            return `Use at least ${MIN_PASSWORD_LENGTH} characters.`;
+            return gettingIn('invite.too-short', { count: MIN_PASSWORD_LENGTH });
         case 'too-long':
-            return `Use at most ${MAX_PASSWORD_LENGTH} characters.`;
+            return gettingIn('invite.too-long', { count: MAX_PASSWORD_LENGTH });
         case 'differ':
-            return "The passwords don't match. Type the same one twice.";
+            return gettingIn('invite.differ');
     }
 }
 
-export const INVITE_USED = 'This invite was already used or has run out. Ask your admin for a new one.';
-export const INVITE_NO_ACCOUNT = 'The account this invite was for no longer exists. Ask your admin.';
-export const INVITE_PASSWORD_OFF =
-    "This workspace doesn't use passwords, so this invite can't set one. Ask your admin how to sign in.";
-export const INVITE_GENERIC = "Couldn't set your password. Try again, or ask your admin for a new invite.";
+export const INVITE_USED = gettingIn('invite.used');
+export const INVITE_NO_ACCOUNT = gettingIn('invite.no-account');
+export const INVITE_PASSWORD_OFF = gettingIn('invite.password-off');
+export const INVITE_GENERIC = gettingIn('invite.generic');
 /** The link's workspace couldn't be checked (an error on this device, not the server's answer). */
-export const CANT_CHECK_INVITE = "Couldn't check this workspace. Open the invite link again.";
+export const CANT_CHECK_INVITE = gettingIn('invite.cant-check');
 /** The password is set but signing in with it didn't work: the email is asked again. */
-export const PASSWORD_SET_LINE = 'Your password is set. Sign in with it to finish.';
+export const PASSWORD_SET_LINE = gettingIn('invite.password-set');
 
 /** The line for a password that wasn't set, and whether the invite is spent (the form goes). */
-export function setPasswordLine(problem: SetPasswordProblem): { readonly line: string; readonly spent: boolean } {
+export function setPasswordLine(problem: SetPasswordProblem): { readonly line: Words; readonly spent: boolean } {
     switch (problem.kind) {
         case 'invite-used':
             return { line: INVITE_USED, spent: true };
@@ -239,10 +241,7 @@ export function setPasswordLine(problem: SetPasswordProblem): { readonly line: s
         case 'weak-password':
             return { line: passwordRuleLine(problem.rule), spent: false };
         case 'rate-limited':
-            return {
-                line: `Too many tries. Wait ${waitText(problem.retryAfterSeconds)}, then try again.`,
-                spent: false,
-            };
+            return { line: tooManyTries(problem.retryAfterSeconds), spent: false };
         case 'unreachable':
             return { line: UNREACHABLE, spent: false };
         case 'server-error':

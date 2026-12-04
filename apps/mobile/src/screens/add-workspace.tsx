@@ -2,9 +2,11 @@ import { useNavigation } from '@react-navigation/native';
 import { useEffect, useRef, useState } from 'react';
 
 import { addByLink } from '../data/first-screen';
+import { useSay } from '../i18n/use-t';
 import { useRootState } from '../navigation/root-gate';
 import { routeInVariant } from '../navigation/routes';
 import { FIRST_SCREEN_COPY, firstScreenView, type LinkState } from '../net/first-screen';
+import { CANCEL } from '../net/sign-in-copy';
 import { cancelAdding } from '../platform/active-scope';
 import { discardStaged, openKnown, probe, stage } from '../platform/add-workspace';
 import { useHardwareBack } from '../platform/hardware-back';
@@ -34,6 +36,7 @@ const TEST_BUILD = routeInVariant('Diagnostics', BUILD_VARIANT);
 
 export function AddWorkspaceScreen() {
     const navigation = useNavigation();
+    const say = useSay();
     const [link, setLink] = useState<LinkState | null>(null);
     const controller = useRef<AbortController | null>(null);
     // Adding another: a workspace is on the device to go back to.
@@ -94,10 +97,10 @@ export function AddWorkspaceScreen() {
         <Screen testID="add-workspace-screen" centered>
             <ToneTile tone="mint" icon="building-2" />
             <Text accessibilityRole="header" variant="heading" className="text-center">
-                {view.title}
+                {say(view.title)}
             </Text>
             <Text variant="subheadline" tone="muted" className="text-center">
-                {view.lead}
+                {say(view.lead)}
             </Text>
             {view.link === null ? null : <LinkCard link={view.link} />}
             <FirstScreenWays
@@ -106,12 +109,12 @@ export function AddWorkspaceScreen() {
                 onAddress={() => navigation.navigate('WorkspaceAddress')}
             />
             {view.cancel ? (
-                <Button variant="ghost" label="Cancel" onPress={cancelAdding} testID="add-workspace-cancel" />
+                <Button variant="ghost" label={say(CANCEL)} onPress={cancelAdding} testID="add-workspace-cancel" />
             ) : null}
             {view.diagnostics ? (
                 <Button
                     variant="ghost"
-                    label="Diagnostics"
+                    label={say(FIRST_SCREEN_COPY.diagnostics)}
                     icon="stethoscope"
                     onPress={() => navigation.navigate('Diagnostics')}
                     testID="open-diagnostics"

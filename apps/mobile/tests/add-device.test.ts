@@ -6,7 +6,6 @@ import { join } from 'node:path';
 import type { FetchRequestInit } from 'expo/fetch';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { DEACTIVATED_MESSAGE } from '@socio/shared/auth';
 import { appLink, pairClaimBodySchema, pairRedeemBodySchema } from '@socio/shared/device-sign-in';
 
 import { signInAndCommit, type Store } from '../src/data';
@@ -54,8 +53,10 @@ import { createPublicFetch } from '../src/net/public-fetch';
 import { deviceLabel } from '../src/net/sheet-sign-in';
 import { AUTH_SESSION_PATH, LOGOUT_PATH, PAIR_REDEEM_PATH, redeemPairing, SESSION_PATH } from '../src/net/sign-in';
 import type { SignInProblem } from '../src/net/sign-in';
+import { DEACTIVATED } from '../src/net/sign-in-copy';
 
 import { addWorkspace, launch, phone, type Phone, sha256 } from './helpers/store';
+import { en } from './helpers/words';
 import {
     answer,
     cookieValue,
@@ -491,20 +492,25 @@ describe('the view models', () => {
 
     it('words the questions, the digits and the countdown, never with “phone”', () => {
         const ada = { name: 'Ada', email: 'ada@example.test' };
-        expect(accountLine(ada)).toBe('Ada · ada@example.test');
-        expect(accountLine({ name: '  ', email: 'ada@example.test' })).toBe('ada@example.test');
-        expect(accountLabel(ada)).toBe('Signing in as Ada, ada@example.test');
-        expect(otherAccountQuestion('Acme', 'ada@example.test', 'ben@example.test')).toBe(
+        expect(en(accountLine(ada))).toBe('Ada · ada@example.test');
+        expect(en(accountLine({ name: '  ', email: 'ada@example.test' }))).toBe('ada@example.test');
+        expect(en(accountLabel(ada))).toBe('Signing in as Ada, ada@example.test');
+        expect(en(otherAccountQuestion('Acme', null, 'ben@example.test'))).toBe(
+            'This device is signed in to Acme as someone else. Sign in as ben@example.test instead?',
+        );
+        expect(en(otherAccountQuestion('Acme', 'ada@example.test', 'ben@example.test'))).toBe(
             'This device is signed in to Acme as ada@example.test. Sign in as ben@example.test instead?',
         );
-        expect(otherAccountLine(3)).toMatch(/3 unsent items will be deleted/);
-        expect(otherAccountLine(null)).toMatch(/Anything they haven't sent yet will be deleted/);
+        expect(en(otherAccountLine(3))).toMatch(/3 unsent items will be deleted/);
+        expect(en(otherAccountLine(1))).toMatch(/ 1 unsent item will be deleted/);
+        expect(en(otherAccountLine(0))).toMatch(/Nothing of theirs is waiting to be sent/);
+        expect(en(otherAccountLine(null))).toMatch(/Anything they haven't sent yet will be deleted/);
         expect(shownDigits('907153')).toBe('907 153');
         expect(secondsLeft(T0 + CLAIM_MS, T0)).toBe(120);
         expect(secondsLeft(T0 + CLAIM_MS, T0 + 1)).toBe(120);
         expect(secondsLeft(T0 + CLAIM_MS, T0 + CLAIM_MS + 5)).toBe(0);
-        expect(countdownLabel(120)).toBe('Expires in 2:00');
-        expect(countdownLabel(65)).toBe('Expires in 1:05');
+        expect(en(countdownLabel(120))).toBe('Expires in 2:00');
+        expect(en(countdownLabel(65))).toBe('Expires in 1:05');
         for (const line of [
             CODE_USED,
             CLAIM_DENIED,
@@ -516,35 +522,35 @@ describe('the view models', () => {
             EXPIRED_TITLE,
             WAITING_LINE,
         ]) {
-            expect(line).not.toMatch(/phone/i);
+            expect(en(line)).not.toMatch(/phone/i);
         }
-        expect(CODE_USED).toBe('This code was already used. Make a new one on your computer.');
+        expect(en(CODE_USED)).toBe('This code was already used. Make a new one on your computer.');
     });
 
     it('draws the code as the hero: two groups, said digit by digit', () => {
         expect(shownDigits('907153')).toBe('907 153');
-        expect(digitsLabel('907153')).toBe('Code: 9 0 7, 1 5 3');
+        expect(en(digitsLabel('907153'))).toBe('Code: 9 0 7, 1 5 3');
         const view = {
             digits: '907153',
             deadline: T0 + CLAIM_MS,
             reaching: true,
             account: { name: 'Ada', email: 'ada@example.test' },
         };
-        expect(digitsLook(view, T0)).toEqual({
+        const look = digitsLook(view, T0);
+        expect(look).toMatchObject({
             kind: 'code',
             shown: '907 153',
-            label: 'Code: 9 0 7, 1 5 3',
-            account: 'Ada · ada@example.test',
-            accountLabel: 'Signing in as Ada, ada@example.test',
-            countdown: {
-                seconds: 120,
-                fraction: 1,
-                label: 'Expires in 2:00',
-                spoken: 'Expires in 2 minutes',
-                urgent: false,
-            },
+            countdown: { seconds: 120, fraction: 1, urgent: false },
             status: { kind: 'waiting', line: WAITING_LINE },
         });
+        if (look.kind !== 'code') {
+            throw new Error('no code');
+        }
+        expect(en(look.label)).toBe('Code: 9 0 7, 1 5 3');
+        expect(en(look.account)).toBe('Ada · ada@example.test');
+        expect(en(look.accountLabel)).toBe('Signing in as Ada, ada@example.test');
+        expect(en(look.countdown.label)).toBe('Expires in 2:00');
+        expect(en(look.countdown.spoken)).toBe('Expires in 2 minutes');
         // Polls with no answer: still the code, with "Still trying".
         expect(digitsLook({ ...view, reaching: false }, T0 + 30_000)).toMatchObject({
             kind: 'code',
@@ -554,23 +560,21 @@ describe('the view models', () => {
 
     it('counts the claim down as a bar and words, urgent in its last 20 seconds', () => {
         const deadline = T0 + CLAIM_MS;
-        expect(countdown(deadline, T0 + 60_000)).toEqual({
-            seconds: 60,
-            fraction: 0.5,
-            label: 'Expires in 1:00',
-            spoken: 'Expires in 1 minute',
-            urgent: false,
-        });
-        expect(countdown(deadline, T0 + 18_000)).toMatchObject({ seconds: 102, label: 'Expires in 1:42' });
-        expect(countdown(deadline, T0 + 18_000).spoken).toBe('Expires in 1 minute 42 seconds');
+        const minute = countdown(deadline, T0 + 60_000);
+        expect(minute).toMatchObject({ seconds: 60, fraction: 0.5, urgent: false });
+        expect(en(minute.label)).toBe('Expires in 1:00');
+        expect(en(minute.spoken)).toBe('Expires in 1 minute');
+        expect(countdown(deadline, T0 + 18_000)).toMatchObject({ seconds: 102 });
+        expect(en(countdown(deadline, T0 + 18_000).label)).toBe('Expires in 1:42');
+        expect(en(countdown(deadline, T0 + 18_000).spoken)).toBe('Expires in 1 minute 42 seconds');
         expect(countdown(deadline, T0 + 100_000)).toMatchObject({ seconds: 20, urgent: true });
         expect(countdown(deadline, T0 + 99_000)).toMatchObject({ seconds: 21, urgent: false });
         expect(countdown(deadline, T0 + CLAIM_MS + 5000)).toMatchObject({ seconds: 0, fraction: 0 });
         // A clock that stepped back never overfills the bar.
         expect(countdown(deadline, T0 - 10_000).fraction).toBe(1);
-        expect(countdownSpoken(1)).toBe('Expires in 1 second');
-        expect(countdownSpoken(0)).toBe('Expires in 0 seconds');
-        expect(countdownSpoken(61)).toBe('Expires in 1 minute 1 second');
+        expect(en(countdownSpoken(1))).toBe('Expires in 1 second');
+        expect(en(countdownSpoken(0))).toBe('Expires in 0 seconds');
+        expect(en(countdownSpoken(61))).toBe('Expires in 1 minute 1 second');
     });
 
     it('takes the digits off the screen the moment the claim runs out, and says how to start again', () => {
@@ -584,8 +588,8 @@ describe('the view models', () => {
         const expired = digitsLook(view, T0 + CLAIM_MS);
         expect(expired).toEqual({ kind: 'expired', title: EXPIRED_TITLE, line: START_AGAIN_LINE });
         expect(JSON.stringify(expired)).not.toContain(DIGITS);
-        expect(EXPIRED_TITLE).toBe('This code expired');
-        expect(START_AGAIN_LINE).toMatch(/Add a device on your computer.*scan the new QR code/);
+        expect(en(EXPIRED_TITLE)).toBe('This code expired');
+        expect(en(START_AGAIN_LINE)).toMatch(/Add a device on your computer.*scan the new QR code/);
         // The poll's own end of a run-out claim looks the same; any other end says what happened.
         expect(endLook(CLAIM_EXPIRED)).toEqual({ title: EXPIRED_TITLE, line: START_AGAIN_LINE, expired: true });
         expect(endLook(CLAIM_DENIED)).toEqual({ title: NOT_SIGNED_IN_TITLE, line: CLAIM_DENIED, expired: false });
@@ -604,7 +608,7 @@ describe('the view models', () => {
         expect(pollVerdict(problem('sheet-denied'), true)).toEqual({ kind: 'ended', line: CLAIM_EXPIRED });
         expect(pollVerdict(problem('not-authorized'), false)).toEqual({ kind: 'ended', line: CLAIM_SIGNED_OUT });
         expect(pollVerdict(problem('sheet-off'), false)).toEqual({ kind: 'ended', line: CLAIM_METHOD_OFF });
-        expect(pollVerdict(problem('deactivated'), false)).toEqual({ kind: 'ended', line: DEACTIVATED_MESSAGE });
+        expect(pollVerdict(problem('deactivated'), false)).toEqual({ kind: 'ended', line: DEACTIVATED });
         expect(pollVerdict(problem('code-invalid'), false)).toEqual({ kind: 'ended', line: CLAIM_DEAD });
         expect(claimLine({ kind: 'code-used', status: 400 })).toBe(CODE_USED);
         expect(claimLine({ kind: 'wrong-variant', status: 400 })).toBe(CLAIM_WRONG_APP);
@@ -874,7 +878,7 @@ describe('Add a device', () => {
         for (const [code, line] of [
             ['not_authorized', CLAIM_SIGNED_OUT],
             ['method_off', CLAIM_METHOD_OFF],
-            ['BANNED_USER', DEACTIVATED_MESSAGE],
+            ['BANNED_USER', DEACTIVATED],
         ] as const) {
             const { server, flow, time, store } = await setUp();
             const row = server.web.mint();

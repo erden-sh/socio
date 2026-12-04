@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 import { hostParts, NOT_AVAILABLE, NOT_SOCIO, probeCopy, type ProbeProblem } from '../../src/net';
 import { SERVER_OUTDATED } from '../../src/net/probe-copy';
+import { en } from '../helpers/words';
 
 // The add-workspace screen's words and how it shows a
 // host, with its registrable domain emphasized.
@@ -31,7 +32,7 @@ describe('probeCopy', () => {
 
     it('words a server below the minimum version as one that needs an update', () => {
         expect(probeCopy('server-outdated')).toBe(SERVER_OUTDATED);
-        expect(SERVER_OUTDATED).toMatch(/needs an update/);
+        expect(en(SERVER_OUTDATED)).toMatch(/needs an update/);
     });
 });
 

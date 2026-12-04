@@ -3,6 +3,8 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, useWindowDimensions, View } from 'react-native';
 
 import type { AddDeviceView } from '../data/add-device';
+import { useSay } from '../i18n/use-t';
+import { gettingIn, type Words } from '../i18n/words';
 import { useNativeBar } from '../navigation/native-bar';
 import { rootState } from '../navigation/root-gate';
 import { routeInVariant } from '../navigation/routes';
@@ -17,8 +19,9 @@ import {
     NOT_SIGNED_IN_TITLE,
     otherAccountLine,
     otherAccountQuestion,
+    switchAccountLabel,
 } from '../net/add-device';
-import { otherPersonCopy } from '../net/sign-in-copy';
+import { CANCEL, otherPersonCopy } from '../net/sign-in-copy';
 import { addDevice, keptLogoPath, listenForDeviceLink, takeDeviceLink } from '../platform/add-device';
 import { BUILD_VARIANT } from '../platform/variant';
 import { AppSymbol, Banner, Button, Screen, stacksAccessory, Text } from '../ui';
@@ -49,6 +52,7 @@ const TICK_MS = 250;
 
 export function AddDeviceScreen() {
     const navigation = useNavigation();
+    const say = useSay();
     const view = useSyncExternalStore(addDevice.subscribe, addDevice.view);
     const [now, setNow] = useState(() => Date.now());
 
@@ -94,7 +98,7 @@ export function AddDeviceScreen() {
     useNativeBar({
         title: '',
         back: false,
-        left: cancels ? [{ id: 'add-device-cancel', label: 'Cancel', onPress: close }] : [],
+        left: cancels ? [{ id: 'add-device-cancel', label: say(CANCEL), onPress: close }] : [],
     });
 
     return (
@@ -122,10 +126,11 @@ function barCancels(view: AddDeviceView, now: number): boolean {
     }
 }
 
-function Title({ children }: { children: string }) {
+function Title({ children }: { children: Words }) {
+    const say = useSay();
     return (
         <Text accessibilityRole="header" variant="heading" className="text-center" testID="add-device-title">
-            {children}
+            {say(children)}
         </Text>
     );
 }
@@ -173,11 +178,12 @@ function Outcome({
 }: {
     symbol: SymbolName;
     tone: 'muted-foreground' | 'destructive';
-    title: string;
-    line: string;
+    title: Words;
+    line: Words;
     detail: string | null;
     close: () => void;
 }) {
+    const say = useSay();
     return (
         <>
             <View
@@ -196,19 +202,25 @@ function Outcome({
                 accessibilityLiveRegion="polite"
                 testID="add-device-problem"
             >
-                {line}
+                {say(line)}
             </Text>
             {TEST_BUILD && detail !== null ? (
                 <Text variant="footnote" tone="muted" testID="add-device-detail">
                     {detail}
                 </Text>
             ) : null}
-            <Button variant="secondary" label="Close" onPress={close} testID="add-device-close" />
+            <Button
+                variant="secondary"
+                label={say(gettingIn('actions.close'))}
+                onPress={close}
+                testID="add-device-close"
+            />
         </>
     );
 }
 
 function Body({ view, now, close }: { view: AddDeviceView; now: number; close: () => void }) {
+    const say = useSay();
     switch (view.step) {
         case 'idle':
         case 'checking':
@@ -216,7 +228,10 @@ function Body({ view, now, close }: { view: AddDeviceView; now: number; close: (
                 <>
                     <Title>{ADD_DEVICE_TITLE}</Title>
                     {view.step === 'checking' ? <WorkspaceHost host={view.host} testID="add-device-host" /> : null}
-                    <ActivityIndicator accessibilityLabel="Checking the workspace" testID="add-device-busy" />
+                    <ActivityIndicator
+                        accessibilityLabel={say(gettingIn('actions.checking-workspace'))}
+                        testID="add-device-busy"
+                    />
                 </>
             );
         case 'refused':
@@ -240,10 +255,10 @@ function Body({ view, now, close }: { view: AddDeviceView; now: number; close: (
                     <Workspace host={view.host} name={view.name} />
                     <Title>{ADD_DEVICE_TITLE}</Title>
                     <Text variant="subheadline" tone="muted" className="text-center">
-                        {ADD_DEVICE_LINE}
+                        {say(ADD_DEVICE_LINE)}
                     </Text>
                     <Button
-                        label="Continue"
+                        label={say(gettingIn('actions.continue'))}
                         onPress={() => addDevice.continue()}
                         busy={view.step === 'claiming'}
                         testID="add-device-continue"
@@ -256,13 +271,13 @@ function Body({ view, now, close }: { view: AddDeviceView; now: number; close: (
                     <Workspace host={view.host} name={view.name} />
                     <Title>{otherAccountQuestion(view.name, view.current, view.next)}</Title>
                     <Text variant="subheadline" tone="muted" className="text-center" testID="add-device-other-line">
-                        {otherAccountLine(view.unsent)}
+                        {say(otherAccountLine(view.unsent))}
                     </Text>
                     {/* Cancel is the default: first, and the primary button. */}
-                    <Button label="Cancel" onPress={close} testID="add-device-other-cancel" />
+                    <Button label={say(CANCEL)} onPress={close} testID="add-device-other-cancel" />
                     <Button
                         variant="destructive"
-                        label={`Sign in as ${view.next}`}
+                        label={say(switchAccountLabel(view.next))}
                         onPress={() => addDevice.switchAccount()}
                         testID="add-device-other-switch"
                     />
@@ -293,8 +308,11 @@ function Body({ view, now, close }: { view: AddDeviceView; now: number; close: (
             return (
                 <>
                     <Workspace host={view.host} name={view.name} />
-                    <Title>{`Signing in to ${view.name}`}</Title>
-                    <ActivityIndicator accessibilityLabel="Signing in" testID="add-device-busy" />
+                    <Title>{gettingIn('add-device.signing-in', { name: view.name })}</Title>
+                    <ActivityIndicator
+                        accessibilityLabel={say(gettingIn('actions.signing-in'))}
+                        testID="add-device-busy"
+                    />
                 </>
             );
         case 'commit-question': {
@@ -304,16 +322,16 @@ function Body({ view, now, close }: { view: AddDeviceView; now: number; close: (
                     <Workspace host={view.host} name={view.name} />
                     <Title>{copy.title}</Title>
                     <Text variant="subheadline" tone="muted" className="text-center">
-                        {copy.message}
+                        {say(copy.message)}
                     </Text>
                     <Button
-                        label={copy.cancel}
+                        label={say(copy.cancel)}
                         onPress={() => addDevice.answerCommit(false)}
                         testID="add-device-commit-cancel"
                     />
                     <Button
                         variant="destructive"
-                        label={copy.confirm}
+                        label={say(copy.confirm)}
                         onPress={() => addDevice.answerCommit(true)}
                         testID="add-device-commit-confirm"
                     />
@@ -321,7 +339,9 @@ function Body({ view, now, close }: { view: AddDeviceView; now: number; close: (
             );
         }
         case 'signed-in':
-            return <ActivityIndicator accessibilityLabel="Signed in" testID="add-device-busy" />;
+            return (
+                <ActivityIndicator accessibilityLabel={say(gettingIn('actions.signed-in'))} testID="add-device-busy" />
+            );
         case 'ended': {
             const look = endLook(view.line);
             return (
@@ -353,6 +373,7 @@ function Digits({
     view: Extract<AddDeviceView, { step: 'digits' }>;
     look: Extract<DigitsLook, { kind: 'code' }>;
 }) {
+    const say = useSay();
     const large = stacksAccessory(useWindowDimensions().fontScale);
     const row = large
         ? 'items-center justify-center gap-2 self-stretch'
@@ -367,10 +388,10 @@ function Digits({
                     variant="subheadline"
                     tone="muted"
                     className="shrink text-center"
-                    accessibilityLabel={look.accountLabel}
+                    accessibilityLabel={say(look.accountLabel)}
                     testID="add-device-account"
                 >
-                    {look.account}
+                    {say(look.account)}
                 </Text>
             </View>
         </>
@@ -379,21 +400,21 @@ function Digits({
         <>
             <View className={large ? 'items-center gap-3 self-stretch' : 'mt-2 items-center gap-3 self-stretch'}>
                 <Text variant="headline" className="text-center" testID="add-device-instruction">
-                    {DIGITS_INSTRUCTION}
+                    {say(DIGITS_INSTRUCTION)}
                 </Text>
-                <Code shown={look.shown} label={look.label} />
+                <Code shown={look.shown} label={say(look.label)} />
                 <CountdownBar countdown={look.countdown} />
             </View>
             {look.status.kind === 'waiting' ? (
-                <View className={row} accessible accessibilityLabel={look.status.line} testID="add-device-waiting">
+                <View className={row} accessible accessibilityLabel={say(look.status.line)} testID="add-device-waiting">
                     <ActivityIndicator size="small" />
                     <Text variant="subheadline" tone="muted" className="text-center">
-                        {look.status.line}
+                        {say(look.status.line)}
                     </Text>
                 </View>
             ) : (
                 <Banner tone="warning" testID="add-device-reaching">
-                    {look.status.line}
+                    {say(look.status.line)}
                 </Banner>
             )}
         </>
@@ -438,6 +459,7 @@ function Code({ shown, label }: { shown: string; label: string }) {
 
 /** The claim's time left: a thin bar that empties, and its words; the warning color near the end. */
 function CountdownBar({ countdown }: { countdown: Countdown }) {
+    const say = useSay();
     const percent: `${number}%` = `${Math.round(countdown.fraction * 1000) / 10}%`;
     return (
         <View className="items-center gap-2 self-stretch">
@@ -459,10 +481,10 @@ function CountdownBar({ countdown }: { countdown: Countdown }) {
                 tone={countdown.urgent ? 'destructive' : 'muted'}
                 className="text-center"
                 style={TABULAR}
-                accessibilityLabel={countdown.spoken}
+                accessibilityLabel={say(countdown.spoken)}
                 testID="add-device-countdown"
             >
-                {countdown.label}
+                {say(countdown.label)}
             </Text>
         </View>
     );

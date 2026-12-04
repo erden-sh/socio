@@ -7,6 +7,10 @@
         "label": "Connected agents · Admin page",
         "where": "Admin › Connected agents: every outside agent (such as Claude Code) people connected to act for them, with its scopes and Disconnect, and the card that limits which domains agents may come from. For admins only."
     },
+    "app.getting-in": {
+        "label": "Mobile app · Getting in",
+        "where": "The phone app's screens before a workspace opens: adding a workspace (invite, QR code, web address), signing in with a password, a code, Google or Apple, signing in by a computer's QR code (Add a device), and joining from an invite."
+    },
     "approvals": {
         "label": "Approvals · Approvals page",
         "where": "The Approvals page, where you see requests waiting for you, choose per socio how each kind of action is approved (manual, auto or bypass), write guidance for auto review, and browse recent decisions and the audit log."

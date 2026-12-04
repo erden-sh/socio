@@ -4,6 +4,7 @@ import Svg, { Path } from 'react-native-svg';
 
 import type { SocialProvider } from '@socio/shared/device-sign-in';
 
+import { useSay } from '../i18n/use-t';
 import { continueWith } from '../net/social-copy';
 import { useScheme } from '../theme/scheme';
 import { Text } from '../ui';
@@ -48,13 +49,14 @@ const GOOGLE_LOOK = {
 } as const;
 
 function GoogleButton({ onPress, busy, disabled }: { onPress: () => void; busy: boolean; disabled: boolean }) {
+    const say = useSay();
     const look = GOOGLE_LOOK[useScheme()];
     const inactive = busy || disabled;
     return (
         <Pressable
             testID="sign-in-google"
             accessibilityRole="button"
-            accessibilityLabel={continueWith('google')}
+            accessibilityLabel={say(continueWith('google'))}
             accessibilityState={{ disabled: inactive, busy }}
             disabled={inactive}
             onPress={onPress}
@@ -70,7 +72,7 @@ function GoogleButton({ onPress, busy, disabled }: { onPress: () => void; busy: 
         >
             {busy ? <ActivityIndicator size="small" color={look.words} /> : <GoogleMark />}
             <Text variant="button" className="shrink text-center" style={{ color: look.words }}>
-                {continueWith('google')}
+                {say(continueWith('google'))}
             </Text>
         </Pressable>
     );

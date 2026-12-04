@@ -1,5 +1,6 @@
 import type { AppVariant, DevicePlatform, WorkspaceManifest } from '@socio/shared/device-sign-in';
 
+import { gettingIn, type Words } from '../i18n/words';
 import {
     CLAIM_DEAD,
     CLAIM_MS,
@@ -149,7 +150,7 @@ export type AddDeviceView =
     | { readonly step: 'idle' }
     | { readonly step: 'checking'; readonly host: string }
     /** The link can't be used: its host, the workspace, or the claim refused. The line says what to do. */
-    | { readonly step: 'refused'; readonly host: string; readonly line: string; readonly detail: string | null }
+    | { readonly step: 'refused'; readonly host: string; readonly line: Words; readonly detail: string | null }
     | { readonly step: 'confirm'; readonly host: string; readonly name: string }
     | { readonly step: 'claiming'; readonly host: string; readonly name: string }
     | {
@@ -177,7 +178,7 @@ export type AddDeviceView =
     | { readonly step: 'commit-question'; readonly host: string; readonly name: string; readonly unsent: number | null }
     | { readonly step: 'signed-in' }
     /** The claim is over without signing in. */
-    | { readonly step: 'ended'; readonly host: string; readonly name: string; readonly line: string };
+    | { readonly step: 'ended'; readonly host: string; readonly name: string; readonly line: Words };
 
 export interface AddDevice {
     view(): AddDeviceView;
@@ -247,7 +248,7 @@ export function createAddDevice(deps: AddDeviceDeps): AddDevice {
         }
     };
     /** The claim ends: its secrets go, and the line shows. */
-    const end = (line: string) => {
+    const end = (line: Words) => {
         if (run === null) {
             return;
         }
@@ -551,16 +552,15 @@ export function createAddDevice(deps: AddDeviceDeps): AddDevice {
 }
 
 /** A sign-in that ended on a problem: its pair words, or (one only polling rides out) the claim being dead. */
-function endLine(problem: SignInProblem): string {
+function endLine(problem: SignInProblem): Words {
     const verdict = pollVerdict(problem, problem.kind === 'code-expired');
     return verdict.kind === 'ended' ? verdict.line : CLAIM_DEAD;
 }
 
 /** The manifest says this workspace doesn't offer Add a device. */
-export const ADD_DEVICE_OFF =
-    "This workspace doesn't let you add a device this way. Sign in with its address instead, or ask your admin.";
+export const ADD_DEVICE_OFF = gettingIn('add-device.off');
 /** The link's workspace couldn't be checked (an error of this device's, not the server's answer). */
-export const CANT_CHECK_LINK = "Couldn't check this workspace. Scan the code again.";
-export const COMMIT_FAILED = "Couldn't finish signing in on this device. Make a new code on your computer.";
+export const CANT_CHECK_LINK = gettingIn('add-device.cant-check');
+export const COMMIT_FAILED = gettingIn('add-device.commit-failed');
 /** The commit's another-person question was cancelled: the new session was signed out. */
-export const SWITCH_CANCELLED = 'Nothing changed on this device. The other account is still signed in.';
+export const SWITCH_CANCELLED = gettingIn('add-device.switch-cancelled');

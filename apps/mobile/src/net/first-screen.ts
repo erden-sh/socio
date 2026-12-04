@@ -1,5 +1,7 @@
 import { parseAppLink } from '@socio/shared/device-sign-in';
 
+import { gettingIn, type Words } from '../i18n/words';
+
 import type { DeviceLinkConfig } from './add-device';
 
 // Add workspace's first screen, the parts with
@@ -17,41 +19,42 @@ import type { DeviceLinkConfig } from './add-device';
 // workspace only and nothing secret) is taken only for this build's link host and variant. The screen
 // checks its host as a typed address and probes it, then opens Confirm with the workspace filled in.
 
-/** Every word the first screen shows: one place, tested (the copy table). "Device", never "phone". */
+/**
+ * Every word the first screen shows: one place, tested (the copy table), as keys of
+ * `app.getting-in` (words.ts). "Device", never "phone".
+ */
 export const FIRST_SCREEN_COPY = {
-    title: 'Add a workspace',
-    lead: 'Get into your workspace one of these ways.',
+    title: gettingIn('first.title'),
+    lead: gettingIn('first.lead'),
     ways: [
-        {
-            id: 'invite',
-            title: 'Open your invite link',
-            detail: 'Your admin sent it to you. Open it on this device.',
-        },
-        {
-            id: 'qr',
-            title: 'Scan the QR code from Socio on a computer',
-            detail: 'On Socio, choose Get the app, or Add a device to sign in at once.',
-        },
+        { id: 'invite', title: gettingIn('first.ways.invite.title'), detail: gettingIn('first.ways.invite.detail') },
+        { id: 'qr', title: gettingIn('first.ways.qr.title'), detail: gettingIn('first.ways.qr.detail') },
         {
             id: 'address',
-            title: 'Enter your workspace address',
-            detail: 'Your company gives it to you.',
+            title: gettingIn('first.ways.address.title'),
+            detail: gettingIn('first.ways.address.detail'),
         },
     ],
     /** While a workspace link's host is checked and probed. */
-    checking: 'Finding your workspace…',
+    checking: gettingIn('first.checking'),
     /** Anything the probe didn't word (it threw). */
-    failure: "Couldn't continue. Try again.",
+    failure: gettingIn('first.failure'),
+    /** Test builds' button to Diagnostics. */
+    diagnostics: gettingIn('first.diagnostics'),
 } as const;
+
+/** What a screen reader says for a way that isn't a button: its title, then its line. */
+export const wayLabel = (way: { readonly title: Words; readonly detail: Words }) =>
+    gettingIn('first.ways.label', { title: way.title, detail: way.detail });
 
 export type FirstScreenWayId = (typeof FIRST_SCREEN_COPY.ways)[number]['id'];
 
 /** The address screen's words (the typed address, reached from the first screen's third way). */
 export const ADDRESS_COPY = {
-    title: 'Your workspace address',
-    lead: 'Enter your workspace’s web address. Your company gives it to you.',
-    label: 'Workspace address',
-    placeholder: 'brain.example.com',
+    title: gettingIn('address.title'),
+    lead: gettingIn('address.lead'),
+    label: gettingIn('address.label'),
+    placeholder: gettingIn('address.placeholder'),
     failure: FIRST_SCREEN_COPY.failure,
 } as const;
 
@@ -75,7 +78,7 @@ export function readWorkspaceLink(url: string, config: DeviceLinkConfig): Worksp
 /** Where a workspace link stands on the first screen: being checked, or refused with its line. */
 export type LinkState =
     | { readonly step: 'checking'; readonly host: string }
-    | { readonly step: 'refused'; readonly host: string; readonly line: string; readonly detail: string | null };
+    | { readonly step: 'refused'; readonly host: string; readonly line: Words; readonly detail: string | null };
 
 export interface FirstScreenInput {
     /** Adding another workspace: one is on the device to go back to (Cancel). */
@@ -87,22 +90,22 @@ export interface FirstScreenInput {
 
 export interface FirstScreenWay {
     readonly id: FirstScreenWayId;
-    readonly title: string;
-    readonly detail: string;
+    readonly title: Words;
+    readonly detail: Words;
     /** The QR code (the scanner) and the address are buttons: the invite happens outside the app. */
     readonly pressable: boolean;
     readonly testID: string;
 }
 
 export interface FirstScreenView {
-    readonly title: string;
-    readonly lead: string;
+    readonly title: Words;
+    readonly lead: Words;
     readonly ways: readonly FirstScreenWay[];
     /** A workspace link's host (always shown through WorkspaceHost) with what is happening to it. */
     readonly link: {
         readonly host: string;
         readonly busy: boolean;
-        readonly line: string;
+        readonly line: Words;
         readonly detail: string | null;
     } | null;
     readonly cancel: boolean;
