@@ -814,20 +814,36 @@ export async function readViewList(
         const list = await source.list(ref);
         if (pages !== null && mark !== null) {
             const spaceId = spaceOfList(list);
-            if (pages.droppedSince(mark, ref.datasetId, spaceId ?? null)) {
-                const dropped = new ViewSourceError(
+            const droppedRead = (): ViewListRead => ({
+                list: null,
+                from: 'none',
+                storedAt: null,
+                error: new ViewSourceError(
                     'gone',
                     'This dataset’s views were dropped while they were read: the person no longer reads them.',
                     404,
                     COPY_DROPPED,
-                );
-                return { list: null, from: 'none', storedAt: null, error: dropped };
+                ),
+            });
+            const dropped = () => pages.droppedSince(mark, ref.datasetId, spaceId ?? null);
+            if (dropped()) {
+                return droppedRead();
             }
+            // A drop can land while the record or the list is being written: what this read
+            // stored for the dataset is taken back, and the loss shows.
             if (spaceId !== undefined) {
                 await pages.learn(ref.datasetId, spaceId);
+                if (dropped()) {
+                    await pages.dropDataset(ref.datasetId);
+                    return droppedRead();
+                }
             }
             const listTag = source.tags?.get(viewUrls(ref).list)?.etag ?? null;
             await pages.putList(ref, { v: 1, kind: 'list', list, listTag, storedAt: now() });
+            if (dropped()) {
+                await pages.dropDataset(ref.datasetId);
+                return droppedRead();
+            }
         }
         return { list, from: 'live', storedAt: null, error: null };
     } catch (error) {

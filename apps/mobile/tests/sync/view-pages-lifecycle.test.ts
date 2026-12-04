@@ -437,6 +437,56 @@ describe('a dataset opened through a link that names no Space', () => {
 });
 
 describe('an answer to a read that began before a drop', () => {
+    /** The store, its `learn` or `putList` held open once it has done its work, until `release`. */
+    function holding(real: ViewPages, step: 'learn' | 'putList') {
+        let release = () => {};
+        const released = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        let entered = () => {};
+        const inside = new Promise<void>((resolve) => {
+            entered = resolve;
+        });
+        const held: ViewPages = {
+            ...real,
+            [step]: async (...args: never[]) => {
+                await (real[step] as (...a: never[]) => Promise<void>)(...args);
+                entered();
+                await released;
+            },
+        };
+        return { pages: held, inside, release };
+    }
+
+    for (const step of ['learn', 'putList'] as const) {
+        it(`is not shown, and nothing of it stays, when another table’s read revokes the dataset during its \`${step}\` (Sol’s repro)`, async () => {
+            const s = await setup();
+            const pages = s.makeStore();
+            const gated = holding(pages.tableViews, step);
+            const reading = readViewList(answering('everyday'), gated.pages, IN_SPACE, () => 5);
+            await gated.inside;
+            // Another table of the dataset: the server refuses it, the dataset is no longer read.
+            const refused = {
+                ...silent(),
+                list: () => Promise.reject(new ViewSourceError('refused', 'x', 403, 'read_only')),
+            } as ViewSource;
+            expect(await readViewList(refused, pages.tableViews, { ...IN_SPACE, table: 'rooms' })).toMatchObject({
+                list: null,
+                error: { kind: 'refused' },
+            });
+            gated.release();
+            expect(await reading).toMatchObject({
+                list: null,
+                from: 'none',
+                error: { kind: 'gone', code: COPY_DROPPED },
+            });
+            await pages.flush();
+            expect(await s.onDisk()).toEqual([]);
+            expect(await s.records()).toEqual([]);
+            expect(await pages.tableViews.readList(IN_SPACE)).toBeNull();
+        });
+    }
+
     it('is neither kept nor shown by the dataset’s list of views', async () => {
         const s = await setup();
         const pages = s.makeStore();
