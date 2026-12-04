@@ -17,6 +17,7 @@ import type {
 import type { ViewDefinition } from '@socio/shared/dataset-views/definition';
 
 import {
+    CREATE_REPLAY_MS,
     cellEditable,
     draftOf,
     editorOf,
@@ -276,6 +277,11 @@ it('edits each kind in the units and zone people read, and sends the value store
     expect(readDraft('2026-01-31T09:30', at, zone)).toEqual({ ok: true, value: '2026-01-31T14:30:00.000Z' });
     // One stored as milliseconds stays milliseconds.
     expect(readDraft('2026-01-31T09:30', at, zone, 0)).toEqual({ ok: true, value: Date.UTC(2026, 0, 31, 14, 30) });
+    // A time the clocks skip (02:30 on the spring change) is not a time there: not saved as another.
+    expect(readDraft('2026-03-08T02:30', at, zone)).toEqual({ ok: false, problem: 'datetime' });
+    expect(readDraft('2026-03-08T03:30', at, zone)).toEqual({ ok: true, value: '2026-03-08T07:30:00.000Z' });
+    // A number too large for its stored units is refused, never sent as a clearing null.
+    expect(readDraft('1e308', cents!, zone)).toEqual({ ok: false, problem: 'number' });
     const day = field('due', { kind: 'date' });
     expect(draftOf('2026-02-03', day, zone)).toBe('2026-02-03');
     expect(readDraft('2026-02-30', day, zone)).toEqual({ ok: false, problem: 'date' });
@@ -1191,4 +1197,91 @@ describe('a new row’s create id, once sent, keeps its values until the server 
         expect(posts()[1]).toMatchObject({ values: { title: 'Corrected' } });
         expect(posts()[1]!.createId).not.toBe(posts()[0]!.createId);
     });
+});
+
+describe('a time the clocks skip, in the viewer’s zone', () => {
+    const at = field('at', { kind: 'datetime' });
+    const idField = FIELDS[0]!;
+    const zoned = () => {
+        const real = Intl.DateTimeFormat.prototype.resolvedOptions;
+        return vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockImplementation(function (
+            this: Intl.DateTimeFormat,
+        ) {
+            return { ...real.call(this), timeZone: 'America/New_York' };
+        });
+    };
+
+    it('keeps a cell’s draft with its problem, and sends nothing', async () => {
+        const spy = zoned();
+        try {
+            stubRoutes();
+            replies[`POST ${ROWS}/views/v1/rows`] = [
+                { status: 200, body: { ...page([row(1, { at: '2026-03-01 12:00:00' })]), fields: [idField, at] } },
+            ];
+            render(<TableView datasetId="d1" table="deals" />);
+            await until(() => !!host.querySelector('tbody tr[data-key]'), 'rows');
+            act(() => cellAt('0:1').focus());
+            key(cellAt('0:1'), 'Enter');
+            type(editor()!, '2026-03-08T02:30');
+            key(editor()!, 'Enter');
+            await settle();
+            expect(editor()!.value).toBe('2026-03-08T02:30');
+            expect(editor()!.getAttribute('aria-invalid')).toBe('true');
+            expect(patches()).toEqual([]);
+        } finally {
+            spy.mockRestore();
+        }
+    });
+
+    it('keeps a new row’s value with its problem, and sends nothing', async () => {
+        const spy = zoned();
+        try {
+            stubRoutes({ list: { fields: [...FIELDS, at] } });
+            const definition = replies[`GET ${ROWS}/views/v1`]![0] as { body: ViewDefinitionResponse };
+            replies[`GET ${ROWS}/views/v1`] = [{ status: 200, body: { ...definition.body, fields: [...FIELDS, at] } }];
+            replies[`POST ${ROWS}/views/v1/rows`] = [
+                { status: 200, body: { ...page([row(1, { at: null })]), fields: [...FIELDS, at] } },
+            ];
+            render(<TableView datasetId="d1" table="deals" />);
+            await until(() => !!host.querySelector('tbody tr[data-key]'), 'rows');
+            const form = await openForm();
+            type(form.querySelector<HTMLInputElement>('[aria-label="Id (required)"]')!, 'k8');
+            type(form.querySelector<HTMLInputElement>('[aria-label="Title (required)"]')!, 'Spring');
+            const input = form.querySelector<HTMLInputElement>('[data-field="at"] input')!;
+            type(input, '2026-03-08T02:30');
+            click(button('Add row', form)!);
+            await settle();
+            expect(input.getAttribute('aria-invalid')).toBe('true');
+            expect(calls.filter((c) => c.method === 'POST' && c.path === `${ROWS}/rows`)).toEqual([]);
+        } finally {
+            spy.mockRestore();
+        }
+    });
+});
+
+it('stops a locked new row’s try again once a day has passed: it could add the row twice', async () => {
+    await openView();
+    const form = await openForm();
+    type(form.querySelector<HTMLInputElement>('[aria-label="Id (required)"]')!, 'k8');
+    type(form.querySelector<HTMLInputElement>('[aria-label="Title (required)"]')!, 'Late');
+    replies[`POST ${ROWS}/rows`] = ['offline', { status: 201, body: written(row(8, { title: 'Late' })) }];
+    click(button('Add row', form)!);
+    await until(() => !!button('Try again', form), 'the lock');
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now + CREATE_REPLAY_MS);
+    try {
+        click(button('Try again', form)!);
+        await settle();
+        expect(calls.filter((c) => c.method === 'POST' && c.path === `${ROWS}/rows`)).toHaveLength(1);
+        expect(button('Try again', form)!.disabled).toBe(true);
+        expect(form.querySelector('[data-part="new-row-failure"]')!.textContent).toContain('too old to send again');
+        // Discard starts afresh: a new create id the server has never seen.
+        click(button('Discard', form)!);
+        click(button('Add row', form)!);
+        await until(() => calls.filter((c) => c.method === 'POST' && c.path === `${ROWS}/rows`).length === 2, 'new');
+        const sent = calls.filter((c) => c.method === 'POST' && c.path === `${ROWS}/rows`).map((c) => c.body!);
+        expect(sent[1]!.createId).not.toBe(sent[0]!.createId);
+    } finally {
+        clock.mockRestore();
+    }
 });

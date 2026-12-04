@@ -24,6 +24,7 @@ import {
     keyMayBeLeftOut,
     newCreateId,
     readDraft,
+    CREATE_REPLAY_MS,
     sendRowCreate,
     settledBy,
     type Draft,
@@ -115,6 +116,10 @@ export function NewRowDialog({
     const allFields = tableFields.map((f) => typedKey(f, keyTypes));
     // One per row meant: kept through every try until the row is made.
     const createId = useRef('');
+    // When the current create id was first sent: the server knows it for a day only.
+    const sentAt = useRef<number>(undefined);
+    // A locked try past that day: sending it again could add the row twice.
+    const [expired, setExpired] = useState(false);
     useEffect(() => {
         if (open) {
             setDrafts(Object.fromEntries(fields.map((f) => [f.field, draftOf(null, f, zone)])));
@@ -123,6 +128,8 @@ export function NewRowDialog({
             setFailure(undefined);
             setBusy(false);
             createId.current = newCreateId();
+            sentAt.current = undefined;
+            setExpired(false);
             setUnsent(undefined);
             setKeyTypes(undefined);
             let live = true;
@@ -148,6 +155,11 @@ export function NewRowDialog({
         // that, so the server's replay answers it, or it is made now; never other values
         // under the same create id (a correction would be lost to the replay).
         if (unsent) {
+            if (Date.now() - (sentAt.current ?? 0) >= CREATE_REPLAY_MS) {
+                setExpired(true);
+                setFailure(t('dataspace.views:new-row.expired'));
+                return;
+            }
             await send(unsent);
             return;
         }
@@ -185,6 +197,7 @@ export function NewRowDialog({
         setBusy(true);
         setProblems({});
         setFailure(undefined);
+        sentAt.current ??= Date.now();
         const outcome = await sendRowCreate(datasetId, table, values, createId.current);
         setBusy(false);
         // One rule: once a create id is sent, its values are frozen until the server answers
@@ -223,6 +236,7 @@ export function NewRowDialog({
                 if (body?.code === 'row_gone') {
                     // The row this id made was deleted since: a next try makes a new one.
                     createId.current = newCreateId();
+                    sentAt.current = undefined;
                 }
                 setFailure(
                     message(
@@ -245,6 +259,8 @@ export function NewRowDialog({
     // The person gives up on that try: the values may be changed, and go under a new create id.
     const discard = () => {
         createId.current = newCreateId();
+        sentAt.current = undefined;
+        setExpired(false);
         setUnsent(undefined);
         setFailure(undefined);
     };
@@ -318,7 +334,7 @@ export function NewRowDialog({
                                 {t('dataspace.views:cancel')}
                             </Button>
                         )}
-                        <Button type="submit" disabled={busy || !keyTypes}>
+                        <Button type="submit" disabled={busy || !keyTypes || (!!unsent && expired)}>
                             {unsent ? t('dataspace.views:new-row.retry') : t('dataspace.views:new-row.add')}
                         </Button>
                     </DialogFooter>

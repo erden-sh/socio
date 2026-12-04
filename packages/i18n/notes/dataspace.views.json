@@ -186,6 +186,7 @@
     "export.failed": "Error toast when the export failed.",
     "new-row.retry": "The add button after a try that could not reach the server: sends the same values again.",
     "new-row.discard": "Button in place of Cancel while a try of the new-row form is unsettled: gives up that try and unlocks the values.",
+    "new-row.expired": "In the new-row form when a locked try is a day old: Try again is off, because sending it again could add the row twice.",
     "new-row.locked": "Under the new-row form while a try is unsettled (no answer, a timeout, a server error): explains the locked values and the two buttons.",
     "export.draft-unsaved": "Error toast when the person exports while their change to the view (its filter, say) has not been saved, or could not be."
 }

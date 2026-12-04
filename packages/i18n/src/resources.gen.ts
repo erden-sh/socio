@@ -2530,6 +2530,7 @@ export interface EnglishResources {
             failed: 'Could not add the row.';
             retry: 'Try again';
             discard: 'Discard';
+            expired: 'This try is too old to send again safely: the row may already have been added. Look for it in the table, and if it isn’t there, Discard to add it again.';
             locked: 'This try may already have added the row, so its values are locked. Try again sends them unchanged. Discard unlocks them to change, but if the row was added, it may then be added twice.';
         };
         export: {

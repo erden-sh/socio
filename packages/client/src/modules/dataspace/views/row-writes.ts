@@ -154,7 +154,10 @@ export function readDraft(
             if (!text || !Number.isFinite(n)) {
                 return { ok: false, problem: 'number' };
             }
-            return { ok: true, value: toStored(field, n) };
+            // A value too large for its stored units (minor units, say) is not a number to save:
+            // sent, it would read as null and clear the cell.
+            const stored = toStored(field, n);
+            return Number.isFinite(stored) ? { ok: true, value: stored } : { ok: false, problem: 'number' };
         }
         case 'date':
             return typeof draft === 'string' && cellDay(draft) === draft
@@ -162,7 +165,8 @@ export function readDraft(
                 : { ok: false, problem: 'date' };
         case 'datetime': {
             const iso = typeof draft === 'string' ? fromZonedInput(draft, timeZone) : undefined;
-            if (!iso) {
+            // A time the clocks skip (a daylight-saving gap) reads back as another: not saved.
+            if (!iso || toZonedInput(iso, timeZone) !== String(draft).slice(0, 16)) {
                 return { ok: false, problem: 'datetime' };
             }
             return { ok: true, value: typeof original === 'number' ? Date.parse(iso) : iso };
@@ -291,6 +295,12 @@ export const settledBy = (outcome: RowCreateOutcome) =>
     outcome.kind === 'created' ||
     outcome.kind === 'invalid' ||
     (outcome.kind === 'refused' && (codeOf(outcome.body) === 'key_taken' || codeOf(outcome.body) === 'row_gone'));
+
+/**
+ * How long a create id may be sent again: the server knows one for a day, so a little less, for
+ * clocks that differ. Past that a replay could add the row a second time.
+ */
+export const CREATE_REPLAY_MS = 23 * 60 * 60 * 1000;
 
 /** `POST …/rows`: a new row; the same `createId` sent again answers the row it made. */
 export async function sendRowCreate(
