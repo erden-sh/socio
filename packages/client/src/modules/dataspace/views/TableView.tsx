@@ -702,6 +702,7 @@ export const TableView = onDemand(
                 return;
             }
             markDraft(viewId, false);
+            draftsUnsaved.delete(keyOf(viewId));
             // Read the view again: someone may have saved it since it was opened, and the
             // editors and the rows must both show it as it is now.
             await open(viewId);
@@ -738,6 +739,7 @@ export const TableView = onDemand(
                 return;
             }
             const saved = (data as ViewSaved).view;
+            draftsUnsaved.delete(keyOf(viewId));
             setConflict(undefined);
             setDefinition({ ...definition, view: saved, draft: undefined });
             setWorking(saved);
@@ -772,6 +774,7 @@ export const TableView = onDemand(
                 return;
             }
             markDraft(viewId, false);
+            draftsUnsaved.delete(keyOf(viewId));
             // Read the view again rather than take the conflict's copy: it may have been
             // saved again since, and the editors and the rows must both show it as it is now.
             await open(viewId);
@@ -805,6 +808,7 @@ export const TableView = onDemand(
                 return;
             }
             setSavingAs(false);
+            draftsUnsaved.delete(keyOf(viewId));
             setConflict(undefined);
             toast.success(latest.current.t('dataspace.views:saved', { name: data.view.name }));
             await loadList();
@@ -885,9 +889,18 @@ export const TableView = onDemand(
          * or unsent: the value read comes back, with why (and, unsent, a try again that sends the
          * same edit, which the server answers as written if it landed).
          */
-        const editCell = (key: string, field: FieldDisplay, from: WriteCell, to: WriteCell) => {
+        const editCell = (
+            key: string,
+            field: FieldDisplay,
+            from: WriteCell,
+            to: WriteCell,
+            /** The session the edit was first made in: a try again after a sign-out is dropped. */
+            madeIn = session,
+        ) => {
             const id = cellId(key, field.field);
-            const madeIn = session;
+            if (madeIn !== session || !mounted.current) {
+                return;
+            }
             showCell(key, field.field, to);
             editOut(id, to, from);
             const run = (cellChains.current.get(key) ?? Promise.resolve()).then(async () => {
@@ -917,7 +930,7 @@ export const TableView = onDemand(
                         toast.error(t('dataspace.views:edit.offline', { field: field.label }), {
                             action: {
                                 label: t('dataspace.views:edit.retry'),
-                                onClick: () => editCell(key, field, from, to),
+                                onClick: () => editCell(key, field, from, to, madeIn),
                             },
                         });
                         return;

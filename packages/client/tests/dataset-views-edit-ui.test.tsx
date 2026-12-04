@@ -27,6 +27,7 @@ import {
 } from '../src/modules/dataspace/views/row-writes';
 import { TableView } from '../src/modules/dataspace/views/TableView';
 import { viewerTimeZone } from '../src/modules/dataspace/views/ViewTable';
+import { forgetSessionMemory } from '../src/shell/auth-channel';
 
 vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), info: vi.fn() }) }));
 
@@ -929,4 +930,52 @@ it('never brings back a row found deleted, from a read that began before', async
     expect([...host.querySelectorAll('tbody tr[data-key]')].map((tr) => tr.getAttribute('data-key'))).toEqual([
         JSON.stringify('k1'),
     ]);
+});
+
+it('drops a try again of an edit made before a sign-out', async () => {
+    await openView();
+    replies[`PATCH ${rowPath(1)}`] = ['offline', { status: 200, body: written(row(1, { title: 'Again' })) }];
+    act(() => cellAt('0:0').focus());
+    key(cellAt('0:0'), 'Enter');
+    type(editor()!, 'Again');
+    key(editor()!, 'Enter');
+    await until(() => vi.mocked(toast.error).mock.calls.length === 1, 'the failure');
+    const [, options] = vi.mocked(toast.error).mock.calls[0]! as unknown as [
+        string,
+        { action: { onClick: () => void } },
+    ];
+    forgetSessionMemory();
+    act(() => options.action.onClick());
+    await settle();
+    expect(patches()).toHaveLength(1);
+});
+
+const csv = {
+    status: 200,
+    body: null,
+    raw: 'Title\r\n',
+    headers: {
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': 'attachment; filename="Pipeline.csv"',
+    },
+};
+
+it('exports again once a reset settles a draft that could not be saved', async () => {
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:csv', revokeObjectURL: () => undefined }));
+    const clicked = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    await openView();
+    replies[`PUT ${ROWS}/views/v1/draft`] = [{ status: 500, body: { error: 'Down.' } }];
+    replies[`GET ${ROWS}/views/v1/export.csv`] = [csv];
+    click(button('Fields', host)!);
+    await until(() => !!document.querySelector('[data-slot="fields-editor"]'), 'the fields editor');
+    click(button('Move Stage up')!);
+    await until(() => calls.some((c) => c.method === 'PUT'), 'the draft');
+    await until(() => !!button('Reset', host), 'the draft bar');
+    replies[`DELETE ${ROWS}/views/v1/draft`] = [{ status: 200, body: { ok: true } }];
+    click(button('Reset', host)!);
+    await until(() => calls.some((c) => c.method === 'DELETE'), 'the reset');
+    await until(() => !host.querySelector('[data-slot="draft-bar"]'), 'reset');
+    click(host.querySelector('[data-part="export-button"]')!);
+    await until(() => calls.some((c) => c.path.endsWith('/export.csv')), 'the export');
+    clicked.mockRestore();
 });
