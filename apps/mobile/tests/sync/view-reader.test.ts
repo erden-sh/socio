@@ -456,9 +456,9 @@ describe('losing the dataset', () => {
     const refused = (kind: 'gone' | 'refused', code: string) => () =>
         Promise.reject(new ViewSourceError(kind, 'server text', kind === 'gone' ? 404 : 403, code));
 
-    async function twoViewsStored() {
+    async function twoViewsStored(count = 30) {
         const pages = await storedPages();
-        const server = pagingServer(30);
+        const server = pagingServer(count);
         for (const viewId of [VIEW.id, 'v_other']) {
             const made = reader(server.source, pages, 'America/New_York', viewId);
             await made.open();
@@ -501,6 +501,69 @@ describe('losing the dataset', () => {
         const gone = reader({ ...server.source, definition: refused('gone', 'dataspace.view_not_found') }, pages);
         await gone.open();
         expect(gone.state()).toMatchObject({ page: null, error: { kind: 'gone' } });
+        await pages.flush();
+        expect(await pages.read(REF, VIEW.id)).toBeNull();
+        expect(await pages.read(REF, 'v_other')).not.toBeNull();
+        expect(await pages.readList(REF)).not.toBeNull();
+    });
+});
+
+describe('losing the dataset while paging', () => {
+    const refusedLater =
+        (source: ViewSource, kind: 'gone' | 'refused', code: string) =>
+        (ref: TableRef, viewId: string, request: ViewRowsRequest) =>
+            request.cursor === undefined
+                ? source.rows(ref, viewId, request)
+                : Promise.reject(new ViewSourceError(kind, 'server text', kind === 'gone' ? 404 : 403, code));
+
+    async function pagedTwoViews() {
+        const pages = await storedPages();
+        const server = pagingServer(250);
+        for (const viewId of ['v_other', VIEW.id]) {
+            const made = reader(server.source, pages, 'America/New_York', viewId);
+            await made.open();
+            await made.more();
+            made.close();
+        }
+        await pages.flush();
+        expect((await pages.read(REF, VIEW.id))?.page.rows).toHaveLength(200);
+        return { pages, server };
+    }
+
+    it.each([
+        ['a 403', 'refused', 'read_only'],
+        ['a dataset 404', 'gone', 'dataspace.dataset_not_found'],
+    ] as const)('drops every stored view and clears the rows on %s for a later page', async (_name, kind, code) => {
+        const { pages, server } = await pagedTwoViews();
+        const made = reader({ ...server.source, rows: refusedLater(server.source, kind, code) }, pages);
+        await made.open();
+        expect(keysOf(made)).toHaveLength(200);
+        expect(made.state().page?.next).not.toBeNull();
+        await made.more();
+        expect(made.state()).toMatchObject({
+            list: null,
+            definition: null,
+            page: null,
+            from: 'none',
+            more: 'idle',
+            opening: false,
+            error: { kind, code },
+        });
+        await pages.flush();
+        expect(await pages.read(REF, VIEW.id)).toBeNull();
+        expect(await pages.read(REF, 'v_other')).toBeNull();
+        expect(await pages.readList(REF)).toBeNull();
+    });
+
+    it('drops only the view itself when it was deleted between pages', async () => {
+        const { pages, server } = await pagedTwoViews();
+        const made = reader(
+            { ...server.source, rows: refusedLater(server.source, 'gone', 'dataspace.view_not_found') },
+            pages,
+        );
+        await made.open();
+        await made.more();
+        expect(made.state()).toMatchObject({ page: null, from: 'none', more: 'idle', error: { kind: 'gone' } });
         await pages.flush();
         expect(await pages.read(REF, VIEW.id)).toBeNull();
         expect(await pages.read(REF, 'v_other')).not.toBeNull();

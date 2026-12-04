@@ -548,6 +548,12 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
                     await reload();
                     return;
                 }
+                if (lostDataset(failed) || failed.kind === 'gone') {
+                    // Access lost, or the view deleted, past the first page: the same as on it.
+                    set({ more: 'idle' });
+                    await failedRun(mine, failed);
+                    return;
+                }
                 set({ more: 'failed', error: failed });
             }
         },
