@@ -943,6 +943,45 @@ it('shows and uploads a row’s files in its detail, opened from another layout'
     expect(edits).toEqual([[open.key, 'docs', '["f2"]', ['f2', 'f9']]]);
 });
 
+it('closes only the picker’s list on Escape in a row’s detail, keeping the person chosen', async () => {
+    stubRoutes();
+    const edits: unknown[] = [];
+    let closed = 0;
+    const open = row(1);
+    render(
+        <RowDetail
+            datasetId="d1"
+            row={open}
+            title="Deal 1"
+            fields={FIELDS.filter((f) => SHOWN.includes(f.field))}
+            users={USERS}
+            files={{}}
+            editing={{
+                canEdit: () => true,
+                onEdit: (r, f, to, from) => edits.push([r.key, f.field, from, to]),
+                pending: new Set(),
+                onUploaded: () => {},
+            }}
+            onClose={() => closed++}
+        />,
+    );
+    const detail = document.querySelector<HTMLElement>('[data-slot="row-detail"]')!;
+    click(button('Edit Owner', detail)!);
+    const input = picker(detail);
+    type(input, 'bob');
+    await until(() => options(detail).includes('Bob'), 'the search');
+    key(input, 'Enter');
+    expect(chips(detail)).toEqual(['Bob']);
+    type(input, 'a');
+    await until(() => options(detail).length > 0, 'the list again');
+    key(input, 'Escape');
+    expect(closed).toBe(0);
+    expect(document.querySelector('[data-slot="row-detail"]')).not.toBeNull();
+    expect(chips(detail)).toEqual(['Bob']);
+    key(input, 'Enter');
+    expect(edits).toEqual([[open.key, 'owner', 'ada', 'bob']]);
+});
+
 it('offers no upload, removal or picker where rows are read-only', async () => {
     await openView({ write: false, rows: [row(1, { docs: '["f1"]' })], files: { f1: PNG } });
     expect(host.querySelector('[data-part="new-row-button"]')).toBeNull();

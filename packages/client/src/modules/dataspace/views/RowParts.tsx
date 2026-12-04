@@ -167,7 +167,20 @@ export function RowDetail({
                 }
             }}
         >
-            <DialogContent data-slot="row-detail" className="max-h-[90vh] overflow-y-auto">
+            <DialogContent
+                data-slot="row-detail"
+                className="max-h-[90vh] overflow-y-auto"
+                onEscapeKeyDown={(event) => {
+                    // Escape in a person picker with its list open closes the list, not the row.
+                    const target = event.target instanceof Element ? event.target : null;
+                    if (
+                        target?.getAttribute('role') === 'combobox' &&
+                        target.getAttribute('aria-expanded') === 'true'
+                    ) {
+                        event.preventDefault();
+                    }
+                }}
+            >
                 <DialogHeader>
                     <DialogTitle>{title}</DialogTitle>
                     <DialogDescription className="sr-only">{t('dataspace.views:row.description')}</DialogDescription>
