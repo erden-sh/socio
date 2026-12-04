@@ -140,7 +140,7 @@ import { DEFAULT_DATA_LIMITS, type DataLimits } from './contract.js';
 import { readProblems, tablesAfter } from './domain/plugin-needs.js';
 import type { DataSpaceRepositories, DatasetSettings, FieldSettingRow, PluginBinding } from './domain/repositories.js';
 import type { DatasetSizeDays } from './domain/size-days.js';
-import { DatasetEngine, MAX_COLUMNS, batchRuns, type DatasetSizes } from './engine.js';
+import { DatasetEngine, MAX_COLUMNS, batchRuns, type DatasetSizes, type StoredRow } from './engine.js';
 import { sqliteDataSpaceRepositories } from './infra/sqlite/index.js';
 import { ownedDataItems } from './infra/sqlite/ownership.js';
 import { SqliteDatasetSizeDays } from './infra/sqlite/size-days.js';
@@ -809,23 +809,25 @@ export class DataSpace implements DataSpaceShape {
             throw typeRefused();
         }
         const path = this.datasetPath(row);
-        let rowKey: string | undefined;
+        let found: StoredRow | undefined;
         try {
-            rowKey = existsSync(path) ? this.engine.rowByKey(path, input.table, input.key) : undefined;
+            found = existsSync(path) ? this.engine.rowByKey(path, input.table, input.key) : undefined;
         } catch (error) {
             if (!(error instanceof DataError && error.status === 404)) {
                 throw error;
             }
         }
-        if (rowKey === undefined) {
+        if (!found) {
             throw new DataError('No row of this table has that key.', 404, 'dataspace.row_not_found');
         }
+        const rowKey = found.key;
         // Cards still in the dataset file reach the outbox first, so the
-        // row's newest card is the one found. One that can't be moved yet
-        // (the row deleted and added again under its key, its new card stuck)
-        // refuses the image for now: an older card of the key is never used.
+        // key's newest card is the one found. One that can't be moved yet,
+        // whichever token filed it (the row deleted and added again under its
+        // key, its new card stuck), refuses the image for now: an older card
+        // of the key is never used.
         this.relayIntakeCards(row.id);
-        if (this.engine.intentWaiting(path, { tokenId: actor.apiToken.id, table: input.table, rowKey })) {
+        if (this.engine.intentWaiting(path, { table: input.table, rowKey })) {
             throw new DataError(
                 'This row’s board card isn’t ready yet; try again in a minute.',
                 503,
@@ -837,6 +839,7 @@ export class DataSpace implements DataSpaceShape {
             datasetId: row.id,
             table: input.table,
             rowKey,
+            ...(found.rowid === undefined ? {} : { rowid: found.rowid }),
             data,
             mediaType: mediaType satisfies IntakeAttachmentType,
             fileName: input.fileName,

@@ -11,7 +11,7 @@ import {
     statSync,
 } from 'node:fs';
 import { dirname } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 
 import { z } from 'zod';
 
@@ -186,6 +186,37 @@ export function rowKeyText(value: unknown): string | undefined {
         return String(value);
     }
     return undefined;
+}
+/**
+ * A row as an intake card names it: its one-column primary key as text,
+ * and its rowid (none in a WITHOUT ROWID table), which tells a row deleted
+ * and added again under its key from the one a card was filed for.
+ */
+export interface StoredRow {
+    key: string;
+    rowid?: number;
+}
+/** A row by its key value or its rowid, as `StoredRow`; undefined when none (or its key is no text). */
+function storedRow(
+    db: DatabaseSync,
+    table: string,
+    primary: string,
+    alias: string | undefined,
+    by: { key: unknown } | { rowid: number },
+): StoredRow | undefined {
+    const statement = db.prepare(
+        `SELECT ${quoted(primary)} AS k${alias ? `, ${alias} AS r` : ''} FROM ${quoted(table)} WHERE ${'rowid' in by && alias ? alias : quoted(primary)}=? LIMIT 1`,
+    );
+    // A key past 2^53 reads exactly, as a bigint.
+    statement.setReadBigInts(true);
+    const found = statement.get(('rowid' in by ? by.rowid : by.key) as SQLInputValue) as
+        | { k: unknown; r?: unknown }
+        | undefined;
+    const key = found ? rowKeyText(found.k) : undefined;
+    if (key === undefined) {
+        return undefined;
+    }
+    return found!.r === undefined || found!.r === null ? { key } : { key, rowid: Number(found!.r) };
 }
 /** A kept card not yet relayed to the workspace outbox. */
 export interface IntakeIntent extends IntakeIntentInput {
@@ -1674,7 +1705,7 @@ export class DatasetEngine {
              * A pending board card for each row it added, kept in
              * `_intake_cards` in the same transaction (an intake token's).
              */
-            intent?: (row: Record<string, unknown>, rowid: number, rowKey: string | undefined) => IntakeIntentInput;
+            intent?: (row: Record<string, unknown>, rowid: number, stored: StoredRow | undefined) => IntakeIntentInput;
         } = {},
     ): {
         table: string;
@@ -1695,27 +1726,21 @@ export class DatasetEngine {
                 // A card remembers its row by the table's one-column primary key, as stored.
                 const keyed = known.filter((column) => column.primaryKey);
                 const primary = keyed.length === 1 ? keyed[0]!.name : undefined;
+                const alias = primary ? this.rowidAlias(db, table) : undefined;
                 const storedKey = (row: Record<string, unknown>, rowid: number) => {
                     if (!primary) {
                         return undefined;
                     }
                     const sent = row[primary];
-                    const select = `SELECT ${quoted(primary)} AS k FROM ${quoted(table)} WHERE`;
-                    try {
-                        const statement =
-                            sent === undefined || sent === null
-                                ? db.prepare(`${select} rowid=?`)
-                                : db.prepare(`${select} ${quoted(primary)}=? LIMIT 1`);
-                        // A key past 2^53 reads exactly, as a bigint.
-                        statement.setReadBigInts(true);
-                        const found = (
-                            sent === undefined || sent === null
-                                ? statement.get(rowid)
-                                : statement.get(bindable(sent, primary))
-                        ) as { k: unknown } | undefined;
-                        return found ? rowKeyText(found.k) : undefined;
-                    } catch {
+                    if ((sent === undefined || sent === null) && !alias) {
                         // A WITHOUT ROWID table's key left to a default: the card names no row.
+                        return undefined;
+                    }
+                    try {
+                        return sent === undefined || sent === null
+                            ? storedRow(db, table, primary, alias, { rowid })
+                            : storedRow(db, table, primary, alias, { key: bindable(sent, primary) });
+                    } catch {
                         return undefined;
                     }
                 };
@@ -1796,18 +1821,13 @@ export class DatasetEngine {
      * `rowKeyText` writes it. Undefined when no row has it, or when the
      * table's primary key isn't one column (no URL names such a row).
      */
-    rowByKey(path: string, table: string, key: string): string | undefined {
+    rowByKey(path: string, table: string, key: string): StoredRow | undefined {
         return this.read(path, (db) => {
             const keyed = this.requireTable(db, table).filter((column) => column.primaryKey);
             if (keyed.length !== 1) {
                 return undefined;
             }
-            const primary = quoted(keyed[0]!.name);
-            const statement = db.prepare(`SELECT ${primary} AS k FROM ${quoted(table)} WHERE ${primary}=? LIMIT 1`);
-            // A key past 2^53 reads exactly, as a bigint.
-            statement.setReadBigInts(true);
-            const found = statement.get(key) as { k: unknown } | undefined;
-            return found ? rowKeyText(found.k) : undefined;
+            return storedRow(db, table, keyed[0]!.name, this.rowidAlias(db, table), { key });
         });
     }
     /**
@@ -1838,10 +1858,11 @@ export class DatasetEngine {
         });
     }
     /**
-     * Whether a kept card for a token's row (by table and key, as the card
-     * records them) waits in the file, not yet relayed to the workspace outbox.
+     * Whether a kept card for a row (by table and key, as the card records
+     * them, whichever token filed it) waits in the file, not yet relayed to
+     * the workspace outbox.
      */
-    intentWaiting(path: string, row: { tokenId: string; table: string; rowKey: string }): boolean {
+    intentWaiting(path: string, row: { table: string; rowKey: string }): boolean {
         if (!existsSync(path)) {
             return false;
         }
@@ -1851,9 +1872,9 @@ export class DatasetEngine {
             }
             return !!db
                 .prepare(
-                    `SELECT 1 FROM ${INTAKE_CARDS_TABLE} WHERE relayedAt IS NULL AND tokenId=? AND json_extract(card, '$.table')=? AND json_extract(card, '$.rowKey')=? LIMIT 1`,
+                    `SELECT 1 FROM ${INTAKE_CARDS_TABLE} WHERE relayedAt IS NULL AND json_extract(card, '$.table')=? AND json_extract(card, '$.rowKey')=? LIMIT 1`,
                 )
-                .get(row.tokenId, row.table, row.rowKey);
+                .get(row.table, row.rowKey);
         });
     }
     /**

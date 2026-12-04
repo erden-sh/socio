@@ -915,6 +915,214 @@ describe('images for a row’s card', () => {
         );
     });
 
+    // The rule: an image goes only on the newest card filed for its row key,
+    // by any token, and only when the sender's token filed it for this very
+    // row; a newest card still waiting to move is 503; anything else 409.
+    // Never an older card, and a repeat answers from an image only on that card.
+    describe('a reused key never reaches an older card', () => {
+        type Who = 'A' | 'B';
+        const cases: Array<{
+            name: string;
+            readd: Who | 'hand' | 'none' | null;
+            stuck?: boolean;
+            sender: Who;
+            /** What a new image and a repeat of the one on A's first card answer, and where they land. */
+            fresh: { status: number; code?: string; on?: 'first' | 'second' };
+            prior: { status: number; code?: string; on?: 'first' | 'second' };
+        }> = [
+            {
+                name: 'the row as A added it, A sends',
+                readd: null,
+                sender: 'A',
+                fresh: { status: 201, on: 'first' },
+                prior: { status: 200, on: 'first' },
+            },
+            {
+                name: 'the row as A added it, B sends',
+                readd: null,
+                sender: 'B',
+                fresh: { status: 409, code: 'dataspace.attachment_no_card' },
+                prior: { status: 409, code: 'dataspace.attachment_no_card' },
+            },
+            {
+                name: 'deleted, A adds it again (card moved), A sends',
+                readd: 'A',
+                sender: 'A',
+                fresh: { status: 201, on: 'second' },
+                prior: { status: 201, on: 'second' },
+            },
+            {
+                name: 'deleted, A adds it again (card moved), B sends',
+                readd: 'A',
+                sender: 'B',
+                fresh: { status: 409, code: 'dataspace.attachment_no_card' },
+                prior: { status: 409, code: 'dataspace.attachment_no_card' },
+            },
+            {
+                name: 'deleted, B adds it again (card moved), A sends',
+                readd: 'B',
+                sender: 'A',
+                fresh: { status: 409, code: 'dataspace.attachment_no_card' },
+                prior: { status: 409, code: 'dataspace.attachment_no_card' },
+            },
+            {
+                name: 'deleted, B adds it again (card moved), B sends',
+                readd: 'B',
+                sender: 'B',
+                fresh: { status: 201, on: 'second' },
+                prior: { status: 201, on: 'second' },
+            },
+            {
+                name: 'deleted, A adds it again (card stuck), A sends',
+                readd: 'A',
+                stuck: true,
+                sender: 'A',
+                fresh: { status: 503, code: 'dataspace.attachment_card_not_ready' },
+                prior: { status: 503, code: 'dataspace.attachment_card_not_ready' },
+            },
+            {
+                name: 'deleted, B adds it again (card stuck), A sends',
+                readd: 'B',
+                stuck: true,
+                sender: 'A',
+                fresh: { status: 503, code: 'dataspace.attachment_card_not_ready' },
+                prior: { status: 503, code: 'dataspace.attachment_card_not_ready' },
+            },
+            {
+                name: 'deleted, B adds it again (card stuck), B sends',
+                readd: 'B',
+                stuck: true,
+                sender: 'B',
+                fresh: { status: 503, code: 'dataspace.attachment_card_not_ready' },
+                prior: { status: 503, code: 'dataspace.attachment_card_not_ready' },
+            },
+            {
+                name: 'deleted and added again by hand (no card), A sends',
+                readd: 'hand',
+                sender: 'A',
+                fresh: { status: 409, code: 'dataspace.attachment_no_card' },
+                prior: { status: 409, code: 'dataspace.attachment_no_card' },
+            },
+            {
+                name: 'deleted, not added again, A sends',
+                readd: 'none',
+                sender: 'A',
+                fresh: { status: 404, code: 'dataspace.row_not_found' },
+                prior: { status: 404, code: 'dataspace.row_not_found' },
+            },
+        ];
+        for (const entry of cases) {
+            it(entry.name, async () => {
+                const {
+                    f,
+                    alice,
+                    admin,
+                    sponsors,
+                    make,
+                    send,
+                    tokens,
+                    rowsPath,
+                    issues,
+                    api: apiA,
+                    token: tokenA,
+                } = await images();
+                const b = await make({ name: 'Second form', card: { titleTemplate: 'B: {org_name}' } });
+                const insert = (who: Who, org: string) =>
+                    (who === 'A' ? apiA : b.api)(rowsPath, 'POST', {
+                        rows: [{ id: 'r1', org_name: org }],
+                        key: ['id'],
+                    });
+                // r1 by A, then another row, so a row added again gets a new rowid.
+                expect((await insert('A', 'first')).status).toBe(200);
+                expect((await apiA(rowsPath, 'POST', { rows: [{ id: 'r2' }] })).status).toBe(200);
+                await tokens.drainCards();
+                const prior = png('on the first card');
+                const before = await send('r1', prior);
+                expect(before).toMatchObject({ status: 201, body: { card: 'attached' } });
+                if (entry.readd !== null) {
+                    expect(
+                        (
+                            await admin(`/data/datasets/${sponsors}/batch`, 'POST', {
+                                statements: [{ sql: "DELETE FROM inquiries WHERE id='r1'" }],
+                            })
+                        ).status,
+                    ).toBe(200);
+                }
+                const relay = entry.stuck
+                    ? vi.spyOn(tokens, 'acceptIntents').mockImplementation(() => {
+                          throw new Error('database is locked');
+                      })
+                    : undefined;
+                if (entry.readd === 'A' || entry.readd === 'B') {
+                    expect((await insert(entry.readd, 'second')).status).toBe(200);
+                } else if (entry.readd === 'hand') {
+                    expect(
+                        (
+                            await admin(`/data/datasets/${sponsors}/tables/inquiries/rows`, 'POST', {
+                                rows: [{ id: 'r1', org_name: 'second' }],
+                            })
+                        ).status,
+                    ).toBe(200);
+                }
+                await tokens.drainCards();
+                const token = entry.sender === 'A' ? tokenA : b.token;
+                const fresh = png('new');
+                const outcome = async (data: Uint8Array, want: (typeof entry)['fresh'], earlier?: unknown) => {
+                    const one = await send('r1', data, {}, { token });
+                    expect(one.status, `${entry.name}: ${JSON.stringify(one.body)}`).toBe(want.status);
+                    if (want.code) {
+                        expect(one.body.code).toBe(want.code);
+                    }
+                    if (want.status === 200) {
+                        expect(one.body).toEqual(earlier);
+                    }
+                    // A repeat: the same again, as a repeat of whatever was answered.
+                    const two = await send('r1', data, {}, { token });
+                    if (want.status === 201) {
+                        expect(two).toEqual({ status: 200, body: one.body });
+                    } else {
+                        expect(two).toEqual(one);
+                    }
+                };
+                await outcome(fresh, entry.fresh);
+                await outcome(prior, entry.prior, before.body);
+                relay?.mockRestore();
+                // A stuck card moves at boot or on the tick, as here.
+                f.platform.data.relayIntakeCards();
+                // Where each image is: the first card keeps only the prior image unless it is current.
+                await tokens.drainCards(Date.now() + 60 * 60_000);
+                const on = async (title: string) => {
+                    const issue = (await issues()).find((item) => item.title.startsWith(title));
+                    if (!issue) {
+                        return undefined;
+                    }
+                    return (
+                        (await alice(`/issues/${issue.number}`)).body as unknown as {
+                            attachments: Array<{ sha256: string }>;
+                        }
+                    ).attachments
+                        .map((file) => file.sha256)
+                        .sort();
+                };
+                const first = await on('Sponsor inquiry: first');
+                const second = await on(entry.readd === 'B' ? 'B: second' : 'Sponsor inquiry: second');
+                const want = (place: 'first' | 'second') =>
+                    [
+                        ...(place === 'first' ? [sha(prior)] : []),
+                        ...(entry.fresh.on === place ? [sha(fresh)] : []),
+                        ...(entry.prior.on === place && place === 'second' ? [sha(prior)] : []),
+                    ].sort();
+                expect(first, 'the first card').toEqual(want('first'));
+                if (entry.readd === 'A' || entry.readd === 'B') {
+                    // A stuck card is filed once it moves, with nothing of the refused images on it.
+                    expect(second, 'the second card').toEqual(want('second'));
+                } else {
+                    expect(second).toBeUndefined();
+                }
+            });
+        }
+    });
+
     it('names a row by a numeric key past 2^53 exactly', async () => {
         const { admin, sponsors, make, send, tokens } = await images();
         const made = await admin(`/data/datasets/${sponsors}/tables`, 'POST', {
