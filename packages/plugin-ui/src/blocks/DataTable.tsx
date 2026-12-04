@@ -107,6 +107,18 @@ export function DataTable(props: DataTableProps) {
         requests.current.clear();
         setDetails({});
     }, [result]);
+    // Rows closed from outside (a host's "collapse all") drop their detail, as a click does.
+    const wasOpen = useRef<readonly string[]>(expanded);
+    useEffect(() => {
+        const closed = wasOpen.current.filter((key) => !expanded.includes(key));
+        wasOpen.current = expanded;
+        if (closed.length) {
+            closed.forEach((key) => requests.current.delete(key));
+            setDetails((current) =>
+                Object.fromEntries(Object.entries(current).filter(([key]) => !closed.includes(key))),
+            );
+        }
+    }, [expanded]);
     // Open rows load their detail: after a refresh, and the ones the host kept open.
     useEffect(() => {
         for (const row of result?.rows ?? []) {
@@ -310,6 +322,7 @@ function DetailRows({
     span: number;
     onRetry: () => void;
 }) {
+    const { t } = useTranslation(['blocks']);
     if (detail.status !== 'ready' || !detail.result.rows.length) {
         return (
             <tr data-detail data-detail-last id={id}>
@@ -328,7 +341,7 @@ function DetailRows({
             </tr>
         );
     }
-    const rows = detail.result.rows;
+    const { rows, truncated } = detail.result;
     // Without a label of its own, the detail is labeled by its first column that isn't a figure.
     const named = detail.result.columns.some((column) => column.name === label.column)
         ? label
@@ -340,9 +353,15 @@ function DetailRows({
                     key={row.key ?? index}
                     id={index === 0 ? id : undefined}
                     data-detail
-                    data-detail-last={index === rows.length - 1 || undefined}
+                    data-detail-last={(!truncated && index === rows.length - 1) || undefined}
                 >
-                    <th scope="row">{bucketLabel(row.values[named.column] ?? null, named.bucket, 'full')}</th>
+                    <th scope="row">
+                        <span className="row-label">
+                            {bucketLabel(row.values[named.column] ?? null, named.bucket, 'full')}
+                            {rowPartial(row, undefined) && <Mark tone="partial">{t('blocks:mark.partial')}</Mark>}
+                            {row.unverified && <Mark tone="warning">{t('blocks:mark.unverified')}</Mark>}
+                        </span>
+                    </th>
                     {columns.map((column) => (
                         <td key={column.label} data-numeric={column.show !== 'share' || undefined}>
                             {column.show === 'share' ? '' : cell(detail.result, row, column)}
@@ -350,6 +369,13 @@ function DetailRows({
                     ))}
                 </tr>
             ))}
+            {truncated && (
+                <tr data-detail data-detail-last>
+                    <td colSpan={span}>
+                        <TruncatedNote shown={rows.length} />
+                    </td>
+                </tr>
+            )}
         </>
     );
 }

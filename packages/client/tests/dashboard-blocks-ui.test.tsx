@@ -802,6 +802,56 @@ describe('tables', () => {
         expect([...excluded.children].slice(1).map((cell) => cell.textContent)).toEqual(['5', '5']);
     });
 
+    it('marks a detail’s partial and unverified rows, and says when it was cut short', async () => {
+        const detail = {
+            ...westByCategory,
+            truncated: true,
+            rows: westByCategory.rows.slice(0, 2).map((row, i) => ({
+                ...row,
+                ...(i === 0 ? { partial: true as const } : { unverified: true as const }),
+            })),
+        };
+        const view = render(
+            <DataTable
+                title="Regions"
+                result={salesByRegion}
+                label={{ column: 'region', label: 'Region' }}
+                columns={regionColumns.slice(0, 2)}
+                loadDetail={() => Promise.resolve(detail)}
+                expanded={['West']}
+            />,
+        );
+        await act(async () => undefined);
+        const rows = [...view.querySelectorAll('tr[data-detail]')];
+        expect(rows.map((row) => row.querySelector('th, td')!.textContent)).toEqual([
+            'FurniturePartial',
+            'LightingUnverified',
+            'Showing the first 2 rows. Totals count every row.',
+        ]);
+        expect(rows.map((row) => row.hasAttribute('data-detail-last'))).toEqual([false, false, true]);
+    });
+
+    it('asks again for a row the host closed and opened', async () => {
+        const load = vi.fn(() => Promise.resolve(westByCategory));
+        const table = (expanded: string[]) => (
+            <DataTable
+                title="Regions"
+                result={salesByRegion}
+                label={{ column: 'region', label: 'Region' }}
+                columns={regionColumns.slice(0, 2)}
+                loadDetail={load}
+                expanded={expanded}
+            />
+        );
+        render(table(['West']));
+        await act(async () => undefined);
+        render(table([]));
+        await act(async () => undefined);
+        render(table(['West']));
+        await act(async () => undefined);
+        expect(load).toHaveBeenCalledTimes(2);
+    });
+
     it('marks the partial row and shows unverified figures on their own row under the total', () => {
         const view = render(
             <DataTable
