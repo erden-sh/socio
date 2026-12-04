@@ -29,6 +29,7 @@ import {
     modelTrigger,
     NO_LONGER_AVAILABLE,
 } from '../../src/chat/model-picker';
+import { en, enView } from '../helpers/words';
 
 // A private chat's header (the PWA comparison's 2.1 and 2.5): the socio's
 // identity and status, the model picker, the "…" menu and the composer's
@@ -59,20 +60,20 @@ const MODELS: ModelOptions = {
 
 describe("the socio's line", () => {
     it("says the web's words", () => {
-        expect(socioStatus(false)).toBe('Here with you');
-        expect(socioStatus(true)).toBe('Paused');
-        expect(socioLineLabel('Sebas', HERE_WITH_YOU)).toBe('Sebas, Here with you');
-        expect(socioLineLabel(null, HERE_WITH_YOU)).toBe('Your socio, Here with you');
+        expect(en(socioStatus(false))).toBe('Here with you');
+        expect(en(socioStatus(true))).toBe('Paused');
+        expect(en(socioLineLabel('Sebas', HERE_WITH_YOU))).toBe('Sebas, Here with you');
+        expect(en(socioLineLabel(null, HERE_WITH_YOU))).toBe('Your socio, Here with you');
     });
 });
 
 describe("the composer's placeholder", () => {
     it('names the socio as the web does, and stays plain while it is unknown', () => {
-        expect(chatPlaceholder('Sebas')).toBe('Message Sebas…');
-        expect(chatInputLabel('Sebas')).toBe('Message Sebas');
+        expect(en(chatPlaceholder('Sebas'))).toBe('Message Sebas…');
+        expect(en(chatInputLabel('Sebas'))).toBe('Message Sebas');
         expect(chatPlaceholder(null)).toBe(COMPOSER_PLACEHOLDER);
         expect(chatPlaceholder('  ')).toBe(COMPOSER_PLACEHOLDER);
-        expect(chatPlaceholder('A'.repeat(40))).toBe(`Message ${'A'.repeat(24)}…`);
+        expect(en(chatPlaceholder('A'.repeat(40)))).toBe(`Message ${'A'.repeat(24)}…`);
     });
 
     it("is the private chat's and the new chat's box", () => {
@@ -84,7 +85,7 @@ describe("the composer's placeholder", () => {
 describe('the "…" menu', () => {
     it('offers Save as page and Schedule a task, which opens the chat on the web', () => {
         expect(chatMenu(false)).toEqual([SAVE_AS_PAGE, SCHEDULE_TASK]);
-        expect(SCHEDULE_TASK.label).toContain('opens in your browser');
+        expect(en(SCHEDULE_TASK.label)).toContain('opens in your browser');
         expect(scheduleTaskHref('a b')).toBe('/chats/a%20b');
     });
 
@@ -95,7 +96,7 @@ describe('the "…" menu', () => {
 
     it("shows Save as page but can't choose it while a reply is being written, as the web", () => {
         expect(chatMenu(false, true)).toEqual([SAVE_AS_PAGE_RUNNING, SCHEDULE_TASK]);
-        expect(SAVE_AS_PAGE_RUNNING).toEqual({
+        expect(enView(SAVE_AS_PAGE_RUNNING)).toEqual({
             name: SAVE_AS_PAGE.name,
             label: 'Save as a page once the reply is done',
             disabled: true,
@@ -122,7 +123,7 @@ describe('the "…" menu', () => {
         expect(chat).toContain('const running = turn.running || steering.running;');
         expect(chat).toContain('onRunning?.(running);');
         const header = read('screens/chat-header.tsx');
-        expect(header).toContain('const actions = chatMenu(isLocalChat(id), running);');
+        expect(header).toContain('const actions = saidMenu(chatMenu(isLocalChat(id), running), say);');
         expect(header).toContain("canSave={(text) => !busy && !running && text.trim() !== ''}");
         // A disabled item: the native menu dims it (`attributes.disabled`, src/shell/native-menu.ts) and never runs it.
         const menu = read('screens/action-menu.tsx');
@@ -137,7 +138,7 @@ describe('the "…" menu', () => {
         expect(header).toContain("if (name === 'save-page') {\n                          savePage();");
         const chat = read('screens/chat.tsx');
         // One bar: the menu is a native bar item, never a second row under the bar.
-        expect(chat).toMatch(/id: 'chat-menu',\s+label: CHAT_MENU_LABEL,\s+symbol: 'ellipsis',/);
+        expect(chat).toMatch(/id: 'chat-menu',\s+label: say\(CHAT_MENU_LABEL\),\s+symbol: 'ellipsis',/);
         expect(chat).not.toContain('ChatSocioBar');
         expect(chat).not.toContain('HeaderBar');
     });
@@ -191,7 +192,7 @@ describe("the model picker's trigger", () => {
         // The start of the backend's name says what it is: never cut there.
         expect(header).not.toContain('ellipsizeMode="middle"');
         expect(header).toContain(
-            'accessibilityLabel={`${socioLineLabel(props.socio, props.status)}. ${picker.accessibilityLabel}`}',
+            'accessibilityLabel={`${say(socioLineLabel(props.socio, props.status))}. ${say(picker.accessibilityLabel)}`}',
         );
         const long = 'Automatic: Self-hosted · fake-model-with-a-very-long-name';
         const view = modelPickerView({
@@ -199,19 +200,19 @@ describe("the model picker's trigger", () => {
             dotDefault: null,
             models: { automatic: 'Self-hosted · fake-model-with-a-very-long-name', options: [] },
         });
-        expect(view.label).toBe(long);
-        expect(view.accessibilityLabel).toBe(`Model for this chat: ${long}`);
-        expect(view.rows[0]!.label).toBe(long);
+        expect(en(view.label)).toBe(long);
+        expect(en(view.accessibilityLabel)).toBe(`Model for this chat: ${long}`);
+        expect(en(view.rows[0]!.label)).toBe(long);
     });
 });
 
 describe('the model picker', () => {
     it('labels what the chat inherits as the web does', () => {
-        expect(inheritedModelLabel(null, MODELS)).toBe('Automatic: Self-hosted · qwen');
-        expect(inheritedModelLabel({ source: 'shared', backendId: 'local' }, MODELS)).toBe(
+        expect(en(inheritedModelLabel(null, MODELS))).toBe('Automatic: Self-hosted · qwen');
+        expect(en(inheritedModelLabel({ source: 'shared', backendId: 'local' }, MODELS))).toBe(
             'Socio default: Self-hosted · qwen',
         );
-        expect(inheritedModelLabel({ source: 'shared', backendId: 'gone' }, MODELS)).toBe(
+        expect(en(inheritedModelLabel({ source: 'shared', backendId: 'gone' }, MODELS))).toBe(
             'Socio default unavailable; automatic: Self-hosted · qwen',
         );
     });
@@ -222,14 +223,14 @@ describe('the model picker', () => {
             dotDefault: null,
             models: MODELS,
         });
-        expect(view.label).toBe('qwen');
-        expect(view.accessibilityLabel).toBe('Model for this chat: qwen');
+        expect(en(view.label)).toBe('qwen');
+        expect(en(view.accessibilityLabel)).toBe('Model for this chat: qwen');
         expect(view.rows.map((row) => [row.key, row.checked, row.disabled])).toEqual([
             [INHERIT_MODEL, false, false],
             ['shared:local', true, false],
             ['byo:chatgpt:astra', false, true],
         ]);
-        expect(view.rows[2]!.label).toBe('GPT-6-Astra (not connected)');
+        expect(en(view.rows[2]!.label)).toBe('GPT-6-Astra (not connected)');
         expect(view.rows[0]!.choice).toBeNull();
         expect(view.note).toBeNull();
     });
@@ -246,7 +247,7 @@ describe('the model picker', () => {
 
     it('reads offline with no choices kept: what the chat runs on, and a note', () => {
         const view = modelPickerView({ value: null, dotDefault: null, models: null });
-        expect(view.label).toBe('Automatic');
+        expect(en(view.label)).toBe('Automatic');
         expect(view.rows).toHaveLength(1);
         expect(view.note).toBe(MODELS_OFFLINE);
         expect(keptModelOptions(JSON.stringify(MODELS))).toEqual(MODELS);

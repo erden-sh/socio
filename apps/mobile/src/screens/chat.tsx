@@ -66,21 +66,26 @@ import {
     steeringStore,
     type SteeringSnapshot,
     STOP_FAILED,
+    THE_SOCIO,
 } from '../chat/composer';
 import { createFollowSession, isAtEnd, returnsToEndAfterTurn, TURN_END_SETTLE_MS } from '../chat/follow-session';
 import {
     accessibilityActionsOf,
     COPY,
+    type MenuAction,
     messageMenu,
     type MessageRowActions,
     messageRowActions,
     notSaved,
     reactionOf,
+    saidMenu,
     SELECT_TEXT,
 } from '../chat/long-press';
 import { holdsLink } from '../chat/markdown-links';
 import { modelPickerView } from '../chat/model-picker';
 import {
+    NAME_PROMPT_LABEL,
+    NAME_PROMPT_TITLE,
     readNameSuggestion,
     settleNameSuggestion,
     SUGGESTION_FAILED,
@@ -123,6 +128,8 @@ import {
     transcriptDrawn,
     transcriptRows,
 } from '../chat/transcript';
+import { useSay } from '../i18n/use-t';
+import { chat as line, type Line, type Words } from '../i18n/words';
 import {
     useBoundedState,
     useCollections,
@@ -140,6 +147,7 @@ import { appState } from '../platform/app-state';
 import { useFirstFrameWithData } from '../platform/cold-start';
 import { randomId } from '../platform/crypto';
 import { useHaptics } from '../platform/device-settings';
+import { sayNow } from '../platform/locale';
 import { chatScreen, LAST_SCREEN_KEY } from '../shell/last-screen';
 import { LONG_PRESS_TO_MENU, MENU_TAKES_TAP } from '../shell/native-menu';
 import { shellQuery, shellRows, sociosQuery } from '../shell/queries';
@@ -227,6 +235,15 @@ import { RunNote, TraceDisclosure } from './turn-disclosure';
 
 const SYNCED = ['shell', 'conversations', 'dots'] as const;
 
+// The screen's own words are keys of `app.chat` (words.ts), said with `useSay`; the view models' lines
+// (chat-view.ts, composer.ts, transcript.ts…) are said here too. Messages are data, never translated.
+const OPENING_CHAT = line('chat.opening');
+const LOADING_CHAT = line('chat.loading');
+const LOADING_EARLIER = line('chat.loading-earlier');
+const OFFLINE_CHAT = line('chat.offline');
+/** A message's hint for screen readers: its long-press menu. */
+const MESSAGE_HINT = line('message.hint');
+
 export function ChatScreen({ route }: StaticScreenProps<{ id: string }>) {
     return useHasWorkspaceScope() ? <Chat id={route.params.id} /> : null;
 }
@@ -253,6 +270,7 @@ function Chat({ id }: { id: string }) {
     usePageRefreshAfterTurn(page, running);
     const models = useModelOptions();
     const barInset = useBarInset();
+    const say = useSay();
     if (view.kind === 'room') {
         return (
             <Room
@@ -307,7 +325,7 @@ function Chat({ id }: { id: string }) {
                     className="flex-1 items-center justify-center p-4"
                     style={{ marginTop: barInset }}
                 >
-                    <ActivityIndicator accessibilityLabel="Opening the chat" />
+                    <ActivityIndicator accessibilityLabel={say(OPENING_CHAT)} />
                 </View>
             )}
             {view.kind === 'private' ? menu.overlay : null}
@@ -322,7 +340,7 @@ function Chat({ id }: { id: string }) {
  */
 function PrivateChatBar(props: {
     chatId: string;
-    title: string;
+    title: Line;
     socio: { readonly name: string | null; readonly character: LocalId } | null;
     paused: boolean;
     value: ModelChoice | null | undefined;
@@ -333,18 +351,20 @@ function PrivateChatBar(props: {
     menu: MenuRequest | null;
 }) {
     const navigation = useNavigation();
+    const say = useSay();
     const status = socioStatus(props.paused);
     const picker = modelPickerView({ value: props.value, dotDefault: props.dotDefault, models: props.models });
     const socio = props.socio;
     const menu = props.menu;
     useNativeBar({
-        title: props.title,
+        title: say(props.title),
         edge: 'hard',
         ...(socio === null
             ? {}
             : {
                   titleView: {
-                      signature: JSON.stringify([socio, status, props.paused, picker.label, props.running]),
+                      // Said here, so a change of language draws the title again.
+                      signature: JSON.stringify([socio, say(status), props.paused, say(picker.label), props.running]),
                       element: () => (
                           <ChatTitle
                               chatId={props.chatId}
@@ -367,7 +387,7 @@ function PrivateChatBar(props: {
                 : [
                       {
                           id: 'chat-menu',
-                          label: CHAT_MENU_LABEL,
+                          label: say(CHAT_MENU_LABEL),
                           symbol: 'ellipsis',
                           icon: 'ellipsis',
                           iconOnly: true,
@@ -392,12 +412,13 @@ function Room({
     calls,
 }: {
     id: string;
-    title: string;
+    title: Line;
     socio: string | null;
     writes: OutboxState;
     calls: readonly CallReceipt[];
 }) {
     const navigation = useNavigation();
+    const say = useSay();
     const scope = useWorkspaceScope();
     const collections = useCollections();
     const { data: shell } = useLiveQuery({ query: shellQuery(collections) });
@@ -411,8 +432,9 @@ function Room({
     // Before the first state answer, Rooms count as on: a room never flashes read-only.
     const readOnly = roomReadOnly(chat ?? {}, roomView.value, state === null || roomsOn(state));
     const me = scope.workspace.appUserId;
+    // A room's header is the Rooms wave's: its title goes in said.
     const header = roomHeader({
-        title,
+        title: say(title),
         view: roomView.value,
         dots,
         paused: state?.settings.paused === true,
@@ -515,10 +537,11 @@ function MissingChat({
 }: {
     id: string;
     writes: OutboxState;
-    headline?: string;
-    caption?: string;
+    headline?: Words;
+    caption?: Words;
 }) {
     const scope = useWorkspaceScope();
+    const say = useSay();
     const back = useWayBack('Chat');
     const bubbles = missingChatBubbles(
         pendingBubbles({
@@ -532,7 +555,7 @@ function MissingChat({
             queued: [],
             stored: () => false,
             inTurn: NO_MESSAGES,
-            socio: 'your socio',
+            socio: THE_SOCIO,
             heldForSignIn: writes.heldForSignIn,
             offline: false,
             now: Date.now(),
@@ -542,7 +565,7 @@ function MissingChat({
         act(scope, bubble, action, { sendTo: null, dotId: null, readOnly: null, room: false, roomId: null });
     return (
         <Screen centered edges={['right', 'bottom', 'left']}>
-            <EmptyState headline={headline} line={caption} action={back} testID="chat-missing" />
+            <EmptyState headline={say(headline)} line={say(caption)} action={back} testID="chat-missing" />
             {bubbles.length === 0 ? null : (
                 <View className="gap-3 self-stretch">
                     {bubbles.map((bubble) => (
@@ -562,8 +585,8 @@ interface ChatComposer {
     /** `sendableChatId`'s: never a room's. */
     readonly sendTo: string | null;
     readonly dotId: string | null;
-    /** A Telegram chat's or team topic's line, or a read-only room's, in place of the composer. */
-    readonly readOnly: string | null;
+    /** A Telegram chat's or team topic's line, or a read-only room's (shared's, until the Rooms wave), in place of the composer. */
+    readonly readOnly: Line | null;
     /** A room: its own composer, no name suggestion. */
     readonly room: boolean;
     /** A room's id, its box's draft scope: never `sendTo`, so never the chat's send path. */
@@ -693,6 +716,7 @@ function Transcript({
 }) {
     const scope = useWorkspaceScope();
     const navigation = useNavigation();
+    const say = useSay();
     const insets = useSafeAreaInsets();
     const bar = useBarInset();
     // The page banner sits under the bar, so the transcript and its banners start below both.
@@ -794,7 +818,7 @@ function Transcript({
     };
     // Select text (a TestFlight report, 2026-12-03): the message's words in a sheet where any part can be selected.
     const [selecting, setSelecting] = useState<string | null>(null);
-    useRouteSheet(selecting === null ? null : selectTextSheet(selecting), () => setSelecting(null));
+    useRouteSheet(selecting === null ? null : selectTextSheet(selecting, say), () => setSelecting(null));
     const onMessageAction = (row: UserRow | ReplyRow, name: string) => {
         const kind = reactionOf(name);
         if (kind !== null) {
@@ -835,9 +859,12 @@ function Transcript({
         }
     };
     const messageActions = (row: UserRow | ReplyRow) =>
-        messageMenu(
-            row.kind === 'reply' && row.stored ? reactionButtons(shownReactions, row.id) : null,
-            authorOf(row) !== null,
+        saidMenu(
+            messageMenu(
+                row.kind === 'reply' && row.stored ? reactionButtons(shownReactions, row.id) : null,
+                authorOf(row) !== null,
+            ),
+            say,
         );
     useFirstFrameWithData('Chat', transcriptDrawn(rows.length, history));
     useRepliedAnnouncement(turn, room === undefined ? socio : roomReplier(turn, room.context));
@@ -855,7 +882,7 @@ function Transcript({
         queued: steering.queued,
         stored: (messageId) => source.history.has(messageId),
         inTurn,
-        socio: socio ?? 'your socio',
+        socio: socio ?? THE_SOCIO,
         heldForSignIn: writes.heldForSignIn,
         offline: syncStatus.reconnecting,
         now: Date.now(),
@@ -954,7 +981,7 @@ function Transcript({
         session.dragBegin();
         session.dragEnd(false);
         viewing.show(bubble.writeId, key);
-        AccessibilityInfo.announceForAccessibility(candidateSaid(candidates, key));
+        AccessibilityInfo.announceForAccessibility(say(candidateSaid(candidates, key)));
         list.current
             ?.scrollToIndex({ index, animated: scrollAnimated(reduceMotion), viewPosition: 0.5 })
             .catch(() => {});
@@ -1208,7 +1235,8 @@ function MessageItem({
     marked = false,
 }: {
     row: UserRow | ReplyRow;
-    actions: ReturnType<typeof messageMenu>;
+    /** Its menu, said (`saidMenu`). */
+    actions: readonly MenuAction[];
     /** Its long-press menu (CB-421: the system's context menu, the bubble lifted as its preview). */
     menu: MenuRequest;
     onAction: (name: string) => void;
@@ -1220,6 +1248,8 @@ function MessageItem({
     /** View on an unconfirmed message scrolled here: ringed in the primary tone. */
     marked?: boolean;
 }) {
+    const say = useSay();
+    const label = bubbleLabel(row);
     const actionRow = (align: 'start' | 'end') =>
         rowActions === null ? null : (
             <MessageActionRow
@@ -1260,8 +1290,8 @@ function MessageItem({
                                       accessibilityActions: accessibilityActionsOf(actions),
                                       onAccessibilityAction: (event: AccessibilityActionEvent) =>
                                           onAction(event.nativeEvent.actionName),
-                                      accessibilityLabel: bubbleLabel(row),
-                                      accessibilityHint: 'Long-press for Copy, Share and more',
+                                      accessibilityLabel: label === undefined ? undefined : say(label),
+                                      accessibilityHint: say(MESSAGE_HINT),
                                   })}
                             className={
                                 theirs
@@ -1365,7 +1395,7 @@ function ChatFooter(props: {
     const quoted = useQuotedDraft(draft);
     const tray = useTray(composer.sendTo === null || composer.readOnly !== null ? null : chatDraft(composer.sendTo));
     const [busy, setBusy] = useState(false);
-    const [notice, setNotice] = useState<string | null>(null);
+    const [notice, setNotice] = useState<Words | null>(null);
     if (composer.readOnly !== null) {
         return <ReadOnlyLine line={composer.readOnly} />;
     }
@@ -1470,9 +1500,10 @@ function ChatFooter(props: {
 /** The server's suggested name for the chat (CB-292), read as it opens; settled online only. */
 function NameSuggestion({ id }: { id: string }) {
     const scope = useWorkspaceScope();
+    const say = useSay();
     const [name, setName] = useState<string | null>(null);
     const [busy, setBusy] = useState(false);
-    const [notice, setNotice] = useState<string | null>(null);
+    const [notice, setNotice] = useState<Words | null>(null);
     const [customizing, setCustomizing] = useState(false);
     useEffect(() => {
         const controller = new AbortController();
@@ -1489,7 +1520,7 @@ function NameSuggestion({ id }: { id: string }) {
         return null;
     }
     // Gives back the failure for the name prompt to say (Customize); the card says it otherwise.
-    const settle = (action: SuggestionAction, custom?: string): Promise<string | undefined> => {
+    const settle = (action: SuggestionAction, custom?: string): Promise<Words | undefined> => {
         setBusy(true);
         setNotice(null);
         const failed = () => {
@@ -1516,15 +1547,15 @@ function NameSuggestion({ id }: { id: string }) {
             <NameSuggestionCard
                 name={name}
                 busy={busy}
-                notice={notice}
+                notice={notice === null ? null : say(notice)}
                 onAccept={() => void settle('accept')}
                 onReject={() => void settle('reject')}
                 onCustomize={() => setCustomizing(true)}
             />
             {customizing ? (
                 <TextPrompt
-                    title="Name this chat"
-                    label="Chat title"
+                    title={say(NAME_PROMPT_TITLE)}
+                    label={say(NAME_PROMPT_LABEL)}
                     initial={name}
                     maxLength={MAX_CHAT_TITLE}
                     onSave={(text) => settle('customize', text)}
@@ -1541,7 +1572,7 @@ function useRepliedAnnouncement(turn: Parameters<typeof replyFinished>[1], socio
     const previous = useRef(turn);
     useEffect(() => {
         if (replyFinished(previous.current, turn)) {
-            AccessibilityInfo.announceForAccessibility(repliedAnnouncement(socio));
+            AccessibilityInfo.announceForAccessibility(sayNow(repliedAnnouncement(socio)));
         }
         previous.current = turn;
     }, [turn, socio]);
@@ -1552,9 +1583,10 @@ function RowGap() {
 }
 
 function EarlierLoading() {
+    const say = useSay();
     return (
         <View className="items-center p-4">
-            <ActivityIndicator accessibilityLabel="Loading earlier messages" />
+            <ActivityIndicator accessibilityLabel={say(LOADING_EARLIER)} />
         </View>
     );
 }
@@ -1571,12 +1603,13 @@ function EmptyTranscript({
     /** The native bar over it (iOS). */
     inset: number;
 }) {
+    const say = useSay();
     if (ready && room) {
         // The web's room: its line at the top, left, in the meta size.
         return (
             <View testID="chat-empty" className="flex-1 px-4 pt-4" style={{ marginTop: inset }}>
                 <Text variant="footnote" tone="muted">
-                    {emptyTranscriptLine(true)}
+                    {say(emptyTranscriptLine(true))}
                 </Text>
             </View>
         );
@@ -1585,14 +1618,14 @@ function EmptyTranscript({
         <View testID="chat-empty" className="flex-1 items-center justify-center p-4" style={{ marginTop: inset }}>
             {ready ? (
                 <Text variant="subheadline" tone="muted" className="text-center">
-                    {emptyTranscriptLine(false)}
+                    {say(emptyTranscriptLine(false))}
                 </Text>
             ) : failed ? (
                 <Text variant="subheadline" tone="muted" className="text-center">
-                    This chat shows once you’re online.
+                    {say(OFFLINE_CHAT)}
                 </Text>
             ) : (
-                <ActivityIndicator accessibilityLabel="Loading the chat" />
+                <ActivityIndicator accessibilityLabel={say(LOADING_CHAT)} />
             )}
         </View>
     );
@@ -1688,6 +1721,6 @@ function roomStarted(runs: readonly HistoryRun[], turn: LiveTurn, pending: reado
 }
 
 /** A room's pill says what its socio does now (`runningNote`), never the private chat's phase words. */
-function roomPill(pill: StatusPill | null, note: string | null): StatusPill | null {
+function roomPill(pill: StatusPill | null, note: Line | null): StatusPill | null {
     return pill === null || note === null || pill.status === null ? pill : { ...pill, status: note };
 }

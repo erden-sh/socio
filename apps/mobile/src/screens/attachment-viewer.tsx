@@ -22,6 +22,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { ViewerImage } from '../chat/attachment-tray';
 import { backdropOpacity, dismissScale, DOUBLE_TAP_DELAY_MS, fittedSize, type Size } from '../chat/image-viewer';
+import { useSay } from '../i18n/use-t';
+import { chat as line } from '../i18n/words';
 import { useHasWorkspaceScope } from '../live';
 import { useAttachmentPicture } from '../platform/image-cache';
 import { AppSymbol, Text } from '../ui';
@@ -58,6 +60,7 @@ export function AttachmentViewerScreen({ route }: StaticScreenProps<{ images: Vi
 
 function Viewer({ images, start }: { images: readonly ViewerImage[]; start: number }) {
     const navigation = useNavigation();
+    const say = useSay();
     const insets = useSafeAreaInsets();
     const page = useWindowDimensions();
     const { width } = page;
@@ -91,8 +94,8 @@ function Viewer({ images, start }: { images: readonly ViewerImage[]; start: numb
             accessibilityActions={
                 images.length > 1
                     ? [
-                          { name: 'next', label: 'Next picture' },
-                          { name: 'previous', label: 'Previous picture' },
+                          { name: 'next', label: say(line('viewer.next')) },
+                          { name: 'previous', label: say(line('viewer.previous')) },
                       ]
                     : undefined
             }
@@ -132,14 +135,14 @@ function Viewer({ images, start }: { images: readonly ViewerImage[]; start: numb
                     </Text>
                     {images.length > 1 ? (
                         <Text variant="footnote" className="text-white/70">
-                            {`${shown + 1} of ${images.length}`}
+                            {say(line('viewer.position', { position: shown + 1, total: images.length }))}
                         </Text>
                     ) : null}
                 </View>
                 <Pressable
                     testID="attachment-viewer-close"
                     accessibilityRole="button"
-                    accessibilityLabel="Close"
+                    accessibilityLabel={say(line('viewer.close'))}
                     onPress={close}
                     hitSlop={4}
                     className="size-11 items-center justify-center rounded-full bg-white/15 active:bg-white/25"
@@ -164,6 +167,7 @@ interface PageProps {
 
 function Page({ image, page, active, pager, dismiss, onPage, onDismiss }: PageProps) {
     const picture = useAttachmentPicture(image.id, image.local, image.kind);
+    const say = useSay();
     const reduceMotion = useReducedMotion();
     const [natural, setNatural] = useState<Size | null>(null);
     const scale = useSharedValue(NO_START.scale);
@@ -241,14 +245,12 @@ function Page({ image, page, active, pager, dismiss, onPage, onDismiss }: PagePr
                             onLoad={(event) => setNatural(event.source)}
                         />
                     ) : picture.state === 'loading' ? (
-                        <ActivityIndicator color="#ffffff" accessibilityLabel="Loading the picture" />
+                        <ActivityIndicator color="#ffffff" accessibilityLabel={say(line('viewer.loading'))} />
                     ) : (
                         <View className="items-center gap-2 p-4">
                             <AppSymbol name="image-off" size={28} color="white" />
                             <Text className="text-center text-white">
-                                {picture.state === 'gone'
-                                    ? 'This picture was removed.'
-                                    : 'This picture shows once you’re online.'}
+                                {say(picture.state === 'gone' ? line('viewer.removed') : line('viewer.offline'))}
                             </Text>
                         </View>
                     )}

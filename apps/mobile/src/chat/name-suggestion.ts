@@ -1,5 +1,6 @@
 import { MAX_CHAT_TITLE } from '@socio/shared/types';
 
+import { chat as line } from '../i18n/words';
 import type { AuthedFetch } from '../net/authed-fetch';
 import { readJson } from '../net/read-body';
 
@@ -9,14 +10,18 @@ import { readJson } from '../net/read-body';
 // opens; Accept, Not now and Customize are sent at once, online only, like
 // Stop (a suggestion is the server's, and a stale one is refused with a 404,
 // which just hides the card). The new title comes back with the next pull.
-// Never the server's text: a failure says ours. No React Native here:
-// tests/chat runs it under Node against a fake fetch.
+// Never the server's text: a failure says ours, a key of `app.chat` (words.ts)
+// as the card's words are. No React Native here: tests/chat runs it under Node
+// against a fake fetch.
 
-export const SUGGESTED_NAME = 'Suggested name for this chat';
-export const ACCEPT = 'Accept';
-export const NOT_NOW = 'Not now';
-export const CUSTOMIZE = 'Customize';
-export const SUGGESTION_FAILED = 'Couldn’t save that. Check your connection and try again.';
+export const SUGGESTED_NAME = line('name-suggestion.title');
+export const ACCEPT = line('name-suggestion.accept');
+export const NOT_NOW = line('name-suggestion.not-now');
+export const CUSTOMIZE = line('name-suggestion.customize');
+export const SUGGESTION_FAILED = line('name-suggestion.failed');
+/** Customize's prompt: its title and its field's name. */
+export const NAME_PROMPT_TITLE = line('name-suggestion.prompt-title');
+export const NAME_PROMPT_LABEL = line('manage.rename-label');
 
 export type SuggestionAction = 'accept' | 'reject' | 'customize';
 

@@ -2,6 +2,7 @@ import type { ReactionKind } from '@socio/shared/chat/reactions';
 import type { ModelChoice } from '@socio/shared/inference';
 import type { Conversation } from '@socio/shared/types';
 
+import { chat as line, type Line, shell, type Words } from '../i18n/words';
 import type { OverlayItem } from '../sync/outbox-overlay';
 
 import type { ReactionButton } from './reactions';
@@ -20,6 +21,9 @@ import type { ReactionButton } from './reactions';
 //   menu is the room's own.
 // The chat list lays the outbox's renames, archives and deletes over its
 // rows (`withChatWrites`), so each shows at once, offline too.
+// Every label is a key (words.ts): a chat's menus' of `app.chat`, the menus'
+// and prompts' shared buttons (Cancel, Save, Undo...) of `app.shell`; a screen
+// says them (`saidMenu`) as the system's menu and screen readers take words.
 // No React Native here: tests/chat runs it under Node.
 
 export interface MenuAction {
@@ -35,38 +39,64 @@ export interface MenuAction {
     readonly icon?: string;
 }
 
+/** A menu's action whose label is a line (words.ts), which the screen says (`saidMenu`). */
+export type LineAction = Omit<MenuAction, 'label'> & { readonly label: Words };
+
+/** A menu's actions with their labels said, as the system's menu and screen readers take them. */
+export const saidMenu = (actions: readonly LineAction[], say: (line: Words) => string): MenuAction[] =>
+    actions.map((action) => ({ ...action, label: say(action.label) }));
+
 /** Quote-reply (CB-571, quote-reply.ts): the message quoted above the composer. */
-export const REPLY: MenuAction = { name: 'reply', label: 'Reply' };
-export const COPY: MenuAction = { name: 'copy', label: 'Copy' };
+export const REPLY: LineAction = { name: 'reply', label: line('message.reply') };
+export const COPY: LineAction = { name: 'copy', label: line('message.copy') };
 /** The message's words in a sheet where the system's selection works, to copy any part (a TestFlight report, 2026-12-03). */
-export const SELECT_TEXT: MenuAction = { name: 'select-text', label: 'Select text' };
-export const SHARE: MenuAction = { name: 'share', label: 'Share' };
-export const RENAME: MenuAction = { name: 'rename', label: 'Rename' };
-export const ARCHIVE: MenuAction = { name: 'archive', label: 'Archive' };
+export const SELECT_TEXT: LineAction = { name: 'select-text', label: line('message.select-text') };
+export const SHARE: LineAction = { name: 'share', label: line('message.share') };
+export const RENAME: LineAction = { name: 'rename', label: line('manage.rename') };
+export const ARCHIVE: LineAction = { name: 'archive', label: line('manage.archive') };
+export const CHAT_DELETE: LineAction = { name: 'delete', label: line('manage.delete'), destructive: true };
+
+/**
+ * The page menus' Delete, Cancel and Undo in English (screens/page-menus.tsx, shell/page-menus.ts,
+ * page-conflict.tsx, dataset-move.tsx) until their waves; the chat's say `CHAT_DELETE` and `ACTIONS`.
+ */
+// TODO(i18n wave page menus): drop DELETE, CANCEL and UNDO once the page menus, a page's conflict and a dataset's Move say ACTIONS.
 export const DELETE: MenuAction = { name: 'delete', label: 'Delete', destructive: true };
+export const CANCEL = 'Cancel';
+export const UNDO = 'Undo';
+
+/** The shared buttons of the menus, prompts, toasts and notices (action-menu.tsx), as `app.shell` keys. */
+export const ACTIONS = {
+    cancel: shell('actions.cancel'),
+    save: shell('actions.save'),
+    undo: shell('actions.undo'),
+    retry: shell('actions.retry'),
+    discard: shell('actions.discard'),
+    copy: shell('actions.copy'),
+    ok: shell('actions.ok'),
+} as const;
 
 /** A reply's button that opens its menu (its links stay reachable one by one). */
-export const MORE = 'More';
+export const MORE = line('message.more');
 /** The action row's Copy once it copied, for 2 s (the web's MessageActions). */
-export const COPIED = 'Copied';
+export const COPIED = line('message.copied');
 export const COPIED_MS = 2000;
-export const CANCEL = 'Cancel';
-export const SAVE = 'Save';
-export const CHAT_ARCHIVED = 'Chat archived';
-export const UNDO = 'Undo';
-export const RENAME_TITLE = 'Rename chat';
-export const RENAME_LABEL = 'Chat title';
-export const DELETE_TITLE = 'Delete chat?';
+export const CHAT_ARCHIVED = line('manage.archived');
+export const RENAME_TITLE = line('manage.rename-title');
+export const RENAME_LABEL = line('manage.rename-label');
+/** A title the server wouldn't take: 1 to `max` characters. */
+export const titleLimit = (max: number) => line('manage.title-limit', { max });
+export const DELETE_TITLE = line('manage.delete-title');
 /** How long the undo toast stays. */
 export const TOAST_MS = 5000;
 
 /** The web's sentence: "This will delete “Plans”." */
-export const deleteSentence = (title: string) => `This will delete “${title}”.`;
+export const deleteSentence = (title: Line) => line('manage.delete-sentence', { title });
 
 const REACT = 'react:';
 
 /** A message's menu: Reply where it can be quoted (CB-571), Copy, Select text and Share, and a stored reply's reactions. */
-export function messageMenu(reactions: readonly ReactionButton[] | null, reply = false): MenuAction[] {
+export function messageMenu(reactions: readonly ReactionButton[] | null, reply = false): LineAction[] {
     return [
         ...(reply ? [REPLY] : []),
         COPY,
@@ -74,7 +104,7 @@ export function messageMenu(reactions: readonly ReactionButton[] | null, reply =
         SHARE,
         ...(reactions ?? []).map((button) => ({
             name: `${REACT}${button.kind}`,
-            label: button.on ? `Remove “${button.label}”` : button.label,
+            label: button.on ? line('message.remove-reaction', { reaction: button.label }) : button.label,
         })),
     ];
 }
@@ -112,8 +142,8 @@ export function reactionOf(name: string): ReactionKind | null {
 }
 
 /** A chat row's menu: none for a room. */
-export function chatRowMenu(row: { readonly room: boolean }): MenuAction[] {
-    return row.room ? [] : [RENAME, ARCHIVE, DELETE];
+export function chatRowMenu(row: { readonly room: boolean }): LineAction[] {
+    return row.room ? [] : [RENAME, ARCHIVE, CHAT_DELETE];
 }
 
 /** React Native's accessibility actions for a menu. */
@@ -182,35 +212,36 @@ export function withChatWrites(chats: readonly Conversation[], overlays: readonl
     });
 }
 
-export const RETRY = 'Retry';
-export const DISCARD = 'Discard';
-export const REACTION_NOT_SAVED = 'Couldn’t save your reaction.';
+export const REACTION_NOT_SAVED = line('manage.not-saved.reaction');
 
 /** A refused write the screen shows, with Retry and Discard (the outbox's `retryUnsent` and `discardUnsent`). */
 export interface NotSaved {
     /** The unsent write's id. */
     readonly id: string;
-    readonly text: string;
+    /** What it says: a chat's a line of `app.chat`; a page's English until the page menus' wave. */
+    readonly text: Line;
 }
 
 /** What a refused rename, archive or delete of a chat says. */
 function chatNotSaved(
     change: { title?: string; archived?: boolean; deleted?: boolean; inference?: unknown },
-    title: string,
-): string {
+    title: Line,
+): Words {
     if (change.deleted === true) {
-        return `Couldn’t delete “${title}”.`;
+        return line('manage.not-saved.delete', { title });
     }
     if (change.inference !== undefined && change.title === undefined && change.archived === undefined) {
-        return `Couldn’t change the model of “${title}”.`;
+        return line('manage.not-saved.model', { title });
     }
     if (change.title !== undefined && change.archived !== undefined) {
-        return `Couldn’t change “${title}”.`;
+        return line('manage.not-saved.change', { title });
     }
     if (change.title !== undefined) {
-        return `Couldn’t rename “${title}”.`;
+        return line('manage.not-saved.rename', { title });
     }
-    return change.archived === false ? `Couldn’t bring back “${title}”.` : `Couldn’t archive “${title}”.`;
+    return change.archived === false
+        ? line('manage.not-saved.unarchive', { title })
+        : line('manage.not-saved.archive', { title });
 }
 
 /**
@@ -235,7 +266,7 @@ export function notSaved(
             return [];
         }
         const chat = target.chats.find((candidate) => candidate.id === item.key);
-        const title = typeof chat?.title === 'string' && chat.title !== '' ? chat.title : 'this chat';
+        const title = typeof chat?.title === 'string' && chat.title !== '' ? chat.title : line('manage.this-chat');
         return [{ id: item.id, text: chatNotSaved(item.value as object, title) }];
     });
 }

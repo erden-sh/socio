@@ -21,6 +21,7 @@ import {
 } from '../../src/chat/cards';
 import { transcriptRows } from '../../src/chat/transcript';
 import { chatTurns } from '../../src/chat/turn-trace';
+import { en, enView } from '../helpers/words';
 
 // The transcript's cards: what the web's renderers match, read-only.
 
@@ -88,7 +89,7 @@ describe('approval cards', () => {
             outcome: 'Denied by auto review: risky',
             message: '',
         };
-        expect(approvalCard(denied)).toMatchObject({
+        expect(enView(approvalCard(denied))).toMatchObject({
             state: 'denied',
             title: 'Denied automatically',
             summary: denied.outcome,
@@ -111,7 +112,7 @@ describe('coding session cards', () => {
             session: { id: 's1', repository: 'acme/web', branch: 'socio/rulo/fix', state: 'ready' },
             pullRequest: { number: 12, url: 'https://github.com/acme/web/pull/12', draft: true },
         };
-        expect(codingCard(JSON.stringify(result))).toEqual({
+        expect(enView(codingCard(JSON.stringify(result)))).toEqual({
             kind: 'coding',
             title: 'Coding session',
             repository: 'acme/web · socio/rulo/fix',
@@ -123,16 +124,19 @@ describe('coding session cards', () => {
 
     it("says why an ended session ended, the refusal in the server's words, and the private line", () => {
         const ended = { status: 'ended', session: { repository: 'a/b', state: 'ended', endReason: 'expired' } };
-        expect(codingCard(ended)).toMatchObject({ status: 'Reached its time limit' });
-        expect(codingCard({ status: 'refused', error: 'Not in scheduled runs.' })).toMatchObject({
+        expect(enView(codingCard(ended))).toMatchObject({ status: 'Reached its time limit' });
+        expect(enView(codingCard({ status: 'refused', error: 'Not in scheduled runs.' }))).toMatchObject({
             status: 'Not in scheduled runs.',
         });
-        expect(codingCard({ withheld: true })).toMatchObject({ status: CODING_PRIVATE_LINE, web: false });
-        expect(codingCard(undefined)).toMatchObject({ status: CODING_WORKING });
+        expect(enView(codingCard({ withheld: true }))).toMatchObject({ status: CODING_PRIVATE_LINE, web: false });
+        expect(enView(codingCard(undefined))).toMatchObject({ status: en(CODING_WORKING) });
     });
 
     it('reads a preview (a long result cut to its short fields) and never a pull request off GitHub https', () => {
-        expect(codingCard('{"status":"done","agentSaid":"…"}')).toMatchObject({ status: 'Done', repository: null });
+        expect(enView(codingCard('{"status":"done","agentSaid":"…"}'))).toMatchObject({
+            status: 'Done',
+            repository: null,
+        });
         expect(codingCard({ status: 'opened', session: { pullRequest: 'javascript:alert(1)' } })).toMatchObject({
             pullRequest: null,
         });
@@ -141,17 +145,17 @@ describe('coding session cards', () => {
 
 describe('the computer screenshot and voice receipts', () => {
     it("names the page the screenshot showed, as text, or why there's no picture", () => {
-        expect(screenshotCard('{"url":"https://example.test/a","image":{"id":"i1"}}', 'Rulo')).toMatchObject({
+        expect(enView(screenshotCard('{"url":"https://example.test/a","image":{"id":"i1"}}', 'Rulo'))).toMatchObject({
             title: 'Rulo’s computer',
             page: 'https://example.test/a',
         });
-        expect(screenshotCard({ error: 'The computer sent no image.' }, null)).toMatchObject({
+        expect(enView(screenshotCard({ error: 'The computer sent no image.' }, null))).toMatchObject({
             title: 'Your socio’s computer',
             note: 'The computer sent no image.',
         });
         // The picture its result names shows in the card; a bad reference is no picture.
         const shot = `{"url":"https://example.test/b","image":{"id":"cbatt_${'A'.repeat(22)}","mediaType":"image/png","size":10}}`;
-        expect(screenshotCard(shot, null)).toMatchObject({
+        expect(enView(screenshotCard(shot, null))).toMatchObject({
             note: '',
             image: { id: `cbatt_${'A'.repeat(22)}`, name: 'Screenshot' },
         });
@@ -162,9 +166,9 @@ describe('the computer screenshot and voice receipts', () => {
     });
 
     it("words a call's receipt as the web does", () => {
-        expect(receiptLabel({ status: 'ended', startedAt: 1000, endedAt: 13_400 })).toBe('12s · Call ended');
-        expect(receiptLabel({ status: 'active', startedAt: 1000, endedAt: null })).toBe('Call in progress');
-        expect(receiptLabel({ status: 'failed', startedAt: 1000, endedAt: 2000 })).toBe('Call failed');
+        expect(en(receiptLabel({ status: 'ended', startedAt: 1000, endedAt: 13_400 }))).toBe('12s · Call ended');
+        expect(en(receiptLabel({ status: 'active', startedAt: 1000, endedAt: null }))).toBe('Call in progress');
+        expect(en(receiptLabel({ status: 'failed', startedAt: 1000, endedAt: 2000 }))).toBe('Call failed');
     });
 
     it("hides the server's prompts for the socio", () => {

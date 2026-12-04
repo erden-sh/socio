@@ -20,6 +20,7 @@ import {
     reportSheetOf,
     reportSheetText,
 } from '../chat/reply-reports';
+import { useSay } from '../i18n/use-t';
 import { useSyncRefresh, useSyncStatus, useWorkspaceScope } from '../live';
 import { appState } from '../platform/app-state';
 import { randomId } from '../platform/crypto';
@@ -72,6 +73,7 @@ export function useReplyReports(input: {
 }): ReplyReports {
     const { threadId, state, shown, reports, waiting, onFailed } = input;
     const scope = useWorkspaceScope();
+    const say = useSay();
     const { reconnecting } = useSyncStatus();
     const online = !reconnecting;
     const refreshShell = useSyncRefresh(SHELL);
@@ -107,7 +109,7 @@ export function useReplyReports(input: {
     };
     /** A plain reaction: `add` puts it on, else takes it off. */
     const plain = (messageId: string, kind: ReactionKind, add: boolean) => {
-        AccessibilityInfo.announceForAccessibility(reactionSaid(kind, !add));
+        AccessibilityInfo.announceForAccessibility(say(reactionSaid(kind, !add)));
         if (kind === 'down' && !add) {
             chat.offer(messageId, false);
         }
@@ -193,7 +195,7 @@ export function useReplyReports(input: {
                               const { messageId } = open.sheet;
                               chat.offer(messageId, false);
                               setOpen(null);
-                              AccessibilityInfo.announceForAccessibility(reactionSaid('down', false));
+                              AccessibilityInfo.announceForAccessibility(say(reactionSaid('down', false)));
                               send(messageId, 'down', true, report);
                           }}
                       />

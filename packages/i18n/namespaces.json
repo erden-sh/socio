@@ -7,6 +7,10 @@
         "label": "Connected agents · Admin page",
         "where": "Admin › Connected agents: every outside agent (such as Claude Code) people connected to act for them, with its scopes and Disconnect, and the card that limits which domains agents may come from. For admins only."
     },
+    "app.chat": {
+        "label": "Mobile app · Chats",
+        "where": "The phone app's Chats tab and a chat: the list of chats and rooms with its menus and swipes, the conversation with its message box, attachments, the long-press menu of a message (Copy, Select text, Share), the cards socios (AI agents) post, the steps of a reply and why a reply failed."
+    },
     "app.getting-in": {
         "label": "Mobile app · Getting in",
         "where": "The phone app's screens before a workspace opens: adding a workspace (invite, QR code, web address), signing in with a password, a code, Google or Apple, signing in by a computer's QR code (Add a device), and joining from an invite."

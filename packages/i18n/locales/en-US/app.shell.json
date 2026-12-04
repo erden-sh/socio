@@ -31,5 +31,17 @@
         },
         "reorder-row": "{{name}}, {{host}}, {{position, number}} of {{total, number}}",
         "reorder-handle": "Reorder {{name}}"
+    },
+    "actions": {
+        "cancel": "Cancel",
+        "save": "Save",
+        "undo": "Undo",
+        "retry": "Retry",
+        "discard": "Discard",
+        "copy": "Copy",
+        "ok": "OK"
+    },
+    "prompt": {
+        "too-long": "Keep it to {{max, number}} characters or fewer."
     }
 }

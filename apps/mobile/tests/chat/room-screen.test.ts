@@ -36,7 +36,9 @@ import {
     unwordedRuns,
 } from '../../src/chat/room-transcript';
 import { messageText } from '../../src/chat/transcript';
+import type { Line } from '../../src/i18n/words';
 import type { AuthedFetch } from '../../src/net/authed-fetch';
+import { en } from '../helpers/words';
 
 // The room screen's view models over the room seed's captured pages
 // (servers.mjs --capture: the seeded room's `/history` as Ada and as Ben).
@@ -102,7 +104,7 @@ const said = (rows: readonly RoomRow[]) =>
         row.kind === 'user' || row.kind === 'reply'
             ? `${row.kind} ${row.speaker?.kind}:${row.speaker?.name}`
             : row.kind === 'room-note'
-              ? `${row.note} ${row.text}`
+              ? `${row.note} ${en(row.text)}`
               : row.kind,
     );
 
@@ -125,7 +127,7 @@ describe('a room transcript from /history', () => {
         const rows = roomRows(asBen, NO_LIVE_TURN, context(BEN, { failure: () => 'cycle_tokens' }));
         const problem = rows.at(-1);
         expect(problem).toMatchObject({ kind: 'room-note', note: 'problem' });
-        expect((problem as { text: string }).text).toMatch(/^Your message wasn’t answered\. Socio said: “/);
+        expect(en((problem as { text: Line }).text)).toMatch(/^Your message wasn’t answered\. Socio said: “/);
         expect(said(rows)[0]).toBe('user person:Ada');
     });
 
@@ -136,7 +138,7 @@ describe('a room transcript from /history', () => {
             'problem Ben’s message wasn’t answered: It used the most model tokens one message may use, so the socio stopped.',
         );
         const own = roomRows(failed(asBen), NO_LIVE_TURN, context(BEN, { failure: () => 'model_unavailable' }));
-        expect((own.at(-1) as { text: string }).text).toContain('the most model tokens one message may use');
+        expect(en((own.at(-1) as { text: Line }).text)).toContain('the most model tokens one message may use');
     });
 
     it("gives Ben the same rows with Ada's results withheld, and never a handoff as a bubble", () => {
@@ -449,9 +451,9 @@ describe('the room as the web shows it', () => {
     });
 
     it('says an empty room’s line at the top, as the web does', () => {
-        expect(EMPTY_ROOM).toBe('No messages yet. Everyone in the room reads what is written here.');
+        expect(en(EMPTY_ROOM)).toBe('No messages yet. Everyone in the room reads what is written here.');
         expect(emptyTranscriptLine(true)).toBe(EMPTY_ROOM);
-        expect(emptyTranscriptLine(false)).toBe('No messages yet.');
+        expect(en(emptyTranscriptLine(false))).toBe('No messages yet.');
         const screen = source('chat.tsx');
         expect(screen).toContain('room={room !== undefined}');
         expect(screen).toMatch(

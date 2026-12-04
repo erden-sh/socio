@@ -1,4 +1,5 @@
-import { CANCEL, SAVE } from '../chat/long-press';
+import { ACTIONS } from '../chat/long-press';
+import { type Line, shell } from '../i18n/words';
 
 // A one-field prompt (rename, a title, a link) in each platform's own component
 // (the owner, 2026-11-19):
@@ -9,11 +10,13 @@ import { CANCEL, SAVE } from '../chat/long-press';
 // - Android: a drawn Material 3 dialog (Android has no prompt of its own): a
 //   title, an outlined text field, and text buttons at its end.
 // The screen says what Save does (`onSave`), which gives back the reason when
-// it refuses the text. No React Native here, so the Node tests read it as the
-// app does.
+// it refuses the text. Its own words (the buttons, OK, the length rule) are
+// keys of `app.shell` (words.ts), which the prompt says; a screen's refusal is
+// a line too, or its own words. No React Native here, so the Node tests read it
+// as the app does.
 
 /** Why Save didn't take the text, said to the person; nothing when it did. */
-export type PromptRefusal = string | undefined;
+export type PromptRefusal = Line | undefined;
 
 /** What Save does with the text: done, or the reason it can't be. */
 export type PromptSave = (text: string) => PromptRefusal | void | Promise<PromptRefusal | void>;
@@ -22,10 +25,10 @@ export type PromptSave = (text: string) => PromptRefusal | void | Promise<Prompt
 export const nativePrompt = (os: string) => os === 'ios';
 
 /** The follow-up alert's one button, which opens the prompt again. */
-export const PROMPT_AGAIN = 'OK';
+export const PROMPT_AGAIN = ACTIONS.ok;
 
 /** The reason for text over the field's limit, which iOS's prompt can't hold to it. */
-export const tooLong = (max: number) => `Keep it to ${max} characters or fewer.`;
+export const tooLong = (max: number) => shell('prompt.too-long', { max });
 
 /** Anything but blank: the prompts' Save by default. */
 export const notBlank = (text: string) => text.trim() !== '';
@@ -39,7 +42,7 @@ export const notBlank = (text: string) => text.trim() !== '';
 export function promptSaveStep(
     text: string,
     rules: { readonly maxLength: number; readonly canSave?: (text: string) => boolean },
-): { readonly kind: 'again' } | { readonly kind: 'refuse'; readonly reason: string } | { readonly kind: 'save' } {
+): { readonly kind: 'again' } | { readonly kind: 'refuse'; readonly reason: Line } | { readonly kind: 'save' } {
     if (text.length > rules.maxLength) {
         return { kind: 'refuse', reason: tooLong(rules.maxLength) };
     }
@@ -47,12 +50,13 @@ export function promptSaveStep(
 }
 
 /** The reason in what `onSave` gave back, if it refused. */
-export const refusalOf = (outcome: PromptRefusal | void): string | null =>
-    typeof outcome === 'string' && outcome !== '' ? outcome : null;
+export const refusalOf = (outcome: PromptRefusal | void): Line | null =>
+    typeof outcome === 'object' || (typeof outcome === 'string' && outcome !== '') ? outcome : null;
 
 /** One of iOS's prompt buttons, as `Alert.prompt` takes it, with what it does. */
 export interface PromptButton {
-    readonly text: string;
+    /** Cancel's and Save's are lines; the extra one's the screen's own words. */
+    readonly text: Line;
     readonly style: 'cancel' | 'default' | 'destructive';
     readonly does: 'cancel' | 'extra' | 'save';
 }
@@ -63,9 +67,9 @@ export interface PromptButton {
  */
 export function promptButtons(extra?: string): readonly PromptButton[] {
     return [
-        { text: CANCEL, style: 'cancel', does: 'cancel' },
+        { text: ACTIONS.cancel, style: 'cancel', does: 'cancel' },
         ...(extra === undefined ? [] : [{ text: extra, style: 'destructive' as const, does: 'extra' as const }]),
-        { text: SAVE, style: 'default', does: 'save' },
+        { text: ACTIONS.save, style: 'default', does: 'save' },
     ];
 }
 

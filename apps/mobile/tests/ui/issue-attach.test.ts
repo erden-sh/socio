@@ -59,7 +59,7 @@ describe('the issue’s Attachments section', () => {
         expect(section).toMatch(/useTray\(draft, \{\s*existing: view\.fileCount,/);
         // A file that couldn't be queued stays, to remove or retry, with the pick's problems.
         expect(section).toContain('<AttachmentTray tray={tray} testID="issue-attach-tray" />');
-        expect(section).toContain('{tray.notice}');
+        expect(section).toContain('{say(tray.notice)}');
         // Two menus on one screen: the section's own test ids.
         expect(section).toContain('testID="issue-attach"\n');
         expect(read('screens/attachments.tsx')).toContain('testID={`${testID}-${source}`}');

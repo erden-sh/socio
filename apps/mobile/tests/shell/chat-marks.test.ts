@@ -2,8 +2,10 @@ import { readFileSync } from 'node:fs';
 
 import { describe, expect, it } from 'vitest';
 
-import type { ChatRow } from '../../src/shell/chat-list';
+import { chat as line } from '../../src/i18n/words';
+import { type ChatRow, ROOM_ADMIN } from '../../src/shell/chat-list';
 import { chatListItem, chatMarks, listTime, ROOM_LINE } from '../../src/shell/chat-marks';
+import { en, enLabel, enView } from '../helpers/words';
 
 // The chat list's marks (MA 8.1; the PWA comparison's 3.2 to 3.4) under Node:
 // "Needs your approval", "Working" and when each chat was last active, from
@@ -31,7 +33,8 @@ const row = (id: string, extra: Partial<ChatRow> = {}): ChatRow => ({
     roomRole: null,
     unread: null,
     unreadLabel: null,
-    accessibilityLabel: 'A: new datasets, with Sebas',
+    titleLine: 'A: new datasets',
+    label: ['A: new datasets', line('list.with-socio', { socio: 'Sebas' })],
     ...extra,
 });
 
@@ -122,17 +125,17 @@ describe('a chat’s time in the list', () => {
         listTime(new Date(parts[0], parts[1], parts[2], parts[3] ?? 0, parts[4] ?? 0).getTime(), now);
 
     it('is short to see and whole to hear, as Messages, Slack and ChatGPT say it', () => {
-        expect(listTime(now - 20_000, now)).toEqual({ short: 'Now', spoken: 'Just now' });
-        expect(listTime(now + 60_000, now)).toEqual({ short: 'Now', spoken: 'Just now' });
-        expect(listTime(now - 60_000, now)).toEqual({ short: '1m', spoken: '1 minute ago' });
-        expect(listTime(now - 2 * 60_000, now)).toEqual({ short: '2m', spoken: '2 minutes ago' });
-        expect(at(2026, 10, 11, 12, 10)).toEqual({ short: '3h', spoken: '3 hours ago' });
-        expect(at(2026, 10, 11, 0, 5)).toEqual({ short: '15h', spoken: '15 hours ago' });
-        expect(at(2026, 10, 10, 23, 0)).toEqual({ short: 'Yesterday', spoken: 'Yesterday' });
-        expect(at(2026, 10, 9, 9)).toEqual({ short: 'Mon', spoken: 'Monday' });
-        expect(at(2026, 10, 5, 9)).toEqual({ short: 'Thu', spoken: 'Thursday' });
-        expect(at(2026, 10, 4, 9)).toEqual({ short: 'Nov 4', spoken: 'November 4' });
-        expect(at(2025, 11, 31, 9)).toEqual({ short: 'Dec 31, 2025', spoken: 'December 31, 2025' });
+        expect(enView(listTime(now - 20_000, now))).toEqual({ short: 'Now', spoken: 'Just now' });
+        expect(enView(listTime(now + 60_000, now))).toEqual({ short: 'Now', spoken: 'Just now' });
+        expect(enView(listTime(now - 60_000, now))).toEqual({ short: '1m', spoken: '1 minute ago' });
+        expect(enView(listTime(now - 2 * 60_000, now))).toEqual({ short: '2m', spoken: '2 minutes ago' });
+        expect(enView(at(2026, 10, 11, 12, 10))).toEqual({ short: '3h', spoken: '3 hours ago' });
+        expect(enView(at(2026, 10, 11, 0, 5))).toEqual({ short: '15h', spoken: '15 hours ago' });
+        expect(enView(at(2026, 10, 10, 23, 0))).toEqual({ short: 'Yesterday', spoken: 'Yesterday' });
+        expect(enView(at(2026, 10, 9, 9))).toEqual({ short: 'Mon', spoken: 'Monday' });
+        expect(enView(at(2026, 10, 5, 9))).toEqual({ short: 'Thu', spoken: 'Thursday' });
+        expect(enView(at(2026, 10, 4, 9))).toEqual({ short: 'Nov 4', spoken: 'November 4' });
+        expect(enView(at(2025, 11, 31, 9))).toEqual({ short: 'Dec 31, 2025', spoken: 'December 31, 2025' });
     });
 });
 
@@ -141,17 +144,17 @@ describe('a chat list row', () => {
 
     it('shows its marks and time, and says them all to a screen reader', () => {
         const item = chatListItem(row('c1'), { approvals: 2, working: true, activeAt: now - 5 * 60_000 }, now);
-        expect([item.subtitle, item.approval, item.working, item.time?.short]).toEqual([
+        expect([enLabel(item.subtitle!, ' · '), en(item.approval), en(item.working), en(item.time?.short)]).toEqual([
             'Sebas',
             'Needs your approval',
             'Working',
             '5m',
         ]);
-        expect(item.accessibilityLabel).toBe(
+        expect(enLabel(item.label)).toBe(
             'A: new datasets, with Sebas, Needs your approval, 2 requests, Working, 5 minutes ago',
         );
         const one = chatListItem(row('c1'), { approvals: 1, working: false, activeAt: now }, now);
-        expect([one.approval, one.working, one.accessibilityLabel]).toEqual([
+        expect([en(one.approval), one.working, enLabel(one.label)]).toEqual([
             'Needs your approval',
             null,
             'A: new datasets, with Sebas, Needs your approval, Just now',
@@ -160,7 +163,7 @@ describe('a chat list row', () => {
 
     it('shows no mark and no time when the marks don’t cover it', () => {
         const item = chatListItem(row('c1'), undefined, now);
-        expect([item.approval, item.working, item.time, item.accessibilityLabel]).toEqual([
+        expect([item.approval, item.working, item.time, enLabel(item.label)]).toEqual([
             null,
             null,
             null,
@@ -169,9 +172,9 @@ describe('a chat list row', () => {
     });
 
     it('draws a room as a room: “Room”, with the reader’s role where the web shows it, not the socio', () => {
-        const admin = row('r1', { room: true, roomRole: 'Admin', title: 'A: launch room' });
-        expect(chatListItem(admin, undefined, now).subtitle).toBe(`${ROOM_LINE} · Admin`);
-        expect(chatListItem(row('r2', { room: true }), undefined, now).subtitle).toBe(ROOM_LINE);
+        const admin = row('r1', { room: true, roomRole: ROOM_ADMIN, title: 'A: launch room' });
+        expect(enLabel(chatListItem(admin, undefined, now).subtitle!, ' · ')).toBe('Room · Admin');
+        expect(chatListItem(row('r2', { room: true }), undefined, now).subtitle).toEqual([ROOM_LINE]);
     });
 });
 
@@ -181,7 +184,7 @@ describe('the screens that draw the chat list', () => {
     it('draw every chat row with its marks, a room with the room tile, and keep runs and approvals pulled', () => {
         const rows = source('chat-rows.tsx');
         expect(rows).toContain('leading={row.room ? <RoomTile /> : <SocioAvatar character={row.character} />}');
-        expect(rows).toContain('accessibilityLabel={item.accessibilityLabel}');
+        expect(rows).toContain("accessibilityLabel={item.label.map(say).join(', ')}");
         expect(rows).toContain("export const CHAT_MARK_KINDS = ['runs', 'approvals'] as const;");
         for (const [file, synced] of [
             ['chats.tsx', 'const SYNCED = [...new Set([...ATTENTION_SYNCED, ...CHAT_MARK_KINDS])];'],

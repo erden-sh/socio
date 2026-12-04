@@ -49,6 +49,7 @@ import { NEW_CHAT_KIND } from '../../src/sync/new-chat';
 import type { HoldGroup, NewOutboxWrite, OutboxRow, OutboxStatus, UnsentWrite } from '../../src/sync/outbox';
 import { overlaysOf } from '../../src/sync/outbox-overlay';
 import { createOwnTurns } from '../../src/sync/own-turns';
+import { en, enView } from '../helpers/words';
 
 // The chat's composer and what it adds to the transcript
 // (src/chat/composer.ts): the composer's button and lines, the pending bubbles
@@ -154,8 +155,8 @@ describe('the composer', () => {
     it('says why it waits: held for sign-in still queues; a draft it can’t change can’t send', () => {
         const base = { text: 'Hi', running: false, locked: false, heldForSignIn: true, busy: false };
         expect(composerView(base)).toMatchObject({ enabled: true, line: HELD_LINE });
-        expect(HELD_LINE.startsWith('Sign in again to send')).toBe(true);
-        expect(composerView({ ...base, locked: true })).toMatchObject({
+        expect(en(HELD_LINE).startsWith('Sign in again to send')).toBe(true);
+        expect(enView(composerView({ ...base, locked: true }))).toMatchObject({
             enabled: false,
             editable: false,
             line: UPDATE_TO_SEND,
@@ -175,21 +176,27 @@ describe('pending bubbles', () => {
     it('shows a message being sent, then one waiting, in its words', () => {
         const sending = row(message('m-1', 'First'), { state: 'inflight' });
         const waiting = row(message('m-2', 'Second'), { createdAt: NOW - 10_000 });
-        expect(bubbles([sending, waiting])).toMatchObject([
+        expect(enView(bubbles([sending, waiting]))).toMatchObject([
             { id: 'pending:m-1', text: 'First', caption: 'Sending…', waiting: false, problem: false, actions: [] },
             { id: 'pending:m-2', text: 'Second', caption: 'Waiting to send', waiting: true },
         ]);
         // Held for sign-in, offline or after a failed attempt, nothing is on its way.
-        expect(bubbles([sending], { held: true })[0]).toMatchObject({ caption: 'Waiting to send', waiting: true });
-        expect(bubbles([sending], { offline: true })[0]).toMatchObject({ caption: 'Waiting to send', waiting: true });
+        expect(enView(bubbles([sending], { held: true })[0])).toMatchObject({
+            caption: 'Waiting to send',
+            waiting: true,
+        });
+        expect(enView(bubbles([sending], { offline: true })[0])).toMatchObject({
+            caption: 'Waiting to send',
+            waiting: true,
+        });
         const failed = row(message('m-3', 'Third'), { state: 'unknown', lastError: 'away' });
-        expect(bubbles([failed])[0]).toMatchObject({ caption: 'Waiting to send', waiting: true });
+        expect(enView(bubbles([failed])[0])).toMatchObject({ caption: 'Waiting to send', waiting: true });
     });
 
     it('says "Sends when <socio> finishes" and the queue’s wait', () => {
         const long = row(message('m-1', 'x'.repeat(9000)), { lastError: CHAT_WAIT.turn });
         const full = row(message('m-2', 'Later'), { lastError: CHAT_WAIT.queue });
-        expect(bubbles([long, full]).map((bubble) => bubble.caption)).toEqual([
+        expect(bubbles([long, full]).map((bubble) => en(bubble.caption))).toEqual([
             'Sends when Sebas finishes',
             'Waiting for Sebas to read your earlier messages',
         ]);
@@ -224,8 +231,8 @@ describe('pending bubbles', () => {
     it('shows "Not sent" with Retry and Edit, and a lost chat as "You no longer have access"', () => {
         const refused = unsentOf(message('m-1', 'Refused'), 'content');
         const gone = unsentOf(message('m-2', 'Gone'), 'gone');
-        expect(bubbles([], { unsent: [refused, gone] })).toMatchObject([
-            { writeId: 'm-1', caption: NOT_SENT, problem: true, actions: ['retry', 'edit'] },
+        expect(enView(bubbles([], { unsent: [refused, gone] }))).toMatchObject([
+            { writeId: 'm-1', caption: en(NOT_SENT), problem: true, actions: ['retry', 'edit'] },
             { writeId: 'm-2', caption: NO_ACCESS, problem: true, actions: ['retry', 'edit'] },
         ]);
     });
@@ -238,9 +245,9 @@ describe('pending bubbles', () => {
             createdAt: NOW - 4 * 60 * 60_000,
         });
         // Oldest first.
-        expect(bubbles([unconfirmed, asks])).toMatchObject([
+        expect(enView(bubbles([unconfirmed, asks]))).toMatchObject([
             { caption: 'written 4 h ago', waiting: true, actions: ['send-now', 'edit', 'delete'] },
-            { caption: UNCONFIRMED, problem: true, actions: ['send-now'] },
+            { caption: en(UNCONFIRMED), problem: true, actions: ['send-now'] },
         ]);
     });
 
@@ -263,8 +270,8 @@ describe('pending bubbles', () => {
         expect(nextCandidate(keys, 's-1')).toBe('pending:s-2');
         expect(nextCandidate(keys, 'pending:s-2')).toBe('s-1');
         expect(nextCandidate([], null)).toBeNull();
-        expect(candidateSaid(keys, 'pending:s-2')).toBe('Possible copy 2 of 2');
-        expect(candidateSaid(['s-1'], 's-1')).toBe('Possible copy of your message');
+        expect(en(candidateSaid(keys, 'pending:s-2'))).toBe('Possible copy 2 of 2');
+        expect(en(candidateSaid(['s-1'], 's-1'))).toBe('Possible copy of your message');
 
         // None shown (or none found): Send again only.
         expect(bubbles([unconfirmed], { candidates: new Map([['m-1', ['s-9']]]) })[0]).toMatchObject({
@@ -335,7 +342,7 @@ describe('pending bubbles', () => {
         // Before the snapshot lists it: the outbox's bubble.
         expect(bubbles([steered], { resolve }).map((bubble) => bubble.id)).toEqual(['pending:m-1']);
         // Listed: the queue's, dashed with its age.
-        expect(bubbles([steered], { resolve, queued: [queued] })).toMatchObject([
+        expect(enView(bubbles([steered], { resolve, queued: [queued] }))).toMatchObject([
             { id: 'pending:srv-1', source: 'queued', waiting: true, caption: 'Queued · written 2 min ago' },
         ]);
         // Delivered: gone from both.
@@ -375,11 +382,11 @@ describe('the live turn, the pill and Reduce Motion', () => {
 
     it('shows the phase, shimmering unless Reduce Motion is on, and Jump to latest while not following', () => {
         expect(statusPill(NO_LIVE_TURN, true, false)).toBeNull();
-        expect(statusPill(running, true, false)).toEqual({ status: 'Thinking', shimmer: true, jump: false });
-        expect(statusPill(running, true, true)).toEqual({ status: 'Thinking', shimmer: false, jump: false });
-        expect(statusPill({ running: true, phase: 'writing', messages: [] }, true, false)?.status).toBe('Writing');
+        expect(enView(statusPill(running, true, false))).toEqual({ status: 'Thinking', shimmer: true, jump: false });
+        expect(enView(statusPill(running, true, true))).toEqual({ status: 'Thinking', shimmer: false, jump: false });
+        expect(en(statusPill({ running: true, phase: 'writing', messages: [] }, true, false)?.status)).toBe('Writing');
         expect(statusPill(NO_LIVE_TURN, false, true)).toEqual({ status: null, shimmer: false, jump: true });
-        expect(JUMP_TO_LATEST).toBe('Jump to latest');
+        expect(en(JUMP_TO_LATEST)).toBe('Jump to latest');
     });
 
     it('never animates a scroll the app makes under Reduce Motion', () => {
@@ -475,7 +482,7 @@ describe('a new chat before the list has it', () => {
         const gone = unsentOf(message('m-1', 'Hi'), 'gone');
         const waiting = row(message('m-2', 'Still there?'));
         const shown = missingChatBubbles(bubbles([waiting], { unsent: [gone] }));
-        expect(shown.map(({ writeId, caption, actions }) => ({ writeId, caption, actions }))).toEqual([
+        expect(shown.map(({ writeId, caption, actions }) => ({ writeId, caption: en(caption), actions }))).toEqual([
             { writeId: 'm-2', caption: 'Waiting to send', actions: [] },
             { writeId: 'm-1', caption: NO_ACCESS, actions: ['delete'] },
         ]);

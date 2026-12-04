@@ -9,6 +9,8 @@ import type { IssueDetail } from '@socio/shared/issues/issue-types';
 
 import { composerView, SEND_FAILED } from '../chat/composer';
 import { outboxStateStore } from '../chat/composer';
+import { useSay } from '../i18n/use-t';
+import type { Line } from '../i18n/words';
 import {
     useCollections,
     useHasWorkspaceScope,
@@ -643,6 +645,7 @@ function Files({ files, testID }: { files: readonly DetailFile[]; testID: string
 function IssueAttachments(props: { view: IssueDetailView; issueKey: string; detail: IssueDetail | null }) {
     const { view, issueKey: key, detail } = props;
     const scope = useWorkspaceScope();
+    const say = useSay();
     const [menu, setMenu] = useState(false);
     const draft = issueAttachTray(key);
     const tray = useTray(draft, {
@@ -693,7 +696,7 @@ function IssueAttachments(props: { view: IssueDetailView; issueKey: string; deta
             ) : null}
             {tray.notice === null ? null : (
                 <Text variant="footnote" tone="destructive" testID="issue-attach-notice">
-                    {tray.notice}
+                    {say(tray.notice)}
                 </Text>
             )}
             <AttachmentTray tray={tray} testID="issue-attach-tray" />
@@ -968,7 +971,7 @@ function CommentBox({ issueKey: key, detail }: { issueKey: string; detail: Issue
     const draft = useDraft(scopeName);
     const tray = useTray(scopeName);
     const [busy, setBusy] = useState(false);
-    const [notice, setNotice] = useState<string | null>(null);
+    const [notice, setNotice] = useState<Line | null>(null);
     const view = composerView({
         text: draft.text,
         running: false,

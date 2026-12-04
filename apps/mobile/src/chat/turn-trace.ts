@@ -2,7 +2,6 @@ import type { Message } from '@ag-ui/core';
 
 import type { HistoryRun } from '@socio/shared/chat/chat-history';
 import { contentText } from '@socio/shared/chat/content-text';
-import { formatNumber } from '@socio/shared/locale';
 import { LOOP_END_LABELS, cachedPercent, type RunTraceView } from '@socio/shared/runs/run-trace';
 import { toolLabel, type ToolIcon } from '@socio/shared/runs/tool-labels';
 import { TraceTimes } from '@socio/shared/runs/trace-times';
@@ -12,7 +11,6 @@ import {
     parseJson,
     spanMs,
     splitTurns,
-    thoughtLabel,
     toolOutcome,
     turnSteps,
     workedMs,
@@ -21,6 +19,8 @@ import {
     type TraceStep,
 } from '@socio/shared/runs/turn-steps';
 import { toolImageOf } from '@socio/shared/tool-images';
+
+import { chat as line, type Line, type Words } from '../i18n/words';
 
 import { cardCalls } from './cards';
 import { valueEntries, type ValueEntry } from './trace-values';
@@ -62,7 +62,7 @@ export interface ChatTurn {
 
 /** A turn's row as the transcript draws it. */
 export interface TraceSummary {
-    readonly label: string;
+    readonly label: Words;
     readonly icon: TraceIcon;
     /** Tool steps that failed. */
     readonly failed: number;
@@ -150,7 +150,29 @@ const reasoningSeconds = (step: ReasoningStep) => {
     return ms === undefined ? undefined : Math.round(ms / 1000);
 };
 
-const count = (steps: number) => `${formatNumber(steps)} ${steps === 1 ? 'step' : 'steps'}`;
+// The trace's own words are keys of `app.chat` (words.ts): the summary, thinking, durations (Intl,
+// through `{{ms, duration}}`), failure lines and Advanced mode's labels. A tool step's verb and
+// detail (shared's toolLabel), a loop's end (LOOP_END_LABELS) and the server's codes stay as they
+// are, in English like the web's.
+
+const count = (steps: number) => line('trace.steps', { count: steps });
+
+/**
+ * A step's or a run's time as the web's trace writes it, in every language: shared's compact
+ * `formatDuration` ("<0.1s", "8.3s", "1m 12s"), which the web passes into its own lines too.
+ */
+export const durationLine = (value: number): string => formatDuration(Math.max(0, value));
+
+/** The web's thoughtLabel: "Thought", or "Thought for 12s". */
+export const thoughtLine = (seconds: number | undefined): Words =>
+    seconds === undefined
+        ? line('trace.thought')
+        : line('trace.thought-for', { time: durationLine(Math.max(1, seconds) * 1000) });
+
+/** While reasoning streams. */
+export const THINKING = line('trace.thinking');
+/** While tools run. */
+export const WORKING = line('trace.working');
 
 /** A finished turn's row: the web's summary line. */
 export function traceSummary(turn: Pick<ChatTurn, 'steps' | 'start'>): TraceSummary {
@@ -160,14 +182,14 @@ export function traceSummary(turn: Pick<ChatTurn, 'steps' | 'start'>): TraceSumm
     ).length;
     const only = steps.length === 1 && steps[0]!.kind === 'reasoning' ? steps[0] : undefined;
     if (only) {
-        return { label: thoughtLabel(reasoningSeconds(only)), icon: 'brain', failed };
+        return { label: thoughtLine(reasoningSeconds(only)), icon: 'brain', failed };
     }
     const worked = workedMs(steps, turn.start);
     return {
         label:
             worked === undefined
-                ? `Worked through ${count(steps.length)}`
-                : `Worked for ${formatDuration(worked)} · ${count(steps.length)}`,
+                ? line('trace.worked-through', { steps: count(steps.length) })
+                : line('trace.worked-for', { time: durationLine(worked), steps: count(steps.length) }),
         icon: 'list-checks',
         failed,
     };
@@ -178,8 +200,8 @@ export interface StepLine {
     readonly id: string;
     readonly kind: TraceStep['kind'];
     readonly icon: TraceIcon;
-    /** "Searched the board for", "Thinking", "Thought for 12s". */
-    readonly verb: string;
+    /** "Searched the board for" (a tool's, English as on the web), "Thinking", "Thought for 12s". */
+    readonly verb: Line;
     /** What it acted on, muted after the verb. */
     readonly detail?: string;
     /** The detail is code (a command, a query). */
@@ -214,7 +236,7 @@ export function stepLines(steps: readonly TraceStep[], live: boolean): readonly 
                 id: step.id,
                 kind: 'reasoning',
                 icon: 'brain',
-                verb: step.streaming ? 'Thinking' : thoughtLabel(reasoningSeconds(step)),
+                verb: step.streaming ? THINKING : thoughtLine(reasoningSeconds(step)),
                 state: step.streaming ? 'running' : 'done',
             };
         }
@@ -234,7 +256,7 @@ export function stepLines(steps: readonly TraceStep[], live: boolean): readonly 
             ...(label.detail ? { detail: label.detail } : {}),
             ...(label.code ? { code: true } : {}),
             state: outcome.state,
-            ...(ms === undefined ? {} : { duration: formatDuration(ms) }),
+            ...(ms === undefined ? {} : { duration: durationLine(ms) }),
         };
     });
 }
@@ -271,21 +293,21 @@ export function liveTraceSummary(phase: string | undefined, steps: readonly Trac
     const only = onlyReasoning(steps);
     if (only) {
         return {
-            label: only.streaming ? 'Thinking' : thoughtLabel(reasoningSeconds(only)),
+            label: only.streaming ? THINKING : thoughtLine(reasoningSeconds(only)),
             icon: 'brain',
             failed,
         };
     }
-    return { label: `Working · ${count(steps.length)}`, icon: 'loader-circle', failed };
+    return { label: line('trace.working-steps', { steps: count(steps.length) }), icon: 'loader-circle', failed };
 }
 
 /** The running turn's row, from the live turn's phase; none while it writes or between phases. */
 export function liveSummary(phase: string | undefined): TraceSummary | null {
     if (phase === 'thinking') {
-        return { label: 'Thinking', icon: 'brain', failed: 0 };
+        return { label: THINKING, icon: 'brain', failed: 0 };
     }
     if (phase === 'working') {
-        return { label: 'Working', icon: 'loader-circle', failed: 0 };
+        return { label: WORKING, icon: 'loader-circle', failed: 0 };
     }
     return null;
 }
@@ -316,28 +338,29 @@ export interface StepView {
     readonly id: string;
     readonly kind: TraceStep['kind'];
     readonly icon: TraceIcon;
-    readonly verb: string;
+    readonly verb: Line;
     /** What it acted on, muted after the verb. */
     readonly detail?: string;
     /** The detail is code (a command, a query). */
     readonly code?: boolean;
     readonly state: StepState;
-    /** A failed or stopped step's line, in the tool's words; a failure without one gets the general line. */
-    readonly message?: string;
+    /** A failed or stopped step's line, in the tool's words (data); a failure without one gets the general line. */
+    readonly message?: Line;
     /** A reasoning step's text (Markdown). */
     readonly text?: string;
     /** The result as stored (a preview when `advanced.lightSize`): Advanced shows it. */
     readonly result?: string;
     /** The picture a tool returned (a screenshot, CB-157): its step opens to it, as on the web (CB-416). */
-    readonly image?: { readonly id: string; readonly name: string };
+    readonly image?: { readonly id: string; readonly name: Line };
     /** Only with Advanced mode on. */
     readonly advanced?: StepAdvanced;
 }
 
 /** A label and value of the run's Advanced detail; `copy` when it is an id to copy. */
 export interface DetailRow {
-    readonly name: string;
-    readonly value: string;
+    readonly name: Words;
+    /** Data (an id, a status code, a model), or a line of ours (a time, a count). */
+    readonly value: Line;
     readonly copy?: boolean;
 }
 
@@ -346,8 +369,8 @@ export interface RunSection {
     readonly runId: string;
     readonly state: 'loading' | 'failed' | 'missing' | 'loaded';
     readonly rows: readonly DetailRow[];
-    /** One line per model round: its time, tokens and stop code. */
-    readonly rounds: readonly string[];
+    /** One line per model round, its parts joined by " · ": its time, tokens and stop code. */
+    readonly rounds: readonly (readonly Line[])[];
 }
 
 export interface TraceSheet {
@@ -358,12 +381,21 @@ export interface TraceSheet {
 }
 
 /** A failed step's line when its result says nothing more. */
-export const STEP_FAILED = 'This step failed.';
+export const STEP_FAILED = line('trace.step-failed');
 /** A stopped step's line when its result says nothing more. */
-export const STEP_STOPPED = 'It stopped before it finished.';
+export const STEP_STOPPED = line('trace.step-stopped');
+/** The label over a tool call's arguments. */
+export const INPUT = line('trace.advanced.input');
+/** A picture a tool returned without a name. */
+export const SCREENSHOT = line('cards.screenshot.name');
 
-const ms = (value: number) => formatDuration(Math.max(0, value));
-const tokens = (value: number | undefined) => (value === undefined ? undefined : formatNumber(value));
+const ms = durationLine;
+const number = (value: number): Words => line('trace.number', { value });
+const tokens = (value: number | undefined) => (value === undefined ? undefined : number(value));
+const row = (name: string, value: Line, copy?: boolean): DetailRow =>
+    copy === true
+        ? { name: line(`trace.advanced.${name}`), value, copy }
+        : { name: line(`trace.advanced.${name}`), value };
 
 function toolCodes(callId: string, details: readonly RunDetail[]): string[] {
     for (const detail of details) {
@@ -385,7 +417,7 @@ function stepImage(result: string | undefined): StepView['image'] {
         return undefined;
     }
     const name = fieldsOf(parseJson(result)).name;
-    return { id: ref.id, name: typeof name === 'string' && name.trim() !== '' ? name : 'Screenshot' };
+    return { id: ref.id, name: typeof name === 'string' && name.trim() !== '' ? name : SCREENSHOT };
 }
 
 function stepView(step: TraceStep, turn: ChatTurn, advanced: boolean, details: readonly RunDetail[]): StepView {
@@ -394,7 +426,7 @@ function stepView(step: TraceStep, turn: ChatTurn, advanced: boolean, details: r
             id: step.id,
             kind: 'reasoning',
             icon: 'brain',
-            verb: thoughtLabel(reasoningSeconds(step)),
+            verb: thoughtLine(reasoningSeconds(step)),
             state: 'done',
             text: step.text,
         };
@@ -439,7 +471,7 @@ function stepView(step: TraceStep, turn: ChatTurn, advanced: boolean, details: r
         advanced: {
             callId: step.id,
             tool: name,
-            ...(duration === undefined ? {} : { duration: formatDuration(duration) }),
+            ...(duration === undefined ? {} : { duration: durationLine(duration) }),
             ...(empty
                 ? {}
                 : {
@@ -447,8 +479,8 @@ function stepView(step: TraceStep, turn: ChatTurn, advanced: boolean, details: r
                           raw: args === undefined ? raw : JSON.stringify(args, null, 2),
                           entries:
                               args === undefined
-                                  ? [{ kind: 'code', label: 'Input', text: raw }]
-                                  : valueEntries(args, 'Input'),
+                                  ? [{ kind: 'code', label: INPUT, text: raw }]
+                                  : valueEntries(args, INPUT),
                       },
                   }),
             ...(lightSize === undefined ? {} : { lightSize }),
@@ -460,80 +492,89 @@ function stepView(step: TraceStep, turn: ChatTurn, advanced: boolean, details: r
 /** A run's Advanced rows from its trace view: ids, model, tokens, timings and raw codes. */
 export function runSection(runId: string, detail: RunDetail): RunSection {
     if (detail.state !== 'loaded') {
-        return { runId, state: detail.state, rows: [{ name: 'Run', value: runId, copy: true }], rounds: [] };
+        return { runId, state: detail.state, rows: [row('run', runId, true)], rounds: [] };
     }
     const { view } = detail;
     if (view === null) {
-        return { runId, state: 'missing', rows: [{ name: 'Run', value: runId, copy: true }], rounds: [] };
+        return { runId, state: 'missing', rows: [row('run', runId, true)], rounds: [] };
     }
     const trace = view.trace;
-    const rows: DetailRow[] = [
-        { name: 'Run', value: view.runId, copy: true },
-        { name: 'Status', value: view.status },
-    ];
+    const rows: DetailRow[] = [row('run', view.runId, true), row('status', view.status)];
     if (view.finishedAt !== null) {
-        rows.push({ name: 'Took', value: ms(view.finishedAt - view.startedAt) });
+        rows.push(row('took', ms(view.finishedAt - view.startedAt)));
     }
     if (trace?.receivedAt !== undefined) {
-        rows.push({ name: 'Waited to start', value: ms(view.startedAt - trace.receivedAt) });
+        rows.push(row('waited', ms(view.startedAt - trace.receivedAt)));
     }
     if (trace?.turn) {
-        rows.push({
-            name: 'Model',
-            value: trace.turn.model === null ? trace.turn.label : `${trace.turn.label} · ${trace.turn.model}`,
-        });
-        rows.push({ name: 'Source', value: trace.turn.source });
+        rows.push(
+            row('model', trace.turn.model === null ? trace.turn.label : `${trace.turn.label} · ${trace.turn.model}`),
+        );
+        rows.push(row('source', trace.turn.source));
     }
     const totals = trace?.totals;
     if (totals) {
-        rows.push({ name: 'Rounds', value: formatNumber(totals.rounds) });
+        rows.push(row('rounds', number(totals.rounds)));
         const input = tokens(totals.inputTokens);
         if (input !== undefined) {
             const cached = cachedPercent(totals);
-            rows.push({ name: 'Input tokens', value: cached === undefined ? input : `${input} (${cached}% cached)` });
+            rows.push(
+                row(
+                    'input-tokens',
+                    cached === undefined ? input : line('trace.advanced.cached', { tokens: input, percent: cached }),
+                ),
+            );
         }
         const output = tokens(totals.outputTokens);
         if (output !== undefined) {
-            rows.push({ name: 'Output tokens', value: output });
+            rows.push(row('output-tokens', output));
         }
         const reasoning = tokens(totals.reasoningTokens);
         if (reasoning !== undefined) {
-            rows.push({ name: 'Reasoning tokens', value: reasoning });
+            rows.push(row('reasoning-tokens', reasoning));
         }
         if (totals.reasoningKind) {
-            rows.push({ name: 'Reasoning', value: totals.reasoningKind });
+            rows.push(row('reasoning', totals.reasoningKind));
         }
     }
     if (trace?.cycle?.tokens !== undefined) {
-        rows.push({ name: 'Cycle tokens', value: formatNumber(trace.cycle.tokens) });
+        rows.push(row('cycle-tokens', number(trace.cycle.tokens)));
     }
     if (trace?.end) {
-        rows.push({
-            name: 'Ended',
-            value: `${LOOP_END_LABELS[trace.end.reason] ?? trace.end.reason} (${trace.end.reason}${trace.end.inferred ? ', inferred' : ''})`,
-        });
+        // The loop's end in shared's words (LOOP_END_LABELS, English as on the web) and its code.
+        const end = LOOP_END_LABELS[trace.end.reason] ?? trace.end.reason;
+        rows.push(
+            row(
+                'ended',
+                trace.end.inferred
+                    ? line('trace.advanced.end-inferred', { end, code: trace.end.reason })
+                    : line('trace.advanced.end', { end, code: trace.end.reason }),
+            ),
+        );
     }
     if (trace?.dropped) {
-        rows.push({ name: 'Entries left out', value: formatNumber(trace.dropped) });
+        rows.push(row('dropped', number(trace.dropped)));
     }
     const rounds = (trace?.rounds ?? []).map((round) =>
         [
             round.summary
-                ? `Notes for round ${round.round}`
+                ? line('trace.round.notes', { round: round.round })
                 : round.retry
-                  ? `Round ${round.round}, retry ${round.retry}`
-                  : `Round ${round.round}`,
+                  ? line('trace.round.retry', { round: round.round, retry: round.retry })
+                  : line('trace.round.plain', { round: round.round }),
             ms(round.endedAt - round.startedAt),
-            round.firstOutputMs === undefined ? undefined : `first output ${ms(round.firstOutputMs)}`,
-            round.inputTokens === undefined ? undefined : `${tokens(round.inputTokens)} in`,
-            round.outputTokens === undefined ? undefined : `${tokens(round.outputTokens)} out`,
+            round.firstOutputMs === undefined
+                ? undefined
+                : line('trace.round.first-output', { time: ms(round.firstOutputMs) }),
+            round.inputTokens === undefined ? undefined : line('trace.round.in', { tokens: number(round.inputTokens) }),
+            round.outputTokens === undefined
+                ? undefined
+                : line('trace.round.out', { tokens: number(round.outputTokens) }),
             round.error ? `${round.stop} · ${round.error}` : round.stop,
-        ]
-            .filter((part) => part !== undefined)
-            .join(' · '),
+        ].filter((part): part is Line => part !== undefined),
     );
     if (trace === null) {
-        rows.push({ name: 'Trace', value: 'Not recorded for this turn' });
+        rows.push(row('trace', line('trace.advanced.not-recorded')));
     }
     return { runId, state: 'loaded', rows, rounds };
 }

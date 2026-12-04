@@ -49,7 +49,8 @@ const chat = (id: string, title: string): ChatRow => ({
     roomRole: null,
     unread: null,
     unreadLabel: null,
-    accessibilityLabel: title,
+    titleLine: title,
+    label: [title],
 });
 
 const hit = (id: string, spaceId: string, title: string, snippet: string): PageHit => ({

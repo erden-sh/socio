@@ -3,6 +3,7 @@ import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
+import { CONVERSATION_NOT_FOUND } from '../../src/chat/chat-view';
 import { NO_PAGES_LINE } from '../../src/shell/space-library';
 import { en } from '../helpers/words';
 
@@ -83,11 +84,12 @@ describe('the shared empty state', () => {
         const missing = body(chat, 'function MissingChat');
         expect(missing).toContain("useWayBack('Chat')");
         expect(missing).toContain(
-            '<EmptyState headline={headline} line={caption} action={back} testID="chat-missing" />',
+            '<EmptyState headline={say(headline)} line={say(caption)} action={back} testID="chat-missing" />',
         );
         expect(missing).not.toContain('<ToneTile');
         expect(web('views/ChatViews.tsx')).toContain('<NotFound what="Conversation" />');
-        expect(read('chat/chat-view.ts')).toContain("CONVERSATION_NOT_FOUND = 'Conversation not found'");
+        expect(read('chat/chat-view.ts')).toContain("CONVERSATION_NOT_FOUND = line('chat.missing.headline')");
+        expect(en(CONVERSATION_NOT_FOUND)).toBe('Conversation not found');
         expect(chat).toContain('headline={ROOM_GONE_TITLE} caption={ROOM_GONE_CAPTION}');
     });
 

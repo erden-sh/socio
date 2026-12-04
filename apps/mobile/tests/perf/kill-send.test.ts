@@ -16,6 +16,7 @@ import {
 import { NOT_SENT, UNCONFIRMED, UPLOADING_FILES } from '../../src/chat/composer';
 import { OUTBOX_COPY } from '../../src/sync/outbox';
 import { outboxTally, outboxTallyLine } from '../../src/sync/outbox-tally';
+import { en } from '../helpers/words';
 
 // perf/kill-send.mjs: its arguments, the kill plan
 // spread over 0 to 2 s, the count per message from the stored runs, and the
@@ -94,7 +95,7 @@ describe('kill-send', () => {
             <node index="5" text="Message" hint="Message" resource-id="first-run-composer-input" content-desc="" bounds="[0,0][2,2]"/>
             <node index="2" text="Waiting to send" resource-id="" content-desc="" bounds="[0,0][1,1]"/>
             <node index="3" text="" resource-id="" content-desc="Couldn&#8217;t confirm" bounds="[0,0][1,1]"/>
-            <node index="4" text="" resource-id="" content-desc="${UNCONFIRMED}" bounds="[0,0][1,1]"/>
+            <node index="4" text="" resource-id="" content-desc="${en(UNCONFIRMED)}" bounds="[0,0][1,1]"/>
         </hierarchy>`;
         const nodes = uiNodes(xml);
         expect(nodes.find((node) => node.id === 'chat-composer-input')).toMatchObject({
@@ -103,13 +104,13 @@ describe('kill-send', () => {
         });
         expect(nodes.find((node) => node.id === 'chat-composer-send')?.center).toEqual({ x: 990, y: 1850 });
         expect(nodes.find((node) => node.id === 'first-run-composer-input')?.text).toBe('');
-        expect(pendingOnScreen(nodes)).toEqual(['Waiting to send', UNCONFIRMED]);
+        expect(pendingOnScreen(nodes)).toEqual(['Waiting to send', en(UNCONFIRMED)]);
     });
 
     it("knows the composer's pending words", async () => {
         const { PENDING_WORDS } = await import('../../perf/kill-send.mjs');
         for (const words of [NOT_SENT, UNCONFIRMED, UPLOADING_FILES, OUTBOX_COPY.waitingToSend]) {
-            expect(PENDING_WORDS).toContain(words);
+            expect(PENDING_WORDS).toContain(en(words));
         }
     });
 

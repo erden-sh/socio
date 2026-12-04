@@ -22,6 +22,7 @@ import {
 } from '../../src/chat/attachment-tray';
 import { transcriptRows } from '../../src/chat/transcript';
 import type { AddProblem, Attachment, PickedFile } from '../../src/sync/attachments';
+import { en, enView } from '../helpers/words';
 
 // Attachments in the composer and the transcript (src/chat/attachment-tray.ts):
 // the tray's tiles and their states, the pickers' answers as picked
@@ -66,15 +67,15 @@ describe('the tray', () => {
             file({ id: 'f-4', name: 'gone.png', mime: 'image/png', state: 'failed', error: 'missing' }),
             file({ id: 'f-5', name: 'a.heic', mime: 'image/heic' }),
         ]);
-        expect(items[0]).toMatchObject({
+        expect(enView(items[0])).toMatchObject({
             picture: 'file:///data/socio/w/attachments/f-1.jpg',
             uploading: true,
             failed: false,
             tone: 'sky',
             label: 'photo.jpg, 2 KB, uploading',
         });
-        expect(items[1]).toMatchObject({ picture: null, extension: 'TXT', tone: 'amber', uploading: false });
-        expect(items[2]).toMatchObject({
+        expect(enView(items[1])).toMatchObject({ picture: null, extension: 'TXT', tone: 'amber', uploading: false });
+        expect(enView(items[2])).toMatchObject({
             failed: true,
             retry: true,
             problem: 'Too large to attach',
@@ -82,14 +83,18 @@ describe('the tray', () => {
             label: 'big.pdf, 2 KB, Too large to attach',
         });
         // A copy that is gone can't be uploaded again: Remove only.
-        expect(items[3]).toMatchObject({ failed: true, retry: false, problem: 'The file is gone from this phone' });
+        expect(enView(items[3])).toMatchObject({
+            failed: true,
+            retry: false,
+            problem: 'The file is gone from this phone',
+        });
         // Its cover removes it (it once did nothing); a copy still there retries; a good tile has none.
-        expect(failedTileAction(items[3]!)).toEqual({
+        expect(enView(failedTileAction(items[3]!))).toEqual({
             action: 'remove',
             label: 'Remove',
             accessibilityLabel: `Remove ${items[3]!.name}. The file is gone from this phone`,
         });
-        expect(failedTileAction(items[2]!)).toMatchObject({ action: 'retry', label: 'Retry' });
+        expect(enView(failedTileAction(items[2]!))).toMatchObject({ action: 'retry', label: 'Retry' });
         expect(failedTileAction(items[1]!)).toBeNull();
         // Only the model's types show as pictures.
         expect(items[4]?.picture).toBeNull();
@@ -97,29 +102,33 @@ describe('the tray', () => {
 
     it('words the files it didn’t take, naming the first', () => {
         expect(addProblemsLine([], LIMITS)).toBeNull();
-        expect(addProblemsLine([{ name: 'movie.mov', reason: 'too-large' }], LIMITS)).toBe(
+        expect(en(addProblemsLine([{ name: 'movie.mov', reason: 'too-large' }], LIMITS))).toBe(
             'movie.mov is over 25.0 MB, too large to attach.',
         );
         expect(
-            addProblemsLine(
-                [
-                    { name: 'a', reason: 'too-many' },
-                    { name: 'b', reason: 'too-many' },
-                ],
-                LIMITS,
+            en(
+                addProblemsLine(
+                    [
+                        { name: 'a', reason: 'too-many' },
+                        { name: 'b', reason: 'too-many' },
+                    ],
+                    LIMITS,
+                ),
             ),
         ).toBe('A message takes at most 10 files.');
         expect(
-            addProblemsLine(
-                [
-                    { name: 'empty.txt', reason: 'empty' },
-                    { name: 'b', reason: 'empty' },
-                ],
-                LIMITS,
+            en(
+                addProblemsLine(
+                    [
+                        { name: 'empty.txt', reason: 'empty' },
+                        { name: 'b', reason: 'empty' },
+                    ],
+                    LIMITS,
+                ),
             ),
         ).toBe('empty.txt (and 1 more) is empty.');
-        expect(addProblemsLine([{ name: 'x', reason: 'read-only' }], LIMITS)).toBe('Update Socio to attach files.');
-        expect(addProblemsLine([{ name: 'x', reason: 'copy-failed' }], LIMITS)).toBe(
+        expect(en(addProblemsLine([{ name: 'x', reason: 'read-only' }], LIMITS))).toBe('Update Socio to attach files.');
+        expect(en(addProblemsLine([{ name: 'x', reason: 'copy-failed' }], LIMITS))).toBe(
             'x couldn’t be attached. Try again.',
         );
     });
@@ -222,7 +231,7 @@ describe('pasted images', () => {
 
     it('names, types and measures each from its URI, as a picked photo, then deletes the pasted files', async () => {
         const { tray, added, removed } = target(0);
-        expect(await pasteImages([ios, android], tray, now)).toBeNull();
+        expect(en(await pasteImages([ios, android], tray, now))).toBeNull();
         expect(added).toEqual([
             [
                 { uri: ios, name: 'pasted-20261109-090500.png', mime: 'image/png', bytes: 116658, temporary: true },
@@ -234,19 +243,21 @@ describe('pasted images', () => {
 
     it('takes no more than the tray has room for, says so, and deletes the rest too', async () => {
         const { tray, added, removed } = target(9);
-        expect(await pasteImages([ios, android], tray, now)).toBe('A message takes at most 10 files.');
+        expect(en(await pasteImages([ios, android], tray, now))).toBe('A message takes at most 10 files.');
         expect(added.map((files) => files.map((file) => file.uri))).toEqual([[ios]]);
         expect(removed).toEqual([ios, android]);
 
         const full = target(10);
-        expect(await pasteImages([ios], full.tray, now)).toBe('A message takes at most 10 files.');
+        expect(en(await pasteImages([ios], full.tray, now))).toBe('A message takes at most 10 files.');
         expect(full.added).toEqual([]);
         expect(full.removed).toEqual([ios]);
     });
 
     it('words what the tray refused, and deletes a file whose copy failed (a paste has no retry)', async () => {
         const { tray, removed } = target(0, (files) => [{ name: files[0]!.name, reason: 'copy-failed' }]);
-        expect(await pasteImages([ios], tray, now)).toBe('pasted-20261109-090500.png couldn’t be attached. Try again.');
+        expect(en(await pasteImages([ios], tray, now))).toBe(
+            'pasted-20261109-090500.png couldn’t be attached. Try again.',
+        );
         expect(removed).toEqual([ios]);
     });
 

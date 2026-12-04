@@ -32,7 +32,8 @@ const chat = (id: string, title: string, extra: Partial<ChatRow> = {}): ChatRow 
     roomRole: null,
     unread: null,
     unreadLabel: null,
-    accessibilityLabel: title,
+    titleLine: title,
+    label: [title],
     ...extra,
 });
 

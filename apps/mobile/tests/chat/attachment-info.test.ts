@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { attachmentInfoPath, fileChipView, loadAttachmentInfo } from '../../src/chat/attachment-info';
 import type { MessageFile } from '../../src/chat/attachment-tray';
 import type { AuthedFetch } from '../../src/net/authed-fetch';
+import { enView } from '../helpers/words';
 
 // CB-413: a message's file chip, as the web's FileChip: its size from the
 // attachment's record, "Removed" once the file is gone, and a tap that
@@ -52,13 +53,13 @@ describe('loadAttachmentInfo', () => {
 
 describe('fileChipView', () => {
     it('opens a stored file’s page in Media by its attachment id, its size beside its name once known (CB-558)', () => {
-        expect(fileChipView(file(), null)).toEqual({
+        expect(enView(fileChipView(file(), null))).toEqual({
             note: 'PDF',
             removed: false,
             opens: { attachment: 'cbatt_1', name: 'report.pdf', mediaType: 'application/pdf' },
             accessibilityLabel: 'Open report.pdf',
         });
-        expect(fileChipView(file(), { state: 'there', size: 12_800 })).toMatchObject({
+        expect(enView(fileChipView(file(), { state: 'there', size: 12_800 }))).toMatchObject({
             note: '13 KB',
             opens: { attachment: 'cbatt_1', name: 'report.pdf', mediaType: 'application/pdf', size: 12_800 },
             accessibilityLabel: 'Open report.pdf, 13 KB',
@@ -66,14 +67,14 @@ describe('fileChipView', () => {
     });
 
     it('opens nothing for a removed file or a copy still on the phone', () => {
-        expect(fileChipView(file(), { state: 'gone' })).toEqual({
+        expect(enView(fileChipView(file(), { state: 'gone' }))).toEqual({
             note: 'Removed',
             removed: true,
             opens: null,
             accessibilityLabel: 'report.pdf, removed',
         });
         expect(fileChipView(file(), null, true).opens).toBeNull();
-        expect(fileChipView(file({ local: 'file:///x/report.pdf', extension: '' }), null)).toEqual({
+        expect(enView(fileChipView(file({ local: 'file:///x/report.pdf', extension: '' }), null))).toEqual({
             note: 'File',
             removed: false,
             opens: null,

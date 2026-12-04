@@ -14,6 +14,8 @@ import type { ModelChoice } from '@socio/shared/inference';
 
 import { composerView, SEND_FAILED } from '../chat/composer';
 import { MODEL_PICKER_HINT, modelPickerView } from '../chat/model-picker';
+import { useSay } from '../i18n/use-t';
+import type { Words } from '../i18n/words';
 import { useCollections, useLiveQuery, useWorkspaceScope } from '../live';
 import { tabRootPadsBottom } from '../navigation/tab-bar-inset';
 import { chatAction } from '../navigation/tabs';
@@ -317,6 +319,7 @@ function NewChatModel(props: {
     const dot = dots.find((known) => known.id === props.socioId);
     const picker = modelPickerView({ value: props.value, dotDefault: dot?.inference, models });
     const disabled = models === null;
+    const say = useSay();
     return (
         <>
             {props.open && !disabled ? (
@@ -340,7 +343,7 @@ function NewChatModel(props: {
                             <Pressable
                                 testID={`new-chat-model-${row.key}`}
                                 accessibilityRole="radio"
-                                accessibilityLabel={row.accessibilityLabel}
+                                accessibilityLabel={row.accessibilityLabel.map(say).join(', ')}
                                 accessibilityState={{ checked: row.checked, disabled: row.disabled }}
                                 disabled={row.disabled}
                                 onPress={() => {
@@ -352,7 +355,7 @@ function NewChatModel(props: {
                                     index > 0 && row.group === null && 'border-t border-border',
                                 )}
                             >
-                                <Text className="min-w-0 flex-1">{row.label}</Text>
+                                <Text className="min-w-0 flex-1">{say(row.label)}</Text>
                                 <View className="w-5">
                                     {row.checked ? <AppSymbol name="check" size={20} color="primary" /> : null}
                                 </View>
@@ -365,8 +368,8 @@ function NewChatModel(props: {
                 <Pressable
                     testID="new-chat-model-picker"
                     accessibilityRole="button"
-                    accessibilityLabel={picker.accessibilityLabel}
-                    accessibilityHint={disabled ? undefined : MODEL_PICKER_HINT}
+                    accessibilityLabel={say(picker.accessibilityLabel)}
+                    accessibilityHint={disabled ? undefined : say(MODEL_PICKER_HINT)}
                     accessibilityState={{ disabled, expanded: props.open && !disabled }}
                     disabled={disabled}
                     onPress={() => props.setOpen(!props.open)}
@@ -376,7 +379,7 @@ function NewChatModel(props: {
                     )}
                 >
                     <Text variant="footnote" tone="muted" numberOfLines={1} ellipsizeMode="middle" className="shrink">
-                        {picker.label}
+                        {say(picker.label)}
                     </Text>
                     <AppSymbol
                         name={props.open && !disabled ? 'chevron-up' : 'chevron-down'}
@@ -403,8 +406,8 @@ function FirstRunComposer({
     socioId: string;
     /** The model chosen for the new chat; null: the socio's default. */
     inference: ModelChoice | null;
-    label: string;
-    placeholder: string;
+    label: Words;
+    placeholder: Words;
     replace: boolean;
 }) {
     const scope = useWorkspaceScope();
@@ -414,7 +417,8 @@ function FirstRunComposer({
     const draft = useDraft(newChatDraft(socioId));
     const tray = useTray(newChatDraft(socioId));
     const [busy, setBusy] = useState(false);
-    const [notice, setNotice] = useState<string | null>(null);
+    const [notice, setNotice] = useState<Words | null>(null);
+    const say = useSay();
     const view = composerView({
         text: draft.text,
         running: false,
@@ -464,7 +468,7 @@ function FirstRunComposer({
             .finally(() => setBusy(false));
     };
     return (
-        <View accessibilityLabel={label} className="-mx-3">
+        <View accessibilityLabel={say(label)} className="-mx-3">
             <Composer
                 text={draft.text}
                 onChangeText={draft.setText}

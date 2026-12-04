@@ -13,6 +13,7 @@ import { LAST_SCREEN_KEY, lastScreen, SHELL_SCREENS } from '../../src/shell/last
 import { chatsQuery, noticesQuery, shellQuery, shellRows, sociosQuery, spacesQuery } from '../../src/shell/queries';
 import { spaceList } from '../../src/shell/spaces';
 import { cleanupScopeCollections, createScopeCollections, type ScopeCollections } from '../../src/sync/collections';
+import { enView } from '../helpers/words';
 import { approval, conversation, type Notice, syncSetup } from '../sync/helpers';
 
 // The shell's view models on a scope's TanStack DB collections,
@@ -126,23 +127,23 @@ describe('the chat list', () => {
     it('shows a room’s unread capped at 100, as 99+, and nothing for a room with none or a private chat', async () => {
         const { chats, dots, shell } = await seeded();
         const rows = chatList(chats, dots, shell.state);
-        expect(rows.find((row) => row.id === 'r1')).toMatchObject({
+        expect(enView(rows.find((row) => row.id === 'r1'))).toMatchObject({
             room: true,
             unread: ROOM_UNREAD_CAP,
             unreadLabel: '99+',
-            accessibilityLabel: 'Team room, room, with Sebas, 99+ unread',
+            label: 'Team room, room, with Sebas, 99+ unread',
         });
         expect(rows.find((row) => row.id === 'r3')).toMatchObject({ unread: 3, unreadLabel: '3', roomRole: null });
         // The reader's role where the web's Rooms list shows it: "Admin".
-        expect(rows.find((row) => row.id === 'r2')).toMatchObject({
+        expect(enView(rows.find((row) => row.id === 'r2'))).toMatchObject({
             unread: null,
             unreadLabel: null,
             roomRole: 'Admin',
-            accessibilityLabel: 'Quiet room, room, Admin, with Sebas',
+            label: 'Quiet room, room, Admin, with Sebas',
         });
-        expect(rows.find((row) => row.id === 'c1')).toMatchObject({
+        expect(enView(rows.find((row) => row.id === 'c1'))).toMatchObject({
             unread: null,
-            accessibilityLabel: 'Kickoff, with Sebas',
+            label: 'Kickoff, with Sebas',
         });
         // A private chat never shows a count, even with one set.
         const odd = { ...(chats.find((chat) => chat.id === 'c1') as Conversation), unread: 5 };

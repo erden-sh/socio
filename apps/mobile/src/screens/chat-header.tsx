@@ -8,11 +8,13 @@ import type { LocalId } from '@socio/shared/mascot';
 import {
     chatMenu,
     PAGE_TITLE_MAX,
+    SAVE_PAGE_COPY,
     SAVE_PAGE_LABEL,
     SAVE_PAGE_TITLE,
     scheduleTaskHref,
     socioLineLabel,
 } from '../chat/chat-header';
+import { saidMenu } from '../chat/long-press';
 import {
     keptModelOptions,
     MODEL_OPTIONS_KEY,
@@ -21,11 +23,13 @@ import {
     modelTrigger,
     parseModelOptions,
 } from '../chat/model-picker';
+import { useSay } from '../i18n/use-t';
+import type { Line, Words } from '../i18n/words';
 import { useSyncStatus, useViewState, useWorkspaceScope } from '../live';
 import { pageAction } from '../navigation/tabs';
 import { isLocalChat } from '../sync/local-ids';
 import { readAnswer } from '../sync/outbox-answers';
-import { SAVE_CHAT_PAGE_COPY, saveChatAsPage, savedPageTitle } from '../sync/save-chat-page';
+import { saveChatAsPage, savedPageTitle } from '../sync/save-chat-page';
 import { AppSymbol, LocalAvatar, Text } from '../ui';
 
 import { type MenuRequest, TextPrompt, UndoToast } from './action-menu';
@@ -55,7 +59,7 @@ export function ChatTitle(props: {
     chatId: string;
     socio: string | null;
     character: LocalId;
-    status: string;
+    status: Words;
     paused: boolean;
     value: ModelChoice | null | undefined;
     dotDefault: ModelChoice | null | undefined;
@@ -66,15 +70,16 @@ export function ChatTitle(props: {
     onPick: () => void;
 }) {
     const { width } = useWindowDimensions();
+    const say = useSay();
     const picker = modelPickerView({ value: props.value, dotDefault: props.dotDefault, models: props.models });
     const trigger = modelTrigger({ local: isLocalChat(props.chatId), running: props.running });
-    const line = props.paused ? `${props.status} · ${picker.label}` : picker.label;
+    const line = props.paused ? `${say(props.status)} · ${say(picker.label)}` : say(picker.label);
     return (
         <Pressable
             testID="chat-model-picker"
             accessibilityRole="button"
-            accessibilityLabel={`${socioLineLabel(props.socio, props.status)}. ${picker.accessibilityLabel}`}
-            accessibilityHint={trigger.hint}
+            accessibilityLabel={`${say(socioLineLabel(props.socio, props.status))}. ${say(picker.accessibilityLabel)}`}
+            accessibilityHint={trigger.hint === undefined ? undefined : say(trigger.hint)}
             accessibilityState={{ disabled: trigger.disabled }}
             disabled={trigger.disabled}
             onPress={props.onPick}
@@ -141,23 +146,24 @@ export function useModelOptions(): ModelOptions | null {
  */
 export function useChatMenu(
     id: string,
-    title: string,
+    title: Line,
     running: boolean,
 ): { menu: MenuRequest | null; overlay: ReactNode; savePage: () => void; schedule: () => void } {
     const navigation = useNavigation();
+    const say = useSay();
     const scope = useWorkspaceScope();
     const { reconnecting } = useSyncStatus();
     const openLink = useOpenLink();
     const [saving, setSaving] = useState(false);
     const [busy, setBusy] = useState(false);
-    const [notice, setNotice] = useState<string | null>(null);
-    const actions = chatMenu(isLocalChat(id), running);
+    const [notice, setNotice] = useState<Words | null>(null);
+    const actions = saidMenu(chatMenu(isLocalChat(id), running), say);
     const savePage = () => setSaving(true);
     const schedule = () => openLink(scheduleTaskHref(id));
     // Gives back why the title can't be saved: the prompt says it and asks again (TextPrompt).
-    const save = (text: string): Promise<string | undefined> | string => {
+    const save = (text: string): Promise<Words | undefined> | Words => {
         if (savedPageTitle(text) === null) {
-            return SAVE_CHAT_PAGE_COPY.invalid;
+            return SAVE_PAGE_COPY.invalid;
         }
         setBusy(true);
         return online(reconnecting)
@@ -170,16 +176,16 @@ export function useChatMenu(
                         return undefined;
                     }
                     if (result.outcome === 'invalid') {
-                        return SAVE_CHAT_PAGE_COPY.invalid;
+                        return SAVE_PAGE_COPY.invalid;
                     }
                     setSaving(false);
                     // The toast says it, to screen readers too.
-                    setNotice(SAVE_CHAT_PAGE_COPY[result.outcome]);
+                    setNotice(SAVE_PAGE_COPY[result.outcome]);
                     return undefined;
                 },
                 (cause: unknown) => {
                     console.warn('[chat] not saved as a page', cause);
-                    return SAVE_CHAT_PAGE_COPY.failed;
+                    return SAVE_PAGE_COPY.failed;
                 },
             )
             .finally(() => setBusy(false));
@@ -202,9 +208,9 @@ export function useChatMenu(
         <>
             {saving ? (
                 <TextPrompt
-                    title={SAVE_PAGE_TITLE}
-                    label={SAVE_PAGE_LABEL}
-                    initial={title}
+                    title={say(SAVE_PAGE_TITLE)}
+                    label={say(SAVE_PAGE_LABEL)}
+                    initial={say(title)}
                     maxLength={PAGE_TITLE_MAX}
                     canSave={(text) => !busy && !running && text.trim() !== ''}
                     onCancel={() => setSaving(false)}
@@ -212,7 +218,7 @@ export function useChatMenu(
                     testID="chat-save-page"
                 />
             ) : null}
-            {notice === null ? null : <UndoToast key={notice} text={notice} onHide={() => setNotice(null)} />}
+            {notice === null ? null : <UndoToast key={notice.key} text={say(notice)} onHide={() => setNotice(null)} />}
         </>
     );
     return { menu, overlay, savePage, schedule };

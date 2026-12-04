@@ -5,6 +5,7 @@ import { Linking, Pressable, View } from 'react-native';
 import { MODULE_IDS } from '@socio/shared/modules';
 
 import { inboxDecisionView } from '../chat/approval-card';
+import { useSay } from '../i18n/use-t';
 import { useAllPageConflicts, useCollections, useHasWorkspaceScope, useLiveQuery, useWorkspaceScope } from '../live';
 import { approvalAction, approvalsAction, ATTENTION_PARAM, type BADGED_TABS, pageAction } from '../navigation/tabs';
 import { randomId } from '../platform/crypto';
@@ -302,6 +303,7 @@ function AttentionRoomRow({
     onOpen: () => void;
 }) {
     const { histories, outbox } = useWorkspaceScope();
+    const say = useSay();
     const cell = useGroupedColor(useOnGroupedPage() ? 'cell' : 'plainCell');
     const markRead = () =>
         markRoomReadFromList({ histories, outbox, newId: randomId }, room.id).catch((error: unknown) =>
@@ -328,9 +330,9 @@ function AttentionRoomRow({
                     title={room.title}
                     subtitle={room.socio}
                     trailing={room.unreadLabel === null ? null : <CountBadge label={room.unreadLabel} />}
-                    accessibilityLabel={room.accessibilityLabel}
+                    accessibilityLabel={room.label.map(say).join(', ')}
                     onPress={onOpen}
-                    accessibilityActions={read.map(({ name, label }) => ({ name, label }))}
+                    accessibilityActions={read.map(({ name, label }) => ({ name, label: say(label) }))}
                     onAccessibilityAction={(name) => {
                         if (name === SWIPE_READ.name) {
                             markRead();

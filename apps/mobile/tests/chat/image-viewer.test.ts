@@ -304,8 +304,8 @@ describe('the viewer screen', () => {
     });
 
     it('lets VoiceOver and TalkBack turn the page with actions, since the pager doesn’t scroll by itself', () => {
-        expect(viewer).toContain("{ name: 'next', label: 'Next picture' }");
-        expect(viewer).toContain("{ name: 'previous', label: 'Previous picture' }");
+        expect(viewer).toContain("{ name: 'next', label: say(line('viewer.next')) }");
+        expect(viewer).toContain("{ name: 'previous', label: say(line('viewer.previous')) }");
         expect(viewer).toContain("turnTo(event.nativeEvent.actionName === 'next' ? shown + 1 : shown - 1)");
     });
 

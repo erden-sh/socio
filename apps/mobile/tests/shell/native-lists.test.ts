@@ -257,7 +257,7 @@ describe('swipe actions', () => {
     it('send Delete through the chat’s native confirm and Archive through its Undo toast', () => {
         const chats = read('screens/chats.tsx');
         expect(chats).toContain('onPress: () => act(row, view.name)');
-        expect(chats).toContain('Alert.alert(DELETE_TITLE, deleteSentence(row.title)');
+        expect(chats).toContain('Alert.alert(say(DELETE_TITLE), say(deleteSentence(row.titleLine))');
         expect(chats).toContain('setArchived(row)');
     });
 

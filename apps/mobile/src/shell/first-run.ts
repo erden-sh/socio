@@ -2,6 +2,7 @@ import { NO_INFERENCE_MESSAGES } from '@socio/shared/inference';
 import type { Conversation, Dot, State } from '@socio/shared/types';
 
 import { chatInputLabel, chatPlaceholder } from '../chat/chat-header';
+import type { Words } from '../i18n/words';
 import { DraftError, type Drafts, newChatDraft } from '../sync/chat-drafts';
 import type { ShellWorkspace } from '../sync/shell';
 
@@ -39,7 +40,8 @@ import { homeSocios, type SocioRow } from './home';
 //   never sends. They are off while no model is available (the web's
 //   `disabled={!usable}`).
 
-/** New chat's words: Home's button, the Chats tab's compose button. */
+/** New chat's words in English, for a socio's page until its wave; the Chats tab's compose menu says `NEW_CHAT_ITEM`. */
+// TODO(i18n wave socio page): drop this English twin once socio.tsx says the `compose.new-chat` key.
 export const NEW_CHAT = 'New chat';
 /** A socio row's new-chat button (the web's `dot-new-chat`). */
 export const newChatWithLabel = (socio: string) => `New chat with ${socio}`;
@@ -96,9 +98,9 @@ export interface FirstRunView {
     /** The one the new chat is with. */
     readonly chosen: FirstRunSocio;
     /** The composer's label, which names the socio. */
-    readonly composerLabel: string;
+    readonly composerLabel: Words;
     /** The composer's placeholder, the web's "Message Sebas…". */
-    readonly composerPlaceholder: string;
+    readonly composerPlaceholder: Words;
     readonly privacy: string;
     /** NO_INFERENCE_MESSAGES' line when no model is available to the person, else null. */
     readonly noInference: string | null;

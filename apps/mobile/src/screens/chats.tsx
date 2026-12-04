@@ -8,17 +8,20 @@ import { MAX_CHAT_TITLE } from '@socio/shared/types';
 
 import {
     accessibilityActionsOf,
-    CANCEL,
+    ACTIONS,
     CHAT_ARCHIVED,
+    CHAT_DELETE,
     chatRowMenu,
-    DELETE,
     DELETE_TITLE,
     deleteSentence,
     type NotSaved,
     RENAME_LABEL,
     RENAME_TITLE,
-    UNDO,
+    saidMenu,
+    titleLimit,
 } from '../chat/long-press';
+import { useSay } from '../i18n/use-t';
+import { chat as line } from '../i18n/words';
 import {
     useCollections,
     useHasWorkspaceScope,
@@ -64,10 +67,13 @@ import { type SwipeAction, SwipeGroupProvider, SwipeRow, useSwipeGroup } from '.
 // content since the owner dropped it: approvals waiting, pages changed
 // elsewhere, the day's notices, invites, rooms with unread), hidden while
 // there's none (attention.tsx); the tab's badge counts it.
+// Its words are keys of `app.chat` (words.ts), said here (`useSay`).
 
 const SYNCED = [...new Set([...ATTENTION_SYNCED, ...CHAT_MARK_KINDS])];
 /** The chats' heading under the attention section. */
-const ALL_CHATS = 'All chats';
+const ALL_CHATS = line('list.all-chats');
+/** The list with no chat in it. */
+const NO_CHATS = line('list.empty');
 const SWIPE_ICONS: Readonly<Record<string, SymbolName>> = {
     archive: 'archive',
     delete: 'trash-2',
@@ -79,6 +85,7 @@ export function ChatsScreen() {
 }
 
 function Chats() {
+    const say = useSay();
     const collections = useCollections();
     useRememberScreen('Chats');
     useSyncOnFocus(SYNCED);
@@ -101,7 +108,7 @@ function Chats() {
     // The tab's bar (its own stack, CB-420): "Chats" as a large title, and Compose, always there
     // (ChatGPT's and T3 Code's): New chat with the default socio; while rooms are on, a native
     // menu of New chat and New room (CB-470), as Messages' compose offers a group.
-    const composeItems = composeMenu({ canChat: newChatWith !== null, state });
+    const composeItems = saidMenu(composeMenu({ canChat: newChatWith !== null, state }), say);
     const compose = (name: string) => {
         if (name === NEW_ROOM_ITEM.name) {
             navigation.navigate('NewRoom');
@@ -117,7 +124,7 @@ function Chats() {
                 : [
                       {
                           id: 'chats-new-chat',
-                          label: composeItems.length > 1 ? COMPOSE_LABEL : firstItem.label,
+                          label: composeItems.length > 1 ? say(COMPOSE_LABEL) : firstItem.label,
                           symbol: 'square.and.pencil',
                           icon: 'square-pen',
                           iconOnly: true,
@@ -156,14 +163,14 @@ function Chats() {
                             {attention.empty || rows.length === 0 ? null : (
                                 // Under the attention section, the chats: Home's section heading.
                                 <Text accessibilityRole="header" variant="section" className="px-3" testID="chats-all">
-                                    {ALL_CHATS}
+                                    {say(ALL_CHATS)}
                                 </Text>
                             )}
                         </View>
                     }
                     ListEmptyComponent={
                         <Text variant="subheadline" tone="muted" className="px-4 py-4 text-center" testID="chats-empty">
-                            No chats yet.
+                            {say(NO_CHATS)}
                         </Text>
                     }
                     renderItem={({ item, index }) => (
@@ -198,6 +205,7 @@ function Chats() {
 /** A chat row's Rename, Archive with its undo toast, Delete after a native confirm, and what was refused. */
 function useChatManage(chats: readonly Conversation[], refused: readonly NotSaved[]) {
     const { outbox, histories } = useWorkspaceScope();
+    const say = useSay();
     const [renaming, setRenaming] = useState<ChatRow | null>(null);
     const [archived, setArchived] = useState<ChatRow | null>(null);
     const failed = (error: unknown) => console.warn('[chats] the change was not saved', error);
@@ -216,10 +224,10 @@ function useChatManage(chats: readonly Conversation[], refused: readonly NotSave
                 failed,
             );
         } else if (name === 'delete') {
-            Alert.alert(DELETE_TITLE, deleteSentence(row.title), [
-                { text: CANCEL, style: 'cancel' },
+            Alert.alert(say(DELETE_TITLE), say(deleteSentence(row.titleLine)), [
+                { text: say(ACTIONS.cancel), style: 'cancel' },
                 {
-                    text: DELETE.label,
+                    text: say(CHAT_DELETE.label),
                     style: 'destructive',
                     onPress: () => {
                         deleteChat(outbox, { threadId: row.id, newId: randomId }).catch(failed);
@@ -233,14 +241,14 @@ function useChatManage(chats: readonly Conversation[], refused: readonly NotSave
         <>
             {renaming === null ? null : (
                 <TextPrompt
-                    title={RENAME_TITLE}
-                    label={RENAME_LABEL}
+                    title={say(RENAME_TITLE)}
+                    label={say(RENAME_LABEL)}
                     initial={typeof current?.title === 'string' ? current.title : ''}
                     maxLength={MAX_CHAT_TITLE}
                     onCancel={() => setRenaming(null)}
                     onSave={(text) => {
                         if (chatTitle(text) === null) {
-                            return `A title has 1 to ${MAX_CHAT_TITLE} characters.`;
+                            return titleLimit(MAX_CHAT_TITLE);
                         }
                         setRenaming(null);
                         renameChat(outbox, { threadId: renaming.id, title: text, newId: randomId }).catch(failed);
@@ -265,8 +273,8 @@ function useChatManage(chats: readonly Conversation[], refused: readonly NotSave
             {archived === null ? null : (
                 <UndoToast
                     key={archived.id}
-                    text={CHAT_ARCHIVED}
-                    action={UNDO}
+                    text={say(CHAT_ARCHIVED)}
+                    action={say(ACTIONS.undo)}
                     onHide={() => setArchived(null)}
                     onAction={() => {
                         setArchived(null);
@@ -281,7 +289,9 @@ function useChatManage(chats: readonly Conversation[], refused: readonly NotSave
         act,
         /** A row's accessibility actions: its menu's, and a room's Mark read while it has unread. */
         actions: (row: ChatRow) =>
-            row.room ? chatSwipeActions(row).leading.map(({ name, label }) => ({ name, label })) : chatRowMenu(row),
+            row.room
+                ? chatSwipeActions(row).leading.map(({ name, label }) => ({ name, label: say(label) }))
+                : saidMenu(chatRowMenu(row), say),
         /** A row's swipe actions: Archive (a full swipe) and Delete (asks first); a room's Mark read. */
         swipes: (row: ChatRow) => {
             const views = chatSwipeActions(row);
@@ -295,8 +305,8 @@ function useChatManage(chats: readonly Conversation[], refused: readonly NotSave
         },
         /** A row's long-press menu (CB-421: the system's, with the row as its preview). */
         menu: (row: ChatRow): MenuRequest => ({
-            title: row.title,
-            actions: chatRowMenu(row),
+            title: say(row.titleLine),
+            actions: saidMenu(chatRowMenu(row), say),
             onAction: (name) => act(row, name),
         }),
     };

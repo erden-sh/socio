@@ -4,15 +4,7 @@ import { type ReactNode, useCallback, useEffect, useRef, useState, useSyncExtern
 import { Animated, Platform, Pressable, TextInput, type TextInputInstance, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import {
-    type Quote,
-    QUOTED_COMMAND_NOTE,
-    quotedCommand,
-    REMOVE_QUOTE,
-    replyingTo,
-    splitQuote,
-    withQuote,
-} from '@socio/shared/chat/quote-reply';
+import { type Quote, quotedCommand, splitQuote, withQuote } from '@socio/shared/chat/quote-reply';
 
 import {
     type BubbleAction,
@@ -23,6 +15,8 @@ import {
     type PendingBubble,
     type StatusPill,
 } from '../chat/composer';
+import { useSay } from '../i18n/use-t';
+import { chat as line, type Line } from '../i18n/words';
 import { useWorkspaceScope } from '../live';
 import { useHaptics } from '../platform/device-settings';
 import { DraftError, type DraftRecord } from '../sync/chat-drafts';
@@ -117,8 +111,17 @@ export function useTapHaptic(): () => void {
 const COMPOSER_RADIUS = 24;
 /** The stacked box's, the web's `rounded-2xl`. */
 const STACKED_RADIUS = 16;
+// The composer's words are keys of `app.chat` (words.ts); shared's quote-reply words (`replyingTo`,
+// `REMOVE_QUOTE`, `QUOTED_COMMAND_NOTE`) are keys here too, their English the same (tests/i18n/chat.test.ts).
+
 /** The web's label on its paperclip. */
-export const ATTACH_FILES = 'Attach files';
+export const ATTACH_FILES = line('composer.attach');
+export const SEND = line('composer.send');
+export const STOP = line('composer.stop');
+export const REMOVE_QUOTE_LINE = line('quote.remove');
+export const QUOTED_COMMAND_LINE = line('quote.command-note');
+/** "Replying to Ben", over the box. */
+export const replyingToLine = (author: string) => line('quote.replying-to', { author });
 
 /** A stacked box's toolbar button (the web's ChatIconButton): 18 pt, muted, a 44 pt target. */
 function ToolButton(props: {
@@ -155,7 +158,7 @@ export function Composer(props: {
     onSend: () => void;
     onStop: () => void;
     /** A line of its own over the box (a stop that failed), or null. */
-    notice?: string | null;
+    notice?: Line | null;
     /** Its height changes: the transcript's bottom inset. */
     onHeight?: (height: number) => void;
     /** Pads the bottom safe area itself (not in a tab, keyboard closed). */
@@ -163,8 +166,8 @@ export function Composer(props: {
     /** The draft's tray: the "+" with its menu, and the files over the box. */
     tray?: Tray;
     /** The box's placeholder and label: a room's say whom it talks to. */
-    placeholder?: string;
-    inputLabel?: string;
+    placeholder?: Line;
+    inputLabel?: Line;
     /** Where the caret goes after the screen changed the text (a mention picked), then null. */
     selection?: { start: number; end: number } | null;
     /** The caret as the person moves it (the room's `@` picker reads it). */
@@ -186,8 +189,10 @@ export function Composer(props: {
     testID?: string;
 }) {
     const { view, tray } = props;
+    const say = useSay();
     const [menu, setMenu] = useState(false);
-    const notice = props.notice ?? tray?.notice ?? null;
+    const shownNotice = props.notice ?? tray?.notice ?? null;
+    const notice = shownNotice === null ? null : say(shownNotice);
     const insets = useSafeAreaInsets();
     const colors = useColors();
     const mint = theme[useScheme()].tones.mint.foreground;
@@ -208,7 +213,7 @@ export function Composer(props: {
     const inputRef = useRef<TextInputInstance>(null);
     const quotePrefix = props.quote?.quote.prefix ?? null;
     // A `/command` typed after a quote goes as words (the server reads commands only at the start).
-    const commandNote = quotedCommand(props.quote?.quote ?? null, props.text) ? QUOTED_COMMAND_NOTE : undefined;
+    const commandNote = quotedCommand(props.quote?.quote ?? null, props.text) ? say(QUOTED_COMMAND_LINE) : undefined;
     useAnnouncement(commandNote, { onAppear: true });
     const shownQuote = useRef(quotePrefix);
     useEffect(() => {
@@ -221,7 +226,7 @@ export function Composer(props: {
         <TextInput
             ref={inputRef}
             testID={`${id}-input`}
-            accessibilityLabel={props.inputLabel ?? props.placeholder ?? COMPOSER_PLACEHOLDER}
+            accessibilityLabel={say(props.inputLabel ?? props.placeholder ?? COMPOSER_PLACEHOLDER)}
             value={props.text}
             onChangeText={props.onChangeText}
             selection={props.selection ?? undefined}
@@ -230,7 +235,7 @@ export function Composer(props: {
             }
             editable={view.editable}
             multiline
-            placeholder={props.placeholder ?? COMPOSER_PLACEHOLDER}
+            placeholder={say(props.placeholder ?? COMPOSER_PLACEHOLDER)}
             placeholderTextColor={colors['muted-foreground']}
             // Beside the buttons it takes the row's width (flex-1), unless the paste wrapper
             // around it does: there flex-1 is the wrapper's height, and a box laid out with a
@@ -275,7 +280,7 @@ export function Composer(props: {
         <Pressable
             testID={stop ? `${id}-stop` : `${id}-send`}
             accessibilityRole="button"
-            accessibilityLabel={stop ? 'Stop' : 'Send'}
+            accessibilityLabel={say(stop ? STOP : SEND)}
             accessibilityState={{ disabled: !view.enabled }}
             disabled={!view.enabled}
             onPress={press}
@@ -356,7 +361,7 @@ export function Composer(props: {
                             {tray ? (
                                 <ToolButton
                                     icon="paperclip"
-                                    label={ATTACH_FILES}
+                                    label={say(ATTACH_FILES)}
                                     open={menu}
                                     disabled={!view.editable || tray.busy}
                                     onPress={toggleMenu}
@@ -379,7 +384,7 @@ export function Composer(props: {
             </GlassSurface>
             {view.line === null ? null : (
                 <Text variant="footnote" tone="muted" className="px-3 text-center" testID={`${id}-line`}>
-                    {view.line}
+                    {say(view.line)}
                 </Text>
             )}
         </View>
@@ -392,18 +397,20 @@ export function Composer(props: {
  * then the x ("Remove quote").
  */
 function QuoteChip({ quote, onRemove, testID }: { quote: Quote; onRemove: () => void; testID: string }) {
+    const say = useSay();
+    const replying = say(replyingToLine(quote.author));
     return (
         <View testID={testID} className="flex-row items-center gap-2 rounded-xl bg-muted pl-3">
             <View
                 accessible
-                accessibilityLabel={`${replyingTo(quote.author)}: ${quote.excerpt}`}
+                accessibilityLabel={`${replying}: ${quote.excerpt}`}
                 className="flex-1 flex-row items-center gap-2 py-2"
             >
                 <AppSymbol name="reply" size={16} color="muted-foreground" />
                 {/* The author may take two lines (at the largest text sizes); the excerpt one. */}
                 <View className="flex-1">
                     <Text variant="footnote" weight="semibold" numberOfLines={2} testID={`${testID}-author`}>
-                        {replyingTo(quote.author)}
+                        {replying}
                     </Text>
                     <Text variant="footnote" tone="muted" numberOfLines={1} testID={`${testID}-excerpt`}>
                         {quote.excerpt}
@@ -413,7 +420,7 @@ function QuoteChip({ quote, onRemove, testID }: { quote: Quote; onRemove: () => 
             <Pressable
                 testID={`${testID}-remove`}
                 accessibilityRole="button"
-                accessibilityLabel={REMOVE_QUOTE}
+                accessibilityLabel={say(REMOVE_QUOTE_LINE)}
                 onPress={onRemove}
                 hitSlop={2}
                 className="size-11 items-center justify-center rounded-full active:bg-accent"
@@ -425,12 +432,13 @@ function QuoteChip({ quote, onRemove, testID }: { quote: Quote; onRemove: () => 
 }
 
 /** In place of the composer, for a chat the app can't send to. */
-export function ReadOnlyLine({ line, bottomInset = true }: { line: string; bottomInset?: boolean }) {
+export function ReadOnlyLine({ line: words, bottomInset = true }: { line: Line; bottomInset?: boolean }) {
     const insets = useSafeAreaInsets();
+    const say = useSay();
     return (
         <View className="p-4" style={{ paddingBottom: 16 + (bottomInset ? insets.bottom : 0) }}>
             <Text variant="subheadline" tone="muted" className="text-center" testID="composer-read-only">
-                {line}
+                {say(words)}
             </Text>
         </View>
     );
@@ -471,15 +479,16 @@ export function StatusPillView({ pill, onJump }: { pill: StatusPill; onJump: () 
 }
 
 function StatusPillRow({ pill, onJump }: { pill: StatusPill; onJump: () => void }) {
+    const say = useSay();
     return (
         <View className="flex-row items-center justify-center gap-2 px-4 pb-1" pointerEvents="box-none">
-            {pill.status === null ? null : <PhaseLabel status={pill.status} shimmer={pill.shimmer} />}
+            {pill.status === null ? null : <PhaseLabel status={say(pill.status)} shimmer={pill.shimmer} />}
             {pill.jump ? (
                 <GlassSurface radius={PILL_RADIUS} fallbackClassName={JUMP_FALLBACK} interactive>
                     <Pressable
                         testID="chat-jump-to-latest"
                         accessibilityRole="button"
-                        accessibilityLabel={JUMP_TO_LATEST}
+                        accessibilityLabel={say(JUMP_TO_LATEST)}
                         onPress={onJump}
                         className="min-h-9 flex-row items-center gap-1.5 px-3 py-2 active:opacity-70"
                     >
@@ -489,7 +498,7 @@ function StatusPillRow({ pill, onJump }: { pill: StatusPill; onJump: () => void 
                             color={hasLiquidGlass() ? 'foreground' : 'secondary-foreground'}
                         />
                         <Text variant="footnote" weight="medium" tone={hasLiquidGlass() ? 'default' : 'on-secondary'}>
-                            {JUMP_TO_LATEST}
+                            {say(JUMP_TO_LATEST)}
                         </Text>
                     </Pressable>
                 </GlassSurface>
@@ -533,13 +542,14 @@ function PhaseLabel({ status, shimmer }: { status: string; shimmer: boolean }) {
     );
 }
 
-const ACTION_LABELS: Record<BubbleAction, string> = {
-    retry: 'Retry',
-    edit: 'Edit',
-    view: 'View',
-    'send-now': 'Send now',
-    delete: 'Delete',
+const ACTION_LABELS: Readonly<Record<BubbleAction, Line>> = {
+    retry: line('bubble.retry'),
+    edit: line('bubble.edit'),
+    view: line('bubble.view'),
+    'send-now': line('bubble.send-now'),
+    delete: line('bubble.delete'),
 };
+const SEND_AGAIN = line('bubble.send-again');
 
 export function PendingBubbleView({
     bubble,
@@ -551,7 +561,8 @@ export function PendingBubbleView({
     /** View on an unconfirmed message scrolled here (one still queued on the server): ringed. */
     marked?: boolean;
 }) {
-    const send = bubble.problem && bubble.actions.includes('send-now') ? 'Send again' : null;
+    const say = useSay();
+    const send = bubble.problem && bubble.actions.includes('send-now') ? SEND_AGAIN : null;
     return (
         <View
             className={cx('max-w-[80%] gap-1 self-end', marked && 'rounded-3xl border-2 border-primary p-1')}
@@ -585,7 +596,7 @@ export function PendingBubbleView({
                             tone={bubble.problem ? 'destructive' : 'muted'}
                             testID={`chat-${bubble.id.replace(':', '-')}-caption`}
                         >
-                            {bubble.caption}
+                            {say(bubble.caption)}
                         </Text>
                     )}
                     {bubble.actions.map((action) => (
@@ -597,7 +608,7 @@ export function PendingBubbleView({
                             className="min-h-9 justify-center rounded-md px-2 active:bg-muted"
                         >
                             <Text variant="footnote" weight="medium" tone="primary">
-                                {action === 'send-now' && send !== null ? send : ACTION_LABELS[action]}
+                                {say(action === 'send-now' && send !== null ? send : ACTION_LABELS[action])}
                             </Text>
                         </Pressable>
                     ))}

@@ -14,6 +14,7 @@ import {
     unwordedRuns,
 } from '../chat/room-transcript';
 import type { Speaker } from '../chat/transcript';
+import { useSay } from '../i18n/use-t';
 import { useWorkspaceScope } from '../live';
 import { useNativeBar } from '../navigation/native-bar';
 import type { RunFailures } from '../sync/run-failures';
@@ -112,6 +113,7 @@ function MentionedYou() {
 
 /** A handoff between socios, or a turn that went unanswered: a line, not a message. */
 export function RoomNote({ row }: { row: RoomNoteRow }) {
+    const say = useSay();
     return (
         <View
             testID={`chat-${row.id.replace(':', '-')}`}
@@ -129,7 +131,7 @@ export function RoomNote({ row }: { row: RoomNoteRow }) {
                 color="muted-foreground"
             />
             <Text variant="footnote" tone="muted" className="min-w-0 shrink">
-                {row.text}
+                {say(row.text)}
             </Text>
         </View>
     );

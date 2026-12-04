@@ -1,5 +1,6 @@
 import { formatSize } from '@socio/shared/text/format-size';
 
+import { chat as line, type Line } from '../i18n/words';
 import type { AuthedFetch } from '../net/authed-fetch';
 import { readJson } from '../net/read-body';
 import { httpError } from '../sync/errors';
@@ -42,7 +43,7 @@ export async function loadAttachmentInfo(
 
 export interface FileChipView {
     /** The line under the name: the size once known, else the extension ("PDF"), or "Removed". */
-    readonly note: string;
+    readonly note: Line;
     readonly removed: boolean;
     /** What a tap opens, the file's page in Media by its attachment id, or null: a copy on the phone, or a removed file. */
     readonly opens: {
@@ -51,16 +52,22 @@ export interface FileChipView {
         readonly mediaType: string;
         readonly size?: number;
     } | null;
-    readonly accessibilityLabel: string;
+    readonly accessibilityLabel: Line;
 }
 
 /** A file chip from its file and what the server said (null: not asked yet, or it failed). */
 export function fileChipView(file: MessageFile, info: AttachmentInfo | null, removed = false): FileChipView {
     if (removed || info?.state === 'gone') {
-        return { note: 'Removed', removed: true, opens: null, accessibilityLabel: `${file.name}, removed` };
+        return {
+            note: line('attach.chip.removed'),
+            removed: true,
+            opens: null,
+            accessibilityLabel: line('attach.chip.removed-label', { name: file.name }),
+        };
     }
-    const size = info?.state === 'there' && info.size >= 0 ? formatSize(info.size) : null;
-    const note = size ?? (file.extension || 'File');
+    const bytes = info?.state === 'there' && info.size >= 0 ? info.size : null;
+    const size = bytes === null ? null : formatSize(bytes);
+    const note: Line = size ?? (file.extension || line('attach.chip.file'));
     if (file.local !== null) {
         return { note, removed: false, opens: null, accessibilityLabel: file.name };
     }
@@ -73,6 +80,9 @@ export function fileChipView(file: MessageFile, info: AttachmentInfo | null, rem
             mediaType: file.mime,
             ...(info?.state === 'there' && info.size >= 0 ? { size: info.size } : {}),
         },
-        accessibilityLabel: size === null ? `Open ${file.name}` : `Open ${file.name}, ${size}`,
+        accessibilityLabel:
+            bytes === null
+                ? line('attach.chip.open', { name: file.name })
+                : line('attach.chip.open-size', { name: file.name, size: formatSize(bytes) }),
     };
 }

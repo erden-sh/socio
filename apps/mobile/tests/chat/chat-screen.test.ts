@@ -23,6 +23,7 @@ import { chatList } from '../../src/shell/chat-list';
 import { chatScreen, keptChat, LAST_SCREEN_KEY, lastScreen, preloadKeptChat } from '../../src/shell/last-screen';
 import type { ChatFollow, FollowState } from '../../src/sync/follow';
 import type { ChatHistory, HistoryState } from '../../src/sync/history';
+import { en, enView } from '../helpers/words';
 
 // The chat route: what an id shows (a private chat, the rooms placeholder,
 // gone, or waiting), the id a composer may
@@ -54,12 +55,12 @@ const CHATS = [
 
 describe('what the chat route shows', () => {
     it("shows a private chat's transcript, under its title and socio", () => {
-        expect(chatView(CHATS, dots, 'c1', true)).toMatchObject({
+        expect(enView(chatView(CHATS, dots, 'c1', true))).toMatchObject({
             kind: 'private',
             title: 'Chat c1',
             socio: 'Sebas',
         });
-        expect(chatView(CHATS, dots, 'c2', true).title).toBe('New chat');
+        expect(en(chatView(CHATS, dots, 'c2', true).title)).toBe('New chat');
     });
 
     it("shows a room's id as a room, by its kind or its owner", () => {

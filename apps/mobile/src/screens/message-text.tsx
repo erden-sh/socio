@@ -1,11 +1,13 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { View } from 'react-native';
 
-import { type Quote, quoting, splitQuote } from '@socio/shared/chat/quote-reply';
+import { type Quote, splitQuote } from '@socio/shared/chat/quote-reply';
 
 import type { BubbleSurface } from '../chat/bubble-style';
 import { type ChatSkills, createChatSkills, messageSkill, namesUnknownSkill } from '../chat/chat-skills';
 import { safeMarkdown } from '../chat/markdown';
+import { useSay } from '../i18n/use-t';
+import { chat } from '../i18n/words';
 import { useWorkspaceScope } from '../live';
 import type { WorkspaceScope } from '../sync/scope';
 import { useScheme } from '../theme/scheme';
@@ -83,6 +85,7 @@ export function MessageText({
  */
 function QuoteBlock({ quote, surface }: { quote: Quote; surface: BubbleSurface }) {
     const colors = colorsOf(useScheme());
+    const say = useSay();
     const words =
         surface === 'own'
             ? colors['user-bubble-foreground']
@@ -96,7 +99,9 @@ function QuoteBlock({ quote, surface }: { quote: Quote; surface: BubbleSurface }
         // flex-1 Text is measured on one line and a long quote was cut off with what followed it.
         <View
             testID="chat-quote"
-            accessibilityLabel={`${quoting(quote.author)}: ${quote.excerpt}`}
+            accessibilityLabel={say(
+                chat('message.spoken-quote-only', { author: quote.author, excerpt: quote.excerpt }),
+            )}
             className="my-0.5 pl-3"
             style={{ borderLeftWidth: 3, borderLeftColor: line }}
         >

@@ -2,7 +2,7 @@ import type { OthersQueuedMessage, QueuedMessage } from '@socio/shared/chat/stee
 import type { LiveTurn } from '@socio/shared/rooms/live-turn';
 import type { Conversation } from '@socio/shared/types';
 
-import { UPDATE_TO_SEND } from '../data/migrate';
+import { chat as line, type Line, type Words } from '../i18n/words';
 import { type Attachments, enqueueWithAttachments } from '../sync/attachments';
 import { chatDraft, type Drafts, joinDraft } from '../sync/chat-drafts';
 import {
@@ -11,7 +11,6 @@ import {
     type ChatMessageInput,
     type ChatMessageOverlay,
     chatMessageWrite,
-    chatWaitCopy,
 } from '../sync/chat-send';
 import type { ChatHistory } from '../sync/history';
 import { chatWriteRoute, CONVERSATION_IDS, isLocalChat } from '../sync/local-ids';
@@ -52,14 +51,19 @@ import { liveSummary } from './turn-trace';
 // - **No submission anchor:** a short chat starts at the top, as on the web and
 //   in ChatGPT (owner, 2026-11-18), so a chat's first message is already there;
 //   every send scrolls to the end.
+// - **Words:** every line is a key of `app.chat` (words.ts), chosen by code
+//   (a hold's reason, a refusal's) and said by the screen; the person's
+//   messages and the socio's name are data.
 
 /** In a Telegram chat: the composer's place. */
-export const TELEGRAM_LINE = 'This chat is in Telegram. Reply there to continue it.';
+export const TELEGRAM_LINE = line('composer.telegram');
 /** In a team topic (the web's TeamTranscript). */
-export const TEAM_LINE = 'Reply in the Telegram topic to continue this conversation.';
+export const TEAM_LINE = line('composer.team');
 /** While every lane waits for sign-in (the outbox's `heldForSignIn`). */
-export const HELD_LINE = 'Sign in again to send. Your messages wait on this phone.';
-export const COMPOSER_PLACEHOLDER = 'Message';
+export const HELD_LINE = line('composer.held');
+/** A draft or user.db this build can't change (migrate.ts's `UPDATE_TO_SEND`, as a key). */
+export const UPDATE_LINE = line('composer.update');
+export const COMPOSER_PLACEHOLDER = line('composer.placeholder');
 
 /** The box's height with no text: one line (its `min-h-10`). */
 export const EMPTY_INPUT_HEIGHT = 40;
@@ -72,20 +76,29 @@ export const EMPTY_INPUT_HEIGHT = 40;
 export function composerInputHeight(platform: string, text: string): number | undefined {
     return platform === 'ios' && text === '' ? EMPTY_INPUT_HEIGHT : undefined;
 }
-export const NOT_SENT = 'Not sent';
-export const UNCONFIRMED = 'Couldn’t confirm this was sent';
+export const NOT_SENT = line('composer.not-sent');
+export const UNCONFIRMED = line('composer.unconfirmed');
+/** A page review's note in English until the page review's wave; a bubble says `NO_ACCESS_LINE`. */
+// TODO(i18n wave page review): drop this English twin once page-review.ts says NO_ACCESS_LINE.
 export const NO_ACCESS = 'You no longer have access';
-export const STOP_FAILED = 'Couldn’t stop. Check your connection and try again.';
-export const SEND_FAILED = 'Your message wasn’t saved. Try again.';
-export const JUMP_TO_LATEST = 'Jump to latest';
+export const NO_ACCESS_LINE = line('composer.no-access');
+export const STOP_FAILED = line('composer.stop-failed');
+export const SEND_FAILED = line('composer.send-failed');
+export const JUMP_TO_LATEST = line('composer.jump');
 /** A message waiting for its files to upload (the `uploading` retry reason, the attachments' `prepare`). */
-export const UPLOADING_FILES = 'Uploading files…';
+export const UPLOADING_FILES = line('composer.uploading');
 /** Refused because a file failed for good, or because the server dropped an upload. */
-export const FILE_FAILED = 'Not sent · A file didn’t upload';
-export const FILE_EXPIRED = 'Not sent · A file expired. Attach it again.';
+export const FILE_FAILED = line('composer.file-failed');
+export const FILE_EXPIRED = line('composer.file-expired');
+export const WAITING_TO_SEND = line('composer.waiting');
+export const SENDING = line('composer.sending');
+/** A message waiting on an open page review (chat-send.ts's `REVIEW_HOLD_LINE`). */
+export const REVIEW_HOLD = line('composer.review-hold');
+/** The socio a waiting message names when its name isn't known: "Sends when your socio finishes". */
+export const THE_SOCIO = line('composer.your-socio');
 
 /** The line shown in place of the composer, or null when the chat takes messages here. */
-export function readOnlyLine(chat: Pick<Conversation, 'team' | 'source'> | undefined): string | null {
+export function readOnlyLine(chat: Pick<Conversation, 'team' | 'source'> | undefined): Words | null {
     if (chat?.team) {
         return TEAM_LINE;
     }
@@ -113,7 +126,7 @@ export interface ComposerView {
     readonly enabled: boolean;
     readonly editable: boolean;
     /** Under the box, or null. */
-    readonly line: string | null;
+    readonly line: Words | null;
 }
 
 export function composerView(input: ComposerInput): ComposerView {
@@ -124,7 +137,7 @@ export function composerView(input: ComposerInput): ComposerView {
         // A send while held for sign-in still queues: the message waits on the phone.
         enabled: !input.busy && !input.locked && (action === 'stop' || typed),
         editable: !input.locked,
-        line: input.locked ? UPDATE_TO_SEND : input.heldForSignIn ? HELD_LINE : null,
+        line: input.locked ? UPDATE_LINE : input.heldForSignIn ? HELD_LINE : null,
     };
 }
 
@@ -143,7 +156,8 @@ export interface PendingBubble {
     readonly waiting: boolean;
     /** Refused or unconfirmed: drawn in the destructive tone. */
     readonly problem: boolean;
-    readonly caption: string | null;
+    /** Where it stands: a line of the composer's, or a room's queued note (English until the Rooms wave). */
+    readonly caption: Line | null;
     readonly actions: readonly BubbleAction[];
     /** The files it carries, from their copies on the phone. */
     readonly files: readonly MessageFile[];
@@ -195,7 +209,23 @@ export async function bubbleAction(
     }
 }
 
-/** "written 2 h ago", from the device clock. */
+/** "written 2 h ago", from the device clock: the bubbles' line. */
+export function writtenAgoLine(createdAt: number, now: number): Words {
+    const minutes = Math.max(0, Math.floor((now - createdAt) / 60_000));
+    if (minutes < 1) {
+        return line('composer.written-now');
+    }
+    if (minutes < 60) {
+        return line('composer.written-minutes', { count: minutes });
+    }
+    const hours = Math.floor(minutes / 60);
+    return hours < 24
+        ? line('composer.written-hours', { count: hours })
+        : line('composer.written-days', { count: Math.floor(hours / 24) });
+}
+
+/** `writtenAgoLine` in English, for a room's queued messages (room-transcript.ts) until the Rooms wave. */
+// TODO(i18n wave Rooms): drop this English twin once room-transcript.ts says writtenAgoLine.
 export function writtenAgo(createdAt: number, now: number): string {
     const minutes = Math.max(0, Math.floor((now - createdAt) / 60_000));
     if (minutes < 1) {
@@ -210,14 +240,28 @@ export function writtenAgo(createdAt: number, now: number): string {
 
 const GONE_REASONS = new Set(['gone', 'no-chat', 'socio-gone']);
 
-const FILE_REASONS: Readonly<Record<string, string>> = {
+const FILE_REASONS: Readonly<Record<string, Words>> = {
     'attachment-failed': FILE_FAILED,
     'attachment-expired': FILE_EXPIRED,
 };
 
+/** What a held message says for its hold's reason (chat-send.ts's `CHAT_WAIT`), naming the socio; null for others. */
+export function waitLine(reason: string | null, socio: Line): Words | null {
+    switch (reason) {
+        case CHAT_WAIT.turn:
+            return line('composer.wait.turn', { socio });
+        case CHAT_WAIT.queue:
+            return line('composer.wait.queue', { socio });
+        case CHAT_WAIT.review:
+            return REVIEW_HOLD;
+        default:
+            return null;
+    }
+}
+
 function outboxBubble(
     item: OverlayItem,
-    socio: string,
+    socio: Line,
     now: number,
     stalled: boolean,
     files: readonly MessageFile[],
@@ -240,7 +284,7 @@ function outboxBubble(
                 problem: true,
                 caption:
                     item.reason !== null && GONE_REASONS.has(item.reason)
-                        ? NO_ACCESS
+                        ? NO_ACCESS_LINE
                         : ((item.reason !== null ? FILE_REASONS[item.reason] : undefined) ?? NOT_SENT),
                 actions: ['retry', 'edit'],
             };
@@ -261,15 +305,15 @@ function outboxBubble(
                       ...base,
                       waiting: true,
                       problem: false,
-                      caption: writtenAgo(item.createdAt, now),
+                      caption: writtenAgoLine(item.createdAt, now),
                       actions: ['send-now', 'edit', 'delete'],
                   }
-                : { ...base, waiting: true, problem: false, caption: 'Waiting to send', actions: ['send-now'] };
+                : { ...base, waiting: true, problem: false, caption: WAITING_TO_SEND, actions: ['send-now'] };
         case 'sent':
             // The server has it; the history or the snapshot takes it over.
             return { ...base, waiting: false, problem: false, caption: null, actions: [] };
         default: {
-            const wait = chatWaitCopy(item.reason, socio);
+            const wait = waitLine(item.reason, socio);
             if (wait !== null) {
                 return { ...base, waiting: true, problem: false, caption: wait, actions: [] };
             }
@@ -282,7 +326,7 @@ function outboxBubble(
                 ...base,
                 waiting: !sending,
                 problem: false,
-                caption: sending ? 'Sending…' : 'Waiting to send',
+                caption: sending ? SENDING : WAITING_TO_SEND,
                 actions: [],
             };
         }
@@ -300,7 +344,8 @@ export interface PendingInput {
     readonly stored: (messageId: string) => boolean;
     /** The person's messages the live turn holds (`deliveredInTurn`). */
     readonly inTurn: ReadonlySet<string>;
-    readonly socio: string;
+    /** The socio's name, or `THE_SOCIO` when it isn't known. */
+    readonly socio: Line;
     readonly heldForSignIn: boolean;
     /** The workspace is away ("Reconnecting…"): nothing is on its way. */
     readonly offline: boolean;
@@ -342,10 +387,13 @@ export function nextCandidate(candidates: readonly string[], current: string | n
 }
 
 /** What View tells a screen reader: "Possible copy 1 of 2". */
-export function candidateSaid(candidates: readonly string[], key: string): string {
+export function candidateSaid(candidates: readonly string[], key: string): Words {
     return candidates.length === 1
-        ? 'Possible copy of your message'
-        : `Possible copy ${candidates.indexOf(key) + 1} of ${candidates.length}`;
+        ? line('composer.possible-copy')
+        : line('composer.possible-copy-of', {
+              position: candidates.indexOf(key) + 1,
+              total: candidates.length,
+          });
 }
 
 /** The person's messages not yet in the transcript, oldest first: the outbox's, then the server's queue. */
@@ -380,7 +428,7 @@ export function pendingBubbles(input: PendingInput): PendingBubble[] {
             text: message.text,
             waiting: true,
             problem: false,
-            caption: `Queued · ${writtenAgo(message.createdAt, input.now)}`,
+            caption: line('composer.queued', { age: writtenAgoLine(message.createdAt, input.now) }),
             actions: [],
             files: NO_FILES,
         })),
@@ -421,17 +469,20 @@ export function chatLiveTurn(own: LiveTurn, follow: LiveTurn): LiveTurn {
 }
 
 export interface StatusPill {
-    /** The running turn's phase ("Thinking", "Working", "Writing"), or null. */
-    readonly status: string | null;
+    /** The running turn's phase ("Thinking", "Working", "Writing"), or a room's note, or null. */
+    readonly status: Line | null;
     /** The phase shimmers: not under Reduce Motion. */
     readonly shimmer: boolean;
     /** "Jump to latest": shown while the list doesn't follow its end. */
     readonly jump: boolean;
 }
 
+/** The phase while the socio writes its reply. */
+export const WRITING = line('trace.writing');
+
 /** The pill above the composer, or null when it has nothing to say. */
 export function statusPill(turn: LiveTurn, following: boolean, reduceMotion: boolean): StatusPill | null {
-    const status = turn.running ? (liveSummary(turn.phase)?.label ?? 'Writing') : null;
+    const status = turn.running ? (liveSummary(turn.phase)?.label ?? WRITING) : null;
     if (status === null && following) {
         return null;
     }

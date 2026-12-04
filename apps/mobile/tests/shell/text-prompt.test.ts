@@ -12,6 +12,7 @@ import {
     refusalOf,
     tooLong,
 } from '../../src/shell/text-prompt';
+import { en } from '../helpers/words';
 
 // The text prompts (the owner, 2026-11-19): iOS's own Alert.prompt, a Material 3
 // dialog on Android; a refusal said in an alert, then the prompt again with the
@@ -44,15 +45,17 @@ describe('the text prompt', () => {
         expect(refusalOf(undefined)).toBeNull();
         expect(refusalOf('')).toBeNull();
         const menu = src('screens/action-menu.tsx');
-        expect(menu).toContain('Alert.alert(reason, undefined, [{ text: PROMPT_AGAIN, onPress: () => ask(value) }]);');
+        expect(menu).toContain(
+            'Alert.alert(say(reason), undefined, [{ text: say(PROMPT_AGAIN), onPress: () => ask(value) }]);',
+        );
         expect(menu).toMatch(
             /const reason = refusalOf\(outcome\);\s+if \(reason !== null\) \{\s+refuse\(reason, text\);/,
         );
-        expect(PROMPT_AGAIN).toBe('OK');
+        expect(en(PROMPT_AGAIN)).toBe('OK');
     });
 
     it('puts Cancel first, the extra action destructive, and Save last on iOS', () => {
-        expect(promptButtons().map((button) => [button.text, button.style])).toEqual([
+        expect(promptButtons().map((button) => [en(button.text), button.style])).toEqual([
             ['Cancel', 'cancel'],
             ['Save', 'default'],
         ]);
@@ -68,7 +71,7 @@ describe('the text prompt', () => {
         expect(dialog).toContain('<Text accessibilityRole="header" variant="title1">');
         expect(dialog).toContain('<OutlinedField');
         expect(dialog).toContain('className="flex-row flex-wrap items-center justify-end"');
-        expect(dialog).toContain('<MaterialTextButton label={CANCEL} onPress={props.onCancel} />');
+        expect(dialog).toContain('<MaterialTextButton label={say(ACTIONS.cancel)} onPress={props.onCancel} />');
         expect(dialog).not.toContain('<Button');
         expect(dialog).not.toContain('<Field');
         // Maestro's ids stay: the dialog, its field and its Save.
@@ -81,8 +84,8 @@ describe('the text prompt', () => {
     it('takes every prompt’s refusal from what its Save gives back, never a prop the screen sets', () => {
         const menu = src('screens/action-menu.tsx');
         expect(menu).not.toMatch(/\berror\?: string;\n\s+\/\*\* A web address/);
-        expect(src('screens/chats.tsx')).toContain('return `A title has 1 to ${MAX_CHAT_TITLE} characters.`;');
-        expect(src('screens/chat-header.tsx')).toContain('return SAVE_CHAT_PAGE_COPY.invalid;');
+        expect(src('screens/chats.tsx')).toContain('return titleLimit(MAX_CHAT_TITLE);');
+        expect(src('screens/chat-header.tsx')).toContain('return SAVE_PAGE_COPY.invalid;');
         expect(src('screens/page-menus.tsx')).toMatch(
             /if \(error instanceof PageWriteError\) \{\s+return error\.message;/,
         );

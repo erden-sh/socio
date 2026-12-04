@@ -24,7 +24,9 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { CANCEL, COPY, DISCARD, type MenuAction, type NotSaved, RETRY, SAVE, TOAST_MS } from '../chat/long-press';
+import { ACTIONS, type MenuAction, type NotSaved, TOAST_MS } from '../chat/long-press';
+import { useSay } from '../i18n/use-t';
+import type { Line } from '../i18n/words';
 import { overlayBottom } from '../navigation/tab-bar-inset';
 import { chosenAction, type MenuTrigger, nativeMenuItems } from '../shell/native-menu';
 import {
@@ -54,6 +56,9 @@ import { Button, GlassSurface, Text, textMetrics } from '../ui';
 // alert on Android. The prompt (`TextPrompt`) is iOS's own Alert.prompt and a
 // drawn Material 3 dialog on Android, which has no prompt, and the toast floats in GlassSurface above the tab
 // bar, said by screen readers as it shows. Padding is even on every side.
+// Their own buttons (Cancel, Save, OK, Retry, Discard, Copy) are `app.shell`
+// keys said here (long-press.ts `ACTIONS`); what a screen hands in (a menu's
+// labels, a prompt's title, a toast's text) comes said already.
 
 export interface MenuRequest {
     readonly title?: string;
@@ -171,6 +176,8 @@ export function ActionMenu(props: {
  * mount it; it draws nothing now.
  */
 export function useActionMenu(): { open: (request: MenuRequest) => void; element: ReactNode } {
+    const say = useSay();
+    const cancel = say(ACTIONS.cancel);
     const open = (next: MenuRequest) => {
         if (next.actions.length === 0) {
             return;
@@ -181,7 +188,7 @@ export function useActionMenu(): { open: (request: MenuRequest) => void; element
             }
         };
         if (Platform.OS === 'ios') {
-            const options = [...next.actions.map((action) => action.label), CANCEL];
+            const options = [...next.actions.map((action) => action.label), cancel];
             const destructive = next.actions.flatMap((action, index) => (action.destructive === true ? [index] : []));
             const disabled = next.actions.flatMap((action, index) => (action.disabled === true ? [index] : []));
             ActionSheetIOS.showActionSheetWithOptions(
@@ -203,7 +210,7 @@ export function useActionMenu(): { open: (request: MenuRequest) => void; element
         }
         // Material's alert holds three buttons: Cancel and up to two actions.
         Alert.alert(next.title ?? '', undefined, [
-            { text: CANCEL, style: 'cancel' },
+            { text: cancel, style: 'cancel' },
             ...next.actions.slice(0, 2).map((action) => ({
                 text: action.label,
                 style: action.destructive === true ? ('destructive' as const) : ('default' as const),
@@ -248,8 +255,11 @@ export function TextPrompt(props: TextPromptProps) {
  */
 function IosPrompt(props: TextPromptProps) {
     const latest = useRef(props);
+    const say = useSay();
+    const words = useRef(say);
     useEffect(() => {
         latest.current = props;
+        words.current = say;
     });
     useEffect(() => {
         let live = true;
@@ -262,7 +272,7 @@ function IosPrompt(props: TextPromptProps) {
                 current.title,
                 undefined,
                 promptButtons(current.extra?.label).map((button) => ({
-                    text: button.text,
+                    text: words.current(button.text),
                     style: button.style,
                     onPress: (text?: string) => press(button.does, text ?? ''),
                 })),
@@ -271,9 +281,10 @@ function IosPrompt(props: TextPromptProps) {
                 current.url === true ? 'url' : 'default',
             );
         };
-        const refuse = (reason: string, value: string) => {
+        const refuse = (reason: Line, value: string) => {
             if (live) {
-                Alert.alert(reason, undefined, [{ text: PROMPT_AGAIN, onPress: () => ask(value) }]);
+                const say = words.current;
+                Alert.alert(say(reason), undefined, [{ text: say(PROMPT_AGAIN), onPress: () => ask(value) }]);
             }
         };
         const press = (does: PromptButton['does'], text: string) => {
@@ -318,8 +329,9 @@ function IosPrompt(props: TextPromptProps) {
  * outline, the refusal as its supporting text, and text buttons at the end.
  */
 function MaterialPrompt(props: TextPromptProps) {
+    const say = useSay();
     const [text, setText] = useState(props.initial);
-    const [error, setError] = useState<string | undefined>(undefined);
+    const [error, setError] = useState<Line | undefined>(undefined);
     const [saving, setSaving] = useState(false);
     const savable = !saving && (props.canSave ?? notBlank)(text);
     const save = () => {
@@ -367,7 +379,7 @@ function MaterialPrompt(props: TextPromptProps) {
                         maxLength={props.maxLength}
                         onSubmitEditing={save}
                         url={props.url === true}
-                        {...(error === undefined ? {} : { error })}
+                        {...(error === undefined ? {} : { error: say(error) })}
                         {...(props.testID === undefined ? {} : { testID: `${props.testID}-input` })}
                     />
                     <View
@@ -384,9 +396,9 @@ function MaterialPrompt(props: TextPromptProps) {
                                 {...(props.extra.testID === undefined ? {} : { testID: props.extra.testID })}
                             />
                         )}
-                        <MaterialTextButton label={CANCEL} onPress={props.onCancel} />
+                        <MaterialTextButton label={say(ACTIONS.cancel)} onPress={props.onCancel} />
                         <MaterialTextButton
-                            label={SAVE}
+                            label={say(ACTIONS.save)}
                             onPress={save}
                             disabled={!savable}
                             {...(props.testID === undefined ? {} : { testID: `${props.testID}-save` })}
@@ -563,9 +575,11 @@ export function NotSavedNotice(props: {
     testID: string;
 }) {
     const { item, onCopy } = props;
+    const say = useSay();
+    const text = say(item.text);
     useEffect(() => {
-        AccessibilityInfo.announceForAccessibility(item.text);
-    }, [item.text]);
+        AccessibilityInfo.announceForAccessibility(text);
+    }, [text]);
     return (
         <GlassSurface
             testID={props.testID}
@@ -574,24 +588,24 @@ export function NotSavedNotice(props: {
             className="flex-row items-center gap-3 p-3"
         >
             <Text className="flex-1 px-1" accessibilityLiveRegion="polite">
-                {item.text}
+                {text}
             </Text>
             <Button
-                label={DISCARD}
+                label={say(ACTIONS.discard)}
                 variant="ghost"
                 onPress={() => props.onDiscard(item.id)}
                 testID={`${props.testID}-discard`}
             />
             {onCopy === undefined ? null : (
                 <Button
-                    label={COPY.label}
+                    label={say(ACTIONS.copy)}
                     variant="ghost"
                     onPress={() => onCopy(item.id)}
                     testID={`${props.testID}-copy`}
                 />
             )}
             <Button
-                label={RETRY}
+                label={say(ACTIONS.retry)}
                 variant="secondary"
                 onPress={() => props.onRetry(item.id)}
                 testID={`${props.testID}-retry`}

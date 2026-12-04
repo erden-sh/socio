@@ -1,7 +1,8 @@
 import { characterFor, characterOf, type LocalId } from '@socio/shared/mascot';
 import type { Conversation, Dot } from '@socio/shared/types';
 
-import { isRoom, UNTITLED_CHAT } from '../shell/chat-list';
+import { chat as line, type Line, type Words } from '../i18n/words';
+import { chatTitleLine, isRoom } from '../shell/chat-list';
 
 // What the chat route (`/chats/:id`) shows for an id, from the scope's
 // conversations and socios. No React Native here: tests/chat runs it under Node.
@@ -19,36 +20,48 @@ import { isRoom, UNTITLED_CHAT } from '../shell/chat-list';
 // - An id the workspace doesn't list once it has answered: gone (deleted, or
 //   no longer the person's). Before the first answer (a link on a fresh
 //   sign-in), it waits rather than guess the kind.
+// Its words are keys of `app.chat` (words.ts), said by the screen; a chat's
+// title and its socio's name are data.
 
 export type ChatKind = 'private' | 'room' | 'missing' | 'waiting';
 
 export interface ChatView {
     readonly kind: ChatKind;
     readonly id: string;
-    readonly title: string;
+    /** Its title, "New chat" while it has none, "This chat isn’t here" when gone; '' while waiting. */
+    readonly title: Line;
     /** The socio's name, or null when the scope doesn't hold it. */
     readonly socio: string | null;
     readonly character: LocalId;
 }
 
+/**
+ * "Open in your browser" and "Open in Approvals" in English for the screens outside the Chat surface
+ * (the page reader, a room's menu, the approval card) until their waves; a chat's cards say
+ * `OPEN_IN_BROWSER_LINE` and `OPEN_IN_APPROVALS_LINE`.
+ */
+// TODO(i18n wave page reader): drop OPEN_IN_BROWSER once the page reader and a room's menu (Rooms wave) say OPEN_IN_BROWSER_LINE.
 export const OPEN_IN_BROWSER = 'Open in your browser';
-/** An approval card's link in a chat (the web's ApprovalCard `linkToPage`): the request's own page in the app. */
+// TODO(i18n wave Approvals): drop OPEN_IN_APPROVALS once the approval card says OPEN_IN_APPROVALS_LINE.
 export const OPEN_IN_APPROVALS = 'Open in Approvals';
-export const MISSING_CHAT_TITLE = 'This chat isn’t here';
+export const OPEN_IN_BROWSER_LINE = line('chat.open-in-browser');
+/** An approval card's link in a chat (the web's ApprovalCard `linkToPage`): the request's own page in the app. */
+export const OPEN_IN_APPROVALS_LINE = line('chat.open-in-approvals');
+export const MISSING_CHAT_TITLE = line('chat.missing.title');
 /** The headline over a chat that isn't there: the web's `NotFound what="Conversation"` (ChatViews.tsx). */
-export const CONVERSATION_NOT_FOUND = 'Conversation not found';
-export const MISSING_CHAT_CAPTION = 'It was deleted, or you no longer have access to it.';
+export const CONVERSATION_NOT_FOUND = line('chat.missing.headline');
+export const MISSING_CHAT_CAPTION = line('chat.missing.caption');
 /** The headline over ROOM_GONE_CAPTION, in the shared empty state. */
-export const ROOM_GONE_TITLE = 'Room not available';
+export const ROOM_GONE_TITLE = line('chat.room-gone.headline');
 /** A room the server says the reader is no longer in (its view's 404), as the web says it. */
-export const ROOM_GONE_CAPTION = 'You are no longer in this room, so you can’t read it here.';
-export const EMPTY_CHAT = 'No messages yet.';
+export const ROOM_GONE_CAPTION = line('chat.room-gone.caption');
+export const EMPTY_CHAT = line('chat.empty');
 /** An empty room, as the web's RoomChat says it: at the top of the transcript, not centered. */
-export const EMPTY_ROOM = 'No messages yet. Everyone in the room reads what is written here.';
+export const EMPTY_ROOM = line('chat.empty-room');
 
 /** What an empty transcript says: a room's line names who reads it. */
-export const emptyTranscriptLine = (room: boolean) => (room ? EMPTY_ROOM : EMPTY_CHAT);
-export const NEW_CHAT_TITLE = 'New chat';
+export const emptyTranscriptLine = (room: boolean): Words => (room ? EMPTY_ROOM : EMPTY_CHAT);
+export const NEW_CHAT_TITLE = line('list.untitled');
 
 /** A chat the workspace doesn't list yet, known from the outbox's rows for it (a new chat's). */
 export interface PendingChat {
@@ -93,7 +106,7 @@ export function chatView(
     return {
         kind: isRoom(chat) ? 'room' : 'private',
         id,
-        title: typeof chat.title === 'string' && chat.title.trim() !== '' ? chat.title : UNTITLED_CHAT,
+        title: chatTitleLine(chat.title),
         socio: dot?.name ?? null,
         character: dot === undefined ? characterFor(chat.dotId) : characterOf(dot),
     };
