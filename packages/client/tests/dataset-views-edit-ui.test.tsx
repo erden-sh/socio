@@ -497,7 +497,7 @@ it('puts an unsent edit back, and tries the same edit again, which a landed one 
 
 it('adds a row with its required fields and one create id, sent again unchanged when the answer was lost', async () => {
     await openView();
-    click(host.querySelector('[data-slot="new-row-button"]')!);
+    click(host.querySelector('[data-part="new-row-button"]')!);
     await until(() => !!document.querySelector('[data-slot="new-row"]'), 'the form');
     const form = document.querySelector('[data-slot="new-row"]')!;
     const input = (label: string) =>
@@ -557,7 +557,7 @@ it('adds a row with its required fields and one create id, sent again unchanged 
     expect(calls.filter((c) => c.path === `${ROWS}/views/v1/rows`).length).toBe(2);
 
     // The next row is another create id.
-    click(host.querySelector('[data-slot="new-row-button"]')!);
+    click(host.querySelector('[data-part="new-row-button"]')!);
     await until(() => !!document.querySelector('[data-slot="new-row"]'), 'the form again');
     const again = document.querySelector('[data-slot="new-row"]')!;
     type(again.querySelector<HTMLInputElement>('[aria-label="Id (required)"]')!, 'k10');
@@ -599,7 +599,7 @@ it('exports the view as a download, and says how many rows are too many', async 
             },
         },
     ];
-    const exportButton = host.querySelector<HTMLButtonElement>('[data-slot="export-button"]')!;
+    const exportButton = host.querySelector<HTMLButtonElement>('[data-part="export-button"]')!;
     expect(exportButton.textContent).toContain('Export CSV');
     click(exportButton);
     await until(() => vi.mocked(toast.error).mock.calls.length === 1, 'the refusal');
@@ -640,9 +640,9 @@ it('keeps rows read-only for readers, plugin-written, keyless and analytical tab
         key(first, 'F2');
         act(() => first.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
         expect(editor()).toBeNull();
-        expect(host.querySelector('[data-slot="new-row-button"]')).toBeNull();
+        expect(host.querySelector('[data-part="new-row-button"]')).toBeNull();
         // Anyone who reads the view may export it.
-        expect(host.querySelector('[data-slot="export-button"]')).not.toBeNull();
+        expect(host.querySelector('[data-part="export-button"]')).not.toBeNull();
         expect(host.querySelector('[data-slot="rows-read-only"]')?.textContent ?? null).toBe(note);
         expect(patches()).toEqual([]);
         act(() => root.unmount());
@@ -661,7 +661,7 @@ it('opens a cell by double click', async () => {
 it('types a plain key whose rows hold numbers as a number, and leaves a lone one for the server to number', async () => {
     const numbered = (n: number) => ({ ...row(n), key: String(n), values: { ...row(n).values, id: n } });
     await openView({ rows: [numbered(1), numbered(2)] });
-    click(host.querySelector('[data-slot="new-row-button"]')!);
+    click(host.querySelector('[data-part="new-row-button"]')!);
     await until(() => !!document.querySelector('[data-slot="new-row"]'), 'the form');
     const form = document.querySelector('[data-slot="new-row"]')!;
     expect(form.querySelector('[data-field="id"]')!.textContent).toContain(
@@ -675,7 +675,7 @@ it('types a plain key whose rows hold numbers as a number, and leaves a lone one
         title: 'Numbered',
     });
     await until(() => !document.querySelector('[data-slot="new-row"]'), 'closed');
-    click(host.querySelector('[data-slot="new-row-button"]')!);
+    click(host.querySelector('[data-part="new-row-button"]')!);
     await until(() => !!document.querySelector('[data-slot="new-row"]'), 'the form again');
     const again = document.querySelector('[data-slot="new-row"]')!;
     type(again.querySelector<HTMLInputElement>('[aria-label="Id"]')!, '42');

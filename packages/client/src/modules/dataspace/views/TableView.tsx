@@ -1106,7 +1106,7 @@ export const TableView = onDemand(
                                     type="button"
                                     variant="outline"
                                     size="sm"
-                                    data-slot="new-row-button"
+                                    data-part="new-row-button"
                                     onClick={() => setAddingRow(true)}
                                 >
                                     <Plus /> {t('dataspace.views:new-row.open')}
@@ -1116,7 +1116,7 @@ export const TableView = onDemand(
                                 type="button"
                                 variant="outline"
                                 size="sm"
-                                data-slot="export-button"
+                                data-part="export-button"
                                 disabled={exporting}
                                 aria-busy={exporting || undefined}
                                 onClick={() => void exportCsv()}
