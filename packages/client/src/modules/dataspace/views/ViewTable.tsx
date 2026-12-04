@@ -221,6 +221,17 @@ export function ViewTable({
     const editable = (field: FieldDisplay | undefined) => !!field && !!editing?.canEdit(field);
     // A file cell that can't be edited here, opened to reach its files' links.
     const [viewing, setViewing] = useState<string>();
+    // A file viewer whose row or field is no longer shown closes, as an editor does.
+    useEffect(() => {
+        if (
+            viewing !== undefined &&
+            !rows.some((row) => fields.some((field) => viewing === openId(row, field.field)))
+        ) {
+            setViewing(undefined);
+        }
+        // openId is a pure function of its arguments.
+        // oxlint-disable-next-line react-hooks/exhaustive-deps -- rows, fields and viewing are all it reads
+    }, [viewing, rows, fields]);
     /** Opens a cell's editor; a checkbox is checked or unchecked at once instead. */
     const startEdit = (index: number, column: number) => {
         const row = rows[index];

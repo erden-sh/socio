@@ -18,6 +18,7 @@ import type { ViewDefinition } from '@socio/shared/dataset-views/definition';
 
 import { readDraft, unchanged } from '../src/modules/dataspace/views/row-writes';
 import { TableView } from '../src/modules/dataspace/views/TableView';
+import { ViewTable } from '../src/modules/dataspace/views/ViewTable';
 import { forgetSessionMemory } from '../src/shell/auth-channel';
 
 vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), info: vi.fn() }) }));
@@ -358,6 +359,40 @@ it('searches the directory as the person types, a page at a time, and picks a pe
     expect(patches()[0]!.body).toMatchObject({ field: 'owner', from: 'ada', to: 'u7' });
 });
 
+it('never lists, or lets Enter choose, the people of a search since replaced', async () => {
+    await openView();
+    openCell('0:1');
+    type(picker(), 'ada');
+    await until(() => options().includes('Ada'), 'the first search');
+    // Typed over: until the new search answers, the old one's people are gone.
+    type(picker(), 'bob');
+    expect(options()).toEqual([]);
+    // Enter waits for it: it neither chooses Ada nor saves.
+    key(picker(), 'Enter');
+    expect(chips()).toEqual(['Ada']);
+    expect(picker()).not.toBeNull();
+    await until(() => options().includes('Bob'), 'the new search');
+    key(picker(), 'Enter');
+    expect(chips()).toEqual(['Bob']);
+    // Escape (the list closed) cancels the edit.
+    key(picker(), 'Escape');
+    expect(picker()).toBeNull();
+    await settle();
+    expect(patches()).toEqual([]);
+});
+
+it('cancels from a chip’s remove button with Escape, as from the search', async () => {
+    await openView({ rows: [row(1, { team: '["ada"]' })] });
+    openCell('0:2');
+    const remove = button('Remove Ada', host)!;
+    act(() => remove.focus());
+    key(remove, 'Escape');
+    expect(picker()).toBeNull();
+    await settle();
+    expect(patches()).toEqual([]);
+    expect(document.activeElement).toBe(cellAt('0:2'));
+});
+
 it('names an id the view hasn’t through the lookup, and one nobody has as an unknown person', async () => {
     await openView({ rows: [row(1, { owner: 'u-gone', team: '["ada","u-cy","u-gone"]' })] });
     replies['POST /api/people/lookup'] = [
@@ -495,6 +530,36 @@ it('shows files as chips with their name and type, images with a picture, opened
     expect(host.querySelector('[data-slot="file-viewer"]')).toBeNull();
     await settle();
     expect(document.activeElement).toBe(cellAt('0:3'));
+});
+
+it('closes a file viewer whose row is gone, and other cells open again', async () => {
+    const shown = FIELDS.filter((f) => SHOWN.includes(f.field));
+    const table = (rows: ViewRow[]) => (
+        <ViewTable
+            datasetId="d1"
+            label="Deals"
+            fields={shown}
+            entries={[]}
+            rows={rows}
+            users={USERS}
+            files={{ f1: PNG }}
+            editing={{
+                canEdit: (f) => f.field === 'title',
+                onEdit: () => {},
+                pending: new Set(),
+                onUploaded: () => {},
+            }}
+        />
+    );
+    render(table([row(1, { docs: '["f1"]' }), row(2)]));
+    openCell('0:3');
+    expect(host.querySelector('[data-slot="file-viewer"]')).not.toBeNull();
+    // The row is read again without it.
+    render(table([row(2)]));
+    await settle();
+    expect(host.querySelector('[data-slot="file-viewer"]')).toBeNull();
+    openCell('0:0');
+    expect(host.querySelector('[data-slot="cell-editor"] input')).not.toBeNull();
 });
 
 it('uploads a file with its progress told, then writes its id as a compare-and-set', async () => {

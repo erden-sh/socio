@@ -172,14 +172,22 @@ export function usePeopleSearch(query: string, enabled: boolean): PeopleSearch {
         loading: boolean;
         failed: boolean;
     }>({ query: '', people: [], next: null, loading: false, failed: false });
-    const current = useRef(0);
+    const seq = useRef(0);
     const read = (q: string, cursor: string | undefined, before: DirectoryPerson[]) => {
-        const seq = ++current.current;
+        const mine = ++seq.current;
         const control = new AbortController();
-        setState((s) => ({ ...s, query: q, loading: true, failed: false }));
+        // A new search lists nothing of the one before: its people are never chosen for this one.
+        setState((s) => ({
+            ...s,
+            query: q,
+            people: before,
+            next: cursor ? s.next : null,
+            loading: true,
+            failed: false,
+        }));
         readPeoplePage(q, cursor, control.signal)
             .then((page) => {
-                if (seq !== current.current) {
+                if (mine !== seq.current) {
                     return;
                 }
                 setState(
@@ -195,7 +203,7 @@ export function usePeopleSearch(query: string, enabled: boolean): PeopleSearch {
                 );
             })
             .catch(() => {
-                if (seq === current.current) {
+                if (mine === seq.current) {
                     setState({ query: q, people: before, next: null, loading: false, failed: true });
                 }
             });
@@ -209,7 +217,7 @@ export function usePeopleSearch(query: string, enabled: boolean): PeopleSearch {
         const timer = setTimeout(() => {
             control = read(query, undefined, []);
         }, SEARCH_DELAY_MS);
-        const seqs = current;
+        const seqs = seq;
         return () => {
             clearTimeout(timer);
             control?.abort();
@@ -219,11 +227,13 @@ export function usePeopleSearch(query: string, enabled: boolean): PeopleSearch {
         // `read` only sets this hook's state.
         // oxlint-disable-next-line react-hooks/exhaustive-deps -- searched again when the query changes
     }, [query, enabled]);
+    // Until the search for what is typed now has begun (typing pauses first), nothing is listed.
+    const current = state.query === query;
     return {
-        people: state.people,
-        more: !!state.next,
-        loading: state.loading,
-        failed: state.failed,
+        people: current ? state.people : [],
+        more: current && !!state.next,
+        loading: enabled && (state.loading || !current),
+        failed: current && state.failed,
         loadMore: () => {
             if (state.next && !state.loading) {
                 read(state.query, state.next, state.people);

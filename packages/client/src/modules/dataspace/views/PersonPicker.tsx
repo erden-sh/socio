@@ -121,6 +121,14 @@ export function PersonPicker({
         }
         setActive(next);
     };
+    // A button's own keys (Enter, Space) press it; the editor's (Escape, Tab) are the editor's.
+    const forward = (event: KeyboardEvent<HTMLElement>) => {
+        if (event.key === 'Escape' || event.key === 'Tab') {
+            onKeyDown?.(event);
+        } else {
+            event.stopPropagation();
+        }
+    };
     const keyDown = (event: KeyboardEvent<HTMLInputElement>) => {
         if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
             event.preventDefault();
@@ -132,6 +140,12 @@ export function PersonPicker({
             event.preventDefault();
             event.stopPropagation();
             choose(offered[at]);
+            return;
+        }
+        if (event.key === 'Enter' && open && search.loading) {
+            // The search for what is typed hasn't answered: Enter neither chooses nor saves yet.
+            event.preventDefault();
+            event.stopPropagation();
             return;
         }
         if (event.key === 'Escape' && (open || query)) {
@@ -180,6 +194,7 @@ export function PersonPicker({
                                     className="rounded-full hover:bg-muted"
                                     aria-label={t('dataspace.views:picker.remove', { name: shown.text })}
                                     onClick={() => remove(id)}
+                                    onKeyDown={forward}
                                 >
                                     <X className="size-3" aria-hidden />
                                 </button>
@@ -248,6 +263,7 @@ export function PersonPicker({
                             type="button"
                             className="rounded-sm px-2 py-1 text-start text-muted-foreground hover:bg-accent"
                             data-part="person-more"
+                            onKeyDown={forward}
                             onMouseDown={(event) => event.preventDefault()}
                             onClick={() => search.loadMore()}
                         >
