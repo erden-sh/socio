@@ -1,8 +1,6 @@
 import type { Dictionary } from '@socio/i18n/keys';
-import enUSGettingIn from '@socio/i18n/locales/en-US/app.getting-in.json';
-import enUSCommon from '@socio/i18n/locales/en-US/common.json';
-import es419GettingIn from '@socio/i18n/locales/es-419/app.getting-in.json';
-import es419Common from '@socio/i18n/locales/es-419/common.json';
+
+import { LOCALE_FILES } from './locale-files';
 
 // The dictionaries every build carries (docs/I18N.md, Build and delivery): the
 // app's namespaces in every shipped locale that has a file for them, so the
@@ -11,9 +9,10 @@ import es419Common from '@socio/i18n/locales/es-419/common.json';
 // (`pseudoDictionary`) when the app shows it. A workspace server's own copy
 // of a namespace may replace one of these (server-words.ts).
 //
-// A namespace joins APP_NAMESPACES when the app's first string moves into it;
-// tests/i18n/bundled.test.ts fails while a file of an app namespace under
-// packages/i18n/locales isn't imported here.
+// A namespace joins APP_NAMESPACES (and locale-files.ts's filter) when the app's
+// first string moves into it. A locale joins by having a file: locale-files.ts
+// finds every one as Metro bundles, so an exported translation needs no change
+// here. Which of them the app may show is choice.ts's (`appLocales`).
 
 /**
  * The namespaces the app uses. `common` holds the product's name and the words shared with the
@@ -23,8 +22,32 @@ export const APP_NAMESPACES = ['common', 'app.getting-in'] as const;
 
 export type AppNamespace = (typeof APP_NAMESPACES)[number];
 
+/** What a bundle holds: its files by `./<locale>/<namespace>.json`, as Metro's require.context gives them. */
+export interface LocaleFiles {
+    keys(): string[];
+    (key: string): unknown;
+}
+
+/** `BUNDLED[locale][ns]` from the files: a file of a namespace the app doesn't use is left out. */
+export function bundledFrom(
+    files: LocaleFiles,
+    namespaces: readonly string[] = APP_NAMESPACES,
+): Record<string, Partial<Record<AppNamespace, Dictionary>>> {
+    const bundled: Record<string, Partial<Record<AppNamespace, Dictionary>>> = {};
+    for (const key of [...files.keys()].sort()) {
+        const match = /^\.\/([A-Za-z0-9-]+)\/(.+)\.json$/.exec(key);
+        if (match === null || !namespaces.includes(match[2]!)) {
+            continue;
+        }
+        const [, locale, ns] = match as unknown as [string, string, AppNamespace];
+        const file = files(key) as { default?: unknown } | Dictionary;
+        // Metro gives a JSON file's object itself; an ES module interop would wrap it in `default`.
+        const dictionary = ('default' in file && typeof file.default === 'object' ? file.default : file) as Dictionary;
+        bundled[locale] = { ...bundled[locale], [ns]: dictionary };
+    }
+    return bundled;
+}
+
 /** `BUNDLED[locale][ns]`: the shipped files, en-US complete, the others as sparse as their files are. */
-export const BUNDLED: Readonly<Record<string, Readonly<Partial<Record<AppNamespace, Dictionary>>>>> = {
-    'en-US': { common: enUSCommon, 'app.getting-in': enUSGettingIn },
-    'es-419': { common: es419Common, 'app.getting-in': es419GettingIn },
-};
+export const BUNDLED: Readonly<Record<string, Readonly<Partial<Record<AppNamespace, Dictionary>>>>> =
+    bundledFrom(LOCALE_FILES);

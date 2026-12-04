@@ -89,7 +89,6 @@ function leaves(dictionary: Dictionary, prefix = ''): Map<string, string> {
 }
 
 const ENGLISH = leaves(read('en-US', GETTING_IN));
-const SPANISH = leaves(read('es-419', GETTING_IN));
 
 const PLURALS = new Set(['zero', 'one', 'two', 'few', 'many', 'other']);
 
@@ -281,80 +280,47 @@ const translate = (locale: string, bundled = BUNDLED): Translate => {
 };
 const en = translate('en-US');
 
-/**
- * Lines whose Spanish is the English: no words of their own (a name and an email, a title and its
- * line), a count with the unit's symbol, the example address.
- */
-const SAME_IN_SPANISH = new Set([
-    'Ada · ada@example.test',
-    'Acme · ada@example.test',
-    'ada@example.test',
-    'Acme. acme.example.test',
-    'brain.example.com',
-]);
-
 describe('the getting-in screens in another language', () => {
-    for (const locale of ['es-419', 'en-XA'] as const) {
-        const t = translate(locale);
-        it(`${locale}: every line is said, with no raw key and no English left`, () => {
-            expect(SURFACES.findIndex((line) => line === undefined)).toBe(-1);
-            const offenders: string[] = [];
-            for (const line of [...SURFACES, ...EVERY_KEY]) {
-                const english = say(en, line);
-                const words = say(t, line);
-                const raw = words.includes(`${GETTING_IN}:`) || words.includes('common:') || words === line.key;
-                const left =
-                    locale === 'en-XA'
-                        ? !words.startsWith('[') || words === english
-                        : words === english && !SAME_IN_SPANISH.has(english);
-                const unfilled = /\{\{|\}\}/.test(words);
-                if (raw || left || unfilled) {
-                    offenders.push(`${line.key} ${JSON.stringify(line.values ?? {})}: ${words}`);
-                }
-            }
-            expect(offenders).toEqual([]);
-        });
-    }
-
-    it('es-419 has every en-US key, Spanish plurals (one, many, other) and the same variables', () => {
-        const variables = (words: string) => [...words.matchAll(/\{\{\s*([\w.]+)/g)].map((match) => match[1]).sort();
-        const bases = new Set<string>();
-        for (const [key, words] of ENGLISH) {
-            const plural = key.match(/^(.*)_(one|other)$/);
-            if (plural) {
-                bases.add(plural[1]!);
-                continue;
-            }
-            expect(SPANISH.get(key), key).toBeDefined();
-            expect(variables(SPANISH.get(key)!), key).toEqual(variables(words));
-        }
-        for (const base of bases) {
-            for (const form of ['one', 'many', 'other']) {
-                const spanish = SPANISH.get(`${base}_${form}`);
-                expect(spanish, `${base}_${form}`).toBeDefined();
-                expect(variables(spanish!), `${base}_${form}`).toEqual(variables(ENGLISH.get(`${base}_other`)!));
+    // en-XA is made from en-US, so every line said in it shows whether it went through a key: a
+    // line left in English, a raw key or an unfilled variable would show plain.
+    const t = translate('en-XA');
+    it('en-XA: every line is said, with no raw key and no English left', () => {
+        expect(SURFACES.findIndex((line) => line === undefined)).toBe(-1);
+        const offenders: string[] = [];
+        for (const line of [...SURFACES, ...EVERY_KEY]) {
+            const english = say(en, line);
+            const words = say(t, line);
+            const raw = words.includes(`${GETTING_IN}:`) || words.includes('common:') || words === line.key;
+            const left = !words.startsWith('[') || words === english;
+            const unfilled = /\{\{|\}\}/.test(words);
+            if (raw || left || unfilled) {
+                offenders.push(`${line.key} ${JSON.stringify(line.values ?? {})}: ${words}`);
             }
         }
+        expect(offenders).toEqual([]);
     });
 
-    it('formats counts through Intl, in the language’s own digits and separators', () => {
-        const spanish = translate('es-419');
-        expect(say(spanish, tooManyTries(42))).toBe('Demasiados intentos. Espera 42 segundos y vuelve a intentarlo.');
-        expect(say(spanish, codeWrongLine(4))).toBe('Ese código no es correcto. Te queda 1 intento.');
-        expect(say(spanish, countdownSpoken(102))).toBe('Vence en 1 minuto y 42 segundos');
+    it('formats counts through Intl, and says the countdown in words', () => {
+        expect(say(en, tooManyTries(42))).toBe('Too many tries. Wait 42 seconds, then try again.');
+        // Intl's grouping, in the language's own separators.
+        expect(say(en, tooManyTries(1234 * 60))).toBe('Too many tries. Wait 1,234 minutes, then try again.');
         expect(say(en, countdownSpoken(102))).toBe('Expires in 1 minute 42 seconds');
     });
 });
 
+/** A sparse es-419, as an exported translation might be, built here: the repository has none yet. */
+const SPARSE_SPANISH = {
+    common: { deactivated: 'Esta cuenta está desactivada.' },
+    [GETTING_IN]: { probe: { empty: 'Ingresa la dirección de tu espacio de trabajo.' } },
+};
+
 describe('a key a language lacks', () => {
     it('falls back to en-US’s words, never the key', () => {
-        const spanish = JSON.parse(JSON.stringify(BUNDLED['es-419'])) as Record<string, Dictionary>;
-        const probe = spanish[GETTING_IN]!.probe as Record<string, string>;
-        delete probe['not-socio'];
-        const t = translate('es-419', { ...BUNDLED, 'es-419': spanish });
-        expect(say(t, probeCopy('not-socio'))).toBe("This address doesn't lead to a Socio workspace.");
-        // The rest is still Spanish.
+        const t = translate('es-419', { ...BUNDLED, 'es-419': SPARSE_SPANISH as Record<string, Dictionary> });
         expect(say(t, probeCopy('empty'))).toBe('Ingresa la dirección de tu espacio de trabajo.');
+        expect(say(t, probeCopy('not-socio'))).toBe("This address doesn't lead to a Socio workspace.");
+        expect(say(t, { key: DEACTIVATED_KEY })).toBe('Esta cuenta está desactivada.');
+        expect(say(t, tooManyTries(42))).toBe('Too many tries. Wait 42 seconds, then try again.');
     });
 });
 
@@ -362,7 +328,7 @@ describe('the shared deactivated line', () => {
     it('is translated once, in common, and its en-US words are shared’s English', () => {
         expect(DEACTIVATED_KEY).toBe('common:deactivated');
         expect(say(en, { key: DEACTIVATED_KEY })).toBe(DEACTIVATED_MESSAGE);
-        expect(say(translate('es-419'), { key: DEACTIVATED_KEY })).not.toBe(DEACTIVATED_MESSAGE);
+        expect(say(translate('en-XA'), { key: DEACTIVATED_KEY })).not.toBe(DEACTIVATED_MESSAGE);
         expect(signInCopy(problem('deactivated')).message).toEqual({ key: DEACTIVATED_KEY });
     });
 });

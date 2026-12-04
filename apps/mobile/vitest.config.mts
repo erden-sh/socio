@@ -36,6 +36,11 @@ export default defineConfig({
                         { find: /^@socio\/i18n$/, replacement: `${i18nRoot}/src/index.ts` },
                         { find: /^@socio\/i18n\/locales\/(.*)$/, replacement: `${i18nRoot}/locales/$1` },
                         { find: /^@socio\/i18n\/(.*)$/, replacement: `${i18nRoot}/src/$1` },
+                        // Metro's require.context, which Node lacks (src/i18n/locale-files.ts).
+                        {
+                            find: /^\.\/locale-files$/,
+                            replacement: join(import.meta.dirname, 'tests/helpers/locale-files.ts'),
+                        },
                     ],
                 },
                 test: {
