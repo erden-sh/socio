@@ -23,6 +23,7 @@ import {
     ATTEMPTS_KEPT,
     ATTEMPTS_RESPONSE_BYTES,
     AppsSupervisor,
+    RAW_CHARS,
 } from '../src/apps-runtime/supervisor.js';
 import { egressProxy } from '../src/egress/proxy.js';
 
@@ -880,11 +881,27 @@ describe('redaction (CB-146)', () => {
         bearer: 'Bearer '.repeat(9362),
         schemes: 'a+b.c-d'.repeat(9362) + '://',
     };
-    for (const [name, text] of Object.entries(nasty)) {
-        it(`takes time in proportion to the line: 64 KB built against ${name}`, () => {
+    /**
+     * The fastest of a few runs, in milliseconds: a pause the runner takes
+     * (another job, a collection) slows one run, not all of them.
+     */
+    const fastest = (text: string) => {
+        let best = Infinity;
+        for (let n = 0; n < 5; n++) {
             const started = performance.now();
             redactAppLog(text, ['songs-live-0123456789', 'another-secret']);
-            expect(performance.now() - started).toBeLessThan(50);
+            best = Math.min(best, performance.now() - started);
+        }
+        return best;
+    };
+    for (const [name, text] of Object.entries(nasty)) {
+        it(`takes time in proportion to the line: 64 KB built against ${name}`, () => {
+            // Against a plain line as long, timed on the same runner at the
+            // same moment, not a fixed budget a loaded runner may miss. Each
+            // takes about a millisecond (the worst about 4 times plain); a
+            // pattern that backtracks across the line takes seconds.
+            const plain = fastest('x'.repeat(text.length));
+            expect(fastest(text)).toBeLessThan(Math.max(plain, 1) * 25);
         });
     }
 
@@ -1118,9 +1135,19 @@ describe('floods and cut lines (CB-146)', () => {
         const { s, app, attempt, values } = await harness(30);
         // Every value, over and over: 8 MB that would each be searched for.
         const huge = `${values[0]} ${`${values.join(' z ')} `.repeat(8_000_000 / 1000)}`;
-        const started = performance.now();
+        // What the redactor is given, not how long it took: the cut comes first.
+        s.append(app, 'out', 'warm up', attempt);
+        const redactor = (attempt as unknown as { redactor: { redact(text: string): string } }).redactor;
+        const given: number[] = [];
+        const redact = redactor.redact.bind(redactor);
+        redactor.redact = (text) => {
+            given.push(text.length);
+            return redact(text);
+        };
         s.append(app, 'out', huge, attempt);
-        expect(performance.now() - started).toBeLessThan(100);
+        expect((attempt as unknown as { redactor: unknown }).redactor).toBe(redactor);
+        expect(given).toHaveLength(1);
+        expect(given[0]).toBeLessThanOrEqual(RAW_CHARS);
         expect(attempt.lines.at(-1)).toMatch(/out \[redacted\] \[redacted\] z \[redacted\]/);
         expect(attempt.lines.at(-1)).toMatch(/ \[…\]$/);
     });
@@ -1380,14 +1407,29 @@ describe('apps egress', () => {
             writeFileSync(script, source(dir));
             return { dir, command: `${process.execPath} ${script}` };
         };
-        /** A port nothing listens on yet. */
+        /**
+         * A port nothing listens on yet, and that stays free until the test
+         * listens on it. It comes from below the ports the system hands out
+         * on its own (32768 and up on Linux, 49152 and up on macOS and
+         * Windows): a port from `listen(0)` would be free again once closed,
+         * and another test file's server or outgoing connection could take it
+         * in the meantime (the runtime then reaches the wrong server, or the
+         * late proxy can't listen).
+         */
         const freePort = async () => {
-            const server = createServer();
-            const port = await new Promise<number>((resolve) =>
-                server.listen(0, '127.0.0.1', () => resolve((server.address() as AddressInfo).port)),
-            );
-            await new Promise((resolve) => server.close(resolve));
-            return port;
+            for (let tries = 0; tries < 50; tries++) {
+                const port = 20_000 + Math.floor(Math.random() * 12_000);
+                const server = createServer();
+                const bound = await new Promise<boolean>((resolve) => {
+                    server.once('error', () => resolve(false));
+                    server.listen(port, '127.0.0.1', () => resolve(true));
+                });
+                if (bound) {
+                    await new Promise((resolve) => server.close(resolve));
+                    return port;
+                }
+            }
+            throw new Error('no free port between 20000 and 32000');
         };
         /** Whether a NO_PROXY list sends `host` around the proxy. */
         const bypasses = (list: string | null | undefined, host: string) =>
@@ -1474,7 +1516,10 @@ socket.write('CONNECT ${registry} HTTP/1.1\\r\\nHost: ${registry}\\r\\nProxy-Aut
             });
             const id = 'songs--dot-ab12cd';
             const deploying = r.deploy(id, 1, deps({ egress: [] }));
-            await new Promise((resolve) => setTimeout(resolve, 1500));
+            // Once the build says it waits (not after a fixed delay).
+            await expect
+                .poll(() => r.supervisor.attempts(id).attempts.at(-1)?.lines.join('\n') ?? '', { timeout: 10_000 })
+                .toContain('waiting for the egress proxy');
             // The apps' egress proxy as the stack runs it, up late.
             const logs: string[] = [];
             const server = egressProxy({
@@ -1485,7 +1530,10 @@ socket.write('CONNECT ${registry} HTTP/1.1\\r\\nHost: ${registry}\\r\\nProxy-Aut
                 isPublic: (address) => address === '127.0.0.1',
                 log: (line) => logs.push(line),
             });
-            await new Promise<void>((resolve) => server.listen(port, '127.0.0.1', () => resolve()));
+            await new Promise<void>((resolve, reject) => {
+                server.once('error', reject);
+                server.listen(port, '127.0.0.1', () => resolve());
+            });
             cleanup.push(
                 () =>
                     new Promise<void>((resolve) => {
