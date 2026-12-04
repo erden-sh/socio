@@ -22,8 +22,10 @@ import {
     View,
     type ViewStyle,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { CANCEL, COPY, DISCARD, type MenuAction, type NotSaved, RETRY, SAVE, TOAST_MS } from '../chat/long-press';
+import { overlayBottom } from '../navigation/tab-bar-inset';
 import { chosenAction, type MenuTrigger, nativeMenuItems } from '../shell/native-menu';
 import {
     MATERIAL_DIALOG,
@@ -504,7 +506,7 @@ export function UndoToast(props: { text: string; action?: string; onAction?: () 
         return () => clearTimeout(timer);
     }, [text, onHide]);
     return (
-        <View pointerEvents="box-none" className="absolute right-0 bottom-0 left-0 p-4">
+        <BottomOverlay>
             <GlassSurface
                 testID="undo-toast"
                 radius={16}
@@ -523,6 +525,25 @@ export function UndoToast(props: { text: string; action?: string; onAction?: () 
                     />
                 )}
             </GlassSurface>
+        </BottomOverlay>
+    );
+}
+
+/**
+ * What floats at the bottom of a screen (a toast, a refused change): the page's margin above what
+ * covers the screen's bottom, its bottom safe area: the home indicator or Android's navigation, and
+ * under a tab the tab bar (navigation/tab-bar-inset.ts), so its button never sits under the bar and
+ * a tap on it never lands on a tab.
+ */
+export function BottomOverlay(props: { readonly children: ReactNode }) {
+    const insets = useSafeAreaInsets();
+    return (
+        <View
+            pointerEvents="box-none"
+            className="absolute right-0 bottom-0 left-0 p-4"
+            style={{ paddingBottom: overlayBottom(insets.bottom) }}
+        >
+            {props.children}
         </View>
     );
 }

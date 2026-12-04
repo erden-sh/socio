@@ -20,7 +20,12 @@ name: leave-workspace
       SECRET: ${PASSWORD}
 - extendedWaitUntil:
     visible:
+      id: home-screen
+    timeout: 30000
+- scrollUntilVisible:
+    element:
       text: '.*${CHAT_A}.*'
+    direction: DOWN
     timeout: 30000
 # The tab bar is the system's: the flow taps the label.
 - tapOn:

@@ -21,7 +21,12 @@ name: sign-out
       SECRET: ${PASSWORD}
 - extendedWaitUntil:
     visible:
+      id: home-screen
+    timeout: 30000
+- scrollUntilVisible:
+    element:
       text: '.*${CHAT_A}.*'
+    direction: DOWN
     timeout: 30000
 # iOS takes the app switcher's snapshot as the app goes to the background: one
 # of the workspace's Home, which the sign-out must delete (CB-356).
@@ -35,7 +40,12 @@ name: sign-out
           stopApp: false
       - extendedWaitUntil:
           visible:
+            id: home-screen
+          timeout: 30000
+      - scrollUntilVisible:
+          element:
             text: '.*${CHAT_A}.*'
+          direction: DOWN
           timeout: 30000
 - scrollUntilVisible:
     element:

@@ -82,7 +82,12 @@ name: social-sign-in
       SECRET: ${PASSWORD}
 - extendedWaitUntil:
     visible:
+      id: home-screen
+    timeout: 30000
+- scrollUntilVisible:
+    element:
       text: '.*${CHAT_A}.*'
+    direction: DOWN
     timeout: 30000
 - openLink: ${APP_SCHEME}://settings
 - scrollUntilVisible:
@@ -132,7 +137,12 @@ name: social-sign-in
     id: sign-in-${PROVIDER}
 - extendedWaitUntil:
     visible:
+      id: home-screen
+    timeout: 30000
+- scrollUntilVisible:
+    element:
       text: '.*${CHAT_A}.*'
+    direction: DOWN
     timeout: 30000
 - takeScreenshot: social-signed-in
 # Unlinking the provider this phone signed in with ends its session: Unlink asks first, then the

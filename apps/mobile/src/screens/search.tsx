@@ -210,7 +210,8 @@ function ScopedSearch() {
 /**
  * Search's safe area on iOS: its own provider, measured by UIKit, whose bottom holds the home
  * indicator and iOS 26's bottom search row (as a pushed page's holds the tab bar, tab-stack.tsx), so
- * the empty state centers above the row (CB-552). Android keeps the window's.
+ * the empty state centers above the row (CB-552). Android keeps the tab stack's, the window's with
+ * the bottom navigation in it (navigation/tab-bar-inset.ts).
  */
 function SearchTabInsets(props: { readonly children: ReactNode }) {
     return Platform.OS === 'ios' ? <SafeAreaProvider>{props.children}</SafeAreaProvider> : props.children;

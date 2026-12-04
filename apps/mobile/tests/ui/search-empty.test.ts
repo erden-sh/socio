@@ -179,12 +179,15 @@ describe('where the empty state centers (CB-552)', () => {
         });
         // A page with its field at the top (a Space): no row on the keyboard.
         expect(fillCovers('ios', { safeBottom: 83, keyboard: 336, searchTab: false }).keyboard).toBe(336);
-        // Android: Search's frame runs under the bottom navigation, which the keyboard covers.
-        expect(fillCovers('android', { safeBottom: 24, keyboard: 0, searchTab: true })).toEqual({
-            bottom: 24 + MATERIAL_NAVIGATION_BAR,
-            keyboard: 0,
-        });
-        expect(fillCovers('android', { safeBottom: 24, keyboard: 300, searchTab: true }).keyboard).toBe(300);
+        // Android: Search's safe area holds the bottom navigation already (the tab stack's, under the
+        // root too: tab-bar-inset.ts), so it is counted once; the keyboard covers it.
+        expect(
+            fillCovers('android', { safeBottom: 24 + MATERIAL_NAVIGATION_BAR, keyboard: 0, searchTab: true }),
+        ).toEqual({ bottom: 24 + MATERIAL_NAVIGATION_BAR, keyboard: 0 });
+        expect(
+            fillCovers('android', { safeBottom: 24 + MATERIAL_NAVIGATION_BAR, keyboard: 300, searchTab: true })
+                .keyboard,
+        ).toBe(300);
     });
 
     it('fills from its own top on the screen, which counts the bar once, to what covers the bottom', () => {

@@ -58,7 +58,7 @@ import { FILE_UPLOAD_COPY, type FileUploads } from '../sync/upload-file';
 import { Button, AppSymbol, Text } from '../ui';
 import { cx } from '../ui/cx';
 
-import { type MenuRequest, NotSavedNotice, TextPrompt, UndoToast } from './action-menu';
+import { BottomOverlay, type MenuRequest, NotSavedNotice, TextPrompt, UndoToast } from './action-menu';
 import { useRouteSheet } from './route-sheet';
 
 // A Space's New page and page menus (view models in
@@ -277,7 +277,7 @@ export function usePageManage(
                 />
             )}
             {notice === undefined ? null : (
-                <View pointerEvents="box-none" className="absolute right-0 bottom-0 left-0 p-4">
+                <BottomOverlay>
                     <NotSavedNotice
                         item={notice}
                         onRetry={(id) => {
@@ -303,7 +303,7 @@ export function usePageManage(
                               })}
                         testID="page-not-saved"
                     />
-                </View>
+                </BottomOverlay>
             )}
             {toast === null ? null : (
                 <UndoToast

@@ -19,9 +19,10 @@ name: chat-open
     visible:
       id: home-screen
     timeout: 30000
-- extendedWaitUntil:
-    visible:
+- scrollUntilVisible:
+    element:
       text: '.*${CHAT_A}.*'
+    direction: DOWN
     timeout: 30000
 - tapOn:
     text: '.*${CHAT_A}.*'

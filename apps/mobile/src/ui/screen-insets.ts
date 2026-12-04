@@ -1,7 +1,5 @@
 import type { Edge } from 'react-native-safe-area-context';
 
-import { MATERIAL_NAVIGATION_BAR } from '../navigation/presets';
-
 // Which screens UIKit insets under a native bar (CB-420; screen.tsx). No React
 // Native here, so the Node tests read it as the app does.
 
@@ -35,8 +33,9 @@ export interface FillCovers {
  * What covers the screen's bottom on `os`, given the safe area where the empty state is
  * (`safeBottom`): on iOS the Search tab's own (search-tab.tsx's provider, measured by UIKit) holds
  * the home indicator and the bottom search row, a pushed page's its tab bar (tab-stack.tsx). Up, the
- * keyboard covers it, with the row on it. Android's Search frame runs under the bottom navigation
- * (`searchTab`), which the keyboard covers too.
+ * keyboard covers it, with the row on it. On Android every screen under the tab bar, Search's root
+ * included, has the bottom navigation in its safe area already (navigation/tab-bar-inset.ts), which
+ * the keyboard covers too.
  */
 export function fillCovers(
     os: string,
@@ -46,8 +45,7 @@ export function fillCovers(
         const row = input.searchTab ? IOS_SEARCH_ROW_ON_KEYBOARD : 0;
         return { bottom: input.safeBottom, keyboard: input.keyboard > 0 ? input.keyboard + row : 0 };
     }
-    const bar = input.searchTab ? MATERIAL_NAVIGATION_BAR : 0;
-    return { bottom: input.safeBottom + bar, keyboard: input.keyboard };
+    return { bottom: input.safeBottom, keyboard: input.keyboard };
 }
 
 /**

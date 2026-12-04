@@ -37,8 +37,9 @@ name: sign-in
     visible:
       id: home-screen
     timeout: 30000
-- extendedWaitUntil:
-    visible:
+- scrollUntilVisible:
+    element:
       text: '.*${CHAT_A}.*'
+    direction: DOWN
     timeout: 30000
 - takeScreenshot: sign-in-home

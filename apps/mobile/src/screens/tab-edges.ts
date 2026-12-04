@@ -7,11 +7,13 @@ import type { Edge } from 'react-native-safe-area-context';
 export const TAB_EDGES: readonly Edge[] = ['top', 'right', 'left'];
 
 /**
- * A tab in its own stack (Chats, the Inbox, More; navigation/tab-stack.tsx): the
- * tab's bar keeps the top clear and, on iOS, UIKit insets the content by the bar
- * and the tab bar (CB-420).
+ * A tab in its own stack (Home, Spaces, More, Search; navigation/tab-stack.tsx): the tab's bar
+ * keeps the top clear. The bottom edge is the tab bar's: on iOS a scrolling Screen under a bar
+ * leaves it to UIKit, which insets the content by the glass tab bar and the home indicator (CB-420;
+ * ui/screen.tsx), and on Android the Screen pads by it, where the tab's safe area counts Material's
+ * bottom navigation (navigation/tab-bar-inset.ts), so the last rows end above the bar.
  */
-export const TAB_STACK_EDGES: readonly Edge[] = ['right', 'left'];
+export const TAB_STACK_EDGES: readonly Edge[] = ['right', 'bottom', 'left'];
 
 /**
  * Whether a tab's root follows the keyboard: never, unless it has a field of its own

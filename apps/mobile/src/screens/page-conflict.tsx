@@ -29,6 +29,7 @@ import { keepTheirs, type PageConflict, saveMineAsNewPage, takeMine } from '../s
 import { Button, GlassSurface, AppSymbol, Text } from '../ui';
 import { cx } from '../ui/cx';
 
+import { BottomOverlay } from './action-menu';
 import { type RouteSheetContent, useRouteSheet } from './route-sheet';
 
 // The page's conflict banner and merge toast: over a
@@ -346,7 +347,7 @@ function PageToast({
         return () => clearTimeout(timer);
     }, [text, onHide]);
     return (
-        <View pointerEvents="box-none" className="absolute right-0 bottom-0 left-0 p-4">
+        <BottomOverlay>
             <GlassSurface
                 testID="page-toast"
                 radius={16}
@@ -365,6 +366,6 @@ function PageToast({
                     />
                 )}
             </GlassSurface>
-        </View>
+        </BottomOverlay>
     );
 }
