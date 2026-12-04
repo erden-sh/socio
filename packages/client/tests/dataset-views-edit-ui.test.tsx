@@ -1285,3 +1285,20 @@ it('stops a locked new row’s try again once a day has passed: it could add the
         clock.mockRestore();
     }
 });
+
+it('keeps a locked new row’s try open through Escape: only Try again or Discard leave it', async () => {
+    await openView();
+    const form = await openForm();
+    type(form.querySelector<HTMLInputElement>('[aria-label="Id (required)"]')!, 'k8');
+    type(form.querySelector<HTMLInputElement>('[aria-label="Title (required)"]')!, 'Stay');
+    replies[`POST ${ROWS}/rows`] = ['offline'];
+    click(button('Add row', form)!);
+    await until(() => !!button('Discard', form), 'the lock');
+    expect(button('Close', form)).toBeFalsy();
+    key(form, 'Escape');
+    await settle();
+    expect(document.querySelector('[data-slot="new-row"]')).toBe(form);
+    click(button('Discard', form)!);
+    key(form, 'Escape');
+    await until(() => !document.querySelector('[data-slot="new-row"]'), 'closed');
+});

@@ -266,8 +266,11 @@ export function NewRowDialog({
     };
 
     return (
-        <Dialog open={open} onOpenChange={(next) => !next && !busy && onClose()}>
-            <DialogContent data-slot="new-row" className="sm:max-w-lg">
+        // A try the server hasn't settled is never dropped by closing (Escape, a click outside):
+        // reopened, it would be a new create id, and the row could be added twice. Only Try
+        // again or Discard leave it.
+        <Dialog open={open} onOpenChange={(next) => !next && !busy && !unsent && onClose()}>
+            <DialogContent data-slot="new-row" className="sm:max-w-lg" showCloseButton={!unsent}>
                 <form className="grid gap-4" noValidate onSubmit={(event) => void submit(event)}>
                     <DialogHeader>
                         <DialogTitle>{t('dataspace.views:new-row.title')}</DialogTitle>
