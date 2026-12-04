@@ -1,17 +1,21 @@
 import { describe, expect, it } from 'vitest';
 
+import { VIEW_READ_CODES } from '@socio/shared/dataset-views/contract';
 import { TABLE_FIXTURE } from '@socio/shared/dataset-views/fixtures/index';
 
 import {
+    datasetWebPath,
     footerLine,
     pageMore,
+    READ_CODE_COPY,
     readErrorCopy,
     storedLine,
     tableNote,
     unavailableCopy,
+    viewRowSubtitle,
 } from '../../src/shell/dataset-reads';
-import { VIEW_MOVED } from '../../src/sync/view-reader';
-import { ViewSourceError } from '../../src/sync/view-source';
+import { LIVE_LAYOUTS, readsLayout, VIEW_MOVED } from '../../src/sync/view-reader';
+import { READ_CODE_KINDS, ViewSourceError } from '../../src/sync/view-source';
 import { NEAR_END, nearEnd } from '../../src/ui/near-end';
 
 // A dataset view's reads in words (CB-469 step 8): each refusal by its kind and
@@ -56,14 +60,72 @@ describe('a read in words', () => {
         }
     });
 
-    it('says what the phone doesn’t open yet', () => {
+    it('words every shared read code, by its kind as the source places it, never the server’s text', () => {
+        for (const code of Object.values(VIEW_READ_CODES)) {
+            expect(READ_CODE_COPY[code], code).toMatch(/\.$/);
+            const said = readErrorCopy(error(READ_CODE_KINDS[code], code));
+            expect(said, code).not.toContain('server text');
+        }
+        expect(readErrorCopy(error('gone', VIEW_READ_CODES.tableMissing))).toBe(
+            'This table isn’t in its dataset anymore.',
+        );
+        expect(readErrorCopy(error('gone', VIEW_READ_CODES.datasetNotFound))).toBe(
+            'This dataset was deleted, or you no longer have access to it.',
+        );
+        expect(readErrorCopy(error('layout', VIEW_READ_CODES.viewLayoutUnsupported))).toMatch(/Open it on the web/);
+        expect(readErrorCopy(error('failed', VIEW_READ_CODES.queryTimeout))).toBe(
+            'This view took too long to read. Narrow its filter, or pull to try again.',
+        );
+        expect(readErrorCopy(error('failed', VIEW_READ_CODES.queryRateLimited))).toMatch(/^Too many reads/);
+        expect(readErrorCopy(error('invalid', VIEW_READ_CODES.viewNoRowid))).toMatch(/tells them apart/);
+        expect(readErrorCopy(error('cursor-stale', VIEW_READ_CODES.cursorInvalid))).toBe(
+            'This view changed while you scrolled. Pull to read it again.',
+        );
+    });
+
+    it('opens a view the phone doesn’t draw on the web, not as an error', () => {
         expect(unavailableCopy('analytical', 'table')).toEqual({
-            headline: 'Not on the phone yet',
+            headline: 'Open this view on the web',
             line: 'Analytical tables open on the web for now.',
         });
-        expect(unavailableCopy('layout', 'board').line).toBe(
-            'A board view opens here once this server reads it. Open it on the web for now.',
+        for (const layout of ['list', 'board', 'calendar', 'gallery']) {
+            expect(unavailableCopy('layout', layout)).toEqual({
+                headline: 'Open this view on the web',
+                line: `The phone doesn’t show ${layout} views yet. It opens on the web.`,
+            });
+        }
+        expect(unavailableCopy('layout', 'timeline').line).toBe(
+            'The phone doesn’t show this kind of view yet. It opens on the web.',
         );
+        // A table the server's `layouts` leaves out.
+        expect(unavailableCopy('layout', 'table').line).toBe(
+            'This server doesn’t send this view to the phone yet. It opens on the web.',
+        );
+        expect(datasetWebPath('ds 1')).toBe('/data/datasets/ds%201');
+    });
+
+    it('reads the table layout only, and only one the server’s `layouts` names', () => {
+        expect(LIVE_LAYOUTS).toEqual(['table']);
+        expect(readsLayout('table', undefined)).toBe(true);
+        expect(readsLayout('table', ['table', 'board'])).toBe(true);
+        expect(readsLayout('table', ['board'])).toBe(false);
+        for (const layout of ['list', 'board', 'calendar', 'gallery']) {
+            expect(readsLayout(layout, ['table', 'list', 'board', 'calendar', 'gallery']), layout).toBe(false);
+        }
+    });
+
+    it('marks a view in the dataset’s list that opens on the web', () => {
+        const view = { layout: 'table', visibility: 'dataset', hasDraft: false };
+        expect(viewRowSubtitle(view, undefined)).toBe('Shared');
+        expect(viewRowSubtitle({ ...view, visibility: 'personal', hasDraft: true }, ['table'])).toBe(
+            'Only you · Changed for you',
+        );
+        for (const layout of ['board', 'calendar', 'gallery', 'list']) {
+            expect(viewRowSubtitle({ ...view, layout }, ['table', layout])).toBe('Shared · Opens on the web');
+        }
+        expect(viewRowSubtitle(view, ['board'])).toBe('Shared · Opens on the web');
+        // The dev preview's fixtures draw every layout.
+        expect(viewRowSubtitle({ ...view, layout: 'board' }, undefined, false)).toBe('Shared');
     });
 
     it('labels a stored copy with its time only when the server couldn’t refresh it', () => {
@@ -88,6 +150,17 @@ describe('a read in words', () => {
         expect(footerLine(200, false, 'loading')).toBe('200 rows, loading more…');
         expect(footerLine(200, false, 'failed')).toBe('200 rows. Couldn’t load more.');
         expect(footerLine(40, true, 'none')).toBe('40 rows, more on the next read');
+    });
+
+    it('says the first page’s total where the footer counts, and as before without one', () => {
+        expect(footerLine(100, false, 'more', 240)).toBe('100 of 240 rows, more below');
+        expect(footerLine(200, false, 'loading', 1_240)).toBe('200 of 1,240 rows, loading more…');
+        expect(footerLine(200, false, 'failed', 240)).toBe('200 of 240 rows. Couldn’t load more.');
+        expect(footerLine(40, true, 'none', 90)).toBe('40 of 90 rows, more on the next read');
+        // Every row read: the count is the rows.
+        expect(footerLine(240, false, 'none', 240)).toBe('240 rows');
+        expect(footerLine(1, false, 'none', 1)).toBe('1 row');
+        expect(footerLine(1200, false, 'more', undefined)).toBe('1,200 rows, more below');
     });
 
     it('notes a table on the dataset’s screen', () => {

@@ -969,11 +969,21 @@ fake server and a real `cache.db` (`node:sqlite`):
   a drop under them stops what they read and shows the loss as a refused read does
   (`view_pages_dropped`); drops are counted (`mark`, `droppedSince`), so an answer to a read that began
   before its dataset's or Space's drop is neither stored nor shown (the reader's runs, `readViewList`). The sign-out wipe and Remove from this device delete cache.db whole;
-  `tests/sync/view-pages-lifecycle.test.ts` and `tests/data/wipe.test.ts`. A workspace at
-  step 8 reads rows of the table layout only (`LIVE_LAYOUTS`) and of no analytical table: those open
-  with their definition and "Not on the phone yet". The dev preview's fixtures read every layout and
-  store nothing. Words in `src/shell/dataset-reads.ts`; `tests/sync/view-reader.test.ts`, and
-  `tests/contract/dataset-views.test.ts` against servers.mjs `--datasets`.
+  `tests/sync/view-pages-lifecycle.test.ts` and `tests/data/wipe.test.ts`. The phone draws the table
+  layout only (`LIVE_LAYOUTS`), and reads its rows only when the list's `layouts` names it (no
+  `layouts`, a server before it: the table); no analytical table either. Those views, and a rows or
+  index read answered `400 dataspace.view_layout_unsupported`, open with their definition and "Open
+  this view on the web" (the dataset's web page through `useOpenLink`), never an error; the dataset's
+  list says "Opens on the web" on their rows (`viewRowSubtitle`). The first page's `total` shows in
+  the footer ("100 of 240 rows"); a reconcile that didn't read to the end leaves it out (`withTotal`).
+  The dev preview's fixtures read every layout and store nothing. Codes are the shared contract's
+  (`VIEW_READ_CODES`, `VIEW_WRITE_CODES`), never written by hand: `READ_CODE_KINDS` (view-source.ts)
+  places each read code, `READ_CODE_COPY` (`src/shell/dataset-reads.ts`) and `REFUSAL_COPY`
+  (`dataset-writes.ts`) word every read and write code, each a `Record` over the codes, so a code
+  shared adds fails the typecheck until it is placed and worded. New row sends a `createId` made once
+  per form: a 200 replay is success, a replay's `row_gone` and `key_taken` have their own lines
+  (`newRowRefusalCopy`). `tests/sync/view-reader.test.ts`, and `tests/contract/dataset-views.test.ts`
+  against servers.mjs `--datasets` (a board view "By room" too: Maestro's `dataset-views-board.yaml`).
 - **Spaces kept offline** (`kept-spaces.ts`, `keep-offline.ts`; the scope's `keptSpaces` and
   `keepOffline`). The choice is user.db's `prefs` (migration 3, `KEPT_SPACES_PREF`, a JSON list of Space
   ids), so Clear cache keeps it; a read-only user.db shows it and takes no change (`writable`). Builds from

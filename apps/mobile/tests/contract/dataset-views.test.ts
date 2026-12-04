@@ -10,10 +10,12 @@ import { memoryJarStore, openCookieJar } from '../../src/net/cookie-jar';
 import type { FetchFunction } from '../../src/net/fetch-function';
 import { readJson } from '../../src/net/read-body';
 import { SIGN_IN_PATH } from '../../src/net/sign-in';
+import { readErrorCopy } from '../../src/shell/dataset-reads';
 import { firstRequest } from '../../src/shell/dataset-view';
+import { newRowRefusalCopy, REFUSAL_COPY, refusalCopy } from '../../src/shell/dataset-writes';
 import { createViewPages } from '../../src/sync/view-pages';
 import { createViewReader } from '../../src/sync/view-reader';
-import { createLiveViewSource, type TableRef } from '../../src/sync/view-source';
+import { createLiveViewSource, type TableRef, ViewSourceError } from '../../src/sync/view-source';
 import { createNodeSqliteDriver } from '../helpers/node-sqlite-driver';
 import { CACHE_KEY } from '../sync/helpers';
 
@@ -30,7 +32,10 @@ interface Credentials {
     password: string;
     accounts: { email: string }[];
     servers: { origin: string }[];
-    datasets?: Record<string, { datasetId: string; viewId: string; table: string; rows: number; control: number }>;
+    datasets?: Record<
+        string,
+        { datasetId: string; viewId: string; boardViewId?: string; table: string; rows: number; control: number }
+    >;
 }
 
 const credentials = CREDENTIALS === undefined ? null : (JSON.parse(readFileSync(CREDENTIALS, 'utf8')) as Credentials);
@@ -107,6 +112,36 @@ describe.skipIf(seeded === undefined)('dataset views against a local server', ()
         expect(amounts).toEqual([...amounts].sort((a, b) => b - a));
     });
 
+    it('sends the layouts it serves and the first page’s total; the phone opens a board on the web', async () => {
+        const { source, ref, reader } = await setup();
+        const list = await source.list(ref);
+        expect(list.layouts).toEqual(expect.arrayContaining(['table']));
+        const first = await source.rows(ref, seeded!.viewId, { schema: 1, limit: 100 });
+        expect(first.total).toBe(seeded!.rows);
+        const second = await source.rows(ref, seeded!.viewId, { schema: 1, cursor: first.next!, limit: 100 });
+        expect(second.total).toBeUndefined();
+        if (seeded!.boardViewId !== undefined) {
+            expect(list.views.find((v) => v.id === seeded!.boardViewId)?.layout).toBe('board');
+            const board = reader(seeded!.boardViewId);
+            await board.open();
+            expect(board.state()).toMatchObject({ unavailable: 'layout', page: null, error: null, opening: false });
+            expect(board.state().definition?.view.layout).toBe('board');
+        }
+    });
+
+    it('takes a cursor the server didn’t answer as stale, worded as the phone’s, not the server’s', async () => {
+        const { source, ref } = await setup();
+        const refused = await source.rows(ref, seeded!.viewId, { schema: 1, cursor: 'not-a-cursor' }).then(
+            () => null,
+            (error: unknown) => error,
+        );
+        expect(refused).toBeInstanceOf(ViewSourceError);
+        expect(refused).toMatchObject({ kind: 'cursor-stale', code: 'dataspace.cursor_invalid', status: 400 });
+        expect(readErrorCopy(refused as ViewSourceError)).toBe(
+            'This view changed while you scrolled. Pull to read it again.',
+        );
+    });
+
     it('reopens on its stored pages and reconciles them by the index: nothing changed, nothing looked up', async () => {
         const { pages, reader } = await setup();
         const first = reader();
@@ -171,5 +206,42 @@ describe.skipIf(seeded === undefined)('dataset views against a local server', ()
             expect(late.conflict).toMatchObject({ field: 'title', current: 'Changed', row: { key: held.key } });
         }
         await expect(source.rows(ref, 'v_missing', { schema: 1 })).rejects.toMatchObject({ kind: 'gone' });
+    });
+
+    it('answers an edit of a row that isn’t there row_gone, and a new row on a taken key key_taken', async () => {
+        const { source, ref } = await setup();
+        const gone = await source.editCell(ref, JSON.stringify('bk-none'), { field: 'title', from: 'x', to: 'y' });
+        expect(gone).toMatchObject({ outcome: 'refused', status: 404, code: 'row_gone' });
+        if (gone.outcome === 'refused') {
+            expect(refusalCopy(gone)).toBe(REFUSAL_COPY.row_gone);
+        }
+        const rows = await source.rows(ref, seeded!.viewId, { schema: 1, limit: 1 });
+        const held = rows.rows[0]!;
+        const taken = await source.createRow(ref, { id: JSON.parse(held.key) as string, title: 'Twice' });
+        expect(taken).toMatchObject({ outcome: 'refused', status: 409, code: 'key_taken' });
+        if (taken.outcome === 'refused') {
+            expect(newRowRefusalCopy(taken, false)).toBe(REFUSAL_COPY.key_taken);
+        }
+    });
+
+    // Last: it adds a row, which the tests above count.
+    it('adds a new row once for its createId: a replay answers 200 with the same row', async () => {
+        const { source, ref } = await setup();
+        const id = `bk-contract-${Date.now()}`;
+        const createId = `contract-${Date.now()}`;
+        const made = await source.createRow(ref, { id, title: 'Made by the contract test', amount: 1 }, createId);
+        expect(made).toMatchObject({
+            outcome: 'created',
+            replayed: false,
+            written: { row: { key: JSON.stringify(id) } },
+        });
+        const again = await source.createRow(ref, { id, title: 'Made by the contract test', amount: 1 }, createId);
+        expect(again).toMatchObject({
+            outcome: 'created',
+            replayed: true,
+            written: { row: { key: JSON.stringify(id) } },
+        });
+        const rows = await source.rows(ref, seeded!.viewId, { schema: 1, limit: 1 });
+        expect(rows.total).toBe(seeded!.rows + 1);
     });
 });

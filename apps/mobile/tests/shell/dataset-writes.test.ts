@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 
 import { describe, expect, it } from 'vitest';
 
-import { VIEW_WRITE_CODES } from '@socio/shared/dataset-views/contract';
+import { VIEW_READ_CODES, VIEW_REFUSAL_CODES, VIEW_WRITE_CODES } from '@socio/shared/dataset-views/contract';
 import { ACME_DIFF, ACME_MINE, TABLE_FIXTURE, WRITE_FIXTURES } from '@socio/shared/dataset-views/fixtures/index';
 
 import {
@@ -25,6 +25,8 @@ import {
     pickedPeople,
     pickedValue,
     pickerDate,
+    mayHaveSaved,
+    newRowRefusalCopy,
     personRows,
     problemsByField,
     REFUSAL_COPY,
@@ -57,6 +59,56 @@ describe('refusals in plain words', () => {
             'This view was deleted, or you no longer have access to its dataset.',
         );
         expect(refusalCopy({ code: 'dataspace.view_too_large', body: null })).toMatch(/too large to save/);
+    });
+
+    it('words every write code in the app’s own lines (#162, #171)', () => {
+        const said = (code: string, body: unknown = { error: 'Server words', code }) => refusalCopy({ code, body });
+        expect(said(VIEW_WRITE_CODES.cellConflict)).toBe('Someone else changed this cell since you opened it.');
+        expect(said(VIEW_WRITE_CODES.rowGone)).toBe('This row was deleted. Pull to refresh the view.');
+        expect(said(VIEW_WRITE_CODES.keyTaken)).toBe('A row with this key already exists. Use another.');
+        expect(said(VIEW_WRITE_CODES.quotaFull)).toBe('This workspace’s data is full. Ask your admin.');
+        expect(said(VIEW_WRITE_CODES.databaseError)).toBe(
+            'A value clashes with one of this table’s rules. Change it, then save again.',
+        );
+        expect(said(VIEW_WRITE_CODES.readOnly)).toBe('You can read this dataset but not change it.');
+        expect(said(VIEW_WRITE_CODES.tooManyRows, { code: 'too_many_rows', rows: 2500, limit: 1000 })).toBe(
+            'This view has 2,500 rows; an export takes at most 1,000. Narrow its filter, then export again.',
+        );
+        // Without its counts, the line still says what to do.
+        expect(said(VIEW_WRITE_CODES.tooManyRows, null)).toBe(REFUSAL_COPY.too_many_rows);
+    });
+
+    it('words every code a view route refuses with, reads’ included, and never the server’s text', () => {
+        for (const code of Object.values(VIEW_REFUSAL_CODES)) {
+            const line = refusalCopy({ code, body: { error: 'Server words', code } });
+            expect(line, code).not.toBe(REFUSAL_COPY.failed);
+            expect(line, code).not.toContain('Server words');
+            expect(line, code).toMatch(/\.$/);
+        }
+        expect(refusalCopy({ code: VIEW_READ_CODES.viewLayoutUnsupported, body: null })).toMatch(/on the web/);
+    });
+
+    it('words a new row’s replay: its row deleted since, or its key taken', () => {
+        const rowGone = { code: VIEW_WRITE_CODES.rowGone, body: null };
+        const keyTaken = { code: VIEW_WRITE_CODES.keyTaken, body: null };
+        expect(newRowRefusalCopy(rowGone, true)).toBe(
+            'Your row was added, then someone deleted it. Save to add it again.',
+        );
+        expect(newRowRefusalCopy(keyTaken, true)).toBe(
+            'A row with this key already exists. It may be the one you just saved: check the view before you save again.',
+        );
+        // A first Save's are the plain lines.
+        expect(newRowRefusalCopy(keyTaken, false)).toBe(REFUSAL_COPY.key_taken);
+        expect(newRowRefusalCopy(rowGone, false)).toBe(REFUSAL_COPY.row_gone);
+        expect(newRowRefusalCopy({ code: LOCAL_WRITE_CODES.network, body: null }, false)).toBe(
+            `${REFUSAL_COPY.network} Your row isn’t saved yet; Save sends it again, once.`,
+        );
+        // What may have saved makes the next Save a replay: no answer, a 5xx, an unreadable answer.
+        expect(mayHaveSaved({ status: null, code: LOCAL_WRITE_CODES.network })).toBe(true);
+        expect(mayHaveSaved({ status: 502, code: LOCAL_WRITE_CODES.failed })).toBe(true);
+        expect(mayHaveSaved({ status: 201, code: LOCAL_WRITE_CODES.unreadable })).toBe(true);
+        expect(mayHaveSaved({ status: 409, code: VIEW_WRITE_CODES.keyTaken })).toBe(false);
+        expect(mayHaveSaved({ status: 413, code: VIEW_WRITE_CODES.quotaFull })).toBe(false);
     });
 
     it('says an export’s counts, a wait’s seconds and the options in use', () => {
@@ -214,6 +266,11 @@ describe('the person picker', () => {
             name: 'Unknown person',
             note: 'Not in this workspace',
         });
+        // The lookup's `active` says it: someone it calls active but the directory doesn't list
+        // (a socio) is kept, muted, with no note.
+        expect(
+            personRows(directory, ['socio:s1'], { 'socio:s1': { name: 'Scout', avatar: null, active: true } }, '')[0],
+        ).toEqual({ id: 'socio:s1', name: 'Scout', chosen: true, muted: true });
         expect(personRows(directory, [], known, 'bo')).toEqual([]);
         expect(personRows(directory, [], known, 'AD').map((r) => r.id)).toEqual(['u_ada']);
     });

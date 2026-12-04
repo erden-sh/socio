@@ -1485,9 +1485,16 @@ async function main() {
         ...(datasets.size > 0
             ? {
                   datasets: Object.fromEntries(
-                      [...datasets].map(([letter, { datasetId, viewId }]) => [
+                      [...datasets].map(([letter, { datasetId, viewId, boardViewId }]) => [
                           letter,
-                          { datasetId, viewId, table: BOOKINGS_TABLE, rows: BOOKING_ROWS, control: options.control },
+                          {
+                              datasetId,
+                              viewId,
+                              boardViewId,
+                              table: BOOKINGS_TABLE,
+                              rows: BOOKING_ROWS,
+                              control: options.control,
+                          },
                       ]),
                   ),
               }

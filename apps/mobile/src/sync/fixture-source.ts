@@ -27,6 +27,7 @@ import {
     EXPORT_LIST_SEPARATOR,
     rowsLimit,
     sameJson,
+    VIEW_WRITE_CODES,
 } from '@socio/shared/dataset-views/contract';
 import type { ViewDefinition } from '@socio/shared/dataset-views/definition';
 import { compareRows, matchesFilter, sortIsEvaluable } from '@socio/shared/dataset-views/evaluate';
@@ -130,7 +131,7 @@ interface StoredView {
     savedBy: string | null;
     savedAt: number;
     /** What its export answers instead of a CSV. */
-    readonly exportRefusal?: 'too_many_rows';
+    readonly exportRefusal?: typeof VIEW_WRITE_CODES.tooManyRows;
 }
 
 type Draft = NonNullable<ViewDefinitionResponse['draft']>;
@@ -324,7 +325,7 @@ function acmeTable(now: number): FixtureTable {
         files: { ...ACME_FILES },
         views: [
             { definition: ACME_THEIRS, savedBy: conflict.savedBy, savedAt: conflict.savedAt },
-            { definition: archive, savedBy: 'u_ada', savedAt: now, exportRefusal: 'too_many_rows' },
+            { definition: archive, savedBy: 'u_ada', savedAt: now, exportRefusal: VIEW_WRITE_CODES.tooManyRows },
             { definition: defaultView, savedBy: null, savedAt: now },
         ],
         // Ada's draft, started from version 3 before Bo saved 4.
@@ -617,9 +618,9 @@ export function createFixtureViewSource(options: FixtureSourceOptions = {}): Vie
         ({
             outcome: 'refused',
             status: 400,
-            code: 'invalid',
+            code: VIEW_WRITE_CODES.invalid,
             error,
-            body: { error, code: 'invalid', problems },
+            body: { error, code: VIEW_WRITE_CODES.invalid, problems },
         }) as const satisfies Refused;
 
     return {
@@ -751,7 +752,7 @@ export function createFixtureViewSource(options: FixtureSourceOptions = {}): Vie
                 ]);
             }
             if (stored.definition.visibility !== 'personal' && !table.list.rights.saveShared) {
-                return refusalByCode('read_only', 403);
+                return refusalByCode(VIEW_WRITE_CODES.readOnly, 403);
             }
             if (stored.definition.version !== baseVersion) {
                 const [fixture] = W.viewConflict;
@@ -764,7 +765,7 @@ export function createFixtureViewSource(options: FixtureSourceOptions = {}): Vie
                             savedBy === fixture.savedBy
                                 ? fixture.error
                                 : `${name} saved this view after you started changing it.`,
-                        code: 'view_conflict',
+                        code: VIEW_WRITE_CODES.viewConflict,
                         current: stored.definition,
                         diff: diffViews(definition, stored.definition),
                         savedBy,
@@ -786,7 +787,7 @@ export function createFixtureViewSource(options: FixtureSourceOptions = {}): Vie
         async createView(ref, definition: NewViewDefinition, fromDraft) {
             const table = tableOf(ref);
             if (definition.visibility !== 'personal' && !table.list.rights.saveShared) {
-                return refusalByCode('read_only', 403);
+                return refusalByCode(VIEW_WRITE_CODES.readOnly, 403);
             }
             if (definition.name.trim() === '') {
                 return invalid([{ path: '$.definition.name', message: 'A view needs a name.' }]);
@@ -806,11 +807,11 @@ export function createFixtureViewSource(options: FixtureSourceOptions = {}): Vie
             const remote = landRemoteRow(table, key);
             const row = table.rows.find((r) => r.key === key);
             if (row === undefined) {
-                return refusalByCode('row_gone', 404);
+                return refusalByCode(VIEW_WRITE_CODES.rowGone, 404);
             }
             const field = fieldsOf(table).find((f) => f.field === edit.field);
             if (field === undefined || !field.editable || field.isKey || !table.list.rights.write) {
-                return refusalByCode('read_only', 403);
+                return refusalByCode(VIEW_WRITE_CODES.readOnly, 403);
             }
             const problem = valueProblem(table, field, edit.to);
             if (problem !== null) {
@@ -826,7 +827,7 @@ export function createFixtureViewSource(options: FixtureSourceOptions = {}): Vie
                         remote?.field === edit.field
                             ? remote.error
                             : `Someone changed ${field.label} since you read it.`,
-                    code: 'cell_conflict',
+                    code: VIEW_WRITE_CODES.cellConflict,
                     field: edit.field,
                     current,
                     ...written(table, row),
@@ -843,7 +844,7 @@ export function createFixtureViewSource(options: FixtureSourceOptions = {}): Vie
             const table = tableOf(ref);
             const { rights, table: about } = table.list;
             if (!rights.write || rights.writtenBy !== undefined || !about.hasKey || about.analytical) {
-                return refusalByCode('read_only', 403);
+                return refusalByCode(VIEW_WRITE_CODES.readOnly, 403);
             }
             if (createId !== undefined) {
                 const made = table.created.get(createId);
@@ -876,7 +877,7 @@ export function createFixtureViewSource(options: FixtureSourceOptions = {}): Vie
                 }
             }
             if (problems.length > 0) {
-                const body = { error: W.invalidWrite[0].error, code: 'invalid' as const, problems };
+                const body = { error: W.invalidWrite[0].error, code: VIEW_WRITE_CODES.invalid, problems };
                 return { outcome: 'invalid', invalid: body };
             }
             let key: string;
@@ -891,7 +892,7 @@ export function createFixtureViewSource(options: FixtureSourceOptions = {}): Vie
                 key = JSON.stringify(parts.length === 1 ? parts[0] : parts);
                 if (table.rows.some((r) => r.key === key)) {
                     return refusal(
-                        W.writeRefusal.find((r) => r.code === 'key_taken')!,
+                        W.writeRefusal.find((r) => r.code === VIEW_WRITE_CODES.keyTaken)!,
                         409,
                     );
                 }
@@ -910,7 +911,7 @@ export function createFixtureViewSource(options: FixtureSourceOptions = {}): Vie
             const table = tableOf(ref);
             const canEdit = table.list.rights.write && table.list.rights.writtenBy === undefined;
             if (!canEdit) {
-                return refusalByCode('read_only', 403);
+                return refusalByCode(VIEW_WRITE_CODES.readOnly, 403);
             }
             const remote = table.remote.field;
             if (remote !== undefined && remote.name === name) {
@@ -925,7 +926,7 @@ export function createFixtureViewSource(options: FixtureSourceOptions = {}): Vie
                 const [fixture] = W.fieldConflict;
                 return {
                     outcome: 'conflict',
-                    conflict: { error: fixture.error, code: 'field_conflict', current: stored },
+                    conflict: { error: fixture.error, code: VIEW_WRITE_CODES.fieldConflict, current: stored },
                 };
             }
             if (!stored.kinds.includes(save.kind)) {
@@ -950,7 +951,7 @@ export function createFixtureViewSource(options: FixtureSourceOptions = {}): Vie
                         outcome: 'in-use',
                         inUse: {
                             error: `${rows} ${rows === 1 ? 'row uses' : 'rows use'} ${labels}. Remove ${inUse.length === 1 ? 'it' : 'them'} anyway?`,
-                            code: 'options_in_use',
+                            code: VIEW_WRITE_CODES.optionsInUse,
                             inUse,
                         },
                     };
@@ -970,7 +971,7 @@ export function createFixtureViewSource(options: FixtureSourceOptions = {}): Vie
         async uploadFile(datasetId, upload: DatasetUpload): Promise<UploadResult> {
             const table = tableOf({ datasetId });
             if (!table.list.rights.write) {
-                return refusalByCode('read_only', 403);
+                return refusalByCode(VIEW_WRITE_CODES.readOnly, 403);
             }
             const at = now + uploadCount;
             while (uploads.length > 0 && uploads[0]! < at - 60_000) {
@@ -988,15 +989,18 @@ export function createFixtureViewSource(options: FixtureSourceOptions = {}): Vie
             }
             uploads.push(at);
             if (!(DATASET_FILE_TYPES as readonly string[]).includes(upload.type ?? '')) {
-                return refusalByCode('unsupported_file', 415);
+                return refusalByCode(VIEW_WRITE_CODES.unsupportedFile, 415);
             }
             if (upload.bytes > FIXTURE_FILE_MAX) {
                 return {
                     outcome: 'refused',
                     status: 413,
-                    code: 'file_too_large',
+                    code: VIEW_WRITE_CODES.fileTooLarge,
                     error: 'This file is larger than this dataset takes.',
-                    body: { error: 'This file is larger than this dataset takes.', code: 'file_too_large' },
+                    body: {
+                        error: 'This file is larger than this dataset takes.',
+                        code: VIEW_WRITE_CODES.fileTooLarge,
+                    },
                 };
             }
             uploadCount += 1;
@@ -1021,7 +1025,7 @@ export function createFixtureViewSource(options: FixtureSourceOptions = {}): Vie
         async exportCsv(ref, viewId, { useDraft, name }): Promise<ExportResult> {
             const table = tableOf(ref);
             const stored = viewOf(table, viewId);
-            if (stored.exportRefusal === 'too_many_rows') {
+            if (stored.exportRefusal === VIEW_WRITE_CODES.tooManyRows) {
                 return { outcome: 'too-large', tooLarge: W.exportTooLarge[0] };
             }
             const draft = useDraft === false ? undefined : table.drafts.get(viewId);

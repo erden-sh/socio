@@ -9,9 +9,11 @@ import {
     type FieldSettingsRequest,
     type InvalidWrite,
     type NewViewDefinition,
+    VIEW_READ_CODES,
     VIEW_WRITE_CODES,
     VIEW_WRITE_LIMITS,
     type ViewDiff,
+    type ViewReadCode,
     type ViewUser,
     type ViewWriteCode,
     type WriteCell,
@@ -19,8 +21,9 @@ import {
 import type { ViewDefinition, ViewField } from '@socio/shared/dataset-views/definition';
 import { cellItems } from '@socio/shared/dataset-views/format';
 
-import type { LOCAL_WRITE_CODES, Refused } from '../sync/view-source';
+import { isReadCode, LOCAL_WRITE_CODES, type Refused } from '../sync/view-source';
 
+import { READ_CODE_COPY } from './dataset-reads';
 import { conditionText } from './dataset-view';
 
 // A dataset view's writes on the phone (CB-469, CB-451), the
@@ -41,32 +44,44 @@ import { conditionText } from './dataset-view';
 
 type LocalWriteCode = (typeof LOCAL_WRITE_CODES)[keyof typeof LOCAL_WRITE_CODES];
 
-/** Every refusal's words, by code: the server's codes and the phone's own. */
+/**
+ * Every refusal's words, by code: the server's (`VIEW_WRITE_CODES`) and the phone's own. A `Record`
+ * over both, so a write code shared adds fails the app's typecheck until it is worded here.
+ */
 export const REFUSAL_COPY: Readonly<Record<ViewWriteCode | LocalWriteCode, string>> = {
-    invalid: 'Some of this can’t be saved. Check the fields marked below.',
-    read_only: 'You can read this dataset but not change it.',
-    row_gone: 'This row was deleted. Pull to refresh the view.',
-    view_conflict: 'Someone saved this view after you started changing it.',
-    cell_conflict: 'Someone changed this since you opened it.',
-    key_taken: 'A row with this key already exists. Use another.',
-    field_conflict: 'Someone changed this field’s settings since you opened them.',
-    options_in_use: 'Some rows still use the options you removed.',
-    too_many_rows: 'This view has too many rows to export. Narrow its filter, then export again.',
-    file_too_large: 'This file is larger than this dataset takes.',
-    unsupported_file: 'Datasets take images (PNG, JPEG, GIF, WebP) and PDFs.',
-    'dataspace.quota_full': 'That didn’t save. Try again.',
-    'dataspace.database_error': 'That didn’t save. Try again.',
-    network: 'Couldn’t reach the server. Check your connection and try again.',
-    rate_limited: 'Too many at once. Wait a minute, then try again.',
-    not_served: 'This server doesn’t take this change yet. Update Socio on the server to make it here.',
-    unreadable: 'The server answered with something this app can’t read. Update Socio, then try again.',
-    failed: 'That didn’t save. Try again.',
+    [VIEW_WRITE_CODES.invalid]: 'Some of this can’t be saved. Check the fields marked below.',
+    [VIEW_WRITE_CODES.readOnly]: 'You can read this dataset but not change it.',
+    [VIEW_WRITE_CODES.rowGone]: 'This row was deleted. Pull to refresh the view.',
+    [VIEW_WRITE_CODES.viewConflict]: 'Someone saved this view after you started changing it.',
+    [VIEW_WRITE_CODES.cellConflict]: 'Someone else changed this cell since you opened it.',
+    [VIEW_WRITE_CODES.keyTaken]: 'A row with this key already exists. Use another.',
+    [VIEW_WRITE_CODES.fieldConflict]: 'Someone changed this field’s settings since you opened them.',
+    [VIEW_WRITE_CODES.optionsInUse]: 'Some rows still use the options you removed.',
+    [VIEW_WRITE_CODES.tooManyRows]: 'This view has too many rows to export. Narrow its filter, then export again.',
+    [VIEW_WRITE_CODES.fileTooLarge]: 'This file is larger than this dataset takes.',
+    [VIEW_WRITE_CODES.unsupportedFile]: 'Datasets take images (PNG, JPEG, GIF, WebP) and PDFs.',
+    [VIEW_WRITE_CODES.quotaFull]: 'This workspace’s data is full. Ask your admin.',
+    [VIEW_WRITE_CODES.databaseError]: 'A value clashes with one of this table’s rules. Change it, then save again.',
+    [LOCAL_WRITE_CODES.network]: 'Couldn’t reach the server. Check your connection and try again.',
+    [LOCAL_WRITE_CODES.rateLimited]: 'Too many at once. Wait a minute, then try again.',
+    [LOCAL_WRITE_CODES.notServed]:
+        'This server doesn’t take this change yet. Update Socio on the server to make it here.',
+    [LOCAL_WRITE_CODES.unreadable]:
+        'The server answered with something this app can’t read. Update Socio, then try again.',
+    [LOCAL_WRITE_CODES.failed]: 'That didn’t save. Try again.',
 };
 
-/** The data routes' own codes a view write may meet (CB-451 step 8). */
-const DATA_REFUSALS: Readonly<Record<string, string>> = {
-    'dataspace.view_not_found': 'This view was deleted, or you no longer have access to its dataset.',
-    'dataspace.view_too_large': 'This view is too large to save. Remove some of its filters or fields.',
+const isWriteCode = (code: string): code is ViewWriteCode | LocalWriteCode => Object.hasOwn(REFUSAL_COPY, code);
+
+/**
+ * The read codes as a write meets them: a view, table or dataset gone, a body too large. Mostly
+ * the reads' words (`READ_CODE_COPY`); a few say what a write can't do.
+ */
+const WRITE_READ_COPY: Partial<Record<ViewReadCode, string>> = {
+    [VIEW_READ_CODES.viewAnalytical]: 'Analytical tables are changed on the web for now.',
+    [VIEW_READ_CODES.viewLayoutUnsupported]: 'This server can’t save this kind of view yet. Change it on the web.',
+    [VIEW_READ_CODES.viewNoRowid]:
+        'This table’s rows have nothing that tells them apart, so they can’t be changed here.',
 };
 
 const count = (n: number) => n.toLocaleString('en-US');
@@ -81,12 +96,47 @@ export function refusalCopy(refused: Pick<Refused, 'code' | 'body' | 'retryAfter
     ) {
         return `This view has ${count(body.rows)} rows; an export takes at most ${count(body.limit)}. Narrow its filter, then export again.`;
     }
-    if (refused.code === 'rate_limited' && refused.retryAfterSeconds !== undefined && refused.retryAfterSeconds > 0) {
+    if (
+        refused.code === LOCAL_WRITE_CODES.rateLimited &&
+        refused.retryAfterSeconds !== undefined &&
+        refused.retryAfterSeconds > 0
+    ) {
         const seconds = Math.ceil(refused.retryAfterSeconds);
         return `Too many at once. Try again in ${seconds} ${seconds === 1 ? 'second' : 'seconds'}.`;
     }
-    return REFUSAL_COPY[refused.code as ViewWriteCode] ?? DATA_REFUSALS[refused.code] ?? REFUSAL_COPY.failed;
+    if (isWriteCode(refused.code)) {
+        return REFUSAL_COPY[refused.code];
+    }
+    if (isReadCode(refused.code)) {
+        return WRITE_READ_COPY[refused.code] ?? READ_CODE_COPY[refused.code];
+    }
+    return REFUSAL_COPY.failed;
 }
+
+/**
+ * Why a new row wasn't added. `replay`: an earlier Save of this form got no clear answer, so this
+ * one sent the same `createId` again; then `row_gone` is the row that Save made, deleted since
+ * (the form takes a new `createId`, so Save adds it again), and `key_taken` may be that row itself.
+ */
+export function newRowRefusalCopy(
+    refused: Pick<Refused, 'code' | 'body' | 'retryAfterSeconds'>,
+    replay: boolean,
+): string {
+    if (replay && refused.code === VIEW_WRITE_CODES.rowGone) {
+        return 'Your row was added, then someone deleted it. Save to add it again.';
+    }
+    if (replay && refused.code === VIEW_WRITE_CODES.keyTaken) {
+        return 'A row with this key already exists. It may be the one you just saved: check the view before you save again.';
+    }
+    if (refused.code === LOCAL_WRITE_CODES.network) {
+        return `${REFUSAL_COPY.network} Your row isn’t saved yet; Save sends it again, once.`;
+    }
+    return refusalCopy(refused);
+}
+
+/** Whether a Save got no clear answer, so the server may have added the row: the next Save is a replay. */
+export const mayHaveSaved = (refused: Pick<Refused, 'status' | 'code'>) =>
+    refused.status === null || refused.status >= 500 || refused.code === LOCAL_WRITE_CODES.unreadable;
 
 /** `options_in_use`'s question: which options, and how many rows hold each. */
 export function optionsInUseCopy(inUse: readonly { label: string; rows: number }[]): {
@@ -553,13 +603,23 @@ export function personRows(
         if (!matches(name)) {
             continue;
         }
-        const inactive = person === undefined;
+        // Not offered by the directory: deactivated (`active: false` from the lookup), or an id
+        // the lookup left out ("Unknown person"). Someone the lookup calls active (a socio) is kept
+        // as chosen, without a note.
+        const note =
+            person !== undefined
+                ? null
+                : user === undefined
+                  ? 'Not in this workspace'
+                  : user.active
+                    ? null
+                    : 'Deactivated';
         rows.push({
             id,
             name,
             chosen: true,
-            muted: inactive,
-            ...(inactive ? { note: user === undefined ? 'Not in this workspace' : 'Deactivated' } : {}),
+            muted: person === undefined,
+            ...(note === null ? {} : { note }),
         });
     }
     for (const person of directory) {

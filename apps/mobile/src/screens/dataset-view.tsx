@@ -2,14 +2,15 @@ import { type StaticScreenProps, useNavigation } from '@react-navigation/native'
 import { useEffect, useRef, useState } from 'react';
 import { Alert, View } from 'react-native';
 
-import type {
-    ViewConflict,
-    ViewFile,
-    ViewRow,
-    ViewRowsPage,
-    ViewUser,
-    WriteCell,
-    RowWritten,
+import {
+    type RowWritten,
+    VIEW_WRITE_CODES,
+    type ViewConflict,
+    type ViewFile,
+    type ViewRow,
+    type ViewRowsPage,
+    type ViewUser,
+    type WriteCell,
 } from '@socio/shared/dataset-views/contract';
 import type { CalendarMode, ViewDefinition, ViewLayout } from '@socio/shared/dataset-views/definition';
 import { cellItems, formatCell } from '@socio/shared/dataset-views/format';
@@ -21,7 +22,9 @@ import { useNativeBar } from '../navigation/native-bar';
 import { datasetFieldsAction, datasetNewRowAction } from '../navigation/tabs';
 import { shareCsv } from '../platform/share-file';
 import {
+    datasetWebPath,
     footerLine,
+    OPEN_ON_WEB,
     pageMore,
     type PageMore,
     readErrorCopy,
@@ -36,6 +39,7 @@ import {
     columnValue,
     daysOf,
     firstRequest,
+    layoutIcon,
     moveTargets,
     openView,
     phoneCalendarOpening,
@@ -76,6 +80,7 @@ import {
 import { useDatasetUpload, useKnownPeople, usePeople } from './dataset-pickers';
 import { type EditState, type OptionsTab, OptionsSheetBody, RecordSheetBody, ViewsSheetBody } from './dataset-sheets';
 import { datasetFormat, useViewReader, useViewSource } from './dataset-source';
+import { useOpenLink } from './open-link';
 import { useRouteSheet } from './route-sheet';
 import { StatusBanners } from './shell-parts';
 
@@ -164,6 +169,7 @@ function DatasetView({ params }: { params: Params }) {
     const [exporting, setExporting] = useState(false);
     const [notice, setNotice] = useState<string | null>(null);
     const people = usePeople(source, wantPeople);
+    const openLink = useOpenLink();
     const uploads = useDatasetUpload(source, datasetId);
 
     // Back from New row or the field settings: the view reconciled with what changed.
@@ -325,7 +331,7 @@ function DatasetView({ params }: { params: Params }) {
             setEdit({ kind: 'idle' });
             Alert.alert('Not saved', message);
         }
-        if (result.code === 'row_gone') {
+        if (result.code === VIEW_WRITE_CODES.rowGone) {
             void reader?.open();
         }
     };
@@ -668,6 +674,13 @@ function DatasetView({ params }: { params: Params }) {
                     <EmptyState
                         headline={unavailableCopy(read.unavailable, view?.layout ?? 'table').headline}
                         line={unavailableCopy(read.unavailable, view?.layout ?? 'table').line}
+                        tile={{ tone: DATA.tone, icon: layoutIcon(view?.layout ?? 'table') }}
+                        action={{
+                            label: OPEN_ON_WEB,
+                            variant: 'primary',
+                            onPress: () => openLink(datasetWebPath(datasetId)),
+                            testID: 'dataset-view-open-web',
+                        }}
                         testID="dataset-view-unavailable"
                     />
                 ) : opened === null || shownPage === null || list === null || view === null ? (
@@ -799,6 +812,7 @@ function DatasetView({ params }: { params: Params }) {
                         />
                         <PageFooter
                             rows={shownPage.rows.length}
+                            total={shownPage.total}
                             truncated={shownPage.truncated}
                             more={pageMore(read)}
                             onMore={() => void reader?.more()}
@@ -831,7 +845,7 @@ async function exportAndShare(source: ViewSource, ref: TableRef, viewId: string,
 
 /** A 400's first problem, which names the value's trouble ("…is not an option of Status."). */
 function problemLine(refused: Refused): string | null {
-    if (refused.code !== 'invalid') {
+    if (refused.code !== VIEW_WRITE_CODES.invalid) {
         return null;
     }
     const problems = (refused.body as { problems?: unknown } | null)?.problems;
@@ -1002,12 +1016,19 @@ function BoardMoves(props: {
 }
 
 /** Under the rows: how many show, and the next page's button (what a scroll near the end reads too). */
-function PageFooter(props: { rows: number; truncated: boolean; more: PageMore; onMore: () => void }) {
+function PageFooter(props: {
+    rows: number;
+    /** The first page's count of every matching row, when the server sent one. */
+    total: number | undefined;
+    truncated: boolean;
+    more: PageMore;
+    onMore: () => void;
+}) {
     const { more } = props;
     return (
         <View className="items-center gap-2" testID="dataset-view-footer">
             <Text variant="footnote" tone="muted" className="text-center" testID="dataset-view-count">
-                {footerLine(props.rows, props.truncated, more)}
+                {footerLine(props.rows, props.truncated, more, props.total)}
             </Text>
             {more === 'more' || more === 'failed' ? (
                 <Button
