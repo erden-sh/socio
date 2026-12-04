@@ -157,8 +157,13 @@ describe('the menu and who a quote names', () => {
     const room = { view, me: 'u-ada' };
 
     it('offers Reply first, with its symbol on iOS, only when asked', () => {
-        expect(messageMenu(null).map((action) => action.name)).toEqual(['copy', 'share']);
-        expect(messageMenu(null, true).map((action) => action.label)).toEqual(['Reply', 'Copy', 'Share']);
+        expect(messageMenu(null).map((action) => action.name)).toEqual(['copy', 'select-text', 'share']);
+        expect(messageMenu(null, true).map((action) => action.label)).toEqual([
+            'Reply',
+            'Copy',
+            'Select text',
+            'Share',
+        ]);
         expect(MENU_SYMBOLS[REPLY.name]).toBe('arrowshape.turn.up.left');
         expect(nativeMenuItems([REPLY], 'ios')[0]).toMatchObject({ id: 'reply', image: 'arrowshape.turn.up.left' });
         expect(nativeMenuItems([REPLY], 'android')[0]).toEqual({ id: 'reply', title: 'Reply' });

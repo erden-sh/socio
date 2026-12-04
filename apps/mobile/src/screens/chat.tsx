@@ -76,6 +76,7 @@ import {
     messageRowActions,
     notSaved,
     reactionOf,
+    SELECT_TEXT,
 } from '../chat/long-press';
 import { holdsLink } from '../chat/markdown-links';
 import { modelPickerView } from '../chat/model-picker';
@@ -172,6 +173,8 @@ import { PageContextBanner, usePageChatContext, usePageRefreshAfterTurn } from '
 import { useReplyReports } from './reply-report';
 import { RoomComposer } from './room-composer';
 import { OthersBubbleView, RoomBar, RoomNote, SpeakerLine, useRoomFailures } from './room-parts';
+import { useRouteSheet } from './route-sheet';
+import { selectTextSheet } from './select-text';
 import { StatusBanners } from './shell-parts';
 import { useShownChats } from './shown-chats';
 import { RunNote, TraceDisclosure } from './turn-disclosure';
@@ -789,6 +792,9 @@ function Transcript({
     const toggle = (row: UserRow | ReplyRow, kind: ReactionKind, on: boolean) => {
         reports.press(row.id, socioOf(row), kind, on);
     };
+    // Select text (a TestFlight report, 2026-12-03): the message's words in a sheet where any part can be selected.
+    const [selecting, setSelecting] = useState<string | null>(null);
+    useRouteSheet(selecting === null ? null : selectTextSheet(selecting), () => setSelecting(null));
     const onMessageAction = (row: UserRow | ReplyRow, name: string) => {
         const kind = reactionOf(name);
         if (kind !== null) {
@@ -796,6 +802,8 @@ function Transcript({
             toggle(row, kind, button?.on === true);
         } else if (name === 'copy') {
             Clipboard.setStringAsync(row.text).catch(() => {});
+        } else if (name === SELECT_TEXT.name) {
+            setSelecting(row.text);
         } else if (name === 'share') {
             Share.share({ message: row.text }).catch(() => {});
         } else if (name === 'reply') {

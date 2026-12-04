@@ -9,8 +9,9 @@ import type { ReactionButton } from './reactions';
 // The long-press menus, each also the row's
 // accessibility actions, so VoiceOver and TalkBack reach every item without
 // the gesture:
-// - a message: Reply where it can be quoted (CB-571, quote-reply.ts), Copy
-//   and Share (React Native's), and on a socio's stored
+// - a message: Reply where it can be quoted (CB-571, quote-reply.ts), Copy,
+//   Select text (its words in a sheet where the system's selection picks any
+//   part, select-text.ts) and Share (React Native's), and on a socio's stored
 //   reply its four reactions, each a toggle; the row under every message
 //   (`messageRowActions`) shows Copy and the reactions as buttons, as the web;
 // - a private chat's row: Rename, Archive (an undo toast, no confirm, as
@@ -22,7 +23,7 @@ import type { ReactionButton } from './reactions';
 // No React Native here: tests/chat runs it under Node.
 
 export interface MenuAction {
-    /** Its accessibility action's name: `reply`, `copy`, `share`, `react:up`, `rename`, `archive`, `delete`. */
+    /** Its accessibility action's name: `reply`, `copy`, `select-text`, `share`, `react:up`, `rename`, `archive`, `delete`. */
     readonly name: string;
     readonly label: string;
     readonly destructive?: boolean;
@@ -37,6 +38,8 @@ export interface MenuAction {
 /** Quote-reply (CB-571, quote-reply.ts): the message quoted above the composer. */
 export const REPLY: MenuAction = { name: 'reply', label: 'Reply' };
 export const COPY: MenuAction = { name: 'copy', label: 'Copy' };
+/** The message's words in a sheet where the system's selection works, to copy any part (a TestFlight report, 2026-12-03). */
+export const SELECT_TEXT: MenuAction = { name: 'select-text', label: 'Select text' };
 export const SHARE: MenuAction = { name: 'share', label: 'Share' };
 export const RENAME: MenuAction = { name: 'rename', label: 'Rename' };
 export const ARCHIVE: MenuAction = { name: 'archive', label: 'Archive' };
@@ -62,11 +65,12 @@ export const deleteSentence = (title: string) => `This will delete â€œ${title}â€
 
 const REACT = 'react:';
 
-/** A message's menu: Reply where it can be quoted (CB-571), Copy and Share, and a stored reply's reactions. */
+/** A message's menu: Reply where it can be quoted (CB-571), Copy, Select text and Share, and a stored reply's reactions. */
 export function messageMenu(reactions: readonly ReactionButton[] | null, reply = false): MenuAction[] {
     return [
         ...(reply ? [REPLY] : []),
         COPY,
+        SELECT_TEXT,
         SHARE,
         ...(reactions ?? []).map((button) => ({
             name: `${REACT}${button.kind}`,
