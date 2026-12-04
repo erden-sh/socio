@@ -32,12 +32,15 @@ export function CellConflictDialog({
     files,
     onKeepMine,
     onKeepTheirs,
+    onCloseAutoFocus,
 }: {
     clash: CellClash | undefined;
     users: Record<string, ViewUser>;
     files: Record<string, ViewFile>;
     onKeepMine: () => void;
     onKeepTheirs: () => void;
+    /** Where the focus goes when the dialog closes (the trigger, by default). */
+    onCloseAutoFocus?: (event: Event) => void;
 }) {
     const { t } = useTranslation(['dataspace.views']);
     const text = useCellText({ ...users, ...clash?.conflict.users }, { ...files, ...clash?.conflict.files });
@@ -47,7 +50,7 @@ export function CellConflictDialog({
     };
     return (
         <Dialog open={!!clash} onOpenChange={(open) => !open && onKeepTheirs()}>
-            <DialogContent data-slot="cell-conflict">
+            <DialogContent data-slot="cell-conflict" onCloseAutoFocus={onCloseAutoFocus}>
                 <DialogHeader>
                     <DialogTitle>{t('dataspace.views:edit.conflict.title')}</DialogTitle>
                     <DialogDescription>

@@ -158,6 +158,8 @@ interface Rows {
     by?: ViewDefinition;
     /** A board's columns' next cursors, by `columnId`. */
     columns?: Record<string, string | null>;
+    /** Each row's values as the server read them, before edits still out are laid over them. */
+    read: Record<string, ViewRow['values']>;
 }
 
 /** Where a calendar is: the range it shows and a day in it. */
@@ -335,6 +337,10 @@ export const TableView = onDemand(
         const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
         // Cell edits someone beat, the first one shown.
         const [clashes, setClashes] = useState<CellClash[]>([]);
+        // The row of the conflict last asked about, and the view it is drawn in: closing the
+        // question gives the focus back to that row's entry or card, wherever it is drawn now.
+        const clashKey = useRef<string>(undefined);
+        const viewRoot = useRef<HTMLElement>(null);
         const [addingRow, setAddingRow] = useState(false);
         const [exporting, setExporting] = useState(false);
         // What a screen reader hears of a row write (saved, beaten): a toast says the failures.
@@ -529,6 +535,7 @@ export const TableView = onDemand(
                 // out, keep what is on screen: the read can't undo them.
                 setRows((before) => {
                     const onScreen = new Map((before?.rows ?? []).map((r) => [r.key, r]));
+                    const readValues = Object.fromEntries(read.rows.map((r) => [r.key, r.values]));
                     const newer = (key: string) => (answeredAt.current.get(key) ?? 0) > since;
                     const rowsRead = read.rows
                         .filter((r) => !(goneRows.current.has(r.key) && newer(r.key)))
@@ -558,6 +565,7 @@ export const TableView = onDemand(
                             },
                             rows: [...before.rows, ...rowsRead.filter((r) => !known.has(r.key))],
                             columns: { ...before.columns, [columnId(group)]: read.next },
+                            read: { ...readValues, ...before.read },
                         };
                     }
                     return cursor && before
@@ -571,10 +579,12 @@ export const TableView = onDemand(
                                   files: { ...before.page.files, ...read.files },
                               },
                               rows: [...before.rows, ...rowsRead],
+                              read: { ...before.read, ...readValues },
                           }
                         : {
                               page: read,
                               rows: rowsRead,
+                              read: readValues,
                               layout,
                               by: def,
                               ...(read.groups && layout === 'board'
@@ -1250,8 +1260,16 @@ export const TableView = onDemand(
                 : !list.table.hasKey
                   ? t('dataspace.views:edit.no-key')
                   : undefined;
+        if (clashes[0]) {
+            clashKey.current = clashes[0].conflict.row.key;
+        }
         return (
-            <section className="grid gap-3" data-slot="table-view" aria-label={t('dataspace.views:label', { table })}>
+            <section
+                ref={viewRoot}
+                className="grid gap-3"
+                data-slot="table-view"
+                aria-label={t('dataspace.views:label', { table })}
+            >
                 <ViewSwitcher
                     views={list.views}
                     current={viewId}
@@ -1425,6 +1443,7 @@ export const TableView = onDemand(
                         groups={rows?.page.groups ?? []}
                         columnNext={rows?.columns ?? {}}
                         sumField={sumField}
+                        read={rows?.read ?? {}}
                         loading={loading}
                         onLoadColumn={(key, cursor) => void readRows(viewId, cursor, undefined, key)}
                     />
@@ -1526,6 +1545,17 @@ export const TableView = onDemand(
                     files={rows?.page.files ?? {}}
                     onKeepMine={keepMine}
                     onKeepTheirs={keepTheirs}
+                    onCloseAutoFocus={(event) => {
+                        const entry = clashKey.current
+                            ? viewRoot.current?.querySelector<HTMLElement>(
+                                  `[data-key="${CSS.escape(clashKey.current)}"] [data-part="open"]`,
+                              )
+                            : undefined;
+                        if (entry) {
+                            event.preventDefault();
+                            entry.focus();
+                        }
+                    }}
                 />
                 {writable && (
                     <NewRowDialog

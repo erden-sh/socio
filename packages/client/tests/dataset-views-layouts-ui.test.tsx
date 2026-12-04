@@ -110,7 +110,7 @@ const written = (r: ViewRow): RowWritten => ({ schema: 1, row: r, users: {}, fil
 let root: Root;
 let host: HTMLElement;
 let calls: Array<{ method: string; path: string; body?: Record<string, unknown> }>;
-let replies: Record<string, Array<{ status: number; body: unknown }>>;
+let replies: Record<string, Array<{ status: number; body: unknown; hold?: Promise<void> }>>;
 
 const BASE = '/api/data/datasets/d1/tables/deals';
 const ROWS = `POST ${BASE}/views/v1/rows`;
@@ -141,6 +141,7 @@ function stub(def: ViewDefinition, first: ViewRowsPage, list: Partial<ViewListRe
         calls.push({ method, path: url.pathname, ...(init?.body ? { body: JSON.parse(String(init.body)) } : {}) });
         const queue = replies[`${method} ${url.pathname}`];
         const reply = (queue && queue.length > 1 ? queue.shift() : queue?.[0]) ?? { status: 200, body: { ok: true } };
+        await reply.hold;
         return new Response(JSON.stringify(reply.body), {
             status: reply.status,
             headers: { 'Content-Type': 'application/json' },
@@ -474,7 +475,12 @@ it('puts a beaten move where the server has it and asks; a refused one goes back
     // The card is where the server has it: in a folded column, not in Won.
     expect(cardsIn('won')).toEqual(['"k3"']);
     expect(cardsIn('open')).toEqual(['"k2"']);
+    // …and that column opens to show it.
+    expect(column('lost').hasAttribute('data-folded')).toBe(false);
+    expect(cardsIn('lost')).toContain('"k1"');
     click(button('Keep theirs')!);
+    await until(() => !document.querySelector('[data-slot="cell-conflict"]'), 'the dialog closed');
+    await until(() => document.activeElement?.closest('li')?.getAttribute('data-key') === '"k1"', 'the focus back');
 
     replies[`PATCH ${rowPath(2)}`] = [{ status: 403, body: { error: 'Read only.', code: 'read_only' } }];
     click(button('Move Deal 2 to another column')!);
@@ -617,6 +623,35 @@ it('changes a column’s sum by a card’s edited amount, before and after it mo
     await settle();
     expect(total('open')).toBe('Sum of Amount: $5.00');
     expect(total('won')).toBe('Sum of Amount: $5.00');
+});
+
+it('keeps a column’s sum right when the board is read again while an amount edit is out', async () => {
+    let release = () => {};
+    const hold = new Promise<void>((resolve) => (release = resolve));
+    await open(boardView, boardPage(), 'view-board');
+    replies[`PATCH ${rowPath(1)}`] = [{ status: 200, body: written(row(1, { amount: 200 })), hold }];
+    click(host.querySelector('[data-key=\'"k1"\'] [data-part="open"]')!);
+    await until(() => !!document.querySelector('[data-slot="row-detail"]'), 'the row');
+    const detail = document.querySelector('[data-slot="row-detail"]')!;
+    click(button('Edit Amount', detail)!);
+    const input = detail.querySelector<HTMLInputElement>('[data-slot="cell-editor"] input')!;
+    act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '2');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    key(input, 'Enter');
+    await until(() => patches().length === 1, 'the edit sent');
+    expect(patches()[0]!.body).toEqual({ schema: 1, field: 'amount', from: 100, to: 200 });
+    const total = () => column('open').querySelector('[data-part="column-total"]')!.textContent;
+    await until(() => total() === 'Sum of Amount: $7.00', 'the sum shown at once');
+    // Read again before the edit is answered: the server's sum and row have the amount it had.
+    act(() => root.render(<TableView datasetId="d1" table="deals" refreshed={1} />));
+    await until(() => reads().length === 2, 'the board again');
+    await settle();
+    expect(total()).toBe('Sum of Amount: $7.00');
+    release();
+    await settle();
+    expect(total()).toBe('Sum of Amount: $7.00');
 });
 
 it('orders a checkbox board’s columns as true and false only', async () => {

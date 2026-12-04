@@ -54,6 +54,7 @@ export function BoardView({
     groups,
     columnNext,
     sumField,
+    read,
     loading,
     onLoadColumn,
     ...props
@@ -65,6 +66,8 @@ export function BoardView({
     columnNext: Record<string, string | null>;
     /** The field summed per column, when the view sums one. */
     sumField?: FieldDisplay;
+    /** Each row's values as the server read them, with the sums (edits still out not laid over). */
+    read: Record<string, ViewRow['values']>;
     loading: boolean;
     onLoadColumn: (key: string | null, cursor?: string) => void;
 }) {
@@ -91,8 +94,15 @@ export function BoardView({
         if (card && (!active || active === document.body || active === card)) {
             card.focus();
         }
-        // Kept until the move is answered and the board's reads are in.
-        if (card && !loading && !props.editing?.pending.has(cellId(key, groupField.field))) {
+        // Kept until the move is answered, the board's reads are in and the card has the focus,
+        // or the person has put it elsewhere: a conflict's dialog closing gives it back to the card.
+        const elsewhere = !!active && active !== document.body && active !== card && !active.closest('[role="dialog"]');
+        if (
+            card &&
+            !loading &&
+            !props.editing?.pending.has(cellId(key, groupField.field)) &&
+            (document.activeElement === card || elsewhere)
+        ) {
             refocus.current = undefined;
         }
     });
@@ -118,16 +128,10 @@ export function BoardView({
     });
     const canMove = !!props.editing?.canEdit(groupField);
     const at = (row: ViewRow) => boardColumnKey(groupField, row.values[groupField.field]);
-    // Each loaded card's summed value as it was read, for the sums the server read with it:
-    // an edit of the value, or a move, changes the totals by what it changed. Kept per board read.
-    const amount = (row: ViewRow) => (sumField ? (cellNumber(row.values[sumField.field]) ?? 0) : 0);
-    const readAmounts = useRef<{ groups: readonly ViewGroup[]; field?: string; byKey: Map<string, number> }>({
-        groups,
-        byKey: new Map(),
-    });
-    if (readAmounts.current.groups !== groups || readAmounts.current.field !== sumField?.field) {
-        readAmounts.current = { groups, field: sumField?.field, byKey: new Map() };
-    }
+    // Each loaded card's summed value as the server read it, with the sums: an edit of the value,
+    // or a move, changes the totals by what it changed.
+    const amount = (values: ViewRow['values'] | undefined) =>
+        sumField && values ? (cellNumber(values[sumField.field]) ?? 0) : 0;
     const name = (g: ViewGroup) => columnLabel(groupField, g.key, g.label);
     const move = (row: ViewRow, to: ViewGroup, fromKeyboard: boolean) => {
         const from = row.values[groupField.field] ?? null;
@@ -145,11 +149,23 @@ export function BoardView({
     // A card shows once, in the column its value now names (moved ones at once).
     const seen = new Set<string>();
     const cards = props.rows.filter((row) => !seen.has(row.key) && !!seen.add(row.key));
-    for (const row of cards) {
-        if (!readAmounts.current.byKey.has(row.key)) {
-            readAmounts.current.byKey.set(row.key, amount(row));
+    // A card moved since the board was read (by the person, or put back where the server has it
+    // after a conflict) opens the folded column it is in, so it never leaves the board.
+    const hiddenMove = cards.find((row) => {
+        const now = at(row);
+        return (
+            row.group !== undefined &&
+            row.group !== now &&
+            !unfolded.has(columnId(now)) &&
+            !!groups.find((g) => g.key === now)?.folded
+        );
+    });
+    const hiddenColumn = hiddenMove ? columnId(at(hiddenMove)) : undefined;
+    useEffect(() => {
+        if (hiddenColumn) {
+            setUnfolded((before) => (before.has(hiddenColumn) ? before : new Set(before).add(hiddenColumn)));
         }
-    }
+    }, [hiddenColumn]);
     const drop = (event: DragEvent, to: ViewGroup) => {
         event.preventDefault();
         setOver(undefined);
@@ -179,16 +195,16 @@ export function BoardView({
                 const changed = cards.reduce(
                     (delta, row) =>
                         delta +
-                        (at(row) === g.key ? amount(row) : 0) -
-                        (row.group === g.key ? (readAmounts.current.byKey.get(row.key) ?? 0) : 0),
+                        (at(row) === g.key ? amount(row.values) : 0) -
+                        (row.group === g.key ? amount(read[row.key] ?? row.values) : 0),
                     0,
                 );
-                const read = sumField ? g.totals?.[sumField.field] : undefined;
+                const summed = sumField ? g.totals?.[sumField.field] : undefined;
                 const total =
                     sumField && g.totals && sumField.field in g.totals
                         ? changed !== 0
-                            ? (typeof read === 'number' ? read : 0) + changed
-                            : read
+                            ? (typeof summed === 'number' ? summed : 0) + changed
+                            : summed
                         : undefined;
                 const next = columnNext[id] ?? null;
                 const heading = `board-column-${index}`;
