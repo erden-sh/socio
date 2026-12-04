@@ -23,15 +23,23 @@ name: spaces-attention
     visible:
       id: '(spaces|space|page)-screen'
     timeout: 30000
-- runFlow:
-    when:
+# The kept Space can draw a moment after the tab's list: give it that moment.
+- extendedWaitUntil:
+    visible:
+      id: '(space|page)-screen'
+    timeout: 5000
+    optional: true
+- repeat:
+    while:
       visible:
         id: '(space|page)-screen'
+    times: 3
     commands:
       - runFlow:
           file: common/tab.yaml
           env:
             TAB: Spaces
+      - waitForAnimationToEnd
 - extendedWaitUntil:
     notVisible:
       id: '(space|page)-screen'
