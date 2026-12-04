@@ -239,6 +239,73 @@ describe('charts', () => {
         expect(swatch.style.strokeDasharray).toBe(compared.style.strokeDasharray);
     });
 
+    it('keeps the tooltip inside a narrow chart’s visible part', () => {
+        // A phone: the chart scrolls sideways in 300px; the tooltip is 180px wide.
+        const width = (selector: string, value: number) =>
+            vi
+                .spyOn(HTMLElement.prototype, selector === 'tip' ? 'offsetWidth' : 'clientWidth', 'get')
+                .mockImplementation(function (this: HTMLElement) {
+                    return this.classList.contains(selector === 'tip' ? 'series-chart-tip' : 'series-chart')
+                        ? value
+                        : 0;
+                });
+        const spies = [width('box', 300), width('tip', 180)];
+        try {
+            const view = render(
+                <BarChart
+                    title="Net sales by month"
+                    result={salesByMonth}
+                    {...months}
+                    series={channels}
+                    comparison={{ column: 'net:previous_year', label: 'Last year' }}
+                />,
+            );
+            const svg = view.querySelector<SVGElement>('svg[data-chart="bar"]')!;
+            key(svg, 'Home');
+            for (let i = 0; i < 4; i++) {
+                key(svg, 'ArrowRight');
+            }
+            const left = parseFloat(view.querySelector<HTMLElement>('.series-chart-tip')!.style.left);
+            expect(left).toBeGreaterThanOrEqual(4);
+            expect(left + 180).toBeLessThanOrEqual(300 - 4);
+        } finally {
+            spies.forEach((spy) => spy.mockRestore());
+        }
+    });
+
+    it('keeps every stacked segment the right way up, however thin', () => {
+        const result = {
+            ...salesByMonth,
+            rows: salesByMonth.rows.slice(0, 1).map((row) => ({
+                values: { ...row.values, online: 10_000, in_store: 1, wholesale: -10_000 },
+            })),
+        };
+        // And a thin negative segment, -1, under -10,000.
+        const negative = {
+            ...result,
+            rows: [{ values: { ...result.rows[0]!.values, online: -10_000, in_store: -1 } }],
+        };
+        for (const answer of [result, negative]) {
+            const view = render(<BarChart title="Net" result={answer} {...months} series={channels} />);
+            for (const path of view.querySelectorAll('path[data-series]')) {
+                // Every segment's path starts at its base and runs straight toward its value: `M x,base V end…`.
+                const [, base, end] = /^M[^,]+,([-\d.]+)V([-\d.]+)/.exec(path.getAttribute('d')!)!.map(Number);
+                const segment = Number(path.getAttribute('data-series'));
+                const value = [
+                    answer.rows[0]!.values.online,
+                    answer.rows[0]!.values.in_store,
+                    answer.rows[0]!.values.wholesale,
+                ][segment] as number;
+                // Up (a smaller y) for positive values, down for negative ones.
+                if (value > 0) {
+                    expect(end).toBeLessThanOrEqual(base!);
+                } else {
+                    expect(end).toBeGreaterThanOrEqual(base!);
+                }
+            }
+        }
+    });
+
     it('stacks negative values below zero instead of hiding them', () => {
         const result = {
             ...salesByMonth,

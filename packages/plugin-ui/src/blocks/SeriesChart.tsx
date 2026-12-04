@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type Ref } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
 import type { ChartModel } from '@socio/shared/dashboards/blocks';
@@ -120,6 +120,18 @@ export function SeriesChart(props: PointsProps | ModelProps) {
         }
         // oxlint-disable-next-line react/exhaustive-deps -- cx follows the render; only a move scrolls.
     }, [active, block]);
+    // A block's tooltip stays inside the visible part of a chart that scrolls sideways.
+    const tip = useRef<HTMLDivElement>(null);
+    const [tipLeft, setTipLeft] = useState<number | null>(null);
+    const [scrolled, setScrolled] = useState(0);
+    useLayoutEffect(() => {
+        if (!block || active === null) {
+            setTipLeft(null);
+            return;
+        }
+        setTipLeft(placeTip(active, tip.current?.offsetWidth || 180));
+        // oxlint-disable-next-line react/exhaustive-deps -- placeTip follows the render; these move the tooltip.
+    }, [active, block, scrolled, width]);
     const { kind } = props;
     const exact = !block && props.exactNumbers;
     // Each column's values, bottom of a stack first, and the comparison.
@@ -366,7 +378,9 @@ export function SeriesChart(props: PointsProps | ModelProps) {
                                       const from = v > 0 ? up : down;
                                       const to = from + v;
                                       // A 2px gap in the surface's color between stacked segments.
-                                      const gap = from !== 0 ? (v > 0 ? -2 : 2) : 0;
+                                      // Never more than half the segment, so a thin one keeps its shape.
+                                      const room = Math.min(2, Math.abs(sy(to) - sy(from)) / 2);
+                                      const gap = from !== 0 ? (v > 0 ? -room : room) : 0;
                                       const y0 = sy(from) + gap;
                                       d =
                                           si === top || si === bottom
@@ -536,9 +550,25 @@ export function SeriesChart(props: PointsProps | ModelProps) {
         </svg>
     );
 
+    /** Where the tooltip goes: beside the column, flipped and then held inside the visible part. */
+    const placeTip = (index: number, tipWidth = 180) => {
+        const element = box.current;
+        const start = element?.scrollLeft ?? 0;
+        const end = start + (element?.clientWidth || drawn);
+        const at = cx(index);
+        const beside = at + 14 + tipWidth <= end ? at + 14 : at - 14 - tipWidth;
+        return Math.max(start + 4, Math.min(end - tipWidth - 4, beside));
+    };
     if (block) {
         return (
-            <div className="series-chart" data-variant="block" ref={box} role="group" aria-label={props.label}>
+            <div
+                className="series-chart"
+                data-variant="block"
+                ref={box}
+                role="group"
+                aria-label={props.label}
+                onScroll={(event) => setScrolled(event.currentTarget.scrollLeft)}
+            >
                 <div className="series-chart-scroll" style={{ width: drawn }}>
                     {svg}
                     {active !== null && (
@@ -548,11 +578,8 @@ export function SeriesChart(props: PointsProps | ModelProps) {
                             stacked={stacked}
                             words={props.words}
                             formatValue={props.formatValue}
-                            style={
-                                cx(active) < drawn * 0.6
-                                    ? { left: cx(active) + 14, top: margin.top }
-                                    : { right: drawn - cx(active) + 14, top: margin.top }
-                            }
+                            tipRef={tip}
+                            style={{ left: tipLeft ?? placeTip(active), top: margin.top }}
                         />
                     )}
                 </div>
@@ -661,6 +688,7 @@ function BlockTooltip({
     words,
     formatValue,
     style,
+    tipRef,
 }: {
     model: ChartModel;
     index: number;
@@ -668,10 +696,11 @@ function BlockTooltip({
     words: TooltipWords;
     formatValue: (value: number) => string;
     style: CSSProperties;
+    tipRef: Ref<HTMLDivElement>;
 }) {
     const { rows, versus } = tooltipRows(model, index, stacked, words, formatValue);
     return (
-        <div className="series-chart-tip" aria-hidden="true" style={style}>
+        <div className="series-chart-tip" aria-hidden="true" style={style} ref={tipRef}>
             <div className="tip-title">
                 <span>{model.titles[index]}</span>
                 {model.partial[index] && <span className="tip-mark">{words.partial}</span>}
