@@ -9,6 +9,7 @@ import {
     viewRoutes,
     type FieldDisplay,
     type RowWritten,
+    type ViewFile,
     type ViewUser,
     type WriteCell,
 } from '@socio/shared/dataset-views/contract';
@@ -108,6 +109,10 @@ export function NewRowDialog({
     const [touched, setTouched] = useState<ReadonlySet<string>>(new Set());
     const [failure, setFailure] = useState<string>();
     const [busy, setBusy] = useState(false);
+    // Files uploaded in this form, by id: named in their fields until the row is made.
+    const [uploaded, setUploaded] = useState<Record<string, ViewFile>>({});
+    // Uploads still out, by field: the row waits for them.
+    const [uploading, setUploading] = useState<ReadonlySet<string>>(new Set());
     // The values of a try the server hasn't settled (its answer lost or unclear): sent again as they are.
     const [unsent, setUnsent] = useState<Record<string, WriteCell>>();
     // The keys' column types, read when the form opens: a lone INTEGER key may be left out.
@@ -127,6 +132,8 @@ export function NewRowDialog({
             setProblems({});
             setFailure(undefined);
             setBusy(false);
+            setUploaded({});
+            setUploading(new Set());
             createId.current = newCreateId();
             sentAt.current = undefined;
             setExpired(false);
@@ -148,7 +155,7 @@ export function NewRowDialog({
 
     const submit = async (event: FormEvent) => {
         event.preventDefault();
-        if (busy || !keyTypes) {
+        if (busy || !keyTypes || uploading.size) {
             return;
         }
         // A try whose answer never came may have made the row: the next try sends exactly
@@ -269,8 +276,22 @@ export function NewRowDialog({
         // A try the server hasn't settled is never dropped by closing (Escape, a click outside):
         // reopened, it would be a new create id, and the row could be added twice. Only Try
         // again or Discard leave it.
-        <Dialog open={open} onOpenChange={(next) => !next && !busy && !unsent && onClose()}>
-            <DialogContent data-slot="new-row" className="sm:max-w-lg" showCloseButton={!unsent}>
+        <Dialog open={open} onOpenChange={(next) => !next && !busy && !unsent && !uploading.size && onClose()}>
+            <DialogContent
+                data-slot="new-row"
+                className="sm:max-w-lg"
+                showCloseButton={!unsent}
+                onEscapeKeyDown={(event) => {
+                    // Escape in a person picker with its list open closes the list, not the form.
+                    const target = event.target instanceof Element ? event.target : null;
+                    if (
+                        target?.getAttribute('role') === 'combobox' &&
+                        target.getAttribute('aria-expanded') === 'true'
+                    ) {
+                        event.preventDefault();
+                    }
+                }}
+            >
                 <form className="grid gap-4" noValidate onSubmit={(event) => void submit(event)}>
                     <DialogHeader>
                         <DialogTitle>{t('dataspace.views:new-row.title')}</DialogTitle>
@@ -297,6 +318,21 @@ export function NewRowDialog({
                                             : field.label
                                     }
                                     problem={problems[field.field]}
+                                    fileContext={{
+                                        datasetId,
+                                        files: uploaded,
+                                        onUploaded: (files) => setUploaded((before) => ({ ...before, ...files })),
+                                        onBusy: (out) =>
+                                            setUploading((before) => {
+                                                const next = new Set(before);
+                                                if (out) {
+                                                    next.add(field.field);
+                                                } else {
+                                                    next.delete(field.field);
+                                                }
+                                                return next;
+                                            }),
+                                    }}
                                     onDraft={(next) => {
                                         setDrafts((before) => ({ ...before, [field.field]: next }));
                                         setTouched((before) => new Set(before).add(field.field));
@@ -337,7 +373,7 @@ export function NewRowDialog({
                                 {t('dataspace.views:cancel')}
                             </Button>
                         )}
-                        <Button type="submit" disabled={busy || !keyTypes || (!!unsent && expired)}>
+                        <Button type="submit" disabled={busy || !keyTypes || !!uploading.size || (!!unsent && expired)}>
                             {unsent ? t('dataspace.views:new-row.retry') : t('dataspace.views:new-row.add')}
                         </Button>
                     </DialogFooter>

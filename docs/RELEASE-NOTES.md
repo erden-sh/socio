@@ -29,6 +29,10 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### New
+
+- **People and files in dataset views on the web (CB-451, behind the `dataset-views` dev flag).** A person or people cell, a person filter and the new-row form pick from the workspace's directory as you type, a page at a time; a deactivated person is shown as such and never offered, and an id nobody has reads "Unknown person". A file cell shows its files by name and type, images with a small picture, and opens them through the dataset's download route. Where the rows can be edited, files are added from the file picker or by dropping them, with their progress shown, and removed one by one; a file that is too large, of a type datasets don't take, or one upload too many is told by name.
+
 ## v0.62.0 (2026-12-04)
 
 Intake tokens can now put screenshots on the board cards they file, and charts use colors that people with color blindness can tell apart, in every palette. In the Socio app you can select part of a message to copy or share it. Query specs also run on analytical tables, and most of the rest prepares dataset views, which stay off for now.

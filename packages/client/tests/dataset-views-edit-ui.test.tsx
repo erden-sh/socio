@@ -260,7 +260,7 @@ it('edits each kind in the units and zone people read, and sends the value store
         'choice',
     ]);
     expect(editorOf(field('tags', { kind: 'multi_select' }))).toBe('choices');
-    expect(editorOf(field('doc', { kind: 'file' }))).toBeUndefined();
+    expect(editorOf(field('doc', { kind: 'file' }))).toBe('files');
     expect(editorOf(field('raw', { kind: 'json' }))).toBeUndefined();
     expect(editorOf(field('later', { kind: 'rating', fallback: 'number' }))).toBeUndefined();
     // A currency in cents is typed in dollars, as text kept as typed, and sent in cents.
@@ -401,7 +401,7 @@ it('keeps a number as typed, tells one that isn’t, and sends it in the units s
     await until(() => cellAt('0:2').textContent === '$12.05', 'the amount');
 });
 
-it('checks a box at once, and picks an option or an active person from a list', async () => {
+it('checks a box at once, and picks an option from a list', async () => {
     await openView();
     replies[`PATCH ${rowPath(1)}`] = [{ status: 200, body: written(row(1, { done: 1 })) }];
     act(() => cellAt('0:3').focus());
@@ -419,16 +419,13 @@ it('checks a box at once, and picks an option or an active person from a list', 
     await until(() => patches().length === 2, 'the option');
     expect(patches()[1]!.body).toMatchObject({ field: 'stage', from: 'open', to: 'won' });
 
-    // A deactivated person is never offered.
+    // A person is picked from the directory (dataset-views-people-files-ui.test.tsx): Escape
+    // with its list closed cancels, as in every editor.
     act(() => cellAt('1:4').focus());
     key(cellAt('1:4'), 'Enter');
-    const people = [...editor()!.options].map((o) => [o.textContent, o.disabled]);
-    expect(people).toEqual([
-        ['No value', false],
-        ['Ada', false],
-        ['Bob', false],
-    ]);
+    expect(editor()!.getAttribute('role')).toBe('combobox');
     key(editor()!, 'Escape');
+    expect(editor()).toBeNull();
 });
 
 it('shows a cell someone changed meanwhile, and keeps mine over it or keeps theirs', async () => {
