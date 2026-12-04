@@ -588,6 +588,37 @@ it('opens a folded column a card moves into, and keeps the card’s focus', asyn
     expect(cardsIn('lost')).toEqual(['"k1"', '"k9"']);
 });
 
+it('changes a column’s sum by a card’s edited amount, before and after it moves', async () => {
+    await open(boardView, boardPage(), 'view-board');
+    // The server's row after a title edit: someone made its amount $2.00 meanwhile.
+    replies[`PATCH ${rowPath(1)}`] = [
+        { status: 200, body: written(row(1, { title: 'Renamed', amount: 200 })) },
+        { status: 200, body: written(row(1, { title: 'Renamed', amount: 200, stage: 'won' })) },
+    ];
+    click(host.querySelector('[data-key=\'"k1"\'] [data-part="open"]')!);
+    await until(() => !!document.querySelector('[data-slot="row-detail"]'), 'the row');
+    const detail = document.querySelector('[data-slot="row-detail"]')!;
+    click(button('Edit Title', detail)!);
+    const input = detail.querySelector<HTMLInputElement>('[data-slot="cell-editor"] input')!;
+    act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Renamed');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    key(input, 'Enter');
+    const total = (key: string) => column(key).querySelector('[data-part="column-total"]')!.textContent;
+    await until(() => total('open') === 'Sum of Amount: $7.00', 'the sum with the new amount');
+    key(document.activeElement ?? document.body, 'Escape');
+    // Moved, the card takes its new amount along and leaves the amount it was read with.
+    click(button('Move Renamed to another column')!);
+    click(document.querySelector('[data-move-to=\'"won"\']')!);
+    expect(total('open')).toBe('Sum of Amount: $5.00');
+    expect(total('won')).toBe('Sum of Amount: $5.00');
+    await until(() => patches().length === 2, 'the move');
+    await settle();
+    expect(total('open')).toBe('Sum of Amount: $5.00');
+    expect(total('won')).toBe('Sum of Amount: $5.00');
+});
+
 it('orders a checkbox board’s columns as true and false only', async () => {
     const done = field('done', { kind: 'checkbox' });
     const checkbox = view({ layout: 'board', options: { groupField: 'done' } });

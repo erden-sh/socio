@@ -118,6 +118,16 @@ export function BoardView({
     });
     const canMove = !!props.editing?.canEdit(groupField);
     const at = (row: ViewRow) => boardColumnKey(groupField, row.values[groupField.field]);
+    // Each loaded card's summed value as it was read, for the sums the server read with it:
+    // an edit of the value, or a move, changes the totals by what it changed. Kept per board read.
+    const amount = (row: ViewRow) => (sumField ? (cellNumber(row.values[sumField.field]) ?? 0) : 0);
+    const readAmounts = useRef<{ groups: readonly ViewGroup[]; field?: string; byKey: Map<string, number> }>({
+        groups,
+        byKey: new Map(),
+    });
+    if (readAmounts.current.groups !== groups || readAmounts.current.field !== sumField?.field) {
+        readAmounts.current = { groups, field: sumField?.field, byKey: new Map() };
+    }
     const name = (g: ViewGroup) => columnLabel(groupField, g.key, g.label);
     const move = (row: ViewRow, to: ViewGroup, fromKeyboard: boolean) => {
         const from = row.values[groupField.field] ?? null;
@@ -135,6 +145,11 @@ export function BoardView({
     // A card shows once, in the column its value now names (moved ones at once).
     const seen = new Set<string>();
     const cards = props.rows.filter((row) => !seen.has(row.key) && !!seen.add(row.key));
+    for (const row of cards) {
+        if (!readAmounts.current.byKey.has(row.key)) {
+            readAmounts.current.byKey.set(row.key, amount(row));
+        }
+    }
     const drop = (event: DragEvent, to: ViewGroup) => {
         event.preventDefault();
         setOver(undefined);
@@ -155,21 +170,24 @@ export function BoardView({
             {groups.map((g, index) => {
                 const id = columnId(g.key);
                 const inColumn = cards.filter((row) => at(row) === g.key);
-                // The count read, with the cards moved in or out since.
-                // The count and sum read, with the cards moved in or out since (until the board is
-                // read again, a moved card keeps the column it was read in as its `group`).
+                // The count and sum read, with what changed since: a card moved in or out (until the
+                // board is read again, a card keeps the column it was read in as its `group`), or a
+                // card's summed value edited.
                 const movedIn = inColumn.filter((row) => row.group !== g.key);
                 const movedOut = cards.filter((row) => row.group === g.key && at(row) !== g.key);
                 const count = g.count + movedIn.length - movedOut.length;
-                const sum = (rows: readonly ViewRow[]) =>
-                    sumField
-                        ? rows.reduce((total, row) => total + (cellNumber(row.values[sumField.field]) ?? 0), 0)
-                        : 0;
+                const changed = cards.reduce(
+                    (delta, row) =>
+                        delta +
+                        (at(row) === g.key ? amount(row) : 0) -
+                        (row.group === g.key ? (readAmounts.current.byKey.get(row.key) ?? 0) : 0),
+                    0,
+                );
                 const read = sumField ? g.totals?.[sumField.field] : undefined;
                 const total =
                     sumField && g.totals && sumField.field in g.totals
-                        ? movedIn.length || movedOut.length
-                            ? (typeof read === 'number' ? read : 0) + sum(movedIn) - sum(movedOut)
+                        ? changed !== 0
+                            ? (typeof read === 'number' ? read : 0) + changed
                             : read
                         : undefined;
                 const next = columnNext[id] ?? null;
