@@ -834,7 +834,9 @@ export class TableViews {
      * `useDraft=false`), labels as headers, every field through `csvField`.
      * More rows than `VIEW_WRITE_LIMITS.exportRows` is `413 too_many_rows`
      * before any byte is sent; the rest is read a page at a time as the
-     * answer is taken. Audited as `export_csv` with the view's id.
+     * answer is taken, and a stream that would pass the limit (rows added
+     * while it is read) fails before it does, so it never reads as whole.
+     * Audited as `export_csv` with the view's id.
      */
     async exportCsv(
         userId: string,
@@ -884,6 +886,7 @@ export class TableViews {
         );
         const encoder = new TextEncoder();
         let started = false;
+        let sent = 0;
         const body = new ReadableStream<Uint8Array>({
             pull: async (controller) => {
                 try {
@@ -894,6 +897,14 @@ export class TableViews {
                         return;
                     }
                     const page = await this.page(read, EXPORT_PAGE_ROWS, false);
+                    sent += page.rows.length;
+                    if (sent > limit) {
+                        // Rows added since the count: an export cut here would read as whole.
+                        controller.error(
+                            new Error(`The view grew past ${counted.format(limit)} rows while it was exported.`),
+                        );
+                        return;
+                    }
                     if (page.rows.length) {
                         const lines = page.rows.map((row) =>
                             csvRow(shown.map((f) => exportCell(row.values[f.field], f, ctx))),

@@ -620,6 +620,13 @@ it('exports what the view shows through the formula guard, and refuses one past 
             413,
         );
         expect(big).toMatchObject({ code: 'too_many_rows', rows: 3, limit: 2 });
+        // Rows added after the count: the stream fails before it passes the limit.
+        limits.exportRows = 3;
+        const growing = await f.alice(`${f.routes.exportCsv('default')}?schema=1`);
+        expect(growing.status).toBe(200);
+        const more = { rows: [{ id: 10, title: 'Late' }] };
+        expect((await f.computer('/data/datasets/scratch/tables/tasks/rows', 'POST', more)).status).toBe(200);
+        await expect(growing.text()).rejects.toThrow();
     } finally {
         limits.exportRows = was;
     }
