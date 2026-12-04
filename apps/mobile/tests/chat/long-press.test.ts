@@ -81,22 +81,24 @@ describe('reactions', () => {
 });
 
 describe('long-press menus, also accessibility actions', () => {
-    it('gives a message Copy and Share, and a stored reply its reactions as toggles', () => {
-        expect(messageMenu(null).map((a) => a.label)).toEqual(['Copy', 'Share']);
+    it('gives a message Copy, Select text and Share, and a stored reply its reactions as toggles', () => {
+        expect(messageMenu(null).map((a) => a.label)).toEqual(['Copy', 'Select text', 'Share']);
         const menu = messageMenu(
             reactionButtons({ shared: false, messages: { a1: { counts: { up: 1 }, mine: ['up'] } } }, 'a1'),
         );
         expect(menu.map((a) => a.label)).toEqual([
             'Copy',
+            'Select text',
             'Share',
             'Remove “Good reply”',
             'Bad reply',
             'Try again',
             'Needs work',
         ]);
-        expect(reactionOf(menu[2]!.name)).toBe('up');
+        expect(reactionOf(menu[3]!.name)).toBe('up');
         expect(reactionOf('copy')).toBeNull();
-        expect(accessibilityActionsOf(menu)).toHaveLength(6);
+        expect(reactionOf('select-text')).toBeNull();
+        expect(accessibilityActionsOf(menu)).toHaveLength(7);
     });
 
     it('puts the action row under every message (owner, 2026-11-18): Copy, a stored reply’s reactions, the time', () => {

@@ -1,0 +1,10 @@
+# select-text.yaml's: pastes what the system's Copy took into the empty composer (a long-press
+# on the box, then the system's Paste).
+appId: ${APP_ID}
+name: select-text-paste
+---
+- tapOn:
+    id: chat-composer-input
+- longPressOn:
+    id: chat-composer-input
+- tapOn: 'Paste'

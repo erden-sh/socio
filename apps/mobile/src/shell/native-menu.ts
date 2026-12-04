@@ -31,6 +31,7 @@ export interface NativeMenuItem {
 export const MENU_SYMBOLS: Readonly<Record<string, string>> = {
     reply: 'arrowshape.turn.up.left',
     copy: 'doc.on.doc',
+    'select-text': 'selection.pin.in.out',
     share: 'square.and.arrow.up',
     'react:up': 'hand.thumbsup',
     'react:down': 'hand.thumbsdown',
