@@ -30,6 +30,11 @@ export const VIEW_READ_LIMITS = {
     maxRows: 500,
     /** Cards a board column reads per page. */
     boardRows: 50,
+    /**
+     * Visible board columns a board's first page fills with cards; later
+     * ones come folded, with their count and first cursor (`group`).
+     */
+    boardColumns: 20,
     galleryRows: 60,
     /** Rows a grouped list fills from the top before later groups start folded. */
     groupFillRows: 200,

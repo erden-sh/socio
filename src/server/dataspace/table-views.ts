@@ -29,7 +29,14 @@
  *   as the person, through `csvField`'s formula guard, at most
  *   `VIEW_WRITE_LIMITS.exportRows`.
  *
- * Only the table layout reads rows here; other layouts are later steps.
+ * - **Layouts** (build step 10): a table, a list and a gallery read
+ *   pages as above, and a date-ordered one opens at today (`around`,
+ *   `opensAt`). A board's first page sends every column (its group
+ *   field's options, in `options.columns` order) with its count, its
+ *   totals and its own cursor, and fills the first visible columns; then
+ *   each column pages alone (`group`). A board's "Move to" is a cell
+ *   edit. A calendar reads the rows of one range (`range`, dates in the
+ *   viewer's zone, as filters read them) whose dates meet it.
  */
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 
@@ -37,7 +44,7 @@ import { DataError } from '@socio/foundation/dataspace/data-error';
 import type { CellValue, ColumnInfo, QueryResult, TableInfo } from '@socio/shared/data-types';
 import { baseColumnType, NUMBER_KINDS, type FieldKind, type FieldSetting } from '@socio/shared/dataset-query/kinds';
 import type { SpecResult } from '@socio/shared/dataset-query/result';
-import type { FilterNode, QueryMeasure, QuerySpec, SpecProblem } from '@socio/shared/dataset-query/spec';
+import type { FilterNode, QueryMeasure, QuerySort, QuerySpec, SpecProblem } from '@socio/shared/dataset-query/spec';
 import { QUERY_SPEC_LIMITS, specPath } from '@socio/shared/dataset-query/spec';
 import {
     cellEditRequest,
@@ -45,6 +52,7 @@ import {
     rowCreateRequest,
     rowLookupRequest,
     rowsLimit,
+    spanReadProblems,
     VIEW_READ_LIMITS,
     VIEW_WRITE_CODES,
     VIEW_WRITE_LIMITS,
@@ -56,6 +64,7 @@ import {
     viewSaveRequest,
     type Cell,
     type CellConflict,
+    type DateSpan,
     type ExportTooLarge,
     type FieldDisplay,
     type InvalidWrite,
@@ -78,6 +87,7 @@ import {
     type WriteRefusal,
 } from '@socio/shared/dataset-views/contract';
 import {
+    VIEW_LAYOUTS,
     VIEW_TOTAL_OPS,
     viewDefinition,
     viewDefinitionProblems,
@@ -85,7 +95,7 @@ import {
     type ViewQuery,
 } from '@socio/shared/dataset-views/definition';
 import { cellItems, UNKNOWN_OPTION } from '@socio/shared/dataset-views/format';
-import { resolveCompact, visibleFields } from '@socio/shared/dataset-views/presentation';
+import { boardColumns, resolveCompact, visibleFields } from '@socio/shared/dataset-views/presentation';
 import {
     answerSchema,
     DATASET_VIEWS_SCHEMA,
@@ -204,8 +214,27 @@ const under = (prefix: string, problems: SpecProblem[]) =>
 
 const notFound = () => new DataError('View not found.', 404, 'dataspace.view_not_found');
 
-/** The layouts this server reads rows for and saves (`ViewListResponse.layouts`). */
-const SERVED_LAYOUTS: readonly string[] = ['table'];
+/** The layouts this server reads rows for and saves (`ViewListResponse.layouts`): every one of schema 1. */
+const SERVED_LAYOUTS: readonly string[] = VIEW_LAYOUTS;
+/** What a board groups by, a calendar draws from and a gallery's cover is. */
+const BOARD_KINDS: readonly string[] = ['select', 'person', 'checkbox'];
+const CALENDAR_KINDS: readonly string[] = ['date', 'datetime'];
+const COVER_KINDS: readonly string[] = ['file'];
+/** The layouts a date-ordered view opens at today in (section 5.2). */
+const OPENS_AT_TODAY: readonly string[] = ['table', 'list', 'gallery'];
+
+/** A layout option that names a field, and what that field must be. */
+const LAYOUT_FIELDS = {
+    groupField: {
+        layouts: ['board'],
+        kinds: BOARD_KINDS,
+        what: 'a board groups by a select, person or checkbox field',
+    },
+    dateField: { layouts: ['calendar'], kinds: CALENDAR_KINDS, what: 'a calendar reads a date or a date and time' },
+    endField: { layouts: ['calendar'], kinds: CALENDAR_KINDS, what: 'a calendar’s end is a date or a date and time' },
+    cardCover: { layouts: ['gallery'], kinds: COVER_KINDS, what: 'a gallery’s cover is a file field' },
+} as const;
+type LayoutField = keyof typeof LAYOUT_FIELDS;
 /** `400 dataspace.view_layout_unsupported`: a layout read or saved that a later release serves. */
 const layoutUnsupported = (layout: string) =>
     new ViewRefusal(400, {
@@ -291,6 +320,37 @@ function freeName(base: string, query: ViewQuery): string {
         name = `${base}_${i}`;
     }
     return name;
+}
+
+/** A view's column totals as measures, named clear of the query's groupings. */
+function totalMeasures(totals: ReadonlyArray<[string, string]>, query: ViewQuery) {
+    const names = totals.map((_, i) => freeName(`t${i}`, query));
+    const measures: QueryMeasure[] = totals.map(([field, op], i) => {
+        const name = names[i]!;
+        const where = (o: 'is_empty' | 'is_not_empty'): FilterNode => ({ field, op: o });
+        return op === 'count'
+            ? { name, op: 'count' }
+            : op === 'filled'
+              ? { name, op: 'count', where: where('is_not_empty') }
+              : op === 'empty'
+                ? { name, op: 'count', where: where('is_empty') }
+                : { name, op: op as 'sum' | 'avg' | 'min' | 'max', field };
+    });
+    return { names, measures };
+}
+
+/** Totals by field from their measures' values: a count of no rows is 0, any other total of none is empty. */
+function totalCells(
+    totals: ReadonlyArray<[string, string]>,
+    names: readonly string[],
+    values: Record<string, unknown> | undefined,
+): Record<string, Cell> {
+    return Object.fromEntries(
+        totals.map(([field, op], i) => {
+            const v = values?.[names[i]!] ?? null;
+            return [field, v === null && ['count', 'filled', 'empty'].includes(op) ? 0 : (v as Cell)];
+        }),
+    );
 }
 
 /** Whether a field's column is declared BLOB (a binary key has kind `id`, not `blob`). */
@@ -426,6 +486,9 @@ interface Effective {
     skipped: Array<{ path: string; message: string }>;
 }
 
+/** A prepared read (`TableViews.prepare`). */
+type Read = ReturnType<TableViews['prepare']>;
+
 export class TableViews {
     private now: () => number;
 
@@ -509,15 +572,45 @@ export class TableViews {
         const body = parsed.data;
         const read = this.prepare(userId, datasetId, table, viewId, body, timeZone);
         const limit = rowsLimit(read.def.layout, body.limit);
-        const page = await this.page(read, limit, false);
+        const first = !body.cursor;
         const fields = read.t.fields.filter((f) => !f.missing);
         const shown = visibleFields(read.def, fields);
         const byName = new Map(fields.map((f) => [f.field, f]));
-        const first = !body.cursor;
-        const [totals, groups] = first
-            ? await Promise.all([this.totals(read, userId), this.groups(read, userId)])
-            : [undefined, undefined];
-        const total = first ? await this.total(read, userId, page, totals) : undefined;
+        let page: Awaited<ReturnType<TableViews['page']>>;
+        let groups: ViewGroup[] | undefined;
+        let totals: Record<string, Cell> | undefined;
+        let total: number | undefined;
+        let opensAt: ViewRowsPage['opensAt'];
+        if (read.groupField) {
+            // A board: every column on its first page, then one column at a time.
+            const board = first ? await this.boardColumns(read, userId) : undefined;
+            if (read.group === undefined) {
+                const filled = await this.boardPage(read, limit, board!);
+                page = { ...filled, truncated: filled.truncated || board!.truncated };
+                groups = board!.groups;
+                total = board!.truncated ? undefined : board!.groups.reduce((sum, c) => sum + c.count, 0);
+            } else {
+                page = await this.page(read, limit, false);
+                // A column's first page: its own entry, with this page's cursor.
+                const column = board?.groups.find((c) => c.key === read.group);
+                groups = column ? [{ ...column, next: page.next, folded: false }] : undefined;
+            }
+        } else {
+            const opening = body.around ? await this.opening(read, limit, false) : undefined;
+            page = opening?.page ?? (await this.page(read, limit, false));
+            opensAt = opening?.opensAt;
+            [totals, groups] = first
+                ? await Promise.all([this.totals(read, userId), this.groups(read, userId)])
+                : [undefined, undefined];
+            if (first) {
+                total = read.calendar
+                    ? // A range's rows: counted only when the page holds them all.
+                      !page.next && !page.truncated
+                        ? page.rows.length
+                        : undefined
+                    : await this.total(read, userId, page, totals, !opening);
+            }
+        }
         if (first) {
             this.repo.usedSoon(userId, read.t.dataset.id, read.t.table.name, read.view.id, this.now());
         }
@@ -535,6 +628,8 @@ export class TableViews {
             users: this.users(page.rows, fields),
             files: this.files(read.t, page.rows),
             next: page.next,
+            ...(opensAt ? { opensAt } : {}),
+            ...(read.calendar ? { range: { ...read.calendar, timeZone } } : {}),
             truncated: page.truncated,
             ...(total !== undefined ? { total } : {}),
             at: this.now(),
@@ -564,7 +659,13 @@ export class TableViews {
             );
         }
         const limit = Math.min(body.limit ?? VIEW_READ_LIMITS.indexEntries, VIEW_READ_LIMITS.indexEntries);
-        const page = await this.page(read, limit, true);
+        if (read.groupField && read.group === undefined) {
+            throw invalid([
+                { path: '$.group', message: 'A board’s index reads one column: send its group, as its pages do.' },
+            ]);
+        }
+        const opening = body.around && !read.groupField ? await this.opening(read, limit, true) : undefined;
+        const page = opening?.page ?? (await this.page(read, limit, true));
         if (page.truncated) {
             // An index that stops short reads as complete: a client would drop live rows.
             throw new DataError(
@@ -876,7 +977,8 @@ export class TableViews {
             throw invalid(issues(parsed.error));
         }
         const useDraft = parsed.data.useDraft !== 'false';
-        let read = this.prepare(userId, datasetId, table, viewId, { useDraft }, timeZone);
+        // Every row the filter keeps, whatever the layout (a board's every column, a calendar's every date).
+        let read = this.prepare(userId, datasetId, table, viewId, { useDraft }, timeZone, true);
         const { groupBy: _groupBy, sort: _sort, ...filter } = read.effective.query;
         const name = freeName('n', read.effective.query);
         const count = await this.sources.aggregate(
@@ -951,6 +1053,7 @@ export class TableViews {
                             viewId,
                             { useDraft, cursor: page.next },
                             timeZone,
+                            true,
                         );
                     }
                 } catch (error) {
@@ -1298,10 +1401,82 @@ export class TableViews {
                 problem(specPath(['totals', name]).slice(1), message);
             }
         }
+        for (const p of this.layoutProblems(t, view, 'save')) {
+            problem(p.path.slice(1), p.message);
+        }
         if (problems.length) {
             throw invalid(problems);
         }
         return view;
+    }
+
+    /**
+     * How a definition's layout fits the table, each problem with its path
+     * (`$.options.groupField`): the fields its layout's options name (only
+     * the options its layout reads; the rest are kept as they are), and a
+     * board's or calendar's grouping. Saving also holds a board's columns
+     * to its group field's values and its totals to one sum; loading leaves
+     * those to `boardColumns`, which skips a column the field no longer has.
+     */
+    private layoutProblems(t: ViewTable, view: ViewDefinition, as: 'save' | 'load'): SpecProblem[] {
+        const problems: SpecProblem[] = [];
+        const byName = new Map(t.fields.filter((f) => showable(t, f)).map((f) => [f.field, f]));
+        for (const [key, rule] of Object.entries(LAYOUT_FIELDS) as Array<
+            [LayoutField, (typeof LAYOUT_FIELDS)[LayoutField]]
+        >) {
+            const name = view.options[key];
+            if (name === undefined || !(rule.layouts as readonly string[]).includes(view.layout)) {
+                continue;
+            }
+            const field = typeof name === 'string' ? byName.get(name) : undefined;
+            const path = `$.options.${key}`;
+            if (!field) {
+                problems.push({ path, message: `Table "${t.table.name}" has no field "${String(name)}".` });
+            } else if (!rule.kinds.includes(field.kind)) {
+                problems.push({ path, message: `"${field.label}" is ${field.kind.replace('_', ' ')}: ${rule.what}.` });
+            }
+        }
+        if ((view.layout === 'board' || view.layout === 'calendar') && view.query.groupBy?.length) {
+            problems.push({
+                path: '$.query.groupBy',
+                message:
+                    view.layout === 'board'
+                        ? 'A board groups by its group field: leave out groupBy.'
+                        : 'A calendar isn’t grouped: leave out groupBy.',
+            });
+        }
+        if (as === 'load' || view.layout !== 'board') {
+            return problems;
+        }
+        const group = byName.get(view.options.groupField ?? '');
+        if (group && BOARD_KINDS.includes(group.kind)) {
+            const options = group.kind === 'select' ? group.settings.options?.map((o) => o.id) : undefined;
+            (view.options.columns ?? []).forEach((column, i) => {
+                const value = column.value;
+                const fits =
+                    value === null
+                        ? group.kind !== 'checkbox'
+                        : group.kind === 'checkbox'
+                          ? typeof value === 'boolean'
+                          : typeof value === 'string' && (!options || options.includes(value));
+                if (!fits) {
+                    problems.push({
+                        path: `$.options.columns[${i}].value`,
+                        message:
+                            group.kind === 'checkbox'
+                                ? 'A checkbox board’s columns are true and false.'
+                                : group.kind === 'select'
+                                  ? `"${group.label}" has no option ${JSON.stringify(value)}.`
+                                  : 'A person board’s columns are person ids, or null for no one.',
+                    });
+                }
+            });
+        }
+        const totals = Object.entries(view.totals ?? {});
+        if (totals.length > 1 || totals.some(([, op]) => op !== 'sum')) {
+            problems.push({ path: '$.totals', message: 'A board sums one number field per column: one total, a sum.' });
+        }
+        return problems;
     }
 
     private totalProblem(t: ViewTable, field: FieldDisplay | undefined, name: string, op: string): string | undefined {
@@ -1335,8 +1510,11 @@ export class TableViews {
      * is skipped and listed, and the rest applies.
      */
     private effective(t: ViewTable, view: ViewDefinition): Effective {
-        const skipped: Effective['skipped'] = [];
+        const skipped: Effective['skipped'] = this.layoutProblems(t, view, 'load');
         const query: ViewQuery = { ...view.query };
+        if (skipped.some((p) => p.path === '$.query.groupBy')) {
+            delete query.groupBy;
+        }
         for (let round = 0; round < 4; round++) {
             const check = checkSpec(this.spec(t, query), { table: t.table, settings: t.settings });
             if (check.ok) {
@@ -1368,7 +1546,26 @@ export class TableViews {
                 );
             }
         }
+        // A calendar without an order lists its entries by their date.
+        const date = view.layout === 'calendar' ? this.layoutField(t, view, skipped, 'dateField') : undefined;
+        if (date && !query.sort?.length) {
+            query.sort = [{ field: date.field, dir: 'asc' } satisfies QuerySort];
+        }
         return { query, totals: this.fittingTotals(t, view, skipped), skipped };
+    }
+
+    /** A layout option's field, when it is set and fits (`layoutProblems` skipped it otherwise). */
+    private layoutField(
+        t: ViewTable,
+        view: ViewDefinition,
+        skipped: Effective['skipped'],
+        key: LayoutField,
+    ): FieldDisplay | undefined {
+        const name = view.options[key];
+        if (typeof name !== 'string' || skipped.some((p) => p.path === `$.options.${key}`)) {
+            return undefined;
+        }
+        return t.fields.find((f) => !f.missing && f.field === name);
     }
 
     private fittingTotals(t: ViewTable, view: ViewDefinition, skipped: Effective['skipped']): Array<[string, string]> {
@@ -1380,6 +1577,167 @@ export class TableViews {
             }
             return !message;
         });
+    }
+
+    // Layouts --------------------------------------------------------------------------
+
+    /**
+     * A board's columns, in the order to show them (`boardColumns`:
+     * `options.columns`, then the field's other values, then "No
+     * <field>"), each with its count and totals over every matching row.
+     * A select's columns are its options, and any value rows hold that
+     * the field no longer has (as "Unknown option"); a checkbox's, true
+     * and false (an empty checkbox reads as false); a person field's, the
+     * people rows name and the people `options.columns` lists. Empty
+     * columns stay, so a card can be moved into one.
+     */
+    private async boardColumns(read: Read, userId: string) {
+        const field = read.groupField!;
+        const { groupBy: _groupBy, sort: _sort, ...query } = read.effective.query;
+        const grouped: ViewQuery = { ...query, groupBy: [{ field: field.field }] };
+        const count = freeName('n', grouped);
+        const { names, measures } = totalMeasures(read.effective.totals, grouped);
+        const all: QueryMeasure[] = [{ name: count, op: 'count' }, ...measures];
+        const byKey = new Map<string | null, Record<string, unknown>>();
+        let truncated = false;
+        // A spec takes so many measures: more go in further specs.
+        for (let i = 0; i < all.length; i += QUERY_SPEC_LIMITS.measures) {
+            const result = await this.sources.aggregate(
+                userId,
+                this.spec(read.t, grouped, {
+                    measures: all.slice(i, i + QUERY_SPEC_LIMITS.measures),
+                    timeZone: read.timeZone,
+                }),
+                read.timeZone,
+                read.at,
+            );
+            // More columns than one read counts: the ones it counted, and the page says so.
+            truncated ||= result.truncated;
+            const column = result.columns.find((c) => c.role === 'group');
+            for (const row of result.rows) {
+                const v = column ? row.values[column.name] : null;
+                const key = v === null || v === undefined ? null : String(v);
+                byKey.set(key, { ...byKey.get(key), ...row.values });
+            }
+        }
+        const people = new Map(this.sources.people().map((p) => [p.id, p.name]));
+        const options = field.settings.options ?? [];
+        const found = [...byKey.keys()].filter((k): k is string => k !== null);
+        const values: Array<string | boolean> =
+            field.kind === 'checkbox'
+                ? [true, false]
+                : field.kind === 'select'
+                  ? [...options.map((o) => o.id), ...found.filter((k) => !options.some((o) => o.id === k))]
+                  : [
+                        ...new Set([
+                            ...found,
+                            ...(read.def.options.columns ?? []).flatMap((c) =>
+                                typeof c.value === 'string' && people.has(c.value) ? [c.value] : [],
+                            ),
+                        ]),
+                    ];
+        const columns = boardColumns(read.def, field, values).filter(
+            (c) => !(field.kind === 'checkbox' && c.value === null),
+        );
+        const groups: ViewGroup[] = columns.map((c) => {
+            const key = c.value === null ? null : String(c.value);
+            const counted = byKey.get(key);
+            const label =
+                key === null
+                    ? `No ${field.label}`
+                    : field.kind === 'select'
+                      ? (options.find((o) => o.id === key)?.label ?? UNKNOWN_OPTION)
+                      : field.kind === 'person'
+                        ? (people.get(key) ?? key)
+                        : key === 'true'
+                          ? 'Checked'
+                          : 'Not checked';
+            return {
+                key,
+                label,
+                count: Number(counted?.[count] ?? 0),
+                ...(names.length ? { totals: totalCells(read.effective.totals, names, counted) } : {}),
+                next: null,
+                folded: c.hidden,
+            };
+        });
+        return { groups, hidden: columns.map((c) => c.hidden), truncated };
+    }
+
+    /** One column of a board as a read of its own: its rows, and cursors that go on in it only. */
+    private boardColumn(read: Read, group: string | null): Read {
+        return {
+            ...read,
+            group,
+            within: this.columnFilter(read.groupField!, group),
+            hash: read.hashFor(group),
+            after: undefined,
+        };
+    }
+
+    /**
+     * A board's first page: the cards of its first visible columns, each
+     * column with its own `next`. Hidden columns, and visible ones past
+     * `VIEW_READ_LIMITS.boardColumns`, come folded with the cursor of
+     * their first page; an empty column has none.
+     */
+    private async boardPage(read: Read, limit: number, board: Awaited<ReturnType<TableViews['boardColumns']>>) {
+        const rows: ViewRow[] = [];
+        let truncated = false;
+        let filled = 0;
+        for (const [i, group] of board.groups.entries()) {
+            if (!group.count) {
+                continue;
+            }
+            const column = this.boardColumn(read, group.key);
+            if (board.hidden[i] || filled >= VIEW_READ_LIMITS.boardColumns) {
+                group.folded = true;
+                group.next = signCursor(this.sources.cursorKey, {
+                    user: read.userId,
+                    dataset: read.t.dataset.id,
+                    table: read.t.table.name,
+                    view: read.view.id,
+                    version: read.view.version,
+                    hash: column.hash,
+                    token: read.before,
+                    now: read.at,
+                    after: [],
+                });
+                continue;
+            }
+            filled++;
+            const page = await this.page(column, limit, false);
+            rows.push(...page.rows);
+            group.next = page.next;
+            truncated ||= page.truncated;
+        }
+        return { rows, next: null, truncated, token: read.before };
+    }
+
+    /**
+     * Where a date-ordered view opens (`around: 'today'`, section 5.2): a
+     * table, list or gallery not grouped whose first sort is a date
+     * ascending, empties last, opens at its first row on or after today in
+     * the viewer's zone, when rows lie above it. The page then starts
+     * there; its cursor goes on as any page's does. Undefined otherwise,
+     * and when no row is on or after today: the view opens at the top.
+     */
+    private async opening(read: Read, limit: number, keysOnly: boolean) {
+        if (!OPENS_AT_TODAY.includes(read.def.layout) || read.effective.query.groupBy?.length) {
+            return undefined;
+        }
+        const sort = read.effective.query.sort?.[0];
+        const field = sort && read.t.fields.find((f) => !f.missing && f.field === sort.field);
+        if (!field || !CALENDAR_KINDS.includes(field.kind) || sort.dir === 'desc' || sort.empty === 'first') {
+            return undefined;
+        }
+        // What lies above today in this order: a date before it (an empty one sorts last).
+        const above: FilterNode = { field: field.field, op: 'before', value: 'today' };
+        if (!(await this.page(read, 1, true, { within: above })).rows.length) {
+            return undefined;
+        }
+        const page = await this.page(read, limit, keysOnly, { skip: above });
+        return page.rows.length ? { page, opensAt: { group: null, row: page.rows[0]!.key } } : undefined;
     }
 
     // Reading rows -------------------------------------------------------------------
@@ -1395,14 +1753,20 @@ export class TableViews {
         }
     }
 
-    /** A rows or index read's view, definition, query and cursor, checked. */
+    /**
+     * A rows or index read's view, definition, query and cursor, checked,
+     * and its layout's span: a board's column (`group`) or a calendar's
+     * `range`. `whole` (an export) reads every row the filter keeps,
+     * whatever the layout.
+     */
     private prepare(
         userId: string,
         datasetId: string,
         table: string,
         viewId: string,
-        body: { useDraft?: boolean; cursor?: string; group?: string | null },
+        body: { useDraft?: boolean; cursor?: string; group?: string | null; range?: DateSpan },
         timeZone: string,
+        whole = false,
     ) {
         const t = this.sources.table(userId, datasetId, table);
         this.requireTransactional(t);
@@ -1412,10 +1776,70 @@ export class TableViews {
         if (!SERVED_LAYOUTS.includes(def.layout)) {
             throw layoutUnsupported(def.layout);
         }
-        if (body.group !== undefined) {
-            throw invalid([{ path: '$.group', message: 'A table reads all its groups at once; leave out group.' }]);
+        if (body.group !== undefined && def.layout !== 'board') {
+            throw invalid([{ path: '$.group', message: 'Only a board reads one column at a time; leave out group.' }]);
+        }
+        if (body.range !== undefined && def.layout !== 'calendar') {
+            throw invalid([{ path: '$.range', message: 'Only a calendar reads a range; leave out range.' }]);
         }
         const effective = this.effective(t, def);
+        // What the layout reads by: a field its options name, when it still fits the table.
+        const needs = (key: LayoutField) => {
+            const field = this.layoutField(t, def, effective.skipped, key);
+            if (!field) {
+                const skipped = effective.skipped.find((p) => p.path === `$.options.${key}`);
+                throw invalid([
+                    {
+                        path: `$.options.${key}`,
+                        message: skipped?.message ?? `This ${def.layout} needs its ${key}.`,
+                    },
+                ]);
+            }
+            return field;
+        };
+        let within: FilterNode | undefined;
+        let groupField: FieldDisplay | undefined;
+        let calendar: { from: string; to: string; dateField: string; endField?: string } | undefined;
+        if (!whole && def.layout === 'board') {
+            if (body.cursor !== undefined && body.group === undefined) {
+                throw invalid([
+                    {
+                        path: '$.group',
+                        message: 'A board pages one column at a time: send the column’s group with its cursor.',
+                    },
+                ]);
+            }
+            groupField = needs('groupField');
+            if (body.group !== undefined) {
+                within = this.columnFilter(groupField, body.group);
+            }
+        }
+        if (!whole && def.layout === 'calendar') {
+            const problems = spanReadProblems(body, def.layout);
+            if (problems.length) {
+                throw invalid(problems.map((message) => ({ path: '$.range', message })));
+            }
+            const date = needs('dateField');
+            const end = this.layoutField(t, def, effective.skipped, 'endField');
+            const { from, to } = body.range!;
+            calendar = { from, to, dateField: date.field, ...(end ? { endField: end.field } : {}) };
+            // An entry meets the range when it starts by its last day and, with an
+            // end, ends on or after its first day; without one, starts within it.
+            // Days in the viewer's zone, as a filter's dates are.
+            within = end
+                ? {
+                      all: [
+                          { field: date.field, op: 'on_or_before', value: to },
+                          {
+                              any: [
+                                  { field: date.field, op: 'on_or_after', value: from },
+                                  { field: end.field, op: 'on_or_after', value: from },
+                              ],
+                          },
+                      ],
+                  }
+                : { field: date.field, op: 'between', value: [from, to] };
+        }
         const { token: now, keys, rowid } = this.sources.stamps(t.dataset.id, t.table.name, []);
         if (!keys.length && !rowid) {
             throw noRowid(t);
@@ -1431,23 +1855,28 @@ export class TableViews {
         const byPerson = t.fields.some(
             (f) => ordered.includes(f.field) && (f.kind === 'person' || f.kind === 'people'),
         );
-        const hash = b64(
-            createHash('sha256')
-                .update(
-                    canonicalJson({
-                        def: { ...def, version: 0 },
-                        query: effective.query,
-                        columns: t.table.columns.map((c) => [c.name, c.type, c.primaryKey]),
-                        keys,
-                        rowid: rowid ?? null,
-                        draftUsed,
-                        timeZone,
-                        settings: t.settings,
-                        ...(byPerson ? { people: this.sources.people().map((p) => [p.id, p.name]) } : {}),
-                    }),
-                )
-                .digest(),
-        ).slice(0, 22);
+        // A board column's cursor goes on in that column only; a calendar's in that range.
+        const hashFor = (group: string | null | undefined) =>
+            b64(
+                createHash('sha256')
+                    .update(
+                        canonicalJson({
+                            def: { ...def, version: 0 },
+                            query: effective.query,
+                            columns: t.table.columns.map((c) => [c.name, c.type, c.primaryKey]),
+                            keys,
+                            rowid: rowid ?? null,
+                            draftUsed,
+                            timeZone,
+                            settings: t.settings,
+                            ...(byPerson ? { people: this.sources.people().map((p) => [p.id, p.name]) } : {}),
+                            ...(group !== undefined ? { group } : {}),
+                            ...(calendar ? { range: [calendar.from, calendar.to] } : {}),
+                        }),
+                    )
+                    .digest(),
+            ).slice(0, 22);
+        const hash = hashFor(whole ? undefined : body.group);
         let after: AfterValue[] | undefined;
         // Read before the rows: a write after it is in the next changes read.
         let before = now;
@@ -1471,18 +1900,66 @@ export class TableViews {
             if (cursor.version !== view.version || cursor.hash !== hash) {
                 throw stale();
             }
-            after = cursor.after;
+            // No values: a board column's first page, sent with the board's.
+            after = cursor.after.length ? cursor.after : undefined;
             // The read goes on from its first page's token: a write since is in
             // the changes after it, not left out of every page.
             before = cursor.token;
             at = cursor.now;
         }
-        return { t, view, def, draftUsed, effective, hash, after, userId, timeZone, before, keys, rowid, at };
+        return {
+            t,
+            view,
+            def,
+            draftUsed,
+            effective,
+            hash,
+            hashFor,
+            after,
+            userId,
+            timeZone,
+            before,
+            keys,
+            rowid,
+            at,
+            within,
+            group: whole ? undefined : body.group,
+            groupField,
+            calendar,
+        };
     }
 
-    /** One page of a view's rows by keyset, with stamps and the token read at. */
-    private async page(read: ReturnType<TableViews['prepare']>, limit: number, keysOnly: boolean) {
+    /** The rows of one board column: a group field's value, or `null` for "No <field>". */
+    private columnFilter(field: FieldDisplay, group: string | null): FilterNode {
+        if (group === null) {
+            if (field.kind === 'checkbox') {
+                throw invalid([{ path: '$.group', message: 'A checkbox board’s columns are "true" and "false".' }]);
+            }
+            return { field: field.field, op: 'is_empty' };
+        }
+        if (field.kind === 'checkbox') {
+            if (group !== 'true' && group !== 'false') {
+                throw invalid([{ path: '$.group', message: 'A checkbox board’s columns are "true" and "false".' }]);
+            }
+            return { field: field.field, op: 'is', value: group === 'true' };
+        }
+        return { field: field.field, op: 'is', value: group };
+    }
+
+    /**
+     * One page of a view's rows by keyset, with stamps and the token read
+     * at, in the read's span (a board column, a calendar's range); `extra`
+     * narrows it further (`within`) or leaves rows out (`skip`).
+     */
+    private async page(
+        read: Read,
+        limit: number,
+        keysOnly: boolean,
+        extra: { within?: FilterNode; skip?: FilterNode } = {},
+    ) {
         const { t, effective, userId } = read;
+        const within =
+            read.within && extra.within ? { all: [read.within, extra.within] } : (read.within ?? extra.within);
         const spec = this.spec(t, effective.query, { timeZone: read.timeZone });
         const check = checkSpec(spec, { table: t.table, settings: t.settings });
         if (!check.ok || !check.spec) {
@@ -1499,7 +1976,14 @@ export class TableViews {
                 now: read.at,
                 me: userId,
                 people: this.sources.people(),
-                page: { limit, ...(after ? { after } : {}), keysOnly, ...(rowid ? { rowid } : {}) },
+                page: {
+                    limit,
+                    ...(after ? { after } : {}),
+                    keysOnly,
+                    ...(rowid ? { rowid } : {}),
+                    ...(within ? { within } : {}),
+                    ...(extra.skip ? { skip: extra.skip } : {}),
+                },
             });
         // A cursor holds one value per sort term: any other count is from another order.
         if (read.after && read.after.length !== compile().plan.orderTerms) {
@@ -1530,7 +2014,10 @@ export class TableViews {
                 stamp: null,
                 values: Object.fromEntries(fields.map((f, i) => [f.name, cell(row[keyCount + i])])),
             };
-            if (group) {
+            if (read.group !== undefined) {
+                // A board column's card: the column it was read in.
+                out.group = read.group;
+            } else if (group) {
                 const v = row[keyCount + fields.length];
                 out.group =
                     v === null || v === undefined
@@ -1623,26 +2110,12 @@ export class TableViews {
     }
 
     /** Column totals over every matching row (first page only). */
-    private async totals(
-        read: ReturnType<TableViews['prepare']>,
-        userId: string,
-    ): Promise<Record<string, Cell> | undefined> {
+    private async totals(read: Read, userId: string): Promise<Record<string, Cell> | undefined> {
         const totals = read.effective.totals;
         if (!totals.length) {
             return undefined;
         }
-        const names = totals.map((_, i) => freeName(`t${i}`, read.effective.query));
-        const measures: QueryMeasure[] = totals.map(([field, op], i) => {
-            const name = names[i]!;
-            const where = (o: 'is_empty' | 'is_not_empty'): FilterNode => ({ field, op: o });
-            return op === 'count'
-                ? { name, op: 'count' }
-                : op === 'filled'
-                  ? { name, op: 'count', where: where('is_not_empty') }
-                  : op === 'empty'
-                    ? { name, op: 'count', where: where('is_empty') }
-                    : { name, op: op as 'sum' | 'avg' | 'min' | 'max', field };
-        });
+        const { names, measures } = totalMeasures(totals, read.effective.query);
         // Totals are of every matching row: no grouping, and no order to sort by.
         // A spec takes so many measures: more go in further specs.
         const { groupBy: _groupBy, sort: _sort, ...query } = read.effective.query;
@@ -1659,12 +2132,7 @@ export class TableViews {
             );
             Object.assign(values, result.rows[0]?.values ?? {});
         }
-        return Object.fromEntries(
-            totals.map(([field, op], i) => {
-                const v = values[names[i]!] ?? null;
-                return [field, v === null && ['count', 'filled', 'empty'].includes(op) ? 0 : (v as Cell)];
-            }),
-        );
+        return totalCells(totals, names, values);
     }
 
     /**
@@ -1676,14 +2144,16 @@ export class TableViews {
      * worth failing the page for.
      */
     private async total(
-        read: ReturnType<TableViews['prepare']>,
+        read: Read,
         userId: string,
         page: { rows: ViewRow[]; next: string | null; truncated: boolean },
         totals: Record<string, Cell> | undefined,
+        /** The page starts at the top (not at today): when it ends, it holds every row. */
+        fromTop = true,
     ): Promise<number | undefined> {
         const { groupBy, sort: _sort, ...query } = read.effective.query;
         // A grouped page may list a multi-value row once per group.
-        if (!groupBy?.length && !page.next && !page.truncated) {
+        if (fromTop && !groupBy?.length && !page.next && !page.truncated) {
             return page.rows.length;
         }
         if (query.filter === undefined) {
@@ -1713,7 +2183,7 @@ export class TableViews {
     }
 
     /** A grouped table's groups, in order, with their counts (first page only). */
-    private async groups(read: ReturnType<TableViews['prepare']>, userId: string): Promise<ViewGroup[] | undefined> {
+    private async groups(read: Read, userId: string): Promise<ViewGroup[] | undefined> {
         const groupBy = read.effective.query.groupBy;
         if (!groupBy?.length) {
             return undefined;
