@@ -453,6 +453,16 @@ it('answers a replayed create id even when its values no longer fit, and assigns
         201,
     );
     expect(far.row).toMatchObject({ key: 'r:9007199254740993', values: { id: '9007199254740993', title: 'Farther' } });
+    // With a create id too: its bookkeeping reads the rowid past 2^53 as well, and the replay answers it.
+    const farthest = { schema: 1, values: { title: 'Farthest' }, createId: 'c-0010-acme' };
+    const made2 = await json<RowWritten>(f.alice(f.routes.rows, 'POST', farthest), 201);
+    expect(made2.row).toMatchObject({ key: 'r:9007199254740994', values: { title: 'Farthest' } });
+    expect((await json<RowWritten>(f.alice(f.routes.rows, 'POST', farthest))).row.key).toBe('r:9007199254740994');
+    // A cell edit on it.
+    const edited = await json<RowWritten>(
+        f.alice(f.routes.row('r:9007199254740994'), 'PATCH', { schema: 1, field: 'amount', from: null, to: 2 }),
+    );
+    expect(edited.row.values.amount).toBe(2);
 });
 
 it('answers a replayed create id as gone once its key names another row, or its table was replaced', async () => {

@@ -19,7 +19,7 @@
  * Who wrote is the write's `writer` (`_writer`), so row history names the
  * person on every row the edit replaced, as for every other write.
  */
-import type { DatabaseSync } from 'node:sqlite';
+import type { DatabaseSync, StatementSync } from 'node:sqlite';
 
 import { DataError } from '@socio/foundation/dataspace/data-error';
 import type { KeyValue } from '@socio/shared/dataset-views/schema';
@@ -82,6 +82,15 @@ export class NothingWritten<T> extends DataError {
 }
 
 type Guard = ReturnType<typeof guardWrites>;
+
+/**
+ * A prepared write that reads integers as BigInt: `run()` answers the
+ * connection's last insert rowid, which past 2^53 throws as a number.
+ */
+function writing(statement: StatementSync) {
+    statement.setReadBigInts(true);
+    return statement;
+}
 
 function rowWhere(keys: readonly string[], ref: RowRef, alias: string | undefined) {
     if ('rowid' in ref) {
@@ -172,7 +181,7 @@ export function applyCellEdit(
     const update = as('dml', () =>
         db.prepare(`UPDATE ${identifier(table)} SET ${identifier(edit.field, 'column')} = ? WHERE ${where.sql}`),
     );
-    update.run(bindable(to, edit.field), ...where.params);
+    writing(update).run(bindable(to, edit.field), ...where.params);
     return { kind: 'written', row: findRow(db, table, edit.ref, alias)! };
 }
 
@@ -210,7 +219,7 @@ function guardCreates(db: DatabaseSync, table: string, keys: readonly string[]) 
     if (createsGuarded(db, table)) {
         return;
     }
-    db.prepare(`UPDATE ${STAMP_CREATES_TABLE} SET gone = 1 WHERE tableName = ?`).run(table);
+    writing(db.prepare(`UPDATE ${STAMP_CREATES_TABLE} SET gone = 1 WHERE tableName = ?`)).run(table);
     const mark = (row: string) =>
         `UPDATE ${STAMP_CREATES_TABLE} SET gone = 1 WHERE tableName = '${table.replaceAll("'", "''")}' AND rowKey = ${keyOf(row, keys)};`;
     const insert = quoted(createsTrigger('insert', table));
@@ -271,8 +280,7 @@ export function applyRowCreate(
         ),
     );
     // A rowid past 2^53 reads back exactly.
-    insert.setReadBigInts(true);
-    const result = insert.run(...names.map((name) => bindable(values[name], name)));
+    const result = writing(insert).run(...names.map((name) => bindable(values[name], name)));
     const row = alias
         ? findRow(db, table, { rowid: String(result.lastInsertRowid) }, alias)
         : findRow(db, table, { values: keys.map((k) => values[k] as KeyValue) }, alias);
@@ -288,9 +296,11 @@ export function applyRowCreate(
             throw new Error('A new row could not be read back in its own transaction.');
         }
         guardCreates(db, table, keys);
-        db.prepare(`DELETE FROM ${STAMP_CREATES_TABLE} WHERE at < ?`).run(replay.since);
-        db.prepare(
-            `INSERT INTO ${STAMP_CREATES_TABLE} (tableName, userId, createId, ref, rowKey, at) VALUES (?, ?, ?, ?, ?, ?)`,
+        writing(db.prepare(`DELETE FROM ${STAMP_CREATES_TABLE} WHERE at < ?`)).run(replay.since);
+        writing(
+            db.prepare(
+                `INSERT INTO ${STAMP_CREATES_TABLE} (tableName, userId, createId, ref, rowKey, at) VALUES (?, ?, ?, ?, ?, ?)`,
+            ),
         ).run(table, replay.user, replay.id, JSON.stringify(ref), rowKey, replay.at);
     }
     return { kind: 'created', row };
