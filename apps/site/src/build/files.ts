@@ -35,6 +35,9 @@ ${PAGE_KEYS.map((key) => `  <url><loc>${url(key)}</loc><lastmod>${lastmod}</last
 /** One line per page, for llms.txt. */
 const LINES: Record<PageKey, string> = {
     home: 'What Socio is: chat, rooms, pages, a board and approvals, with AI socios, on the web and on phones.',
+    'sales-follow-ups': 'Draft quote follow-ups and spot stalled deals with Sebas.',
+    'support-replies': 'Use the team handbook to draft replies and route urgent tickets with Flake.',
+    'catalog-updates': 'Compare supplier sheets and review price and stock changes with Manny.',
     'self-host': 'Running Socio on your own servers, and the Sustainable Use License in plain words. Code coming soon.',
     hosted: 'Hosted Socio, run by Ingenio Ventures: early access and the waitlist. No price yet.',
     support: 'Answers about signing in, workspaces, notifications and the app, and how to reach a person.',

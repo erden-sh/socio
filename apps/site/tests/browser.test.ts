@@ -17,6 +17,7 @@ const TYPES: Record<string, string> = {
     '.js': 'text/javascript',
     '.svg': 'image/svg+xml',
     '.png': 'image/png',
+    '.woff2': 'font/woff2',
 };
 
 let browser: Browser;
@@ -27,8 +28,13 @@ afterAll(async () => {
     await browser?.close();
 });
 
-async function open(viewport: { width: number; height: number }, path: string) {
-    const context = await browser.newContext({ viewport });
+async function open(
+    viewport: { width: number; height: number },
+    path: string,
+    javaScriptEnabled = true,
+    fontGate?: Promise<void>,
+) {
+    const context = await browser.newContext({ viewport, javaScriptEnabled });
     const outside: string[] = [];
     await context.route('**/*', async (route) => {
         const url = new URL(route.request().url());
@@ -43,6 +49,9 @@ async function open(viewport: { width: number; height: number }, path: string) {
         if (!extname(file)) {
             file += '.html';
         }
+        if (extname(file) === '.woff2') {
+            await fontGate;
+        }
         const full = join(dist(), file);
         if (!existsSync(full)) {
             return route.fulfill({ status: 404, body: '' });
@@ -55,7 +64,7 @@ async function open(viewport: { width: number; height: number }, path: string) {
     const page = await context.newPage();
     const errors: string[] = [];
     page.on('pageerror', (error) => errors.push(error.message));
-    await page.goto(`${ORIGIN}${path}`, { waitUntil: 'load' });
+    await page.goto(`${ORIGIN}${path}`, { waitUntil: fontGate ? 'domcontentloaded' : 'load' });
     return { context, page, errors, outside };
 }
 
@@ -187,4 +196,173 @@ describe('icons beside their text in the forms', () => {
             });
         }
     }
+});
+
+describe('the marketing landing', () => {
+    it.each([
+        { width: 390, height: 844 },
+        { width: 1440, height: 900 },
+    ])('keeps the hero headline in place when fonts arrive after first paint at $width×$height', async (viewport) => {
+        const fonts = Promise.withResolvers<void>();
+        const { context, page } = await open(viewport, '/', true, fonts.promise);
+        try {
+            await page.waitForFunction(() => performance.getEntriesByName('first-contentful-paint').length > 0);
+            const headline = page.locator('h1');
+            const measure = () =>
+                headline.evaluate((node) => {
+                    const range = document.createRange();
+                    range.selectNodeContents(node);
+                    return [...range.getClientRects()].map(({ x, y, width, height }) => [x, y, width, height]);
+                });
+            const firstPaint = await measure();
+            fonts.resolve();
+            await page.evaluate(() => document.fonts.ready);
+            expect(await measure()).toEqual(firstPaint);
+        } finally {
+            fonts.resolve();
+            await context.close();
+        }
+    });
+
+    it('switches case previews by keyboard and links to the selected case page', async () => {
+        const { context, page, errors, outside } = await open({ width: 390, height: 844 }, '/');
+        try {
+            const tab = page.getByRole('tab', { name: 'Sales follow-ups' });
+            await tab.focus({ timeout: 2000 });
+            await tab.press('ArrowRight');
+            const support = page.getByRole('tab', { name: 'Support replies', selected: true });
+            expect(await support.evaluate((node) => document.activeElement === node)).toBe(true);
+            const panel = page.getByRole('tabpanel');
+            expect(await panel.getByRole('heading').textContent()).toBe('Fast answers in your team’s voice');
+            await panel.getByRole('link', { name: 'Explore this case' }).click();
+            await page.waitForURL('**/cases/support-replies');
+            expect(await page.locator('h1').textContent()).toBe('Fast answers in your team’s voice');
+            expect(errors).toEqual([]);
+            expect(outside).toEqual([]);
+        } finally {
+            await context.close();
+        }
+    });
+
+    it('keeps the heading visible after skipping the floating header on a small phone', async () => {
+        const { context, page } = await open({ width: 320, height: 568 }, '/');
+        try {
+            await page.keyboard.press('Tab');
+            await page.keyboard.press('Enter');
+            expect(await page.locator('#main').evaluate((main) => document.activeElement === main)).toBe(true);
+            const heading = await page.locator('h1').boundingBox();
+            const header = await page.locator('.glass-header').boundingBox();
+            expect(heading?.y).toBeGreaterThan((header?.y ?? 0) + (header?.height ?? 0));
+        } finally {
+            await context.close();
+        }
+    });
+
+    it('keeps the use cases and contact link reachable without JavaScript', async () => {
+        const { context, page } = await open({ width: 320, height: 568 }, '/', false);
+        try {
+            const cases = page.getByRole('navigation', { name: 'Use cases' });
+            await cases.getByRole('link', { name: 'Catalog updates' }).click();
+            await page.waitForURL('**/cases/catalog-updates');
+            expect(await page.locator('h1').textContent()).toBe('Review price and stock edits before they go live');
+            expect(await page.getByRole('link', { name: 'Email us about your process' }).getAttribute('href')).toMatch(
+                /^mailto:/,
+            );
+            expect(await page.getByRole('button', { name: 'Open email draft' }).count()).toBe(0);
+        } finally {
+            await context.close();
+        }
+    });
+
+    it.each(['no-preference', 'reduce'] as const)('respects %s for case and approval motion', async (reducedMotion) => {
+        const { context, page } = await open({ width: 1280, height: 840 }, '/');
+        try {
+            await page.emulateMedia({ reducedMotion });
+            const panel = page.getByRole('tabpanel');
+            const animation = (selector: string) =>
+                page.locator(selector).evaluate((node) => getComputedStyle(node).animationName);
+            expect(await panel.evaluate((node) => getComputedStyle(node).animationName)).toBe('none');
+
+            await page.getByRole('tab', { name: 'Support replies' }).click();
+            expect(await panel.evaluate((node) => getComputedStyle(node).animationName)).toBe(
+                reducedMotion === 'reduce' ? 'none' : 'glass-case-enter',
+            );
+
+            await page.getByRole('button', { name: 'Approve & send' }).click();
+            expect(await page.getByRole('status').textContent()).toBe('Sent in demo');
+            expect(await animation('.glass-approval-check')).toBe(
+                reducedMotion === 'reduce' ? 'none' : 'glass-confirm',
+            );
+        } finally {
+            await context.close();
+        }
+    });
+
+    it.each(['no-preference', 'reduce'] as const)(
+        'responds to header and mascot interaction with %s',
+        async (reducedMotion) => {
+            const { context, page } = await open({ width: 1280, height: 840 }, '/');
+            try {
+                await page.emulateMedia({ reducedMotion });
+                const link = page
+                    .getByRole('navigation', { name: 'Main', exact: true })
+                    .getByRole('link', { name: 'Your socios' });
+                const cards = page.locator('.glass-teammate');
+                const animationCount = (selector: string) =>
+                    page.locator(selector).evaluate((node) => node.getAnimations().length);
+                expect(await animationCount('.glass-teammate:first-child')).toBe(0);
+
+                await link.focus();
+                await page.keyboard.press('Enter');
+                await page.waitForURL('**/#socios');
+                await expect.poll(() => link.getAttribute('aria-current')).toBe('location');
+                expect(await animationCount('.glass-teammate:nth-child(2)')).toBe(reducedMotion === 'reduce' ? 0 : 1);
+
+                const sebas = cards.first().locator('img');
+                await sebas.hover();
+                expect(await animationCount('.glass-teammate:first-child img')).toBe(
+                    reducedMotion === 'reduce' ? 0 : 1,
+                );
+            } finally {
+                await context.close();
+            }
+        },
+    );
+
+    it('greets once when a socio scrolls into view and can replay on hover', async () => {
+        const { context, page } = await open({ width: 390, height: 844 }, '/');
+        try {
+            const image = page.locator('[data-socio="sebas"] img');
+            const animations = () => image.evaluate((node) => node.getAnimations().length);
+            expect(await animations()).toBe(0);
+            await image.evaluate((node) => node.scrollIntoView({ block: 'center' }));
+            await expect.poll(animations, { timeout: 1500 }).toBe(1);
+            await expect.poll(animations).toBe(0);
+            await page.evaluate(() => window.scrollTo(0, 0));
+            await image.evaluate((node) => node.scrollIntoView({ block: 'center' }));
+            expect(await animations()).toBe(0);
+            await image.hover();
+            expect(await animations()).toBe(1);
+        } finally {
+            await context.close();
+        }
+    });
+
+    it('keeps approval interactions local to the illustrative workspace', async () => {
+        const { context, page, errors, outside } = await open({ width: 390, height: 844 }, '/');
+        try {
+            const tone = page.getByRole('button', { name: 'Adjust tone' });
+            await tone.click({ timeout: 2000 });
+            expect(await page.getByText('Would Thursday at 10:00 AM suit your team?', { exact: false }).count()).toBe(
+                1,
+            );
+            await page.getByRole('button', { name: 'Approve & send' }).click();
+            expect(await page.getByText('Sent in demo').count()).toBe(1);
+            expect(await tone.isDisabled()).toBe(true);
+            expect(errors).toEqual([]);
+            expect(outside).toEqual([]);
+        } finally {
+            await context.close();
+        }
+    });
 });
