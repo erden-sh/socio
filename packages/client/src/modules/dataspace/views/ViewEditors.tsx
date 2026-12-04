@@ -32,6 +32,7 @@ import {
     toStored,
     toZonedInput,
     withMoved,
+    withPriority,
     withOperator,
     withShown,
     withSort,
@@ -709,6 +710,27 @@ export function FieldsEditor({
                             />
                             <span className="truncate">{label}</span>
                         </label>
+                        {!entry.hidden && (
+                            <label
+                                className="flex items-center gap-1 text-xs text-muted-foreground"
+                                title={t('dataspace.views:fields.priority')}
+                            >
+                                <input
+                                    type="checkbox"
+                                    data-part="priority"
+                                    aria-label={t('dataspace.views:fields.priority-of', { label })}
+                                    checked={typeof entry.priority === 'number'}
+                                    onChange={(event) =>
+                                        onChange(withPriority(entries, entry.field, event.target.checked))
+                                    }
+                                />
+                                <span aria-hidden>
+                                    {typeof entry.priority === 'number'
+                                        ? t('dataspace.views:fields.priority-rank', { rank: entry.priority })
+                                        : t('dataspace.views:fields.priority-short')}
+                                </span>
+                            </label>
+                        )}
                         <Button
                             type="button"
                             variant="ghost"

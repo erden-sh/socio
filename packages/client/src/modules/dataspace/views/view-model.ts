@@ -209,6 +209,26 @@ export function withShown(entries: readonly ViewField[], field: string, shown: b
     });
 }
 
+/**
+ * A field shown first on small screens, or no longer: one turned on comes after
+ * those already on; turned off, the rest close up in their order, so the
+ * priorities stay 1, 2, 3… and each is used once.
+ */
+export function withPriority(entries: readonly ViewField[], field: string, on: boolean): ViewField[] {
+    const ranked = entries
+        .filter((e) => typeof e.priority === 'number' && e.field !== field)
+        .sort((a, b) => (a.priority as number) - (b.priority as number))
+        .map((e) => e.field);
+    if (on) {
+        ranked.push(field);
+    }
+    return entries.map((entry) => {
+        const { priority: _priority, ...rest } = entry;
+        const at = ranked.indexOf(entry.field);
+        return at < 0 ? rest : { ...rest, priority: at + 1 };
+    });
+}
+
 /** A field moved one place up (-1) or down (1). */
 export function withMoved(entries: readonly ViewField[], field: string, by: -1 | 1): ViewField[] {
     const from = entries.findIndex((entry) => entry.field === field);

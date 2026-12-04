@@ -2730,6 +2730,7 @@ export interface EnglishResources {
             sort: 'Sort';
             group: 'Group';
             fields: 'Fields';
+            layout: 'Layout';
         };
         draft: {
             shared: 'Changed for you. Save for everyone, or reset.';
@@ -2828,6 +2829,10 @@ export interface EnglishResources {
             label: 'Fields to show';
             up: 'Move {{label}} up';
             down: 'Move {{label}} down';
+            priority: 'Show first on small screens';
+            'priority-of': 'Show {{label}} first on small screens';
+            'priority-rank': 'First #{{rank}}';
+            'priority-short': 'First';
         };
         cell: {
             yes: 'Yes';
@@ -2924,6 +2929,66 @@ export interface EnglishResources {
             'too-many': 'This view has {{rows, number}} rows; an export takes at most {{limit, number}}. Narrow the filter, then export again.';
             failed: 'Could not export the view.';
             'draft-unsaved': 'Your latest change to this view isn’t saved yet, so it can’t be exported as you see it. Try again in a moment.';
+        };
+        untitled: 'Untitled';
+        'opens-at': {
+            earlier: 'Show earlier rows';
+        };
+        row: {
+            description: 'Every field of this row. Fields you may change have an Edit button.';
+            edit: 'Edit {{field}}';
+            'edit-short': 'Edit';
+        };
+        layout: {
+            label: 'Show rows as';
+            none: 'None';
+            'title-field': 'Title';
+            cover: 'Cover image';
+            'group-field': 'Columns by';
+            sum: 'Sum per column';
+            columns: 'Columns: shown and their order';
+            'date-field': 'Date';
+            'end-field': 'End date';
+            mode: 'Opens as';
+            'mode-newer': 'This calendar opens in a range set in a newer version.';
+            kinds: {
+                table: 'Table';
+                list: 'List';
+                board: 'Board';
+                calendar: 'Calendar';
+                gallery: 'Gallery';
+            };
+            needs: {
+                board: 'A board needs a select, person or checkbox field.';
+                calendar: 'A calendar needs a date or date and time field.';
+            };
+        };
+        board: {
+            'no-value': 'No {{field}}';
+            checked: 'Checked';
+            unchecked: 'Not checked';
+            moved: 'Moved {{card}} to {{column}}.';
+            unfold: 'Show column {{column}}, {{count, number}} cards';
+            sum: 'Sum of {{field}}:';
+            move: 'Move {{card}} to another column';
+            'move-to': 'Move to';
+            empty: 'No cards.';
+        };
+        calendar: {
+            month: 'Month';
+            week: 'Week';
+            day: 'Day';
+            agenda: 'Agenda';
+            today: 'Today';
+            'previous-month': 'Previous month';
+            'next-month': 'Next month';
+            'previous-week': 'Previous week';
+            'next-week': 'Next week';
+            range: 'Range';
+            'week-of': '{{from}} – {{to}}';
+            spans: '(day {{day, number}} of {{days, number}})';
+            more_one: '{{count, number}} more';
+            more_other: '{{count, number}} more';
         };
     };
     docs: {

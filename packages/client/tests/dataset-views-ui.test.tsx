@@ -510,7 +510,7 @@ it('shows, hides and orders fields, the unlisted ones last and hidden', () => {
             .map((e) => e.field)
             .slice(0, 2),
     ).toEqual(['stage', 'title']);
-    click(host.querySelectorAll<HTMLInputElement>('[data-slot="fields-editor"] input')[5]!);
+    click(host.querySelectorAll<HTMLInputElement>('[data-slot="fields-editor"] input:not([data-part="priority"])')[5]!);
     expect(changes.at(-1)!.find((e) => e.field === 'due')).toEqual({ field: 'due' });
     expect(button('Move Title up', host)!.disabled).toBe(true);
 });
