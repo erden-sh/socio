@@ -261,6 +261,15 @@ function DatasetView({ params }: { params: Params }) {
         readAgain();
     };
 
+    /** A written row shows at once; then the view again, as a pull: filter, sort and totals are the server's. */
+    const afterWrite = (
+        row: ViewRow,
+        names: { users?: Record<string, ViewUser>; files?: Record<string, ViewFile> },
+    ) => {
+        setReload((n) => n + 1);
+        void reader?.written(row, names);
+    };
+
     const saveCell = async (key: string, field: string, from: unknown, to: WriteCell) => {
         setEdit({ kind: 'saving', field });
         const result = await source.editCell(ref, key, { field, from, to });
@@ -269,7 +278,7 @@ function DatasetView({ params }: { params: Params }) {
             setEdit({ kind: 'idle' });
             setCellConflict(null);
             merge(result.written);
-            reader?.patchRow(result.written.row, result.written);
+            afterWrite(result.written.row, result.written);
             return;
         }
         if (result.outcome === 'conflict') {
@@ -291,7 +300,7 @@ function DatasetView({ params }: { params: Params }) {
             setEdit({ kind: 'idle' });
             const takeTheirs = () => {
                 setCellConflict(null);
-                reader?.patchRow(conflict.row, conflict);
+                afterWrite(conflict.row, conflict);
             };
             if (recordKey === key) {
                 setCellConflict(shown);

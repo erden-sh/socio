@@ -91,6 +91,15 @@ export interface ViewReader {
     more(): Promise<void>;
     /** A written row in place of the one held (a cell edit, Take theirs), with its names and files. */
     patchRow(row: ViewRow, names?: { users?: Record<string, ViewUser>; files?: Record<string, ViewFile> }): void;
+    /**
+     * A row the person wrote (a cell edit, Take theirs): shown at once in place of the one held,
+     * then the view read again as a pull does, so whether it still matches the filter, where it
+     * sorts and the totals are the server's. A read that fails leaves the copy, marked stale.
+     */
+    written(
+        row: ViewRow,
+        names?: { users?: Record<string, ViewUser>; files?: Record<string, ViewFile> },
+    ): Promise<void>;
     close(): void;
 }
 
@@ -533,7 +542,7 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
         }
     }
 
-    return {
+    const reader: ViewReader = {
         state: () => state,
         subscribe(listener) {
             listeners.add(listener);
@@ -643,12 +652,17 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
             });
             keep();
         },
+        async written(row, names) {
+            reader.patchRow(row, names);
+            await reader.open();
+        },
         close() {
             closed = true;
             run++;
             listeners.clear();
         },
     };
+    return reader;
 }
 
 /** A table's views as the dataset's screen lists them: the server's, else the stored copy. */

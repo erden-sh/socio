@@ -951,6 +951,8 @@ fake server and a real `cache.db` (`node:sqlite`):
   of cache.db with local keys only (`<dataset>/<table>/<view>/`, each encoded; a table's list at
   `<dataset>/<table>/`), 60 views and about 20 M characters, never one over 4 MB; offline the copy shows
   with its time ("Offline. Showing this view as of …"), and the dataset's screen lists the stored views.
+  A written row (a cell edit, Take theirs) shows at once, then the view is read again as a pull does
+  (`ViewReader.written`): whether it still matches the filter, its place and the totals are the server's.
   A deleted view (`dataspace.view_not_found`) drops its copy; a dataset the person no longer reads (a
   403, or another coded 404 such as `dataspace.dataset_not_found`) drops every view and list of it and
   shows none, on a later page as on the first. A workspace at

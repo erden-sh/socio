@@ -331,6 +331,48 @@ describe('paging and a refresh together', () => {
     });
 });
 
+describe('a row the person wrote', () => {
+    it('shows the edit at once, then drops a row the filter no longer keeps and reads the totals again', async () => {
+        const pages = await storedPages();
+        const server = pagingServer(30);
+        server.summed(true);
+        const made = reader(server.source, pages);
+        await made.open();
+        const before = made.state().page?.totals?.amount;
+        const moved = { ...server.rows[2]!, stamp: 'g1.900', values: { ...server.rows[2]!.values, amount: 9000 } };
+        // On the server the edit moved it out of the view's filter: no longer listed, no longer summed.
+        server.rows = server.rows.filter((row) => row.key !== moved.key);
+
+        const writing = made.written(moved);
+        expect(made.state().page?.rows.find((row) => row.key === moved.key)?.values.amount).toBe(9000);
+        await writing;
+        expect(made.state()).toMatchObject({ from: 'live', error: null, reconciled: { dropped: 1 } });
+        expect(keysOf(made)).not.toContain(moved.key);
+        expect(keysOf(made)).toHaveLength(29);
+        expect(made.state().page?.totals?.amount).toBe(Number(before) - 2);
+        await pages.flush();
+        expect((await pages.read(REF, VIEW.id))?.page.rows.map((row) => row.key)).not.toContain(moved.key);
+    });
+
+    it('keeps the edited copy, marked stale, when the read after the edit fails', async () => {
+        const pages = await storedPages();
+        const server = pagingServer(30);
+        const made = reader(server.source, pages);
+        await made.open();
+        const edited = { ...server.rows[2]!, stamp: 'g1.900', values: { ...server.rows[2]!.values, title: 'Moved' } };
+        server.down(true);
+        await made.written(edited);
+        expect(made.state()).toMatchObject({
+            from: 'stored',
+            storedAt: 1_800_000_000_000,
+            opening: false,
+            error: { kind: 'offline' },
+        });
+        expect(made.state().page?.rows[2]?.values.title).toBe('Moved');
+        expect(storedLine(made.state(), 'UTC')).toMatch(/^Offline\. Showing this view as of /);
+    });
+});
+
 describe('stored pages and reconcile', () => {
     it('keeps every page read, and reopens offline on them with their time', async () => {
         const pages = await storedPages();
