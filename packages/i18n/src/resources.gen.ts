@@ -2535,6 +2535,7 @@ export interface EnglishResources {
             done: 'Export downloaded.';
             'too-many': 'This view has {{rows, number}} rows; an export takes at most {{limit, number}}. Narrow the filter, then export again.';
             failed: 'Could not export the view.';
+            'draft-unsaved': 'Your latest change to this view isn’t saved yet, so it can’t be exported as you see it. Try again in a moment.';
         };
     };
     docs: {

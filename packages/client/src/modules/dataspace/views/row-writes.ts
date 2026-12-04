@@ -235,7 +235,14 @@ async function sendJson(path: string, method: 'PATCH' | 'POST', body: unknown) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
     });
-    const data: unknown = await response.json().catch(() => undefined);
+    // A write answered as done whose answer can't be read may have landed: it is unsent, not
+    // refused, so it is tried again unchanged (a replay the server answers as it is).
+    const data: unknown = await response.json().catch((error: unknown) => {
+        if (response.ok) {
+            throw error;
+        }
+        return undefined;
+    });
     if (response.ok) {
         // Other tabs showing this dataset read it again.
         postWrite(path.replace(/^\/api/, ''));

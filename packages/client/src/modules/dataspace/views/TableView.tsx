@@ -83,6 +83,8 @@ async function send<T>(path: string, method: string, body?: unknown): Promise<{ 
 const viewWrites = new Map<string, Promise<unknown>>();
 /** Per view, the latest draft write: one a later edit, a reset or a save replaced isn't sent. */
 const draftSeqs = new Map<string, number>();
+/** Views whose latest draft write failed: what the server holds is not what is on screen. */
+const draftsUnsaved = new Set<string>();
 
 /**
  * Each signed-in session: a write queued in one is never sent in the next (another
@@ -94,6 +96,7 @@ forgetOnSignOut(() => {
     session++;
     viewWrites.clear();
     draftSeqs.clear();
+    draftsUnsaved.clear();
 });
 
 /** A write dropped because the session it was queued in has ended. */
@@ -300,6 +303,7 @@ export const TableView = onDemand(
         // Each row write answered takes the next number; by row, the last one's.
         const writeSeq = useRef(0);
         const answeredAt = useRef(new Map<string, number>());
+        const goneRows = useRef(new Set<string>());
         const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
         // Cell edits someone beat, the first one shown.
         const [clashes, setClashes] = useState<CellClash[]>([]);
@@ -459,20 +463,23 @@ export const TableView = onDemand(
                 // out, keep what is on screen: the read can't undo them.
                 setRows((before) => {
                     const onScreen = new Map((before?.rows ?? []).map((r) => [r.key, r]));
-                    const rowsRead = read.rows.map((r) => {
-                        const now = onScreen.get(r.key);
-                        if (now && (answeredAt.current.get(r.key) ?? 0) > since) {
-                            return { ...now, group: r.group };
-                        }
-                        const values = { ...r.values };
-                        for (const [cell, out] of cellsOut.current) {
-                            const [key, field] = cell.split('\n') as [string, string];
-                            if (key === r.key) {
-                                values[field] = out.to;
+                    const newer = (key: string) => (answeredAt.current.get(key) ?? 0) > since;
+                    const rowsRead = read.rows
+                        .filter((r) => !(goneRows.current.has(r.key) && newer(r.key)))
+                        .map((r) => {
+                            const now = onScreen.get(r.key);
+                            if (now && newer(r.key)) {
+                                return { ...now, group: r.group };
                             }
-                        }
-                        return { ...r, values };
-                    });
+                            const values = { ...r.values };
+                            for (const [cell, out] of cellsOut.current) {
+                                const [key, field] = cell.split('\n') as [string, string];
+                                if (key === r.key) {
+                                    values[field] = out.to;
+                                }
+                            }
+                            return { ...r, values };
+                        });
                     return cursor && before
                         ? {
                               page: {
@@ -620,6 +627,9 @@ export const TableView = onDemand(
                 }
                 if (status === 200) {
                     markDraft(id, true);
+                    draftsUnsaved.delete(key);
+                } else {
+                    draftsUnsaved.add(key);
                 }
                 if (opened.current !== epoch) {
                     return;
@@ -633,6 +643,9 @@ export const TableView = onDemand(
             };
             void queueWrite(key, write).catch((error: unknown) => {
                 if (!ended(error)) {
+                    if (seq === draftSeqs.get(key)) {
+                        draftsUnsaved.add(key);
+                    }
                     toast.error(latest.current.t('dataspace.views:draft-failed'));
                 }
             });
@@ -911,6 +924,9 @@ export const TableView = onDemand(
                     case 'refused': {
                         const why = refusal(outcome.status, outcome.body);
                         if (why?.code === 'row_gone') {
+                            // Gone from here on: a read that began before this can't bring it back.
+                            answeredAt.current.set(key, ++writeSeq.current);
+                            goneRows.current.add(key);
                             setRows(
                                 (before) => before && { ...before, rows: before.rows.filter((r) => r.key !== key) },
                             );
@@ -962,14 +978,23 @@ export const TableView = onDemand(
             setExporting(true);
             try {
                 flushDraft();
+                // The export reads the draft the server holds: it must be the one on screen.
                 const queued = viewWrites.get(keyOf(id));
                 if (queued) {
                     let timer: ReturnType<typeof setTimeout> | undefined;
-                    await Promise.race([
-                        queued,
-                        new Promise((resolve) => (timer = setTimeout(resolve, WRITES_WAIT_MS))),
+                    const waited = await Promise.race([
+                        queued.then(() => 'in' as const),
+                        new Promise<'late'>((resolve) => (timer = setTimeout(() => resolve('late'), WRITES_WAIT_MS))),
                     ]);
                     clearTimeout(timer);
+                    if (waited === 'late') {
+                        toast.error(latest.current.t('dataspace.views:export.draft-unsaved'));
+                        return;
+                    }
+                }
+                if (draftsUnsaved.has(keyOf(id))) {
+                    toast.error(latest.current.t('dataspace.views:export.draft-unsaved'));
+                    return;
                 }
                 const { t, message } = latest.current;
                 const outcome = await fetchExport(datasetId, table, id, viewerTimeZone(), `${table}.csv`);

@@ -874,3 +874,59 @@ it('sends a new row’s values unchanged after a try whose answer never came, th
     expect(sent).toHaveLength(2);
     expect(sent[1]).toEqual(sent[0]);
 });
+
+it('keeps a new row’s try locked when a success answer can’t be read: the row may have been made', async () => {
+    await openView();
+    const form = await openForm();
+    type(form.querySelector<HTMLInputElement>('[aria-label="Id (required)"]')!, 'k8');
+    type(form.querySelector<HTMLInputElement>('[aria-label="Title (required)"]')!, 'Cut short');
+    replies[`POST ${ROWS}/rows`] = [
+        { status: 201, body: null, raw: '{"schema":1,"row":' },
+        { status: 200, body: written(row(8, { title: 'Cut short' })) },
+    ];
+    click(button('Add row', form)!);
+    await until(() => !!button('Try again', form), 'the retry');
+    expect(form.querySelector('fieldset')!.disabled).toBe(true);
+    click(button('Try again', form)!);
+    await until(() => !document.querySelector('[data-slot="new-row"]'), 'closed');
+    const sent = calls.filter((c) => c.method === 'POST' && c.path === `${ROWS}/rows`).map((c) => c.body);
+    expect(sent[1]).toEqual(sent[0]);
+});
+
+it('exports only once the view’s change on screen is saved as the draft', async () => {
+    await openView();
+    click(button('Fields', host)!);
+    await until(() => !!document.querySelector('[data-slot="fields-editor"]'), 'the fields editor');
+    replies[`PUT ${ROWS}/views/v1/draft`] = [{ status: 500, body: { error: 'Down.' } }];
+    click(button('Move Stage up')!);
+    await until(() => calls.some((c) => c.method === 'PUT' && c.path.endsWith('/draft')), 'the draft');
+    await settle();
+    vi.mocked(toast.error).mockClear();
+    click(host.querySelector('[data-part="export-button"]')!);
+    await until(() => vi.mocked(toast.error).mock.calls.length === 1, 'the refusal');
+    expect(vi.mocked(toast.error).mock.calls[0]![0]).toBe(
+        'Your latest change to this view isn’t saved yet, so it can’t be exported as you see it. Try again in a moment.',
+    );
+    expect(calls.some((c) => c.path.endsWith('/export.csv'))).toBe(false);
+});
+
+it('never brings back a row found deleted, from a read that began before', async () => {
+    await openView();
+    let reading!: () => void;
+    held[`POST ${ROWS}/views/v1/rows`] = new Promise((resolve) => (reading = resolve));
+    render(<TableView datasetId="d1" table="deals" refreshed={1} />);
+    await until(() => calls.filter((c) => c.path === `${ROWS}/views/v1/rows`).length === 2, 'the slow read');
+    replies[`PATCH ${rowPath(2)}`] = [{ status: 404, body: { error: 'This row was deleted.', code: 'row_gone' } }];
+    act(() => cellAt('1:0').focus());
+    key(cellAt('1:0'), 'Enter');
+    type(editor()!, 'Gone');
+    key(editor()!, 'Enter');
+    await until(() => host.querySelectorAll('tbody tr[data-key]').length === 1, 'the row gone');
+    delete held[`POST ${ROWS}/views/v1/rows`];
+    reading();
+    await settle();
+    await settle();
+    expect([...host.querySelectorAll('tbody tr[data-key]')].map((tr) => tr.getAttribute('data-key'))).toEqual([
+        JSON.stringify('k1'),
+    ]);
+});
