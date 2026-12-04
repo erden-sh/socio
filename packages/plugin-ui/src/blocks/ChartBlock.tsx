@@ -41,9 +41,10 @@ export const LineChart = (props: ChartBlockProps) => <ChartBlock kind="line" {..
  * in a table.
  */
 function ChartBlock({ kind, ...props }: ChartBlockProps & { kind: 'bar' | 'line' }) {
-    const { t } = useTranslation(['blocks', 'charts']);
+    const { t, i18n } = useTranslation(['blocks', 'charts']);
     const [view, setView] = useState(props.view ?? 'chart');
     const { result } = props;
+    // The model's bucket labels are in the reader's locale, so it's rebuilt when that changes.
     const model = useMemo(
         () =>
             result
@@ -54,7 +55,8 @@ function ChartBlock({ kind, ...props }: ChartBlockProps & { kind: 'bar' | 'line'
                       comparison: props.comparison,
                   })
                 : undefined,
-        [result, props.x, props.bucket, props.series, props.comparison],
+        // oxlint-disable-next-line react/exhaustive-deps -- the labels follow the locale.
+        [result, props.x, props.bucket, props.series, props.comparison, i18n.language],
     );
     if (!useBlockWords()) {
         return null;

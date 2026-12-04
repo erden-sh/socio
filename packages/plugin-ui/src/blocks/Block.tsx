@@ -9,7 +9,7 @@ import {
     TriangleAlert,
     type LucideIcon,
 } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
 
@@ -76,7 +76,9 @@ export function BlockCard({
     id?: string;
     children?: ReactNode;
 }) {
-    const headingId = `${id ?? title.replace(/\W+/g, '-').toLowerCase()}-title`;
+    const generated = useId();
+    // From the block's id when it has one; never from its title, which needn't be unique or Latin.
+    const headingId = `${id ?? generated}-title`;
     return (
         <section
             className="data-block"

@@ -2,10 +2,12 @@
 import axe from 'axe-core';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { getI18n } from 'react-i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { BarChart, LineChart } from '@socio/plugin-ui/blocks';
 import { bookingsBySpace, membersByMonth, revenueByWeek, salesByMonth } from '@socio/shared/dashboards/fixtures';
+import { activeLocale, setActiveLocale } from '@socio/shared/locale';
 
 // Dashboard blocks (CB-452): every chart in each of its states passes axe
 // in light and dark; charts move a tooltip by keyboard and read it out;
@@ -304,6 +306,45 @@ describe('charts', () => {
                 }
             }
         }
+    });
+
+    it('relabels its buckets when the reader changes language', async () => {
+        // The page's instance drives the active locale (drivesActiveLocale); the tests' doesn't, so this does.
+        const i18n = getI18n();
+        const before = [i18n.language, activeLocale()] as const;
+        const view = render(<BarChart title="Net" result={salesByMonth} {...months} series={channels} />);
+        const labels = () => [...view.querySelectorAll('svg[data-chart="bar"] text')].map((text) => text.textContent);
+        expect(labels()).toContain('Jan');
+        try {
+            setActiveLocale('es-419');
+            await act(async () => void (await i18n.changeLanguage('es-419')));
+            render(<BarChart title="Net" result={salesByMonth} {...months} series={channels} />);
+            expect(labels()).not.toContain('Jan');
+            expect(labels()).toContain('ene');
+        } finally {
+            setActiveLocale(before[1]);
+            await act(async () => void (await i18n.changeLanguage(before[0])));
+        }
+    });
+
+    it('names each card by its own heading, whatever its title', () => {
+        const view = render(
+            <>
+                <BarChart title="売上" result={salesByMonth} {...months} series={channels} />
+                <BarChart title="予約" result={salesByMonth} {...months} series={channels} />
+                <BarChart title="Net" result={salesByMonth} {...months} series={channels} />
+                <BarChart title="Net" result={salesByMonth} {...months} series={channels} />
+            </>,
+        );
+        const cards = [...view.querySelectorAll('section.data-block')];
+        const ids = cards.map((card) => card.getAttribute('aria-labelledby')!);
+        expect(new Set(ids).size).toBe(4);
+        expect(cards.map((card, i) => view.querySelector(`[id="${ids[i]}"]`)!.textContent)).toEqual([
+            '売上',
+            '予約',
+            'Net',
+            'Net',
+        ]);
     });
 
     it('stacks negative values below zero instead of hiding them', () => {
