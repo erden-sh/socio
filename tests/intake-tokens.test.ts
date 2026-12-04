@@ -1033,6 +1033,46 @@ describe('images for a row’s card', () => {
             });
         }
 
+        it('records the key the insert made, even when a column named rowid hides the rowid', async () => {
+            const { f, alice, sponsors, make, send, tokens, issues } = await images();
+            const owner = f.workspace.db.prepare('SELECT ownerUserId FROM data_datasets WHERE id=?').get(sponsors) as {
+                ownerUserId: string;
+            };
+            const file = new DatabaseSync(
+                f.platform.data.datasetPath({ id: sponsors, ownerUserId: owner.ownerUserId }),
+            );
+            file.exec('CREATE TABLE reports (id INTEGER PRIMARY KEY, rowid INTEGER, title TEXT)');
+            // Row 1, added by hand, its rowid column saying 2.
+            file.exec("INSERT INTO reports (id, rowid, title) VALUES (1, 2, 'By hand')");
+            file.close();
+            const a = await make({ name: 'Reports', table: 'reports', card: { titleTemplate: 'Report: {title}' } });
+            const added = await a.api(`/data/datasets/${sponsors}/tables/reports/rows`, 'POST', {
+                rows: [{ rowid: 99, title: 'New submission' }],
+            });
+            expect(added.status, JSON.stringify(added.body)).toBe(200);
+            await tokens.drainCards();
+            // The new row is id 2, and its card says so.
+            const cards = f.workspace.db
+                .prepare("SELECT rowKey FROM data_intake_cards WHERE tableName='reports'")
+                .all() as Array<{ rowKey: string }>;
+            expect(cards.map((card) => card.rowKey)).toEqual(['2']);
+            const reports = { table: 'reports', token: a.token };
+            // Row 1 has no card: an image for it goes nowhere.
+            expect(await send('1', png('for row 1'), {}, reports)).toMatchObject({
+                status: 409,
+                body: { code: 'dataspace.attachment_no_card' },
+            });
+            expect(await send('2', png('for row 2'), {}, reports)).toMatchObject({
+                status: 201,
+                body: { card: 'attached' },
+            });
+            const issue = (await issues()).find((item) => item.title === 'Report: New submission');
+            const files = (
+                (await alice(`/issues/${issue!.number}`)).body as unknown as { attachments: Array<{ sha256: string }> }
+            ).attachments.map((one) => one.sha256);
+            expect(files).toEqual([sha(png('for row 2'))]);
+        });
+
         it('holds in a WITHOUT ROWID table too', async () => {
             const { f, admin, sponsors, make, send, tokens } = await images();
             // Tables have their own route, which makes rowid tables: this one is made in the file.

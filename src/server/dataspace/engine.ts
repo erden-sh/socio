@@ -1692,33 +1692,11 @@ export class DatasetEngine {
             (db, as) => {
                 const known = this.requireTable(db, table);
                 const columns = new Set(known.map((column) => column.name));
-                // A card remembers its row by the table's one-column primary key, as stored.
+                // A card remembers its row by the table's one-column primary key,
+                // as stored: read back from the insert itself (`RETURNING`), never
+                // looked up again by rowid, which a column named `rowid` can hide.
                 const keyed = known.filter((column) => column.primaryKey);
-                const primary = keyed.length === 1 ? keyed[0]!.name : undefined;
-                const storedKey = (row: Record<string, unknown>, rowid: number) => {
-                    if (!primary) {
-                        return undefined;
-                    }
-                    const sent = row[primary];
-                    const select = `SELECT ${quoted(primary)} AS k FROM ${quoted(table)} WHERE`;
-                    try {
-                        const statement =
-                            sent === undefined || sent === null
-                                ? db.prepare(`${select} rowid=?`)
-                                : db.prepare(`${select} ${quoted(primary)}=? LIMIT 1`);
-                        // A key past 2^53 reads exactly, as a bigint.
-                        statement.setReadBigInts(true);
-                        const found = (
-                            sent === undefined || sent === null
-                                ? statement.get(rowid)
-                                : statement.get(bindable(sent, primary))
-                        ) as { k: unknown } | undefined;
-                        return found ? rowKeyText(found.k) : undefined;
-                    } catch {
-                        // A WITHOUT ROWID table's key left to a default: the card names no row.
-                        return undefined;
-                    }
-                };
+                const primary = intent && keyed.length === 1 ? keyed[0]!.name : undefined;
                 for (const name of key ?? []) {
                     if (!columns.has(name)) {
                         throw new DataError(
@@ -1764,15 +1742,35 @@ export class DatasetEngine {
                         if (key?.length) {
                             sql += ` ON CONFLICT (${key.map((name) => identifier(name)).join(', ')}) DO NOTHING`;
                         }
+                        if (primary) {
+                            sql += ` RETURNING ${quoted(primary)} AS k`;
+                        }
                         statement = as('dml', () => db.prepare(sql));
+                        // A key past 2^53 reads exactly, as a bigint.
+                        statement.setReadBigInts(true);
                         statements.set(signature, statement);
                     }
-                    const result = statement.run(...names.map((name) => bindable(row[name], name)));
-                    if (Number(result.changes) > 0) {
-                        const rowid = Number(result.lastInsertRowid);
+                    const values = names.map((name) => bindable(row[name], name));
+                    let rowid: number | undefined;
+                    let rowKey: string | undefined;
+                    if (primary) {
+                        // Nothing returned: the key was there already (ON CONFLICT DO NOTHING).
+                        const back = statement.get(...values) as { k: unknown } | undefined;
+                        if (back) {
+                            rowKey = rowKeyText(back.k);
+                            // SQLite's own last rowid, as `run` reports it: a function no column hides.
+                            rowid = Number(
+                                (db.prepare('SELECT last_insert_rowid() AS r').get() as { r: number | bigint }).r,
+                            );
+                        }
+                    } else {
+                        const result = statement.run(...values);
+                        rowid = Number(result.changes) > 0 ? Number(result.lastInsertRowid) : undefined;
+                    }
+                    if (rowid !== undefined) {
                         inserted.push({ index, rowid });
                         if (intent) {
-                            const card = intent(row, rowid, storedKey(row, rowid));
+                            const card = intent(row, rowid, rowKey);
                             (keep ??= intentStatement(db)).run(
                                 card.key,
                                 card.tokenId,
