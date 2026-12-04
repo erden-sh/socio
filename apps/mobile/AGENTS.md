@@ -949,12 +949,14 @@ fake server and a real `cache.db` (`node:sqlite`):
   page's on every reopen online (they count rows past the copy). Pages follow the signed cursor (Screen's `onNearEnd`, or Load more rows), appending, never while
   the view opens again (a new read resets paging); a stale cursor reopens the view and its rows together. Every page read goes to `view-pages`, a bounded kind
   of cache.db with local keys only (`<space>/<dataset>/<table>/<view>/`, each encoded, the Space the
-  table was opened in, empty for the Private group; a table's list at `<space>/<dataset>/<table>/`;
+  server's list names for the dataset (`dataset.spaceId`, never the route's, so a dataset opened through
+  a link that names no Space is still stored under its own), empty for the Private group; a table's list at `<space>/<dataset>/<table>/`;
   format 2), 60 views and about 20 M characters, never one over 4 MB; offline the copy shows
   with its time ("Offline. Showing this view as of …"), and the dataset's screen lists the stored views.
   Every rows page and index page goes with the definition it was asked under: an answer at another
   `viewVersion` (the view saved between the two reads; `sameVersion`, code `view_version_moved`) reads
-  the definition and the first page again, once, and if they still disagree what shows stays, as a copy.
+  the definition and the first page again, once, and if they still disagree what shows stays, as a copy;
+  so does the server's 409 `cursor_stale` on a reconcile's later index page.
   A written row (a cell edit, Take theirs) shows at once, then the view is read again as a pull does
   (`ViewReader.written`): whether it still matches the filter, its place and the totals are the server's.
   A deleted view (`dataspace.view_not_found`) drops its copy; a dataset the person no longer reads (a
@@ -963,7 +965,8 @@ fake server and a real `cache.db` (`node:sqlite`):
   lost drops its datasets' views and lists with its bodies (`dropSpace`, and the store's open sweeps
   one a kill left: `heldSpaces`), told by `/api/workspace` alone. Open readers `watch` their table:
   a drop under them stops what they read and shows the loss as a refused read does
-  (`view_pages_dropped`). The sign-out wipe and Remove from this device delete cache.db whole;
+  (`view_pages_dropped`); drops are counted (`mark`, `droppedSince`), so an answer to a read that began
+  before its dataset's or Space's drop is neither stored nor shown (the reader's runs, `readViewList`). The sign-out wipe and Remove from this device delete cache.db whole;
   `tests/sync/view-pages-lifecycle.test.ts` and `tests/data/wipe.test.ts`. A workspace at
   step 8 reads rows of the table layout only (`LIVE_LAYOUTS`) and of no analytical table: those open
   with their definition and "Not on the phone yet". The dev preview's fixtures read every layout and

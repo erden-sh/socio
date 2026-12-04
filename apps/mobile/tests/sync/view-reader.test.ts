@@ -73,6 +73,7 @@ function pagingServer(count: number) {
     let layout = 'table';
     let down = false;
     let summed = false;
+    let spaceId: string | null = 'everyday';
     let people: Record<string, ViewUser> = { ...TABLE_FIXTURE.page.users };
     const calls: Array<{ route: string; request?: unknown }> = [];
     const view = () => ({ ...VIEW, version, layout, ...(summed ? { totals: { amount: 'sum' as const } } : {}) });
@@ -121,6 +122,7 @@ function pagingServer(count: number) {
             calls.push({ route: 'list' });
             return {
                 ...TABLE_FIXTURE.list,
+                dataset: { ...TABLE_FIXTURE.list.dataset, spaceId },
                 table: { ...TABLE_FIXTURE.list.table, analytical },
                 views: [{ ...TABLE_FIXTURE.list.views[0]!, id: VIEW.id, version, layout }],
                 lastUsedViewId: VIEW.id,
@@ -195,6 +197,10 @@ function pagingServer(count: number) {
         },
         summed(on: boolean) {
             summed = on;
+        },
+        /** The Space the list names for the dataset. */
+        space(id: string | null) {
+            spaceId = id;
         },
         person(id: string, change: Partial<ViewUser>) {
             people = { ...people, [id]: { ...people[id]!, ...change } };
@@ -557,6 +563,43 @@ describe('a definition and its rows, of one version', () => {
         ]);
         expect(versions(again)).toEqual({ definition: 2, page: 2 });
         expect(again.state()).toMatchObject({ from: 'live', error: null });
+    });
+
+    it('takes the server’s stale cursor on a reconcile’s later index page as a move: the view and its rows again, once', async () => {
+        const pages = await storedPages();
+        const server = pagingServer(5_300);
+        const first = reader(server.source, pages);
+        await first.open();
+        while (keysOf(first).length < 5_200) {
+            await first.more();
+        }
+        await pages.flush();
+        first.close();
+        // Saved after the index's first 5,000: its next cursor is of version 1, a 409 `cursor_stale`.
+        const moving = savedBetween(server, 'index');
+        moving.arm();
+        server.calls.length = 0;
+        const again = reader(moving.source, pages);
+        await again.open();
+        expect(server.calls.map((c) => c.route)).toEqual([
+            'list',
+            'definition',
+            'index',
+            'index',
+            'list',
+            'definition',
+            'rows',
+        ]);
+        expect(server.calls.filter((c) => c.route === 'index').map((c) => c.request)).toEqual([
+            { schema: 1, limit: 5_000 },
+            { schema: 1, cursor: 'c:1:5000', limit: 200 },
+        ]);
+        expect(versions(again)).toEqual({ definition: 2, page: 2 });
+        expect(again.state()).toMatchObject({ from: 'live', error: null, reconciled: null });
+        expect(keysOf(again)).toEqual(server.rows.slice(0, 100).map((row) => row.key));
+        await pages.flush();
+        const kept = await pages.read(PLACE, VIEW.id);
+        expect([kept?.definition.view.version, kept?.page.viewVersion, kept?.page.rows.length]).toEqual([2, 2, 100]);
     });
 });
 

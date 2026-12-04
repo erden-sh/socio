@@ -16,7 +16,7 @@ import { readViewDefinition } from '@socio/shared/dataset-views/fallback';
 import { DATASET_VIEWS_SCHEMA } from '@socio/shared/dataset-views/schema';
 import { lookupBatches, planReconcile } from '@socio/shared/dataset-views/sync';
 
-import type { StoredViewPages, ViewPages, ViewPagesDrop, ViewPlace } from './view-pages';
+import type { StoredViewPages, ViewPages, ViewPagesDrop, ViewPagesMark, ViewPlace } from './view-pages';
 import { type TableRef, type ViewSource, ViewSourceError, viewUrls } from './view-source';
 
 // One dataset view as a screen reads it (CB-469 step 8): its table's list, its
@@ -70,7 +70,11 @@ export interface ViewReaderOptions {
     /** The stored pages, or none (the dev preview's fixtures keep nothing). */
     readonly pages?: ViewPages | null;
     readonly ref: TableRef;
-    /** The Space the table was opened in (null: the Private group): its stored pages go with it. */
+    /**
+     * The Space the table was opened in (null: the Private group, or a link that named none): where
+     * a stored copy is looked for. What the reader stores goes under the Space the server's list
+     * names for the dataset (`dataset.spaceId`), never this one.
+     */
     readonly spaceId: string | null;
     /** The view to read; null opens the table's last-used one. */
     readonly viewId: string | null;
@@ -133,7 +137,12 @@ const asError = (error: unknown) =>
 /** The code of an answer read at another version of the view than the definition it goes with. */
 export const VIEW_MOVED = 'view_version_moved';
 
-const isMoved = (error: unknown) => error instanceof ViewSourceError && error.code === VIEW_MOVED;
+/**
+ * A read the view outlived: rows of another version than their definition (`sameVersion`), or the
+ * server's 409 `cursor_stale` for a later page of a reconcile's index read.
+ */
+const isMoved = (error: unknown) =>
+    error instanceof ViewSourceError && (error.code === VIEW_MOVED || error.kind === 'cursor-stale');
 
 /**
  * Rows and index pages go with the definition they were asked for: an answer at another version
@@ -292,8 +301,11 @@ export async function reconcileRows(
 
 export function createViewReader(options: ViewReaderOptions): ViewReader {
     const { source, ref, timeZone } = options;
-    const place: ViewPlace = { datasetId: ref.datasetId, table: ref.table, spaceId: options.spaceId };
+    /** Where the copy is: the route's Space until the server's list names the dataset's own. */
+    let place: ViewPlace = { datasetId: ref.datasetId, table: ref.table, spaceId: options.spaceId };
     const pages = options.pages ?? null;
+    /** The drops as the run began: what it read after its place's drop is never stored. */
+    let mark: ViewPagesMark | null = pages?.mark() ?? null;
     const now = options.now ?? Date.now;
     const onError = options.onError ?? (() => {});
     let state: ViewReadState = { ...INITIAL, viewId: options.viewId };
@@ -319,12 +331,46 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
 
     const tagOf = (path: string) => source.tags?.get(path)?.etag ?? null;
 
+    /**
+     * Where a copy of `list`'s dataset is stored: the Space the server names for it, so losing
+     * that Space drops it however the dataset was opened. Null stores nothing (no store, a list
+     * that names no Space, or a drop of that place since the run began, which then ends the run).
+     */
+    function storeAt(list: ViewListResponse): ViewPlace | null {
+        const spaceId = (list.dataset as { spaceId?: unknown } | undefined)?.spaceId;
+        if (pages === null || closed || (spaceId !== null && typeof spaceId !== 'string')) {
+            return null;
+        }
+        const at: ViewPlace = { datasetId: ref.datasetId, table: ref.table, spaceId };
+        if (mark !== null && pages.droppedSince(mark, at)) {
+            dropped({ why: 'dataset' });
+            return null;
+        }
+        if (at.spaceId !== place.spaceId) {
+            // Its drops are told to this reader from now on.
+            unwatch();
+            place = at;
+            unwatch = pages.watch(place, dropped);
+        }
+        return at;
+    }
+
+    /** A new run: what an earlier one reads is dropped, and drops count from here. */
+    function begin() {
+        mark = pages?.mark() ?? null;
+        return ++run;
+    }
+
     function keep() {
         const { list, definition, page, viewId } = state;
         if (pages === null || list === null || definition === null || page === null || viewId === null) {
             return;
         }
         if (request === null) {
+            return;
+        }
+        const at = storeAt(list);
+        if (at === null) {
             return;
         }
         const stored: StoredViewPages = {
@@ -338,12 +384,13 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
             page,
             storedAt: now(),
         };
-        pages.put(place, viewId, stored).catch(onError);
+        pages.put(at, viewId, stored).catch(onError);
     }
 
     function keepList(list: ViewListResponse) {
-        if (pages !== null) {
-            pages.putList(place, { v: 1, kind: 'list', list, listTag, storedAt: now() }).catch(onError);
+        const at = storeAt(list);
+        if (pages !== null && at !== null) {
+            pages.putList(at, { v: 1, kind: 'list', list, listTag, storedAt: now() }).catch(onError);
         }
     }
 
@@ -569,8 +616,8 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
 
     /**
      * A run's read, then its end: rows of another version than their definition (the view saved
-     * between the two reads) read the definition and the first page again, once; still apart, what
-     * shows stays, as a copy.
+     * between the two reads), or a reconcile's index cursor the server calls stale, read the
+     * definition and the first page again, once; still apart, what shows stays, as a copy.
      */
     async function settle(mine: number, read: () => Promise<void>) {
         try {
@@ -589,7 +636,7 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
     }
 
     async function reload() {
-        const mine = ++run;
+        const mine = begin();
         set({ opening: true, more: 'idle', error: null });
         await settle(mine, () => readFresh(mine));
     }
@@ -621,7 +668,7 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
                 : { list: null, definition: null, page: null, unavailable: null, reconciled: null };
         set({ ...cleared, from: 'none', storedAt: null, opening: false, more: 'idle', error });
     }
-    const unwatch = pages?.watch(place, dropped) ?? (() => {});
+    let unwatch = pages?.watch(place, dropped) ?? (() => {});
 
     const reader: ViewReader = {
         state: () => state,
@@ -630,7 +677,7 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
             return () => listeners.delete(listener);
         },
         async open() {
-            const mine = ++run;
+            const mine = begin();
             set({ opening: true, more: 'idle', error: null });
             let stored: StoredViewPages | null = null;
             try {
@@ -756,9 +803,11 @@ export interface ViewListRead {
 }
 
 /**
- * Reads a table's list of views and keeps it; when the server doesn't answer, the stored copy
- * (offline, with its time). A server without the routes shows none, whatever is stored, and a
- * dataset the person no longer reads drops every stored view of it.
+ * Reads a table's list of views and keeps it, under the Space the list names for the dataset
+ * (`ref.spaceId`, the route's, is only where a stored copy is looked for); when the server doesn't
+ * answer, the stored copy (offline, with its time). A server without the routes shows none,
+ * whatever is stored, and a dataset the person no longer reads drops every stored view of it. An
+ * answer to a read that began before its dataset or Space was dropped is neither kept nor shown.
  */
 export async function readViewList(
     source: ViewSource,
@@ -766,11 +815,28 @@ export async function readViewList(
     ref: ViewPlace,
     now: () => number = Date.now,
 ): Promise<ViewListRead> {
+    const mark = pages?.mark() ?? null;
     try {
         const list = await source.list(ref);
-        if (pages !== null) {
-            const listTag = source.tags?.get(viewUrls(ref).list)?.etag ?? null;
-            await pages.putList(ref, { v: 1, kind: 'list', list, listTag, storedAt: now() });
+        if (pages !== null && mark !== null) {
+            const spaceId = (list.dataset as { spaceId?: unknown } | undefined)?.spaceId;
+            const at: ViewPlace | null =
+                spaceId === null || typeof spaceId === 'string'
+                    ? { datasetId: ref.datasetId, table: ref.table, spaceId }
+                    : null;
+            if (pages.droppedSince(mark, ref) || (at !== null && pages.droppedSince(mark, at))) {
+                const dropped = new ViewSourceError(
+                    'gone',
+                    'This dataset’s views were dropped while they were read: the person no longer reads them.',
+                    404,
+                    COPY_DROPPED,
+                );
+                return { list: null, from: 'none', storedAt: null, error: dropped };
+            }
+            if (at !== null) {
+                const listTag = source.tags?.get(viewUrls(ref).list)?.etag ?? null;
+                await pages.putList(at, { v: 1, kind: 'list', list, listTag, storedAt: now() });
+            }
         }
         return { list, from: 'live', storedAt: null, error: null };
     } catch (error) {

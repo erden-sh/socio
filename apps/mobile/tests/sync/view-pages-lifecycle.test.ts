@@ -12,7 +12,7 @@ import {
     VIEW_PAGES_KIND,
     type ViewPlace,
 } from '../../src/sync/view-pages';
-import { COPY_DROPPED, createViewReader, type ViewReader } from '../../src/sync/view-reader';
+import { COPY_DROPPED, createViewReader, readViewList, type ViewReader } from '../../src/sync/view-reader';
 import { type ViewSource, ViewSourceError } from '../../src/sync/view-source';
 
 import { syncSetup } from './helpers';
@@ -71,6 +71,45 @@ const silent = (): ViewSource => {
         index: never,
         lookup: never,
     } as unknown as ViewSource;
+};
+
+/** The fixture's list, naming the dataset's Space as the server does. */
+const listIn = (spaceId: string | null, viewId = 'v1') => ({
+    ...TABLE_FIXTURE.list,
+    dataset: { ...TABLE_FIXTURE.list.dataset, spaceId },
+    lastUsedViewId: viewId,
+});
+
+/** A server that answers the view routes, its list held until `answer`. */
+function heldList(spaceId: string | null) {
+    let answer = () => {};
+    const asked = new Promise<void>((resolve) => {
+        answer = resolve;
+    });
+    let listed = () => {};
+    const listing = new Promise<void>((resolve) => {
+        listed = resolve;
+    });
+    const source = {
+        live: true,
+        async list() {
+            listed();
+            await asked;
+            return listIn(spaceId);
+        },
+        definition: async () => ({ ...TABLE_FIXTURE.definition, view: { ...TABLE_FIXTURE.definition.view, id: 'v1' } }),
+        rows: async () => page,
+        index: () => new Promise<never>(() => {}),
+        lookup: () => new Promise<never>(() => {}),
+    } as unknown as ViewSource;
+    return { source, listing, answer };
+}
+
+/** A server that answers the view routes at once. */
+const answering = (spaceId: string | null) => {
+    const held = heldList(spaceId);
+    held.answer();
+    return held.source;
 };
 
 async function setup() {
@@ -292,4 +331,103 @@ it('keeps the error a reader already shows for its own loss', async () => {
     await pages.flush();
     expect(made.state()).toMatchObject({ page: null, error: { kind: 'refused' } });
     expect(await s.onDisk()).toEqual([]);
+});
+
+describe('a dataset opened through a link that names no Space', () => {
+    const LINKED: ViewPlace = { spaceId: null, datasetId: 'ds-1', table: 'bookings' };
+
+    it('stores its views under the Space the server names for it, so losing that Space drops them', async () => {
+        const s = await setup();
+        const pages = s.makeStore();
+        expect(await readViewList(answering('everyday'), pages.tableViews, LINKED, () => 5)).toMatchObject({
+            from: 'live',
+        });
+        const made = createViewReader({
+            source: answering('everyday'),
+            pages: pages.tableViews,
+            ref: { datasetId: LINKED.datasetId, table: LINKED.table },
+            spaceId: LINKED.spaceId,
+            viewId: 'v1',
+            timeZone: 'UTC',
+            request: (view, layout) => firstRequest(view, layout, null),
+        });
+        readers.push(made);
+        await made.open();
+        expect(made.state()).toMatchObject({ from: 'live', error: null });
+        await pages.flush();
+        expect(await s.onDisk()).toEqual([
+            'view-pages:2:everyday/ds-1/bookings/',
+            'view-pages:2:everyday/ds-1/bookings/v1/',
+        ]);
+
+        s.server.change('workspace', (data) => {
+            data.spaces = [];
+        });
+        await s.workspace.pull('', s.workspace.cursor());
+        await vi.waitFor(() => lost(made));
+        await pages.flush();
+        expect(await s.onDisk()).toEqual([]);
+        expect(await pages.tableViews.readList(LINKED)).toBeNull();
+        expect(await pages.tableViews.read(LINKED, 'v1')).toBeNull();
+    });
+
+    it('keeps a private dataset’s views under the Private group', async () => {
+        const s = await setup();
+        const pages = s.makeStore();
+        await readViewList(answering(null), pages.tableViews, LINKED, () => 5);
+        await pages.flush();
+        expect(await s.onDisk()).toEqual(['view-pages:2:/ds-1/bookings/']);
+    });
+});
+
+describe('an answer to a read that began before a drop', () => {
+    it('is neither kept nor shown by the dataset’s list of views', async () => {
+        const s = await setup();
+        const pages = s.makeStore();
+        const held = heldList('everyday');
+        const reading = readViewList(held.source, pages.tableViews, IN_SPACE, () => 5);
+        await held.listing;
+        await pages.tableViews.dropSpace('everyday');
+        held.answer();
+        expect(await reading).toMatchObject({ list: null, from: 'none', error: { kind: 'gone', code: COPY_DROPPED } });
+        await pages.flush();
+        expect(await s.onDisk()).toEqual([]);
+    });
+
+    it('is not kept by a list read that began before its dataset was dropped', async () => {
+        const s = await setup();
+        const pages = s.makeStore();
+        const held = heldList(null);
+        const reading = readViewList(held.source, pages.tableViews, PRIVATE, () => 5);
+        await held.listing;
+        await pages.tableViews.dropDataset(PRIVATE.datasetId);
+        held.answer();
+        expect(await reading).toMatchObject({ list: null, error: { code: COPY_DROPPED } });
+        await pages.flush();
+        expect(await s.onDisk()).toEqual([]);
+    });
+
+    it('is not kept by a reader opened through a link, when the Space the list names was lost while it read', async () => {
+        const s = await setup();
+        const pages = s.makeStore();
+        const held = heldList('everyday');
+        const made = createViewReader({
+            source: held.source,
+            pages: pages.tableViews,
+            ref: { datasetId: 'ds-1', table: 'bookings' },
+            spaceId: null,
+            viewId: 'v1',
+            timeZone: 'UTC',
+            request: (view, layout) => firstRequest(view, layout, null),
+        });
+        readers.push(made);
+        const opening = made.open();
+        await held.listing;
+        await pages.tableViews.dropSpace('everyday');
+        held.answer();
+        await opening;
+        lost(made);
+        await pages.flush();
+        expect(await s.onDisk()).toEqual([]);
+    });
 });

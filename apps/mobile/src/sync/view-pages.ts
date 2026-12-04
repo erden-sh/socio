@@ -19,12 +19,13 @@ import type { TableRef } from './view-source';
 // - One bounded kind (bounded-kind.ts) whose every key is local, so nothing
 //   reads the network by itself: the reader (view-reader.ts) reads the routes
 //   and `put`s what it read; a reopen reconciles the rows by the view's index.
-// - Keyed by the Space the dataset was opened in (the Private group's is
-//   empty), the dataset, the table and the view (`viewPagesKey`): a Space the
+// - Keyed by the dataset's Space as the server's list names it, whatever
+//   route opened it (the Private group's is empty), the dataset, the table and the view (`viewPagesKey`): a Space the
 //   person lost drops every view of its datasets (`dropSpace`, with the pages
 //   store's Space drop and its sweep as it opens, `heldSpaces`), and a dataset
 //   the person no longer reads drops every view of it, in any Space
-//   (`dropDataset`). Readers `watch` their table and hear each drop.
+//   (`dropDataset`). Readers `watch` their table and hear each drop; a read
+//   that began before a drop of its place checks `droppedSince` its `mark`.
 // - A copy over 4 MB never reaches disk (the bounded kind's item limit).
 // No React Native: tests/sync runs it under Node.
 
@@ -69,10 +70,10 @@ export interface ViewPlace extends TableRef {
     readonly spaceId: string | null;
 }
 
-/** The prefix of every view of the datasets opened in a Space (the Private group's: empty). */
+/** The prefix of every view of the datasets in a Space (the Private group's: empty). */
 export const viewPagesSpace = (spaceId: string | null) => `${spaceId === null ? '' : part(spaceId)}/`;
 
-/** The prefix of every view of a dataset opened in a Space. */
+/** The prefix of every view of a dataset in a Space. */
 export const viewPagesDataset = (spaceId: string | null, datasetId: string) =>
     `${viewPagesSpace(spaceId)}${part(datasetId)}/`;
 
@@ -83,6 +84,12 @@ export const viewPagesKey = (place: ViewPlace, viewId: string) =>
 /** A table's list's key: the table's prefix with no view (a view's key always has one). */
 export const viewListKey = (place: ViewPlace) =>
     `${viewPagesDataset(place.spaceId, place.datasetId)}${part(place.table)}/`;
+
+/** The drops counted at a moment, by Space and by dataset (`ViewPages.mark`). */
+export interface ViewPagesMark {
+    readonly spaces: ReadonlyMap<string, number>;
+    readonly datasets: ReadonlyMap<string, number>;
+}
 
 /** What a drop took from a watched table: one view of it, or all of it (its dataset, or its Space, lost). */
 export type ViewPagesDrop = { readonly why: 'view'; readonly viewId: string } | { readonly why: 'dataset' };
@@ -129,12 +136,16 @@ export interface ViewPages {
     putList(place: ViewPlace, stored: StoredViewList): Promise<void>;
     /** Drops one view's copy (it is gone). */
     drop(place: ViewPlace, viewId: string): Promise<void>;
-    /** Drops every view and list of a dataset the person no longer reads, in every Space it was opened in. */
+    /** Drops every view and list of a dataset the person no longer reads, in every Space it was stored under. */
     dropDataset(datasetId: string): Promise<void>;
-    /** Drops every view and list of the datasets opened in a Space the person lost. */
+    /** Drops every view and list of the datasets in a Space the person lost. */
     dropSpace(spaceId: string): Promise<void>;
     /** The Spaces the phone holds views of (memory and disk). */
     heldSpaces(): Promise<Set<string>>;
+    /** Where the drops stand now: a read started here and answered after a drop of its place is stale. */
+    mark(): ViewPagesMark;
+    /** Whether `place`'s Space or dataset was dropped since `mark`. */
+    droppedSince(mark: ViewPagesMark, place: ViewPlace): boolean;
     /** Tells `listener` each drop of `place`'s views, at once, before disk has done it. */
     watch(place: ViewPlace, listener: (drop: ViewPagesDrop) => void): () => void;
     flush(): Promise<void>;
@@ -175,6 +186,10 @@ export function createViewPages(options: ViewPagesOptions): ViewPages {
     });
     const drop = (prefix: string, within?: (statements: (tx: SqlStatements) => Promise<void>) => Promise<void>) =>
         store.dropPrefix(prefix, within);
+    // Every Space and dataset drop, counted, so a read that began before one can tell.
+    const spaceDrops = new Map<string, number>();
+    const datasetDrops = new Map<string, number>();
+    const count = (counts: Map<string, number>, key: string) => counts.set(key, (counts.get(key) ?? 0) + 1);
     const watchers = new Set<{ readonly place: ViewPlace; readonly listener: (drop: ViewPagesDrop) => void }>();
     const tell = (matches: (place: ViewPlace) => boolean, what: ViewPagesDrop) => {
         for (const watcher of [...watchers]) {
@@ -227,6 +242,7 @@ export function createViewPages(options: ViewPagesOptions): ViewPages {
             return drop(viewPagesKey(place, viewId));
         },
         dropDataset(datasetId) {
+            count(datasetDrops, datasetId);
             tell((watched) => watched.datasetId === datasetId, { why: 'dataset' });
             const encoded = part(datasetId);
             const ofDataset = (keys: readonly string[][]) => {
@@ -257,6 +273,7 @@ export function createViewPages(options: ViewPagesOptions): ViewPages {
             return work;
         },
         dropSpace(spaceId) {
+            count(spaceDrops, spaceId);
             tell((watched) => watched.spaceId === spaceId, { why: 'dataset' });
             return drop(viewPagesSpace(spaceId));
         },
@@ -268,6 +285,15 @@ export function createViewPages(options: ViewPagesOptions): ViewPages {
                 }
             }
             return held;
+        },
+        mark: () => ({ spaces: new Map(spaceDrops), datasets: new Map(datasetDrops) }),
+        droppedSince(mark, place) {
+            const moved = (now: Map<string, number>, then: ReadonlyMap<string, number>, key: string) =>
+                (now.get(key) ?? 0) !== (then.get(key) ?? 0);
+            return (
+                moved(datasetDrops, mark.datasets, place.datasetId) ||
+                (place.spaceId !== null && moved(spaceDrops, mark.spaces, place.spaceId))
+            );
         },
         watch(place, listener) {
             const watcher = { place, listener };
