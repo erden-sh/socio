@@ -279,6 +279,43 @@ describe('charts', () => {
         expect(svg.querySelectorAll('path.line.partial')).toHaveLength(1);
     });
 
+    it('keeps a small comparison bar on its own side of zero', () => {
+        const result = {
+            ...salesByMonth,
+            rows: salesByMonth.rows.slice(0, 2).map((row, i) => ({
+                values: { ...row.values, online: 10_000, in_store: -10_000, 'net:previous_year': i ? -1 : 1 },
+            })),
+        };
+        const view = render(
+            <BarChart
+                title="Net"
+                result={result}
+                {...months}
+                series={channels.slice(0, 2)}
+                comparison={{ column: 'net:previous_year', label: 'Last year' }}
+            />,
+        );
+        const bars = [...view.querySelectorAll('svg path.comparison')].map((path) =>
+            /^M[^,]+,([-\d.]+)V([-\d.]+)/.exec(path.getAttribute('d')!)!.slice(1).map(Number),
+        );
+        expect(bars).toHaveLength(2);
+        // From zero up for +1, down for −1, however thin.
+        expect(bars[0]![1]).toBeLessThanOrEqual(bars[0]![0]!);
+        expect(bars[1]![1]).toBeGreaterThanOrEqual(bars[1]![0]!);
+    });
+
+    it('closes the tooltip when a refreshed answer no longer has its column', () => {
+        const chart = (result: typeof salesByMonth) => (
+            <BarChart title="Net" result={result} {...months} series={channels} />
+        );
+        const view = render(chart(salesByMonth));
+        key(view.querySelector('svg[data-chart="bar"]')!, 'End');
+        expect(view.querySelector('.series-chart-tip')).not.toBeNull();
+        render(chart({ ...salesByMonth, rows: salesByMonth.rows.slice(0, 2) }));
+        expect(view.querySelector('.series-chart-tip')).toBeNull();
+        expect(view.querySelector('[aria-live]')!.textContent).toBe('');
+    });
+
     it('keeps the tooltip inside a narrow chart’s visible part', () => {
         // A phone: the chart scrolls sideways in 300px; the tooltip is 180px wide.
         const width = (selector: string, value: number) =>

@@ -140,6 +140,10 @@ export function SeriesChart(props: PointsProps | ModelProps) {
     const labels = block ? props.model.labels : props.points.map((point) => point.label);
     const partial = block ? props.model.partial : [];
     const count = labels.length;
+    // A refreshed answer can have fewer columns than the one a tooltip was open on.
+    if (active !== null && active >= count) {
+        setActive(null);
+    }
     const stacked = block && kind === 'bar' && props.stacked !== false && series.length > 1;
 
     const formatTick = block
@@ -418,11 +422,12 @@ export function SeriesChart(props: PointsProps | ModelProps) {
                                       <path
                                           key="c"
                                           className="comparison"
-                                          // Inset by half the outline, so it stays inside the bar's width.
+                                          // Inset by half the outline, so it stays inside the bar; never past zero.
                                           d={barPath(
                                               left + groups * (barWidth + 2) + 0.75,
                                               zero,
-                                              sy(c) + (c > 0 ? 0.75 : -0.75),
+                                              sy(c) +
+                                                  Math.sign(zero - sy(c)) * Math.min(0.75, Math.abs(zero - sy(c)) / 2),
                                               barWidth - 1.5,
                                               2,
                                           )}
