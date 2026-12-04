@@ -18,6 +18,7 @@ import type { ViewDefinition } from '@socio/shared/dataset-views/definition';
 
 import {
     CREATE_REPLAY_MS,
+    INCOMPLETE,
     cellEditable,
     draftOf,
     editorOf,
@@ -285,6 +286,9 @@ it('edits each kind in the units and zone people read, and sends the value store
     const day = field('due', { kind: 'date' });
     expect(draftOf('2026-02-03', day, zone)).toBe('2026-02-03');
     expect(readDraft('2026-02-30', day, zone)).toEqual({ ok: false, problem: 'date' });
+    // A date left half typed (the browser says empty, but bad input) is not a cleared one.
+    expect(readDraft(INCOMPLETE, day, zone)).toEqual({ ok: false, problem: 'date' });
+    expect(readDraft(INCOMPLETE, at, zone)).toEqual({ ok: false, problem: 'datetime' });
     // Lists by their ids, in any order; a box by whether it is checked.
     const tags = field('tags', { kind: 'multi_select' });
     expect(draftOf('["a","b"]', tags, zone)).toEqual(['a', 'b']);
@@ -1301,4 +1305,56 @@ it('keeps a locked new row’s try open through Escape: only Try again or Discar
     click(button('Discard', form)!);
     key(form, 'Escape');
     await until(() => !document.querySelector('[data-slot="new-row"]'), 'closed');
+});
+
+it('keeps a date left half typed as a problem, never a cleared date', async () => {
+    const due = field('due', { kind: 'date' });
+    stubRoutes();
+    replies[`POST ${ROWS}/views/v1/rows`] = [
+        { status: 200, body: { ...page([row(1, { due: '2026-02-03' })]), fields: [FIELDS[0]!, due] } },
+    ];
+    render(<TableView datasetId="d1" table="deals" />);
+    await until(() => !!host.querySelector('tbody tr[data-key]'), 'rows');
+    act(() => cellAt('0:1').focus());
+    key(cellAt('0:1'), 'Enter');
+    const input = editor()!;
+    expect(input.value).toBe('2026-02-03');
+    // As a browser does when a segment is deleted: the value reads empty, the input bad.
+    Object.defineProperty(input, 'validity', { configurable: true, value: { badInput: true } });
+    type(input, '');
+    key(input, 'Enter');
+    await settle();
+    expect(editor()).toBe(input);
+    expect(host.querySelector('[data-part="value-problem"]')).toBeTruthy();
+    act(() => cellAt('0:0').focus());
+    await settle();
+    expect(editor()).toBe(input);
+    expect(patches()).toEqual([]);
+    key(input, 'Escape');
+    expect(editor()).toBeNull();
+    expect(patches()).toEqual([]);
+});
+
+it('exports again after the table is reopened on what the server holds, once a draft could not be saved', async () => {
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:csv', revokeObjectURL: () => undefined }));
+    const clicked = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    await openView();
+    replies[`PUT ${ROWS}/views/v1/draft`] = [{ status: 500, body: { error: 'Down.' } }];
+    replies[`GET ${ROWS}/views/v1/export.csv`] = [csv];
+    click(button('Fields', host)!);
+    await until(() => !!document.querySelector('[data-slot="fields-editor"]'), 'the fields editor');
+    click(button('Move Stage up')!);
+    await until(() => calls.some((c) => c.method === 'PUT'), 'the draft');
+    await settle();
+    // Away, and back: the view as the server holds it, nothing unsaved on screen.
+    render(<></>);
+    render(<TableView datasetId="d1" table="deals" />);
+    await until(
+        () => calls.filter((c) => c.method === 'GET' && c.path === `${ROWS}/views/v1`).length === 2,
+        'reopened',
+    );
+    await until(() => !!host.querySelector('tbody tr[data-key]'), 'rows');
+    click(host.querySelector('[data-part="export-button"]')!);
+    await until(() => calls.some((c) => c.path.endsWith('/export.csv')), 'the export');
+    clicked.mockRestore();
 });

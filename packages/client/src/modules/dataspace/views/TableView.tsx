@@ -522,6 +522,7 @@ export const TableView = onDemand(
                         return;
                     }
                 }
+                const draftAtRead = draftSeqs.get(keyOf(id));
                 const { status, data } = await send<ViewDefinitionResponse>(
                     `${routes.view(id)}?schema=${DATASET_VIEWS_SCHEMA}`,
                     'GET',
@@ -534,6 +535,11 @@ export const TableView = onDemand(
                 if (status !== 200 || !parsed.success) {
                     fail(status, data, latest.current.t('dataspace.views:view-failed'));
                     return;
+                }
+                // What the server holds is now on screen: a change that couldn't be saved earlier
+                // is gone from it, so it no longer stops an export, unless one was made since.
+                if (draftSeqs.get(keyOf(id)) === draftAtRead) {
+                    draftsUnsaved.delete(keyOf(id));
                 }
                 setDefinition(parsed.data);
                 setWorking(parsed.data.draft?.definition ?? parsed.data.view);

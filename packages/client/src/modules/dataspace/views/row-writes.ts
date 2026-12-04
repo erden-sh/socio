@@ -97,6 +97,12 @@ export function keyMayBeLeftOut(field: FieldDisplay, fields: readonly FieldDispl
     return field.isKey && field.fallback === 'number' && fields.filter((f) => f.isKey && !f.missing).length === 1;
 }
 
+/**
+ * The draft of a date or time input left half typed: the browser reports it as empty, but it is
+ * not a cleared value, so it reads as a problem until it is put right or canceled.
+ */
+export const INCOMPLETE = '\u0000incomplete';
+
 /** A value as an editor holds it: text as typed, the ids chosen, or a box's state. */
 export type Draft = string | string[] | boolean;
 

@@ -5,7 +5,16 @@ import type { Cell, FieldDisplay, ViewUser, WriteCell } from '@socio/shared/data
 
 import { fieldClass } from '../format';
 
-import { draftOf, editorOf, personChoices, readDraft, unchanged, type Draft, type DraftProblem } from './row-writes';
+import {
+    INCOMPLETE,
+    draftOf,
+    editorOf,
+    personChoices,
+    readDraft,
+    unchanged,
+    type Draft,
+    type DraftProblem,
+} from './row-writes';
 import { numberAdornment } from './view-model';
 import { viewerTimeZone } from './ViewTable';
 
@@ -191,8 +200,9 @@ export function ValueInput({
                     inputMode={editor === 'number' ? 'decimal' : undefined}
                     {...common}
                     className={`${fieldClass} w-full min-w-0`}
-                    value={typeof draft === 'string' ? draft : ''}
-                    onChange={(event) => onDraft(event.target.value)}
+                    // A half-typed date reads as "" in the input (so React leaves its segments be).
+                    value={typeof draft === 'string' && draft !== INCOMPLETE ? draft : ''}
+                    onChange={(event) => onDraft(event.target.validity.badInput ? INCOMPLETE : event.target.value)}
                 />
             );
             const adornment = editor === 'number' ? numberAdornment(field) : undefined;
