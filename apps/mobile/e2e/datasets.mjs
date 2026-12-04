@@ -1,0 +1,199 @@
+// Dataset views on the e2e servers (servers.mjs `--datasets`, CB-469 step 8):
+// workspace A gets a company dataset in Ada's Space, made up through the data
+// API as an admin's script would (a data API token of Ada's, never the
+// workspace's real data): a "bookings" table with enough rows for three pages
+// of a table view and a shared view sorted by amount (an analytical table
+// needs a service plugin, so the unit tests cover those). The `dataset-views` and
+// `datasets-in-spaces` flags go on for every workspace (an internal deployment).
+// The control port then plays Ada on the web (`datasetControl`): saving the
+// shared view (so the phone's own save meets a 409 view_conflict) and changing
+// rows (so a reopen's reconcile has stamps to compare).
+
+/** The flags the dataset views need: the routes, and datasets listed in their Space. */
+export const DATASET_FLAGS = ['datasets-in-spaces=on', 'dataset-views=on'];
+
+/** Rows in the bookings table: two full pages of 100 and a short third. */
+export const BOOKING_ROWS = 240;
+
+export const DATASET_NAME = 'Room bookings';
+export const BOOKINGS_TABLE = 'bookings';
+export const SHARED_VIEW = 'Largest first';
+
+const ROOMS = ['North', 'South', 'East', 'West'];
+const PEOPLE = ['Ada', 'Ben', 'Cy', 'Dee', 'Eve'];
+
+/**
+ * FEATURE_FLAGS with the dataset views' flags added (a flag named already keeps its value).
+ * @param {string | undefined} flags
+ */
+export function withDatasetFlags(flags) {
+    const given = (flags ?? '')
+        .split(',')
+        .map((entry) => entry.trim())
+        .filter(Boolean);
+    const named = new Set(given.map((entry) => entry.split('=')[0]));
+    return [...given, ...DATASET_FLAGS.filter((entry) => !named.has(entry.split('=')[0]))].join(',');
+}
+
+/**
+ * The made-up bookings: ids `bk-0001`…, a title, a room, an amount and a day.
+ * @param {number} count
+ */
+export function bookingRows(count = BOOKING_ROWS) {
+    return Array.from({ length: count }, (_, i) => {
+        const n = i + 1;
+        const day = 1 + (i % 28);
+        return {
+            id: `bk-${String(n).padStart(4, '0')}`,
+            title: `${PEOPLE[i % PEOPLE.length]}'s booking ${n}`,
+            room: ROOMS[i % ROOMS.length],
+            amount: ((n * 37) % 500) + 10,
+            day: `2026-11-${String(day).padStart(2, '0')}`,
+        };
+    });
+}
+
+/**
+ * A data API call with a bearer token; throws on an answer that isn't ok.
+ * @param {{ port: number }} server @param {string} token
+ */
+function bearer(server, token) {
+    return async (/** @type {string} */ method, /** @type {string} */ path, /** @type {unknown} */ body) => {
+        const response = await fetch(`http://127.0.0.1:${server.port}${path}`, {
+            method,
+            headers: {
+                Authorization: `Bearer ${token}`,
+                ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+            },
+            ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        });
+        const text = await response.text();
+        if (!response.ok) {
+            throw new Error(`${method} ${path} on ${server.port}: ${response.status} ${text.slice(0, 300)}`);
+        }
+        return text ? JSON.parse(text) : null;
+    };
+}
+
+/**
+ * Seeds workspace A's dataset as Ada: a data API token, the company dataset in her Space, its two
+ * table, the bookings' rows, then (in her session) the shared view. Returns what the control
+ * port needs.
+ * @param {{ port: number, letter: string, space: string }} server
+ * @param {(method: string, path: string, body?: unknown) => Promise<Response>} ada signedIn's caller
+ * @param {(line: string) => void} say
+ */
+export async function seedDatasets(server, ada, say) {
+    const workspace = await (await ada('GET', '/api/workspace')).json();
+    const list = Array.isArray(workspace?.spaces) ? workspace.spaces : [];
+    const space = list.find((/** @type {{ name: string }} */ entry) => entry.name === server.space);
+    if (!space) {
+        throw new Error(`${server.letter}: no Space "${server.space}" to put the dataset in.`);
+    }
+    const { token } = await (
+        await ada('POST', '/api/data/api-tokens', {
+            name: 'Seed bookings',
+            scopes: ['data:read', 'data:write', 'data:admin'],
+            days: 30,
+        })
+    ).json();
+    const data = bearer(server, token);
+    const dataset = await data('POST', '/api/data/datasets', {
+        name: DATASET_NAME,
+        description: 'Made-up bookings for the app’s dataset views.',
+        sharedSpaceId: space.id,
+    });
+    const base = `/api/data/datasets/${encodeURIComponent(dataset.id)}`;
+    await data('POST', `${base}/tables`, {
+        table: BOOKINGS_TABLE,
+        columns: [
+            { name: 'id', type: 'TEXT', primaryKey: true },
+            { name: 'title', type: 'TEXT' },
+            { name: 'room', type: 'TEXT' },
+            { name: 'amount', type: 'REAL' },
+            { name: 'day', type: 'TEXT' },
+        ],
+    });
+    const rows = bookingRows();
+    for (let at = 0; at < rows.length; at += 100) {
+        await data('POST', `${base}/tables/${BOOKINGS_TABLE}/rows`, { rows: rows.slice(at, at + 100) });
+    }
+    const views = `${base}/tables/${BOOKINGS_TABLE}/views`;
+    const made = await (
+        await ada('POST', views, {
+            schema: 1,
+            definition: {
+                schema: 1,
+                dataset: dataset.id,
+                table: BOOKINGS_TABLE,
+                name: SHARED_VIEW,
+                layout: 'table',
+                query: { sort: [{ field: 'amount', dir: 'desc' }] },
+                fields: [{ field: 'title' }, { field: 'room' }, { field: 'amount' }, { field: 'day' }, { field: 'id' }],
+                options: {},
+                visibility: 'dataset',
+            },
+        })
+    ).json();
+    say(
+        `${server.letter}: dataset "${DATASET_NAME}" in "${server.space}" with ${rows.length} bookings; view "${SHARED_VIEW}" (${made.view.id})`,
+    );
+    return { datasetId: dataset.id, viewId: made.view.id, token };
+}
+
+/**
+ * The control port's dataset routes, Ada on the web:
+ * `POST /web/dataset-view` saves the shared view with another sort (its version goes up, so the
+ * phone's save from the version before is a 409 view_conflict);
+ * `POST /web/dataset-rows?count=3` changes that many bookings' amounts (new stamps for a reconcile);
+ * `POST /web/dataset-delete` deletes the dataset (the phone loses it: 404 dataset_not_found);
+ * `GET /web/dataset` the dataset's ids.
+ * @param {{ port: number }} server
+ * @param {{ datasetId: string, viewId: string, token: string }} seeded
+ * @param {(method: string, path: string, body?: unknown) => Promise<{ status: number, body: any }>} web webSession's caller
+ */
+export function datasetControl(server, seeded, web) {
+    const base = `/api/data/datasets/${encodeURIComponent(seeded.datasetId)}/tables/${BOOKINGS_TABLE}`;
+    const data = bearer(server, seeded.token);
+    let round = 0;
+    return async (/** @type {string} */ route, /** @type {URL} */ url) => {
+        switch (route) {
+            case 'GET /web/dataset':
+                return seeded;
+            case 'POST /web/dataset-view': {
+                const read = await web('GET', `${base}/views/${encodeURIComponent(seeded.viewId)}?schema=1`);
+                if (read.status !== 200) {
+                    throw new Error(`Reading the view answered ${read.status}.`);
+                }
+                const view = read.body.view;
+                const dir = view.query?.sort?.[0]?.dir === 'desc' ? 'asc' : 'desc';
+                const saved = await web('PUT', `${base}/views/${encodeURIComponent(seeded.viewId)}`, {
+                    schema: 1,
+                    definition: { ...view, query: { ...view.query, sort: [{ field: 'amount', dir }] } },
+                    baseVersion: view.version,
+                });
+                if (saved.status !== 200) {
+                    throw new Error(`Saving the view answered ${saved.status}: ${JSON.stringify(saved.body)}`);
+                }
+                return { version: saved.body.view.version, sort: dir };
+            }
+            case 'POST /web/dataset-rows': {
+                const count = Math.min(50, Math.max(1, Number(url.searchParams.get('count') ?? 3) || 3));
+                round++;
+                const rows = bookingRows(count).map((row) => ({ ...row, amount: row.amount + round * 1000 }));
+                await data('POST', `${base}/rows`, { rows, key: ['id'] });
+                return { changed: rows.map((row) => row.id) };
+            }
+            case 'POST /web/dataset-delete': {
+                // Ada deletes the dataset on the web: every read of it answers 404 dataset_not_found.
+                const deleted = await web('DELETE', `/api/data/datasets/${encodeURIComponent(seeded.datasetId)}`, {});
+                if (deleted.status !== 200) {
+                    throw new Error(`Deleting the dataset answered ${deleted.status}: ${JSON.stringify(deleted.body)}`);
+                }
+                return { deleted: seeded.datasetId };
+            }
+            default:
+                return undefined;
+        }
+    };
+}

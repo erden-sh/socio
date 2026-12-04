@@ -10,11 +10,13 @@ import { useCollections, useHasWorkspaceScope, useLiveQuery, useWorkspaceScope }
 import { useNativeBar } from '../navigation/native-bar';
 import { datasetViewAction } from '../navigation/tabs';
 import { useFirstFrameWithData } from '../platform/cold-start';
+import { tableNote } from '../shell/dataset-reads';
 import { layoutIcon } from '../shell/dataset-view';
 import { moduleEntry } from '../shell/modules';
 import { itemsQuery, spacesQuery } from '../shell/queries';
 import { DATASET_MISSING, DATASET_MISSING_LINE, datasetScreen, type DatasetTableRow } from '../shell/space-items';
-import { createLiveViewSource, type ViewSource, ViewSourceError } from '../sync/view-source';
+import { readViewList } from '../sync/view-reader';
+import { createLiveViewSource, type ViewSource } from '../sync/view-source';
 import { AppSymbol, Screen, Text, ToneTile, usePullToRefresh } from '../ui';
 import { EmptyState, useWayBack } from '../ui/empty-state';
 
@@ -115,31 +117,28 @@ function TableSection(props: {
 }) {
     const { table, datasetId, spaceId, source } = props;
     const navigation = useNavigation();
+    const scope = useWorkspaceScope();
     const [views, setViews] = useState<ViewListResponse | null>(null);
     const [note, setNote] = useState<string | null>(null);
     useEffect(() => {
         let live = true;
-        source
-            .list({ datasetId, table: table.name })
-            .then((answer) => {
+        readViewList(source, scope.pages.tableViews, { datasetId, table: table.name })
+            .then((read) => {
                 if (live) {
-                    setViews(answer);
-                    setNote(null);
+                    setViews(read.list);
+                    setNote(tableNote(read));
                 }
             })
             .catch((error: unknown) => {
                 if (live) {
-                    setNote(
-                        error instanceof ViewSourceError && error.kind === 'not-served'
-                            ? 'Views open here once this server serves them.'
-                            : 'Couldn’t read this table’s views. Pull to try again.',
-                    );
+                    console.warn('[datasets] a table’s views', error);
+                    setNote(tableNote({ list: null, from: 'none', storedAt: null, error: null }));
                 }
             });
         return () => {
             live = false;
         };
-    }, [source, datasetId, table.name, props.reload, props.version]);
+    }, [source, scope, datasetId, table.name, props.reload, props.version]);
     const open = (viewId?: string) =>
         navigation.dispatch(
             datasetViewAction({
@@ -161,7 +160,9 @@ function TableSection(props: {
                 subtitleLines={2}
                 trailing={table.analytical ? <AppSymbol name="chart-column" color="muted-foreground" /> : null}
                 accessibilityLabel={table.accessibilityLabel}
-                {...(views === null ? {} : { onPress: () => open(), accessibilityHint: 'Opens its last view' })}
+                {...(views === null
+                    ? {}
+                    : { onPress: () => open(views.lastUsedViewId), accessibilityHint: 'Opens its last view' })}
             />
             {(views?.views ?? []).map((item) => (
                 <ListRow

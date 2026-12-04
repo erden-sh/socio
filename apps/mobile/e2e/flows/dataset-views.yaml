@@ -1,0 +1,130 @@
+# Dataset views, live (CB-469 step 8), with workspace A up (servers.mjs
+# --datasets; run.mjs --credentials): Ada signs in, opens A's Space, its
+# "Room bookings" dataset and the shared view "Largest first": the first
+# page's 100 rows, then a scroll past it reads the next pages by their cursor
+# to all 240. A row's record sheet edits its title: the server keeps it, the
+# sheet shows it at once, and the view is read again. Hiding a field is Ada's draft; Ada on the
+# web then saves the shared view (`/web/dataset-view`), so Save for everyone
+# meets the conflict: Keep mine saves over it. The view is stored as read;
+# dataset-views-offline.yaml goes on from here.
+appId: ${APP_ID}
+name: dataset-views
+---
+- runFlow: launch.yaml
+- runFlow:
+    file: common/add-workspace.yaml
+    env:
+      ORIGIN: ${ORIGIN_A}
+- runFlow:
+    file: common/sign-in.yaml
+    env:
+      EMAIL: ada@example.test
+      SECRET: ${PASSWORD}
+- extendedWaitUntil:
+    visible:
+      id: home-tile-spaces
+    timeout: 30000
+- tapOn:
+    id: home-tile-spaces
+- extendedWaitUntil:
+    visible:
+      text: '.*${SPACE_A}.*'
+    timeout: 30000
+- tapOn:
+    text: '.*${SPACE_A}.*'
+- extendedWaitUntil:
+    visible:
+      text: '.*Room bookings.*'
+    timeout: 30000
+- tapOn:
+    text: '.*Room bookings.*'
+- extendedWaitUntil:
+    visible:
+      text: '.*Largest first.*'
+    timeout: 30000
+- takeScreenshot: dataset-views-dataset
+- tapOn:
+    text: '.*Largest first.*'
+- extendedWaitUntil:
+    visible:
+      id: dataset-table
+    timeout: 30000
+- takeScreenshot: dataset-views-first-page
+- runFlow:
+    file: common/scroll-to.yaml
+    env:
+      TEXT: '240 rows'
+      UP: 'false'
+- takeScreenshot: dataset-views-all-pages
+# A cell edit: kept by the server (`PATCH …/rows/:key`), shown in the sheet.
+- runFlow:
+    file: common/scroll-to.yaml
+    env:
+      TEXT: 'Show as.*'
+      UP: 'true'
+- tapOn:
+    text: ".*'s booking [0-9]+"
+    index: 0
+- extendedWaitUntil:
+    visible:
+      id: dataset-record-title-edit
+    timeout: 10000
+- tapOn:
+    id: dataset-record-title-edit
+- inputText: ' (moved)'
+- tapOn:
+    id: dataset-record-title-save
+- extendedWaitUntil:
+    visible:
+      text: ".*'s booking [0-9]+ \\(moved\\)"
+    timeout: 10000
+- assertNotVisible:
+    id: dataset-record-refused
+- takeScreenshot: dataset-views-cell-edit
+- runFlow: common/close-sheet.yaml
+# A draft, then Ada on the web saves the view first: the phone's save conflicts.
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - tapOn:
+          id: dataset-options
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn: 'Filter and sort'
+- tapOn: 'Fields'
+- tapOn: 'Show day'
+- runFlow: common/close-sheet.yaml
+- extendedWaitUntil:
+    visible:
+      id: dataset-view-draft
+    timeout: 10000
+- runScript:
+    file: common/web.js
+    env:
+      METHOD: POST
+      ROUTE: /web/dataset-view
+- tapOn:
+    id: dataset-view-save
+- tapOn:
+    text: 'Save for everyone'
+- extendedWaitUntil:
+    visible:
+      id: dataset-view-conflict
+    timeout: 15000
+- takeScreenshot: dataset-views-conflict
+- tapOn:
+    id: dataset-view-conflict-mine
+- extendedWaitUntil:
+    visible:
+      text: 'Saved for everyone.'
+    timeout: 15000
+- takeScreenshot: dataset-views-conflict-kept
+# The saved view read to its end again: what the offline flow opens.
+- runFlow:
+    file: common/scroll-to.yaml
+    env:
+      TEXT: '240 rows'
+      UP: 'false'

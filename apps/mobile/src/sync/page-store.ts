@@ -31,6 +31,7 @@ import type { PullResult, SnapshotCache } from './snapshot-cache';
 import { createSnapshotSource, type SyncSource } from './snapshot-source';
 import { createSpaceItems, type SpaceItemsStore } from './space-items';
 import { createSpaceSections, parseSpaceSectionKey, SPACE_SECTIONS_KIND, type SpaceSections } from './space-sections';
+import { createViewPages, type ViewPages } from './view-pages';
 import type { ViewState } from './view-state';
 
 // A workspace's pages, the scope's `pages`:
@@ -102,6 +103,8 @@ export interface PagesStore {
     readonly bodies: BoundedStore<Page>;
     /** The pages' dataset views' last results, keyed by page like the bodies. */
     readonly views: DatasetViews;
+    /** Datasets' table views as last read, every page of each (CB-469 step 8), for offline and reconcile. */
+    readonly tableViews: ViewPages;
     /** Each Space's radar and memory, read as their tab opens, dropped with the Space. */
     readonly sections: SpaceSections;
     /** Each Space's items (pages and datasets, CB-469) and the Private group, dropped with the Space. */
@@ -116,7 +119,7 @@ export interface PagesStore {
     onMoved(listener: (move: PageMove) => void): () => void;
     /** This phone's own move landed: the last screen and `onMoved`'s listeners follow the page. */
     noteMoved(move: PageMove): void;
-    /** Drops a Space the person lost: its summaries and bodies, and its pages' queued writes to Unsent. */
+    /** Drops a Space the person lost: its summaries, bodies and datasets' table views, and its pages' queued writes to Unsent. */
     dropSpace(spaceId: string): Promise<void>;
     /** Resolves once every disk step asked so far has been tried. */
     flush(): Promise<void>;
@@ -239,6 +242,7 @@ export function createPagesStore(options: PagesStoreOptions): PagesStore {
     });
 
     const views = createDatasetViews({ db, fetch, signal, now, onError });
+    const tableViews = createViewPages({ db, fetch, signal, now, onError });
     const sections = createSpaceSections({ db, fetch, signal, now, onError });
     const items = createSpaceItems({ scopeId, cache, fetch, signal, scheduler, onError });
 
@@ -394,6 +398,8 @@ export function createPagesStore(options: PagesStoreOptions): PagesStore {
             viewState.set(LAST_SCREEN_KEY, 'Spaces');
         }
         await entry?.dispose().catch(onError);
+        // Its datasets' table views and lists, open readers told at once (they show the loss).
+        await tableViews.dropSpace(spaceId).catch(onError);
         await items.dropSpace(spaceId);
         // Summaries, bodies, dataset views' results, its radar and memory in one transaction.
         try {
@@ -441,6 +447,10 @@ export function createPagesStore(options: PagesStoreOptions): PagesStore {
             if (parts !== null) {
                 held.add(parts.spaceId);
             }
+        }
+        // The Spaces its datasets' table views were opened in.
+        for (const spaceId of await tableViews.heldSpaces()) {
+            held.add(spaceId);
         }
         return held;
     }
@@ -492,6 +502,7 @@ export function createPagesStore(options: PagesStoreOptions): PagesStore {
         summary: summaryOf,
         bodies,
         views,
+        tableViews,
         sections,
         items,
         body: (spaceId, pageId) => bodies.item(pageBodyKey(spaceId, pageId)),
@@ -527,7 +538,7 @@ export function createPagesStore(options: PagesStoreOptions): PagesStore {
         dropSpace,
         async flush() {
             await opening;
-            await Promise.all([bodies.flush(), views.flush(), sections.flush()]);
+            await Promise.all([bodies.flush(), views.flush(), tableViews.flush(), sections.flush()]);
         },
         async close() {
             if (closed) {
@@ -540,7 +551,7 @@ export function createPagesStore(options: PagesStoreOptions): PagesStore {
             spaces.clear();
             await Promise.allSettled(entries.map((entry) => entry.dispose()));
             await opening;
-            await Promise.all([bodies.close(), views.close(), sections.close(), items.close()]);
+            await Promise.all([bodies.close(), views.close(), tableViews.close(), sections.close(), items.close()]);
         },
     };
 }

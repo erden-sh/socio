@@ -22,6 +22,7 @@ import {
     parseActAsArgs,
 } from '../e2e/act-as.mjs';
 import { dateAhead } from '../e2e/clock-ahead.mjs';
+import { BOOKING_ROWS, bookingRows, DATASET_FLAGS, withDatasetFlags } from '../e2e/datasets.mjs';
 import {
     appSnapshots,
     checkNoWorkspaceLeft,
@@ -82,6 +83,24 @@ describe('servers.mjs', () => {
         // --dev-links: development-build links (AUTH_APP_DEV_LINKS), off by default.
         expect(parseServerArgs([]).devLinks).toBe(false);
         expect(parseServerArgs(['--dev-links']).devLinks).toBe(true);
+        // --datasets (CB-469 step 8): the dataset views' flags on, added to any --feature-flags.
+        expect(parseServerArgs([]).datasets).toBe(false);
+        expect(parseServerArgs(['--datasets']).featureFlags).toBe(DATASET_FLAGS.join(','));
+        expect(parseServerArgs(['--datasets', '--feature-flags', 'web-reads=off,dataset-views=off']).featureFlags).toBe(
+            'web-reads=off,dataset-views=off,datasets-in-spaces=on',
+        );
+        expect(withDatasetFlags(undefined)).toBe('datasets-in-spaces=on,dataset-views=on');
+        const bookings = bookingRows();
+        expect(bookings).toHaveLength(BOOKING_ROWS);
+        expect(BOOKING_ROWS).toBeGreaterThan(200);
+        expect(new Set(bookings.map((row) => row.id)).size).toBe(BOOKING_ROWS);
+        expect(bookings[0]).toEqual({
+            id: 'bk-0001',
+            title: "Ada's booking 1",
+            room: 'North',
+            amount: 47,
+            day: '2026-11-01',
+        });
         const plan = (devLinks: boolean) =>
             seedPlan({ ports: [4351], modelPort: 4550, dir: '/tmp/x', devLinks })[0].env.AUTH_APP_DEV_LINKS;
         expect(plan(false)).toBeUndefined();

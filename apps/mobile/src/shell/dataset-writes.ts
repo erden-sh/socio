@@ -63,6 +63,12 @@ export const REFUSAL_COPY: Readonly<Record<ViewWriteCode | LocalWriteCode, strin
     failed: 'That didn’t save. Try again.',
 };
 
+/** The data routes' own codes a view write may meet (CB-451 step 8). */
+const DATA_REFUSALS: Readonly<Record<string, string>> = {
+    'dataspace.view_not_found': 'This view was deleted, or you no longer have access to its dataset.',
+    'dataspace.view_too_large': 'This view is too large to save. Remove some of its filters or fields.',
+};
+
 const count = (n: number) => n.toLocaleString('en-US');
 
 /** A refusal in plain words: its code's, with the numbers its body carries. */
@@ -79,7 +85,7 @@ export function refusalCopy(refused: Pick<Refused, 'code' | 'body' | 'retryAfter
         const seconds = Math.ceil(refused.retryAfterSeconds);
         return `Too many at once. Try again in ${seconds} ${seconds === 1 ? 'second' : 'seconds'}.`;
     }
-    return REFUSAL_COPY[refused.code as ViewWriteCode] ?? REFUSAL_COPY.failed;
+    return REFUSAL_COPY[refused.code as ViewWriteCode] ?? DATA_REFUSALS[refused.code] ?? REFUSAL_COPY.failed;
 }
 
 /** `options_in_use`'s question: which options, and how many rows hold each. */

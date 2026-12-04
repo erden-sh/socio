@@ -1,0 +1,29 @@
+# Swipes the screen until ${TEXT} shows (up with UP=true), 80 swipes at most: a long list's end, or its
+# top again. Each swipe is slow enough to scroll without counting as a tap on the row it starts on.
+appId: ${APP_ID}
+name: scroll-to
+---
+- repeat:
+    times: 80
+    while:
+      notVisible:
+        text: ${TEXT}
+    commands:
+      - runFlow:
+          when:
+            true: ${UP == 'true'}
+          commands:
+            - swipe:
+                start: 50%, 25%
+                end: 50%, 85%
+                duration: 250
+      - runFlow:
+          when:
+            true: ${UP != 'true'}
+          commands:
+            - swipe:
+                start: 50%, 85%
+                end: 50%, 20%
+                duration: 250
+- assertVisible:
+    text: ${TEXT}

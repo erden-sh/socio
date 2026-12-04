@@ -52,6 +52,11 @@ describe('refusals in plain words', () => {
             expect(said).toBe(REFUSAL_COPY[fixture.code as keyof typeof REFUSAL_COPY]);
         }
         expect(refusalCopy({ code: 'something_new', body: null })).toBe(REFUSAL_COPY.failed);
+        // The data routes' own codes a view's draft or save meets (step 8).
+        expect(refusalCopy({ code: 'dataspace.view_not_found', body: null })).toBe(
+            'This view was deleted, or you no longer have access to its dataset.',
+        );
+        expect(refusalCopy({ code: 'dataspace.view_too_large', body: null })).toMatch(/too large to save/);
     });
 
     it('says an export’s counts, a wait’s seconds and the options in use', () => {

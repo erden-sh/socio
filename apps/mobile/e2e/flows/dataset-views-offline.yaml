@@ -1,0 +1,58 @@
+# After dataset-views.yaml, with every workspace server stopped (Ctrl-C
+# servers.mjs; run.mjs --servers-down): a cold relaunch (on A's Space, the last screen), its
+# dataset (its views from the phone's stored list) and the shared view, drawn
+# from its stored pages alone, every page that was read, with the time they
+# were read.
+appId: ${APP_ID}
+name: dataset-views-offline
+---
+- runFlow: common/open.yaml
+# The relaunch opens on the workspace's last screen: the Space, or Home.
+- extendedWaitUntil:
+    visible:
+      text: '.*${SPACE_A}.*'
+    timeout: 180000
+- runFlow:
+    when:
+      visible:
+        id: home-tile-spaces
+    commands:
+      - tapOn:
+          id: home-tile-spaces
+      - extendedWaitUntil:
+          visible:
+            text: '.*${SPACE_A}.*'
+          timeout: 30000
+      - tapOn:
+          text: '.*${SPACE_A}.*'
+- extendedWaitUntil:
+    visible:
+      text: '.*Room bookings.*'
+    timeout: 30000
+- tapOn:
+    text: '.*Room bookings.*'
+# The table's row says it (iOS reads the row by its own label, so only Android's text is checked).
+- extendedWaitUntil:
+    visible:
+      text: '.*Largest first.*'
+    timeout: 30000
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - assertVisible:
+          text: '.*Offline. Showing the views as of.*'
+- takeScreenshot: dataset-views-offline-dataset
+- tapOn:
+    text: '.*Largest first.*'
+- extendedWaitUntil:
+    visible:
+      text: '.*Offline. Showing this view as of.*'
+    timeout: 30000
+- takeScreenshot: dataset-views-offline
+- runFlow:
+    file: common/scroll-to.yaml
+    env:
+      TEXT: '240 rows'
+      UP: 'false'
+- takeScreenshot: dataset-views-offline-all-pages

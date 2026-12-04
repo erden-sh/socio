@@ -35,6 +35,11 @@ Language
 
 - Everything should look exactly as before, in English, whatever your phone's language. In your phone's Settings, Socio now appears with a language choice (English, Spanish and Portuguese are listed, but the app still shows English until translations arrive): pick one, come back to Socio and check nothing breaks or goes blank.
 
+Datasets (on a workspace that has dataset views turned on)
+
+- Open a dataset in a Space, then one of its views: the first rows show at once, and scrolling down loads the rest, a page at a time, until the count under the table says all of them. Turn on airplane mode and open the view again: it shows what you last saw, every page of it, with a line saying when it was saved. Back online, pull down to refresh it.
+- Change a view (hide a field in Filter and sort), then Save for everyone after someone else saved the same view on the web: Socio shows both versions, and Keep mine, Take theirs or Save as a new view settles it.
+
 ## 0.2.10 (build 4033, 2026-11-28)
 
 Your two notes on 0.2.9: remove a workspace from this phone, and workspace logos that follow the web; plus reply reports and a full-screen Update Socio.

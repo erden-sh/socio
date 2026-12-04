@@ -8,7 +8,7 @@
 //   node apps/mobile/e2e/servers.mjs [--count 1-3 | --ports 4351,4352,4353]
 //       [--model-port 4550] [--control 4549] [--device <serial>] [--no-adb] [--once]
 //       [--capture <dir>] [--no-rooms] [--dev-links] [--no-passkey] [--codes] [--feature-flags <list>]
-//       [--social [--social-code]] [--reports] [--cloud-port <port>]
+//       [--social [--social-code]] [--reports] [--cloud-port <port>] [--datasets]
 //
 // Every child gets an environment built from scratch (PATH, plus the
 // recipe's settings), so no key or token from the shell reaches a server.
@@ -40,6 +40,10 @@
 // `reports:write` and is the reports collector too, and Ada turns "Share AI reply
 // reports with Ingenio" on; the control port's `/web/reports` turns it off and on,
 // holds the collector or takes reports again, and says what it took.
+// With --datasets (CB-469 step 8) every workspace has the dataset views' flags on, and A a
+// made-up dataset of bookings in Ada's Space with a shared view (datasets.mjs); the control
+// port's `/web/dataset-view` saves that view as Ada on the web, `/web/dataset-rows` changes rows,
+// `/web/dataset-delete` deletes the dataset.
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -51,6 +55,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { parseArgs } from 'node:util';
 import { crc32, deflateSync } from 'node:zlib';
 
+import { BOOKING_ROWS, BOOKINGS_TABLE, datasetControl, seedDatasets, withDatasetFlags } from './datasets.mjs';
 import { fakeCloud } from './fake-cloud.mjs';
 import {
     eraseDevices,
@@ -126,7 +131,8 @@ const USAGE = `Usage: node apps/mobile/e2e/servers.mjs [options]
   --social             Google and Apple sign-in (CB-570): every workspace enrolls with a fake cloud that verifies test accounts
   --social-code        with --social: workspace A emails a code to link an unlinked test account (${'`'}ben${'`'}), the others can't
   --reports            AI reply reports (CB-382): the fake cloud grants reports:write and collects them; Ada shares them
-  --cloud-port <port>  the fake cloud's port (default ${DEFAULT_CLOUD_PORT})`;
+  --cloud-port <port>  the fake cloud's port (default ${DEFAULT_CLOUD_PORT})
+  --datasets           dataset views (CB-469): their flags on, and on A a made-up dataset of bookings with a shared view`;
 
 /** @param {string} value @param {string} flag */
 function port(value, flag) {
@@ -164,6 +170,7 @@ export function parseServerArgs(argv, env = {}) {
             'social-code': { type: 'boolean', default: false },
             reports: { type: 'boolean', default: false },
             'cloud-port': { type: 'string' },
+            datasets: { type: 'boolean', default: false },
             help: { type: 'boolean', short: 'h', default: false },
         },
     });
@@ -216,7 +223,8 @@ export function parseServerArgs(argv, env = {}) {
         rooms: !values['no-rooms'],
         devLinks: values['dev-links'],
         passkey: !values['no-passkey'],
-        featureFlags: values['feature-flags'],
+        featureFlags: values.datasets ? withDatasetFlags(values['feature-flags']) : values['feature-flags'],
+        datasets: values.datasets,
         codes: values.codes,
         social: values.social ? { cloudPort } : null,
         socialCode: values['social-code'],
@@ -1401,6 +1409,8 @@ async function main() {
     const issueNumbers = new Map();
     /** @type {Map<string, Awaited<ReturnType<typeof seedRoom>> | null>} */
     const rooms = new Map();
+    /** @type {Map<string, Awaited<ReturnType<typeof seedDatasets>>>} */
+    const datasets = new Map();
     const running = servers.map((server) => {
         mkdirSync(server.home, { recursive: true });
         const { args, env } = serverStart(server.env, 0);
@@ -1449,6 +1459,9 @@ async function main() {
         }
         issueNumbers.set(server.letter, seeded.numbers);
         rooms.set(server.letter, seeded.room);
+        if (options.datasets && server.letter === 'A') {
+            datasets.set(server.letter, await seedDatasets(server, seeded.ada, say));
+        }
         if (options.capture && seeded.room && server === servers[0]) {
             await captureRoom(options.capture, seeded.room.id, { ada: seeded.ada, ben: seeded.ben });
         }
@@ -1468,6 +1481,17 @@ async function main() {
         accounts: ACCOUNTS,
         rooms: options.rooms,
         ...(options.reports ? { reports: true } : {}),
+        // --datasets: the seeded dataset's ids by workspace (never its data API token).
+        ...(datasets.size > 0
+            ? {
+                  datasets: Object.fromEntries(
+                      [...datasets].map(([letter, { datasetId, viewId }]) => [
+                          letter,
+                          { datasetId, viewId, table: BOOKINGS_TABLE, rows: BOOKING_ROWS, control: options.control },
+                      ]),
+                  ),
+              }
+            : {}),
         ...(options.social
             ? {
                   social: {
@@ -1535,7 +1559,7 @@ async function main() {
         return;
     }
     let restarting = Promise.resolve();
-    const web = webControl(servers, channelSet, password, cloud, codeSink);
+    const web = webControl(servers, channelSet, password, cloud, codeSink, datasets);
     const control = createHttpServer((request, response) => {
         const url = new URL(request.url ?? '/', 'http://127.0.0.1');
         if (url.pathname.startsWith('/web/')) {
@@ -1654,16 +1678,21 @@ async function socialCodeOffered(/** @type {{ port: number }} */ server) {
  * `POST /web/social?google=off&apple=on` Opal's access policy for the app's Google and Apple (--social);
  * `POST /web/reports?sharing=off|on` Ada's "Share AI reply reports with Ingenio" (--reports),
  * `POST /web/reports?collector=hold|take` the fake collector holding reports unsent or taking them,
- * `GET /web/reports` the admins' view and how many reports the collector took.
+ * `GET /web/reports` the admins' view and how many reports the collector took;
+ * `POST /web/dataset-view`, `POST /web/dataset-rows?count=`, `POST /web/dataset-delete` and `GET /web/dataset`
+ * (--datasets, datasets.mjs).
  * @param {ReturnType<typeof seedPlan>} servers
  * @param {Array<{ sink: { mail: any[] }, telegram: { calls: any[] } }>} channelSet
  * @param {string} password
  * @param {Awaited<ReturnType<typeof fakeCloud>> | null} [cloud]
  * @param {{ mail: any[] } | null} [codeSink] --social-code's sink for workspace A, without --codes
+ * @param {Map<string, Awaited<ReturnType<typeof seedDatasets>>>} [datasets] --datasets' seeds, by letter
  */
-function webControl(servers, channelSet, password, cloud = null, codeSink = null) {
+function webControl(servers, channelSet, password, cloud = null, codeSink = null, datasets = new Map()) {
     /** @type {Map<string, { call: Awaited<ReturnType<typeof webSession>>, pairing: ReturnType<typeof webPairing> }>} */
     const sessions = new Map();
+    /** @type {Map<string, ReturnType<typeof datasetControl>>} */
+    const datasetControls = new Map();
     const of = async (/** @type {string} */ letter) => {
         const server = servers.find((entry) => entry.letter === letter);
         if (!server) {
@@ -1690,7 +1719,22 @@ function webControl(servers, channelSet, password, cloud = null, codeSink = null
             }
             return outbox(channelSet[index].sink, channelSet[index].telegram);
         }
-        const { call, pairing } = await of(letter);
+        const { call, pairing, server: webServer } = await of(letter);
+        const seeded = datasets.get(letter);
+        if (route.includes(' /web/dataset')) {
+            if (!seeded) {
+                throw new Error(`No dataset on ${letter}: start servers.mjs with --datasets (A has it).`);
+            }
+            let control = datasetControls.get(letter);
+            if (!control) {
+                control = datasetControl(webServer, seeded, call);
+                datasetControls.set(letter, control);
+            }
+            const answer = await control(route, url);
+            if (answer !== undefined) {
+                return answer;
+            }
+        }
         switch (route) {
             case 'POST /web/pair':
                 return pairing.start();
