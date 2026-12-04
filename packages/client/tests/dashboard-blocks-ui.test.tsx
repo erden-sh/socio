@@ -241,6 +241,44 @@ describe('charts', () => {
         expect(swatch.style.strokeDasharray).toBe(compared.style.strokeDasharray);
     });
 
+    it('keeps a partial bucket on the line between a gap and later values', () => {
+        const values = [10_000, null, 30_000, 40_000];
+        const result = {
+            ...revenueByWeek,
+            rows: revenueByWeek.rows.slice(0, 4).map((row, i) => ({
+                values: { ...row.values, 'revenue:this_quarter': values[i]! },
+                ...(i === 2 ? { partial: true as const } : {}),
+            })),
+        };
+        const chart = (rows: typeof result.rows) =>
+            render(
+                <LineChart
+                    title="Booked revenue"
+                    result={{ ...result, rows }}
+                    x="week"
+                    xLabel="Week of"
+                    bucket="week"
+                    series={[{ column: 'revenue:this_quarter', label: 'This quarter' }]}
+                />,
+            ).querySelector('svg[data-chart="line"]')!;
+        // 10,000 alone, then 30,000 (partial) on to 40,000: nothing dashed, since no step comes into it.
+        let svg = chart(result.rows);
+        const line = svg.querySelector('path.line:not(.partial)')!.getAttribute('d')!;
+        expect(line.match(/M/g)).toHaveLength(2);
+        expect(line).toMatch(/M[\d.]+,[\d.]+L[\d.]+,[\d.]+$/);
+        expect(svg.querySelectorAll('path.line.partial')).toHaveLength(0);
+        // With a value before it, the step into the partial bucket is dashed and the line goes on after it.
+        svg = chart(
+            result.rows.map((row, i) =>
+                i === 1 ? { values: { ...row.values, 'revenue:this_quarter': 20_000 } } : row,
+            ),
+        );
+        const solid = svg.querySelector('path.line:not(.partial)')!.getAttribute('d')!;
+        expect(solid.match(/M/g)).toHaveLength(2);
+        expect(solid.match(/L/g)).toHaveLength(2);
+        expect(svg.querySelectorAll('path.line.partial')).toHaveLength(1);
+    });
+
     it('keeps the tooltip inside a narrow chart’s visible part', () => {
         // A phone: the chart scrolls sideways in 300px; the tooltip is 180px wide.
         const width = (selector: string, value: number) =>

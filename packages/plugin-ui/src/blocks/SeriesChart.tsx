@@ -211,16 +211,20 @@ export function SeriesChart(props: PointsProps | ModelProps) {
     const every = Math.max(1, Math.ceil(count / Math.floor(inner.w / labelRoom)));
     const zero = sy(0);
 
-    /** A series' line, broken where a value is missing; the partial last step apart. */
-    const linePath = (points: readonly (number | null)[], skipPartial: boolean) => {
+    /**
+     * A series' line, broken where a value is missing. With `splitPartial`, the step into a
+     * partial bucket is left out (it's drawn dashed apart), but the line goes on from it.
+     */
+    const linePath = (points: readonly (number | null)[], splitPartial: boolean) => {
         const segments: string[] = [];
         let open = false;
         points.forEach((value, i) => {
-            if (value === null || value === undefined || (skipPartial && partial[i] && i > 0)) {
+            if (value === null || value === undefined) {
                 open = false;
                 return;
             }
-            segments.push(`${open ? 'L' : 'M'}${cx(i).toFixed(1)},${sy(value).toFixed(1)}`);
+            const restart = !open || (splitPartial && partial[i] && i > 0);
+            segments.push(`${restart ? 'M' : 'L'}${cx(i).toFixed(1)},${sy(value).toFixed(1)}`);
             open = true;
         });
         return segments.join('');
