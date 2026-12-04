@@ -1,4 +1,4 @@
-import { Columns3, Filter, Layers, ArrowUpDown } from 'lucide-react';
+import { ArrowUpDown, Columns3, Download, Filter, Layers, Plus } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { toast } from 'sonner';
 
@@ -14,7 +14,12 @@ import {
     type ViewDraftSaved,
     type ViewListResponse,
     type ViewRowsPage,
+    type Cell,
+    type FieldDisplay,
+    type RowWritten,
+    type ViewRow,
     type ViewSaved,
+    type WriteCell,
 } from '@socio/shared/dataset-views/contract';
 import type { ViewDefinition } from '@socio/shared/dataset-views/definition';
 import { readViewDefinition } from '@socio/shared/dataset-views/fallback';
@@ -27,11 +32,14 @@ import { postWrite } from '../../../lib/change-channel';
 import { forgetOnSignOut } from '../../../shell/auth-channel';
 import { fieldClass } from '../format';
 
+import { CellConflictDialog, type CellClash } from './CellConflictDialog';
 import { ConflictDialog } from './ConflictDialog';
+import { NewRowDialog, newRowFields } from './NewRowDialog';
+import { cellEditable, fetchExport, rowsWritable, saveFile, sendCellEdit } from './row-writes';
 import { DEFAULT_VIEW, asNewView, fieldEntries, groupField, withGroup, withQuery } from './view-model';
 import { FieldsEditor, FilterEditor, GroupEditor, SortEditor } from './ViewEditors';
 import { ViewSwitcher } from './ViewSwitcher';
-import { ViewTable, viewerTimeZone } from './ViewTable';
+import { ViewTable, cellId, viewerTimeZone, type TableEditing } from './ViewTable';
 
 import { Button } from '@/components/ui/button';
 import {
@@ -75,6 +83,8 @@ async function send<T>(path: string, method: string, body?: unknown): Promise<{ 
 const viewWrites = new Map<string, Promise<unknown>>();
 /** Per view, the latest draft write: one a later edit, a reset or a save replaced isn't sent. */
 const draftSeqs = new Map<string, number>();
+/** Views whose latest draft write failed: what the server holds is not what is on screen. */
+const draftsUnsaved = new Set<string>();
 
 /**
  * Each signed-in session: a write queued in one is never sent in the next (another
@@ -86,6 +96,7 @@ forgetOnSignOut(() => {
     session++;
     viewWrites.clear();
     draftSeqs.clear();
+    draftsUnsaved.clear();
 });
 
 /** A write dropped because the session it was queued in has ended. */
@@ -248,7 +259,12 @@ function SaveAsNewDialog({
  * draft at once; "Save" (shared views: people who may write the
  * dataset; personal views: their owner) makes it the view, "Save as new
  * view" is for everyone, and a save someone beat shows the difference
- * (decision 3). Cells are read-only. Its words load on demand.
+ * (decision 3). Its words load on demand.
+ *
+ * Rows (step 9), for people who may write a keyed, transactional table no plugin
+ * writes: cells are edited in place (`ViewTable`, `CellEditor`) as a compare-and-set,
+ * shown at once and answered by the row as stored, or by the choice when someone beat
+ * the edit; New row adds one with a create id; Export CSV downloads what the view shows.
  */
 export const TableView = onDemand(
     ['dataspace.views'],
@@ -280,6 +296,31 @@ export const TableView = onDemand(
         const [loading, setLoading] = useState(false);
         const [conflict, setConflict] = useState<ViewConflict>();
         const [savingAs, setSavingAs] = useState(false);
+        // Row writes (step 9): cell edits still out, by cell, each with the value it sent.
+        // `confirmed` is the cell's last value the server stood by: what it shows again when
+        // its edits still out are all refused.
+        const cellsOut = useRef(new Map<string, { count: number; to: WriteCell; confirmed: Cell }>());
+        // Each row write answered takes the next number; by row, the last one's.
+        const writeSeq = useRef(0);
+        const answeredAt = useRef(new Map<string, number>());
+        const goneRows = useRef(new Set<string>());
+        const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
+        // Cell edits someone beat, the first one shown.
+        const [clashes, setClashes] = useState<CellClash[]>([]);
+        const [addingRow, setAddingRow] = useState(false);
+        const [exporting, setExporting] = useState(false);
+        // What a screen reader hears of a row write (saved, beaten): a toast says the failures.
+        const [said, setSaid] = useState('');
+        // Each row's edits go to the server one after another, in the order they were made: each
+        // answer is the whole row, so a later one is never overtaken by an earlier one.
+        const cellChains = useRef(new Map<string, Promise<void>>());
+        const mounted = useRef(true);
+        useEffect(() => {
+            mounted.current = true;
+            return () => {
+                mounted.current = false;
+            };
+        }, []);
         // A save, a reset or take theirs is out: its answer sets the definition, so no edit
         // is taken meanwhile (it would be wiped by that answer).
         const [busy, setBusy] = useState(false);
@@ -379,6 +420,8 @@ export const TableView = onDemand(
                     return;
                 }
                 const mine = ++turn.current;
+                // The row writes answered so far: a row answered after this read began is newer here.
+                const since = writeSeq.current;
                 setLoading(true);
                 // A connection that fails reads as a failed answer: loading ends, the error
                 // shows, and the rows and cursor stay, so Load more can be tried again.
@@ -415,9 +458,29 @@ export const TableView = onDemand(
                     return;
                 }
                 // A later page carries only its own rows' names and no groups or totals:
-                // keep the first page's, add the names, and take the new cursor.
-                setRows((before) =>
-                    cursor && before
+                // keep the first page's, add the names, and take the new cursor. Rows the
+                // person's edits answered since the read began, and cells with an edit still
+                // out, keep what is on screen: the read can't undo them.
+                setRows((before) => {
+                    const onScreen = new Map((before?.rows ?? []).map((r) => [r.key, r]));
+                    const newer = (key: string) => (answeredAt.current.get(key) ?? 0) > since;
+                    const rowsRead = read.rows
+                        .filter((r) => !(goneRows.current.has(r.key) && newer(r.key)))
+                        .map((r) => {
+                            const now = onScreen.get(r.key);
+                            if (now && newer(r.key)) {
+                                return { ...now, group: r.group };
+                            }
+                            const values = { ...r.values };
+                            for (const [cell, out] of cellsOut.current) {
+                                const [key, field] = cell.split('\n') as [string, string];
+                                if (key === r.key) {
+                                    values[field] = out.to;
+                                }
+                            }
+                            return { ...r, values };
+                        });
+                    return cursor && before
                         ? {
                               page: {
                                   ...before.page,
@@ -426,10 +489,10 @@ export const TableView = onDemand(
                                   users: { ...before.page.users, ...read.users },
                                   files: { ...before.page.files, ...read.files },
                               },
-                              rows: [...before.rows, ...read.rows],
+                              rows: [...before.rows, ...rowsRead],
                           }
-                        : { page: read, rows: read.rows },
-                );
+                        : { page: read, rows: rowsRead };
+                });
             },
             [routes, fail],
         );
@@ -459,6 +522,7 @@ export const TableView = onDemand(
                         return;
                     }
                 }
+                const draftAtRead = draftSeqs.get(keyOf(id));
                 const { status, data } = await send<ViewDefinitionResponse>(
                     `${routes.view(id)}?schema=${DATASET_VIEWS_SCHEMA}`,
                     'GET',
@@ -471,6 +535,11 @@ export const TableView = onDemand(
                 if (status !== 200 || !parsed.success) {
                     fail(status, data, latest.current.t('dataspace.views:view-failed'));
                     return;
+                }
+                // What the server holds is now on screen: a change that couldn't be saved earlier
+                // is gone from it, so it no longer stops an export, unless one was made since.
+                if (draftSeqs.get(keyOf(id)) === draftAtRead) {
+                    draftsUnsaved.delete(keyOf(id));
                 }
                 setDefinition(parsed.data);
                 setWorking(parsed.data.draft?.definition ?? parsed.data.view);
@@ -564,6 +633,9 @@ export const TableView = onDemand(
                 }
                 if (status === 200) {
                     markDraft(id, true);
+                    draftsUnsaved.delete(key);
+                } else {
+                    draftsUnsaved.add(key);
                 }
                 if (opened.current !== epoch) {
                     return;
@@ -577,6 +649,9 @@ export const TableView = onDemand(
             };
             void queueWrite(key, write).catch((error: unknown) => {
                 if (!ended(error)) {
+                    if (seq === draftSeqs.get(key)) {
+                        draftsUnsaved.add(key);
+                    }
                     toast.error(latest.current.t('dataspace.views:draft-failed'));
                 }
             });
@@ -633,6 +708,7 @@ export const TableView = onDemand(
                 return;
             }
             markDraft(viewId, false);
+            draftsUnsaved.delete(keyOf(viewId));
             // Read the view again: someone may have saved it since it was opened, and the
             // editors and the rows must both show it as it is now.
             await open(viewId);
@@ -669,6 +745,7 @@ export const TableView = onDemand(
                 return;
             }
             const saved = (data as ViewSaved).view;
+            draftsUnsaved.delete(keyOf(viewId));
             setConflict(undefined);
             setDefinition({ ...definition, view: saved, draft: undefined });
             setWorking(saved);
@@ -703,6 +780,7 @@ export const TableView = onDemand(
                 return;
             }
             markDraft(viewId, false);
+            draftsUnsaved.delete(keyOf(viewId));
             // Read the view again rather than take the conflict's copy: it may have been
             // saved again since, and the editors and the rows must both show it as it is now.
             await open(viewId);
@@ -736,6 +814,7 @@ export const TableView = onDemand(
                 return;
             }
             setSavingAs(false);
+            draftsUnsaved.delete(keyOf(viewId));
             setConflict(undefined);
             toast.success(latest.current.t('dataspace.views:saved', { name: data.view.name }));
             await loadList();
@@ -743,6 +822,228 @@ export const TableView = onDemand(
                 return;
             }
             await open(data.view.id);
+        };
+
+        // Row writes ------------------------------------------------------------------
+
+        /** A row as the server sent it, in place of every copy on screen; cells with an edit still out keep it. */
+        const applyRow = (row: ViewRow, extra?: Pick<RowWritten, 'users' | 'files'>) => {
+            answeredAt.current.set(row.key, ++writeSeq.current);
+            // What the server holds now is what a cell with edits still out falls back to.
+            for (const [id, out] of cellsOut.current) {
+                const [key, field] = id.split('\n') as [string, string];
+                if (key === row.key) {
+                    out.confirmed = row.values[field] ?? null;
+                }
+            }
+            setRows((before) => {
+                if (!before) {
+                    return before;
+                }
+                const values = { ...row.values };
+                for (const [id, out] of cellsOut.current) {
+                    const [key, field] = id.split('\n') as [string, string];
+                    if (key === row.key) {
+                        values[field] = out.to;
+                    }
+                }
+                return {
+                    page: extra
+                        ? {
+                              ...before.page,
+                              users: { ...before.page.users, ...extra.users },
+                              files: { ...before.page.files, ...extra.files },
+                          }
+                        : before.page,
+                    rows: before.rows.map((r) => (r.key === row.key ? { ...row, group: r.group, values } : r)),
+                };
+            });
+        };
+        /** One cell's value on screen, in every copy of its row. */
+        const showCell = (key: string, field: string, value: WriteCell) =>
+            setRows(
+                (before) =>
+                    before && {
+                        ...before,
+                        rows: before.rows.map((r) =>
+                            r.key === key ? { ...r, values: { ...r.values, [field]: value } } : r,
+                        ),
+                    },
+            );
+        /** An edit of a cell sent: the value it shows, and (the first one out) the value read. */
+        const editOut = (id: string, to: WriteCell, from: Cell) => {
+            const now = cellsOut.current.get(id);
+            cellsOut.current.set(id, { count: (now?.count ?? 0) + 1, to, confirmed: now ? now.confirmed : from });
+            setPending(new Set(cellsOut.current.keys()));
+        };
+        /** An edit of a cell answered: how many are still out, and the value the server stands by. */
+        const editIn = (id: string) => {
+            const now = cellsOut.current.get(id)!;
+            const left = now.count - 1;
+            if (left > 0) {
+                now.count = left;
+            } else {
+                cellsOut.current.delete(id);
+            }
+            setPending(new Set(cellsOut.current.keys()));
+            return { left, confirmed: now.confirmed };
+        };
+
+        /**
+         * A cell edit: shown at once, then sent as a compare-and-set from the value the person
+         * read. Written: the row as stored. Beaten: the row as it is now, and the choice. Refused
+         * or unsent: the value read comes back, with why (and, unsent, a try again that sends the
+         * same edit, which the server answers as written if it landed).
+         */
+        const editCell = (
+            key: string,
+            field: FieldDisplay,
+            from: WriteCell,
+            to: WriteCell,
+            /** The session the edit was first made in: a try again after a sign-out is dropped. */
+            madeIn = session,
+        ) => {
+            const id = cellId(key, field.field);
+            if (madeIn !== session || !mounted.current) {
+                return;
+            }
+            showCell(key, field.field, to);
+            editOut(id, to, from);
+            const run = (cellChains.current.get(key) ?? Promise.resolve()).then(async () => {
+                const outcome =
+                    madeIn === session
+                        ? await sendCellEdit(datasetId, table, key, { field: field.field, from, to })
+                        : undefined;
+                if (!mounted.current || !outcome) {
+                    return;
+                }
+                const { left, confirmed } = editIn(id);
+                const { t, message } = latest.current;
+                switch (outcome.kind) {
+                    case 'written':
+                        applyRow(outcome.answer.row, outcome.answer);
+                        setSaid(t('dataspace.views:edit.saved', { field: field.label }));
+                        return;
+                    case 'conflict':
+                        applyRow(outcome.conflict.row, outcome.conflict);
+                        setClashes((before) => [...before, { field, mine: to, conflict: outcome.conflict }]);
+                        setSaid(t('dataspace.views:edit.conflict.title'));
+                        return;
+                    case 'offline':
+                        if (!left) {
+                            showCell(key, field.field, confirmed as WriteCell);
+                        }
+                        toast.error(t('dataspace.views:edit.offline', { field: field.label }), {
+                            action: {
+                                label: t('dataspace.views:edit.retry'),
+                                onClick: () => editCell(key, field, from, to, madeIn),
+                            },
+                        });
+                        return;
+                    case 'refused': {
+                        const why = refusal(outcome.status, outcome.body);
+                        if (why?.code === 'row_gone') {
+                            // Gone from here on: a read that began before this can't bring it back.
+                            answeredAt.current.set(key, ++writeSeq.current);
+                            goneRows.current.add(key);
+                            setRows(
+                                (before) => before && { ...before, rows: before.rows.filter((r) => r.key !== key) },
+                            );
+                        } else if (!left) {
+                            showCell(key, field.field, confirmed as WriteCell);
+                        }
+                        toast.error(message(why, t('dataspace.views:edit.failed', { field: field.label })));
+                    }
+                }
+            });
+            const tail = run.catch(() => undefined);
+            cellChains.current.set(key, tail);
+            void tail.then(() => {
+                if (cellChains.current.get(key) === tail) {
+                    cellChains.current.delete(key);
+                }
+            });
+        };
+
+        const keepMine = () => {
+            const [clash] = clashes;
+            if (!clash) {
+                return;
+            }
+            setClashes((before) => before.slice(1));
+            const current = clash.conflict.current;
+            // Over what the cell holds now: a list or a box as read; a blob is never a cell edited here.
+            editCell(clash.conflict.row.key, clash.field, current as WriteCell, clash.mine);
+        };
+        const keepTheirs = () => setClashes((before) => before.slice(1));
+
+        const rowAdded = (replayed: boolean) => {
+            setAddingRow(false);
+            toast.success(
+                latest.current.t(replayed ? 'dataspace.views:new-row.already' : 'dataspace.views:new-row.added'),
+            );
+            // Read from the top: the view's filter and sort place it (or leave it out).
+            if (viewId) {
+                void readRows(viewId);
+            }
+        };
+
+        /** Exports the view as the person sees it (their draft, once a change still waiting is in). */
+        const exportCsv = async () => {
+            if (!viewId || exporting) {
+                return;
+            }
+            const id = viewId;
+            setExporting(true);
+            try {
+                flushDraft();
+                // The export reads the draft the server holds: it must be the one on screen.
+                const queued = viewWrites.get(keyOf(id));
+                if (queued) {
+                    let timer: ReturnType<typeof setTimeout> | undefined;
+                    const waited = await Promise.race([
+                        queued.then(() => 'in' as const),
+                        new Promise<'late'>((resolve) => (timer = setTimeout(() => resolve('late'), WRITES_WAIT_MS))),
+                    ]);
+                    clearTimeout(timer);
+                    if (waited === 'late') {
+                        toast.error(latest.current.t('dataspace.views:export.draft-unsaved'));
+                        return;
+                    }
+                }
+                if (draftsUnsaved.has(keyOf(id))) {
+                    toast.error(latest.current.t('dataspace.views:export.draft-unsaved'));
+                    return;
+                }
+                const { t, message } = latest.current;
+                const outcome = await fetchExport(datasetId, table, id, viewerTimeZone(), `${table}.csv`);
+                if (!mounted.current) {
+                    return;
+                }
+                switch (outcome.kind) {
+                    case 'file':
+                        saveFile(outcome.blob, outcome.name);
+                        setSaid(t('dataspace.views:export.done'));
+                        return;
+                    case 'too_large':
+                        toast.error(
+                            t('dataspace.views:export.too-many', {
+                                rows: outcome.refusal.rows,
+                                limit: outcome.refusal.limit,
+                            }),
+                        );
+                        return;
+                    case 'offline':
+                        toast.error(t('dataspace.views:export.failed'));
+                        return;
+                    case 'refused':
+                        toast.error(message(refusal(outcome.status, outcome.body), t('dataspace.views:export.failed')));
+                }
+            } finally {
+                if (mounted.current) {
+                    setExporting(false);
+                }
+            }
         };
 
         const reset = () => whileBusy(resetNow, 'dataspace.views:reset-failed');
@@ -782,6 +1083,29 @@ export const TableView = onDemand(
                 ? t('dataspace.views:default-name')
                 : summary.name
             : '';
+        // Rows take edits and new rows here: the person may write a keyed, transactional table no plugin writes.
+        const writable = rowsWritable(list);
+        const editing: TableEditing | undefined = writable
+            ? {
+                  canEdit: (field) => cellEditable(field, list),
+                  onEdit: (row, field, to, from) => editCell(row.key, field, from as WriteCell, to),
+                  pending,
+              }
+            : undefined;
+        const formFields = newRowFields(
+            fields.filter((f) => !f.missing),
+            (field) => cellEditable(field, list),
+        );
+        // Why a person who may write the dataset can't edit its rows here.
+        const readOnlyNote = !list.rights.write
+            ? undefined
+            : list.rights.writtenBy
+              ? t('dataspace.views:edit.written-by', { plugin: list.rights.writtenBy })
+              : list.table.analytical
+                ? t('dataspace.views:edit.analytical')
+                : !list.table.hasKey
+                  ? t('dataspace.views:edit.no-key')
+                  : undefined;
         return (
             <section className="grid gap-3" data-slot="table-view" aria-label={t('dataspace.views:label', { table })}>
                 <ViewSwitcher
@@ -851,6 +1175,30 @@ export const TableView = onDemand(
                                 {t('dataspace.views:save-as-new')}
                             </Button>
                         )}
+                        <span className="ms-auto flex flex-wrap gap-2">
+                            {writable && (
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    data-part="new-row-button"
+                                    onClick={() => setAddingRow(true)}
+                                >
+                                    <Plus /> {t('dataspace.views:new-row.open')}
+                                </Button>
+                            )}
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                data-part="export-button"
+                                disabled={exporting}
+                                aria-busy={exporting || undefined}
+                                onClick={() => void exportCsv()}
+                            >
+                                <Download /> {t('dataspace.views:export.open')}
+                            </Button>
+                        </span>
                     </div>
                 )}
                 {dirty && (
@@ -879,6 +1227,11 @@ export const TableView = onDemand(
                         </Button>
                     </div>
                 )}
+                {readOnlyNote && (
+                    <p className="text-sm text-muted-foreground" data-slot="rows-read-only">
+                        {readOnlyNote}
+                    </p>
+                )}
                 {reading?.layoutNote && (
                     <p className="text-sm text-muted-foreground">{t('dataspace.views:newer-layout')}</p>
                 )}
@@ -903,7 +1256,11 @@ export const TableView = onDemand(
                     users={rows?.page.users ?? {}}
                     files={rows?.page.files ?? {}}
                     busy={loading}
+                    editing={editing}
                 />
+                <p className="sr-only" aria-live="polite" data-slot="edit-status">
+                    {said}
+                </p>
                 <div className="flex flex-wrap items-center gap-2 text-sm">
                     <span aria-live="polite" className="text-muted-foreground" data-slot="view-count">
                         {rows
@@ -938,6 +1295,25 @@ export const TableView = onDemand(
                     }}
                     onClose={() => setConflict(undefined)}
                 />
+                <CellConflictDialog
+                    clash={clashes[0]}
+                    users={rows?.page.users ?? {}}
+                    files={rows?.page.files ?? {}}
+                    onKeepMine={keepMine}
+                    onKeepTheirs={keepTheirs}
+                />
+                {writable && (
+                    <NewRowDialog
+                        open={addingRow}
+                        datasetId={datasetId}
+                        table={table}
+                        fields={formFields}
+                        allFields={fields}
+                        users={rows?.page.users ?? {}}
+                        onCreated={(_answer, replayed) => rowAdded(replayed)}
+                        onClose={() => setAddingRow(false)}
+                    />
+                )}
                 <SaveAsNewDialog
                     open={savingAs}
                     initialName={t('dataspace.views:copy-name', { name: viewName })}

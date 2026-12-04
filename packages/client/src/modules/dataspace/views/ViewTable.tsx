@@ -1,11 +1,22 @@
-import { useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
-import type { Cell, FieldDisplay, ViewFile, ViewGroup, ViewRow, ViewUser } from '@socio/shared/dataset-views/contract';
+import type {
+    Cell,
+    FieldDisplay,
+    ViewFile,
+    ViewGroup,
+    ViewRow,
+    ViewUser,
+    WriteCell,
+} from '@socio/shared/dataset-views/contract';
 import type { ViewField } from '@socio/shared/dataset-views/definition';
 import { fieldShowsAs } from '@socio/shared/dataset-views/fallback';
 import { formatCell, isChecked } from '@socio/shared/dataset-views/format';
 import { activeLocale, dateTimeFormat, formatNumber } from '@socio/shared/locale';
+
+import { CellEditor, type EditEnd, type EditorMemory } from './CellEditor';
+import { editorOf } from './row-writes';
 
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 
@@ -39,12 +50,27 @@ export function useCellText(users: Record<string, ViewUser>, files: Record<strin
 
 const NUMERIC = new Set(['number', 'currency', 'percent']);
 
+/** A cell's id among a view's edits: its row's key and its field. */
+export const cellId = (key: string, field: string) => `${key}\n${field}`;
+
+/** What makes a table's cells editable: which fields, the edit itself, and the cells whose edit is out. */
+export interface TableEditing {
+    canEdit: (field: FieldDisplay) => boolean;
+    /** `from`: the value the person saw when the edit began, the compare-and-set's baseline. */
+    onEdit: (row: ViewRow, field: FieldDisplay, to: WriteCell, from: Cell) => void;
+    /** `cellId`s whose edit is out: shown as sent, not yet saved. */
+    pending: ReadonlySet<string>;
+}
+
 /**
- * The rows of a table view, read-only (CB-451): a real table, its
- * headers as column headers and each group a row group with its label
- * and count. One cell takes the focus at a time; the arrow keys move it,
- * Home and End go to the row's ends, Ctrl+Home and Ctrl+End to the
- * table's corners, Page Up and Page Down ten rows.
+ * The rows of a table view (CB-451): a real table, its headers as column
+ * headers and each group a row group with its label and count. One cell
+ * takes the focus at a time; the arrow keys move it, Home and End go to
+ * the row's ends, Ctrl+Home and Ctrl+End to the table's corners, Page Up
+ * and Page Down ten rows. With `editing`, Enter, F2 or a double click
+ * opens an editable cell (a checkbox's Enter, F2 or Space checks it at
+ * once); the editor saves on Enter, Tab and leaving it, and Escape
+ * cancels (`CellEditor`).
  */
 export function ViewTable({
     label,
@@ -57,6 +83,7 @@ export function ViewTable({
     users,
     files,
     busy,
+    editing,
 }: {
     label: string;
     /** The visible fields, in view order. */
@@ -71,6 +98,7 @@ export function ViewTable({
     users: Record<string, ViewUser>;
     files: Record<string, ViewFile>;
     busy?: boolean;
+    editing?: TableEditing;
 }) {
     const { t } = useTranslation(['dataspace.views']);
     const text = useCellText(users, files);
@@ -106,7 +134,79 @@ export function ViewTable({
         setActive([nextRow, nextColumn]);
         table.current?.querySelector<HTMLElement>(`[data-cell="${nextRow}:${nextColumn}"]`)?.focus();
     };
+    // The cell being edited: its place, and its row's key and field (rows read again keep it
+    // open; a row shown in two groups opens in the one chosen).
+    const [open, setOpen] = useState<string>();
+    // By group, row and field, not place: rows read again in another order keep it open.
+    const openId = (row: ViewRow, field: string) => `${row.group ?? ''}\n${cellId(row.key, field)}`;
+    // What the open editor holds, so a remount (its rows read again) takes it up as it was.
+    const memory = useRef<{ id: string; memory: EditorMemory }>(undefined);
+    // Where the focus goes once an editor has closed: back to its cell, or the next one.
+    const refocus = useRef<[number, number]>(undefined);
+    useEffect(() => {
+        const to = refocus.current;
+        if (to && open === undefined) {
+            refocus.current = undefined;
+            focus(to[0], to[1]);
+        }
+    });
+    // An editor whose row or field is no longer shown (deleted, or moved out of the view) closes,
+    // its draft with it: there is no cell left to save it to.
+    useEffect(() => {
+        if (open !== undefined && !rows.some((row) => fields.some((field) => open === openId(row, field.field)))) {
+            memory.current = undefined;
+            setOpen(undefined);
+        }
+        // openId is a pure function of its arguments.
+        // oxlint-disable-next-line react-hooks/exhaustive-deps -- rows, fields and open are all it reads
+    }, [open, rows, fields]);
+    const editable = (field: FieldDisplay | undefined) => !!field && !!editing?.canEdit(field);
+    /** Opens a cell's editor; a checkbox is checked or unchecked at once instead. */
+    const startEdit = (index: number, column: number) => {
+        const row = rows[index];
+        const field = fields[column];
+        // One cell at a time: an editor still open (holding a value it can't read) is put right
+        // or canceled first.
+        if (!row || !field || !editing || !editable(field) || open !== undefined) {
+            return false;
+        }
+        if (editorOf(field) === 'checkbox') {
+            const from = row.values[field.field] ?? null;
+            editing.onEdit(row, field, !isChecked(from), from);
+            return true;
+        }
+        setActive([index, column]);
+        memory.current = undefined;
+        setOpen(openId(row, field.field));
+        return true;
+    };
+    const endEdit = (row: ViewRow, field: FieldDisplay, index: number, column: number, end: EditEnd) => {
+        setOpen(undefined);
+        memory.current = undefined;
+        if (end.to !== undefined) {
+            editing?.onEdit(row, field, end.to, end.from ?? null);
+        }
+        if (end.left) {
+            // The person moved elsewhere (a click on another cell or button): the focus stays there.
+            return;
+        }
+        const step = end.move === 'next' ? 1 : end.move === 'previous' ? -1 : 0;
+        // Tab past a row's last cell goes on to the next row's first, as in a spreadsheet.
+        const flat = index * fields.length + column + step;
+        const bounded = Math.max(0, Math.min(rows.length * fields.length - 1, flat));
+        refocus.current = [Math.floor(bounded / fields.length), bounded % fields.length];
+    };
     const keyDown = (event: KeyboardEvent<HTMLTableSectionElement>) => {
+        if (
+            (event.key === 'Enter' ||
+                event.key === 'F2' ||
+                (event.key === ' ' && !!fields[c] && editorOf(fields[c]) === 'checkbox')) &&
+            (event.target as HTMLElement).dataset.cell === `${r}:${c}` &&
+            startEdit(r, c)
+        ) {
+            event.preventDefault();
+            return;
+        }
         const moves: Record<string, [number, number] | undefined> = {
             ArrowDown: [r + 1, c],
             ArrowUp: [r - 1, c],
@@ -175,20 +275,49 @@ export function ViewTable({
                                         {fields.map((field, column) => {
                                             const value = text(row.values[field.field], field);
                                             const wrap = entry.get(field.field)?.wrap;
+                                            const id = cellId(row.key, field.field);
+                                            const isOpen = open === openId(row, field.field);
+                                            const pending = editing?.pending.has(id);
                                             return (
                                                 <TableCell
                                                     key={field.field}
                                                     data-cell={`${index}:${column}`}
-                                                    tabIndex={index === r && column === c ? 0 : -1}
+                                                    data-editable={editable(field) || undefined}
+                                                    data-pending={pending || undefined}
+                                                    tabIndex={isOpen ? -1 : index === r && column === c ? 0 : -1}
+                                                    aria-busy={pending || undefined}
                                                     onFocus={() => setActive([index, column])}
+                                                    onDoubleClick={() => !isOpen && startEdit(index, column)}
                                                     className={[
-                                                        wrap ? 'whitespace-normal break-words' : 'max-w-72 truncate',
+                                                        isOpen
+                                                            ? 'overflow-visible p-1'
+                                                            : wrap
+                                                              ? 'whitespace-normal break-words'
+                                                              : 'max-w-72 truncate',
                                                         NUMERIC.has(field.kind) ? 'text-right tabular-nums' : '',
+                                                        pending ? 'text-muted-foreground italic' : '',
                                                         'outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset',
                                                     ].join(' ')}
-                                                    title={wrap ? undefined : value}
+                                                    title={wrap || isOpen ? undefined : value}
                                                 >
-                                                    {value}
+                                                    {isOpen ? (
+                                                        <CellEditor
+                                                            memory={
+                                                                memory.current?.id === open
+                                                                    ? memory.current.memory
+                                                                    : undefined
+                                                            }
+                                                            remember={(kept) =>
+                                                                (memory.current = { id: open!, memory: kept })
+                                                            }
+                                                            field={field}
+                                                            value={row.values[field.field]}
+                                                            users={users}
+                                                            onEnd={(end) => endEdit(row, field, index, column, end)}
+                                                        />
+                                                    ) : (
+                                                        value
+                                                    )}
                                                 </TableCell>
                                             );
                                         })}

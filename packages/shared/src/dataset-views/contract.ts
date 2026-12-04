@@ -664,6 +664,10 @@ export const VIEW_WRITE_CODES = {
     fileTooLarge: 'file_too_large',
     /** 415: the upload's content is not a type datasets take. */
     unsupportedFile: 'unsupported_file',
+    /** 413: the dataset reached its size quota: a cell edit or a new row is not kept. */
+    quotaFull: 'dataspace.quota_full',
+    /** 400: the dataset's database refused the write (a CHECK, a trigger, a UNIQUE column). */
+    databaseError: 'dataspace.database_error',
 } as const;
 export type ViewWriteCode = (typeof VIEW_WRITE_CODES)[keyof typeof VIEW_WRITE_CODES];
 
