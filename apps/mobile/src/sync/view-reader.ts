@@ -809,8 +809,14 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
                     await reload();
                     return;
                 }
-                if (lostDataset(failed) || failed.kind === 'gone') {
-                    // Access lost, or the view deleted, past the first page: the same as on it.
+                if (
+                    lostDataset(failed) ||
+                    failed.kind === 'gone' ||
+                    failed.kind === 'layout' ||
+                    failed.kind === 'analytical'
+                ) {
+                    // Access lost, the view deleted, or its layout refused, past the first page: the
+                    // same as on it (a refused layout opens on the web, with no rows).
                     set({ more: 'idle' });
                     await failedRun(mine, failed);
                     return;

@@ -1117,6 +1117,38 @@ describe('layouts the phone doesn’t draw, and the server’s layouts (#164, #1
         await again.open();
         expect(again.state()).toMatchObject({ unavailable: 'layout', page: null, error: null, opening: false });
     });
+
+    it('takes a later page refused for its layout as the open-on-web state, not a failed load', async () => {
+        const server = pagingServer(250);
+        let refuse = false;
+        const made = reader(
+            {
+                ...server.source,
+                rows: (...args: Parameters<typeof server.source.rows>) =>
+                    refuse
+                        ? Promise.reject(
+                              new ViewSourceError('layout', 'server text', 400, 'dataspace.view_layout_unsupported'),
+                          )
+                        : server.source.rows(...args),
+            },
+            null,
+        );
+        await made.open();
+        expect(keysOf(made)).toHaveLength(100);
+        refuse = true;
+        await made.more();
+        expect(made.state()).toMatchObject({
+            unavailable: 'layout',
+            page: null,
+            error: null,
+            more: 'idle',
+            opening: false,
+        });
+        expect(made.state().definition?.view.id).toBe(VIEW.id);
+        // Nothing more to read: the view opens on the web.
+        await made.more();
+        expect(made.state().page).toBeNull();
+    });
 });
 
 describe('the first page’s total (#164)', () => {
