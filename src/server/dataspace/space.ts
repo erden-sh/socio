@@ -3361,7 +3361,18 @@ export class DataSpace implements DataSpaceShape {
             owner: row.ownerUserId,
         });
         const file = (await this.repos.files.at(row.ownerUserId, stored.path))!;
-        this.repos.datasetFiles.addNow({ datasetId: row.id, fileId: file.id, addedBy: userId, addedAt: Date.now() });
+        try {
+            await this.repos.datasetFiles.add({
+                datasetId: row.id,
+                fileId: file.id,
+                addedBy: userId,
+                addedAt: Date.now(),
+            });
+        } catch (error) {
+            // Not in the namespace: the stored copy would only take up room.
+            await this.deleteFile(row.ownerUserId, stored.path, { by: SYSTEM }).catch(() => undefined);
+            throw error;
+        }
         this.audit(actor, 'dataset_file_add', 'ok', {
             ...(nonPersonOwnerId(row.ownerUserId) ? { area: row.ownerUserId } : {}),
             datasetId: row.id,

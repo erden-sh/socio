@@ -10,8 +10,11 @@ const CHUNK = 500;
 
 /** Datasets' attachment namespaces (CB-451): the files uploaded to each. */
 export class SqliteDatasetFiles extends SqliteRepository implements DatasetFileRepository {
-    addNow(row: { datasetId: string; fileId: string; addedBy: string; addedAt: number }) {
-        this.db.insert(d).values(row).onConflictDoNothing().run();
+    add(row: { datasetId: string; fileId: string; addedBy: string; addedAt: number }) {
+        // Its own unit of work (or the caller's): never inside another request's transaction.
+        return this.write('add dataset file', async () => {
+            await this.db.insert(d).values(row).onConflictDoNothing();
+        });
     }
 
     within(datasetId: string, fileIds: readonly string[]): Set<string> {

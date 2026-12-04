@@ -9,9 +9,11 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { DatabaseSync } from 'node:sqlite';
 
 import { afterEach, expect, it } from 'vitest';
 
+import { sqliteData } from '@socio/data/open';
 import type { DatasetView } from '@socio/shared/data-types';
 import {
     datasetFileUploaded,
@@ -288,6 +290,36 @@ it('uploads a file by its content, within the size limit, only for people who ma
     expect((await json<{ code: string }>(f.bob.upload(f.routes.files, PNG, 'b.png'), 403)).code).toBe('read_only');
     // A socio's data token reaches no upload or download.
     expect((await f.computer(f.routes.file(uploaded.file.id))).status).toBe(403);
+});
+
+it('records an upload in a unit of work of its own, whatever another request rolls back', async () => {
+    const f = await fixture();
+    const space = f.platform.data;
+    const db = (space as unknown as { db: DatabaseSync }).db;
+    // Another request opens a transaction on the same connection right
+    // after the file is stored, and rolls it back a moment later.
+    let other: Promise<string> | undefined;
+    const put = space.putFile.bind(space);
+    space.putFile = async (...args: Parameters<typeof put>) => {
+        const stored = await put(...args);
+        let opened!: () => void;
+        const open = new Promise<void>((resolve) => (opened = resolve));
+        other = sqliteData(db)
+            .uow.run(
+                async () => {
+                    opened();
+                    await new Promise((resolve) => setTimeout(resolve, 50));
+                    throw new Error('rolled back');
+                },
+                { label: 'another request' },
+            )
+            .catch((error: unknown) => (error as Error).message);
+        await open;
+        return stored;
+    };
+    const uploaded = (await json<DatasetFileUploaded>(f.alice.upload(f.routes.files, PNG, 'held.png'), 201)).file;
+    expect(await other).toBe('rolled back');
+    expect((await f.alice(f.routes.file(uploaded.id))).status).toBe(200);
 });
 
 it('counts uploads a minute per person', () => {

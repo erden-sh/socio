@@ -472,10 +472,11 @@ export interface ViewRepository {
 
 /**
  * A dataset's attachment namespace (CB-451, `data_dataset_files`): the
- * files uploaded to it. Synchronous, as the write checks that read it are.
+ * files uploaded to it. Its reads are synchronous, as the write checks
+ * that read it are; its write is a unit of work of its own.
  */
 export interface DatasetFileRepository {
-    addNow(row: { datasetId: string; fileId: string; addedBy: string; addedAt: number }): void;
+    add(row: { datasetId: string; fileId: string; addedBy: string; addedAt: number }): Promise<void>;
     /** The ids of `fileIds` that are in the dataset's namespace. */
     within(datasetId: string, fileIds: readonly string[]): Set<string>;
 }
