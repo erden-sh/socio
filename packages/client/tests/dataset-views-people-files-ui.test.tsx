@@ -346,6 +346,13 @@ it('searches the directory as the person types, a page at a time, and picks a pe
     expect(host.querySelector('[data-part="person-more"]')).toBeNull();
     const active = () => host.querySelector('[role="option"][aria-selected="true"]')!;
     expect(input.getAttribute('aria-activedescendant')).toBe(active().id);
+    // The option the keys reach is scrolled into sight.
+    const seen = vi.fn();
+    Element.prototype.scrollIntoView = seen;
+    key(input, 'ArrowUp');
+    expect(seen).toHaveBeenLastCalledWith({ block: 'nearest' });
+    expect(seen.mock.contexts.at(-1)).toBe(active());
+    delete (Element.prototype as Partial<Element>).scrollIntoView;
     // Enter chooses; Enter again (the list closed) saves.
     type(input, 'person 007');
     await until(() => options().length === 1, 'the search');
@@ -598,6 +605,46 @@ it('moves by Tab among an editable cell’s files before leaving it', async () =
     await settle();
     expect(document.activeElement).toBe(cellAt('0:2'));
     expect(patches()).toEqual([]);
+});
+
+it('keeps an upload going when rows are added to a group above its cell', async () => {
+    const shown = FIELDS.filter((f) => SHOWN.includes(f.field));
+    const edits: unknown[] = [];
+    const table = (rows: ViewRow[]) => (
+        <ViewTable
+            datasetId="d1"
+            label="Deals"
+            fields={shown}
+            entries={[]}
+            rows={rows}
+            groups={[
+                { key: 'a', label: 'A', count: 2, next: null, folded: false },
+                { key: 'b', label: 'B', count: 1, next: null, folded: false },
+            ]}
+            users={USERS}
+            files={{}}
+            editing={{
+                canEdit: () => true,
+                onEdit: (r, f, to, from) => edits.push([r.key, f.field, from, to]),
+                pending: new Set(),
+                onUploaded: () => {},
+            }}
+        />
+    );
+    const inGroup = (r: ViewRow, group: string) => ({ ...r, group });
+    render(table([inGroup(row(1), 'a'), inGroup(row(3), 'b')]));
+    openCell('1:3');
+    choose([png('slow.png')]);
+    const [xhr] = uploads;
+    // Read again with a row more in the group above.
+    render(table([inGroup(row(1), 'a'), inGroup(row(2), 'a'), inGroup(row(3), 'b')]));
+    await settle();
+    expect(xhr!.aborted).toBe(false);
+    expect(host.querySelector('[data-part="file-upload"]')).not.toBeNull();
+    uploadReplies = [uploaded('f9', PNG)];
+    await answerUploads();
+    await until(() => edits.length === 1, 'the edit');
+    expect(edits).toEqual([[row(3).key, 'docs', null, ['f9']]]);
 });
 
 it('uploads a file with its progress told, then writes its id as a compare-and-set', async () => {

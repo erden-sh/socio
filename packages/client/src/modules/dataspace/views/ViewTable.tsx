@@ -334,10 +334,13 @@ export function ViewTable({
                 )}
                 {/* Each group its own row group, its label scoping only its rows; the cells
                     are numbered across them all, so the keys move from one group to the next. */}
-                {runs.map((run) => {
+                {runs.map((run, runIndex) => {
+                    // Keyed by its group and which run of that group it is, never by where it
+                    // starts: rows added above leave its cells (and an editor in one) in place.
+                    const nth = runs.slice(0, runIndex).filter((r) => r.group === run.group).length;
                     const info = run.group !== undefined ? groupOf.get(run.group) : undefined;
                     return (
-                        <TableBody key={`${run.group ?? ''}|${run.start}`} onKeyDown={keyDown}>
+                        <TableBody key={`${run.group ?? ''}|${nth}`} onKeyDown={keyDown}>
                             {groups && (
                                 <TableRow data-slot="view-group" className="bg-muted/50 hover:bg-muted/50">
                                     <TableHead scope="rowgroup" colSpan={fields.length} className="font-medium">

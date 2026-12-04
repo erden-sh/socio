@@ -1,5 +1,5 @@
 import { X } from 'lucide-react';
-import { useId, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
 import type { ViewUser } from '@socio/shared/dataset-views/contract';
@@ -77,6 +77,13 @@ export function PersonPicker({
             .map((p) => ({ id: p.id, name: p.name })),
     ].filter((o) => !(multiple && value.includes(o.id)));
     const at = Math.min(active, offered.length - 1);
+    const activeId = open && at >= 0 && offered[at] ? `${optionId}-${at}` : undefined;
+    // The option the keys reach stays in sight in the list.
+    useEffect(() => {
+        if (activeId) {
+            document.getElementById(activeId)?.scrollIntoView?.({ block: 'nearest' });
+        }
+    }, [activeId]);
 
     const nameOf = (id: string) => {
         const choice = extra.find((e) => e.id === id);
@@ -211,7 +218,7 @@ export function PersonPicker({
                 aria-autocomplete="list"
                 aria-expanded={open}
                 aria-controls={listId}
-                aria-activedescendant={open && at >= 0 && offered[at] ? `${optionId}-${at}` : undefined}
+                aria-activedescendant={activeId}
                 aria-invalid={invalid || undefined}
                 aria-required={required || undefined}
                 aria-describedby={[describedBy, statusId].filter(Boolean).join(' ') || undefined}
