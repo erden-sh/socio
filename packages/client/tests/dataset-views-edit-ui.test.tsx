@@ -1072,3 +1072,39 @@ it('takes Escape and Tab in a multi-select with nothing to choose', async () => 
     expect(host.querySelector('[data-slot="cell-editor"]')).toBeNull();
     expect(patches()).toEqual([]);
 });
+
+it('keeps a new row’s first try locked through a gateway error: the row may have been made', async () => {
+    await openView();
+    const form = await openForm();
+    type(form.querySelector<HTMLInputElement>('[aria-label="Id (required)"]')!, 'k8');
+    type(form.querySelector<HTMLInputElement>('[aria-label="Title (required)"]')!, 'Timed out');
+    replies[`POST ${ROWS}/rows`] = [
+        { status: 504, body: { error: 'Gateway timeout.' } },
+        { status: 200, body: written(row(8, { title: 'Timed out' })) },
+    ];
+    click(button('Add row', form)!);
+    await until(() => !!button('Try again', form), 'the retry');
+    expect(form.querySelector('fieldset')!.disabled).toBe(true);
+    click(button('Try again', form)!);
+    await until(() => !document.querySelector('[data-slot="new-row"]'), 'closed');
+    const sent = calls.filter((c) => c.method === 'POST' && c.path === `${ROWS}/rows`).map((c) => c.body);
+    expect(sent[1]).toEqual(sent[0]);
+});
+
+it('closes an open cell whose row is gone from the rows read again, and opens others after', async () => {
+    stubRoutes();
+    render(<TableView datasetId="d1" table="deals" refreshed={1} />);
+    await until(() => !!host.querySelector('tbody tr[data-key]'), 'rows');
+    act(() => cellAt('1:0').focus());
+    key(cellAt('1:0'), 'Enter');
+    type(editor()!, 'Typed');
+    replies[`POST ${ROWS}/views/v1/rows`] = [{ status: 200, body: page([row(1)]) }];
+    render(<TableView datasetId="d1" table="deals" refreshed={2} />);
+    await until(() => host.querySelectorAll('tbody tr[data-key]').length === 1, 'the row gone');
+    await settle();
+    expect(editor()).toBeNull();
+    act(() => cellAt('0:0').focus());
+    key(cellAt('0:0'), 'Enter');
+    expect(editor()!.value).toBe('Deal 1');
+    expect(patches()).toEqual([]);
+});
