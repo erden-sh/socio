@@ -38,9 +38,13 @@ interface Call {
 }
 
 /** The scope's real preferences requests over a fake server answering `answer`. */
-function server(answer: (body: { locale?: unknown }) => Response | Promise<Response>) {
+function server(answer: (body: { locale?: unknown }) => Response | Promise<Response>, saved?: string) {
     const calls: Call[] = [];
-    let stored: UserPreferences = { dictation: null, roomPresence: 'shown' };
+    let stored: UserPreferences = {
+        dictation: null,
+        roomPresence: 'shown',
+        ...(saved === undefined ? {} : { locale: saved }),
+    };
     const fetch: AuthedFetch = async (url, init) => {
         calls.push({ url, init });
         return answer(init?.json as { locale?: unknown });
@@ -153,6 +157,24 @@ describe('choosing a language', () => {
         const apply = vi.fn();
         expect(await chooseLanguage('en-XA', s.saver, apply)).toBe(LANGUAGE_COPY.failed);
         expect(apply).not.toHaveBeenCalled();
+        // Nothing reaches the shell's row, which WorkspaceLanguage follows on its own.
+        expect(s.stored().locale).toBeUndefined();
+    });
+
+    it('never puts an answer that didn’t keep it into the shell row, so the language stays', async () => {
+        // On en-XA, English is chosen and the server answers 200 without a locale.
+        const s = server(() => json(200, { dictation: null, roomPresence: 'shown' }), 'en-XA');
+        const locale = language();
+        // What WorkspaceLanguage does: the app's language follows the row's saved choice.
+        const follow = () => locale.setPreference(savedLanguage(s.stored()));
+        follow();
+        expect(locale.get()).toBe('en-XA');
+        expect(await s.saver.setLocale('en-US')).toEqual({ kind: 'refused', reason: 'not-kept' });
+        const line = await chooseLanguage('en-US', s.saver, (preference) => locale.setPreference(preference));
+        expect(line).toBe(LANGUAGE_COPY.failed);
+        follow();
+        expect(s.stored().locale).toBe('en-XA');
+        expect(locale.get()).toBe('en-XA');
     });
 
     it('Match my device clears the preference (null), then follows the device', async () => {

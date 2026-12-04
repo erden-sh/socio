@@ -89,7 +89,7 @@ export async function chooseLanguage(
     }
     switch (outcome.kind) {
         case 'done':
-            // A server that answered without keeping it (an older one) didn't save it.
+            // The saver refuses an answer without it kept (`not-kept`); this guards any other saver.
             if (savedLanguage(outcome.value) !== next) {
                 return LANGUAGE_COPY.failed;
             }

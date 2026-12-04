@@ -100,7 +100,10 @@ export interface NotificationSettings {
         change: Partial<ChannelPreference>,
     ): Promise<NotificationSettingsOutcome<UserPreferences>>;
     setRoomPresence(hidden: boolean): Promise<NotificationSettingsOutcome<UserPreferences>>;
-    /** Saves the person's language (`locale`): a supported locale, or null to match the device. */
+    /**
+     * Saves the person's language (`locale`): a supported locale, or null to match the device. An
+     * answer without it kept is refused (`not-kept`) and never confirmed into the shell's row.
+     */
     setLocale(locale: string | null): Promise<NotificationSettingsOutcome<UserPreferences>>;
     sendTest(): Promise<NotificationSettingsOutcome<readonly TestReport[]>>;
     /** Stops listening to the network; waiting reads and later requests answer `no-answer`, sending nothing. */
@@ -264,11 +267,23 @@ export function createNotificationSettings(options: NotificationSettingsOptions)
         }
     };
 
-    const patch = async (json: Partial<UserPreferences>) => {
+    /**
+     * PATCHes the preferences and confirms the answer into the shell's row. With `kept`, an answer
+     * that didn't keep the change (an older server's) is refused as `not-kept` and never confirmed:
+     * what reads the row (the app's language) mustn't follow a save the picker reports as failed.
+     */
+    const patch = async (
+        json: Partial<UserPreferences>,
+        kept?: (value: UserPreferences) => boolean,
+    ): Promise<NotificationSettingsOutcome<UserPreferences>> => {
         const outcome = await once(PREFERENCES_PATH, { method: 'PATCH', json }, readPreferences, true);
-        if (outcome.kind === 'done') {
-            confirmPreferences(outcome.value);
+        if (outcome.kind !== 'done') {
+            return outcome;
         }
+        if (kept !== undefined && !kept(outcome.value)) {
+            return { kind: 'refused', reason: 'not-kept' };
+        }
+        confirmPreferences(outcome.value);
         return outcome;
     };
 
@@ -284,7 +299,7 @@ export function createNotificationSettings(options: NotificationSettingsOptions)
             return patch({ notifications: mergedNotifications(stored()?.notifications, listed, channel, change) });
         },
         setRoomPresence: (hidden) => patch({ roomPresence: hidden ? 'hidden' : 'shown' }),
-        setLocale: (locale) => patch({ locale }),
+        setLocale: (locale) => patch({ locale }, (value) => (value.locale ?? null) === locale),
         sendTest: () => once(TEST_PATH, { method: 'POST', json: {} }, readReports, true),
         dispose() {
             disposed = true;
