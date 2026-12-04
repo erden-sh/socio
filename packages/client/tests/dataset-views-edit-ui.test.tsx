@@ -336,6 +336,9 @@ it('opens a cell with Enter or F2, saves on Enter, Tab and leaving it, and cance
     type(editor()!, 'Deal two');
     act(() => cellAt('1:1').focus());
     await until(() => patches().length === 2, 'the edit on leaving');
+    // The focus stays where the person put it.
+    await settle();
+    expect(document.activeElement).toBe(cellAt('1:1'));
     expect(patches()[1]!.body).toMatchObject({ field: 'title', from: 'Deal 2', to: 'Deal two' });
 });
 

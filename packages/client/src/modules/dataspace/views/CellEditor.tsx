@@ -200,7 +200,12 @@ export function useProblemText() {
 }
 
 /** How an edit in a cell ended: sent with the value, or left (Escape, nothing changed), and where focus goes. */
-export type EditEnd = { to?: WriteCell; move?: 'next' | 'previous' };
+export type EditEnd = {
+    to?: WriteCell;
+    move?: 'next' | 'previous';
+    /** Ended by the focus leaving the cell: it is not taken back. */
+    left?: boolean;
+};
 
 /**
  * A cell being edited (CB-451, step 9), spreadsheet style: Enter (Shift+Enter in long text
@@ -243,14 +248,15 @@ export function CellEditor({
         if (!read.ok) {
             if (how === 'leave') {
                 ended.current = true;
-                latest.current.onEnd({});
+                latest.current.onEnd({ left: true });
                 return;
             }
             setProblem(read.problem);
             return;
         }
         ended.current = true;
-        latest.current.onEnd(unchanged(value, read.value, field) ? { move } : { to: read.value, move });
+        const left = how === 'leave' || undefined;
+        latest.current.onEnd(unchanged(value, read.value, field) ? { move, left } : { to: read.value, move, left });
     };
     const keyDown = (event: KeyboardEvent<HTMLElement>) => {
         // The table's own keys (arrows, Home, End) stay in the editor.

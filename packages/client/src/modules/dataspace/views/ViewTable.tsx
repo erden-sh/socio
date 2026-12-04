@@ -133,8 +133,10 @@ export function ViewTable({
         setActive([nextRow, nextColumn]);
         table.current?.querySelector<HTMLElement>(`[data-cell="${nextRow}:${nextColumn}"]`)?.focus();
     };
-    // The cell being edited, by its row's key and field (rows read again keep it open).
+    // The cell being edited: its place, and its row's key and field (rows read again keep it
+    // open; a row shown in two groups opens in the one chosen).
     const [open, setOpen] = useState<string>();
+    const openId = (index: number, key: string, field: string) => `${index}\n${cellId(key, field)}`;
     // Where the focus goes once an editor has closed: back to its cell, or the next one.
     const refocus = useRef<[number, number]>(undefined);
     useEffect(() => {
@@ -157,13 +159,17 @@ export function ViewTable({
             return true;
         }
         setActive([index, column]);
-        setOpen(cellId(row.key, field.field));
+        setOpen(openId(index, row.key, field.field));
         return true;
     };
     const endEdit = (row: ViewRow, field: FieldDisplay, index: number, column: number, end: EditEnd) => {
         setOpen(undefined);
         if (end.to !== undefined) {
             editing?.onEdit(row, field, end.to);
+        }
+        if (end.left) {
+            // The person moved elsewhere (a click on another cell or button): the focus stays there.
+            return;
         }
         const step = end.move === 'next' ? 1 : end.move === 'previous' ? -1 : 0;
         // Tab past a row's last cell goes on to the next row's first, as in a spreadsheet.
@@ -251,7 +257,7 @@ export function ViewTable({
                                             const value = text(row.values[field.field], field);
                                             const wrap = entry.get(field.field)?.wrap;
                                             const id = cellId(row.key, field.field);
-                                            const isOpen = open === id;
+                                            const isOpen = open === openId(index, row.key, field.field);
                                             const pending = editing?.pending.has(id);
                                             return (
                                                 <TableCell
