@@ -19,12 +19,18 @@ import type { TableRef } from './view-source';
 // - One bounded kind (bounded-kind.ts) whose every key is local, so nothing
 //   reads the network by itself: the reader (view-reader.ts) reads the routes
 //   and `put`s what it read; a reopen reconciles the rows by the view's index.
-// - Keyed by the dataset, the table and the view (`viewPagesKey`), so a
-//   dataset the person no longer reads drops every view of it (`dropDataset`).
+// - Keyed by the Space the dataset was opened in (the Private group's is
+//   empty), the dataset, the table and the view (`viewPagesKey`): a Space the
+//   person lost drops every view of its datasets (`dropSpace`, with the pages
+//   store's Space drop and its sweep as it opens, `heldSpaces`), and a dataset
+//   the person no longer reads drops every view of it, in any Space
+//   (`dropDataset`). Readers `watch` their table and hear each drop.
 // - A copy over 4 MB never reaches disk (the bounded kind's item limit).
 // No React Native: tests/sync runs it under Node.
 
 export const VIEW_PAGES_KIND = 'view-pages';
+/** The keys' layout: 2 keys by the Space first (a format-1 copy is dropped as the store opens). */
+export const VIEW_PAGES_FORMAT = 2;
 /** Views kept on disk at most. */
 export const VIEW_PAGES_KEPT = 60;
 /** About how many characters of pages are kept on disk at most. */
@@ -58,15 +64,28 @@ export interface StoredViewList {
     readonly storedAt: number;
 }
 
-/** The prefix of every view of a dataset. */
-export const viewPagesDataset = (datasetId: string) => `${part(datasetId)}/`;
+/** A table where the person opened it: in a Space, or the Private group (null). */
+export interface ViewPlace extends TableRef {
+    readonly spaceId: string | null;
+}
 
-/** A view's key: its dataset, table and id, each encoded and ended by `/`, so one key is never another's prefix. */
-export const viewPagesKey = (ref: TableRef, viewId: string) =>
-    `${viewPagesDataset(ref.datasetId)}${part(ref.table)}/${part(viewId)}/`;
+/** The prefix of every view of the datasets opened in a Space (the Private group's: empty). */
+export const viewPagesSpace = (spaceId: string | null) => `${spaceId === null ? '' : part(spaceId)}/`;
+
+/** The prefix of every view of a dataset opened in a Space. */
+export const viewPagesDataset = (spaceId: string | null, datasetId: string) =>
+    `${viewPagesSpace(spaceId)}${part(datasetId)}/`;
+
+/** A view's key: its Space, dataset, table and id, each encoded and ended by `/`, so one key is never another's prefix. */
+export const viewPagesKey = (place: ViewPlace, viewId: string) =>
+    `${viewPagesDataset(place.spaceId, place.datasetId)}${part(place.table)}/${part(viewId)}/`;
 
 /** A table's list's key: the table's prefix with no view (a view's key always has one). */
-export const viewListKey = (ref: TableRef) => `${viewPagesDataset(ref.datasetId)}${part(ref.table)}/`;
+export const viewListKey = (place: ViewPlace) =>
+    `${viewPagesDataset(place.spaceId, place.datasetId)}${part(place.table)}/`;
+
+/** What a drop took from a watched table: one view of it, or all of it (its dataset, or its Space, lost). */
+export type ViewPagesDrop = { readonly why: 'view'; readonly viewId: string } | { readonly why: 'dataset' };
 
 type Stored = StoredViewPages | StoredViewList;
 
@@ -102,16 +121,22 @@ function checkStored(body: unknown): StoredViewPages | null {
 
 export interface ViewPages {
     /** The stored copy, from disk alone; null when there is none. */
-    read(ref: TableRef, viewId: string): Promise<StoredViewPages | null>;
+    read(place: ViewPlace, viewId: string): Promise<StoredViewPages | null>;
     /** Keeps a view's pages (in memory, then on disk). */
-    put(ref: TableRef, viewId: string, stored: StoredViewPages): Promise<void>;
+    put(place: ViewPlace, viewId: string, stored: StoredViewPages): Promise<void>;
     /** The table's stored list of views, from disk alone. */
-    readList(ref: TableRef): Promise<StoredViewList | null>;
-    putList(ref: TableRef, stored: StoredViewList): Promise<void>;
+    readList(place: ViewPlace): Promise<StoredViewList | null>;
+    putList(place: ViewPlace, stored: StoredViewList): Promise<void>;
     /** Drops one view's copy (it is gone). */
-    drop(ref: TableRef, viewId: string): Promise<void>;
-    /** Drops every view of a dataset the person no longer reads. */
+    drop(place: ViewPlace, viewId: string): Promise<void>;
+    /** Drops every view and list of a dataset the person no longer reads, in every Space it was opened in. */
     dropDataset(datasetId: string): Promise<void>;
+    /** Drops every view and list of the datasets opened in a Space the person lost. */
+    dropSpace(spaceId: string): Promise<void>;
+    /** The Spaces the phone holds views of (memory and disk). */
+    heldSpaces(): Promise<Set<string>>;
+    /** Tells `listener` each drop of `place`'s views, at once, before disk has done it. */
+    watch(place: ViewPlace, listener: (drop: ViewPagesDrop) => void): () => void;
     flush(): Promise<void>;
     close(): Promise<void>;
 }
@@ -128,7 +153,7 @@ export function createViewPages(options: ViewPagesOptions): ViewPages {
     const store = createBoundedStore<Stored>({
         definition: {
             name: VIEW_PAGES_KIND,
-            format: 1,
+            format: VIEW_PAGES_FORMAT,
             bounds: { items: VIEW_PAGES_KEPT, chars: VIEW_PAGES_CHARS },
             path: (key) => `view-pages:${key}`,
             parse: (path, body) => {
@@ -150,22 +175,114 @@ export function createViewPages(options: ViewPagesOptions): ViewPages {
     });
     const drop = (prefix: string, within?: (statements: (tx: SqlStatements) => Promise<void>) => Promise<void>) =>
         store.dropPrefix(prefix, within);
+    const watchers = new Set<{ readonly place: ViewPlace; readonly listener: (drop: ViewPagesDrop) => void }>();
+    const tell = (matches: (place: ViewPlace) => boolean, what: ViewPagesDrop) => {
+        for (const watcher of [...watchers]) {
+            if (matches(watcher.place)) {
+                watcher.listener(what);
+            }
+        }
+    };
+    const scopePrefix = `${VIEW_PAGES_KIND}:${VIEW_PAGES_FORMAT}:`;
+    /** Every key held, in memory or on disk, split into its encoded parts. */
+    async function heldKeys(): Promise<string[][]> {
+        await store.flush();
+        // Memory's keys with a copy: a read of a key with none holds an empty item.
+        const keys = new Set(store.held().filter((key) => store.peek(key)?.state.value != null));
+        const rows = await options.db.all<{ scope: string }>('SELECT scope FROM scopes WHERE substr(scope, 1, ?) = ?', [
+            scopePrefix.length,
+            scopePrefix,
+        ]);
+        for (const { scope } of rows) {
+            keys.add(scope.slice(scopePrefix.length));
+        }
+        return [...keys].map((key) => key.split('/'));
+    }
+    /** Drops still scanning disk: reads and `flush` wait for them, so nothing they drop is read. */
+    const pending = new Set<Promise<void>>();
+    const settled = () => Promise.all([...pending]).then(() => {});
     return {
-        async read(ref, viewId) {
-            const item = await store.preload(viewPagesKey(ref, viewId));
+        async read(place, viewId) {
+            await settled();
+            const item = await store.preload(viewPagesKey(place, viewId));
             const value = item.state.value;
             return value === null || isList(value) ? null : checkStored(value);
         },
-        put: (ref, viewId, stored) => store.put(viewPagesKey(ref, viewId), stored),
-        async readList(ref) {
-            const item = await store.preload(viewListKey(ref));
+        put: (place, viewId, stored) => store.put(viewPagesKey(place, viewId), stored),
+        async readList(place) {
+            await settled();
+            const item = await store.preload(viewListKey(place));
             return checkList(item.state.value);
         },
-        putList: (ref, stored) => store.put(viewListKey(ref), stored),
+        putList: (place, stored) => store.put(viewListKey(place), stored),
         // Each part is encoded and ended by `/`, so the key is no other key's prefix.
-        drop: (ref, viewId) => drop(viewPagesKey(ref, viewId)),
-        dropDataset: (datasetId) => drop(viewPagesDataset(datasetId)),
-        flush: () => store.flush(),
-        close: () => store.close(),
+        drop(place, viewId) {
+            tell(
+                (watched) =>
+                    watched.spaceId === place.spaceId &&
+                    watched.datasetId === place.datasetId &&
+                    watched.table === place.table,
+                { why: 'view', viewId },
+            );
+            return drop(viewPagesKey(place, viewId));
+        },
+        dropDataset(datasetId) {
+            tell((watched) => watched.datasetId === datasetId, { why: 'dataset' });
+            const encoded = part(datasetId);
+            const ofDataset = (keys: readonly string[][]) => {
+                const prefixes = new Set<string>();
+                for (const [space, dataset] of keys) {
+                    if (dataset === encoded) {
+                        prefixes.add(`${space}/${dataset}/`);
+                    }
+                }
+                return prefixes;
+            };
+            // What memory holds goes at once; then every Space's copies on disk.
+            const now = ofDataset(store.held().map((key) => key.split('/')));
+            const dropping = [...now].map((prefix) => drop(prefix));
+            const work = (async () => {
+                for (const prefix of ofDataset(await heldKeys())) {
+                    if (!now.has(prefix)) {
+                        await drop(prefix);
+                    }
+                }
+                await Promise.all(dropping);
+            })();
+            pending.add(work);
+            const done = () => {
+                pending.delete(work);
+            };
+            work.then(done, done);
+            return work;
+        },
+        dropSpace(spaceId) {
+            tell((watched) => watched.spaceId === spaceId, { why: 'dataset' });
+            return drop(viewPagesSpace(spaceId));
+        },
+        async heldSpaces() {
+            const held = new Set<string>();
+            for (const [space] of await heldKeys()) {
+                if (space !== undefined && space !== '') {
+                    held.add(decodeURIComponent(space));
+                }
+            }
+            return held;
+        },
+        watch(place, listener) {
+            const watcher = { place, listener };
+            watchers.add(watcher);
+            return () => {
+                watchers.delete(watcher);
+            };
+        },
+        async flush() {
+            await settled();
+            await store.flush();
+        },
+        close() {
+            watchers.clear();
+            return store.close();
+        },
     };
 }

@@ -8,6 +8,7 @@ import {
     CACHE_DB,
     clearCache,
     INDEX_KEY,
+    openCacheDb,
     openEncrypted,
     openUserDb,
     parseRevocation,
@@ -27,8 +28,10 @@ import {
     workspaceKeyNames,
     workspaceLayout,
 } from '../../src/data';
+import type { AuthedFetch } from '../../src/net/authed-fetch';
 import { createRelayFetch } from '../../src/net/relay-fetch';
 import { createRelayClient, type RelayWriteOutcome, retryPushRevocations } from '../../src/push';
+import { createViewPages, type ViewPlace } from '../../src/sync/view-pages';
 import { addWorkspace, type AddedWorkspace, kill, launch, phone, type Phone, sha256 } from '../helpers/store';
 import { fakeFetch } from '../net/helpers';
 
@@ -287,6 +290,42 @@ describe('wipe', () => {
         // Only the registry's own files are left in the store's folder.
         expect(listing(socio())).toEqual(['registry.db', 'registry.db-shm', 'registry.db-wal']);
         await gone(store, ada);
+        await store.registry.close();
+    });
+
+    it('takes a workspace’s stored dataset views with it, on sign-out and Remove from this device (one wipe), and leaves another’s', async () => {
+        const { store } = await launch(device);
+        const ada = await addWorkspace(store, 'https://acme.example.test', 'u-ada');
+        const bob = await addWorkspace(store, 'http://localhost:4352', 'u-bob');
+        const place: ViewPlace = { spaceId: 'everyday', datasetId: 'ds-1', table: 'bookings' };
+        const noFetch = (() => Promise.reject(new Error('no network'))) as unknown as AuthedFetch;
+        const keep = async (id: string) => {
+            const key = await store.keys.read(workspaceKeyName(id, 'cache'));
+            const cache = await openCacheDb(store.driver, workspaceLayout(store.root, id).directory, key!);
+            const pages = createViewPages({ db: cache.db, fetch: noFetch });
+            await pages.putList(place, {
+                v: 1,
+                kind: 'list',
+                list: { views: [] } as never,
+                listTag: null,
+                storedAt: 1,
+            });
+            await pages.close();
+            await cache.db.close();
+        };
+        await keep(ada.id);
+        await keep(bob.id);
+
+        // The drawer's Remove from this device runs the sign-out, whose wipe this is.
+        await wipe(store, ada.id, 'sign-out');
+
+        expect(existsSync(dir(ada.id))).toBe(false);
+        const key = await store.keys.read(workspaceKeyName(bob.id, 'cache'));
+        const cache = await openCacheDb(store.driver, workspaceLayout(store.root, bob.id).directory, key!);
+        const pages = createViewPages({ db: cache.db, fetch: noFetch });
+        expect(await pages.readList(place)).not.toBeNull();
+        await pages.close();
+        await cache.db.close();
         await store.registry.close();
     });
 

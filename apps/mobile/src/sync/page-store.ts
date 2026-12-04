@@ -119,7 +119,7 @@ export interface PagesStore {
     onMoved(listener: (move: PageMove) => void): () => void;
     /** This phone's own move landed: the last screen and `onMoved`'s listeners follow the page. */
     noteMoved(move: PageMove): void;
-    /** Drops a Space the person lost: its summaries and bodies, and its pages' queued writes to Unsent. */
+    /** Drops a Space the person lost: its summaries, bodies and datasets' table views, and its pages' queued writes to Unsent. */
     dropSpace(spaceId: string): Promise<void>;
     /** Resolves once every disk step asked so far has been tried. */
     flush(): Promise<void>;
@@ -398,6 +398,8 @@ export function createPagesStore(options: PagesStoreOptions): PagesStore {
             viewState.set(LAST_SCREEN_KEY, 'Spaces');
         }
         await entry?.dispose().catch(onError);
+        // Its datasets' table views and lists, open readers told at once (they show the loss).
+        await tableViews.dropSpace(spaceId).catch(onError);
         await items.dropSpace(spaceId);
         // Summaries, bodies, dataset views' results, its radar and memory in one transaction.
         try {
@@ -445,6 +447,10 @@ export function createPagesStore(options: PagesStoreOptions): PagesStore {
             if (parts !== null) {
                 held.add(parts.spaceId);
             }
+        }
+        // The Spaces its datasets' table views were opened in.
+        for (const spaceId of await tableViews.heldSpaces()) {
+            held.add(spaceId);
         }
         return held;
     }

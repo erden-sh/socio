@@ -65,12 +65,14 @@ const NOTHING: ViewReadState = {
 export function useViewReader(options: {
     source: ViewSource;
     ref: TableRef;
+    /** The Space the table was opened in (null: the Private group): its stored pages go with it. */
+    spaceId: string | null;
     viewId: string | null;
     readKey: string;
     request: (view: ViewDefinition, layout: ViewLayout) => ViewRowsRequest;
 }): { reader: ViewReader | null; state: ViewReadState } {
     const scope = useWorkspaceScope();
-    const { source, ref, viewId, readKey } = options;
+    const { source, ref, viewId, readKey, spaceId } = options;
     const { datasetId, table } = ref;
     const [reader, setReader] = useState<ViewReader | null>(null);
     // The request builder reads the screen's latest state (the calendar's mode and day).
@@ -83,6 +85,7 @@ export function useViewReader(options: {
             source,
             pages: source.live ? scope.pages.tableViews : null,
             ref: { datasetId, table },
+            spaceId,
             viewId,
             timeZone: source.live ? deviceZone() : FIXTURE_CONTEXT.timeZone,
             request: (view, layout) => request.current(view, layout),
@@ -91,7 +94,7 @@ export function useViewReader(options: {
         setReader(made);
         void made.open();
         return () => made.close();
-    }, [source, scope, datasetId, table, viewId, readKey, request]);
+    }, [source, scope, datasetId, table, spaceId, viewId, readKey, request]);
     const state = useSyncExternalStore(
         (listener) => (reader === null ? () => {} : reader.subscribe(listener)),
         () => reader?.state() ?? NOTHING,

@@ -74,6 +74,7 @@ async function setup() {
             source,
             pages,
             ref,
+            spaceId: null,
             viewId,
             timeZone: 'America/Chicago',
             request: (view, layout) => firstRequest(view, layout, null),

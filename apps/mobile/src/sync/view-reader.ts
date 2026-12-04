@@ -16,7 +16,7 @@ import { readViewDefinition } from '@socio/shared/dataset-views/fallback';
 import { DATASET_VIEWS_SCHEMA } from '@socio/shared/dataset-views/schema';
 import { lookupBatches, planReconcile } from '@socio/shared/dataset-views/sync';
 
-import type { StoredViewPages, ViewPages } from './view-pages';
+import type { StoredViewPages, ViewPages, ViewPagesDrop, ViewPlace } from './view-pages';
 import { type TableRef, type ViewSource, ViewSourceError, viewUrls } from './view-source';
 
 // One dataset view as a screen reads it (CB-469 step 8): its table's list, its
@@ -70,6 +70,8 @@ export interface ViewReaderOptions {
     /** The stored pages, or none (the dev preview's fixtures keep nothing). */
     readonly pages?: ViewPages | null;
     readonly ref: TableRef;
+    /** The Space the table was opened in (null: the Private group): its stored pages go with it. */
+    readonly spaceId: string | null;
     /** The view to read; null opens the table's last-used one. */
     readonly viewId: string | null;
     /** The device's zone: a stored copy read in another is read again. */
@@ -150,6 +152,8 @@ export function sameVersion(answer: { readonly viewVersion: number }, expected: 
 
 /** The view's own 404: the view was deleted, the dataset still reads. */
 const VIEW_GONE = 'dataspace.view_not_found';
+/** The code of a stored copy dropped under an open reader (its Space or dataset lost). */
+export const COPY_DROPPED = 'view_pages_dropped';
 
 /**
  * A read that says the person lost the dataset: a 403, or a 404 the data routes coded for anything
@@ -288,6 +292,7 @@ export async function reconcileRows(
 
 export function createViewReader(options: ViewReaderOptions): ViewReader {
     const { source, ref, timeZone } = options;
+    const place: ViewPlace = { datasetId: ref.datasetId, table: ref.table, spaceId: options.spaceId };
     const pages = options.pages ?? null;
     const now = options.now ?? Date.now;
     const onError = options.onError ?? (() => {});
@@ -333,12 +338,12 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
             page,
             storedAt: now(),
         };
-        pages.put(ref, viewId, stored).catch(onError);
+        pages.put(place, viewId, stored).catch(onError);
     }
 
     function keepList(list: ViewListResponse) {
         if (pages !== null) {
-            pages.putList(ref, { v: 1, kind: 'list', list, listTag, storedAt: now() }).catch(onError);
+            pages.putList(place, { v: 1, kind: 'list', list, listTag, storedAt: now() }).catch(onError);
         }
     }
 
@@ -531,7 +536,7 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
             set({ list: null, definition: null, page: null, from: 'none', storedAt: null, reconciled: null });
         } else if (failed.kind === 'gone' && state.viewId !== null) {
             // This view alone was deleted.
-            pages?.drop(ref, state.viewId).catch(onError);
+            pages?.drop(place, state.viewId).catch(onError);
             set({ page: null, from: 'none', storedAt: null });
         }
         if (failed.kind === 'analytical') {
@@ -589,6 +594,35 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
         await settle(mine, () => readFresh(mine));
     }
 
+    /**
+     * The stored copy dropped under the reader (its Space or dataset lost, by this reader or
+     * another, or the workspace's list; or this view deleted): whatever it read stops, nothing of
+     * it shows, and the screen says the loss as a refused read does.
+     */
+    function dropped(drop: ViewPagesDrop) {
+        if (closed || (drop.why === 'view' && drop.viewId !== state.viewId)) {
+            return;
+        }
+        run++;
+        request = null;
+        const shown = state.error;
+        const error =
+            shown !== null && (lostDataset(shown) || shown.kind === 'gone')
+                ? shown
+                : new ViewSourceError(
+                      'gone',
+                      'This view’s copy was dropped: the person no longer reads it.',
+                      404,
+                      drop.why === 'view' ? VIEW_GONE : COPY_DROPPED,
+                  );
+        const cleared =
+            drop.why === 'view'
+                ? { page: null }
+                : { list: null, definition: null, page: null, unavailable: null, reconciled: null };
+        set({ ...cleared, from: 'none', storedAt: null, opening: false, more: 'idle', error });
+    }
+    const unwatch = pages?.watch(place, dropped) ?? (() => {});
+
     const reader: ViewReader = {
         state: () => state,
         subscribe(listener) {
@@ -604,10 +638,10 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
                     let viewId = state.viewId;
                     let storedList = null;
                     if (viewId === null) {
-                        storedList = await pages.readList(ref);
+                        storedList = await pages.readList(place);
                         viewId = storedList?.list.lastUsedViewId ?? null;
                     }
-                    const copy = viewId === null ? null : await pages.read(ref, viewId);
+                    const copy = viewId === null ? null : await pages.read(place, viewId);
                     if (mine !== run) {
                         return;
                     }
@@ -706,6 +740,7 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
         close() {
             closed = true;
             run++;
+            unwatch();
             listeners.clear();
         },
     };
@@ -728,7 +763,7 @@ export interface ViewListRead {
 export async function readViewList(
     source: ViewSource,
     pages: ViewPages | null,
-    ref: TableRef,
+    ref: ViewPlace,
     now: () => number = Date.now,
 ): Promise<ViewListRead> {
     try {

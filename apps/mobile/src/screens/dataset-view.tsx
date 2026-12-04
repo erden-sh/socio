@@ -133,6 +133,7 @@ function DatasetView({ params }: { params: Params }) {
     const { reader, state: read } = useViewReader({
         source,
         ref,
+        spaceId: params.spaceId ?? null,
         viewId: pickedView,
         readKey: `${mode ?? ''}/${day}`,
         request: (effective, layout) => {

@@ -14,7 +14,7 @@ import { TABLE_FIXTURE } from '@socio/shared/dataset-views/fixtures/index';
 
 import { storedLine } from '../../src/shell/dataset-reads';
 import { firstRequest } from '../../src/shell/dataset-view';
-import { createViewPages, type StoredViewPages, type ViewPages } from '../../src/sync/view-pages';
+import { createViewPages, type StoredViewPages, type ViewPages, type ViewPlace } from '../../src/sync/view-pages';
 import {
     appendPage,
     createViewReader,
@@ -48,6 +48,8 @@ afterEach(async () => {
 });
 
 const REF: TableRef = { datasetId: 'ds 1', table: 'bookings' };
+/** Where the tests open it: a Space, so its stored pages go with it. */
+const PLACE: ViewPlace = { ...REF, spaceId: 'everyday' };
 const VIEW: ViewDefinition = {
     ...TABLE_FIXTURE.definition.view,
     id: 'v_big',
@@ -211,6 +213,7 @@ function reader(source: ViewSource, pages: ViewPages | null, timeZone = 'America
         source,
         pages,
         ref: REF,
+        spaceId: PLACE.spaceId,
         viewId,
         timeZone,
         request: (view, layout) => firstRequest(view, layout, null),
@@ -358,7 +361,7 @@ describe('a row the person wrote', () => {
         expect(keysOf(made)).toHaveLength(29);
         expect(made.state().page?.totals?.amount).toBe(Number(before) - 2);
         await pages.flush();
-        expect((await pages.read(REF, VIEW.id))?.page.rows.map((row) => row.key)).not.toContain(moved.key);
+        expect((await pages.read(PLACE, VIEW.id))?.page.rows.map((row) => row.key)).not.toContain(moved.key);
     });
 
     it('keeps the edited copy, marked stale, when the read after the edit fails', async () => {
@@ -437,7 +440,7 @@ describe('a definition and its rows, of one version', () => {
         expect(versions(again)).toEqual({ definition: 2, page: 2 });
         expect(again.state()).toMatchObject({ from: 'live', error: null });
         await pages.flush();
-        const kept = await pages.read(REF, VIEW.id);
+        const kept = await pages.read(PLACE, VIEW.id);
         expect([kept?.definition.view.version, kept?.page.viewVersion]).toEqual([2, 2]);
     });
 
@@ -466,7 +469,7 @@ describe('a definition and its rows, of one version', () => {
             /^This view changed while it was being read\. Pull to read it again\. Showing this view as of /,
         );
         await pages.flush();
-        expect((await pages.read(REF, VIEW.id))?.page.viewVersion).toBe(1);
+        expect((await pages.read(PLACE, VIEW.id))?.page.viewVersion).toBe(1);
     });
 
     it('reads the first page again with its definition when the first page came at another version', async () => {
@@ -636,7 +639,7 @@ describe('stored pages and reconcile', () => {
         ]);
         expect(again.state().page?.next).toBe('c:1:5200');
         await pages.flush();
-        expect((await pages.read(REF, VIEW.id))?.page.rows).toHaveLength(5_200);
+        expect((await pages.read(PLACE, VIEW.id))?.page.rows).toHaveLength(5_200);
     });
 
     it('reads totals again on a reopen, though no stored row changed: they count rows past the copy', async () => {
@@ -661,7 +664,7 @@ describe('stored pages and reconcile', () => {
         expect(again.state()).toMatchObject({ from: 'live', page: { totals: { amount: 40_876 } } });
         expect(server.calls.map((c) => c.route)).toEqual(['list', 'definition', 'index', 'rows']);
         await pages.flush();
-        expect((await pages.read(REF, VIEW.id))?.page.totals).toEqual({ amount: 40_876 });
+        expect((await pages.read(PLACE, VIEW.id))?.page.totals).toEqual({ amount: 40_876 });
     });
 
     it('names people as they are now on a reopen where no row changed: a rename, a deactivation', async () => {
@@ -685,7 +688,7 @@ describe('stored pages and reconcile', () => {
         expect(again.state().page?.users[renamed!]?.name).toBe('Renamed Person');
         expect(again.state().page?.users[deactivated!]?.active).toBe(false);
         await pages.flush();
-        expect((await pages.read(REF, VIEW.id))?.page.users[renamed!]?.name).toBe('Renamed Person');
+        expect((await pages.read(PLACE, VIEW.id))?.page.users[renamed!]?.name).toBe('Renamed Person');
     });
 
     it('reads the first page again when the definition changed, or the copy was read in another zone', async () => {
@@ -723,7 +726,7 @@ describe('stored pages and reconcile', () => {
             page: TABLE_FIXTURE.page,
             storedAt: 5,
         };
-        await pages.put(REF, VIEW.id, stored);
+        await pages.put(PLACE, VIEW.id, stored);
         const tags = createViewTags();
         const source = { ...pagingServer(1).source, tags };
         const made = reader(
@@ -754,7 +757,7 @@ describe('stored pages and reconcile', () => {
         await gone.open();
         expect(gone.state()).toMatchObject({ page: null, error: { kind: 'gone' } });
         await pages.flush();
-        expect(await pages.read(REF, VIEW.id)).toBeNull();
+        expect(await pages.read(PLACE, VIEW.id)).toBeNull();
     });
 });
 
@@ -771,8 +774,8 @@ describe('losing the dataset', () => {
             made.close();
         }
         await pages.flush();
-        expect(await pages.read(REF, 'v_other')).not.toBeNull();
-        expect(await pages.readList(REF)).not.toBeNull();
+        expect(await pages.read(PLACE, 'v_other')).not.toBeNull();
+        expect(await pages.readList(PLACE)).not.toBeNull();
         return { pages, server };
     }
 
@@ -788,9 +791,9 @@ describe('losing the dataset', () => {
             error: { kind: 'gone', code: 'dataspace.dataset_not_found' },
         });
         await pages.flush();
-        expect(await pages.read(REF, VIEW.id)).toBeNull();
-        expect(await pages.read(REF, 'v_other')).toBeNull();
-        expect(await pages.readList(REF)).toBeNull();
+        expect(await pages.read(PLACE, VIEW.id)).toBeNull();
+        expect(await pages.read(PLACE, 'v_other')).toBeNull();
+        expect(await pages.readList(PLACE)).toBeNull();
     });
 
     it('drops the dataset on a 403 too, clearing the rows shown', async () => {
@@ -799,7 +802,7 @@ describe('losing the dataset', () => {
         await refusedRead.open();
         expect(refusedRead.state()).toMatchObject({ page: null, list: null, error: { kind: 'refused' } });
         await pages.flush();
-        expect(await pages.read(REF, 'v_other')).toBeNull();
+        expect(await pages.read(PLACE, 'v_other')).toBeNull();
     });
 
     it('drops only the view itself when the view alone was deleted', async () => {
@@ -808,9 +811,9 @@ describe('losing the dataset', () => {
         await gone.open();
         expect(gone.state()).toMatchObject({ page: null, error: { kind: 'gone' } });
         await pages.flush();
-        expect(await pages.read(REF, VIEW.id)).toBeNull();
-        expect(await pages.read(REF, 'v_other')).not.toBeNull();
-        expect(await pages.readList(REF)).not.toBeNull();
+        expect(await pages.read(PLACE, VIEW.id)).toBeNull();
+        expect(await pages.read(PLACE, 'v_other')).not.toBeNull();
+        expect(await pages.readList(PLACE)).not.toBeNull();
     });
 });
 
@@ -832,7 +835,7 @@ describe('losing the dataset while paging', () => {
             made.close();
         }
         await pages.flush();
-        expect((await pages.read(REF, VIEW.id))?.page.rows).toHaveLength(200);
+        expect((await pages.read(PLACE, VIEW.id))?.page.rows).toHaveLength(200);
         return { pages, server };
     }
 
@@ -856,9 +859,9 @@ describe('losing the dataset while paging', () => {
             error: { kind, code },
         });
         await pages.flush();
-        expect(await pages.read(REF, VIEW.id)).toBeNull();
-        expect(await pages.read(REF, 'v_other')).toBeNull();
-        expect(await pages.readList(REF)).toBeNull();
+        expect(await pages.read(PLACE, VIEW.id)).toBeNull();
+        expect(await pages.read(PLACE, 'v_other')).toBeNull();
+        expect(await pages.readList(PLACE)).toBeNull();
     });
 
     it('drops only the view itself when it was deleted between pages', async () => {
@@ -871,9 +874,9 @@ describe('losing the dataset while paging', () => {
         await made.more();
         expect(made.state()).toMatchObject({ page: null, from: 'none', more: 'idle', error: { kind: 'gone' } });
         await pages.flush();
-        expect(await pages.read(REF, VIEW.id)).toBeNull();
-        expect(await pages.read(REF, 'v_other')).not.toBeNull();
-        expect(await pages.readList(REF)).not.toBeNull();
+        expect(await pages.read(PLACE, VIEW.id)).toBeNull();
+        expect(await pages.read(PLACE, 'v_other')).not.toBeNull();
+        expect(await pages.readList(PLACE)).not.toBeNull();
     });
 });
 
@@ -942,7 +945,7 @@ describe('a refresh whose rows fail', () => {
         expect(keysOf(again)).toHaveLength(100);
         expect(again.state()).toMatchObject({ from: 'stored', opening: false, error: { kind: 'offline' } });
         await pages.flush();
-        expect((await pages.read(REF, VIEW.id))?.definition.view.version).toBe(1);
+        expect((await pages.read(PLACE, VIEW.id))?.definition.view.version).toBe(1);
     });
 });
 
@@ -987,10 +990,10 @@ describe('a table’s list of views', () => {
     it('keeps the list, shows the stored one offline, and none from a server without the routes', async () => {
         const pages = await storedPages();
         const server = pagingServer(1);
-        expect(await readViewList(server.source, pages, REF, () => 7)).toMatchObject({ from: 'live' });
+        expect(await readViewList(server.source, pages, PLACE, () => 7)).toMatchObject({ from: 'live' });
         await pages.flush();
         server.down(true);
-        expect(await readViewList(server.source, pages, REF)).toMatchObject({
+        expect(await readViewList(server.source, pages, PLACE)).toMatchObject({
             from: 'stored',
             storedAt: 7,
             error: { kind: 'offline' },
@@ -999,10 +1002,10 @@ describe('a table’s list of views', () => {
             ...server.source,
             list: () => Promise.reject(new ViewSourceError('not-served', 'x', 404, 'flags.unavailable')),
         };
-        expect(await readViewList(notServed, pages, REF)).toMatchObject({ list: null, from: 'none' });
+        expect(await readViewList(notServed, pages, PLACE)).toMatchObject({ list: null, from: 'none' });
         const gone = { ...server.source, list: () => Promise.reject(new ViewSourceError('gone', 'x', 404, 'x')) };
-        expect(await readViewList(gone, pages, REF)).toMatchObject({ list: null });
+        expect(await readViewList(gone, pages, PLACE)).toMatchObject({ list: null });
         await pages.flush();
-        expect(await pages.readList(REF)).toBeNull();
+        expect(await pages.readList(PLACE)).toBeNull();
     });
 });
