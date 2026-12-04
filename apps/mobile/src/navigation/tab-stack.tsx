@@ -54,7 +54,7 @@ function TabPageInsets(props: { readonly children: ReactNode }) {
 
 /**
  * The tab's own stack, its root titled with the tab's label: a large title unless `large: false`. The
- * label is said as the stack renders, which a language change makes it do (tabs.ts `TAB_LANGUAGE_PARAM`).
+ * label is said as the stack renders, which new words make it do (tabs.ts `TAB_WORDS_PARAM`).
  */
 export function tabStack(tab: TabName, label: Words, Root: ComponentType, bar: { readonly large?: boolean } = {}) {
     const rootOptions = () => tabRoot(sayNow(label), bar);

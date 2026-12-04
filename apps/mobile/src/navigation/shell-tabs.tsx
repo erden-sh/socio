@@ -1,9 +1,6 @@
 import { createNativeBottomTabNavigator } from '@react-navigation/bottom-tabs/unstable';
 import { getFocusedRouteNameFromRoute, type RouteProp } from '@react-navigation/native';
-import { useEffect } from 'react';
 import { Platform } from 'react-native';
-
-import { useTranslation } from '@socio/i18n/react';
 
 import { sayNow } from '../platform/locale';
 import { TabBadge } from '../screens/attention';
@@ -18,7 +15,8 @@ import { hidesTabBar } from './routes';
 import { ScreenBoundary } from './screen-boundary';
 import { ShellDrawer } from './shell-drawer';
 import { tabStack } from './tab-stack';
-import { BADGED_TABS, staticTabs, TAB_LANGUAGE_PARAM, TAB_NAMES, tabBadge, type TabName, TABS } from './tabs';
+import { TabWords } from './tab-words';
+import { BADGED_TABS, staticTabs, tabBadge, type TabName, TABS } from './tabs';
 
 // The shell's tabs (tabs.ts): React Navigation's native bottom tabs,
 // the root stack's `Tabs` route (routes.ts), built from the tab table and each
@@ -38,8 +36,8 @@ import { BADGED_TABS, staticTabs, TAB_LANGUAGE_PARAM, TAB_NAMES, tabBadge, type 
 // A chat or a room, and New chat, hide the tab bar while they show, in any tab
 // (CB-491, as Messages and Slack do): Back returns to the list, and the bar.
 // The tabs' labels and their roots' titles are keys of `app.shell`, said as
-// the tabs render (`sayNow`); `TabLanguage` renders them again when the
-// language changes.
+// the tabs render (`sayNow`); `TabWords` renders them again when the words
+// change (a language change, or a server's dictionary coming in).
 const tabs = staticTabs(
     {
         Home: tabStack('Home', TABS.Home.label, HomeScreen, { large: false }),
@@ -89,7 +87,7 @@ export const ShellTabs = createNativeBottomTabNavigator({
                     }}
                 />
             ))}
-            <TabLanguage navigator={state.key} routes={state.routes} dispatch={navigation.dispatch} />
+            <TabWords navigator={state.key} routes={state.routes} dispatch={navigation.dispatch} />
         </ShellDrawer>
     ),
     // Every tab's label shows, as Slack's do (Material shows only the selected one's past three tabs).
@@ -103,33 +101,3 @@ export const ShellTabs = createNativeBottomTabNavigator({
         Search: tabOptions('Search', tabs.Search, false),
     },
 });
-
-/**
- * Puts the app's language on every tab's route's params (`TAB_LANGUAGE_PARAM`) when it differs from
- * what they hold, so a language change renders the tabs (their labels) and each tab's stack (its
- * root's title) again; the navigator reads options only as it renders.
- */
-function TabLanguage(props: {
-    navigator: string;
-    routes: readonly { readonly key: string; readonly name: string; readonly params?: object }[];
-    dispatch: (action: { type: string; payload?: object; source?: string; target?: string }) => void;
-}) {
-    const { navigator, routes, dispatch } = props;
-    const language = useTranslation().i18n.language;
-    const stale = routes
-        .filter((route) => (TAB_NAMES as readonly string[]).includes(route.name))
-        .filter((route) => (route.params as Record<string, unknown> | undefined)?.[TAB_LANGUAGE_PARAM] !== language)
-        .map((route) => route.key)
-        .join(' ');
-    useEffect(() => {
-        for (const key of stale === '' ? [] : stale.split(' ')) {
-            dispatch({
-                type: 'SET_PARAMS',
-                payload: { params: { [TAB_LANGUAGE_PARAM]: language } },
-                source: key,
-                target: navigator,
-            });
-        }
-    }, [stale, language, navigator, dispatch]);
-    return null;
-}

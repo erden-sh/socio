@@ -19,7 +19,7 @@ import { moduleEntry, moduleNavLabel } from '../shell/modules';
 // its own stack (tab-stack.tsx): its root, then the pages pushed inside it
 // with the tab bar still under them. Each tab says:
 // - its label, a key of `app.shell` (words.ts), said as the tabs render
-//   (shell-tabs.tsx), which a language change makes them do (`TAB_LANGUAGE_PARAM`);
+//   (shell-tabs.tsx), which a language change makes them do (`TAB_WORDS_PARAM`);
 // - its icon: an SF Symbol on iOS (the system tab bar draws it in its glass;
 //   the outline one, filled when selected), and on Android lucide's icon, which
 //   plugins/tab-icons.ts writes as a vector drawable named `tab_<icon>` (the
@@ -119,12 +119,12 @@ export const isTabName = (value: unknown): value is TabName =>
 export const TAB_REDIRECTS = { Inbox: 'Chats' } as const satisfies Record<string, TabName>;
 
 /**
- * The language the tabs last said their labels in, on every tab's route's params: the navigator reads
- * a tab's options (its label, its root's large title) only as it renders, so the shell's
- * `TabLanguage` (shell-tabs.tsx) sets it on each tab after a language change, and the tabs and
- * their stacks render again in the new one.
+ * The words the tabs last said their labels in, on every tab's route's params: the navigator reads a
+ * tab's options (its label, its root's large title) only as it renders, so the shell's `TabWords`
+ * (tab-words.ts) sets it on each tab when the labels said now differ (a language change, or a
+ * server's dictionary coming in), and the tabs and their stacks render again with them.
  */
-export const TAB_LANGUAGE_PARAM = 'language';
+export const TAB_WORDS_PARAM = 'words';
 
 /**
  * The Chats and Spaces tabs' badges ride on their routes' params (`attention`, a count): the shell's
