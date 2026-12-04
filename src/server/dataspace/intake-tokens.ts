@@ -30,7 +30,7 @@ import type {
     IntakeTokenRepository,
     IntakeTokenRow,
 } from './domain/repositories.js';
-import type { IntakeIntent, IntakeIntentInput, StoredRow } from './engine.js';
+import type { IntakeIntent, IntakeIntentInput } from './engine.js';
 import { cardBody, cardTitle, intakeFileName, templateColumns } from './intake-cards.js';
 
 const DAY_MS = 86_400_000;
@@ -430,13 +430,13 @@ export class IntakeTokens {
     cardIntent(
         token: { id: string; createdBy: string },
         where: { dataset: string; table: string; key?: readonly string[] },
-    ): ((row: Record<string, unknown>, rowid: number, held?: StoredRow) => IntakeIntentInput) | undefined {
+    ): ((row: Record<string, unknown>, rowid: number, rowKey?: string) => IntakeIntentInput) | undefined {
         const stored = this.repo.byId(token.id);
         const card = stored?.card as IntakeCard | null | undefined;
         if (!stored || !card) {
             return undefined;
         }
-        return (row, rowid, held) => {
+        return (row, rowid, rowKey) => {
             const rowRef = where.key?.length
                 ? where.key.map((name) => `${name} ${String(row[name])}`).join(', ')
                 : `rowid ${rowid}`;
@@ -449,11 +449,9 @@ export class IntakeTokens {
                     title: cardTitle(card.titleTemplate, row, `New row in ${where.table}`),
                     body: cardBody({ row, dataset: where.dataset, table: where.table, rowRef, token: stored.name }),
                     labels: card.labels ?? [],
-                    // The row, for its images (`attach`): by its one-column primary
-                    // key, and its rowid, which tells it from a row added again later.
+                    // The row, for its images (`attach`): by its one-column primary key.
                     table: where.table,
-                    ...(held ? { rowKey: held.key } : {}),
-                    ...(held?.rowid === undefined ? {} : { rowid: held.rowid }),
+                    ...(rowKey === undefined ? {} : { rowKey }),
                 },
             };
         };
@@ -472,7 +470,6 @@ export class IntakeTokens {
                 labels?: unknown;
                 table?: unknown;
                 rowKey?: unknown;
-                rowid?: unknown;
             };
             if (typeof card.createdBy !== 'string' || typeof card.title !== 'string' || typeof card.body !== 'string') {
                 this.deps.log(
@@ -499,7 +496,6 @@ export class IntakeTokens {
                     createdAt: intent.createdAt,
                     tableName: typeof card.table === 'string' ? card.table : null,
                     rowKey: typeof card.rowKey === 'string' ? card.rowKey : null,
-                    insertRowid: typeof card.rowid === 'number' && Number.isSafeInteger(card.rowid) ? card.rowid : null,
                 },
             ];
         });
@@ -594,17 +590,20 @@ export class IntakeTokens {
     // ---- images on cards ---------------------------------------------------
 
     /**
-     * Adds an image to the card of a row of its token's table (by the row's
-     * one-column primary key, as stored), under one rule: only the newest
-     * card filed for that key, by any token, and only when this token filed
-     * it for this very row (the rowid it recorded is the row's now). Else
-     * 409, never an older card: a row deleted and added again under its key
-     * by another token, or by hand, refuses it. (A card still waiting in the
-     * dataset file is the caller's 503, `DataSpace.intakeAttach`.) On that
-     * card: once per SHA-256 (a repeat answers exactly what the first one
-     * got, 200; an image on an older card is new here), at most
-     * `INTAKE_ATTACHMENTS_PER_ROW`. On it at once when it is filed; else
-     * kept, and put on it once it is (`drainCards`), tried again as cards are.
+     * Adds an image to the card this token filed for a row of its table (by
+     * the row's one-column primary key, as stored): once per row and
+     * SHA-256 (a repeat answers exactly what the first one got, 200), at
+     * most `INTAKE_ATTACHMENTS_PER_ROW` a row. On the card at once when it
+     * is filed; else kept, and put on it once it is (`drainCards`), tried
+     * again as cards are.
+     *
+     * Which card: a row key that has had exactly one card ever, by any
+     * token, the outbox's and those still `waiting` in the dataset file
+     * counted once each by id. More than one (the row deleted and added
+     * again under its key, by any token) is 409 `attachment_key_reused`:
+     * key reuse isn't supported for images, so no image can reach a card
+     * of another row. That one card must be this token's (else 409
+     * `attachment_no_card`), and in the outbox (else 503, not ready yet).
      */
     async attach(
         input: {
@@ -612,8 +611,8 @@ export class IntakeTokens {
             datasetId: string;
             table: string;
             rowKey: string;
-            /** The row's rowid now; none in a WITHOUT ROWID table. */
-            rowid?: number;
+            /** Its cards still in the dataset file, not yet in the outbox. */
+            waiting: ReadonlyArray<{ key: string; tokenId: string }>;
             data: Uint8Array;
             mediaType: IntakeAttachmentType;
             fileName?: string;
@@ -621,14 +620,29 @@ export class IntakeTokens {
         now = Date.now(),
     ): Promise<{ status: 200 | 201; body: IntakeAttachmentResult }> {
         // The card first: before a repeat or the count says anything about the row.
-        const card = this.repo.newestCardForKey(input.datasetId, input.table, input.rowKey);
-        // The very row it was filed for: the same rowid (both none only in a WITHOUT ROWID table).
-        const sameRow = !!card && (card.insertRowid ?? undefined) === input.rowid;
-        if (!card || card.tokenId !== input.token.id || !sameRow) {
+        const filed = this.repo.cardsForKey(input.datasetId, input.table, input.rowKey);
+        const ids = new Set([...filed.map((one) => one.id), ...input.waiting.map((one) => one.key)]);
+        if (ids.size > 1) {
+            throw new DataError(
+                'This row’s key has had more than one board card, so images can’t be added to it.',
+                409,
+                'dataspace.attachment_key_reused',
+            );
+        }
+        const card = filed[0];
+        const owner = card?.tokenId ?? input.waiting[0]?.tokenId;
+        if (owner !== input.token.id) {
             throw new DataError('This row has no board card to add images to.', 409, 'dataspace.attachment_no_card');
         }
+        if (!card) {
+            throw new DataError(
+                'This row’s board card isn’t ready yet; try again in a minute.',
+                503,
+                'dataspace.attachment_card_not_ready',
+            );
+        }
         const sha256 = createHash('sha256').update(input.data).digest('hex');
-        // Everything per card, not per key: a row deleted and added again under its key has a new card.
+        // On the key's one card: once per image.
         const first = this.repo.attachmentBySha(card.id, sha256);
         if (first) {
             return { status: 200, body: { id: first.id, sha256, card: await this.answerOf(first) } };

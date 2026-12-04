@@ -312,8 +312,6 @@ export interface IntakeCardRow {
     /** The row it was filed for: its table and one-column primary key, as stored (none before data 20). */
     tableName?: string | null;
     rowKey?: string | null;
-    /** And its rowid then (none in a WITHOUT ROWID table): a row added again under the key has another. */
-    insertRowid?: number | null;
 }
 
 /** An image an intake token added to a row's card (`data_intake_attachments`). */
@@ -380,8 +378,8 @@ export interface IntakeTokenRepository {
     cardFailedNow(id: string, attempts: number, error: string, next: { at: number } | 'failed', now: number): void;
     /** A token's cards (tests and the list): every row. */
     cardsOf(tokenId: string): IntakeCardRow[];
-    /** The newest card filed for a row key of a table, by any token. */
-    newestCardForKey(datasetId: string, tableName: string, rowKey: string): IntakeCardRow | undefined;
+    /** Every card ever filed for a row key of a table, by any token. */
+    cardsForKey(datasetId: string, tableName: string, rowKey: string): IntakeCardRow[];
     /** A card's image by its SHA-256. */
     attachmentBySha(cardId: string, sha256: string): IntakeAttachmentRow | undefined;
     /** How many images a card has, waiting or on it. */

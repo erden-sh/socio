@@ -234,9 +234,8 @@ export const dataSchema: SchemaSet = {
         {
             // Intake attachments: images an intake token adds to the board
             // card of a row its table holds. `data_intake_cards` learns the
-            // row it was filed for (its table, one-column primary key as
-            // stored, and rowid; none for a card from before, or a table
-            // without such a key).
+            // row it was filed for (its table and one-column primary key, as
+            // stored; none for a card from before, or a table without one).
             // `data_intake_attachments`: each image, once per card and
             // SHA-256, with the answer it first got (set once, by whichever
             // request sets it first; none while its first request decides);
@@ -248,7 +247,6 @@ export const dataSchema: SchemaSet = {
             name: 'intake attachments',
             up: `ALTER TABLE data_intake_cards ADD COLUMN tableName TEXT;
       ALTER TABLE data_intake_cards ADD COLUMN rowKey TEXT;
-      ALTER TABLE data_intake_cards ADD COLUMN insertRowid INTEGER;
       CREATE INDEX data_intake_cards_row ON data_intake_cards(datasetId, tableName, rowKey) WHERE rowKey IS NOT NULL;
       CREATE TABLE data_intake_attachments(id TEXT PRIMARY KEY, tokenId TEXT NOT NULL, datasetId TEXT NOT NULL, tableName TEXT NOT NULL, rowKey TEXT NOT NULL, cardId TEXT NOT NULL, sha256 TEXT NOT NULL, name TEXT NOT NULL, mediaType TEXT NOT NULL, size INTEGER NOT NULL, data BLOB, answer TEXT CHECK(answer IN ('attached','pending')), createdBy TEXT NOT NULL, createdAt INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, nextAt INTEGER NOT NULL, claimedAt INTEGER, issueAttachmentId TEXT, attachedAt INTEGER, failedAt INTEGER, lastError TEXT, UNIQUE(cardId, sha256));
       CREATE INDEX data_intake_attachments_card ON data_intake_attachments(cardId) WHERE attachedAt IS NULL AND failedAt IS NULL;`,

@@ -67,6 +67,7 @@
     "approval_unusable": "A socio’s data change through an app named an approval that doesn’t cover it. Seen by socios and app developers.",
     "attachment_card_not_ready": "An image sent with an intake token arrived before its row's board card was ready (for example, the row was just added again). It may be sent again a little later. Seen by integrations and developers rather than people.",
     "attachment_intake_only": "Something other than an intake token tried to add an image to a row's board card. Seen by integrations and developers rather than people.",
+    "attachment_key_reused": "An intake token sent an image for a row whose key has been used for more than one board card (the row was deleted and added again under the same key). Images can't be added to such a row. Seen by integrations and developers rather than people.",
     "attachment_limit": "An outside form or service using an intake token sent one image too many for a row's board card. {{max}}: the most images a row may have. Seen by integrations and developers rather than people.",
     "attachment_no_card": "An intake token sent an image for a row that has no board card (its token files none, or the row came in another way). Seen by integrations and developers rather than people.",
     "attachment_too_large": "An image sent with an intake token is over the size limit. {{max}}: the limit, in megabytes. Seen by integrations and developers rather than people.",

@@ -133,14 +133,12 @@ export class SqliteIntakeTokens extends SqliteRepository implements IntakeTokenR
         return this.db.select().from(c).where(eq(c.tokenId, tokenId)).orderBy(c.createdAt, c.id).all();
     }
 
-    newestCardForKey(datasetId: string, tableName: string, rowKey: string): IntakeCardRow | undefined {
+    cardsForKey(datasetId: string, tableName: string, rowKey: string): IntakeCardRow[] {
         return this.db
             .select()
             .from(c)
             .where(and(eq(c.datasetId, datasetId), eq(c.tableName, tableName), eq(c.rowKey, rowKey)))
-            .orderBy(desc(c.createdAt), desc(c.id))
-            .limit(1)
-            .get();
+            .all();
     }
 
     attachmentBySha(cardId: string, sha256: string): IntakeAttachmentRow | undefined {

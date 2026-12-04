@@ -168,7 +168,6 @@ export const dataIntakeCards = sqliteTable('data_intake_cards', {
     createdAt: ms().notNull(),
     tableName: str(),
     rowKey: str(),
-    insertRowid: int(),
 });
 
 /** An image an intake token adds to a row's card: kept until the card is filed and it is on the board. */
