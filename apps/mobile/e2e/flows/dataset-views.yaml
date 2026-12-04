@@ -2,8 +2,8 @@
 # --datasets; run.mjs --credentials): Ada signs in, opens A's Space, its
 # "Room bookings" dataset and the shared view "Largest first": the first
 # page's 100 rows, then a scroll past it reads the next pages by their cursor
-# to all 240. A row's record sheet edits its title: the server at step 8 serves
-# no cell edit yet, so the app says so. Hiding a field is Ada's draft; Ada on the
+# to all 240. A row's record sheet edits its title: the server keeps it, the
+# sheet shows it at once, and the view is read again. Hiding a field is Ada's draft; Ada on the
 # web then saves the shared view (`/web/dataset-view`), so Save for everyone
 # meets the conflict: Keep mine saves over it. The view is stored as read;
 # dataset-views-offline.yaml goes on from here.
@@ -56,7 +56,7 @@ name: dataset-views
       TEXT: '240 rows'
       UP: 'false'
 - takeScreenshot: dataset-views-all-pages
-# A cell edit: refused in words while the server serves none.
+# A cell edit: kept by the server (`PATCH …/rows/:key`), shown in the sheet.
 - runFlow:
     file: common/scroll-to.yaml
     env:
@@ -76,8 +76,10 @@ name: dataset-views
     id: dataset-record-title-save
 - extendedWaitUntil:
     visible:
-      id: dataset-record-refused
+      text: ".*'s booking [0-9]+ \\(moved\\)"
     timeout: 10000
+- assertNotVisible:
+    id: dataset-record-refused
 - takeScreenshot: dataset-views-cell-edit
 - runFlow: common/close-sheet.yaml
 # A draft, then Ada on the web saves the view first: the phone's save conflicts.

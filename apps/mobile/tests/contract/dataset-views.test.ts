@@ -144,7 +144,7 @@ describe.skipIf(seeded === undefined)('dataset views against a local server', ()
         expect(amounts).toEqual([...amounts].sort((a, b) => a - b));
     });
 
-    it('answers a save from an older version with the conflict, and refuses what step 8 doesn’t serve', async () => {
+    it('answers a save from an older version with the conflict, and a cell edit with the row, or its conflict', async () => {
         const { source, ref } = await setup();
         const { view } = await source.definition(ref, seeded!.viewId);
         const stale = await source.saveView(ref, seeded!.viewId, view, view.version - 1);
@@ -153,12 +153,23 @@ describe.skipIf(seeded === undefined)('dataset views against a local server', ()
             expect(stale.conflict.current.version).toBe(view.version);
         }
         const rows = await source.rows(ref, seeded!.viewId, { schema: 1, limit: 1 });
-        const edit = await source.editCell(ref, rows.rows[0]!.key, {
-            field: 'title',
-            from: rows.rows[0]!.values.title,
-            to: 'Changed',
-        });
-        expect(edit).toMatchObject({ outcome: 'refused', code: 'not_served' });
+        const held = rows.rows[0]!;
+        const title = String(held.values.title);
+        const edit = await source.editCell(ref, held.key, { field: 'title', from: title, to: 'Changed' });
+        expect(edit.outcome).toBe('saved');
+        if (edit.outcome === 'saved') {
+            expect(edit.written.row).toMatchObject({ key: held.key, values: { title: 'Changed' } });
+            expect(edit.written.row.stamp).not.toBe(held.stamp);
+        }
+        cleanups.push(
+            async () => void (await source.editCell(ref, held.key, { field: 'title', from: 'Changed', to: title })),
+        );
+        // A second writer that read the cell before the first: the server's value and row, to settle.
+        const late = await source.editCell(ref, held.key, { field: 'title', from: title, to: 'Mine' });
+        expect(late.outcome).toBe('conflict');
+        if (late.outcome === 'conflict') {
+            expect(late.conflict).toMatchObject({ field: 'title', current: 'Changed', row: { key: held.key } });
+        }
         await expect(source.rows(ref, 'v_missing', { schema: 1 })).rejects.toMatchObject({ kind: 'gone' });
     });
 });
