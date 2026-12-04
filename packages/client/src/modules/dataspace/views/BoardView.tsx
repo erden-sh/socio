@@ -160,6 +160,15 @@ export function BoardView({
             !!groups.find((g) => g.key === now)?.folded
         );
     });
+    // A card whose value names a column the board wasn't read with (a person first assigned
+    // since, by a write or a conflict's answer) gets that column, after the others.
+    const columns = [...groups];
+    for (const row of cards) {
+        const key = at(row);
+        if (!columns.some((g) => g.key === key)) {
+            columns.push({ key, label: '', count: 0, next: null, folded: false });
+        }
+    }
     const hiddenColumn = hiddenMove ? columnId(at(hiddenMove)) : undefined;
     useEffect(() => {
         if (hiddenColumn) {
@@ -183,7 +192,7 @@ export function BoardView({
             className="flex snap-x snap-mandatory gap-3 overflow-x-auto pb-2"
             data-slot="view-board"
         >
-            {groups.map((g, index) => {
+            {columns.map((g, index) => {
                 const id = columnId(g.key);
                 const inColumn = cards.filter((row) => at(row) === g.key);
                 // The count and sum read, with what changed since: a card moved in or out (until the
@@ -319,7 +328,7 @@ export function BoardView({
                                                     <p className="px-2 py-1 text-xs text-muted-foreground">
                                                         {t('dataspace.views:board.move-to')}
                                                     </p>
-                                                    {groups
+                                                    {columns
                                                         .filter((to) => to.key !== g.key)
                                                         .map((to) => (
                                                             <Button

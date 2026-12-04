@@ -654,6 +654,47 @@ it('keeps a column’s sum right when the board is read again while an amount ed
     expect(total()).toBe('Sum of Amount: $7.00');
 });
 
+it('draws a column for a person the board wasn’t read with, when a conflict puts a card there', async () => {
+    const owner = field('owner', { kind: 'person' });
+    const people = view({ layout: 'board', options: { groupField: 'owner' } });
+    const ada = { name: 'Ada', avatar: null, active: true };
+    const bob = { name: 'Bob', avatar: null, active: true };
+    await open(
+        people,
+        page([row(1, { owner: 'u1' }, 'u1')], {
+            users: { u1: ada },
+            groups: [
+                { key: 'u1', label: 'Ada', count: 1, next: null, folded: false },
+                { key: null, label: 'No Owner', count: 0, next: null, folded: false },
+            ],
+        }),
+        'view-board',
+        { fields: [...FIELDS, owner] },
+    );
+    replies[`PATCH ${rowPath(1)}`] = [
+        {
+            status: 409,
+            body: {
+                error: 'Changed.',
+                code: 'cell_conflict',
+                field: 'owner',
+                current: 'u2',
+                row: row(1, { owner: 'u2' }),
+                users: { u2: bob },
+                files: {},
+            } satisfies CellConflict,
+        },
+    ];
+    click(button('Move Deal 1 to another column')!);
+    click(document.querySelector("[data-move-to='null']")!);
+    await until(() => !!document.querySelector('[data-slot="cell-conflict"]'), 'the conflict');
+    click(button('Keep theirs')!);
+    await until(() => !document.querySelector('[data-slot="cell-conflict"]'), 'the dialog closed');
+    expect(cardsIn('u2')).toEqual(['"k1"']);
+    expect(column('u2').querySelector('h3')!.textContent).toBe('Bob, 1 row');
+    await until(() => document.activeElement?.closest('li')?.getAttribute('data-key') === '"k1"', 'the focus');
+});
+
 it('orders a checkbox board’s columns as true and false only', async () => {
     const done = field('done', { kind: 'checkbox' });
     const checkbox = view({ layout: 'board', options: { groupField: 'done' } });
