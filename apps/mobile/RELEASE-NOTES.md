@@ -17,15 +17,15 @@ First open after updating
 
 Sign in with a code
 
-- Choose Email me a code: the code now has its own boxes, four, a dash, then four, and the box for the next letter is highlighted. Type it, paste it (with or without the dash) or tap the code the keyboard suggests from Mail or Messages: it signs in as soon as the last box fills, with no button. A wrong code empties the boxes and says how many tries are left. Try it in dark mode and with a large text size too.
+- Choose Email me a code: the code has its own boxes (four, a dash, four). Type it, paste it or tap the keyboard's suggestion: it signs in when the last box fills, with no button. A wrong code empties the boxes and says how many tries are left. Try dark mode and a large text size.
 
 Sign in with Google or Apple
 
-- Continue with Google or Apple when your Socio account uses a work email that isn't linked yet: Socio now emails a 6-digit code to your account's address, and the next screen says where it went (part of the address is hidden). Type or paste the code: it signs in as soon as the sixth digit is in, with no button. A wrong code empties the boxes and says how many tries are left. "Send a new code" waits 30 seconds after each email, and "Sign in another way" goes back to the other ways in.
+- Continue with Google or Apple when your account's work email isn't linked yet: Socio emails a 6-digit code and says where it went. It signs in when the sixth digit is in. "Send a new code" waits 30 seconds; "Sign in another way" goes back.
 
 Sign in with a passkey
 
-- On the sign-in screen of a workspace that uses passkeys, "Sign in with a passkey" is now a full-width button above Continue with Apple and Google, as on the web, with no explanation under it. A workspace that signs in through its company's sign-in shows "Sign in with SSO" under Apple and Google instead. Check there is just one "or", between the buttons and the email and password, and that a workspace with neither shows no such button.
+- A workspace with passkeys shows a full-width "Sign in with a passkey" button above Apple and Google; one with company sign-in shows "Sign in with SSO". Check there is just one "or", and no such button on a workspace with neither.
 
 Chats
 
@@ -34,7 +34,7 @@ Chats
 
 Workspaces
 
-- With two or more workspaces, open the Workspaces list, press and hold one, and choose Reorder workspaces. Drag a workspace by the handle on its right to a new place, then tap Done. The order stays after you switch workspaces and after you close and reopen the app, and a workspace you add later goes at the end.
+- With two or more workspaces, press and hold one in the Workspaces list and choose Reorder workspaces. Drag by the handle, then tap Done. The order stays after switching and reopening; a new workspace goes at the end.
 
 Everywhere (Android)
 
@@ -44,7 +44,7 @@ Everywhere (Android)
 Language
 
 - Nothing should change in English. This build reads its words from translation files, so look for any blank or odd text: on the sign-in screens, in Settings, on the Spaces tab and inside a Space, on the tab names and in the workspaces side menu. In Settings, the cache size now reads like "348.2 kB".
-- Everything should look exactly as before, in English, whatever your phone's language. In your phone's Settings, Socio now appears with a language choice (English, Spanish and Portuguese are listed, but the app still shows English until translations arrive): pick one, come back to Socio and check nothing breaks or goes blank.
+- In your phone's Settings, Socio now has a language choice (the app stays in English until translations arrive): pick one, come back and check nothing breaks or goes blank.
 
 Datasets (on a workspace that has dataset views turned on)
 
