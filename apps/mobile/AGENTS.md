@@ -942,7 +942,9 @@ fake server and a real `cache.db` (`node:sqlite`):
   definition, its draft, the first read and the zone are the stored ones, the stored rows are reconciled
   by the view's index (a paged `{ key, stamp }` list as deep as the copy holds, changed and new keys
   looked up 500 at a time, the rest kept; the index's `next` there is the rows' cursor), never a full
-  resync; anything else reads the first page. A grouped view and an index the server can't give
+  resync; anything else reads the first page. The list and definition show only with the rows read
+  for them: a refresh whose rows fail keeps the old snapshot whole, shown as a copy of when it was read.
+  A grouped view and an index the server can't give
   (`view_no_stamps`, a 413) read the first page again, and a view with totals or groups reads its first
   page's on every reopen online (they count rows past the copy). Pages follow the signed cursor (Screen's `onNearEnd`, or Load more rows), appending; a stale
   cursor reopens the view and its rows together. Every page read goes to `view-pages`, a bounded kind
@@ -951,7 +953,7 @@ fake server and a real `cache.db` (`node:sqlite`):
   with its time ("Offline. Showing this view as of …"), and the dataset's screen lists the stored views.
   A deleted view (`dataspace.view_not_found`) drops its copy; a dataset the person no longer reads (a
   403, or another coded 404 such as `dataspace.dataset_not_found`) drops every view and list of it and
-  shows none. A workspace at
+  shows none, on a later page as on the first. A workspace at
   step 8 reads rows of the table layout only (`LIVE_LAYOUTS`) and of no analytical table: those open
   with their definition and "Not on the phone yet". The dev preview's fixtures read every layout and
   store nothing. Words in `src/shell/dataset-reads.ts`; `tests/sync/view-reader.test.ts`, and

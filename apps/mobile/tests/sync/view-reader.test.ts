@@ -11,6 +11,7 @@ import type {
 import type { ViewDefinition } from '@socio/shared/dataset-views/definition';
 import { TABLE_FIXTURE } from '@socio/shared/dataset-views/fixtures/index';
 
+import { storedLine } from '../../src/shell/dataset-reads';
 import { firstRequest } from '../../src/shell/dataset-view';
 import { createViewPages, type StoredViewPages, type ViewPages } from '../../src/sync/view-pages';
 import { appendPage, createViewReader, laterRequest, readViewList, type ViewReader } from '../../src/sync/view-reader';
@@ -568,6 +569,75 @@ describe('losing the dataset while paging', () => {
         expect(await pages.read(REF, VIEW.id)).toBeNull();
         expect(await pages.read(REF, 'v_other')).not.toBeNull();
         expect(await pages.readList(REF)).not.toBeNull();
+    });
+});
+
+describe('a refresh whose rows fail', () => {
+    /** The routes, the rows read failing (offline) once `fail` is on. */
+    function rowsFailing(server: ReturnType<typeof pagingServer>) {
+        let fail = false;
+        const source: ViewSource = {
+            ...server.source,
+            rows: (ref: TableRef, viewId: string, request: ViewRowsRequest) =>
+                fail
+                    ? Promise.reject(new ViewSourceError('offline', 'Network request failed'))
+                    : server.source.rows(ref, viewId, request),
+        };
+        return {
+            source,
+            fail(on: boolean) {
+                fail = on;
+            },
+        };
+    }
+
+    it('keeps the old definition and its rows together when a changed definition’s rows fail, as of their time', async () => {
+        const server = pagingServer(250);
+        const failing = rowsFailing(server);
+        const made = reader(failing.source, null);
+        await made.open();
+        expect(made.state()).toMatchObject({ from: 'live', storedAt: null });
+        server.bump();
+        failing.fail(true);
+        await made.reload();
+        const state = made.state();
+        expect(state.definition?.view.version).toBe(1);
+        expect(state.page?.viewVersion).toBe(1);
+        expect(keysOf(made)).toHaveLength(100);
+        expect(state).toMatchObject({
+            from: 'stored',
+            storedAt: 1_800_000_000_000,
+            opening: false,
+            error: { kind: 'offline' },
+        });
+        expect(storedLine(state, 'UTC')).toMatch(/^Offline\. Showing this view as of /);
+
+        failing.fail(false);
+        await made.reload();
+        expect(made.state()).toMatchObject({ from: 'live', storedAt: null, error: null });
+        expect(made.state().definition?.view.version).toBe(2);
+        expect(made.state().page?.viewVersion).toBe(2);
+    });
+
+    it('shows the stored snapshot still, and keeps it stored, when a reopen’s new definition can’t read its rows', async () => {
+        const pages = await storedPages();
+        const server = pagingServer(250);
+        const failing = rowsFailing(server);
+        const first = reader(failing.source, pages);
+        await first.open();
+        await pages.flush();
+        first.close();
+
+        server.bump();
+        failing.fail(true);
+        const again = reader(failing.source, pages);
+        await again.open();
+        expect(again.state().definition?.view.version).toBe(1);
+        expect(again.state().page?.viewVersion).toBe(1);
+        expect(keysOf(again)).toHaveLength(100);
+        expect(again.state()).toMatchObject({ from: 'stored', opening: false, error: { kind: 'offline' } });
+        await pages.flush();
+        expect((await pages.read(REF, VIEW.id))?.definition.view.version).toBe(1);
     });
 });
 

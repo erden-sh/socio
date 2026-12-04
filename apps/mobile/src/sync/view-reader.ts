@@ -263,6 +263,8 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
     let request: ViewRowsRequest | null = null;
     let listTag: string | null = null;
     let definitionTag: string | null = null;
+    /** When the page shown was read from the server: its time once a later read fails. */
+    let liveAt: number | null = null;
     /** Each open and reload is a new run: an answer from an earlier one is dropped. */
     let run = 0;
     let closed = false;
@@ -321,27 +323,54 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
         }
     }
 
-    /** The list and the definition from the server, the view resolved; null when the run is over. */
+    /**
+     * The list and the definition from the server, the view resolved; null when the run is over.
+     * Nothing of it shows yet: `publish` puts it up with the rows read for it, so a definition
+     * never shows over rows of another (a refresh whose rows fail keeps the whole old snapshot).
+     */
     async function readHead(mine: number) {
         const urls = viewUrls(ref);
         const list = await source.list(ref);
-        listTag = tagOf(urls.list);
+        const listTagRead = tagOf(urls.list);
         if (mine !== run) {
             return null;
         }
         keepList(list);
         const viewId = state.viewId ?? list.lastUsedViewId;
         const definition = await source.definition(ref, viewId);
-        definitionTag = tagOf(urls.definition(viewId));
-        return mine === run ? { list, viewId, definition } : null;
+        const definitionTagRead = tagOf(urls.definition(viewId));
+        return mine === run
+            ? { list, viewId, definition, listTag: listTagRead, definitionTag: definitionTagRead }
+            : null;
     }
 
-    /** The first page, from the server. */
-    async function readFirst(mine: number, viewId: string, first: ViewRowsRequest) {
-        const page = await source.rows(ref, viewId, first);
+    type Head = NonNullable<Awaited<ReturnType<typeof readHead>>>;
+
+    /** The head and what it reads, shown together: the state change, its tags kept with it. */
+    function publish(head: Head, change: Partial<ViewReadState>) {
+        listTag = head.listTag;
+        definitionTag = head.definitionTag;
+        if (change.page !== undefined && change.page !== null) {
+            liveAt = now();
+        }
+        set({ viewId: head.viewId, list: head.list, definition: head.definition, ...change });
+    }
+
+    /** The first page, from the server, shown with its head. */
+    async function readFirst(mine: number, head: Head, first: ViewRowsRequest) {
+        const page = await source.rows(ref, head.viewId, first);
         if (mine === run) {
             request = first;
-            set({ page, from: 'live', storedAt: null, opening: false, more: 'idle', error: null, reconciled: null });
+            publish(head, {
+                unavailable: null,
+                page,
+                from: 'live',
+                storedAt: null,
+                opening: false,
+                more: 'idle',
+                error: null,
+                reconciled: null,
+            });
             keep();
         }
     }
@@ -357,11 +386,10 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
         const unavailable = unavailableOf(source, list, effective);
         if (unavailable !== null) {
             request = null;
-            set({ viewId, list, definition, page: null, from: 'live', opening: false, unavailable, error: null });
+            publish(head, { page: null, from: 'live', opening: false, unavailable, error: null });
             return;
         }
         const first = options.request(effective, readViewDefinition(effective, 'phone').layout);
-        set({ viewId, list, definition, unavailable: null });
         const reconcilable =
             stored !== null &&
             stored.page.rows.length > 0 &&
@@ -370,7 +398,7 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
             // A grouped view sends a multi-value row once per group, which the index doesn't say.
             (effective.query.groupBy ?? []).length === 0;
         if (!reconcilable) {
-            await readFirst(mine, viewId, first);
+            await readFirst(mine, head, first);
             return;
         }
         let result: Awaited<ReturnType<typeof reconcileRows>>;
@@ -380,7 +408,7 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
             const failed = asError(error);
             // An index the server can't give (no stamps, too long a key): read the view again.
             if (failed.kind === 'no-stamps' || failed.kind === 'too-large') {
-                await readFirst(mine, viewId, first);
+                await readFirst(mine, head, first);
                 return;
             }
             throw failed;
@@ -408,7 +436,8 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
             };
         }
         request = first;
-        set({
+        publish(head, {
+            unavailable: null,
             page: {
                 ...meta,
                 rows: result.rows,
@@ -445,7 +474,11 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
             set({ opening: false, unavailable: 'analytical', page: null, error: null });
             return;
         }
-        // A stored copy stays shown, with its time, whatever the read said (offline, the server away).
+        // A stored copy stays shown, with its time, whatever the read said (offline, the server away);
+        // so does a live page a refresh couldn't replace, now as a copy of when it was read.
+        if (state.from === 'live' && state.page !== null) {
+            set({ from: 'stored', storedAt: liveAt ?? now() });
+        }
         set({ opening: false, error: failed });
     }
 
@@ -457,16 +490,14 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
             if (head === null) {
                 return;
             }
-            const { list, viewId, definition } = head;
-            const effective = effectiveOf(definition);
-            const unavailable = unavailableOf(source, list, effective);
-            set({ viewId, list, definition, unavailable });
+            const effective = effectiveOf(head.definition);
+            const unavailable = unavailableOf(source, head.list, effective);
             if (unavailable !== null) {
                 request = null;
-                set({ page: null, from: 'live', opening: false, error: null });
+                publish(head, { page: null, from: 'live', opening: false, unavailable, error: null });
                 return;
             }
-            await readFirst(mine, viewId, options.request(effective, readViewDefinition(effective, 'phone').layout));
+            await readFirst(mine, head, options.request(effective, readViewDefinition(effective, 'phone').layout));
         } catch (error) {
             await failedRun(mine, error);
         }
