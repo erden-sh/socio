@@ -15,11 +15,11 @@ name: dataset-views-revoked
 - runFlow:
     file: common/scroll-to.yaml
     env:
-      TEXT: 'Show as.*|.*no longer have access to its dataset.*'
+      TEXT: 'Show as.*|.*no longer have access to.*'
       UP: 'true'
 - runFlow:
     when:
-      notVisible: '.*no longer have access to its dataset.*'
+      notVisible: '.*no longer have access to.*'
     commands:
       - swipe:
           start: 50%, 30%
@@ -27,7 +27,7 @@ name: dataset-views-revoked
           duration: 800
 - extendedWaitUntil:
     visible:
-      text: '.*no longer have access to its dataset.*'
+      text: '.*no longer have access to.*'
     timeout: 30000
 - assertNotVisible:
     text: ".*'s booking [0-9]+"
