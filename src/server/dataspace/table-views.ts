@@ -1739,7 +1739,10 @@ export class TableViews {
             return undefined;
         }
         const page = await this.page(read, limit, keysOnly, { skip: above });
-        return { page, opensAt: { group: null, row: page.rows[0]!.key } };
+        const row = page.rows[0];
+        // Nothing to open at after all (its first row too large to send, or deleted
+        // since): read from the top, which says itself when it stops short.
+        return row ? { page, opensAt: { group: null, row: row.key } } : undefined;
     }
 
     // Reading rows -------------------------------------------------------------------

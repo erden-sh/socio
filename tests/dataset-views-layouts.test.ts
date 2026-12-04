@@ -683,3 +683,58 @@ describe('lists and galleries', () => {
         expect((await read('cards', view.id)).groups!.length).toBeGreaterThan(1);
     });
 });
+
+it('opens at the top when the row it would open at is too large to send', async () => {
+    const small = await specFixture(
+        [
+            {
+                name: 'notes',
+                columns: [
+                    { name: 'id', type: 'INTEGER', primaryKey: true },
+                    { name: 'at', type: 'DATETIME' },
+                    { name: 'body', type: 'TEXT' },
+                ],
+                rows: [
+                    { id: 1, at: '2026-11-01T12:00:00Z', body: 'past' },
+                    { id: 2, at: '2026-12-01T12:00:00Z', body: 'x'.repeat(2_000) },
+                ],
+            },
+        ],
+        {},
+        { queryMaxBytes: 1_000 },
+    );
+    try {
+        const save = await small.space.saveFieldSetting(ME, small.dataset.id, 'notes', 'at', {
+            schema: 1,
+            kind: 'datetime',
+            settings: {},
+            baseVersion: 0,
+        });
+        expect(save.ok).toBe(true);
+        const view = small.space.tableViews.create(ME, small.dataset.id, 'notes', {
+            schema: 1,
+            definition: {
+                schema: 1,
+                dataset: small.dataset.id,
+                table: 'notes',
+                name: 'Notes',
+                layout: 'list',
+                query: { sort: [{ field: 'at', dir: 'asc' }] },
+                fields: [{ field: 'id' }, { field: 'at' }, { field: 'body' }],
+                options: {},
+                visibility: 'personal',
+            },
+        }).view;
+        const page = await small.space.tableViews.rows(
+            ME,
+            small.dataset.id,
+            'notes',
+            view.id,
+            { schema: 1, around: 'today' },
+            NY,
+        );
+        expect([page.opensAt, keys(page), typeof page.next]).toEqual([undefined, [key(1)], 'string']);
+    } finally {
+        small.close();
+    }
+});
