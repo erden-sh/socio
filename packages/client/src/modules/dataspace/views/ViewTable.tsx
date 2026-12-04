@@ -153,14 +153,13 @@ export function ViewTable({
     // An editor whose row or field is no longer shown (deleted, or moved out of the view) closes,
     // its draft with it: there is no cell left to save it to.
     useEffect(() => {
-        if (
-            open !== undefined &&
-            !rows.some((row) => fields.some((field) => open === openId(row, field.field)))
-        ) {
+        if (open !== undefined && !rows.some((row) => fields.some((field) => open === openId(row, field.field)))) {
             memory.current = undefined;
             setOpen(undefined);
         }
-    });
+        // openId is a pure function of its arguments.
+        // oxlint-disable-next-line react-hooks/exhaustive-deps -- rows, fields and open are all it reads
+    }, [open, rows, fields]);
     const editable = (field: FieldDisplay | undefined) => !!field && !!editing?.canEdit(field);
     /** Opens a cell's editor; a checkbox is checked or unchecked at once instead. */
     const startEdit = (index: number, column: number) => {

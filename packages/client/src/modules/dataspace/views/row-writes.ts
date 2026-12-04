@@ -229,11 +229,15 @@ export type ExportOutcome =
 
 const codeOf = (body: unknown) => (body && typeof body === 'object' ? (body as { code?: unknown }).code : undefined);
 
+/** How long a write waits for its answer; past that it counts as unsent (it may have landed). */
+export const WRITE_TIMEOUT_MS = 30_000;
+
 async function sendJson(path: string, method: 'PATCH' | 'POST', body: unknown) {
     const response = await fetch(path, {
         method,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
+        signal: AbortSignal.timeout(WRITE_TIMEOUT_MS),
     });
     // A write answered as done whose answer can't be read may have landed: it is unsent, not
     // refused, so it is tried again unchanged (a replay the server answers as it is).
@@ -277,6 +281,16 @@ export async function sendCellEdit(
     }
     return { kind: 'refused', status, body: data };
 }
+
+/**
+ * Whether an answer settles a create id for certain: the row itself, or a refusal the server
+ * gives only after looking the id up (`invalid` values, `key_taken`, or `row_gone`: the row this
+ * id made was deleted since). Anything else may have made the row.
+ */
+export const settledBy = (outcome: RowCreateOutcome) =>
+    outcome.kind === 'created' ||
+    outcome.kind === 'invalid' ||
+    (outcome.kind === 'refused' && (codeOf(outcome.body) === 'key_taken' || codeOf(outcome.body) === 'row_gone'));
 
 /** `POST …/rows`: a new row; the same `createId` sent again answers the row it made. */
 export async function sendRowCreate(

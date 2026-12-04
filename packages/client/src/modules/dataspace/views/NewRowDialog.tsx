@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
 import { readApiErrorBody } from '@socio/shared/api-error';
@@ -25,6 +25,7 @@ import {
     newCreateId,
     readDraft,
     sendRowCreate,
+    settledBy,
     type Draft,
     type DraftProblem,
 } from './row-writes';
@@ -100,6 +101,7 @@ export function NewRowDialog({
     const message = useErrorText(['dataspace', 'common']);
     const problemText = useProblemText();
     const zone = viewerTimeZone();
+    const discardNote = useId();
     const [drafts, setDrafts] = useState<Record<string, Draft>>({});
     const [problems, setProblems] = useState<Record<string, string>>({});
     const [touched, setTouched] = useState<ReadonlySet<string>>(new Set());
@@ -185,14 +187,12 @@ export function NewRowDialog({
         setFailure(undefined);
         const outcome = await sendRowCreate(datasetId, table, values, createId.current);
         setBusy(false);
-        // Whether this create id may have made a row: only a new row, or an answer the server
-        // gives after it looked the id up and found none (`invalid`, `key_taken`) or its row
-        // deleted (`row_gone`), settles that. Until then (a lost answer, a gateway error, a success
-        // that can't be read, any other refusal) the same values go with every try, the form locked.
-        const code = outcome.kind === 'refused' ? readApiErrorBody(outcome.body)?.code : undefined;
-        const settled =
-            outcome.kind === 'created' || outcome.kind === 'invalid' || code === 'key_taken' || code === 'row_gone';
-        setUnsent(settled ? undefined : values);
+        // One rule: once a create id is sent, its values are frozen until the server answers
+        // that id for certain (the row, `invalid`, `key_taken`, or `row_gone` for a row it made
+        // and someone deleted since). Any other outcome (no answer, a timeout, a gateway or server
+        // error, an answer that can't be read, another refusal) may have made the row: the form
+        // stays locked, offering only the same try again or discarding it.
+        setUnsent(settledBy(outcome) ? undefined : values);
         switch (outcome.kind) {
             case 'created':
                 onCreated(outcome.answer, outcome.replayed);
@@ -240,6 +240,13 @@ export function NewRowDialog({
                 );
             }
         }
+    };
+
+    // The person gives up on that try: the values may be changed, and go under a new create id.
+    const discard = () => {
+        createId.current = newCreateId();
+        setUnsent(undefined);
+        setFailure(undefined);
     };
 
     return (
@@ -290,10 +297,27 @@ export function NewRowDialog({
                             {failure}
                         </p>
                     )}
+                    {unsent && (
+                        <p id={discardNote} className="text-sm text-muted-foreground" data-part="new-row-locked">
+                            {t('dataspace.views:new-row.locked')}
+                        </p>
+                    )}
                     <DialogFooter>
-                        <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
-                            {t('dataspace.views:cancel')}
-                        </Button>
+                        {unsent ? (
+                            <Button
+                                type="button"
+                                variant="outline"
+                                disabled={busy}
+                                onClick={discard}
+                                aria-describedby={discardNote}
+                            >
+                                {t('dataspace.views:new-row.discard')}
+                            </Button>
+                        ) : (
+                            <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
+                                {t('dataspace.views:cancel')}
+                            </Button>
+                        )}
                         <Button type="submit" disabled={busy || !keyTypes}>
                             {unsent ? t('dataspace.views:new-row.retry') : t('dataspace.views:new-row.add')}
                         </Button>

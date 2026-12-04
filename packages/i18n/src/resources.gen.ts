@@ -2529,6 +2529,8 @@ export interface EnglishResources {
             offline: 'Could not reach the server. Try again: the same values are sent, so the row is never added twice.';
             failed: 'Could not add the row.';
             retry: 'Try again';
+            discard: 'Discard';
+            locked: 'This try may already have added the row, so its values are locked. Try again sends them unchanged. Discard unlocks them to change, but if the row was added, it may then be added twice.';
         };
         export: {
             open: 'Export CSV';

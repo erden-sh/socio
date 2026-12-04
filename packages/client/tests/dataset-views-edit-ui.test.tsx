@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { toast } from 'sonner';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type {
     CellConflict,
@@ -113,7 +113,7 @@ const written = (r: ViewRow): RowWritten => ({ schema: 1, row: r, users: {}, fil
 let root: Root;
 let host: HTMLElement;
 let calls: Array<{ method: string; path: string; search: string; body?: Record<string, unknown> }>;
-type Reply = { status: number; body: unknown; raw?: string; headers?: Record<string, string> } | 'offline';
+type Reply = { status: number; body: unknown; raw?: string; headers?: Record<string, string> } | 'offline' | 'timeout';
 let replies: Record<string, Reply[]>;
 /** Per route: answers held back until released. */
 let held: Record<string, Promise<void>>;
@@ -161,6 +161,10 @@ function stubRoutes(patch: { list?: Partial<ViewListResponse>; rows?: ViewRow[];
         const reply = (queue && queue.length > 1 ? queue.shift() : queue?.[0]) ?? { status: 200, body: { ok: true } };
         if (reply === 'offline') {
             throw new TypeError('Failed to fetch');
+        }
+        if (reply === 'timeout') {
+            // As `AbortSignal.timeout` ends a fetch.
+            throw new DOMException('The operation timed out.', 'TimeoutError');
         }
         return new Response(reply.raw ?? JSON.stringify(reply.body), {
             status: reply.status,
@@ -1107,4 +1111,84 @@ it('closes an open cell whose row is gone from the rows read again, and opens ot
     key(cellAt('0:0'), 'Enter');
     expect(editor()!.value).toBe('Deal 1');
     expect(patches()).toEqual([]);
+});
+
+describe('a new row’s create id, once sent, keeps its values until the server answers it for certain', () => {
+    const made = { status: 201, body: written(row(8, { title: 'Try' })) };
+    const outcomes: Array<[string, Reply, 'settled' | 'locked']> = [
+        ['a new row', made, 'settled'],
+        ['a replay of the row', { status: 200, body: written(row(8, { title: 'Try' })) }, 'settled'],
+        [
+            'invalid values',
+            {
+                status: 400,
+                body: {
+                    error: 'Not an option.',
+                    code: 'invalid',
+                    problems: [{ path: '$.values.stage', message: 'Not an option of "Stage".' }],
+                },
+            },
+            'settled',
+        ],
+        ['a taken key', { status: 409, body: { error: 'That key is taken.', code: 'key_taken' } }, 'settled'],
+        ['its row deleted since', { status: 404, body: { error: 'Deleted.', code: 'row_gone' } }, 'settled'],
+        ['no answer', 'offline', 'locked'],
+        ['a timeout', 'timeout', 'locked'],
+        ['a server error', { status: 500, body: { error: 'Down.' } }, 'locked'],
+        ['a gateway timeout', { status: 504, body: null, raw: '<html>Gateway Timeout</html>' }, 'locked'],
+        ['a success that can’t be read', { status: 201, body: null, raw: '{"schema":1,"row":' }, 'locked'],
+        ['a success of another shape', { status: 201, body: { ok: true } }, 'locked'],
+        ['a refusal without a settling code', { status: 403, body: { error: 'No.', code: 'forbidden' } }, 'locked'],
+    ];
+    it.each(outcomes)('after %s: %s', async (_name, first, expected) => {
+        await openView();
+        const form = await openForm();
+        const title = () => form.querySelector<HTMLInputElement>('[aria-label="Title (required)"]')!;
+        type(form.querySelector<HTMLInputElement>('[aria-label="Id (required)"]')!, 'k8');
+        type(title(), 'Try');
+        replies[`POST ${ROWS}/rows`] = [first, made];
+        click(button('Add row', form)!);
+        const posts = () => calls.filter((c) => c.method === 'POST' && c.path === `${ROWS}/rows`).map((c) => c.body!);
+        await until(() => posts().length === 1, 'the try');
+        await settle();
+        await settle();
+        if (expected === 'settled') {
+            // The form closed with the row, or stays open to change the values freely.
+            const open = document.querySelector('[data-slot="new-row"]');
+            if (open) {
+                expect(open.querySelector('fieldset')!.disabled).toBe(false);
+                expect(button('Add row', open)).toBeTruthy();
+                expect(button('Discard', open)).toBeFalsy();
+            }
+            return;
+        }
+        // Locked: only the same try again, or discarding it.
+        expect(form.querySelector('fieldset')!.disabled).toBe(true);
+        expect(button('Add row', form)).toBeFalsy();
+        expect(button('Cancel', form)).toBeFalsy();
+        expect(form.querySelector('[data-part="new-row-locked"]')).toBeTruthy();
+        click(button('Try again', form)!);
+        await until(() => posts().length === 2, 'the same try');
+        expect(posts()[1]).toEqual(posts()[0]);
+    });
+
+    it('starts a new create id once a locked try is discarded, and the values change', async () => {
+        await openView();
+        const form = await openForm();
+        const title = () => form.querySelector<HTMLInputElement>('[aria-label="Title (required)"]')!;
+        type(form.querySelector<HTMLInputElement>('[aria-label="Id (required)"]')!, 'k8');
+        type(title(), 'Try');
+        replies[`POST ${ROWS}/rows`] = [{ status: 504, body: null, raw: '' }, made];
+        click(button('Add row', form)!);
+        await until(() => !!button('Discard', form), 'the lock');
+        click(button('Discard', form)!);
+        expect(form.querySelector('fieldset')!.disabled).toBe(false);
+        expect(title().value).toBe('Try');
+        type(title(), 'Corrected');
+        click(button('Add row', form)!);
+        const posts = () => calls.filter((c) => c.method === 'POST' && c.path === `${ROWS}/rows`).map((c) => c.body!);
+        await until(() => posts().length === 2, 'the new try');
+        expect(posts()[1]).toMatchObject({ values: { title: 'Corrected' } });
+        expect(posts()[1]!.createId).not.toBe(posts()[0]!.createId);
+    });
 });
