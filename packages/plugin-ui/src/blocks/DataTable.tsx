@@ -53,14 +53,15 @@ export interface DataTableProps {
 }
 
 /**
- * A row's key, as `expanded` holds it: the row's own key, else its grouping values as JSON
+ * A row's key, as `expanded` holds it: the row's own key, else every value that isn't a figure, as JSON
  * (`["West"]`, `["West","Chairs"]`), so `null` and `""` and repeated labels stay apart.
  */
 export function tableRowKey(result: Pick<TableResult, 'columns'>, row: SpecRow, label: string): string {
     if (row.key !== undefined) {
         return row.key;
     }
-    const groups = result.columns.filter((column) => column.role === 'group' || column.role === 'time');
+    // Every column that isn't a figure: groups, time buckets, segments, periods and fields.
+    const groups = result.columns.filter((column) => column.role !== 'measure');
     const names = groups.length ? groups.map((column) => column.name) : [label];
     return JSON.stringify(names.map((name) => row.values[name] ?? null));
 }
@@ -269,9 +270,11 @@ export function DataTable(props: DataTableProps) {
                                 <tr data-excluded>
                                     <th scope="row">{t('blocks:table.excluded')}</th>
                                     {columns.map((column) => {
-                                        const value = column.show
-                                            ? null
-                                            : (result.excluded!.value[column.column] ?? null);
+                                        // A change or a share of figures left out means nothing; the figure itself does.
+                                        const value =
+                                            column.show === 'change' || column.show === 'share'
+                                                ? null
+                                                : (result.excluded!.value[column.column] ?? null);
                                         return (
                                             <td key={column.label} data-numeric>
                                                 {value === null

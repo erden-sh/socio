@@ -766,6 +766,42 @@ describe('tables', () => {
         ]);
     });
 
+    it('keys rows by their segments too, and shows left-out figures in an explicit value column', async () => {
+        const result = {
+            ...salesByRegion,
+            columns: [
+                { name: 'region', kind: 'select', role: 'group' },
+                { name: 'channel', kind: 'select', role: 'segment' },
+                { name: 'orders', measure: 'orders', kind: 'number', role: 'measure' },
+            ] as typeof salesByRegion.columns,
+            rows: [
+                { values: { region: 'West', channel: 'Online', orders: 3 } },
+                { values: { region: 'West', channel: 'Store', orders: 4 } },
+            ],
+            excluded: { rows: 1, value: { orders: 5 } },
+        };
+        const kept = vi.fn();
+        const view = render(
+            <DataTable
+                title="Regions"
+                result={result}
+                label={{ column: 'region', label: 'Region' }}
+                columns={[
+                    { column: 'orders', label: 'Orders' },
+                    { column: 'orders', label: 'Orders shown', show: 'value' },
+                ]}
+                loadDetail={() => Promise.resolve(westByCategory)}
+                onExpandedChange={kept}
+            />,
+        );
+        const folds = view.querySelectorAll<HTMLButtonElement>('button.block-fold');
+        await act(async () => folds[1]!.click());
+        expect(kept).toHaveBeenLastCalledWith(['["West","Store"]']);
+        expect([...folds].map((fold) => fold.getAttribute('aria-expanded'))).toEqual(['false', 'true']);
+        const excluded = view.querySelector('tr[data-excluded]')!;
+        expect([...excluded.children].slice(1).map((cell) => cell.textContent)).toEqual(['5', '5']);
+    });
+
     it('marks the partial row and shows unverified figures on their own row under the total', () => {
         const view = render(
             <DataTable
