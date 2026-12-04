@@ -1084,12 +1084,14 @@ try {
         // Tab B's requests for the chat. One it sends after the server
         // deleted the chat but before it heard so (its capture poll, its
         // reactions) gets a 404 and is no fault; one after it left is.
+        // Each request carries the phase it was sent in, not a timestamp: two
+        // events in the same millisecond can't be ordered by Date.now().
         const asks = [];
-        let leftAt;
+        let phase = 'open';
         const watchChat = (request) => {
             if (new URL(request.url()).pathname.startsWith(`/api/conversations/${thread.id}/`)) {
-                asks.push({ url: request.url(), at: Date.now() });
-                if (leftAt === undefined) {
+                asks.push({ url: request.url(), phase });
+                if (phase !== 'left') {
                     tolerated404s.add(request.url());
                 }
             }
@@ -1106,24 +1108,25 @@ try {
         );
         await confirm.getByRole('button', { name: 'Delete', exact: true }).click();
         await deleted;
+        phase = 'deleted';
         const deletedAt = Date.now();
         await other.getByText('Conversation not found.').waitFor({ timeout: 10_000 });
-        leftAt = Date.now();
-        const left = leftAt - deletedAt;
+        phase = 'left';
+        const left = Date.now() - deletedAt;
         if (left > 1500) {
             throw new Error(`Tab B left the deleted chat after ${left} ms`);
         }
         // Two capture polls' worth: once it left, none asks for the deleted chat.
         await other.waitForTimeout(6500);
         other.off('request', watchChat);
-        const late = asks.filter(({ at }) => at >= leftAt);
+        const late = asks.filter((ask) => ask.phase === 'left');
         if (late.length) {
             const paths = [...new Set(late.map(({ url }) => new URL(url).pathname))];
             throw new Error(`Tab B asked for the deleted chat ${late.length} times after it left: ${paths.join(', ')}`);
         }
         await notReloaded();
         // Sent after the delete but before tab B heard of it: tolerated, counted.
-        const early = asks.filter(({ at }) => at >= deletedAt && at < leftAt).length;
+        const early = asks.filter((ask) => ask.phase === 'deleted').length;
         step(
             `deleted it in tab A: tab B left it in ${left} ms, and never asked for it again` +
                 (early ? ` (${early} sent before it heard)` : ''),
