@@ -220,6 +220,8 @@ const EXPORT_PAGE_ROWS = 1_000;
 const counted = new Intl.NumberFormat('en-US');
 
 /** What a key value a new row sets lacks, by its column's type; undefined when it fits. */
+/** Key field kinds held only to their column's type: a plain key (`id`), or no view writes their cells. */
+const KEY_KINDS_UNCHECKED = new Set(['id', 'json', 'blob']);
 function keyProblem(column: ColumnInfo, value: unknown): string | undefined {
     if (value === null) {
         return 'A key can’t be empty.';
@@ -773,8 +775,21 @@ export class TableViews {
                     const problem = keyProblem(column, value);
                     if (problem) {
                         problems.push({ path, message: problem });
-                    } else {
+                        continue;
+                    }
+                    // A key is held to its field's kind too (an email, an
+                    // option, a date): it can't be edited afterwards. A plain
+                    // key (`id`), JSON and binary have nothing beyond their type.
+                    if (KEY_KINDS_UNCHECKED.has(field.kind)) {
                         values[name] = value;
+                        continue;
+                    }
+                    const checked = checkWriteCell(field, column, value, people);
+                    const stored = checked.ok ? keyProblem(column, checked.stored) : checked.message;
+                    if (checked.ok && !stored) {
+                        values[name] = checked.stored;
+                    } else {
+                        problems.push({ path, message: stored! });
                     }
                     continue;
                 }

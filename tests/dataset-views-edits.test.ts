@@ -392,9 +392,25 @@ it('adds a person’s row with defaults, a required check, key_taken and a repla
         409,
     );
     expect(taken.code).toBe('key_taken');
+    // A key is held to its field's kind: it can't be fixed by an edit later.
+    expect(
+        (await f.alice(codes.field('code'), 'PUT', { schema: 1, kind: 'email', settings: {}, baseVersion: 0 })).status,
+    ).toBe(200);
+    const notEmail = invalidWrite.parse(
+        await json<InvalidWrite>(
+            f.alice(codes.rows, 'POST', { schema: 1, values: { code: 'not-an-email', label: 'x' } }),
+            400,
+        ),
+    );
+    expect(notEmail.problems.map((p) => p.path)).toEqual(['$.values.code']);
+    const email = await json<RowWritten>(
+        f.alice(codes.rows, 'POST', { schema: 1, values: { code: 'ada@example.com', label: 'Ada' } }),
+        201,
+    );
+    expect(email.row.values.code).toBe('ada@example.com');
     // Another UNIQUE column's value taken: the dataset's own refusal.
     const unique = await json<{ code: string }>(
-        f.alice(codes.rows, 'POST', { schema: 1, values: { code: 'OTHER', label: 'Acme' } }),
+        f.alice(codes.rows, 'POST', { schema: 1, values: { code: 'other@example.com', label: 'Acme' } }),
         400,
     );
     expect(unique.code).toBe('dataspace.database_error');
