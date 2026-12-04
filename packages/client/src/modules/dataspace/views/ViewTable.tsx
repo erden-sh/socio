@@ -155,7 +155,9 @@ export function ViewTable({
     const startEdit = (index: number, column: number) => {
         const row = rows[index];
         const field = fields[column];
-        if (!row || !field || !editing || !editable(field)) {
+        // One cell at a time: an editor still open (holding a value it can't read) is put right
+        // or canceled first.
+        if (!row || !field || !editing || !editable(field) || open !== undefined) {
             return false;
         }
         if (editorOf(field) === 'checkbox') {

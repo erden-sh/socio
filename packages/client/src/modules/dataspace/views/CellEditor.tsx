@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type KeyboardEvent, type ReactElement } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactElement } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
 import type { Cell, FieldDisplay, ViewUser, WriteCell } from '@socio/shared/dataset-views/contract';
@@ -55,6 +55,15 @@ export function ValueInput({
     const unitId = useId();
     const problemId = useId();
     const editor = editorOf(field);
+    // A list with nothing to choose still takes the focus, so its keys (Escape, Tab) work.
+    const nothing = useRef<HTMLSpanElement>(null);
+    useEffect(() => {
+        if (autoFocus) {
+            nothing.current?.focus();
+        }
+        // Once, as autoFocus does.
+        // oxlint-disable-next-line react-hooks/exhaustive-deps -- focus on mount only
+    }, []);
     const held = Array.isArray(draft) ? draft : typeof draft === 'string' ? [draft] : [];
     const choices = useChoices(field, users, held);
     const described = [problem ? problemId : '', editor === 'number' && numberAdornment(field) ? unitId : '']
@@ -125,7 +134,9 @@ export function ValueInput({
                 >
                     <legend className="sr-only">{label}</legend>
                     {!choices.length && (
-                        <span className="text-sm text-muted-foreground">{t('dataspace.views:edit.no-choices')}</span>
+                        <span ref={nothing} tabIndex={0} className="text-sm text-muted-foreground">
+                            {t('dataspace.views:edit.no-choices')}
+                        </span>
                     )}
                     {choices.map((c, i) => (
                         <label key={c.id} className="flex items-center gap-2 text-sm">

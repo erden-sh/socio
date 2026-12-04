@@ -1040,3 +1040,35 @@ it('keeps a value that can’t be read, and the focus, when the cell is left, un
     expect(editor()).toBeNull();
     expect(patches()).toEqual([]);
 });
+
+it('opens no other cell while one holds a value that can’t be read', async () => {
+    await openView();
+    act(() => cellAt('0:2').focus());
+    key(cellAt('0:2'), 'Enter');
+    type(editor()!, '-');
+    act(() => cellAt('0:1').dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+    await settle();
+    expect(host.querySelectorAll('[data-slot="cell-editor"]').length).toBe(1);
+    expect(editor()!.value).toBe('-');
+    expect(document.activeElement).toBe(editor());
+    key(editor()!, 'Escape');
+    expect(editor()).toBeNull();
+    expect(patches()).toEqual([]);
+});
+
+it('takes Escape and Tab in a multi-select with nothing to choose', async () => {
+    const tags = field('tags', { kind: 'multi_select', fallback: 'json', settings: { options: [] } });
+    stubRoutes();
+    replies[`POST ${ROWS}/views/v1/rows`] = [
+        { status: 200, body: { ...page([row(1, { tags: [] })]), fields: [tags] } },
+    ];
+    render(<TableView datasetId="d1" table="deals" />);
+    await until(() => !!host.querySelector('tbody tr[data-key]'), 'rows');
+    act(() => cellAt('0:0').focus());
+    key(cellAt('0:0'), 'Enter');
+    const empty = host.querySelector<HTMLElement>('[data-slot="cell-editor"] fieldset span[tabindex]')!;
+    expect(document.activeElement).toBe(empty);
+    key(empty, 'Escape');
+    expect(host.querySelector('[data-slot="cell-editor"]')).toBeNull();
+    expect(patches()).toEqual([]);
+});
