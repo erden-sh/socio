@@ -178,10 +178,11 @@
     "new-row.add": "Button that adds the new row.",
     "new-row.added": "Toast after a new row was added.",
     "new-row.already": "Toast when a try sent again finds the row it already added.",
-    "new-row.offline": "In the new-row form when the row could not be sent.",
+    "new-row.offline": "In the new-row form when the row could not be sent. The values are locked until a try goes through.",
     "new-row.failed": "In the new-row form when the row was refused without a reason this app can word.",
     "export.open": "Toolbar button that downloads the view's rows as a CSV file.",
     "export.done": "Read by screen readers when the CSV file was handed to the browser.",
     "export.too-many": "Error toast when the view holds too many rows to export. {{rows}} and {{limit}} are numbers.",
-    "export.failed": "Error toast when the export failed."
+    "export.failed": "Error toast when the export failed.",
+    "new-row.retry": "The add button after a try that could not reach the server: sends the same values again."
 }

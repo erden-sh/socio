@@ -105,6 +105,8 @@ export function NewRowDialog({
     const [touched, setTouched] = useState<ReadonlySet<string>>(new Set());
     const [failure, setFailure] = useState<string>();
     const [busy, setBusy] = useState(false);
+    // The values of a try whose answer never came: sent again as they are.
+    const [unsent, setUnsent] = useState<Record<string, WriteCell>>();
     // The keys' column types, read when the form opens: a lone INTEGER key may be left out.
     const [keyTypes, setKeyTypes] = useState<Record<string, string>>();
     const fields = shownFields.map((f) => typedKey(f, keyTypes));
@@ -119,6 +121,7 @@ export function NewRowDialog({
             setFailure(undefined);
             setBusy(false);
             createId.current = newCreateId();
+            setUnsent(undefined);
             setKeyTypes(undefined);
             let live = true;
             void readKeyTypes(datasetId, table).then((types) => live && setKeyTypes(types));
@@ -137,6 +140,13 @@ export function NewRowDialog({
     const submit = async (event: FormEvent) => {
         event.preventDefault();
         if (busy || !keyTypes) {
+            return;
+        }
+        // A try whose answer never came may have made the row: the next try sends exactly
+        // that, so the server's replay answers it, or it is made now; never other values
+        // under the same create id (a correction would be lost to the replay).
+        if (unsent) {
+            await send(unsent);
             return;
         }
         const values: Record<string, WriteCell> = {};
@@ -166,11 +176,17 @@ export function NewRowDialog({
             setFailure(undefined);
             return;
         }
+        await send(values);
+    };
+
+    const send = async (values: Record<string, WriteCell>) => {
         setBusy(true);
         setProblems({});
         setFailure(undefined);
         const outcome = await sendRowCreate(datasetId, table, values, createId.current);
         setBusy(false);
+        // Only a lost answer leaves the try open; any other answer settles it.
+        setUnsent(outcome.kind === 'offline' ? values : undefined);
         switch (outcome.kind) {
             case 'created':
                 onCreated(outcome.answer, outcome.replayed);
@@ -229,7 +245,7 @@ export function NewRowDialog({
                         <DialogDescription>{t('dataspace.views:new-row.description')}</DialogDescription>
                     </DialogHeader>
                     <fieldset
-                        disabled={busy}
+                        disabled={busy || !!unsent}
                         aria-busy={busy || !keyTypes || undefined}
                         className="grid max-h-[60vh] gap-3 overflow-y-auto"
                     >
@@ -273,7 +289,7 @@ export function NewRowDialog({
                             {t('dataspace.views:cancel')}
                         </Button>
                         <Button type="submit" disabled={busy || !keyTypes}>
-                            {t('dataspace.views:new-row.add')}
+                            {unsent ? t('dataspace.views:new-row.retry') : t('dataspace.views:new-row.add')}
                         </Button>
                     </DialogFooter>
                 </form>

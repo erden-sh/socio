@@ -297,6 +297,9 @@ export const TableView = onDemand(
         // `confirmed` is the cell's last value the server stood by: what it shows again when
         // its edits still out are all refused.
         const cellsOut = useRef(new Map<string, { count: number; to: WriteCell; confirmed: Cell }>());
+        // Each row write answered takes the next number; by row, the last one's.
+        const writeSeq = useRef(0);
+        const answeredAt = useRef(new Map<string, number>());
         const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
         // Cell edits someone beat, the first one shown.
         const [clashes, setClashes] = useState<CellClash[]>([]);
@@ -413,6 +416,8 @@ export const TableView = onDemand(
                     return;
                 }
                 const mine = ++turn.current;
+                // The row writes answered so far: a row answered after this read began is newer here.
+                const since = writeSeq.current;
                 setLoading(true);
                 // A connection that fails reads as a failed answer: loading ends, the error
                 // shows, and the rows and cursor stay, so Load more can be tried again.
@@ -449,9 +454,26 @@ export const TableView = onDemand(
                     return;
                 }
                 // A later page carries only its own rows' names and no groups or totals:
-                // keep the first page's, add the names, and take the new cursor.
-                setRows((before) =>
-                    cursor && before
+                // keep the first page's, add the names, and take the new cursor. Rows the
+                // person's edits answered since the read began, and cells with an edit still
+                // out, keep what is on screen: the read can't undo them.
+                setRows((before) => {
+                    const onScreen = new Map((before?.rows ?? []).map((r) => [r.key, r]));
+                    const rowsRead = read.rows.map((r) => {
+                        const now = onScreen.get(r.key);
+                        if (now && (answeredAt.current.get(r.key) ?? 0) > since) {
+                            return { ...now, group: r.group };
+                        }
+                        const values = { ...r.values };
+                        for (const [cell, out] of cellsOut.current) {
+                            const [key, field] = cell.split('\n') as [string, string];
+                            if (key === r.key) {
+                                values[field] = out.to;
+                            }
+                        }
+                        return { ...r, values };
+                    });
+                    return cursor && before
                         ? {
                               page: {
                                   ...before.page,
@@ -460,10 +482,10 @@ export const TableView = onDemand(
                                   users: { ...before.page.users, ...read.users },
                                   files: { ...before.page.files, ...read.files },
                               },
-                              rows: [...before.rows, ...read.rows],
+                              rows: [...before.rows, ...rowsRead],
                           }
-                        : { page: read, rows: read.rows },
-                );
+                        : { page: read, rows: rowsRead };
+                });
             },
             [routes, fail],
         );
@@ -783,6 +805,7 @@ export const TableView = onDemand(
 
         /** A row as the server sent it, in place of every copy on screen; cells with an edit still out keep it. */
         const applyRow = (row: ViewRow, extra?: Pick<RowWritten, 'users' | 'files'>) => {
+            answeredAt.current.set(row.key, ++writeSeq.current);
             // What the server holds now is what a cell with edits still out falls back to.
             for (const [id, out] of cellsOut.current) {
                 const [key, field] = id.split('\n') as [string, string];

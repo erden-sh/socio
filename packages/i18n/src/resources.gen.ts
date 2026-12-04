@@ -2526,8 +2526,9 @@ export interface EnglishResources {
             add: 'Add row';
             added: 'Row added.';
             already: 'This row was already added.';
-            offline: 'Could not reach the server. Try again: the row is never added twice.';
+            offline: 'Could not reach the server. Try again: the same values are sent, so the row is never added twice.';
             failed: 'Could not add the row.';
+            retry: 'Try again';
         };
         export: {
             open: 'Export CSV';

@@ -104,7 +104,24 @@ export function ValueInput({
                 <fieldset
                     className="grid max-h-48 gap-1 overflow-y-auto rounded-md border bg-background p-2"
                     aria-describedby={common['aria-describedby']}
-                    onKeyDown={onKeyDown}
+                    onKeyDown={(event) => {
+                        // Up and Down move between the choices (Space checks one); Tab leaves.
+                        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                            const boxes = [
+                                ...event.currentTarget.querySelectorAll<HTMLInputElement>('input:not(:disabled)'),
+                            ];
+                            const at = boxes.indexOf(event.target as HTMLInputElement);
+                            const next =
+                                boxes[
+                                    Math.max(0, Math.min(boxes.length - 1, at + (event.key === 'ArrowDown' ? 1 : -1)))
+                                ];
+                            event.preventDefault();
+                            event.stopPropagation();
+                            next?.focus();
+                            return;
+                        }
+                        onKeyDown?.(event);
+                    }}
                 >
                     <legend className="sr-only">{label}</legend>
                     {!choices.length && (

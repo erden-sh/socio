@@ -556,7 +556,7 @@ it('adds a row with its required fields and one create id, sent again unchanged 
     click(button('Add row', form)!);
     await until(() => !!form.querySelector('[role="alert"]'), 'the failure');
     expect(form.querySelector('[role="alert"]')!.textContent).toContain('the row is never added twice');
-    click(button('Add row', form)!);
+    click(button('Try again', form)!);
     await until(() => !!form.querySelector('[data-part="value-problem"]'), 'the problem');
     expect(form.querySelector('[data-field="stage"] [data-part="value-problem"]')!.textContent).toBe(
         'Not an option of "Stage".',
@@ -790,4 +790,87 @@ it('shows the value the server stands by when every edit still out is refused', 
         ['B', 'C'],
     ]);
     expect(cellAt('0:0').textContent).toBe('Deal 1');
+});
+
+it('moves through a multi-select’s choices with the arrow keys before saving', async () => {
+    const tags = field('tags', {
+        kind: 'multi_select',
+        fallback: 'json',
+        settings: {
+            options: [
+                { id: 'a', label: 'Alpha', color: 'blue' },
+                { id: 'b', label: 'Beta', color: 'green' },
+            ],
+        },
+    });
+    stubRoutes();
+    replies[`POST ${ROWS}/views/v1/rows`] = [
+        { status: 200, body: { ...page([row(1, { tags: ['a'] })]), fields: [tags] } },
+    ];
+    replies[`PATCH ${rowPath(1)}`] = [{ status: 200, body: written(row(1, { tags: ['a', 'b'] })) }];
+    render(<TableView datasetId="d1" table="deals" />);
+    await until(() => !!host.querySelector('tbody tr[data-key]'), 'rows');
+    act(() => cellAt('0:0').focus());
+    key(cellAt('0:0'), 'Enter');
+    const boxes = [...host.querySelectorAll<HTMLInputElement>('[data-slot="cell-editor"] input[type="checkbox"]')];
+    expect(document.activeElement).toBe(boxes[0]);
+    key(boxes[0]!, 'ArrowDown');
+    expect(document.activeElement).toBe(boxes[1]);
+    // Space checks the focused box (as a click does).
+    click(document.activeElement!);
+    key(document.activeElement!, 'Enter');
+    await until(() => patches().length === 1, 'the edit');
+    expect(patches()[0]!.body).toMatchObject({ field: 'tags', from: ['a'], to: ['a', 'b'] });
+});
+
+it('never lets a rows read undo an edit: one still out stays shown, one answered since the read began stays saved', async () => {
+    await openView();
+    // An edit still out, and a read that comes meanwhile with the old value.
+    let release!: () => void;
+    held[`PATCH ${rowPath(1)}`] = new Promise((resolve) => (release = resolve));
+    replies[`PATCH ${rowPath(1)}`] = [{ status: 200, body: written(row(1, { title: 'Mine' })) }];
+    act(() => cellAt('0:0').focus());
+    key(cellAt('0:0'), 'Enter');
+    type(editor()!, 'Mine');
+    key(editor()!, 'Enter');
+    render(<TableView datasetId="d1" table="deals" refreshed={1} />);
+    await until(() => calls.filter((c) => c.path === `${ROWS}/views/v1/rows`).length === 2, 'the read');
+    await settle();
+    expect(cellAt('0:0').textContent).toBe('Mine');
+    delete held[`PATCH ${rowPath(1)}`];
+    release();
+    await until(() => !cellAt('0:0').hasAttribute('aria-busy'), 'the answer');
+
+    // A read that began before an edit's answer, and comes after it, with the old value.
+    let reading!: () => void;
+    held[`POST ${ROWS}/views/v1/rows`] = new Promise((resolve) => (reading = resolve));
+    render(<TableView datasetId="d1" table="deals" refreshed={2} />);
+    await until(() => calls.filter((c) => c.path === `${ROWS}/views/v1/rows`).length === 3, 'the slow read');
+    replies[`PATCH ${rowPath(2)}`] = [{ status: 200, body: written(row(2, { title: 'Saved' })) }];
+    act(() => cellAt('1:0').focus());
+    key(cellAt('1:0'), 'Enter');
+    type(editor()!, 'Saved');
+    key(editor()!, 'Enter');
+    await until(() => patches().length === 2 && !cellAt('1:0').hasAttribute('aria-busy'), 'saved');
+    delete held[`POST ${ROWS}/views/v1/rows`];
+    reading();
+    await settle();
+    await settle();
+    expect(cellAt('1:0').textContent).toBe('Saved');
+});
+
+it('sends a new row’s values unchanged after a try whose answer never came, the form locked meanwhile', async () => {
+    await openView();
+    const form = await openForm();
+    type(form.querySelector<HTMLInputElement>('[aria-label="Id (required)"]')!, 'k7');
+    type(form.querySelector<HTMLInputElement>('[aria-label="Title (required)"]')!, 'First try');
+    replies[`POST ${ROWS}/rows`] = ['offline', { status: 200, body: written(row(7, { title: 'First try' })) }];
+    click(button('Add row', form)!);
+    await until(() => !!button('Try again', form), 'the retry');
+    expect(form.querySelector('fieldset')!.disabled).toBe(true);
+    click(button('Try again', form)!);
+    await until(() => !document.querySelector('[data-slot="new-row"]'), 'closed');
+    const sent = calls.filter((c) => c.method === 'POST' && c.path === `${ROWS}/rows`).map((c) => c.body);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toEqual(sent[0]);
 });
