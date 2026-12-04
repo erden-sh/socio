@@ -15,6 +15,7 @@
         "paths": {
             "@/*": ["./src/*"],
             "@socio/plugin-ui": ["../plugin-ui/src/index.ts"],
+            "@socio/plugin-ui/blocks": ["../plugin-ui/src/blocks/index.ts"],
             "@socio/shared/*": ["../shared/src/*.ts"],
             "@socio/i18n": ["../i18n/src/index.ts"],
             "@socio/i18n/route-namespaces.json": ["../i18n/src/route-namespaces.json"],

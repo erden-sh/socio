@@ -1,14 +1,13 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 
-import type { CellValue } from '@socio/shared/data-types';
+import { DatasetViewChart } from '@socio/plugin-ui/blocks';
 import type { ViewDisplay, ViewQueryResult } from '@socio/shared/dataset-view';
 
-import { SeriesChart } from '../components/charts/SeriesChart';
 import { formatCell } from '../modules/dataspace/format';
 
 /**
  * How an embedded dataset view draws a query result: a paged table
- * or a single-series bar or line chart (`SeriesChart`).
+ * or a single-series bar or line chart (`DatasetViewChart`, `@socio/plugin-ui`).
  */
 export function DatasetViewDisplay({
     result,
@@ -35,7 +34,7 @@ export function DatasetViewDisplay({
             {display === 'table' ? (
                 <ViewTable result={result} label={title || 'Dataset view'} />
             ) : (
-                <ViewChart result={result} kind={display} x={x} y={y} label={title || 'Dataset view'} />
+                <DatasetViewChart result={result} kind={display} x={x} y={y} label={title || 'Dataset view'} />
             )}
             {result.truncated && (
                 <p className="dataset-view-note" data-slot="view-truncated">
@@ -108,69 +107,4 @@ function ViewTable({ result, label }: { result: Pick<ViewQueryResult, 'columns' 
             )}
         </div>
     );
-}
-
-/** A cell as a chart value: numbers, and text that is a number. */
-export function chartNumber(value: CellValue): number | null {
-    if (typeof value === 'number') {
-        return Number.isFinite(value) ? value : null;
-    }
-    if (typeof value === 'boolean') {
-        return value ? 1 : 0;
-    }
-    if (typeof value === 'string' && value.trim() !== '') {
-        const n = Number(value);
-        return Number.isFinite(n) ? n : null;
-    }
-    return null;
-}
-
-function ViewChart({
-    result,
-    kind,
-    x,
-    y,
-    label,
-}: {
-    result: Pick<ViewQueryResult, 'columns' | 'rows'>;
-    kind: 'bar' | 'line';
-    x?: string;
-    y?: string;
-    label: string;
-}) {
-    const { columns, rows } = result;
-    const xi = x ? columns.indexOf(x) : 0;
-    const yi = y
-        ? columns.indexOf(y)
-        : columns.findIndex((_, index) => index !== xi && rows.some((row) => chartNumber(row[index]) !== null));
-    const points = useMemo(
-        () =>
-            xi < 0 || yi < 0
-                ? []
-                : rows.map((row) => ({
-                      label: formatCell(row[xi]),
-                      value: chartNumber(row[yi]),
-                  })),
-        [rows, xi, yi],
-    );
-    if (xi < 0 || yi < 0) {
-        return (
-            <p className="dataset-view-state" data-state="error" role="alert">
-                {xi < 0
-                    ? `The query has no column “${x}” for the chart’s x axis.`
-                    : y
-                      ? `The query has no column “${y}” for the chart’s values.`
-                      : 'The query has no column of numbers to chart.'}{' '}
-                It returns {columns.join(', ')}.
-            </p>
-        );
-    }
-    if (!points.some((point) => point.value !== null)) {
-        return (
-            <p className="dataset-view-state" data-state="error" role="alert">
-                Column “{columns[yi]}” has no numbers to chart.
-            </p>
-        );
-    }
-    return <SeriesChart points={points} kind={kind} label={label} xName={columns[xi]!} yName={columns[yi]!} />;
 }

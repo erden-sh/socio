@@ -114,3 +114,44 @@ it.each(workspacePalettes)('ships both schemes of %s with usable text, controls 
         }
     }
 });
+
+// Data blocks (CB-452): the series colors and the comparison's outline stand out from the
+// cards at 3:1 (marks), and each status ink reads at 4.5:1 on its own tint
+// and on the cards, in every palette, light and dark. Both sets are Socio's
+// own, after Erden UI's, so they are read from globals.css.
+const globals = readFileSync(new URL('../src/globals.css', import.meta.url), 'utf8');
+const socioTokens = (dark: boolean) => {
+    const selector = dark ? ':root.dark,\n:root[data-theme].dark {' : ':root,\n:root[data-theme] {';
+    const tokens: Record<string, string> = {};
+    let at = globals.indexOf(selector);
+    while (at >= 0) {
+        const body = globals.slice(at + selector.length, globals.indexOf('}', at));
+        for (const [, name, value] of body.matchAll(/--([\w-]+):\s*([^;]+)/g)) {
+            tokens[name!] = value!.trim();
+        }
+        at = globals.indexOf(selector, at + 1);
+    }
+    return tokens;
+};
+
+it.each(['socio', ...workspacePalettes])('keeps chart and status colors readable on the cards of %s', (id) => {
+    for (const scheme of ['light', 'dark'] as const) {
+        const own =
+            id === 'socio'
+                ? themes[scheme]
+                : { ...themes[scheme], ...palette(`:root[data-theme=${id}]${scheme === 'dark' ? '.dark' : ''}`) };
+        const tokens = { ...own, ...socioTokens(scheme === 'dark') };
+        const card = color(tokens, 'card');
+        for (const series of ['chart-1', 'chart-2', 'chart-3', 'chart-4', 'chart-5']) {
+            expect(contrast(color(tokens, series), card), `${scheme} ${series}`).toBeGreaterThanOrEqual(3);
+        }
+        for (const status of ['passed', 'warning', 'failed', 'info']) {
+            const ink = color(tokens, `status-${status}`);
+            expect(
+                contrast(ink, color(tokens, `status-${status}-tint`)),
+                `${scheme} ${status} tint`,
+            ).toBeGreaterThanOrEqual(4.5);
+            expect(contrast(ink, card), `${scheme} ${status} on card`).toBeGreaterThanOrEqual(4.5);
+        }
+    }
+});

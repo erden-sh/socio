@@ -1,6 +1,7 @@
 import { useState } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
+import { SeriesChart } from '@socio/plugin-ui/blocks';
 import { formatNumber } from '@socio/shared/locale';
 import {
     OPS_ACTIVITY_TILES,
@@ -11,7 +12,6 @@ import {
     type OpsSocioRow,
 } from '@socio/shared/operations/operations-activity';
 
-import { SeriesChart } from '../../components/charts/SeriesChart';
 import { InfiniteList } from '../../components/infinite-list/InfiniteList';
 import { useCursorList } from '../../components/infinite-list/use-cursor-list';
 

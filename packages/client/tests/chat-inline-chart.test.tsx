@@ -4,9 +4,9 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, expect, it } from 'vitest';
 
+import { SeriesChart } from '@socio/plugin-ui/blocks';
 import { formatInlineChart } from '@socio/shared/inline-chart';
 
-import { SeriesChart } from '../src/components/charts/SeriesChart';
 import { Markdown } from '../src/modules/chat/ChatMarkdown';
 import { ChatTranscript } from '../src/modules/chat/ChatTranscript';
 

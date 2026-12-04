@@ -1,0 +1,29 @@
+{
+    "state": {
+        "loading": "Loading…",
+        "error": "Couldn’t load this block",
+        "error_figure": "Couldn’t load this figure",
+        "retry": "Try again",
+        "no-access": "You don’t have access to {{source}}",
+        "empty": "Nothing to show for this period",
+        "truncated_one": "Showing the first {{count, number}} row. Totals count every row.",
+        "truncated_other": "Showing the first {{count, number}} rows. Totals count every row."
+    },
+    "mark": {
+        "partial": "Partial",
+        "unverified": "Unverified"
+    },
+    "chart": {
+        "total": "Total",
+        "versus": "{{change}} vs {{label}}",
+        "compared": "Gray marks are {{label}}.",
+        "show-as": "Show as",
+        "view": "Chart",
+        "view_chart": "Chart",
+        "view_table": "Table",
+        "legend": "Legend",
+        "partial": "* {{label}} is partial",
+        "partial-days_one": "* {{label}} is partial ({{done, number}} of {{count, number}} day)",
+        "partial-days_other": "* {{label}} is partial ({{done, number}} of {{count, number}} days)"
+    }
+}

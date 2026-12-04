@@ -6,10 +6,10 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import { niceTicks } from '@socio/shared/dashboards/scale';
 import type { DatasetView } from '@socio/shared/data-types';
 import { VIEW_NO_ACCESS, type ViewQueryResult } from '@socio/shared/dataset-view';
 
-import { niceTicks } from '../src/components/charts/scale';
 import RichEditor from '../src/modules/pages/editor/RichEditor';
 import { blocks } from '../src/modules/pages/editor/slash-commands';
 import { DatasetViewDisplay } from '../src/views/DatasetViewDisplay';

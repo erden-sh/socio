@@ -68,6 +68,35 @@
     --chart-5: #707076;
 }
 
+/*
+ * Status colors for data blocks (passed, warning, failed, info), apart
+ * from the series colors and always with an icon and a word. Each ink is
+ * 4.5:1 or more on its own tint and on the cards; dark has its own values,
+ * not an inversion.
+ */
+:root,
+:root[data-theme] {
+    --status-passed: #1d7a4f;
+    --status-passed-tint: #e8f4ee;
+    --status-warning: #8a5a00;
+    --status-warning-tint: #fbf3e2;
+    --status-failed: #b2453a;
+    --status-failed-tint: #fbecea;
+    --status-info: #3a5bb8;
+    --status-info-tint: #edf1fb;
+}
+:root.dark,
+:root[data-theme].dark {
+    --status-passed: #5cc98a;
+    --status-passed-tint: #16281f;
+    --status-warning: #e0b04a;
+    --status-warning-tint: #2a2416;
+    --status-failed: #ef7d70;
+    --status-failed-tint: #2e1b19;
+    --status-info: #95a5e6;
+    --status-info-tint: #1b1f2e;
+}
+
 @theme inline {
     /* The system stack style.css already uses; no web fonts are loaded. */
     --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;

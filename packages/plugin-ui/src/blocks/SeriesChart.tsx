@@ -1,0 +1,652 @@
+import { useEffect, useId, useRef, useState, type CSSProperties } from 'react';
+
+import { useTranslation } from '@socio/i18n/react';
+import type { ChartModel } from '@socio/shared/dashboards/blocks';
+import { BLOCK_STEPS, barPath, niceTicks, PAGE_STEPS } from '@socio/shared/dashboards/scale';
+import { numberFormat } from '@socio/shared/locale';
+import type { OpsBucket } from '@socio/shared/operations/operations';
+
+import { PatternDefs, seriesFill, seriesStroke, lineDash } from './patterns';
+
+import { useInlinedOrOnDemand } from '@/i18n/on-demand';
+import './series-chart.css';
+
+/** One point: its label on the x axis and in the readout, and its value. */
+export interface ChartPoint {
+    label: string;
+    /** Null leaves a gap (no bar; the line breaks). */
+    value: number | null;
+}
+
+const compact = numberFormat({
+    notation: 'compact',
+    maximumFractionDigits: 1,
+});
+const full = numberFormat({ maximumFractionDigits: 4 });
+const shorten = (text: string, max = 14) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
+
+/** The single-series chart of a page's dataset view, a chat and Operations. */
+interface PointsProps {
+    points: readonly ChartPoint[];
+    kind: 'bar' | 'line';
+    /** What the chart is, for its accessible name. */
+    label: string;
+    /** What the axes are, for its description ("total by month"). */
+    xName?: string;
+    /** The x axis as a time bucket, named in the reader's language (instead of `xName`). */
+    xBucket?: OpsBucket;
+    yName: string;
+    /** Long labels in a narrow chat stay inside the chart's width. */
+    boundedTooltip?: boolean;
+    /** Inline data keeps exact readouts and nonzero small axis labels. */
+    exactNumbers?: boolean;
+    model?: undefined;
+}
+
+/** A dashboard block's chart: several series, stacked or side by side, with a comparison. */
+interface ModelProps {
+    model: ChartModel;
+    kind: 'bar' | 'line';
+    label: string;
+    /** The one-sentence description screen readers hear after the label. */
+    summary: string;
+    /** Bars of each column on top of each other (the default) or side by side. */
+    stacked?: boolean;
+    /** A value in full (tooltip, end label) and on the axis. */
+    formatValue: (value: number) => string;
+    formatTick: (value: number) => string;
+    /** The tooltip's words, in the reader's language. */
+    words: TooltipWords;
+    points?: undefined;
+}
+
+export interface TooltipWords {
+    total: string;
+    partial: string;
+    unverified: string;
+    /** "+6.3% vs last year", for a column's total against its comparison. */
+    versus: (current: number, previous: number) => string | null;
+}
+
+/**
+ * A bar or line chart in plain SVG, no chart library; light and dark
+ * come from the theme's chart tokens. It fills its box's width; pointer
+ * and arrow keys move a readout along the columns.
+ *
+ * With `points` it draws one series: a page's dataset view, a chat's
+ * chart and the Operations dashboard. Its own words (the description,
+ * the readout's "No value") are `charts`'s: inlined by the Operations
+ * pages, loaded on demand elsewhere; until they are in, its accessible
+ * name is the label alone.
+ *
+ * With `model` it draws a dashboard block's chart (CB-452): up to six
+ * series, each with its color and fill pattern (stacked bars always
+ * patterned), a comparison window in gray, the partial period hatched,
+ * a tooltip that lists every figure of the column, a live region that
+ * reads it out, and a minimum width per column that scrolls sideways.
+ */
+export function SeriesChart(props: PointsProps | ModelProps) {
+    const { t } = useTranslation(['charts']);
+    const worded = useInlinedOrOnDemand(['charts']);
+    const id = useId().replace(/:/g, '');
+    const box = useRef<HTMLDivElement>(null);
+    const [width, setWidth] = useState(640);
+    const [active, setActive] = useState<number | null>(null);
+    useEffect(() => {
+        const element = box.current;
+        if (!element || typeof ResizeObserver === 'undefined') {
+            return;
+        }
+        const observer = new ResizeObserver(([entry]) => {
+            const next = Math.round(entry.contentRect.width);
+            if (next > 0) {
+                setWidth(next);
+            }
+        });
+        observer.observe(element);
+        return () => observer.disconnect();
+    }, []);
+
+    const block = props.model !== undefined;
+    // Keyboard moves keep the focused column in view when the chart scrolls.
+    useEffect(() => {
+        const element = box.current;
+        if (!block || active === null || !element || element.scrollWidth <= element.clientWidth) {
+            return;
+        }
+        const at = cx(active);
+        if (at < element.scrollLeft + 24 || at > element.scrollLeft + element.clientWidth - 24) {
+            element.scrollLeft = at - element.clientWidth / 2;
+        }
+        // oxlint-disable-next-line react/exhaustive-deps -- cx follows the render; only a move scrolls.
+    }, [active, block]);
+    const { kind } = props;
+    const exact = !block && props.exactNumbers;
+    // Each column's values, bottom of a stack first, and the comparison.
+    const series = block ? props.model.series : [{ label: props.yName, values: props.points.map((p) => p.value) }];
+    const comparison = block ? props.model.comparison : undefined;
+    const labels = block ? props.model.labels : props.points.map((point) => point.label);
+    const partial = block ? props.model.partial : [];
+    const count = labels.length;
+    const stacked = block && kind === 'bar' && props.stacked !== false && series.length > 1;
+
+    const formatTick = block
+        ? props.formatTick
+        : exact
+          ? (value: number) => {
+                const rounded = Number(value.toPrecision(4));
+                return rounded !== 0 && Math.abs(rounded) < 0.001 ? rounded.toExponential() : String(rounded);
+            }
+          : (value: number) => compact.format(value);
+    const formatReadout = exact ? (value: number) => String(value) : (value: number) => full.format(value);
+    const formatRange = exact ? (value: number) => String(value) : (value: number) => compact.format(value);
+
+    // The extent the axis covers: stacks sum their positive and negative parts apart.
+    const extent: number[] = [];
+    for (let i = 0; i < count; i++) {
+        if (stacked) {
+            let up = 0;
+            let down = 0;
+            for (const s of series) {
+                const v = s.values[i] ?? 0;
+                if (v >= 0) {
+                    up += v;
+                } else {
+                    down += v;
+                }
+            }
+            extent.push(up, down);
+        } else {
+            for (const s of series) {
+                const v = s.values[i];
+                if (v !== null && v !== undefined) {
+                    extent.push(v);
+                }
+            }
+        }
+        const c = comparison?.values[i];
+        if (c !== null && c !== undefined) {
+            extent.push(c);
+        }
+    }
+    const values = series.flatMap((s) => s.values).filter((value): value is number => value !== null);
+
+    const height = block ? 260 : 240;
+    const margin = { top: 12, right: block && kind === 'line' ? 56 : 16, bottom: 30, left: 52 };
+    // A block keeps 44px per column and scrolls sideways rather than squeeze its labels.
+    const drawn = block ? Math.max(width, margin.left + margin.right + count * 44) : width;
+    const inner = {
+        w: Math.max(40, drawn - margin.left - margin.right),
+        h: height - margin.top - margin.bottom,
+    };
+    const ticks = niceTicks(Math.min(0, ...extent), Math.max(0, ...extent), 4, block ? BLOCK_STEPS : PAGE_STEPS);
+    const lo = ticks[0];
+    const hi = ticks[ticks.length - 1];
+    const sy = (v: number) => margin.top + inner.h - ((v - lo) / (hi - lo || 1)) * inner.h;
+    const band = inner.w / Math.max(1, count);
+    const cx = (i: number) =>
+        kind === 'bar'
+            ? margin.left + band * (i + 0.5)
+            : margin.left + (count === 1 ? inner.w / 2 : (inner.w * i) / (count - 1));
+    const groups = stacked ? 1 : series.length;
+    const barWidth = block
+        ? Math.max(2, Math.min(comparison || groups > 1 ? 18 : 26, (band * 0.72) / (groups + (comparison ? 1 : 0))))
+        : Math.max(1, Math.min(24, band - 2));
+    // A block's labels get the room their longest needs (11px text, about 6.5px a character).
+    const labelRoom = block
+        ? Math.max(44, Math.max(0, ...labels.map((text) => shorten(text).length + 1)) * 6.5 + 12)
+        : 72;
+    const every = Math.max(1, Math.ceil(count / Math.floor(inner.w / labelRoom)));
+    const zero = sy(0);
+
+    /** A series' line, broken where a value is missing; the partial last step apart. */
+    const linePath = (points: readonly (number | null)[], skipPartial: boolean) => {
+        const segments: string[] = [];
+        let open = false;
+        points.forEach((value, i) => {
+            if (value === null || value === undefined || (skipPartial && partial[i] && i > 0)) {
+                open = false;
+                return;
+            }
+            segments.push(`${open ? 'L' : 'M'}${cx(i).toFixed(1)},${sy(value).toFixed(1)}`);
+            open = true;
+        });
+        return segments.join('');
+    };
+    /** The wash under a lone series' line, across its gaps. */
+    const areaPath = (points: readonly (number | null)[]) => {
+        const at = points.flatMap((value, i) => (value === null || value === undefined ? [] : [[cx(i), sy(value)]]));
+        if (at.length < 2) {
+            return '';
+        }
+        const edge = at.map(([px, py]) => `L${px!.toFixed(1)},${py!.toFixed(1)}`).join('');
+        return `M${at[0]![0]!.toFixed(1)},${zero}${edge}L${at.at(-1)![0]!.toFixed(1)},${zero}Z`;
+    };
+    const pick = (clientX: number, rect: DOMRect) => {
+        const px = ((clientX - rect.left) / rect.width) * drawn;
+        const i =
+            kind === 'bar'
+                ? Math.floor((px - margin.left) / band)
+                : Math.round(((px - margin.left) / inner.w) * Math.max(1, count - 1));
+        setActive(Math.max(0, Math.min(count - 1, i)));
+    };
+    const step = (key: string) => {
+        if (key === 'Home' || key === 'End') {
+            setActive(key === 'Home' ? 0 : count - 1);
+            return;
+        }
+        const by = key === 'ArrowRight' ? 1 : -1;
+        setActive((current) => Math.max(0, Math.min(count - 1, (current ?? (by > 0 ? -1 : count)) + by)));
+    };
+
+    const x = block ? '' : props.xBucket ? t('charts:bucket', { context: props.xBucket }) : (props.xName ?? '');
+    const name = block
+        ? `${props.label}: ${props.summary}`
+        : worded
+          ? t('charts:described', {
+                label: props.label,
+                summary: values.length
+                    ? t('charts:summary', {
+                          context: kind,
+                          count,
+                          y: props.yName,
+                          x,
+                          min: formatRange(Math.min(...values)),
+                          max: formatRange(Math.max(...values)),
+                      })
+                    : t('charts:empty', { context: kind, y: props.yName, x }),
+            })
+          : props.label;
+
+    const svg = (
+        <svg
+            role="img"
+            aria-label={name}
+            tabIndex={0}
+            width={block ? drawn : '100%'}
+            height={height}
+            viewBox={`0 0 ${drawn} ${height}`}
+            data-chart={kind}
+            onPointerMove={(event) => pick(event.clientX, event.currentTarget.getBoundingClientRect())}
+            onPointerLeave={() => setActive(null)}
+            onBlur={() => setActive(null)}
+            onKeyDown={(event) => {
+                if (block && event.key === 'Escape') {
+                    setActive(null);
+                    return;
+                }
+                const keys = block ? ['ArrowRight', 'ArrowLeft', 'Home', 'End'] : ['ArrowRight', 'ArrowLeft'];
+                if (!keys.includes(event.key)) {
+                    return;
+                }
+                event.preventDefault();
+                step(event.key);
+            }}
+        >
+            {block && <PatternDefs id={id} />}
+            {block && active !== null && kind === 'bar' && (
+                <rect
+                    className="hover-band"
+                    x={margin.left + band * active}
+                    y={margin.top}
+                    width={band}
+                    height={inner.h}
+                />
+            )}
+            <g className="grid">
+                {ticks.map((tick) => (
+                    <g key={tick}>
+                        <line x1={margin.left} x2={margin.left + inner.w} y1={sy(tick)} y2={sy(tick)} />
+                        <text x={margin.left - 8} y={sy(tick)} dy="0.32em" textAnchor="end">
+                            {formatTick(tick)}
+                        </text>
+                    </g>
+                ))}
+            </g>
+            <g className="x-labels">
+                {labels.map((text, i) =>
+                    i % every ? null : (
+                        <text
+                            key={i}
+                            x={cx(i)}
+                            y={height - 10}
+                            // A line's end points sit on the plot's edges: keep their
+                            // labels inside it.
+                            textAnchor={
+                                kind === 'line' && count > 1 && i === 0
+                                    ? 'start'
+                                    : kind === 'line' && count > 1 && i === count - 1
+                                      ? 'end'
+                                      : 'middle'
+                            }
+                        >
+                            {shorten(text) + (partial[i] ? '*' : '')}
+                        </text>
+                    ),
+                )}
+            </g>
+            {kind === 'bar' ? (
+                <g className="marks">
+                    {block
+                        ? labels.map((_, i) => {
+                              const center = cx(i);
+                              const slots = groups + (comparison ? 1 : 0);
+                              const left = center - (slots * barWidth + (slots - 1) * 2) / 2;
+                              const marks = [];
+                              let up = 0;
+                              let down = 0;
+                              const top = stacked
+                                  ? series.reduce((last, s, si) => ((s.values[i] ?? 0) > 0 ? si : last), -1)
+                                  : -1;
+                              const bottom = stacked
+                                  ? series.reduce((last, s, si) => ((s.values[i] ?? 0) < 0 ? si : last), -1)
+                                  : -1;
+                              for (const [si, s] of series.entries()) {
+                                  const v = s.values[i];
+                                  if (v === null || v === undefined || v === 0) {
+                                      continue;
+                                  }
+                                  const bx = stacked ? left : left + si * (barWidth + 2);
+                                  let d: string;
+                                  if (stacked) {
+                                      const from = v > 0 ? up : down;
+                                      const to = from + v;
+                                      // A 2px gap in the surface's color between stacked segments.
+                                      const gap = from !== 0 ? (v > 0 ? -2 : 2) : 0;
+                                      const y0 = sy(from) + gap;
+                                      d =
+                                          si === top || si === bottom
+                                              ? barPath(bx, y0, sy(to), barWidth, 2)
+                                              : `M${bx},${y0}V${sy(to)}H${bx + barWidth}V${y0}Z`;
+                                      if (v > 0) {
+                                          up = to;
+                                      } else {
+                                          down = to;
+                                      }
+                                  } else {
+                                      d = barPath(bx, zero, sy(v), barWidth, 2);
+                                  }
+                                  marks.push(
+                                      <path key={si} d={d} style={{ fill: seriesFill(id, si) }} data-series={si} />,
+                                  );
+                                  if (partial[i]) {
+                                      marks.push(
+                                          <path
+                                              key={`${si}-p`}
+                                              d={d}
+                                              className="partial"
+                                              style={{ fill: `url(#${id}-partial)` }}
+                                          />,
+                                      );
+                                  }
+                              }
+                              const c = comparison?.values[i];
+                              if (c !== null && c !== undefined && c !== 0) {
+                                  marks.push(
+                                      <path
+                                          key="c"
+                                          className="comparison"
+                                          // Inset by half the outline, so it stays inside the bar's width.
+                                          d={barPath(
+                                              left + groups * (barWidth + 2) + 0.75,
+                                              zero,
+                                              sy(c) + (c > 0 ? 0.75 : -0.75),
+                                              barWidth - 1.5,
+                                              2,
+                                          )}
+                                      />,
+                                  );
+                              }
+                              return (
+                                  <g key={i} data-column={i}>
+                                      {marks}
+                                  </g>
+                              );
+                          })
+                        : series[0]!.values.map((value, i) =>
+                              value === null ? null : (
+                                  <path
+                                      key={i}
+                                      data-active={i === active || undefined}
+                                      d={barPath(cx(i) - barWidth / 2, zero, sy(value), barWidth)}
+                                  />
+                              ),
+                          )}
+                </g>
+            ) : (
+                <g className="marks">
+                    {active !== null && (
+                        <line
+                            className="crosshair"
+                            x1={cx(active)}
+                            x2={cx(active)}
+                            y1={margin.top}
+                            y2={margin.top + inner.h}
+                        />
+                    )}
+                    {comparison && <path className="line comparison" d={linePath(comparison.values, false)} />}
+                    {block && series.length === 1 && (
+                        <path className="wash" d={areaPath(series[0]!.values)} style={{ fill: seriesStroke(0) }} />
+                    )}
+                    {series.map((s, si) => (
+                        <g key={si}>
+                            <path
+                                className="line"
+                                d={linePath(s.values, block)}
+                                style={block ? { stroke: seriesStroke(si), strokeDasharray: lineDash(si) } : undefined}
+                            />
+                            {block &&
+                                s.values.map((value, i) => {
+                                    const previous = s.values[i - 1];
+                                    return partial[i] && i > 0 && value !== null && previous != null ? (
+                                        <path
+                                            key={i}
+                                            className="line partial"
+                                            d={`M${cx(i - 1)},${sy(previous)}L${cx(i)},${sy(value)}`}
+                                            style={{ stroke: seriesStroke(si) }}
+                                        />
+                                    ) : null;
+                                })}
+                        </g>
+                    ))}
+                    {block
+                        ? series.map((s, si) => {
+                              const last = s.values.findLastIndex((value) => value !== null);
+                              const value = s.values[last];
+                              return last < 0 || value === null || value === undefined ? null : (
+                                  <g key={si} className="end">
+                                      <circle cx={cx(last)} cy={sy(value)} r={3.5} style={{ fill: seriesStroke(si) }} />
+                                      {si === 0 && (
+                                          <text x={cx(last) + 8} y={sy(value)} dy="0.32em" className="end-label">
+                                              {props.formatValue(value)}
+                                          </text>
+                                      )}
+                                  </g>
+                              );
+                          })
+                        : series[0]!.values.map((value, i) =>
+                              value === null || (i !== active && count > 24) ? null : (
+                                  <circle key={i} cx={cx(i)} cy={sy(value)} r={i === active ? 5 : 4} />
+                              ),
+                          )}
+                    {block &&
+                        active !== null &&
+                        series.map((s, si) => {
+                            const value = s.values[active];
+                            return value === null || value === undefined ? null : (
+                                <circle
+                                    key={si}
+                                    className="focus"
+                                    cx={cx(active)}
+                                    cy={sy(value)}
+                                    r={5}
+                                    style={{ fill: seriesStroke(si) }}
+                                />
+                            );
+                        })}
+                </g>
+            )}
+            {zero > margin.top && zero < margin.top + inner.h + 0.5 && (
+                <line className="baseline" x1={margin.left} x2={margin.left + inner.w} y1={zero} y2={zero} />
+            )}
+        </svg>
+    );
+
+    if (block) {
+        return (
+            <div className="series-chart" data-variant="block" ref={box} role="group" aria-label={props.label}>
+                <div className="series-chart-scroll" style={{ width: drawn }}>
+                    {svg}
+                    {active !== null && (
+                        <BlockTooltip
+                            model={props.model}
+                            index={active}
+                            stacked={stacked}
+                            words={props.words}
+                            formatValue={props.formatValue}
+                            style={
+                                cx(active) < drawn * 0.6
+                                    ? { left: cx(active) + 14, top: margin.top }
+                                    : { right: drawn - cx(active) + 14, top: margin.top }
+                            }
+                        />
+                    )}
+                </div>
+                <div className="sr-only" aria-live="polite">
+                    {active !== null ? tooltipText(props.model, active, stacked, props.words, props.formatValue) : ''}
+                </div>
+            </div>
+        );
+    }
+
+    const shown = active !== null ? props.points[active] : undefined;
+    const tooltipWidth = Math.max(1, Math.min(288, width - 16));
+    const tooltipX = shown
+        ? props.boundedTooltip
+            ? Math.max(tooltipWidth / 2, Math.min(width - tooltipWidth / 2, cx(active!)))
+            : cx(active!)
+        : 0;
+    return (
+        <div className="series-chart" ref={box}>
+            {svg}
+            {shown && (
+                <div
+                    className="series-chart-tooltip"
+                    role="status"
+                    style={{
+                        left: `${(tooltipX / width) * 100}%`,
+                        ...(props.boundedTooltip
+                            ? ({
+                                  maxWidth: `${tooltipWidth}px`,
+                                  whiteSpace: 'normal',
+                                  overflowWrap: 'anywhere',
+                              } as const)
+                            : {}),
+                        top: `${shown.value === null ? margin.top : sy(shown.value)}px`,
+                    }}
+                >
+                    <strong>{shown.value === null ? t('charts:no-value') : formatReadout(shown.value)}</strong>
+                    <span>{shown.label}</span>
+                </div>
+            )}
+        </div>
+    );
+}
+
+interface TooltipRow {
+    key: string;
+    label: string;
+    value: string;
+    slot: number | 'comparison' | 'total';
+}
+
+/** A column's figures, top of the stack first, then the comparison and the total. */
+function tooltipRows(
+    model: ChartModel,
+    index: number,
+    stacked: boolean,
+    words: TooltipWords,
+    format: (value: number) => string,
+) {
+    const rows: TooltipRow[] = [];
+    const order = model.series.map((s, si) => ({ s, si }));
+    for (const { s, si } of stacked ? order.reverse() : order) {
+        const value = s.values[index];
+        rows.push({ key: `s${si}`, label: s.label, value: value == null ? '—' : format(value), slot: si });
+    }
+    const previous = model.comparison?.values[index] ?? null;
+    if (model.comparison) {
+        rows.push({
+            key: 'c',
+            label: model.comparison.label,
+            value: previous === null ? '—' : format(previous),
+            slot: 'comparison',
+        });
+    }
+    const present = model.series.map((s) => s.values[index]).filter((v): v is number => v !== null && v !== undefined);
+    const total = present.length ? present.reduce((sum, v) => sum + v, 0) : null;
+    if (model.series.length > 1 && total !== null) {
+        rows.push({ key: 't', label: words.total, value: format(total), slot: 'total' });
+    }
+    const versus = total !== null && previous !== null ? words.versus(total, previous) : null;
+    return { rows, versus };
+}
+
+function tooltipText(
+    model: ChartModel,
+    index: number,
+    stacked: boolean,
+    words: TooltipWords,
+    format: (value: number) => string,
+) {
+    const { rows, versus } = tooltipRows(model, index, stacked, words, format);
+    const marks = [model.partial[index] ? words.partial : '', model.unverified[index] ? words.unverified : ''];
+    return [
+        [model.titles[index], ...marks].filter(Boolean).join(', '),
+        ...rows.map((row) => `${row.label} ${row.value}`),
+        versus ?? '',
+    ]
+        .filter(Boolean)
+        .join('. ');
+}
+
+function BlockTooltip({
+    model,
+    index,
+    stacked,
+    words,
+    formatValue,
+    style,
+}: {
+    model: ChartModel;
+    index: number;
+    stacked: boolean;
+    words: TooltipWords;
+    formatValue: (value: number) => string;
+    style: CSSProperties;
+}) {
+    const { rows, versus } = tooltipRows(model, index, stacked, words, formatValue);
+    return (
+        <div className="series-chart-tip" aria-hidden="true" style={style}>
+            <div className="tip-title">
+                <span>{model.titles[index]}</span>
+                {model.partial[index] && <span className="tip-mark">{words.partial}</span>}
+                {model.unverified[index] && <span className="tip-mark">{words.unverified}</span>}
+            </div>
+            {rows.map((row) => (
+                <div key={row.key} className="tip-row" data-total={row.slot === 'total' || undefined}>
+                    <i
+                        style={
+                            row.slot === 'total'
+                                ? undefined
+                                : { background: row.slot === 'comparison' ? 'var(--chart-5)' : seriesStroke(row.slot) }
+                        }
+                    />
+                    <span>{row.label}</span>
+                    <b>{row.value}</b>
+                </div>
+            ))}
+            {versus && <div className="tip-versus">{versus}</div>}
+        </div>
+    );
+}

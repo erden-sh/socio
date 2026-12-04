@@ -14,5 +14,11 @@
     "bucket_day": "day",
     "bucket_week": "week",
     "bucket_month": "month",
-    "no-value": "No value"
+    "no-value": "No value",
+    "view": {
+        "no-x": "The query has no column “{{column}}” for the chart’s x axis. It returns {{columns}}.",
+        "no-y": "The query has no column “{{column}}” for the chart’s values. It returns {{columns}}.",
+        "no-numbers": "The query has no column of numbers to chart. It returns {{columns}}.",
+        "not-numbers": "Column “{{column}}” has no numbers to chart."
+    }
 }

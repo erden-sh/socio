@@ -164,7 +164,7 @@
                 "packages/client/src/components/app-sidebar.tsx",
                 "packages/client/src/components/nav-user.tsx",
                 "packages/client/src/components/confirm-delete.tsx",
-                "packages/client/src/components/charts/SeriesChart.tsx",
+                "packages/plugin-ui/src/blocks/**",
                 "packages/client/src/components/infinite-list/InfiniteList.tsx",
                 "packages/client/src/views/ChatViews.tsx",
                 "packages/client/src/views/NotFound.tsx",

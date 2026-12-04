@@ -1,0 +1,79 @@
+import { describe, expect, it } from 'vitest';
+
+import { bucketLabel, chartModel, formatFigure, partialDays } from '@socio/shared/dashboards/blocks';
+import { revenueByWeek, salesByMonth } from '@socio/shared/dashboards/fixtures';
+import { BLOCK_STEPS, niceTicks } from '@socio/shared/dashboards/scale';
+
+// The headless half of dashboard blocks (CB-452): figures and chart
+// series from a query's result, the same for every client.
+
+describe('scale', () => {
+    it('keeps the pages’ steps and gives blocks 2.5 as well', () => {
+        expect(niceTicks(0, 160)).toEqual([0, 50, 100, 150, 200]);
+        expect(niceTicks(0, 9, 4, BLOCK_STEPS)).toEqual([0, 2.5, 5, 7.5, 10]);
+        expect(niceTicks(0, 142_600, 4, BLOCK_STEPS)).toEqual([0, 50_000, 100_000, 150_000]);
+        expect(niceTicks(-5_000, 15_000, 4, BLOCK_STEPS)).toEqual([-5_000, 0, 5_000, 10_000, 15_000]);
+    });
+});
+
+describe('figures', () => {
+    it('formats by kind: whole currency over 1,000 and whole amounts, cents otherwise, minor units, short axes', () => {
+        const usd = { kind: 'currency', currency: 'USD' } as const;
+        expect(formatFigure(159_630.25, usd)).toBe('$159,630');
+        expect(formatFigure(12, usd)).toBe('$12');
+        expect(formatFigure(77.91, usd)).toBe('$77.91');
+        expect(formatFigure(7_791, { ...usd, minorUnits: true })).toBe('$77.91');
+        expect(formatFigure(50_000, usd, 'short')).toBe('$50K');
+        expect(formatFigure(0.718, { kind: 'percent' })).toBe('71.8%');
+        expect(formatFigure(18_204, { kind: 'number' })).toBe('18,204');
+        expect(formatFigure(null, usd)).toBe('');
+    });
+
+    it('labels buckets short on the axis and in full in the tooltip', () => {
+        expect(bucketLabel('2026-11-01', 'month', 'short')).toBe('Nov');
+        expect(bucketLabel('2026-11-01', 'month', 'full')).toBe('Nov 2026');
+        expect(bucketLabel('2026-11-15', 'week', 'full')).toBe('Nov 15, 2026');
+        expect(bucketLabel('West', undefined, 'full')).toBe('West');
+    });
+
+    it('says how far a partial bucket has run', () => {
+        expect(partialDays('2026-12-01', '2026-12-02', 'month')).toEqual({ done: 2, total: 31 });
+        expect(partialDays('2026-11-29', '2026-12-02', 'week')).toEqual({ done: 4, total: 7 });
+        expect(partialDays('2026-10-01', '2026-12-02', 'quarter')).toEqual({ done: 63, total: 92 });
+        expect(partialDays('2024-01-01', '2024-12-31', 'year')).toEqual({ done: 366, total: 366 });
+        expect(partialDays('2026-12-02', '2026-12-02', 'day')).toBeNull();
+    });
+});
+
+describe('charts', () => {
+    it('builds series, the comparison and the partial marks from a result', () => {
+        const model = chartModel(salesByMonth, {
+            x: 'month',
+            bucket: 'month',
+            series: [
+                { column: 'online', label: 'Online' },
+                { column: 'in_store', label: 'In store' },
+            ],
+            comparison: { column: 'net:previous_year', label: 'Last year' },
+        });
+        expect(model.labels.slice(0, 2)).toEqual(['Jan', 'Feb']);
+        expect(model.series.map((s) => s.values[10])).toEqual([63_800, 49_700]);
+        expect(model.comparison?.values[10]).toBe(134_200);
+        expect(model.partial.lastIndexOf(true)).toBe(11);
+        expect(model.partial.indexOf(true)).toBe(11);
+        expect(model.column?.currency).toBe('USD');
+    });
+
+    it('marks the partial bucket of the series’ own window', () => {
+        const model = chartModel(revenueByWeek, {
+            x: 'week',
+            series: [{ column: 'revenue:this_quarter', label: 'This quarter' }],
+        });
+        expect(model.partial.filter(Boolean)).toHaveLength(1);
+        const other = chartModel(revenueByWeek, {
+            x: 'week',
+            series: [{ column: 'revenue:previous_quarter', label: 'Previous quarter' }],
+        });
+        expect(other.partial.some(Boolean)).toBe(false);
+    });
+});

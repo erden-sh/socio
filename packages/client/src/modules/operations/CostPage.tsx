@@ -1,6 +1,7 @@
 import { useState } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
+import { SeriesChart } from '@socio/plugin-ui/blocks';
 import { formatNumber } from '@socio/shared/locale';
 import type {
     OpsCostRow,
@@ -9,8 +10,6 @@ import type {
     OpsRoomCost,
     PricingBackend,
 } from '@socio/shared/operations/operations-cost';
-
-import { SeriesChart } from '../../components/charts/SeriesChart';
 
 import { formatUsd, perMillion, useFormatPerM, usePricing } from './cost-format';
 import { CostPools, PriceSyncStatus, Prices } from './CostAdmin';

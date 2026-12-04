@@ -11,6 +11,8 @@ export default defineConfig({
         alias: {
             '@': fileURLToPath(new URL('../../packages/client/src', import.meta.url)),
             '@socio/shared': fileURLToPath(new URL('../../packages/shared/src', import.meta.url)),
+            // The data blocks page (blocks.html) reads its words from the dictionaries' source.
+            '@socio/i18n': fileURLToPath(new URL('../../packages/i18n/src', import.meta.url)),
         },
     },
 });

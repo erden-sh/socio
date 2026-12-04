@@ -415,3 +415,50 @@ body {
         gap: 0.35rem;
     }
 }
+
+/* Data blocks (blocks.html): the dashboards' layout, rows of blocks 16px apart. */
+.blocks-gallery {
+    max-width: 1240px;
+    margin: 0 auto;
+    padding: 24px 32px 48px;
+    background: var(--background);
+    color: var(--foreground);
+}
+.blocks-toolbar {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    margin-bottom: 8px;
+    font-size: 13px;
+}
+.blocks-toolbar h1 {
+    margin: 0 auto 0 0;
+    font-size: 22px;
+    font-weight: 600;
+}
+.blocks-section {
+    display: grid;
+    gap: 16px;
+    padding: 16px 0 32px;
+}
+.blocks-section > h2 {
+    margin: 0;
+    color: var(--muted-foreground);
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+}
+.blocks-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+}
+@media (max-width: 760px) {
+    .blocks-gallery {
+        padding: 16px;
+    }
+    .blocks-row {
+        grid-template-columns: 1fr;
+    }
+}
