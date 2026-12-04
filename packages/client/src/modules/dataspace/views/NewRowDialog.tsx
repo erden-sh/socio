@@ -1,0 +1,239 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+
+import { useTranslation } from '@socio/i18n/react';
+import { readApiErrorBody } from '@socio/shared/api-error';
+import { specPath } from '@socio/shared/dataset-query/spec';
+import type { FieldDisplay, RowWritten, ViewUser, WriteCell } from '@socio/shared/dataset-views/contract';
+
+import { useErrorText } from '../../../i18n/error-text';
+import { ApiError } from '../../../lib/api';
+
+import { ValueInput, useProblemText } from './CellEditor';
+import {
+    draftOf,
+    editorOf,
+    keyMayBeLeftOut,
+    newCreateId,
+    readDraft,
+    sendRowCreate,
+    type Draft,
+    type DraftProblem,
+} from './row-writes';
+import { viewerTimeZone } from './ViewTable';
+
+import { Button } from '@/components/ui/button';
+import {
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
+} from '@/components/ui/dialog';
+
+/** The fields a new row's form asks for: its key (unless the server numbers it) and every field edited here. */
+export function newRowFields(fields: readonly FieldDisplay[], editable: (field: FieldDisplay) => boolean) {
+    return fields.filter((f) => !f.missing && editorOf(f) !== undefined && (f.isKey || editable(f)));
+}
+
+/**
+ * A new row (CB-451, step 9): its key and the fields a person may set, the required ones
+ * marked. Fields left empty take their defaults. Each row the person means has one create id,
+ * made when the form opens and sent again with every try, so a try whose answer was lost and
+ * is sent again adds nothing (the server answers the row it made).
+ */
+export function NewRowDialog({
+    open,
+    datasetId,
+    table,
+    fields,
+    allFields,
+    users,
+    onCreated,
+    onClose,
+}: {
+    open: boolean;
+    datasetId: string;
+    table: string;
+    /** The fields the form asks for (`newRowFields`). */
+    fields: readonly FieldDisplay[];
+    /** Every field of the table, to tell a key the server numbers. */
+    allFields: readonly FieldDisplay[];
+    users: Record<string, ViewUser>;
+    onCreated: (answer: RowWritten, replayed: boolean) => void;
+    onClose: () => void;
+}) {
+    const { t } = useTranslation(['dataspace.views']);
+    const message = useErrorText(['dataspace', 'common']);
+    const problemText = useProblemText();
+    const zone = viewerTimeZone();
+    const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+    const [problems, setProblems] = useState<Record<string, string>>({});
+    const [touched, setTouched] = useState<ReadonlySet<string>>(new Set());
+    const [failure, setFailure] = useState<string>();
+    const [busy, setBusy] = useState(false);
+    // One per row meant: kept through every try until the row is made.
+    const createId = useRef('');
+    useEffect(() => {
+        if (open) {
+            setDrafts(Object.fromEntries(fields.map((f) => [f.field, draftOf(null, f, zone)])));
+            setTouched(new Set());
+            setProblems({});
+            setFailure(undefined);
+            setBusy(false);
+            createId.current = newCreateId();
+        }
+        // Each opening starts a new row; the fields as they are when it opens.
+        // oxlint-disable-next-line react-hooks/exhaustive-deps -- reset only when the form opens
+    }, [open]);
+
+    const optionalKey = (field: FieldDisplay) => keyMayBeLeftOut(field, allFields);
+    const required = (field: FieldDisplay) => (field.isKey && !optionalKey(field)) || field.required;
+
+    const submit = async (event: FormEvent) => {
+        event.preventDefault();
+        if (busy) {
+            return;
+        }
+        const values: Record<string, WriteCell> = {};
+        const found: Record<string, DraftProblem> = {};
+        for (const field of fields) {
+            const draft = drafts[field.field] ?? draftOf(null, field, zone);
+            // A box never touched is left to its default, as an empty value is.
+            const empty =
+                draft === '' ||
+                (Array.isArray(draft) && !draft.length) ||
+                (draft === false && !touched.has(field.field));
+            if (empty && !required(field)) {
+                // Left out: its default (or, for a key the server numbers, the next number).
+                continue;
+            }
+            const read = readDraft(draft, field, zone);
+            if (read.ok) {
+                values[field.field] = read.value;
+            } else {
+                found[field.field] = read.problem;
+            }
+        }
+        if (Object.keys(found).length) {
+            setProblems(
+                Object.fromEntries(Object.entries(found).map(([name, problem]) => [name, problemText(problem)!])),
+            );
+            setFailure(undefined);
+            return;
+        }
+        setBusy(true);
+        setProblems({});
+        setFailure(undefined);
+        const outcome = await sendRowCreate(datasetId, table, values, createId.current);
+        setBusy(false);
+        switch (outcome.kind) {
+            case 'created':
+                onCreated(outcome.answer, outcome.replayed);
+                return;
+            case 'invalid': {
+                // Each problem beside its field, in the server's words; the rest above the buttons.
+                const byPath = new Map(fields.map((f) => [specPath(['values', f.field]), f.field]));
+                const mine: Record<string, string> = {};
+                const rest: string[] = [];
+                for (const problem of outcome.problems) {
+                    const name = byPath.get(problem.path);
+                    if (name) {
+                        mine[name] = problem.message;
+                    } else {
+                        rest.push(problem.message);
+                    }
+                }
+                setProblems(mine);
+                setFailure(rest.length ? rest.join(' ') : undefined);
+                return;
+            }
+            case 'offline':
+                // The same create id goes with the next try: a row that was made isn't made twice.
+                setFailure(t('dataspace.views:new-row.offline'));
+                return;
+            case 'refused': {
+                const body = readApiErrorBody(outcome.body);
+                if (body?.code === 'row_gone') {
+                    // The row this id made was deleted since: a next try makes a new one.
+                    createId.current = newCreateId();
+                }
+                setFailure(
+                    message(
+                        body
+                            ? new ApiError(
+                                  body.error,
+                                  outcome.status,
+                                  body.code,
+                                  body.params,
+                                  body.paramsRejected === true,
+                              )
+                            : undefined,
+                        t('dataspace.views:new-row.failed'),
+                    ),
+                );
+            }
+        }
+    };
+
+    return (
+        <Dialog open={open} onOpenChange={(next) => !next && !busy && onClose()}>
+            <DialogContent data-slot="new-row" className="sm:max-w-lg">
+                <form className="grid gap-4" noValidate onSubmit={(event) => void submit(event)}>
+                    <DialogHeader>
+                        <DialogTitle>{t('dataspace.views:new-row.title')}</DialogTitle>
+                        <DialogDescription>{t('dataspace.views:new-row.description')}</DialogDescription>
+                    </DialogHeader>
+                    <fieldset
+                        disabled={busy}
+                        aria-busy={busy || undefined}
+                        className="grid max-h-[60vh] gap-3 overflow-y-auto"
+                    >
+                        {fields.map((field) => (
+                            <div key={field.field} className="grid gap-1 text-sm" data-field={field.field}>
+                                <span aria-hidden className="font-medium">
+                                    {field.label}
+                                    {required(field) && <span className="text-destructive"> *</span>}
+                                </span>
+                                <ValueInput
+                                    field={field}
+                                    draft={drafts[field.field] ?? draftOf(null, field, zone)}
+                                    users={users}
+                                    label={
+                                        required(field)
+                                            ? t('dataspace.views:new-row.required-label', { field: field.label })
+                                            : field.label
+                                    }
+                                    problem={problems[field.field]}
+                                    onDraft={(next) => {
+                                        setDrafts((before) => ({ ...before, [field.field]: next }));
+                                        setTouched((before) => new Set(before).add(field.field));
+                                        setProblems(({ [field.field]: _gone, ...rest }) => rest);
+                                    }}
+                                />
+                                {optionalKey(field) && (
+                                    <span className="text-xs text-muted-foreground">
+                                        {t('dataspace.views:new-row.numbered')}
+                                    </span>
+                                )}
+                            </div>
+                        ))}
+                    </fieldset>
+                    {failure && (
+                        <p role="alert" className="text-sm text-destructive" data-part="new-row-failure">
+                            {failure}
+                        </p>
+                    )}
+                    <DialogFooter>
+                        <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
+                            {t('dataspace.views:cancel')}
+                        </Button>
+                        <Button type="submit" disabled={busy}>
+                            {t('dataspace.views:new-row.add')}
+                        </Button>
+                    </DialogFooter>
+                </form>
+            </DialogContent>
+        </Dialog>
+    );
+}

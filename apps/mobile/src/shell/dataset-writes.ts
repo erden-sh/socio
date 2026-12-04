@@ -54,6 +54,8 @@ export const REFUSAL_COPY: Readonly<Record<ViewWriteCode | LocalWriteCode, strin
     too_many_rows: 'This view has too many rows to export. Narrow its filter, then export again.',
     file_too_large: 'This file is larger than this dataset takes.',
     unsupported_file: 'Datasets take images (PNG, JPEG, GIF, WebP) and PDFs.',
+    'dataspace.quota_full': 'That didn’t save. Try again.',
+    'dataspace.database_error': 'That didn’t save. Try again.',
     network: 'Couldn’t reach the server. Check your connection and try again.',
     rate_limited: 'Too many at once. Wait a minute, then try again.',
     not_served: 'This server doesn’t take this change yet. Update Socio on the server to make it here.',

@@ -1,0 +1,296 @@
+import { useId, useRef, useState, type KeyboardEvent, type ReactElement } from 'react';
+
+import { useTranslation } from '@socio/i18n/react';
+import type { Cell, FieldDisplay, ViewUser, WriteCell } from '@socio/shared/dataset-views/contract';
+
+import { fieldClass } from '../format';
+
+import { draftOf, editorOf, personChoices, readDraft, unchanged, type Draft, type DraftProblem } from './row-writes';
+import { numberAdornment } from './view-model';
+import { viewerTimeZone } from './ViewTable';
+
+/** The choices of a choice field: a select's options, or the people the view has named. */
+function useChoices(field: FieldDisplay, users: Record<string, ViewUser>, held: readonly string[]) {
+    const { t } = useTranslation(['dataspace.views']);
+    if (field.kind === 'person' || field.kind === 'people') {
+        return personChoices(users, held).map((c) => ({
+            id: c.id,
+            label: c.label ?? t('dataspace.views:cell.unknown-person'),
+            muted: c.muted,
+        }));
+    }
+    const options = (field.settings.options ?? []).map((o) => ({ id: o.id, label: o.label, muted: false }));
+    // An option since removed stays shown while a cell holds it, never offered once dropped.
+    const gone = held
+        .filter((id) => id && !options.some((o) => o.id === id))
+        .map((id) => ({ id, label: t('dataspace.views:cell.unknown-option'), muted: true }));
+    return [...options, ...gone];
+}
+
+/**
+ * The control a field's value is typed in, by its kind, holding the person's draft as typed: a
+ * number's text is never rewritten mid-keystroke (`1.` on the way to `1.05` stays), and only
+ * reads as a value when it is sent. Used in a cell and in the new-row form.
+ */
+export function ValueInput({
+    field,
+    draft,
+    users,
+    label,
+    problem,
+    autoFocus,
+    onDraft,
+    onKeyDown,
+}: {
+    field: FieldDisplay;
+    draft: Draft;
+    users: Record<string, ViewUser>;
+    label: string;
+    problem?: string;
+    autoFocus?: boolean;
+    onDraft: (draft: Draft) => void;
+    onKeyDown?: (event: KeyboardEvent<HTMLElement>) => void;
+}) {
+    const { t } = useTranslation(['dataspace.views']);
+    const unitId = useId();
+    const problemId = useId();
+    const editor = editorOf(field);
+    const held = Array.isArray(draft) ? draft : typeof draft === 'string' ? [draft] : [];
+    const choices = useChoices(field, users, held);
+    const described = [problem ? problemId : '', editor === 'number' && numberAdornment(field) ? unitId : '']
+        .filter(Boolean)
+        .join(' ');
+    const common = {
+        'aria-label': label,
+        'aria-invalid': problem ? true : undefined,
+        'aria-describedby': described || undefined,
+        'aria-required': field.required || undefined,
+        autoFocus,
+        onKeyDown,
+    };
+    let control: ReactElement;
+    switch (editor) {
+        case 'checkbox':
+            control = (
+                <input
+                    type="checkbox"
+                    {...common}
+                    className="size-4 justify-self-start"
+                    checked={draft === true}
+                    onChange={(event) => onDraft(event.target.checked)}
+                />
+            );
+            break;
+        case 'choice':
+            control = (
+                <select
+                    {...common}
+                    className={`${fieldClass} w-full min-w-0`}
+                    value={typeof draft === 'string' ? draft : ''}
+                    onChange={(event) => onDraft(event.target.value)}
+                >
+                    <option value="">{t('dataspace.views:edit.none')}</option>
+                    {choices.map((c) => (
+                        <option key={c.id} value={c.id} disabled={c.muted}>
+                            {c.label}
+                        </option>
+                    ))}
+                </select>
+            );
+            break;
+        case 'choices': {
+            const chosen = Array.isArray(draft) ? draft : [];
+            control = (
+                <fieldset
+                    className="grid max-h-48 gap-1 overflow-y-auto rounded-md border bg-background p-2"
+                    aria-describedby={common['aria-describedby']}
+                    onKeyDown={onKeyDown}
+                >
+                    <legend className="sr-only">{label}</legend>
+                    {!choices.length && (
+                        <span className="text-sm text-muted-foreground">{t('dataspace.views:edit.no-choices')}</span>
+                    )}
+                    {choices.map((c, i) => (
+                        <label key={c.id} className="flex items-center gap-2 text-sm">
+                            <input
+                                type="checkbox"
+                                autoFocus={autoFocus && i === 0}
+                                checked={chosen.includes(c.id)}
+                                // A chosen one no longer offered can be unchosen, never chosen again.
+                                disabled={c.muted && !chosen.includes(c.id)}
+                                onChange={() =>
+                                    onDraft(
+                                        chosen.includes(c.id) ? chosen.filter((id) => id !== c.id) : [...chosen, c.id],
+                                    )
+                                }
+                            />
+                            <span className={c.muted ? 'text-muted-foreground' : undefined}>{c.label}</span>
+                        </label>
+                    ))}
+                </fieldset>
+            );
+            break;
+        }
+        case 'long_text':
+            control = (
+                <textarea
+                    {...common}
+                    className={`${fieldClass} h-auto min-h-16 w-full min-w-0 py-1`}
+                    value={typeof draft === 'string' ? draft : ''}
+                    onChange={(event) => onDraft(event.target.value)}
+                />
+            );
+            break;
+        default: {
+            const type =
+                editor === 'number'
+                    ? 'text'
+                    : editor === 'date'
+                      ? 'date'
+                      : editor === 'datetime'
+                        ? 'datetime-local'
+                        : field.kind === 'email'
+                          ? 'email'
+                          : field.kind === 'url'
+                            ? 'url'
+                            : field.kind === 'phone'
+                              ? 'tel'
+                              : 'text';
+            const input = (
+                <input
+                    type={type}
+                    // Numbers as typed: a text input with a decimal keyboard, so `1.` or `-` stays.
+                    inputMode={editor === 'number' ? 'decimal' : undefined}
+                    {...common}
+                    className={`${fieldClass} w-full min-w-0`}
+                    value={typeof draft === 'string' ? draft : ''}
+                    onChange={(event) => onDraft(event.target.value)}
+                />
+            );
+            const adornment = editor === 'number' ? numberAdornment(field) : undefined;
+            control = adornment ? (
+                <span className="flex min-w-0 items-center gap-1">
+                    <span id={unitId} className="text-sm text-muted-foreground">
+                        {adornment}
+                    </span>
+                    {input}
+                </span>
+            ) : (
+                input
+            );
+        }
+    }
+    return (
+        <span className="grid min-w-0 gap-1">
+            {control}
+            {problem && (
+                <span id={problemId} className="text-xs text-destructive" data-part="value-problem">
+                    {problem}
+                </span>
+            )}
+        </span>
+    );
+}
+
+/** A draft's problem in the person's words. */
+export function useProblemText() {
+    const { t } = useTranslation(['dataspace.views']);
+    return (problem: DraftProblem | undefined) =>
+        problem === undefined ? undefined : t(`dataspace.views:edit.problem.${problem}`);
+}
+
+/** How an edit in a cell ended: sent with the value, or left (Escape, nothing changed), and where focus goes. */
+export type EditEnd = { to?: WriteCell; move?: 'next' | 'previous' };
+
+/**
+ * A cell being edited (CB-451, step 9), spreadsheet style: Enter (Shift+Enter in long text
+ * keeps a new line) saves, Tab and Shift+Tab save and move on, Escape cancels, and leaving
+ * the cell saves. A value that can't be read (a number that isn't one) is told beside it on
+ * Enter or Tab; leaving the cell with it cancels.
+ */
+export function CellEditor({
+    field,
+    value,
+    users,
+    onEnd,
+}: {
+    field: FieldDisplay;
+    value: Cell | undefined;
+    users: Record<string, ViewUser>;
+    onEnd: (end: EditEnd) => void;
+}) {
+    const { t } = useTranslation(['dataspace.views']);
+    const problemText = useProblemText();
+    const zone = viewerTimeZone();
+    const [draft, setDraft] = useState<Draft>(() => draftOf(value, field, zone));
+    const [problem, setProblem] = useState<DraftProblem>();
+    const box = useRef<HTMLDivElement>(null);
+    const ended = useRef(false);
+    const latest = useRef({ draft, onEnd });
+    latest.current = { draft, onEnd };
+
+    /** Ends the edit once: with the value when it reads and changed anything. */
+    const finish = (how: 'save' | 'cancel' | 'leave', move?: EditEnd['move']) => {
+        if (ended.current) {
+            return;
+        }
+        if (how === 'cancel') {
+            ended.current = true;
+            latest.current.onEnd({ move });
+            return;
+        }
+        const read = readDraft(latest.current.draft, field, zone, value);
+        if (!read.ok) {
+            if (how === 'leave') {
+                ended.current = true;
+                latest.current.onEnd({});
+                return;
+            }
+            setProblem(read.problem);
+            return;
+        }
+        ended.current = true;
+        latest.current.onEnd(unchanged(value, read.value, field) ? { move } : { to: read.value, move });
+    };
+    const keyDown = (event: KeyboardEvent<HTMLElement>) => {
+        // The table's own keys (arrows, Home, End) stay in the editor.
+        event.stopPropagation();
+        if (event.key === 'Escape') {
+            event.preventDefault();
+            finish('cancel');
+        } else if (event.key === 'Enter' && !(field.kind === 'long_text' && event.shiftKey)) {
+            event.preventDefault();
+            finish('save');
+        } else if (event.key === 'Tab') {
+            event.preventDefault();
+            finish('save', event.shiftKey ? 'previous' : 'next');
+        }
+    };
+    return (
+        <div
+            ref={box}
+            className="relative min-w-40"
+            data-slot="cell-editor"
+            onBlur={(event) => {
+                // Leaving the cell, not moving within it (a list of choices), saves.
+                if (!box.current?.contains(event.relatedTarget as Node | null)) {
+                    finish('leave');
+                }
+            }}
+        >
+            <ValueInput
+                field={field}
+                draft={draft}
+                users={users}
+                label={t('dataspace.views:edit.label', { field: field.label })}
+                problem={problemText(problem)}
+                autoFocus
+                onDraft={(next) => {
+                    setProblem(undefined);
+                    setDraft(next);
+                }}
+                onKeyDown={keyDown}
+            />
+        </div>
+    );
+}

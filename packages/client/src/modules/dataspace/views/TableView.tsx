@@ -1,4 +1,4 @@
-import { Columns3, Filter, Layers, ArrowUpDown } from 'lucide-react';
+import { ArrowUpDown, Columns3, Download, Filter, Layers, Plus } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { toast } from 'sonner';
 
@@ -14,7 +14,11 @@ import {
     type ViewDraftSaved,
     type ViewListResponse,
     type ViewRowsPage,
+    type FieldDisplay,
+    type RowWritten,
+    type ViewRow,
     type ViewSaved,
+    type WriteCell,
 } from '@socio/shared/dataset-views/contract';
 import type { ViewDefinition } from '@socio/shared/dataset-views/definition';
 import { readViewDefinition } from '@socio/shared/dataset-views/fallback';
@@ -27,11 +31,14 @@ import { postWrite } from '../../../lib/change-channel';
 import { forgetOnSignOut } from '../../../shell/auth-channel';
 import { fieldClass } from '../format';
 
+import { CellConflictDialog, type CellClash } from './CellConflictDialog';
 import { ConflictDialog } from './ConflictDialog';
+import { NewRowDialog, newRowFields } from './NewRowDialog';
+import { cellEditable, fetchExport, rowsWritable, saveFile, sendCellEdit } from './row-writes';
 import { DEFAULT_VIEW, asNewView, fieldEntries, groupField, withGroup, withQuery } from './view-model';
 import { FieldsEditor, FilterEditor, GroupEditor, SortEditor } from './ViewEditors';
 import { ViewSwitcher } from './ViewSwitcher';
-import { ViewTable, viewerTimeZone } from './ViewTable';
+import { ViewTable, cellId, viewerTimeZone, type TableEditing } from './ViewTable';
 
 import { Button } from '@/components/ui/button';
 import {
@@ -248,7 +255,12 @@ function SaveAsNewDialog({
  * draft at once; "Save" (shared views: people who may write the
  * dataset; personal views: their owner) makes it the view, "Save as new
  * view" is for everyone, and a save someone beat shows the difference
- * (decision 3). Cells are read-only. Its words load on demand.
+ * (decision 3). Its words load on demand.
+ *
+ * Rows (step 9), for people who may write a keyed, transactional table no plugin
+ * writes: cells are edited in place (`ViewTable`, `CellEditor`) as a compare-and-set,
+ * shown at once and answered by the row as stored, or by the choice when someone beat
+ * the edit; New row adds one with a create id; Export CSV downloads what the view shows.
  */
 export const TableView = onDemand(
     ['dataspace.views'],
@@ -280,6 +292,24 @@ export const TableView = onDemand(
         const [loading, setLoading] = useState(false);
         const [conflict, setConflict] = useState<ViewConflict>();
         const [savingAs, setSavingAs] = useState(false);
+        // Row writes (step 9): cell edits still out, by cell, each with the value it sent.
+        const cellsOut = useRef(new Map<string, { count: number; to: WriteCell }>());
+        const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
+        // Cell edits someone beat, the first one shown.
+        const [clashes, setClashes] = useState<CellClash[]>([]);
+        const [addingRow, setAddingRow] = useState(false);
+        const [exporting, setExporting] = useState(false);
+        // What a screen reader hears of a row write (saved, beaten): a toast says the failures.
+        const [said, setSaid] = useState('');
+        // Each cell's edits go to the server one after another, in the order they were made.
+        const cellChains = useRef(new Map<string, Promise<void>>());
+        const mounted = useRef(true);
+        useEffect(() => {
+            mounted.current = true;
+            return () => {
+                mounted.current = false;
+            };
+        }, []);
         // A save, a reset or take theirs is out: its answer sets the definition, so no edit
         // is taken meanwhile (it would be wiped by that answer).
         const [busy, setBusy] = useState(false);
@@ -745,6 +775,191 @@ export const TableView = onDemand(
             await open(data.view.id);
         };
 
+        // Row writes ------------------------------------------------------------------
+
+        /** A row as the server sent it, in place of every copy on screen; cells with an edit still out keep it. */
+        const applyRow = (row: ViewRow, extra?: Pick<RowWritten, 'users' | 'files'>) =>
+            setRows((before) => {
+                if (!before) {
+                    return before;
+                }
+                const values = { ...row.values };
+                for (const [id, out] of cellsOut.current) {
+                    const [key, field] = id.split('\n') as [string, string];
+                    if (key === row.key) {
+                        values[field] = out.to;
+                    }
+                }
+                return {
+                    page: extra
+                        ? {
+                              ...before.page,
+                              users: { ...before.page.users, ...extra.users },
+                              files: { ...before.page.files, ...extra.files },
+                          }
+                        : before.page,
+                    rows: before.rows.map((r) => (r.key === row.key ? { ...row, group: r.group, values } : r)),
+                };
+            });
+        /** One cell's value on screen, in every copy of its row. */
+        const showCell = (key: string, field: string, value: WriteCell) =>
+            setRows(
+                (before) =>
+                    before && {
+                        ...before,
+                        rows: before.rows.map((r) =>
+                            r.key === key ? { ...r, values: { ...r.values, [field]: value } } : r,
+                        ),
+                    },
+            );
+        const countOut = (id: string, by: 1 | -1, to?: WriteCell) => {
+            const now = cellsOut.current.get(id);
+            const count = (now?.count ?? 0) + by;
+            if (count > 0) {
+                cellsOut.current.set(id, { count, to: by > 0 ? to! : now!.to });
+            } else {
+                cellsOut.current.delete(id);
+            }
+            setPending(new Set(cellsOut.current.keys()));
+            return count;
+        };
+
+        /**
+         * A cell edit: shown at once, then sent as a compare-and-set from the value the person
+         * read. Written: the row as stored. Beaten: the row as it is now, and the choice. Refused
+         * or unsent: the value read comes back, with why (and, unsent, a try again that sends the
+         * same edit, which the server answers as written if it landed).
+         */
+        const editCell = (key: string, field: FieldDisplay, from: WriteCell, to: WriteCell) => {
+            const id = cellId(key, field.field);
+            const madeIn = session;
+            showCell(key, field.field, to);
+            countOut(id, 1, to);
+            const run = (cellChains.current.get(id) ?? Promise.resolve()).then(async () => {
+                const outcome =
+                    madeIn === session
+                        ? await sendCellEdit(datasetId, table, key, { field: field.field, from, to })
+                        : undefined;
+                if (!mounted.current || !outcome) {
+                    return;
+                }
+                const left = countOut(id, -1);
+                const { t, message } = latest.current;
+                switch (outcome.kind) {
+                    case 'written':
+                        applyRow(outcome.answer.row, outcome.answer);
+                        setSaid(t('dataspace.views:edit.saved', { field: field.label }));
+                        return;
+                    case 'conflict':
+                        applyRow(outcome.conflict.row, outcome.conflict);
+                        setClashes((before) => [...before, { field, mine: to, conflict: outcome.conflict }]);
+                        setSaid(t('dataspace.views:edit.conflict.title'));
+                        return;
+                    case 'offline':
+                        if (!left) {
+                            showCell(key, field.field, from);
+                        }
+                        toast.error(t('dataspace.views:edit.offline', { field: field.label }), {
+                            action: {
+                                label: t('dataspace.views:edit.retry'),
+                                onClick: () => editCell(key, field, from, to),
+                            },
+                        });
+                        return;
+                    case 'refused': {
+                        const why = refusal(outcome.status, outcome.body);
+                        if (why?.code === 'row_gone') {
+                            setRows(
+                                (before) => before && { ...before, rows: before.rows.filter((r) => r.key !== key) },
+                            );
+                        } else if (!left) {
+                            showCell(key, field.field, from);
+                        }
+                        toast.error(message(why, t('dataspace.views:edit.failed', { field: field.label })));
+                    }
+                }
+            });
+            const tail = run.catch(() => undefined);
+            cellChains.current.set(id, tail);
+            void tail.then(() => {
+                if (cellChains.current.get(id) === tail) {
+                    cellChains.current.delete(id);
+                }
+            });
+        };
+
+        const keepMine = () => {
+            const [clash] = clashes;
+            if (!clash) {
+                return;
+            }
+            setClashes((before) => before.slice(1));
+            const current = clash.conflict.current;
+            // Over what the cell holds now: a list or a box as read; a blob is never a cell edited here.
+            editCell(clash.conflict.row.key, clash.field, current as WriteCell, clash.mine);
+        };
+        const keepTheirs = () => setClashes((before) => before.slice(1));
+
+        const rowAdded = (replayed: boolean) => {
+            setAddingRow(false);
+            toast.success(
+                latest.current.t(replayed ? 'dataspace.views:new-row.already' : 'dataspace.views:new-row.added'),
+            );
+            // Read from the top: the view's filter and sort place it (or leave it out).
+            if (viewId) {
+                void readRows(viewId);
+            }
+        };
+
+        /** Exports the view as the person sees it (their draft, once a change still waiting is in). */
+        const exportCsv = async () => {
+            if (!viewId || exporting) {
+                return;
+            }
+            const id = viewId;
+            setExporting(true);
+            try {
+                flushDraft();
+                const queued = viewWrites.get(keyOf(id));
+                if (queued) {
+                    let timer: ReturnType<typeof setTimeout> | undefined;
+                    await Promise.race([
+                        queued,
+                        new Promise((resolve) => (timer = setTimeout(resolve, WRITES_WAIT_MS))),
+                    ]);
+                    clearTimeout(timer);
+                }
+                const { t, message } = latest.current;
+                const outcome = await fetchExport(datasetId, table, id, viewerTimeZone(), `${table}.csv`);
+                if (!mounted.current) {
+                    return;
+                }
+                switch (outcome.kind) {
+                    case 'file':
+                        saveFile(outcome.blob, outcome.name);
+                        setSaid(t('dataspace.views:export.done'));
+                        return;
+                    case 'too_large':
+                        toast.error(
+                            t('dataspace.views:export.too-many', {
+                                rows: outcome.refusal.rows,
+                                limit: outcome.refusal.limit,
+                            }),
+                        );
+                        return;
+                    case 'offline':
+                        toast.error(t('dataspace.views:export.failed'));
+                        return;
+                    case 'refused':
+                        toast.error(message(refusal(outcome.status, outcome.body), t('dataspace.views:export.failed')));
+                }
+            } finally {
+                if (mounted.current) {
+                    setExporting(false);
+                }
+            }
+        };
+
         const reset = () => whileBusy(resetNow, 'dataspace.views:reset-failed');
         const save = (over?: ViewDefinition) => whileBusy(() => saveNow(over), 'dataspace.views:save-failed');
         const takeTheirs = () => whileBusy(takeTheirsNow, 'dataspace.views:reset-failed');
@@ -782,6 +997,40 @@ export const TableView = onDemand(
                 ? t('dataspace.views:default-name')
                 : summary.name
             : '';
+        // Rows take edits and new rows here: the person may write a keyed, transactional table no plugin writes.
+        const writable = rowsWritable(list);
+        const editing: TableEditing | undefined = writable
+            ? {
+                  canEdit: (field) => cellEditable(field, list),
+                  onEdit: (row, field, to) =>
+                      editCell(row.key, field, (row.values[field.field] ?? null) as WriteCell, to),
+                  pending,
+              }
+            : undefined;
+        // A plain key reads as text whatever its column; one whose rows hold numbers is typed
+        // and sent as a number (and, alone, may be left for the server to number).
+        const keyFields = fields.map((f) =>
+            f.isKey &&
+            f.kind === 'id' &&
+            rows?.rows.length &&
+            rows.rows.every((r) => typeof r.values[f.field] === 'number')
+                ? { ...f, fallback: 'number' }
+                : f,
+        );
+        const formFields = newRowFields(
+            keyFields.filter((f) => !f.missing),
+            (field) => cellEditable(field, list),
+        );
+        // Why a person who may write the dataset can't edit its rows here.
+        const readOnlyNote = !list.rights.write
+            ? undefined
+            : list.rights.writtenBy
+              ? t('dataspace.views:edit.written-by', { plugin: list.rights.writtenBy })
+              : list.table.analytical
+                ? t('dataspace.views:edit.analytical')
+                : !list.table.hasKey
+                  ? t('dataspace.views:edit.no-key')
+                  : undefined;
         return (
             <section className="grid gap-3" data-slot="table-view" aria-label={t('dataspace.views:label', { table })}>
                 <ViewSwitcher
@@ -851,6 +1100,30 @@ export const TableView = onDemand(
                                 {t('dataspace.views:save-as-new')}
                             </Button>
                         )}
+                        <span className="ms-auto flex flex-wrap gap-2">
+                            {writable && (
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    data-slot="new-row-button"
+                                    onClick={() => setAddingRow(true)}
+                                >
+                                    <Plus /> {t('dataspace.views:new-row.open')}
+                                </Button>
+                            )}
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                data-slot="export-button"
+                                disabled={exporting}
+                                aria-busy={exporting || undefined}
+                                onClick={() => void exportCsv()}
+                            >
+                                <Download /> {t('dataspace.views:export.open')}
+                            </Button>
+                        </span>
                     </div>
                 )}
                 {dirty && (
@@ -879,6 +1152,11 @@ export const TableView = onDemand(
                         </Button>
                     </div>
                 )}
+                {readOnlyNote && (
+                    <p className="text-sm text-muted-foreground" data-slot="rows-read-only">
+                        {readOnlyNote}
+                    </p>
+                )}
                 {reading?.layoutNote && (
                     <p className="text-sm text-muted-foreground">{t('dataspace.views:newer-layout')}</p>
                 )}
@@ -903,7 +1181,11 @@ export const TableView = onDemand(
                     users={rows?.page.users ?? {}}
                     files={rows?.page.files ?? {}}
                     busy={loading}
+                    editing={editing}
                 />
+                <p className="sr-only" aria-live="polite" data-slot="edit-status">
+                    {said}
+                </p>
                 <div className="flex flex-wrap items-center gap-2 text-sm">
                     <span aria-live="polite" className="text-muted-foreground" data-slot="view-count">
                         {rows
@@ -938,6 +1220,25 @@ export const TableView = onDemand(
                     }}
                     onClose={() => setConflict(undefined)}
                 />
+                <CellConflictDialog
+                    clash={clashes[0]}
+                    users={rows?.page.users ?? {}}
+                    files={rows?.page.files ?? {}}
+                    onKeepMine={keepMine}
+                    onKeepTheirs={keepTheirs}
+                />
+                {writable && (
+                    <NewRowDialog
+                        open={addingRow}
+                        datasetId={datasetId}
+                        table={table}
+                        fields={formFields}
+                        allFields={keyFields}
+                        users={rows?.page.users ?? {}}
+                        onCreated={(_answer, replayed) => rowAdded(replayed)}
+                        onClose={() => setAddingRow(false)}
+                    />
+                )}
                 <SaveAsNewDialog
                     open={savingAs}
                     initialName={t('dataspace.views:copy-name', { name: viewName })}

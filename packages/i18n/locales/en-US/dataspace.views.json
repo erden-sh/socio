@@ -181,5 +181,50 @@
         "keep-mine": "Keep mine",
         "take-theirs": "Take theirs",
         "save-as-new": "Save mine as a new view"
+    },
+    "edit": {
+        "label": "Edit {{field}}",
+        "none": "No value",
+        "no-choices": "Nothing to choose yet.",
+        "empty": "Empty",
+        "saved": "Saved {{field}}.",
+        "offline": "Could not save {{field}}: the server could not be reached.",
+        "retry": "Try again",
+        "failed": "Could not save {{field}}.",
+        "written-by": "Rows of this table are written by {{plugin}}: they are read-only here.",
+        "analytical": "This is an analytical table: its rows are added by imports, not edited here.",
+        "no-key": "This table has no primary key, so its rows are read-only in views.",
+        "problem": {
+            "number": "Type a number.",
+            "date": "Choose a day.",
+            "datetime": "Choose a date and time.",
+            "required": "This can’t be empty."
+        },
+        "conflict": {
+            "title": "Someone changed this cell",
+            "description": "{{field}} changed since you read it. Keep your value, or keep the one there now.",
+            "mine": "Yours",
+            "theirs": "There now",
+            "keep-mine": "Keep mine",
+            "keep-theirs": "Keep theirs"
+        }
+    },
+    "new-row": {
+        "open": "New row",
+        "title": "New row",
+        "description": "Fields left empty take their defaults.",
+        "required-label": "{{field}} (required)",
+        "numbered": "Leave it empty to number the row automatically.",
+        "add": "Add row",
+        "added": "Row added.",
+        "already": "This row was already added.",
+        "offline": "Could not reach the server. Try again: the row is never added twice.",
+        "failed": "Could not add the row."
+    },
+    "export": {
+        "open": "Export CSV",
+        "done": "Export downloaded.",
+        "too-many": "This view has {{rows, number}} rows; an export takes at most {{limit, number}}. Narrow the filter, then export again.",
+        "failed": "Could not export the view."
     }
 }

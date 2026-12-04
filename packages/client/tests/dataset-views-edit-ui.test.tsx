@@ -1,0 +1,686 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { toast } from 'sonner';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+import type {
+    CellConflict,
+    FieldDisplay,
+    RowWritten,
+    ViewDefinitionResponse,
+    ViewListResponse,
+    ViewRow,
+    ViewRowsPage,
+    ViewSummary,
+} from '@socio/shared/dataset-views/contract';
+import type { ViewDefinition } from '@socio/shared/dataset-views/definition';
+
+import {
+    cellEditable,
+    draftOf,
+    editorOf,
+    keyMayBeLeftOut,
+    readDraft,
+    rowsWritable,
+    unchanged,
+} from '../src/modules/dataspace/views/row-writes';
+import { TableView } from '../src/modules/dataspace/views/TableView';
+import { viewerTimeZone } from '../src/modules/dataspace/views/ViewTable';
+
+vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), info: vi.fn() }) }));
+
+// Editing a table view's rows (CB-451, step 9): editors by field kind, the
+// keyboard, the optimistic edit and its compare-and-set conflict, refusals in
+// words, the new-row form with its create id, the CSV export, and the cases
+// where rows stay read-only.
+declare global {
+    var IS_REACT_ACT_ENVIRONMENT: boolean;
+}
+
+const field = (name: string, patch: Partial<FieldDisplay> = {}): FieldDisplay => ({
+    field: name,
+    label: name[0]!.toUpperCase() + name.slice(1),
+    kind: 'text',
+    fallback: 'text',
+    editable: true,
+    required: false,
+    isKey: false,
+    settings: {},
+    ...patch,
+});
+const FIELDS: FieldDisplay[] = [
+    field('id', { kind: 'id', isKey: true, editable: false }),
+    field('title', { required: true }),
+    field('stage', {
+        kind: 'select',
+        settings: {
+            options: [
+                { id: 'open', label: 'Open', color: 'blue' },
+                { id: 'won', label: 'Won', color: 'green' },
+            ],
+        },
+    }),
+    field('amount', { kind: 'currency', fallback: 'number', settings: { currency: 'USD', minorUnits: true } }),
+    field('done', { kind: 'checkbox', fallback: 'number' }),
+    field('owner', { kind: 'person' }),
+];
+const SHOWN = ['title', 'stage', 'amount', 'done', 'owner'];
+const view = (): ViewDefinition => ({
+    schema: 1,
+    id: 'v1',
+    dataset: 'd1',
+    table: 'deals',
+    name: 'Pipeline',
+    layout: 'table',
+    query: {},
+    fields: SHOWN.map((name) => ({ field: name })),
+    options: {},
+    visibility: 'dataset',
+    version: 3,
+});
+const VIEWS: ViewSummary[] = [
+    { id: 'default', name: 'All rows', layout: 'table', visibility: 'dataset', version: 0, hasDraft: false },
+    { id: 'v1', name: 'Pipeline', layout: 'table', visibility: 'dataset', version: 3, hasDraft: false },
+];
+const row = (n: number, values: Partial<ViewRow['values']> = {}): ViewRow => ({
+    key: JSON.stringify(`k${n}`),
+    stamp: `g1.${n}`,
+    values: { id: `k${n}`, title: `Deal ${n}`, stage: 'open', amount: n * 100, done: 0, owner: 'ada', ...values },
+});
+const page = (rows: ViewRow[]): ViewRowsPage => ({
+    schema: 1,
+    viewId: 'v1',
+    viewVersion: 3,
+    draftUsed: false,
+    datasetToken: 'g1.5',
+    fields: FIELDS.filter((f) => SHOWN.includes(f.field)),
+    compact: ['title'],
+    rows,
+    users: {
+        ada: { name: 'Ada', avatar: null, active: true },
+        bob: { name: 'Bob', avatar: null, active: true },
+        zed: { name: 'Zed', avatar: null, active: false },
+    },
+    files: {},
+    next: null,
+    truncated: false,
+    at: 1,
+});
+const written = (r: ViewRow): RowWritten => ({ schema: 1, row: r, users: {}, files: {} });
+
+let root: Root;
+let host: HTMLElement;
+let calls: Array<{ method: string; path: string; search: string; body?: Record<string, unknown> }>;
+type Reply = { status: number; body: unknown; raw?: string; headers?: Record<string, string> } | 'offline';
+let replies: Record<string, Reply[]>;
+
+const ROWS = '/api/data/datasets/d1/tables/deals';
+const rowPath = (n: number) => `${ROWS}/rows/${encodeURIComponent(JSON.stringify(`k${n}`))}`;
+
+function stubRoutes(patch: { list?: Partial<ViewListResponse>; rows?: ViewRow[] } = {}) {
+    calls = [];
+    const list: ViewListResponse = {
+        schema: 1,
+        dataset: { id: 'd1', name: 'Sales', spaceId: 's1', version: 1 },
+        table: { name: 'deals', title: 'deals', hasKey: true, analytical: false },
+        rights: { read: true, write: true, saveShared: true },
+        fields: FIELDS,
+        views: VIEWS,
+        lastUsedViewId: 'v1',
+        ...patch.list,
+    };
+    const definition: ViewDefinitionResponse = { schema: 1, view: view(), skipped: [], fields: FIELDS };
+    replies = {
+        [`GET ${ROWS}/views`]: [{ status: 200, body: list }],
+        [`GET ${ROWS}/views/v1`]: [{ status: 200, body: definition }],
+        [`POST ${ROWS}/views/v1/rows`]: [{ status: 200, body: page(patch.rows ?? [row(1), row(2)]) }],
+    };
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+        const url = new URL(input, 'http://app.test');
+        const method = init?.method ?? 'GET';
+        calls.push({
+            method,
+            path: url.pathname,
+            search: url.search,
+            ...(init?.body ? { body: JSON.parse(String(init.body)) } : {}),
+        });
+        const queue = replies[`${method} ${url.pathname}`];
+        const reply = (queue && queue.length > 1 ? queue.shift() : queue?.[0]) ?? { status: 200, body: { ok: true } };
+        if (reply === 'offline') {
+            throw new TypeError('Failed to fetch');
+        }
+        return new Response(reply.raw ?? JSON.stringify(reply.body), {
+            status: reply.status,
+            headers: reply.headers ?? { 'Content-Type': 'application/json' },
+        });
+    });
+}
+
+beforeEach(() => {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+    vi.mocked(toast.error).mockClear();
+    vi.mocked(toast.success).mockClear();
+});
+afterEach(() => {
+    act(() => root.unmount());
+    host.remove();
+    document.body.innerHTML = '';
+    vi.unstubAllGlobals();
+});
+
+async function until(check: () => boolean, what: string) {
+    for (let i = 0; i < 200; i++) {
+        if (check()) {
+            return;
+        }
+        await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
+    }
+    throw new Error(`Timed out waiting for ${what}: ${document.body.textContent}`);
+}
+const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+const render = (node: React.ReactNode) => act(() => root.render(node));
+const type = (element: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement, value: string) =>
+    act(() => {
+        const proto =
+            element instanceof HTMLSelectElement
+                ? HTMLSelectElement
+                : element instanceof HTMLTextAreaElement
+                  ? HTMLTextAreaElement
+                  : HTMLInputElement;
+        Object.getOwnPropertyDescriptor(proto.prototype, 'value')!.set!.call(element, value);
+        element.dispatchEvent(new Event(element instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
+    });
+const click = (element: Element) => act(() => (element as HTMLElement).click());
+const button = (text: string, within: ParentNode = document) =>
+    [...within.querySelectorAll('button')].find(
+        (item) => item.textContent?.trim() === text || item.getAttribute('aria-label') === text,
+    );
+const key = (element: Element, name: string, init: KeyboardEventInit = {}) =>
+    act(() => {
+        element.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, ...init }));
+    });
+const cellAt = (at: string) => host.querySelector<HTMLElement>(`[data-cell="${at}"]`)!;
+const editor = () =>
+    host.querySelector<HTMLInputElement & HTMLSelectElement>(
+        '[data-slot="cell-editor"] input, [data-slot="cell-editor"] select',
+    );
+const patches = () => calls.filter((c) => c.method === 'PATCH');
+
+async function openView(patch?: Parameters<typeof stubRoutes>[0]) {
+    stubRoutes(patch);
+    render(<TableView datasetId="d1" table="deals" />);
+    await until(() => !!host.querySelector('tbody tr[data-key]'), 'rows');
+}
+
+// The pure parts -----------------------------------------------------------------
+
+it('edits each kind in the units and zone people read, and sends the value stored', () => {
+    const zone = 'America/New_York';
+    const [, title, stage, cents, done, owner] = FIELDS as [FieldDisplay, ...FieldDisplay[]];
+    expect([title, stage, cents, done, owner].map((f) => editorOf(f!))).toEqual([
+        'text',
+        'choice',
+        'number',
+        'checkbox',
+        'choice',
+    ]);
+    expect(editorOf(field('tags', { kind: 'multi_select' }))).toBe('choices');
+    expect(editorOf(field('doc', { kind: 'file' }))).toBeUndefined();
+    expect(editorOf(field('raw', { kind: 'json' }))).toBeUndefined();
+    expect(editorOf(field('later', { kind: 'rating', fallback: 'number' }))).toBeUndefined();
+    // A currency in cents is typed in dollars, as text kept as typed, and sent in cents.
+    expect(draftOf(1250, cents!, zone)).toBe('12.5');
+    expect(readDraft('12.', cents!, zone)).toEqual({ ok: true, value: 1200 });
+    expect(readDraft('12.x', cents!, zone)).toEqual({ ok: false, problem: 'number' });
+    expect(readDraft('', cents!, zone)).toEqual({ ok: true, value: null });
+    expect(readDraft('', title!, zone)).toEqual({ ok: false, problem: 'required' });
+    const percent = field('share', { kind: 'percent', fallback: 'number' });
+    expect(draftOf(0.25, percent, zone)).toBe('25');
+    expect(readDraft('12.5', percent, zone)).toEqual({ ok: true, value: 0.125 });
+    // A datetime cell without an offset is UTC; it is typed in the viewer's zone and sent as UTC.
+    const at = field('at', { kind: 'datetime' });
+    expect(draftOf('2026-01-31 14:30:00', at, zone)).toBe('2026-01-31T09:30');
+    expect(readDraft('2026-01-31T09:30', at, zone)).toEqual({ ok: true, value: '2026-01-31T14:30:00.000Z' });
+    // One stored as milliseconds stays milliseconds.
+    expect(readDraft('2026-01-31T09:30', at, zone, 0)).toEqual({ ok: true, value: Date.UTC(2026, 0, 31, 14, 30) });
+    const day = field('due', { kind: 'date' });
+    expect(draftOf('2026-02-03', day, zone)).toBe('2026-02-03');
+    expect(readDraft('2026-02-30', day, zone)).toEqual({ ok: false, problem: 'date' });
+    // Lists by their ids, in any order; a box by whether it is checked.
+    const tags = field('tags', { kind: 'multi_select' });
+    expect(draftOf('["a","b"]', tags, zone)).toEqual(['a', 'b']);
+    expect(unchanged(['a', 'b'], ['b', 'a'], tags)).toBe(true);
+    expect(unchanged(['a'], ['a', 'b'], tags)).toBe(false);
+    expect(unchanged(1, true, done!)).toBe(true);
+    expect(unchanged(null, false, done!)).toBe(false);
+    expect(unchanged(null, null, title!)).toBe(true);
+    expect(unchanged('', null, stage!)).toBe(true);
+    expect(unchanged('Deal', 'Deal ', title!)).toBe(false);
+});
+
+it('takes edits only where the person may write a keyed, transactional table no plugin writes', () => {
+    const base = {
+        rights: { read: true as const, write: true, saveShared: false },
+        table: { name: 'deals', title: 'deals', hasKey: true, analytical: false },
+    };
+    const title = FIELDS[1]!;
+    expect(rowsWritable(base)).toBe(true);
+    expect(cellEditable(title, base)).toBe(true);
+    expect(cellEditable(FIELDS[0]!, base)).toBe(false);
+    expect(cellEditable({ ...title, kind: 'rating' }, base)).toBe(false);
+    expect(cellEditable({ ...title, editable: false }, base)).toBe(false);
+    for (const read of [
+        { ...base, rights: { ...base.rights, write: false } },
+        { ...base, rights: { ...base.rights, writtenBy: 'Tracker' } },
+        { ...base, table: { ...base.table, hasKey: false } },
+        { ...base, table: { ...base.table, analytical: true } },
+    ]) {
+        expect(rowsWritable(read)).toBe(false);
+        expect(cellEditable(title, read)).toBe(false);
+    }
+    // Only one INTEGER key may be left for the server to number.
+    const id = field('id', { kind: 'id', fallback: 'number', isKey: true, editable: false });
+    expect(keyMayBeLeftOut(id, [id, title])).toBe(true);
+    expect(keyMayBeLeftOut(id, [id, { ...title, isKey: true }])).toBe(false);
+    expect(keyMayBeLeftOut(FIELDS[0]!, FIELDS)).toBe(false);
+});
+
+// In the view ---------------------------------------------------------------------
+
+it('opens a cell with Enter or F2, saves on Enter, Tab and leaving it, and cancels on Escape', async () => {
+    await openView();
+    const first = cellAt('0:0');
+    expect(first.dataset.editable).toBe('true');
+    act(() => first.focus());
+    key(first, 'Enter');
+    expect(editor()!.getAttribute('aria-label')).toBe('Edit Title');
+    expect(document.activeElement).toBe(editor());
+    // Escape cancels: nothing is sent, the cell is as it was and has the focus.
+    type(editor()!, 'Changed');
+    key(editor()!, 'Escape');
+    expect(editor()).toBeNull();
+    expect(cellAt('0:0').textContent).toBe('Deal 1');
+    await settle();
+    expect(document.activeElement).toBe(cellAt('0:0'));
+    expect(patches()).toEqual([]);
+
+    // Enter saves: shown at once, then the row as stored.
+    replies[`PATCH ${rowPath(1)}`] = [{ status: 200, body: written(row(1, { title: 'Big deal' })) }];
+    key(cellAt('0:0'), 'F2');
+    type(editor()!, 'Big deal');
+    key(editor()!, 'Enter');
+    expect(cellAt('0:0').textContent).toBe('Big deal');
+    await until(() => patches().length === 1, 'the edit');
+    expect(patches()[0]).toMatchObject({
+        path: rowPath(1),
+        body: { schema: 1, field: 'title', from: 'Deal 1', to: 'Big deal' },
+    });
+    await until(() => !cellAt('0:0').hasAttribute('aria-busy'), 'the answer');
+    expect(host.querySelector('[data-slot="edit-status"]')!.textContent).toBe('Saved Title.');
+
+    // Tab saves and moves on to the next cell; nothing changed sends nothing.
+    act(() => cellAt('0:0').focus());
+    key(cellAt('0:0'), 'Enter');
+    key(editor()!, 'Tab');
+    await settle();
+    expect(document.activeElement).toBe(cellAt('0:1'));
+    expect(patches()).toHaveLength(1);
+    // Leaving the cell saves what was typed.
+    replies[`PATCH ${rowPath(2)}`] = [{ status: 200, body: written(row(2, { title: 'Deal two' })) }];
+    act(() => cellAt('1:0').focus());
+    key(cellAt('1:0'), 'Enter');
+    type(editor()!, 'Deal two');
+    act(() => cellAt('1:1').focus());
+    await until(() => patches().length === 2, 'the edit on leaving');
+    expect(patches()[1]!.body).toMatchObject({ field: 'title', from: 'Deal 2', to: 'Deal two' });
+});
+
+it('keeps a number as typed, tells one that isn’t, and sends it in the units stored', async () => {
+    await openView();
+    act(() => cellAt('0:2').focus());
+    key(cellAt('0:2'), 'Enter');
+    expect(editor()!.value).toBe('1');
+    type(editor()!, '12.');
+    expect(editor()!.value).toBe('12.');
+    type(editor()!, '12.x');
+    key(editor()!, 'Enter');
+    // Not sent: told beside the input, which stays open.
+    expect(host.querySelector('[data-part="value-problem"]')!.textContent).toBe('Type a number.');
+    expect(editor()!.getAttribute('aria-invalid')).toBe('true');
+    type(editor()!, '12.05');
+    replies[`PATCH ${rowPath(1)}`] = [{ status: 200, body: written(row(1, { amount: 1205 })) }];
+    key(editor()!, 'Enter');
+    await until(() => patches().length === 1, 'the edit');
+    expect(patches()[0]!.body).toMatchObject({ field: 'amount', from: 100, to: 1205 });
+    await until(() => cellAt('0:2').textContent === '$12.05', 'the amount');
+});
+
+it('checks a box at once, and picks an option or an active person from a list', async () => {
+    await openView();
+    replies[`PATCH ${rowPath(1)}`] = [{ status: 200, body: written(row(1, { done: 1 })) }];
+    act(() => cellAt('0:3').focus());
+    key(cellAt('0:3'), ' ');
+    await until(() => patches().length === 1, 'the box');
+    expect(patches()[0]!.body).toMatchObject({ field: 'done', from: 0, to: true });
+    await until(() => cellAt('0:3').textContent === 'Yes', 'checked');
+
+    replies[`PATCH ${rowPath(1)}`] = [{ status: 200, body: written(row(1, { done: 1, stage: 'won' })) }];
+    act(() => cellAt('0:1').focus());
+    key(cellAt('0:1'), 'Enter');
+    expect([...editor()!.options].map((o) => o.textContent)).toEqual(['No value', 'Open', 'Won']);
+    type(editor()!, 'won');
+    key(editor()!, 'Enter');
+    await until(() => patches().length === 2, 'the option');
+    expect(patches()[1]!.body).toMatchObject({ field: 'stage', from: 'open', to: 'won' });
+
+    // A deactivated person is never offered.
+    act(() => cellAt('1:4').focus());
+    key(cellAt('1:4'), 'Enter');
+    const people = [...editor()!.options].map((o) => [o.textContent, o.disabled]);
+    expect(people).toEqual([
+        ['No value', false],
+        ['Ada', false],
+        ['Bob', false],
+    ]);
+    key(editor()!, 'Escape');
+});
+
+it('shows a cell someone changed meanwhile, and keeps mine over it or keeps theirs', async () => {
+    await openView();
+    const theirs = row(1, { title: 'Their deal' });
+    replies[`PATCH ${rowPath(1)}`] = [
+        {
+            status: 409,
+            body: {
+                error: 'Someone changed this cell since you read it. Keep yours or take theirs.',
+                code: 'cell_conflict',
+                field: 'title',
+                current: 'Their deal',
+                row: theirs,
+                users: {},
+                files: {},
+            } satisfies CellConflict,
+        },
+        { status: 200, body: written(row(1, { title: 'My deal' })) },
+    ];
+    act(() => cellAt('0:0').focus());
+    key(cellAt('0:0'), 'Enter');
+    type(editor()!, 'My deal');
+    key(editor()!, 'Enter');
+    await until(() => !!document.querySelector('[data-slot="cell-conflict"]'), 'the conflict');
+    const dialog = document.querySelector('[data-slot="cell-conflict"]')!;
+    expect(dialog.textContent).toContain('Title changed since you read it.');
+    expect(dialog.querySelector('[data-part="mine"]')!.textContent).toBe('My deal');
+    expect(dialog.querySelector('[data-part="theirs"]')!.textContent).toBe('Their deal');
+    // The table shows the cell as it is now while the person chooses.
+    expect(cellAt('0:0').textContent).toBe('Their deal');
+    click(button('Keep mine', dialog)!);
+    await until(() => patches().length === 2, 'keep mine');
+    expect(patches()[1]!.body).toMatchObject({ field: 'title', from: 'Their deal', to: 'My deal' });
+    await until(() => cellAt('0:0').textContent === 'My deal', 'mine kept');
+
+    // Keep theirs sends nothing more.
+    replies[`PATCH ${rowPath(2)}`] = [
+        {
+            status: 409,
+            body: {
+                error: 'Changed.',
+                code: 'cell_conflict',
+                field: 'title',
+                current: 'Theirs 2',
+                row: row(2, { title: 'Theirs 2' }),
+                users: {},
+                files: {},
+            } satisfies CellConflict,
+        },
+    ];
+    act(() => cellAt('1:0').focus());
+    key(cellAt('1:0'), 'Enter');
+    type(editor()!, 'Mine 2');
+    key(editor()!, 'Enter');
+    await until(() => !!document.querySelector('[data-slot="cell-conflict"]'), 'the second conflict');
+    click(button('Keep theirs')!);
+    await until(() => !document.querySelector('[data-slot="cell-conflict"]'), 'closed');
+    expect(patches()).toHaveLength(3);
+    expect(cellAt('1:0').textContent).toBe('Theirs 2');
+});
+
+it('says a refusal in words: a deleted row leaves, a read-only field comes back as it was', async () => {
+    await openView();
+    replies[`PATCH ${rowPath(2)}`] = [{ status: 404, body: { error: 'This row was deleted.', code: 'row_gone' } }];
+    act(() => cellAt('1:0').focus());
+    key(cellAt('1:0'), 'Enter');
+    type(editor()!, 'Gone deal');
+    key(editor()!, 'Enter');
+    await until(() => host.querySelectorAll('tbody tr[data-key]').length === 1, 'the row gone');
+    expect(vi.mocked(toast.error).mock.calls.at(-1)![0]).toBe('This row was deleted.');
+
+    replies[`PATCH ${rowPath(1)}`] = [
+        { status: 403, body: { error: '"Title" can’t be changed in a view.', code: 'read_only' } },
+    ];
+    act(() => cellAt('0:0').focus());
+    key(cellAt('0:0'), 'Enter');
+    type(editor()!, 'Nope');
+    key(editor()!, 'Enter');
+    await until(() => vi.mocked(toast.error).mock.calls.length === 2, 'the refusal');
+    expect(cellAt('0:0').textContent).toBe('Deal 1');
+    expect(vi.mocked(toast.error).mock.calls.at(-1)![0]).toBe('"Title" can’t be changed in a view.');
+});
+
+it('puts an unsent edit back, and tries the same edit again, which a landed one answers as written', async () => {
+    await openView();
+    replies[`PATCH ${rowPath(1)}`] = ['offline', { status: 200, body: written(row(1, { title: 'Again' })) }];
+    act(() => cellAt('0:0').focus());
+    key(cellAt('0:0'), 'Enter');
+    type(editor()!, 'Again');
+    key(editor()!, 'Enter');
+    await until(() => vi.mocked(toast.error).mock.calls.length === 1, 'the failure');
+    expect(cellAt('0:0').textContent).toBe('Deal 1');
+    const [words, options] = vi.mocked(toast.error).mock.calls[0]! as [
+        string,
+        { action: { label: string; onClick: () => void } },
+    ];
+    expect(words).toBe('Could not save Title: the server could not be reached.');
+    expect(options.action.label).toBe('Try again');
+    act(() => options.action.onClick());
+    await until(() => patches().length === 2, 'the retry');
+    expect(patches()[1]!.body).toEqual(patches()[0]!.body);
+    await until(() => cellAt('0:0').textContent === 'Again', 'saved');
+});
+
+it('adds a row with its required fields and one create id, sent again unchanged when the answer was lost', async () => {
+    await openView();
+    click(host.querySelector('[data-slot="new-row-button"]')!);
+    await until(() => !!document.querySelector('[data-slot="new-row"]'), 'the form');
+    const form = document.querySelector('[data-slot="new-row"]')!;
+    const input = (label: string) =>
+        form.querySelector<HTMLInputElement & HTMLSelectElement>(`[aria-label="${label}"]`)!;
+    // The key and the editable fields; the required ones say so.
+    expect([...form.querySelectorAll('[data-field]')].map((el) => el.getAttribute('data-field'))).toEqual([
+        'id',
+        'title',
+        'stage',
+        'amount',
+        'done',
+        'owner',
+    ]);
+    click(button('Add row', form)!);
+    expect(input('Id (required)').getAttribute('aria-invalid')).toBe('true');
+    expect(form.textContent).toContain('This can’t be empty.');
+    expect(calls.filter((c) => c.method === 'POST' && c.path === `${ROWS}/rows`)).toEqual([]);
+
+    type(input('Id (required)'), 'k9');
+    type(input('Title (required)'), 'New deal');
+    type(input('Amount'), '5');
+    replies[`POST ${ROWS}/rows`] = [
+        'offline',
+        {
+            status: 400,
+            body: {
+                error: 'Not an option.',
+                code: 'invalid',
+                problems: [{ path: '$.values.stage', message: 'Not an option of "Stage".' }],
+            },
+        },
+        { status: 200, body: written(row(9, { title: 'New deal' })) },
+    ];
+    click(button('Add row', form)!);
+    await until(() => !!form.querySelector('[role="alert"]'), 'the failure');
+    expect(form.querySelector('[role="alert"]')!.textContent).toContain('the row is never added twice');
+    click(button('Add row', form)!);
+    await until(() => !!form.querySelector('[data-part="value-problem"]'), 'the problem');
+    expect(form.querySelector('[data-field="stage"] [data-part="value-problem"]')!.textContent).toBe(
+        'Not an option of "Stage".',
+    );
+    click(button('Add row', form)!);
+    await until(() => !document.querySelector('[data-slot="new-row"]'), 'the form closed');
+    const sent = calls.filter((c) => c.method === 'POST' && c.path === `${ROWS}/rows`).map((c) => c.body!);
+    expect(sent).toHaveLength(3);
+    // Fields left empty are left out; the same create id with every try.
+    expect(sent[0]).toEqual({
+        schema: 1,
+        values: { id: 'k9', title: 'New deal', amount: 500 },
+        createId: sent[0]!.createId,
+    });
+    expect(sent[0]!.createId).toMatch(/^[A-Za-z0-9_-]{8,64}$/);
+    expect(new Set(sent.map((b) => b.createId)).size).toBe(1);
+    // The answer was a replay (200): the row was already there.
+    expect(vi.mocked(toast.success).mock.calls.at(-1)![0]).toBe('This row was already added.');
+    // The rows are read again from the top.
+    expect(calls.filter((c) => c.path === `${ROWS}/views/v1/rows`).length).toBe(2);
+
+    // The next row is another create id.
+    click(host.querySelector('[data-slot="new-row-button"]')!);
+    await until(() => !!document.querySelector('[data-slot="new-row"]'), 'the form again');
+    const again = document.querySelector('[data-slot="new-row"]')!;
+    type(again.querySelector<HTMLInputElement>('[aria-label="Id (required)"]')!, 'k10');
+    type(again.querySelector<HTMLInputElement>('[aria-label="Title (required)"]')!, 'Next');
+    replies[`POST ${ROWS}/rows`] = [{ status: 201, body: written(row(10)) }];
+    click(button('Add row', again)!);
+    await until(() => calls.filter((c) => c.method === 'POST' && c.path === `${ROWS}/rows`).length === 4, 'next');
+    const last = calls.filter((c) => c.method === 'POST' && c.path === `${ROWS}/rows`).at(-1)!.body!;
+    expect(last.createId).not.toBe(sent[0]!.createId);
+});
+
+it('exports the view as a download, and says how many rows are too many', async () => {
+    const saved: Array<{ name: string; type: string }> = [];
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:csv', revokeObjectURL: () => undefined }));
+    const clicked = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+        this: HTMLAnchorElement,
+    ) {
+        saved.push({ name: this.download, type: this.href });
+    });
+    await openView();
+    replies[`GET ${ROWS}/views/v1/export.csv`] = [
+        {
+            status: 413,
+            body: {
+                error: 'This view has 140,000 rows; export at most 100,000.',
+                code: 'too_many_rows',
+                rows: 140_000,
+                limit: 100_000,
+                params: { rows: 140_000, limit: 100_000 },
+            },
+        },
+        {
+            status: 200,
+            body: null,
+            raw: '﻿Title\r\nDeal 1\r\n',
+            headers: {
+                'Content-Type': 'text/csv; charset=utf-8',
+                'Content-Disposition': `attachment; filename="Pipeline.csv"; filename*=UTF-8''Pipeline.csv`,
+            },
+        },
+    ];
+    const exportButton = host.querySelector<HTMLButtonElement>('[data-slot="export-button"]')!;
+    expect(exportButton.textContent).toContain('Export CSV');
+    click(exportButton);
+    await until(() => vi.mocked(toast.error).mock.calls.length === 1, 'the refusal');
+    expect(vi.mocked(toast.error).mock.calls[0]![0]).toBe(
+        'This view has 140,000 rows; an export takes at most 100,000. Narrow the filter, then export again.',
+    );
+    const asked = calls.find((c) => c.path.endsWith('/export.csv'))!;
+    expect(asked.search).toBe(`?schema=1&timeZone=${encodeURIComponent(viewerTimeZone())}`);
+    click(exportButton);
+    await until(() => saved.length === 1, 'the download');
+    expect(saved[0]).toEqual({ name: 'Pipeline.csv', type: 'blob:csv' });
+    expect(host.querySelector('[data-slot="edit-status"]')!.textContent).toBe('Export downloaded.');
+    clicked.mockRestore();
+});
+
+it('keeps rows read-only for readers, plugin-written, keyless and analytical tables, and says why to writers', async () => {
+    const cases: Array<[Partial<ViewListResponse>, string | null]> = [
+        [{ rights: { read: true, write: false, saveShared: false } }, null],
+        [
+            { rights: { read: true, write: true, saveShared: true, writtenBy: 'Tracker' } },
+            'Rows of this table are written by Tracker: they are read-only here.',
+        ],
+        [
+            { table: { name: 'deals', title: 'deals', hasKey: false, analytical: false } },
+            'This table has no primary key, so its rows are read-only in views.',
+        ],
+        [
+            { table: { name: 'deals', title: 'deals', hasKey: true, analytical: true } },
+            'This is an analytical table: its rows are added by imports, not edited here.',
+        ],
+    ];
+    for (const [list, note] of cases) {
+        await openView({ list });
+        const first = cellAt('0:0');
+        expect(first.hasAttribute('data-editable')).toBe(false);
+        act(() => first.focus());
+        key(first, 'Enter');
+        key(first, 'F2');
+        act(() => first.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+        expect(editor()).toBeNull();
+        expect(host.querySelector('[data-slot="new-row-button"]')).toBeNull();
+        // Anyone who reads the view may export it.
+        expect(host.querySelector('[data-slot="export-button"]')).not.toBeNull();
+        expect(host.querySelector('[data-slot="rows-read-only"]')?.textContent ?? null).toBe(note);
+        expect(patches()).toEqual([]);
+        act(() => root.unmount());
+        root = createRoot(host);
+    }
+});
+
+it('opens a cell by double click', async () => {
+    await openView();
+    act(() => cellAt('0:1').dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+    expect(editor()!.getAttribute('aria-label')).toBe('Edit Stage');
+    key(editor()!, 'Escape');
+    expect(editor()).toBeNull();
+});
+
+it('types a plain key whose rows hold numbers as a number, and leaves a lone one for the server to number', async () => {
+    const numbered = (n: number) => ({ ...row(n), key: String(n), values: { ...row(n).values, id: n } });
+    await openView({ rows: [numbered(1), numbered(2)] });
+    click(host.querySelector('[data-slot="new-row-button"]')!);
+    await until(() => !!document.querySelector('[data-slot="new-row"]'), 'the form');
+    const form = document.querySelector('[data-slot="new-row"]')!;
+    expect(form.querySelector('[data-field="id"]')!.textContent).toContain(
+        'Leave it empty to number the row automatically.',
+    );
+    type(form.querySelector<HTMLInputElement>('[aria-label="Title (required)"]')!, 'Numbered');
+    replies[`POST ${ROWS}/rows`] = [{ status: 201, body: written(numbered(3)) }];
+    click(button('Add row', form)!);
+    await until(() => calls.some((c) => c.method === 'POST' && c.path === `${ROWS}/rows`), 'the row');
+    expect(calls.find((c) => c.method === 'POST' && c.path === `${ROWS}/rows`)!.body!.values).toEqual({
+        title: 'Numbered',
+    });
+    await until(() => !document.querySelector('[data-slot="new-row"]'), 'closed');
+    click(host.querySelector('[data-slot="new-row-button"]')!);
+    await until(() => !!document.querySelector('[data-slot="new-row"]'), 'the form again');
+    const again = document.querySelector('[data-slot="new-row"]')!;
+    type(again.querySelector<HTMLInputElement>('[aria-label="Id"]')!, '42');
+    type(again.querySelector<HTMLInputElement>('[aria-label="Title (required)"]')!, 'Forty-two');
+    click(button('Add row', again)!);
+    await until(() => calls.filter((c) => c.method === 'POST' && c.path === `${ROWS}/rows`).length === 2, 'the second');
+    expect(calls.filter((c) => c.method === 'POST' && c.path === `${ROWS}/rows`)[1]!.body!.values).toEqual({
+        id: 42,
+        title: 'Forty-two',
+    });
+});
