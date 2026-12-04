@@ -1220,6 +1220,14 @@ export const TableView = onDemand(
                   canEdit: (field) => cellEditable(field, list),
                   onEdit: (row, field, to, from) => editCell(row.key, field, from as WriteCell, to),
                   pending,
+                  onUploaded: (uploaded) =>
+                      setRows(
+                          (before) =>
+                              before && {
+                                  ...before,
+                                  page: { ...before.page, files: { ...before.page.files, ...uploaded } },
+                              },
+                      ),
               }
             : undefined;
         // What the rows on screen were read as: their layout and the fields it draws from.
@@ -1462,6 +1470,7 @@ export const TableView = onDemand(
                     />
                 ) : (
                     <ViewTable
+                        datasetId={datasetId}
                         label={rowsLabel}
                         fields={rows?.page.fields ?? []}
                         entries={entries}
@@ -1519,6 +1528,7 @@ export const TableView = onDemand(
                     </div>
                 )}
                 <RowDetail
+                    datasetId={datasetId}
                     row={openRow}
                     title={openRow ? entryTitle(openRow, titleMeta) : ''}
                     fields={rows?.page.fields ?? []}

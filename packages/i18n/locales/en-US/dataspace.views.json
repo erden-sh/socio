@@ -296,5 +296,35 @@
         "spans": "(day {{day, number}} of {{days, number}})",
         "more_one": "{{count, number}} more",
         "more_other": "{{count, number}} more"
+    },
+    "picker": {
+        "placeholder": "Search people…",
+        "chosen": "Chosen for {{label}}",
+        "remove": "Remove {{name}}",
+        "deactivated": "{{name}} (deactivated)",
+        "looking-up": "Looking up…",
+        "searching": "Searching…",
+        "failed": "Could not load people.",
+        "none-found": "No one found.",
+        "found_one": "{{count, number}} person",
+        "found_other": "{{count, number}} people",
+        "more": "Show more people"
+    },
+    "files": {
+        "add": "Add files",
+        "drop": "or drop them here",
+        "none": "No files",
+        "of": "Files of {{field}}",
+        "open": "Open {{name}} ({{type}})",
+        "remove": "Remove {{name}}",
+        "progress": "Uploading {{name}}",
+        "uploading": "Uploading {{name}}…",
+        "uploaded": "Uploaded {{name}}.",
+        "refused": "{{name}} was not added: {{why}}",
+        "too-large": "The file is too large.",
+        "unsupported": "Datasets take PNG, JPEG, GIF and WebP images and PDFs.",
+        "too-many": "Too many uploads at once. Wait a moment and try again.",
+        "offline": "The server could not be reached.",
+        "failed": "The upload failed."
     }
 }

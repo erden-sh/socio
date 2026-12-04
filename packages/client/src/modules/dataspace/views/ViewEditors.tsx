@@ -17,6 +17,7 @@ import type { ViewField } from '@socio/shared/dataset-views/definition';
 
 import { fieldClass } from '../format';
 
+import { PersonPicker } from './PersonPicker';
 import {
     filterFrom,
     filterableFields,
@@ -75,36 +76,45 @@ function ConditionValue({
     const number = NUMBER_KINDS.includes(kind as never) || (kind === 'id' && field.fallback === 'number');
     const date = DATE_KINDS.includes(kind as never);
     const people = kind === 'person' || kind === 'people';
-    // The choices of a select field, or the people the view has shown, and the viewer.
-    const listed: Array<{ id: string; label: string }> =
-        kind === 'select' || kind === 'multi_select'
-            ? (field.settings.options ?? []).map((o) => ({ id: o.id, label: o.label }))
-            : people
-              ? [
-                    { id: ME, label: t('dataspace.views:filter.me') },
-                    ...Object.entries(users).map(([id, user]) => ({ id, label: user.name })),
-                ]
-              : [];
     const toItem = (id: string): string | { $me: true } => (id === ME ? { $me: true } : id);
     const fromItem = (item: unknown) =>
         typeof item === 'object' && item !== null && '$me' in item ? ME : String(item);
-    // What the condition holds is always a choice, even a person no loaded row names (`is_not
-    // Bob`) or an option since removed: shown by a fallback name, never as an empty control.
+    // What the condition holds is always a choice, even an option since removed: shown by a
+    // fallback name, never as an empty control.
     const held = row.value === undefined ? [] : (Array.isArray(row.value) ? row.value : [row.value]).map(fromItem);
-    const choices =
-        listed.length || people
-            ? [
-                  ...listed,
-                  ...[...new Set(held)]
-                      .filter((id) => id !== '' && !listed.some((c) => c.id === id))
-                      .map((id) => ({
-                          id,
-                          label: t(
-                              people ? 'dataspace.views:cell.unknown-person' : 'dataspace.views:cell.unknown-option',
-                          ),
-                      })),
-              ]
-            : listed;
+    const listed: Array<{ id: string; label: string }> =
+        kind === 'select' || kind === 'multi_select'
+            ? (field.settings.options ?? []).map((o) => ({ id: o.id, label: o.label }))
+            : [];
+    const choices = listed.length
+        ? [
+              ...listed,
+              ...[...new Set(held)]
+                  .filter((id) => id !== '' && !listed.some((c) => c.id === id))
+                  .map((id) => ({ id, label: t('dataspace.views:cell.unknown-option') })),
+          ]
+        : listed;
+    // People are picked from the workspace's directory, the viewer first.
+    if (people && (shape === 'list' || shape === 'one')) {
+        return (
+            <PersonPicker
+                multiple={shape === 'list'}
+                value={[...new Set(held)].filter((id) => id !== '')}
+                users={users}
+                label={label}
+                extra={[{ id: ME, label: t('dataspace.views:filter.me') }]}
+                onChange={(ids) =>
+                    set(
+                        !ids.length
+                            ? undefined
+                            : shape === 'list'
+                              ? (ids.map(toItem) as FilterValue)
+                              : (toItem(ids[0]!) as FilterValue),
+                    )
+                }
+            />
+        );
+    }
     if (shape === 'list' && choices.length) {
         const chosen = Array.isArray(row.value) ? row.value.map(fromItem) : [];
         const toggle = (id: string) => {

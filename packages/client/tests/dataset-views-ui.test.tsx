@@ -515,7 +515,14 @@ it('shows, hides and orders fields, the unlisted ones last and hidden', () => {
     expect(button('Move Title up', host)!.disabled).toBe(true);
 });
 
-it('shows a saved person or option the loaded rows don’t name, by a fallback name, never an empty control', () => {
+it('shows a saved person the loaded rows don’t name by the lookup, else as unknown, never an empty control', async () => {
+    forgetSessionMemory();
+    const asked: unknown[] = [];
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+        asked.push([input, init?.body && JSON.parse(String(init.body))]);
+        // Cy is known (deactivated); nobody has u-bob.
+        return Response.json({ schema: 1, users: { 'u-cy': { name: 'Cy', avatar: null, active: false } } });
+    });
     const owner = field('owner', { kind: 'person' });
     const people = field('team', { kind: 'people' });
     render(
@@ -531,13 +538,19 @@ it('shows a saved person or option the loaded rows don’t name, by a fallback n
             onChange={() => {}}
         />,
     );
-    const select = control<HTMLSelectElement>('Value of condition 1', host);
-    expect(select.value).toBe('u-bob');
-    expect(select.selectedOptions[0]!.textContent).toBe('Unknown person');
-    const checked = [...host.querySelectorAll<HTMLInputElement>('fieldset input[type="checkbox"]')]
-        .filter((c) => c.checked)
-        .map((c) => c.parentElement!.textContent);
-    expect(checked).toEqual(['Ann', 'Unknown person']);
+    const chips = () =>
+        [...host.querySelectorAll('[data-slot="filter-condition"]')].map((condition) =>
+            [...condition.querySelectorAll('[data-part="person-chip"]')].map((chip) => chip.textContent),
+        );
+    await until(() => !host.textContent!.includes('Looking up'), 'the lookup');
+    expect(chips()).toEqual([['Unknown person'], ['Ann', 'Cy (deactivated)']]);
+    // Only the ids the view hasn't named are looked up, once.
+    expect(asked).toEqual([
+        ['/api/people/lookup', { schema: 1, ids: ['u-bob'] }],
+        ['/api/people/lookup', { schema: 1, ids: ['u-cy'] }],
+    ]);
+    expect(control<HTMLInputElement>('Value of condition 1', host).getAttribute('role')).toBe('combobox');
+    forgetSessionMemory();
 });
 
 it('shows a conflict part by part and offers the three choices', async () => {
@@ -1377,6 +1390,7 @@ it('puts its words in for each value of a cell, never for data that reads the sa
     render(
         <I18nextProvider i18n={i18n}>
             <ViewTable
+                datasetId="d1"
                 label="Tags"
                 fields={[tags, owner]}
                 entries={[]}
@@ -1716,6 +1730,7 @@ it('shows a count total as a plain number, whatever its field', () => {
     const done = FIELDS.find((f) => f.field === 'done')!;
     render(
         <ViewTable
+            datasetId="d1"
             label="Totals"
             fields={[amount, done]}
             entries={[]}
@@ -1729,6 +1744,7 @@ it('shows a count total as a plain number, whatever its field', () => {
     expect([...host.querySelectorAll('tfoot td')].map((td) => td.textContent)).toEqual(['Totals 3', '2']);
     render(
         <ViewTable
+            datasetId="d1"
             label="Totals"
             fields={[amount]}
             entries={[]}

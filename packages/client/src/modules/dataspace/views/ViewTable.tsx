@@ -12,10 +12,11 @@ import type {
 } from '@socio/shared/dataset-views/contract';
 import type { ViewField } from '@socio/shared/dataset-views/definition';
 import { fieldShowsAs } from '@socio/shared/dataset-views/fallback';
-import { formatCell, isChecked } from '@socio/shared/dataset-views/format';
+import { cellItems, formatCell, isChecked } from '@socio/shared/dataset-views/format';
 import { activeLocale, dateTimeFormat, formatNumber } from '@socio/shared/locale';
 
 import { CellEditor, type EditEnd, type EditorMemory } from './CellEditor';
+import { FileChips } from './FileField';
 import { editorOf } from './row-writes';
 
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -60,6 +61,61 @@ export interface TableEditing {
     onEdit: (row: ViewRow, field: FieldDisplay, to: WriteCell, from: Cell) => void;
     /** `cellId`s whose edit is out: shown as sent, not yet saved. */
     pending: ReadonlySet<string>;
+    /** Files a cell's editor uploaded: named before the row's answer carries them. */
+    onUploaded: (files: Record<string, ViewFile>) => void;
+}
+
+/** Whether a field shows as a file field's files. */
+const isFileField = (field: FieldDisplay) => {
+    const shows = fieldShowsAs(field);
+    return shows.known && shows.kind === 'file';
+};
+
+/**
+ * A file cell opened where its files can't be edited (Enter or F2): its files as links in the
+ * Tab order, Escape (or leaving it) closes it.
+ */
+function FileViewer({
+    datasetId,
+    ids,
+    files,
+    label,
+    onClose,
+}: {
+    datasetId: string;
+    ids: readonly string[];
+    files: Record<string, ViewFile>;
+    label: string;
+    onClose: (left: boolean) => void;
+}) {
+    const box = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+        // Its first link; with none (only files no longer available), the viewer itself.
+        (box.current?.querySelector<HTMLElement>('a[href]') ?? box.current)?.focus();
+    }, []);
+    return (
+        <div
+            ref={box}
+            role="group"
+            aria-label={label}
+            data-slot="file-viewer"
+            tabIndex={-1}
+            onKeyDown={(event) => {
+                event.stopPropagation();
+                if (event.key === 'Escape') {
+                    event.preventDefault();
+                    onClose(false);
+                }
+            }}
+            onBlur={(event) => {
+                if (!box.current?.contains(event.relatedTarget as Node | null)) {
+                    onClose(true);
+                }
+            }}
+        >
+            <FileChips datasetId={datasetId} ids={ids} files={files} />
+        </div>
+    );
 }
 
 /**
@@ -73,6 +129,7 @@ export interface TableEditing {
  * cancels (`CellEditor`).
  */
 export function ViewTable({
+    datasetId,
     label,
     fields,
     entries,
@@ -85,6 +142,8 @@ export function ViewTable({
     busy,
     editing,
 }: {
+    /** The dataset the rows are of: its files open through its download route. */
+    datasetId: string;
     label: string;
     /** The visible fields, in view order. */
     fields: readonly FieldDisplay[];
@@ -145,7 +204,7 @@ export function ViewTable({
     const refocus = useRef<[number, number]>(undefined);
     useEffect(() => {
         const to = refocus.current;
-        if (to && open === undefined) {
+        if (to && open === undefined && viewing === undefined) {
             refocus.current = undefined;
             focus(to[0], to[1]);
         }
@@ -161,13 +220,34 @@ export function ViewTable({
         // oxlint-disable-next-line react-hooks/exhaustive-deps -- rows, fields and open are all it reads
     }, [open, rows, fields]);
     const editable = (field: FieldDisplay | undefined) => !!field && !!editing?.canEdit(field);
+    // A file cell that can't be edited here, opened to reach its files' links.
+    const [viewing, setViewing] = useState<string>();
+    // A file viewer whose row or field is no longer shown closes, as an editor does.
+    useEffect(() => {
+        if (
+            viewing !== undefined &&
+            !rows.some((row) => fields.some((field) => viewing === openId(row, field.field)))
+        ) {
+            setViewing(undefined);
+        }
+        // openId is a pure function of its arguments.
+        // oxlint-disable-next-line react-hooks/exhaustive-deps -- rows, fields and viewing are all it reads
+    }, [viewing, rows, fields]);
     /** Opens a cell's editor; a checkbox is checked or unchecked at once instead. */
     const startEdit = (index: number, column: number) => {
         const row = rows[index];
         const field = fields[column];
+        if (row && field && !editable(field) && isFileField(field) && open === undefined) {
+            if (!cellItems(row.values[field.field] ?? null).length) {
+                return false;
+            }
+            setActive([index, column]);
+            setViewing(openId(row, field.field));
+            return true;
+        }
         // One cell at a time: an editor still open (holding a value it can't read) is put right
         // or canceled first.
-        if (!row || !field || !editing || !editable(field) || open !== undefined) {
+        if (!row || !field || !editing || !editable(field) || open !== undefined || viewing !== undefined) {
             return false;
         }
         if (editorOf(field) === 'checkbox') {
@@ -254,10 +334,13 @@ export function ViewTable({
                 )}
                 {/* Each group its own row group, its label scoping only its rows; the cells
                     are numbered across them all, so the keys move from one group to the next. */}
-                {runs.map((run) => {
+                {runs.map((run, runIndex) => {
+                    // Keyed by its group and which run of that group it is, never by where it
+                    // starts: rows added above leave its cells (and an editor in one) in place.
+                    const nth = runs.slice(0, runIndex).filter((r) => r.group === run.group).length;
                     const info = run.group !== undefined ? groupOf.get(run.group) : undefined;
                     return (
-                        <TableBody key={`${run.group ?? ''}|${run.start}`} onKeyDown={keyDown}>
+                        <TableBody key={`${run.group ?? ''}|${nth}`} onKeyDown={keyDown}>
                             {groups && (
                                 <TableRow data-slot="view-group" className="bg-muted/50 hover:bg-muted/50">
                                     <TableHead scope="rowgroup" colSpan={fields.length} className="font-medium">
@@ -277,6 +360,9 @@ export function ViewTable({
                                             const wrap = entry.get(field.field)?.wrap;
                                             const id = cellId(row.key, field.field);
                                             const isOpen = open === openId(row, field.field);
+                                            const isViewed = viewing === openId(row, field.field);
+                                            const file = isFileField(field);
+                                            const raw = row.values[field.field];
                                             const pending = editing?.pending.has(id);
                                             return (
                                                 <TableCell
@@ -284,12 +370,14 @@ export function ViewTable({
                                                     data-cell={`${index}:${column}`}
                                                     data-editable={editable(field) || undefined}
                                                     data-pending={pending || undefined}
-                                                    tabIndex={isOpen ? -1 : index === r && column === c ? 0 : -1}
+                                                    tabIndex={
+                                                        isOpen || isViewed ? -1 : index === r && column === c ? 0 : -1
+                                                    }
                                                     aria-busy={pending || undefined}
                                                     onFocus={() => setActive([index, column])}
                                                     onDoubleClick={() => !isOpen && startEdit(index, column)}
                                                     className={[
-                                                        isOpen
+                                                        isOpen || isViewed
                                                             ? 'overflow-visible p-1'
                                                             : wrap
                                                               ? 'whitespace-normal break-words'
@@ -298,7 +386,7 @@ export function ViewTable({
                                                         pending ? 'text-muted-foreground italic' : '',
                                                         'outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset',
                                                     ].join(' ')}
-                                                    title={wrap || isOpen ? undefined : value}
+                                                    title={wrap || isOpen || isViewed ? undefined : value}
                                                 >
                                                     {isOpen ? (
                                                         <CellEditor
@@ -313,7 +401,38 @@ export function ViewTable({
                                                             field={field}
                                                             value={row.values[field.field]}
                                                             users={users}
+                                                            fileContext={
+                                                                file && editing
+                                                                    ? {
+                                                                          datasetId,
+                                                                          files,
+                                                                          onUploaded: editing.onUploaded,
+                                                                      }
+                                                                    : undefined
+                                                            }
                                                             onEnd={(end) => endEdit(row, field, index, column, end)}
+                                                        />
+                                                    ) : isViewed ? (
+                                                        <FileViewer
+                                                            datasetId={datasetId}
+                                                            ids={cellItems(raw ?? null).map(String)}
+                                                            files={files}
+                                                            label={t('dataspace.views:files.of', {
+                                                                field: field.label,
+                                                            })}
+                                                            onClose={(left) => {
+                                                                setViewing(undefined);
+                                                                if (!left) {
+                                                                    refocus.current = [index, column];
+                                                                }
+                                                            }}
+                                                        />
+                                                    ) : file && cellItems(raw ?? null).length ? (
+                                                        <FileChips
+                                                            datasetId={datasetId}
+                                                            ids={cellItems(raw ?? null).map(String)}
+                                                            files={files}
+                                                            linkTabIndex={-1}
                                                         />
                                                     ) : (
                                                         value

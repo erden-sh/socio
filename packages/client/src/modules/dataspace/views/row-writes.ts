@@ -24,7 +24,6 @@ import {
     type InvalidWrite,
     type RowWritten,
     type ViewListResponse,
-    type ViewUser,
     type WriteCell,
 } from '@socio/shared/dataset-views/contract';
 import { canEditField, fieldShowsAs } from '@socio/shared/dataset-views/fallback';
@@ -46,7 +45,9 @@ export type EditorKind =
     /** One of a list: a select's options, or a person. */
     | 'choice'
     /** Several of a list: a multi-select's options, or people. */
-    | 'choices';
+    | 'choices'
+    /** A file field's files: uploaded to the dataset, then their ids written. */
+    | 'files';
 
 const EDITORS: Partial<Record<string, EditorKind>> = {
     text: 'text',
@@ -64,9 +65,10 @@ const EDITORS: Partial<Record<string, EditorKind>> = {
     person: 'choice',
     multi_select: 'choices',
     people: 'choices',
+    file: 'files',
 };
 
-/** The editor of a field's kind; undefined for a kind edited elsewhere or not at all (file, JSON, an unknown kind). */
+/** The editor of a field's kind; undefined for a kind not edited here (JSON, an unknown kind). */
 export function editorOf(field: Pick<FieldDisplay, 'kind' | 'fallback'>): EditorKind | undefined {
     const shows = fieldShowsAs(field);
     if (!shows.known) {
@@ -114,6 +116,7 @@ export function draftOf(value: Cell | undefined, field: FieldDisplay, timeZone: 
         case 'checkbox':
             return isChecked(v);
         case 'choices':
+        case 'files':
             return cellItems(v).map(String);
         case 'number':
             return typeof v === 'number' ? String(toDisplay(field, v)) : typeof v === 'string' ? v : '';
@@ -152,6 +155,9 @@ export function readDraft(
     switch (editor) {
         case 'checkbox':
             return { ok: true, value: draft === true };
+        case 'files':
+            // Always a list of ids (a TEXT column keeps it as JSON text); none is empty, above.
+            return { ok: true, value: Array.isArray(draft) ? draft : [] };
         case 'choices':
             return { ok: true, value: Array.isArray(draft) ? draft : [] };
         case 'number': {
@@ -192,7 +198,7 @@ export function unchanged(original: Cell | undefined, to: WriteCell, field: Fiel
     if (editor === 'checkbox') {
         return from !== null && isChecked(from) === to;
     }
-    if (editor === 'choices') {
+    if (editor === 'choices' || editor === 'files') {
         const before = cellItems(from).map(String);
         const after = Array.isArray(to) ? to.map(String) : [];
         return before.length === after.length && before.every((id) => after.includes(id));
@@ -201,17 +207,6 @@ export function unchanged(original: Cell | undefined, to: WriteCell, field: Fiel
         return from === null || from === '';
     }
     return sameJson(from, to);
-}
-
-/** The people a person field offers: active ones the view has named, the one it holds kept. */
-export function personChoices(users: Record<string, ViewUser>, held: readonly string[]) {
-    const active = Object.entries(users)
-        .filter(([, user]) => user.active)
-        .map(([id, user]) => ({ id, label: user.name, muted: false }));
-    const kept = held
-        .filter((id) => id && !active.some((c) => c.id === id))
-        .map((id) => ({ id, label: users[id]?.name, muted: true }));
-    return [...active, ...kept];
 }
 
 /** A fresh create id: one per new row the person means, reused when the same one is sent again. */

@@ -1,33 +1,20 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactElement } from 'react';
+import { toast } from 'sonner';
 
 import { useTranslation } from '@socio/i18n/react';
-import type { Cell, FieldDisplay, ViewUser, WriteCell } from '@socio/shared/dataset-views/contract';
+import type { Cell, FieldDisplay, ViewFile, ViewUser, WriteCell } from '@socio/shared/dataset-views/contract';
 
 import { fieldClass } from '../format';
 
-import {
-    INCOMPLETE,
-    draftOf,
-    editorOf,
-    personChoices,
-    readDraft,
-    unchanged,
-    type Draft,
-    type DraftProblem,
-} from './row-writes';
+import { FileInput } from './FileField';
+import { PersonPicker } from './PersonPicker';
+import { INCOMPLETE, draftOf, editorOf, readDraft, unchanged, type Draft, type DraftProblem } from './row-writes';
 import { numberAdornment } from './view-model';
 import { viewerTimeZone } from './ViewTable';
 
-/** The choices of a choice field: a select's options, or the people the view has named. */
-function useChoices(field: FieldDisplay, users: Record<string, ViewUser>, held: readonly string[]) {
+/** The choices of a select field: its options, and one since removed that the value still holds. */
+function useChoices(field: FieldDisplay, held: readonly string[]) {
     const { t } = useTranslation(['dataspace.views']);
-    if (field.kind === 'person' || field.kind === 'people') {
-        return personChoices(users, held).map((c) => ({
-            id: c.id,
-            label: c.label ?? t('dataspace.views:cell.unknown-person'),
-            muted: c.muted,
-        }));
-    }
     const options = (field.settings.options ?? []).map((o) => ({ id: o.id, label: o.label, muted: false }));
     // An option since removed stays shown while a cell holds it, never offered once dropped.
     const gone = held
@@ -36,10 +23,26 @@ function useChoices(field: FieldDisplay, users: Record<string, ViewUser>, held: 
     return [...options, ...gone];
 }
 
+/** What a file field's editor needs: the dataset its files are uploaded to, and their names. */
+export interface FileContext {
+    datasetId: string;
+    files: Record<string, ViewFile>;
+    /** Files uploaded here: named before any row answer carries them. */
+    onUploaded: (files: Record<string, ViewFile>) => void;
+    /** While an upload is out. */
+    onBusy?: (busy: boolean) => void;
+    /** A batch's refusals, in words, once it is in (before `onBusy(false)`). */
+    onRefused?: (problems: string[]) => void;
+    /** No upload or removal now (a new row's try is out, or locked for its retry). */
+    disabled?: boolean;
+}
+
 /**
  * The control a field's value is typed in, by its kind, holding the person's draft as typed: a
  * number's text is never rewritten mid-keystroke (`1.` on the way to `1.05` stays), and only
- * reads as a value when it is sent. Used in a cell and in the new-row form.
+ * reads as a value when it is sent. Used in a cell and in the new-row form. A person is picked
+ * from the workspace's directory (`PersonPicker`); a file field's files are uploaded here
+ * (`FileInput`, with `fileContext`).
  */
 export function ValueInput({
     field,
@@ -48,6 +51,7 @@ export function ValueInput({
     label,
     problem,
     autoFocus,
+    fileContext,
     onDraft,
     onKeyDown,
 }: {
@@ -57,7 +61,9 @@ export function ValueInput({
     label: string;
     problem?: string;
     autoFocus?: boolean;
-    onDraft: (draft: Draft) => void;
+    fileContext?: FileContext;
+    /** `commit`: a file field's change that is written at once (an upload with no refusal, a removal). */
+    onDraft: (draft: Draft, commit?: boolean) => void;
     onKeyDown?: (event: KeyboardEvent<HTMLElement>) => void;
 }) {
     const { t } = useTranslation(['dataspace.views']);
@@ -74,7 +80,8 @@ export function ValueInput({
         // oxlint-disable-next-line react-hooks/exhaustive-deps -- focus on mount only
     }, []);
     const held = Array.isArray(draft) ? draft : typeof draft === 'string' ? [draft] : [];
-    const choices = useChoices(field, users, held);
+    const choices = useChoices(field, held);
+    const person = field.kind === 'person' || field.kind === 'people';
     const described = [problem ? problemId : '', editor === 'number' && numberAdornment(field) ? unitId : '']
         .filter(Boolean)
         .join(' ');
@@ -87,7 +94,50 @@ export function ValueInput({
         onKeyDown,
     };
     let control: ReactElement;
-    switch (editor) {
+    switch (person && (editor === 'choice' || editor === 'choices') ? 'person' : editor) {
+        case 'person':
+            control = (
+                <PersonPicker
+                    multiple={editor === 'choices'}
+                    value={held.filter(Boolean)}
+                    users={users}
+                    label={label}
+                    autoFocus={autoFocus}
+                    invalid={!!problem}
+                    describedBy={common['aria-describedby']}
+                    required={field.required}
+                    onChange={(ids) => onDraft(editor === 'choices' ? ids : (ids[0] ?? ''))}
+                    onKeyDown={onKeyDown}
+                />
+            );
+            break;
+        case 'files':
+            control = fileContext ? (
+                <FileInput
+                    datasetId={fileContext.datasetId}
+                    ids={held.filter(Boolean)}
+                    files={fileContext.files}
+                    label={label}
+                    autoFocus={autoFocus}
+                    invalid={!!problem}
+                    describedBy={common['aria-describedby']}
+                    onBusy={fileContext.onBusy}
+                    onRefused={fileContext.onRefused}
+                    disabled={fileContext.disabled}
+                    onChange={(ids, uploaded, clean) => {
+                        if (Object.keys(uploaded).length) {
+                            fileContext.onUploaded(uploaded);
+                        }
+                        onDraft(ids, clean);
+                    }}
+                    onKeyDown={onKeyDown}
+                />
+            ) : (
+                <span ref={nothing} tabIndex={0} className="text-sm text-muted-foreground" onKeyDown={onKeyDown}>
+                    {t('dataspace.views:edit.no-choices')}
+                </span>
+            );
+            break;
         case 'checkbox':
             control = (
                 <input
@@ -266,11 +316,14 @@ export function CellEditor({
     users,
     memory,
     remember,
+    fileContext,
     onEnd,
 }: {
     field: FieldDisplay;
     value: Cell | undefined;
     users: Record<string, ViewUser>;
+    /** For a file field: where its uploads go. */
+    fileContext?: FileContext;
     /** What this editor held before a remount: taken up again as it was. */
     memory?: EditorMemory;
     remember?: (memory: EditorMemory) => void;
@@ -291,10 +344,29 @@ export function CellEditor({
     const touched = useRef(memory?.touched ?? false);
     const latest = useRef({ draft, onEnd });
     latest.current = { draft, onEnd };
+    // A file field's upload still out: the editor stays open whatever has the focus.
+    const uploading = useRef(false);
+    // The person left the cell while an upload was out: once it is in, what went in is saved
+    // and the editor closes, its refusals told in a toast (the editor that showed them is gone).
+    const leftDuring = useRef(false);
+    const refused = useRef<string[]>([]);
+    const leaveNow = () => {
+        leftDuring.current = false;
+        if (refused.current.length) {
+            toast.error(refused.current.join(' '));
+            refused.current = [];
+        }
+        finish('leave');
+    };
+    const files = editorOf(field) === 'files';
 
     /** Ends the edit once: with the value when it reads and changed anything. */
     const finish = (how: 'save' | 'cancel' | 'leave', move?: EditEnd['move']) => {
         if (ended.current) {
+            return;
+        }
+        // A file field's upload still out is never cut short by a save: only Escape stops it.
+        if (uploading.current && how !== 'cancel') {
             return;
         }
         if (how === 'cancel') {
@@ -341,8 +413,21 @@ export function CellEditor({
             ref={box}
             className="relative min-w-40"
             data-slot="cell-editor"
+            // Back in the cell: nothing to save on its behalf.
+            onFocus={() => (leftDuring.current = false)}
             onBlur={(event) => {
-                // Leaving the cell, not moving within it (a list of choices), saves.
+                // Leaving the cell, not moving within it (a list of choices), saves. A file
+                // field's editor stays while its upload is out, and while the browser's file
+                // picker (another window) has the focus.
+                if (files && !document.hasFocus()) {
+                    return;
+                }
+                if (files && uploading.current) {
+                    if (!box.current?.contains(event.relatedTarget as Node | null)) {
+                        leftDuring.current = true;
+                    }
+                    return;
+                }
                 if (!box.current?.contains(event.relatedTarget as Node | null)) {
                     finish('leave');
                 }
@@ -355,11 +440,42 @@ export function CellEditor({
                 label={t('dataspace.views:edit.label', { field: field.label })}
                 problem={problemText(problem)}
                 autoFocus
-                onDraft={(next) => {
+                fileContext={
+                    fileContext && {
+                        ...fileContext,
+                        onBusy: (busy) => {
+                            uploading.current = busy;
+                            fileContext.onBusy?.(busy);
+                            if (!busy && leftDuring.current) {
+                                // Nothing went in (every file refused): close all the same, once
+                                // a draft that did come in has had its turn.
+                                setTimeout(() => {
+                                    if (leftDuring.current && !ended.current) {
+                                        leaveNow();
+                                    }
+                                }, 0);
+                            }
+                        },
+                        onRefused: (problems) => {
+                            refused.current = problems;
+                        },
+                    }
+                }
+                onDraft={(next, commit) => {
                     touched.current = true;
                     setProblem(undefined);
                     setDraft(next);
                     remember?.({ opened, draft: next, touched: true });
+                    if (files && leftDuring.current) {
+                        latest.current.draft = next;
+                        leaveNow();
+                    } else if (files && commit) {
+                        // An upload or a removal is written at once, as a compare-and-set from
+                        // the files the editor opened on. With a refusal to read, it waits for
+                        // the person to leave the cell.
+                        latest.current.draft = next;
+                        finish('save');
+                    }
                 }}
                 onKeyDown={keyDown}
             />
