@@ -22,15 +22,9 @@ name: dataset-views-board
     visible:
       text: '.*All bookings.*'
     timeout: 30000
-# Only the gallery's row says it opens on the web now (Android's row text; iOS reads the row by its label).
-- runFlow:
-    when:
-      platform: Android
-    commands:
-      - assertVisible:
-          text: '.*Gallery.*Opens on the web.*'
-      - assertNotVisible:
-          text: '.*By room.*Opens on the web.*'
+# The gallery's row says it opens on the web; the list's and the board's don't (`viewRowSubtitle`'s tests).
+- assertVisible:
+    text: '.*Opens on the web.*'
 - takeScreenshot: dataset-views-board-views
 # The list.
 - tapOn:
@@ -67,19 +61,43 @@ name: dataset-views-board
     timeout: 30000
 - assertVisible:
     id: dataset-board-chip-North
-- assertVisible:
-    id: dataset-board-hidden
-- assertVisible:
-    id: dataset-board-chip-West
 - assertNotVisible:
     id: dataset-view-footer
 - takeScreenshot: dataset-views-board
-# North's next cards: by Load more, or by the scroll's own read near the end.
-- runFlow:
-    file: common/scroll-to.yaml
-    env:
-      TEXT: '.*of 60 cards'
-      UP: 'false'
+# The hidden West is at the chips' end, under "Hidden columns".
+- repeat:
+    while:
+      notVisible:
+        id: dataset-board-chip-West
+    times: 5
+    commands:
+      - swipe:
+          from:
+            id: dataset-board-columns
+          direction: LEFT
+- assertVisible:
+    id: dataset-board-hidden
+- takeScreenshot: dataset-views-board-chips
+# Back to North.
+- repeat:
+    while:
+      notVisible:
+        id: dataset-board-chip-North
+    times: 5
+    commands:
+      - swipe:
+          from:
+            id: dataset-board-columns
+          direction: RIGHT
+# North's next cards: by Load more, or by the scroll's own read near the end (its footer, "50 of 60
+# cards", may come and go between two swipes). Past 60 cards, the end has no footer.
+- repeat:
+    times: 30
+    commands:
+      - swipe:
+          start: 50%, 85%
+          end: 50%, 20%
+          duration: 250
 - runFlow:
     when:
       visible:
@@ -92,12 +110,28 @@ name: dataset-views-board
     notVisible:
       id: dataset-board-footer
     timeout: 15000
-- runFlow:
-    file: common/scroll-to.yaml
-    env:
-      TEXT: 'Hidden columns'
-      UP: 'true'
+- takeScreenshot: dataset-views-board-end
+- repeat:
+    times: 40
+    while:
+      notVisible:
+        id: dataset-board-columns
+    commands:
+      - swipe:
+          start: 50%, 25%
+          end: 50%, 85%
+          duration: 250
 # The hidden column reads its own cards.
+- repeat:
+    while:
+      notVisible:
+        id: dataset-board-chip-West
+    times: 5
+    commands:
+      - swipe:
+          from:
+            id: dataset-board-columns
+          direction: LEFT
 - tapOn:
     id: dataset-board-chip-West
 - extendedWaitUntil:
@@ -107,6 +141,16 @@ name: dataset-views-board
 - assertNotVisible:
     id: dataset-board-cards-empty
 - takeScreenshot: dataset-views-board-hidden
+- repeat:
+    while:
+      notVisible:
+        id: dataset-board-chip-North
+    times: 5
+    commands:
+      - swipe:
+          from:
+            id: dataset-board-columns
+          direction: RIGHT
 - tapOn:
     id: dataset-board-chip-North
 - extendedWaitUntil:
