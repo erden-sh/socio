@@ -3,7 +3,7 @@
  * server, the web client and Socio Mobile run (CB-452). Made-up names
  * and figures; the results are the blocks' fixtures (`./fixtures.ts`).
  */
-import type { DashboardRunResponse } from './api.js';
+import type { DashboardDetailResponse, DashboardRunResponse } from './api.js';
 import { salesByMonth, salesByRegion, salesTiles, westByCategory } from './fixtures.js';
 
 /** A sales overview of every block type, with a basis switch, a window parameter and two checks. */
@@ -236,6 +236,7 @@ const checkedAt = Date.UTC(2026, 11, 2, 15, 0);
 /** A run of `salesDashboard` for a viewer who can't read the payouts dataset. */
 export const salesRun: DashboardRunResponse = {
     schema: 1,
+    version: 3,
     params: { basis: 'cash', period: 'trailing_12_months', channel: 'online' },
     timeZone: 'America/New_York',
     blocks: {
@@ -268,4 +269,8 @@ export const salesRun: DashboardRunResponse = {
 };
 
 /** A table row's folded detail. */
-export const salesDetail = { schema: 1, answer: { status: 'ok', result: westByCategory } } as const;
+export const salesDetail: DashboardDetailResponse = {
+    schema: 1,
+    version: 3,
+    answer: { status: 'ok', result: westByCategory },
+};

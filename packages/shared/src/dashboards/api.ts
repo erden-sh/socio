@@ -28,6 +28,75 @@ import type { DashboardCheckResult } from './evaluate.js';
 import { paramValues } from './params.js';
 import type { ParamValues } from './resolve.js';
 
+/**
+ * The `code` of every refusal a dashboards route answers, beside its
+ * `error` text. Closed: a server answers no other, and both clients
+ * compare these constants.
+ */
+export const DASHBOARD_ROUTE_CODES = {
+    /** 404: the `dashboards` flag is off for the person: every route answers as absent. */
+    flagsUnavailable: 'flags.unavailable',
+    /** 404: no such dashboard, or one the person may not see (another's personal one, a draft not theirs). */
+    notFound: 'dashboards.not_found',
+    /** 403: the person sees it but may not do this (edit, publish, delete, create in that Space). */
+    forbidden: 'dashboards.forbidden',
+    /** 400: a body that isn't the route's shape. */
+    badRequest: 'dashboards.bad_request',
+    /** 400: a definition with problems; `problems` lists them with their JSON paths. */
+    invalid: 'dashboards.invalid',
+    /** 409: someone saved since `baseVersion`; `current` is the dashboard now. */
+    conflict: 'dashboards.conflict',
+    /** 413: a body over the definition's size limit. */
+    tooLarge: 'dashboards.too_large',
+    /** 400: a run or detail naming a block the definition doesn't have. */
+    unknownBlock: 'dashboards.unknown_block',
+    /** 400: a detail for a block that isn't a table with `detail`. */
+    noDetail: 'dashboards.no_detail',
+    /** 404: a detail for a row the block's result doesn't have (any more). */
+    rowNotFound: 'dashboards.row_not_found',
+} as const;
+export type DashboardRouteCode = (typeof DASHBOARD_ROUTE_CODES)[keyof typeof DASHBOARD_ROUTE_CODES];
+
+/** A refused request: `error` in the reader's words, `code` from `DASHBOARD_ROUTE_CODES`. */
+export interface DashboardRefusal {
+    error: string;
+    code: DashboardRouteCode;
+    problems?: SpecProblem[];
+}
+
+/**
+ * The `code` a block's `error` answer carries. Closed: the server passes
+ * a spec runner's code through only when it is listed here, and answers
+ * `dashboards.query_failed` for any other (`blockErrorCode`).
+ */
+export const DASHBOARD_RUN_CODES = {
+    /** A plugin data source: this server doesn't read them yet. */
+    sourceUnavailable: 'dashboards.source_unavailable',
+    /** Anything else that failed. */
+    queryFailed: 'dashboards.query_failed',
+    /** The query no longer fits its source (a field was removed or retyped since the save). */
+    specProblems: 'dataspace.spec_problems',
+    /** The source's table is gone. */
+    tableMissing: 'dataspace.dataset_table_missing',
+    /** The query took too long. */
+    queryTimeout: 'dataspace.query_timeout',
+    analyticsTimeout: 'dataspace.analytics_query_timeout',
+    /** Analytical tables are busy or off: try again later. */
+    analyticsBusy: 'dataspace.analytics_busy',
+    analyticsOff: 'dataspace.analytics_off',
+    /** Too many queries from this person just now: try again shortly. */
+    rateLimited: 'dataspace.query_rate_limited',
+    /** The window holds more buckets than a chart draws. */
+    tooManyBuckets: 'dataspace.spec_too_many_buckets',
+} as const;
+export type DashboardRunCode = (typeof DASHBOARD_RUN_CODES)[keyof typeof DASHBOARD_RUN_CODES];
+
+const RUN_CODES = new Set<string>(Object.values(DASHBOARD_RUN_CODES));
+
+/** A failure's code as a block answers it: listed codes as they are, any other `dashboards.query_failed`. */
+export const blockErrorCode = (code: unknown): DashboardRunCode =>
+    typeof code === 'string' && RUN_CODES.has(code) ? (code as DashboardRunCode) : DASHBOARD_RUN_CODES.queryFailed;
+
 export const DASHBOARD_STATUSES = ['draft', 'published'] as const;
 export type DashboardStatus = (typeof DASHBOARD_STATUSES)[number];
 
@@ -86,13 +155,13 @@ export type UpdateDashboardBody = z.infer<typeof updateDashboardBody>;
 /** `409 dashboards.conflict`: someone saved since `baseVersion`; the current one, to compare and choose. */
 export interface DashboardConflict {
     error: string;
-    code: 'dashboards.conflict';
+    code: typeof DASHBOARD_ROUTE_CODES.conflict;
     current: DashboardResponse['dashboard'];
 }
 
 export const validateDashboardBody = z.object({ definition: z.unknown() }).strict();
 
-/** `POST /dashboards/validate`, and a refused save's `400 dashboards.invalid`. */
+/** `POST /dashboards/validate`; a refused save answers `dashboards.invalid` with the same `problems`. */
 export interface DashboardValidation {
     ok: boolean;
     problems: SpecProblem[];
@@ -126,17 +195,18 @@ export type DashboardRunBody = z.infer<typeof dashboardRunBody>;
  * - `ok`: its result (a block sharing another's query gets the same one).
  * - `no_access`: the person can't read `source` (the definition's
  *   source name); the block shows its title and says so.
- * - `error`: its query failed; `code` is the spec runner's or
- *   `dashboards.source_unavailable` for a source this server can't read yet.
+ * - `error`: its query failed; `code` is one of `DASHBOARD_RUN_CODES`.
  * Blocks without a query (text, checks, status, notes) have no answer.
  */
 export type BlockAnswer =
     | { status: 'ok'; result: SpecResult }
     | { status: 'no_access'; source: string }
-    | { status: 'error'; code: string; message?: string };
+    | { status: 'error'; code: DashboardRunCode; message?: string };
 
 export interface DashboardRunResponse {
     schema: typeof DASHBOARDS_SCHEMA;
+    /** The definition's version that ran, so a kept answer is always read with its own definition. */
+    version: number;
     /** The values it ran with, after defaults and remembered state. */
     params: ParamValues;
     timeZone: string;
@@ -158,6 +228,8 @@ export type DashboardDetailBody = z.infer<typeof dashboardDetailBody>;
 
 export interface DashboardDetailResponse {
     schema: typeof DASHBOARDS_SCHEMA;
+    /** The definition's version that ran. */
+    version: number;
     answer: BlockAnswer;
 }
 
