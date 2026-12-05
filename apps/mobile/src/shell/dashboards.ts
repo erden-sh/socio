@@ -12,6 +12,7 @@ import {
     bucketLabel,
     change,
     chartModel,
+    chartX,
     columnOf,
     figure,
     formatFigure,
@@ -215,9 +216,16 @@ export const figureText = (value: number | null, column: FigureColumn | undefine
 /**
  * The column a block reads, or, when the result has no such column, its time column: a time axis's
  * column is named after the time field the query read, which a parameter's `$switch` changes (the
- * definition says `month`, the result `paid_on`). The web reads it the same way.
+ * definition says `month`, the result `paid_on`). The web reads it the same way. A chart that names
+ * no x reads the time column by design (shared's `chartX`): that isn't a fallback.
  */
-export function columnOrTime(result: Pick<SpecResult, 'columns'>, name: string): { name: string; fellBack: boolean } {
+export function columnOrTime(
+    result: Pick<SpecResult, 'columns'>,
+    name: string | undefined,
+): { name: string; fellBack: boolean } {
+    if (name === undefined) {
+        return { name: chartX(result, undefined) ?? '', fellBack: false };
+    }
     if (result.columns.some((column) => column.name === name)) {
         return { name, fellBack: false };
     }

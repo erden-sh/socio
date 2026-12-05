@@ -185,6 +185,22 @@ describe('the blocks', () => {
         expect(line.kind === 'chart' && line.chart?.stacked).toBe(false);
     });
 
+    it('draws a chart that names no x on the result’s time column, as designed (#200)', () => {
+        const block = salesDashboard.blocks.by_month as { x?: string };
+        expect(block.x).toBeUndefined();
+        const views = dashboardBlocks({
+            definition: readDashboardDefinition(salesDashboard)!,
+            run: salesRun,
+            failed: null,
+            open: {},
+            details: {},
+            now: Date.now(),
+        });
+        const chart = views.find((view) => view.name === 'by_month');
+        expect(chart?.kind === 'chart' && chart.chart?.model.labels.length).toBeGreaterThan(0);
+        expect(chart?.kind === 'chart' && chart.state).toBeNull();
+    });
+
     it('falls back to the result’s time column when the block names a column the result lacks', () => {
         const renamed = result(
             [{ name: 'paid_on', kind: 'date', role: 'time' }, ...salesByMonth.columns.slice(1)],
@@ -196,6 +212,9 @@ describe('the blocks', () => {
         expect(columnOrTime(renamed, 'month')).toEqual({ name: 'paid_on', fellBack: true });
         expect(columnOrTime(renamed, 'online')).toEqual({ name: 'online', fellBack: false });
         expect(columnOrTime({ columns: [] }, 'month')).toEqual({ name: 'month', fellBack: false });
+        // A chart that names no x reads the time column by design: no fallback (CB-452, #200).
+        expect(columnOrTime(renamed, undefined)).toEqual({ name: 'paid_on', fellBack: false });
+        expect(columnOrTime({ columns: [] }, undefined)).toEqual({ name: '', fellBack: false });
         const run = {
             ...salesRun,
             blocks: { ...salesRun.blocks, by_month: { status: 'ok' as const, result: renamed } },

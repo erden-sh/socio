@@ -1055,7 +1055,8 @@ fake server and a real `cache.db` (`node:sqlite`):
   each at least usable (`tableLayout`), figures never cut, and past the card the table scrolls
   sideways with its details and total. Blocks stack in layout row order (`widths`
   ignored); every view model is `src/shell/dashboards.ts`'s, the charts' geometry and the web's chart
-  colors and patterns `dashboard-chart.ts`'s, drawn with react-native-svg. Answers: `ok` draws,
+  colors and patterns `dashboard-chart.ts`'s, drawn with react-native-svg. A chart that names no `x` reads the result's time column (shared's `chartX`) with no
+  fallback note; one whose `x` the result lacks falls back to the time column (`columnOrTime`). Answers: `ok` draws,
   `no_access` says the source can't be read, `error` and route refusals are worded by `RUN_COPY` and
   `ROUTE_COPY`, each a `Record` over shared's codes, never the server's `message`; an unknown block type
   shows its title and Open on the web. Words are `app.dashboards` (`tests/i18n/dashboards.test.ts`).

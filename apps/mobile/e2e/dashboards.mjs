@@ -277,7 +277,6 @@ export function salesDefinition(ids, options) {
                     },
                 ],
             },
-            x: 'month',
             xLabel: 'Month',
             bucket: 'month',
             series: [
@@ -289,7 +288,6 @@ export function salesDefinition(ids, options) {
             type: 'line',
             title: 'Online by month',
             query: { block: 'by_month' },
-            x: 'month',
             xLabel: 'Month',
             bucket: 'month',
             series: [{ column: 'online', label: 'Online' }],
