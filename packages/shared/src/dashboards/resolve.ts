@@ -388,7 +388,10 @@ export function blockQueryProblems(
     const { combos, problems, tooMany } = queryCombos(def, query, path);
     if (tooMany) {
         return [
-            { path: specPath(path), message: `Its parameters make more than ${SWITCH_COMBINATIONS} queries; use fewer.` },
+            {
+                path: specPath(path),
+                message: `Its parameters make more than ${SWITCH_COMBINATIONS} queries; use fewer.`,
+            },
         ];
     }
     return uniqueProblems([
