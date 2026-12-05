@@ -1,6 +1,7 @@
 import { useNavigation } from '@react-navigation/native';
 import { Fragment, useEffect, useState } from 'react';
 
+import { useSay } from '../i18n/use-t';
 import { useCollections, useHasWorkspaceScope, useLiveQuery, useSyncOnFocus, useViewState } from '../live';
 import { useNativeBar } from '../navigation/native-bar';
 import { routeInVariant } from '../navigation/routes';
@@ -206,6 +207,7 @@ function HomeLists() {
     const sections = homeSections({ socios, chats: chatRows, state, collapsed });
     const { data: invites } = useLiveQuery({ query: (q) => q.from({ invite: collections.roomInvites }) });
     const invited = inviteRows(invites, state);
+    const say = useSay();
     return (
         <Screen testID="home-screen" edges={TAB_STACK_EDGES} keyboardAware={TAB_ROOT_KEYBOARD}>
             <StatusBanners />
@@ -213,7 +215,7 @@ function HomeLists() {
             {sections.map((section) => (
                 <Fragment key={section.id}>
                     {section.id === 'rooms' && invited.length > 0 ? (
-                        <Section title={INVITES_TITLE} testID="home-invites">
+                        <Section title={say(INVITES_TITLE)} testID="home-invites">
                             <InviteRows rows={invited} testID="home-invite" />
                         </Section>
                     ) : null}

@@ -5,6 +5,7 @@ import { Pressable, useWindowDimensions, View } from 'react-native';
 
 import type { LocalId } from '@socio/shared/mascot';
 
+import { useSay } from '../i18n/use-t';
 import {
     useClientCompat,
     useSessionState,
@@ -16,7 +17,6 @@ import {
 import { introTile, MODULE_TONE_PLACE } from '../navigation/bar-items';
 import { chatAction } from '../navigation/tabs';
 import { signInAgain } from '../platform/session';
-import { UPDATE_DISMISS_LABEL, updateBannerCopy } from '../shell/client-update';
 import type { SocioState } from '../shell/home';
 import {
     type issueScreen,
@@ -25,7 +25,7 @@ import {
     type pageScreen,
     type spaceScreen,
 } from '../shell/last-screen';
-import { EXPIRED_BANNER, SIGN_IN_AGAIN, UPDATE_BANNER } from '../shell/session';
+import { statusBanners } from '../shell/status-banners';
 import type { ToneName } from '../theme/theme';
 import {
     Banner,
@@ -46,50 +46,40 @@ import type { SymbolName } from '../ui/symbols';
 // rows and sections, a socio's avatar and state, and the last screen.
 
 /**
- * The workspace's state over a tab's content: Expired, with Sign in;
- * the update banner while the minimum-version gate is closed (the server is too old); the
- * newer-app banner while this app is below the version the server recommends, until dismissed for
- * that version (CB-553; below the minimum, Update Socio shows instead of the tabs); "Reconnecting…"
- * while the server is away (the scheduler's status), unless Expired says more.
+ * The workspace's state over a tab's content, as `statusBanners` (src/shell/status-banners.ts)
+ * chooses it: Expired, with Sign in; the update banner while the minimum-version gate is closed;
+ * the newer-app banner, which Not now dismisses for that version (CB-553); "Reconnecting…" while
+ * the server is away, unless Expired says more.
  */
 export function StatusBanners() {
     const scope = useWorkspaceScope();
-    const status = useSyncStatus();
-    const expired = useSessionState() === 'expired';
-    const outdated = useVersionGate() === 'closed';
-    const { recommended } = useClientCompat();
-    return (
-        <>
-            {expired ? (
-                <Banner
-                    tone="warning"
-                    testID="session-expired"
-                    action={{ label: SIGN_IN_AGAIN, onPress: () => signInAgain(scope.workspace) }}
-                >
-                    {EXPIRED_BANNER}
-                </Banner>
-            ) : null}
-            {outdated ? (
-                <Banner tone="info" testID="update-needed">
-                    {UPDATE_BANNER}
-                </Banner>
-            ) : null}
-            {recommended === null ? null : (
-                <Banner
-                    tone="info"
-                    testID="update-recommended"
-                    action={{ label: UPDATE_DISMISS_LABEL, onPress: () => scope.compat.dismiss() }}
-                >
-                    {updateBannerCopy(recommended)}
-                </Banner>
-            )}
-            {status.reconnecting && !expired ? (
-                <Banner tone="warning" testID="reconnecting">
-                    Reconnecting…
-                </Banner>
-            ) : null}
-        </>
-    );
+    const say = useSay();
+    const banners = statusBanners({
+        expired: useSessionState() === 'expired',
+        outdated: useVersionGate() === 'closed',
+        recommended: useClientCompat().recommended,
+        reconnecting: useSyncStatus().reconnecting,
+    });
+    return banners.map((banner) => (
+        <Banner
+            key={banner.id}
+            tone={banner.tone}
+            testID={banner.id}
+            action={
+                banner.action === null
+                    ? undefined
+                    : {
+                          label: say(banner.action.label),
+                          onPress:
+                              banner.action.kind === 'sign-in'
+                                  ? () => signInAgain(scope.workspace)
+                                  : () => scope.compat.dismiss(),
+                      }
+            }
+        >
+            {say(banner.line)}
+        </Banner>
+    ));
 }
 
 /**

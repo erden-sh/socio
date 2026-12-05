@@ -5,14 +5,15 @@ import { describe, expect, it } from 'vitest';
 
 import {
     UPDATE_CHECK_LABEL,
-    UPDATE_DISMISS_LABEL,
+    UPDATE_DISMISS_LINE,
     UPDATE_KEPT,
     UPDATE_LINKS,
     UPDATE_OPEN_LABEL,
     updateBannerCopy,
     updateGateCopy,
 } from '../../src/shell/client-update';
-import { UPDATE_BANNER } from '../../src/shell/session';
+import { UPDATE_NEEDED_LINE } from '../../src/shell/session';
+import { en } from '../helpers/words';
 
 // Update Socio's words (CB-553, src/shell/client-update.ts) and where the
 // screens draw it: the gate in place of the workspace's screens, inside
@@ -48,12 +49,12 @@ describe('Update Socio’s words', () => {
     });
 
     it('words the banner and its dismissal, and keeps the server-side banner apart', () => {
-        expect(updateBannerCopy('0.2.9')).toBe('Socio 0.2.9 is ready. Update when you can.');
-        expect(UPDATE_DISMISS_LABEL).toBe('Not now');
+        expect(en(updateBannerCopy('0.2.9'))).toBe('Socio 0.2.9 is ready. Update when you can.');
+        expect(en(UPDATE_DISMISS_LINE)).toBe('Not now');
         expect(UPDATE_OPEN_LABEL).toBe('Open TestFlight');
         expect(UPDATE_CHECK_LABEL).toBe('Check again');
         // The reverse case: the server is too old for the app.
-        expect(UPDATE_BANNER).toMatch(/needs a server update/);
+        expect(en(UPDATE_NEEDED_LINE)).toMatch(/needs a server update/);
     });
 });
 
@@ -82,7 +83,8 @@ describe('where the screens draw it', () => {
     it('shows the dismissable banner in StatusBanners', () => {
         const parts = read('screens/shell-parts.tsx');
         expect(parts).toContain('useClientCompat()');
-        expect(parts).toContain('updateBannerCopy(recommended)');
+        expect(parts).toContain('statusBanners({');
+        expect(read('shell/status-banners.ts')).toContain('updateBannerCopy(input.recommended)');
         expect(parts).toContain('scope.compat.dismiss()');
     });
 });

@@ -19,13 +19,17 @@
         "label": "Mobile app · Getting in",
         "where": "The phone app's screens before a workspace opens: adding a workspace (invite, QR code, web address), signing in with a password, a code, Google or Apple, signing in by a computer's QR code (Add a device), and joining from an invite."
     },
+    "app.inbox": {
+        "label": "Mobile app · What needs you (Chats, Spaces, Home)",
+        "where": "The phone app's lists of what needs you: at the top of the Chats tab (notices, room invitations, rooms with unread messages, notifications off, See all approvals), at the top of the Spaces tab (pages changed elsewhere) and the invitations on Home."
+    },
     "app.settings": {
         "label": "Mobile app · Settings",
         "where": "The phone app's Settings and its pages: appearance, your name, the language, sign-in methods, notifications, the local cache, spaces kept offline, Advanced mode, removing the workspace from the phone, the legal links and the version footer."
     },
     "app.shell": {
-        "label": "Mobile app · Tab bar and workspaces panel",
-        "where": "The phone app's frame, on every screen: the labels of the bottom tab bar (Home, Chats, Spaces, More, Search) and the side panel that lists the workspaces on the phone, with its menus."
+        "label": "Mobile app · Tab bar, workspaces panel, More and banners",
+        "where": "The phone app's frame, on every screen: the labels of the bottom tab bar, the side panel that lists the workspaces on the phone, the More tab's own rows, and the banners at the top of a screen (sign-in ran out, reconnecting, an update)."
     },
     "app.spaces": {
         "label": "Mobile app · Spaces",
@@ -477,7 +481,7 @@
     },
     "modules": {
         "label": "Navigation · Feature names",
-        "where": "The names of the app's features (Chat, Spaces, Issues, Settings…) in the sidebar, the page header and the browser tab, on every page, and the Telegram item's status in the sidebar."
+        "where": "The names of the app's features (Chat, Spaces, Issues, Settings…) in the sidebar, the page header and the browser tab, on every page, and in the phone app's More tab; and the Telegram item's status in the sidebar."
     },
     "modules.details": {
         "label": "Navigation · Feature descriptions and search commands",

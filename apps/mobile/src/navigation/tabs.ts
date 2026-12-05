@@ -9,7 +9,7 @@ import type { Role } from '@socio/shared/types';
 import { shell, type Words } from '../i18n/words';
 import { issueParam, type ShellScreen } from '../shell/last-screen';
 import type { MediaFileParams } from '../shell/media';
-import { moduleEntry, moduleNavLabel } from '../shell/modules';
+import { moduleEntry, moduleNavLabel, moduleNavLine } from '../shell/modules';
 
 // The tab table (the owner's 2026-11-08 choice, modelled on Slack's
 // iOS app): the system's own tab bar, React Navigation's native bottom tabs
@@ -166,13 +166,23 @@ export type MoreItem = (typeof MORE_ITEMS)[number];
 export const isMoreItem = (value: unknown): value is MoreItem =>
     typeof value === 'string' && (MORE_ITEMS as readonly string[]).includes(value);
 
-/** A More row: its module's navigation label for the person's role, icon and tone. */
+/**
+ * A More row: its module's navigation label for the person's role (`line`, a key of the web's
+ * `modules` namespace, which More says), icon and tone.
+ */
 export function moreRows(role: Role | null | undefined) {
     // An older server may still send the retired `operator` role (CB-390).
     const admin = normalizeRole(role) === 'admin';
     return MORE_ITEMS.map((id) => {
         const entry = moduleEntry(id);
-        return { id, label: moduleNavLabel(entry, admin), icon: entry.icon, tone: entry.tone };
+        return {
+            id,
+            // TODO(i18n wave Search): drop this English twin once Search and Home's tiles say `line`.
+            label: moduleNavLabel(entry, admin),
+            line: moduleNavLine(entry, admin),
+            icon: entry.icon,
+            tone: entry.tone,
+        };
     });
 }
 

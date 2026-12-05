@@ -39,9 +39,24 @@
         "retry": "Retry",
         "discard": "Discard",
         "copy": "Copy",
-        "ok": "OK"
+        "ok": "OK",
+        "not-now": "Not now"
     },
     "prompt": {
         "too-long": "Keep it to {{max, number}} characters or fewer."
+    },
+    "more": {
+        "account": "Account",
+        "account-unsent_one": "Account, {{count, number}} unsent",
+        "account-unsent_other": "Account, {{count, number}} unsent",
+        "workspace": "Workspace",
+        "later": "This lives here, in More. It comes in a later release."
+    },
+    "banners": {
+        "expired": "Sign in again to send and get new messages.",
+        "sign-in": "Sign in",
+        "update-needed": "This workspace needs a server update before you can send from the app. You can still read everything.",
+        "update-ready": "$t(common:product) {{version}} is ready. Update when you can.",
+        "reconnecting": "Reconnecting…"
     }
 }

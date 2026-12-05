@@ -1,0 +1,40 @@
+{
+    "sections": {
+        "notices": "Notices",
+        "invites": "Invites",
+        "rooms": "Rooms",
+        "notifications": "Notifications"
+    },
+    "approvals": {
+        "see-all": "See all approvals",
+        "see-all-label_one": "See all approvals, {{count, number}} waiting",
+        "see-all-label_other": "See all approvals, {{count, number}} waiting",
+        "opens": "Opens the request"
+    },
+    "notices": {
+        "untitled": "Notice"
+    },
+    "invites": {
+        "line_one": "{{name}} invited you · {{count, number}} person in it",
+        "line_other": "{{name}} invited you · {{count, number}} people in it",
+        "line_admin_one": "{{name}} invited you as an admin · {{count, number}} person in it",
+        "line_admin_other": "{{name}} invited you as an admin · {{count, number}} people in it",
+        "line-anonymous_one": "You were invited · {{count, number}} person in it",
+        "line-anonymous_other": "You were invited · {{count, number}} people in it",
+        "line-anonymous_admin_one": "You were invited as an admin · {{count, number}} person in it",
+        "line-anonymous_admin_other": "You were invited as an admin · {{count, number}} people in it",
+        "until": "{{line}} · until {{date, datetime(month: short; day: numeric)}}",
+        "label": "Invite to {{title}}, {{line}}",
+        "opens": "Shows the invite"
+    },
+    "pages": {
+        "title": "Pages changed elsewhere",
+        "some-space": "A Space",
+        "line_one": "{{space}} · {{count, number}} version of yours waits",
+        "line_other": "{{space}} · {{count, number}} versions of yours wait",
+        "label": "{{title}}, changed elsewhere, in {{space}}",
+        "label_versions_one": "{{title}}, changed elsewhere, in {{space}}, {{count, number}} version of yours waits",
+        "label_versions_other": "{{title}}, changed elsewhere, in {{space}}, {{count, number}} versions of yours wait",
+        "opens": "Opens the page"
+    }
+}

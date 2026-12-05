@@ -856,6 +856,46 @@ export interface EnglishResources {
             'switch-cancelled': 'Nothing changed on this device. Your password is set: sign in from the workspace’s address when you’re ready.';
         };
     };
+    'app.inbox': {
+        sections: {
+            notices: 'Notices';
+            invites: 'Invites';
+            rooms: 'Rooms';
+            notifications: 'Notifications';
+        };
+        approvals: {
+            'see-all': 'See all approvals';
+            'see-all-label_one': 'See all approvals, {{count, number}} waiting';
+            'see-all-label_other': 'See all approvals, {{count, number}} waiting';
+            opens: 'Opens the request';
+        };
+        notices: {
+            untitled: 'Notice';
+        };
+        invites: {
+            line_one: '{{name}} invited you · {{count, number}} person in it';
+            line_other: '{{name}} invited you · {{count, number}} people in it';
+            line_admin_one: '{{name}} invited you as an admin · {{count, number}} person in it';
+            line_admin_other: '{{name}} invited you as an admin · {{count, number}} people in it';
+            'line-anonymous_one': 'You were invited · {{count, number}} person in it';
+            'line-anonymous_other': 'You were invited · {{count, number}} people in it';
+            'line-anonymous_admin_one': 'You were invited as an admin · {{count, number}} person in it';
+            'line-anonymous_admin_other': 'You were invited as an admin · {{count, number}} people in it';
+            until: '{{line}} · until {{date, datetime(month: short; day: numeric)}}';
+            label: 'Invite to {{title}}, {{line}}';
+            opens: 'Shows the invite';
+        };
+        pages: {
+            title: 'Pages changed elsewhere';
+            'some-space': 'A Space';
+            line_one: '{{space}} · {{count, number}} version of yours waits';
+            line_other: '{{space}} · {{count, number}} versions of yours wait';
+            label: '{{title}}, changed elsewhere, in {{space}}';
+            label_versions_one: '{{title}}, changed elsewhere, in {{space}}, {{count, number}} version of yours waits';
+            label_versions_other: '{{title}}, changed elsewhere, in {{space}}, {{count, number}} versions of yours wait';
+            opens: 'Opens the page';
+        };
+    };
     'app.settings': {
         title: 'Settings';
         description: 'How $t(common:product) looks and works on this phone. Everything else is in your workspace’s settings on the web.';
@@ -1087,9 +1127,24 @@ export interface EnglishResources {
             discard: 'Discard';
             copy: 'Copy';
             ok: 'OK';
+            'not-now': 'Not now';
         };
         prompt: {
             'too-long': 'Keep it to {{max, number}} characters or fewer.';
+        };
+        more: {
+            account: 'Account';
+            'account-unsent_one': 'Account, {{count, number}} unsent';
+            'account-unsent_other': 'Account, {{count, number}} unsent';
+            workspace: 'Workspace';
+            later: 'This lives here, in More. It comes in a later release.';
+        };
+        banners: {
+            expired: 'Sign in again to send and get new messages.';
+            'sign-in': 'Sign in';
+            'update-needed': 'This workspace needs a server update before you can send from the app. You can still read everything.';
+            'update-ready': '$t(common:product) {{version}} is ready. Update when you can.';
+            reconnecting: 'Reconnecting…';
         };
     };
     'app.spaces': {

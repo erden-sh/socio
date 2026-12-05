@@ -1,0 +1,20 @@
+{
+    "sections.notices": "Heading at the top of the phone app's Chats tab over the latest notices from socios (AI agents) and mentions of you, from the last day.",
+    "sections.invites": "Heading over the invitations to join rooms (group chats with people and socios), at the top of the Chats tab and on the Home screen.",
+    "sections.rooms": "Heading at the top of the Chats tab over the rooms (group chats) that have messages you haven't read.",
+    "sections.notifications": "Heading at the top of the Chats tab over the row that says the phone blocks the app's notifications.",
+    "approvals.see-all": "Row under the approval requests waiting for you, at the top of the Chats tab: opens the list of all approval requests.",
+    "approvals.see-all-label": "What a screen reader says for the \"See all approvals\" row; {{count}} is how many approval requests wait for your decision.",
+    "approvals.opens": "What a screen reader adds after an approval request's row at the top of the Chats tab: tapping it opens the request.",
+    "notices.untitled": "Title of a notice (from a socio, an AI agent, or a mention of you) that came with no title of its own.",
+    "invites.line": "Under a room's name in an invitation: {{name}} is the person who invited you and {{count}} how many people are in the room. The \"admin\" form says you would join as an admin of the room. \"·\" separates the two parts.",
+    "invites.line-anonymous": "Under a room's name in an invitation when the inviter isn't known; {{count}} is how many people are in the room. The \"admin\" form says you would join as an admin of the room. \"·\" separates the two parts.",
+    "invites.until": "An invitation's line with the day it runs out: {{line}} is who invited you and how many are in the room, {{date}} the day (\"Nov 12\"), written by the phone's own date format.",
+    "invites.label": "What a screen reader says for an invitation's row: {{title}} is the room's name, {{line}} who invited you and how many are in it.",
+    "invites.opens": "What a screen reader adds after an invitation's row: tapping it shows the invitation, with Join and Decline.",
+    "pages.title": "Heading at the top of the Spaces tab over pages someone else changed while your own edits to them were waiting to be sent.",
+    "pages.some-space": "Stands in for the name of a Space (a shared folder of pages) that this phone doesn't list.",
+    "pages.line": "Under a changed page's title, when several of your versions of it wait: {{space}} is the Space's name and {{count}} how many of your versions wait (always 2 or more). \"·\" separates the two parts.",
+    "pages.label": "What a screen reader says for a page someone else changed while your edits waited: {{title}} is the page's title and {{space}} its Space's name. The \"versions\" form adds how many of your versions wait ({{count}}, always 2 or more). Lowercase after the commas.",
+    "pages.opens": "What a screen reader adds after a changed page's row: tapping it opens the page, where you choose which version to keep."
+}

@@ -24,8 +24,10 @@ import type { PushPermission } from './subscription';
 //   asked), a row to the phone's Settings once denied, and a line in a build
 //   that can't have them (a Personal Team build: `canRegister` false), which
 //   never asks.
-// - The Inbox shows the denied row too (src/shell/inbox.ts).
+// - The Inbox shows the denied row too, in Settings' words (src/shell/inbox.ts).
 
+// TODO(i18n wave notification ask): drop ASK_TEXT and ASK_COPY's English once notification-ask.tsx says
+// `app.settings`'s `notifications.turn-on-note` (Settings' row already does).
 /** The words of the explanation and of Settings' row: only what arrives today. */
 export const ASK_TEXT = 'Get told when someone mentions you, a socio replies in a room, or a socio sends a report.';
 
@@ -102,10 +104,6 @@ export function askDecision(input: AskInput): AskDecision {
     }
     return { kind: 'ask' };
 }
-
-/** The Inbox's denied row's words (src/shell/inbox.ts), English until the Inbox's wave. */
-export const NOTIFICATIONS_OFF = 'Notifications are off';
-export const NOTIFICATIONS_OFF_HINT = 'Turn them on in your phone’s Settings to hear from your socios.';
 
 /** Settings' notifications row: what it says (keys of `app.settings`), and what a tap does. */
 export type SettingsNotificationRow =

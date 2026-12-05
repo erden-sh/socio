@@ -3,11 +3,12 @@ import type { InAppNotice } from '@socio/shared/notifications';
 import { pageTitle } from '@socio/shared/pages/page-draft';
 import type { Conversation, Dot, State } from '@socio/shared/types';
 
+import { inbox, type Line, settings, type Words } from '../i18n/words';
 import type { PageConflict } from '../sync/page-conflicts';
 
 import { type InboxApprovals, inboxApprovals } from './approvals';
 import { byNewest, type ChatRow, chatList } from './chat-list';
-import { UNTITLED_PAGE } from './space-library';
+import { UNTITLED_PAGE_LINE } from './space-library';
 
 // What needs the person's attention, at the top of Chats (CB-455; it was the
 // Inbox tab until the owner dropped it, 2026-11-19). Until the server keeps a
@@ -33,24 +34,41 @@ import { UNTITLED_PAGE } from './space-library';
 // conflict, oldest first, each opening the page under the conflict banner),
 // which the Spaces tab's badge counts (`spacesAttention`). No React Native,
 // so tests/shell runs it under Node.
+// Every word of the app's own is a key of `app.inbox` (a section's heading, a
+// notice with no title, a page's line), said by the screen; a notice's title
+// and words, a room's, a page's and a Space's names are data, as they are.
+
+/** The sections' headings; the approvals' is the module's name (`modules:title.approvals`). */
+export const SECTION_TITLES = {
+    notices: inbox('sections.notices'),
+    invites: inbox('sections.invites'),
+    rooms: inbox('sections.rooms'),
+    notifications: inbox('sections.notifications'),
+} as const satisfies Record<Exclude<InboxSection, 'approvals'>, Words>;
+
+/** A notice the server sent with no title. */
+export const UNTITLED_NOTICE = inbox('notices.untitled');
 
 export interface NoticeRow {
     readonly id: string;
-    readonly title: string;
+    /** The notice's title, as the server wrote it, else UNTITLED_NOTICE. */
+    readonly title: Line;
     /** The notice's words, or null when it has none. */
     readonly body: string | null;
     /** The web path it opens (opening it comes later). */
     readonly link: string;
-    /** What a screen reader says for the row. */
-    readonly accessibilityLabel: string;
+    /** What a screen reader says for the row: its title and words, joined by ", " as a row's label parts are. */
+    readonly label: readonly Line[];
 }
 
 /** A room invite, from the scope's `roomInvites` (room-invites.ts's `inviteRows`). */
 export interface InviteRow {
     readonly id: string;
+    /** The room's name. */
     readonly title: string;
-    readonly subtitle: string | null;
-    readonly accessibilityLabel: string;
+    /** Who invited the person and how many are in it (room-invites.ts's `invitedLine`). */
+    readonly subtitle: Words | null;
+    readonly accessibilityLabel: Words;
 }
 
 /** A page changed elsewhere while the person's edits to it waited: it opens the page, under the conflict banner. */
@@ -58,16 +76,19 @@ export interface PageConflictRow {
     /** The page's id: one row per page. */
     readonly id: string;
     readonly spaceId: string;
-    readonly title: string;
-    /** The Space's name, and how many versions of the person's wait when more than one. */
-    readonly subtitle: string;
-    readonly accessibilityLabel: string;
+    /** The page's title, else "Untitled page". */
+    readonly title: Line;
+    /** The Space's name, with how many versions of the person's wait when more than one. */
+    readonly subtitle: Line;
+    readonly accessibilityLabel: Words;
 }
 
 /** The heading over the pages with conflicts, at the top of the Spaces list. */
-export const PAGES_CHANGED = 'Pages changed elsewhere';
+export const PAGES_CHANGED = inbox('pages.title');
 /** A Space the phone doesn't list. */
-const SOME_SPACE = 'A Space';
+const SOME_SPACE = inbox('pages.some-space');
+/** What a screen reader adds to a page's row: tapping it opens the page. */
+export const OPENS_PAGE = inbox('pages.opens');
 
 /**
  * One row per page with conflicts (`allPageConflicts`, oldest first), in the
@@ -90,17 +111,20 @@ export function pageConflictRows(
     }
     return [...byPage.values()].map((list) => {
         const [oldest] = list as [PageConflict, ...PageConflict[]];
-        const title = pageTitle(oldest.theirs?.title ?? oldest.mine.title) || UNTITLED_PAGE;
+        const title: Line = pageTitle(oldest.theirs?.title ?? oldest.mine.title) || UNTITLED_PAGE_LINE;
         const spaceId = oldest.theirs?.spaceId ?? oldest.spaceId;
-        const space = spaceName(spaceId) ?? SOME_SPACE;
-        const versions = list.length > 1 ? `${list.length} versions of yours wait` : null;
-        const subtitle = versions === null ? space : `${space} · ${versions}`;
+        const space: Line = spaceName(spaceId) ?? SOME_SPACE;
+        // More than one version of the person's waits: the line says how many, as a plural.
+        const many = list.length > 1;
         return {
             id: oldest.pageId,
             spaceId,
             title,
-            subtitle,
-            accessibilityLabel: [title, 'changed elsewhere', `in ${space}`, versions].filter(Boolean).join(', '),
+            subtitle: many ? inbox('pages.line', { space, count: list.length }) : space,
+            accessibilityLabel: inbox(
+                'pages.label',
+                many ? { title, space, context: 'versions', count: list.length } : { title, space },
+            ),
         };
     });
 }
@@ -120,8 +144,9 @@ export interface InboxExtras {
 /** How long a notice stays in the attention section: the server's day. */
 export const NOTICE_DAY_MS = 24 * 60 * 60_000;
 
-// The denied row's words are Settings' too (src/push/permission-ask.ts).
-export { NOTIFICATIONS_OFF, NOTIFICATIONS_OFF_HINT } from '../push/permission-ask';
+/** The denied row's words: Settings' own (its Notifications row says them too, src/push/permission-ask.ts). */
+export const NOTIFICATIONS_OFF = settings('notifications.off');
+export const NOTIFICATIONS_OFF_HINT = settings('notifications.off-note');
 
 export interface InboxView {
     /** The sections that have something, in the Inbox's order. */
@@ -149,14 +174,14 @@ export function inboxView(
     const now = extras.now;
     const recent = now === undefined ? notices : notices.filter((notice) => now - notice.createdAt < NOTICE_DAY_MS);
     const noticeRows = [...recent].sort(byNewest).map((notice) => {
-        const title = notice.title.trim() === '' ? 'Notice' : notice.title;
+        const title: Line = notice.title.trim() === '' ? UNTITLED_NOTICE : notice.title;
         const body = notice.body.trim() === '' ? null : notice.body;
         return {
             id: notice.id,
             title,
             body,
             link: notice.link,
-            accessibilityLabel: body === null ? title : `${title}, ${body}`,
+            label: body === null ? [title] : [title, body],
         };
     });
     const rooms = chatList(conversations, dots, state).filter((row) => row.room && row.unread !== null);

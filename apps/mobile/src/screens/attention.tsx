@@ -11,7 +11,7 @@ import { approvalAction, approvalsAction, ATTENTION_PARAM, type BADGED_TABS, pag
 import { randomId } from '../platform/crypto';
 import { useNotificationAsk } from '../platform/notification-ask';
 import { notificationsDenied } from '../push';
-import { SEE_ALL } from '../shell/approvals';
+import { OPENS_REQUEST, SEE_ALL } from '../shell/approvals';
 import {
     attentionCount,
     type InboxSection,
@@ -19,12 +19,14 @@ import {
     inboxView,
     NOTIFICATIONS_OFF,
     NOTIFICATIONS_OFF_HINT,
+    OPENS_PAGE,
     pageConflictRows,
     PAGES_CHANGED,
+    SECTION_TITLES,
     spacesAttention,
     spacesAttentionView,
 } from '../shell/inbox';
-import { moduleEntry } from '../shell/modules';
+import { moduleEntry, moduleTitleLine } from '../shell/modules';
 import { chatsQuery, noticesQuery, shellQuery, shellRows, sociosQuery, spacesQuery } from '../shell/queries';
 import { INVITES_TITLE, inviteRows } from '../shell/room-invites';
 import { SWIPE_READ } from '../shell/swipe-actions';
@@ -146,6 +148,7 @@ export function AttentionSections({ view }: { view: InboxView }) {
  */
 function AttentionApprovals({ view }: { view: InboxView }) {
     const navigation = useNavigation();
+    const say = useSay();
     const rows = view.approvals.rows;
     const open = (id: string) => navigation.dispatch(approvalAction(id));
     const approvals = useChatApprovals(
@@ -154,7 +157,7 @@ function AttentionApprovals({ view }: { view: InboxView }) {
         open,
     );
     return (
-        <Section title={APPROVALS.title} testID="attention-approvals">
+        <Section title={say(moduleTitleLine(APPROVALS))} testID="attention-approvals">
             {rows.map((row, index) => {
                 const request = approvals.views.get(row.id);
                 const decision =
@@ -168,7 +171,7 @@ function AttentionApprovals({ view }: { view: InboxView }) {
                             testID={`attention-approval-${row.id}`}
                             accessibilityRole="button"
                             accessibilityLabel={row.accessibilityLabel}
-                            accessibilityHint="Opens the request"
+                            accessibilityHint={say(OPENS_REQUEST)}
                             onPress={() => open(row.id)}
                             className="flex-row items-center gap-3 p-3 active:bg-accent"
                             style={{ minHeight: 68 }}
@@ -213,14 +216,14 @@ function AttentionApprovals({ view }: { view: InboxView }) {
             })}
             <ListRow
                 testID="attention-approvals-all"
-                title={SEE_ALL}
+                title={say(SEE_ALL)}
                 trailing={
                     <View className="flex-row items-center gap-2">
                         <CountBadge label={String(view.approvals.waiting)} />
                         <AppSymbol name="chevron-right" color="muted-foreground" />
                     </View>
                 }
-                accessibilityLabel={view.approvals.seeAllLabel}
+                accessibilityLabel={say(view.approvals.seeAllLabel)}
                 onPress={() => navigation.dispatch(approvalsAction())}
             />
         </Section>
@@ -229,34 +232,35 @@ function AttentionApprovals({ view }: { view: InboxView }) {
 
 function AttentionPart({ section, view }: { section: InboxSection; view: InboxView }) {
     const openChat = useOpenChat();
+    const say = useSay();
     switch (section) {
         case 'approvals':
             return <AttentionApprovals view={view} />;
         case 'notices':
             return (
-                <Section title="Notices" testID="attention-notices">
+                <Section title={say(SECTION_TITLES.notices)} testID="attention-notices">
                     {view.notices.map((notice, index) => (
                         <ListRow
                             key={notice.id}
                             first={index === 0}
                             testID={`notice-${notice.id}`}
-                            title={notice.title}
+                            title={say(notice.title)}
                             subtitle={notice.body}
                             subtitleLines={2}
-                            accessibilityLabel={notice.accessibilityLabel}
+                            accessibilityLabel={notice.label.map(say).join(', ')}
                         />
                     ))}
                 </Section>
             );
         case 'invites':
             return (
-                <Section title={INVITES_TITLE} testID="attention-invites">
+                <Section title={say(INVITES_TITLE)} testID="attention-invites">
                     <InviteRows rows={view.invites} testID="attention-invite" />
                 </Section>
             );
         case 'rooms':
             return (
-                <Section title="Rooms" testID="attention-rooms">
+                <Section title={say(SECTION_TITLES.rooms)} testID="attention-rooms">
                     {view.rooms.map((room, index) => (
                         <AttentionRoomRow key={room.id} room={room} first={index === 0} onOpen={() => openChat(room)} />
                     ))}
@@ -264,22 +268,22 @@ function AttentionPart({ section, view }: { section: InboxSection; view: InboxVi
             );
         case 'notifications':
             return (
-                <Section title="Notifications" testID="attention-notifications">
+                <Section title={say(SECTION_TITLES.notifications)} testID="attention-notifications">
                     {/* Its words wrap and the row grows with them, with no line limit as a ListRow's subtitle has. */}
                     <Pressable
                         testID="attention-notifications-off"
                         accessibilityRole="button"
-                        accessibilityLabel={NOTIFICATIONS_OFF}
-                        accessibilityHint={NOTIFICATIONS_OFF_HINT}
+                        accessibilityLabel={say(NOTIFICATIONS_OFF)}
+                        accessibilityHint={say(NOTIFICATIONS_OFF_HINT)}
                         onPress={() => void Linking.openSettings()}
                         className="flex-row items-center gap-3 p-3 active:bg-accent"
                         style={{ minHeight: 56 }}
                     >
                         <AppSymbol name="bell-off" color="muted-foreground" />
                         <View className="min-w-0 flex-1 gap-0.5">
-                            <Text weight="medium">{NOTIFICATIONS_OFF}</Text>
+                            <Text weight="medium">{say(NOTIFICATIONS_OFF)}</Text>
                             <Text variant="footnote" tone="muted">
-                                {NOTIFICATIONS_OFF_HINT}
+                                {say(NOTIFICATIONS_OFF_HINT)}
                             </Text>
                         </View>
                         <AppSymbol name="chevron-right" color="muted-foreground" />
@@ -354,6 +358,7 @@ export function SpacesAttention() {
     const navigation = useNavigation();
     const collections = useCollections();
     const { pages } = useWorkspaceScope();
+    const say = useSay();
     const { data: spaces } = useLiveQuery({ query: spacesQuery(collections) });
     const names = new Map(spaces.map((space) => [space.id, space.name]));
     const view = spacesAttentionView(pageConflictRows(useAllPageConflicts(), (id) => names.get(id) ?? null));
@@ -361,7 +366,7 @@ export function SpacesAttention() {
         return null;
     }
     return (
-        <Section title={PAGES_CHANGED} testID="spaces-attention-pages">
+        <Section title={say(PAGES_CHANGED)} testID="spaces-attention-pages">
             {view.pageConflicts.map((row, index) => (
                 <ListRow
                     key={row.id}
@@ -369,11 +374,11 @@ export function SpacesAttention() {
                     testID={`spaces-attention-page-${row.id}`}
                     leadingSize={44}
                     leading={<ToneTile tone={SPACES.tone} icon="file-text" surface="card" />}
-                    title={row.title}
-                    subtitle={row.subtitle}
+                    title={say(row.title)}
+                    subtitle={say(row.subtitle)}
                     trailing={<AppSymbol name="chevron-right" color="muted-foreground" />}
-                    accessibilityLabel={row.accessibilityLabel}
-                    accessibilityHint="Opens the page"
+                    accessibilityLabel={say(row.accessibilityLabel)}
+                    accessibilityHint={say(OPENS_PAGE)}
                     onPress={() => {
                         // The body from disk first, so the reader draws it in its first frame.
                         pages

@@ -21,6 +21,8 @@ import { LOCALE_FILES } from './locale-files';
  * screen shares (the tab bar's labels, the workspace drawer); `app.spaces` the Spaces list, a Space and
  * New Space; `app.chat` the Chats list, a chat, its composer, message menus, attachments and traces;
  * `app.datasets` a dataset view's list and board layouts, Move to and a view that opens on the web.
+ * `app.inbox` what needs the person at the top of Chats and Spaces and Home's room invites; `modules` the
+ * features' names, the web's, which More's rows say.
  */
 export const APP_NAMESPACES = [
     'common',
@@ -30,6 +32,8 @@ export const APP_NAMESPACES = [
     'app.spaces',
     'app.chat',
     'app.datasets',
+    'app.inbox',
+    'modules',
 ] as const;
 
 export type AppNamespace = (typeof APP_NAMESPACES)[number];
