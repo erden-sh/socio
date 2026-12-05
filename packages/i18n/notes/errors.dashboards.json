@@ -1,0 +1,8 @@
+{
+    "bad_request": "Dashboards: an app or agent sent a request in the wrong shape. Seen by integrations and developers more than people.",
+    "conflict": "Dashboards: a person saved a dashboard someone else saved meanwhile. They choose to keep theirs, take the other person's, or save theirs as a new dashboard.",
+    "forbidden": "Dashboards: a person tried to change, publish or delete a dashboard they can only view, or to add one to a Space they can't edit.",
+    "invalid": "Dashboards: a saved dashboard definition has problems; each problem is listed beside it (in English, with where it is).",
+    "not_found": "Dashboards: a person opened a dashboard that was deleted, or one they can't see (another person's own dashboard, or a draft that isn't theirs).",
+    "too_large": "Dashboards: a dashboard definition over the size limit (256 KB) was sent; usually made by an agent or an app."
+}

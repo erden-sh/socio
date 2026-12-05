@@ -41,6 +41,7 @@ import type {
     SharedAreaView,
     TableInfo,
 } from '@socio/shared/data-types';
+import type { SpecValidateBody, SpecValidation } from '@socio/shared/dataset-query/spec';
 import type { DataLimits } from '@socio/shared/dataspace/limits';
 import type { DataQueryRun } from '@socio/shared/operations/operations-data-sources';
 import type {
@@ -839,6 +840,19 @@ export interface DataConfigShape {
 }
 
 export class DataConfig extends Context.Service<DataConfig, DataConfigShape>()('socio/dataspace/DataConfig') {}
+
+/**
+ * Query specs checked as a person (CB-452), for the features above the
+ * data space that keep specs of their own (dashboards): the same check as
+ * `POST /api/data/specs/validate`, against the live table of a dataset
+ * the person may read. `validate` throws the data space's own 404
+ * (`dataspace.dataset_not_found`) for a dataset they can't read.
+ */
+export interface DataSpecsShape {
+    validate(userId: string, body: SpecValidateBody): SpecValidation;
+}
+
+export class DataSpecs extends Context.Service<DataSpecs, DataSpecsShape>()('socio/dataspace/DataSpecs') {}
 
 /**
  * The data views the live state and the web reads serve (`GET /api/data`

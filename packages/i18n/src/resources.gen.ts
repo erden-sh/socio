@@ -4206,6 +4206,14 @@ export interface EnglishResources {
         attachment_gone: 'One of the attachments is no longer there. Remove it and attach the file again.';
         telegram_only: 'Send messages for this conversation in Telegram.';
     };
+    'errors.dashboards': {
+        bad_request: 'This request isn’t in the shape this route takes.';
+        conflict: 'Someone saved this dashboard since you opened it. Keep yours, take theirs, or save yours as a new dashboard.';
+        forbidden: 'You can see this dashboard but not change it.';
+        invalid: 'This dashboard has problems.';
+        not_found: 'There is no such dashboard.';
+        too_large: 'Send a smaller dashboard: up to 256 KB.';
+    };
     'errors.dataspace': {
         access_ended: 'This access was revoked or has ended.';
         added_column_default: 'A NOT NULL column needs a default when it is added.';

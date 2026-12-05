@@ -1,0 +1,40 @@
+import type { DashboardState, DashboardStatus, DashboardVersion } from '@socio/shared/dashboards/api';
+
+/** A dashboard as stored: its definition is checked before every write, and read leniently. */
+export interface StoredDashboard {
+    id: string;
+    ownerUserId: string;
+    spaceId: string | null;
+    createdFor: string | null;
+    title: string;
+    definition: unknown;
+    version: number;
+    status: DashboardStatus;
+    createdAt: number;
+    updatedAt: number;
+    updatedBy: string;
+    publishedAt: number | null;
+}
+
+/** Dashboards' storage (CB-452). Writes are units of work; every update names the version it starts from. */
+export interface DashboardRepository {
+    /** A live (not deleted) dashboard. */
+    get(id: string): Promise<StoredDashboard | undefined>;
+    /** Live dashboards that are personal to `userId`, made for them, or in one of `spaceIds`. */
+    candidates(userId: string, spaceIds: readonly string[]): Promise<StoredDashboard[]>;
+    /** A new dashboard at version 1, with its first version. */
+    insert(dashboard: StoredDashboard): Promise<void>;
+    /** The definition saved as `baseVersion + 1`, with its version row; false when it is no longer at `baseVersion`. */
+    save(
+        id: string,
+        change: Pick<StoredDashboard, 'title' | 'definition' | 'updatedBy' | 'updatedAt'>,
+        baseVersion: number,
+    ): Promise<boolean>;
+    /** A draft published by `by` at `at`; false when it isn't a live draft any more. */
+    publish(id: string, by: string, at: number): Promise<boolean>;
+    /** Soft-deleted; false when it was already gone. */
+    remove(id: string, by: string, at: number): Promise<boolean>;
+    versions(id: string): Promise<DashboardVersion[]>;
+    state(id: string, userId: string): Promise<(DashboardState & { updatedAt: number }) | undefined>;
+    saveState(id: string, userId: string, state: DashboardState, at: number): Promise<void>;
+}

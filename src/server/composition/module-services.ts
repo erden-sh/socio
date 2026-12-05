@@ -19,7 +19,7 @@ import type { Cloud, ReplyReports, SocialVerification } from '../cloud/contract.
 import type { ComputerRecords, Computers } from '../computers/contract.js';
 import type { ContextConfig, ChatNotes, SharedChats } from '../context/contract.js';
 import type { CycleUpkeep } from '../cycles/contract.js';
-import type { Data, DataCounters, DatasetViewTools, DataViewPages } from '../dataspace/contract.js';
+import type { Data, DataCounters, DatasetViewTools, DataSpecs, DataViewPages } from '../dataspace/contract.js';
 import type { DataSpaceInstance } from '../dataspace/tags.js';
 import type { Domains } from '../domains/contract.js';
 import type { FlagAdmin, Flags, FlagsWorkspace } from '../flags/contract.js';
@@ -185,6 +185,7 @@ export type ModuleHookServices =
     | DataSpaceInstance
     | DataViewPages
     | DataCounters
+    | DataSpecs
     | Actors
     | ActorServices
     | Jobs

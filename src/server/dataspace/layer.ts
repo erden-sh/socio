@@ -24,8 +24,9 @@ import {
 } from '../storage/contract.js';
 import { Audit, Conversations, People, Socios, Spaces } from '../workspace/contract.js';
 
-import { Data, DataConfig, DataspaceViews, type DataLimits, type DataSettings } from './contract.js';
+import { Data, DataConfig, DataSpecs, DataspaceViews, type DataLimits, type DataSettings } from './contract.js';
 import { dataspaceViews } from './data-views.js';
+import { validateSpec } from './query-spec/validate.js';
 import { DataSpace, type DataSpaceOptions } from './space.js';
 import { DataSpaceInstance } from './tags.js';
 
@@ -134,13 +135,22 @@ export const DataspaceViewsLive = Layer.effect(
     }),
 );
 
+/** Specs checked as a person (`DataSpecs`), over the data space. */
+export const DataSpecsLive = Layer.effect(
+    DataSpecs,
+    Effect.gen(function* () {
+        const space = yield* DataSpaceInstance;
+        return { validate: (userId, body) => validateSpec(space, userId, body) };
+    }),
+);
+
 /**
- * `Data` and `DataspaceViews`, over the one data space, which it also
- * offers as the class (`DataSpaceInstance`).
+ * `Data`, `DataspaceViews` and `DataSpecs`, over the one data space, which
+ * it also offers as the class (`DataSpaceInstance`).
  */
 export const DataLive = Layer.effect(
     Data,
     Effect.gen(function* () {
         return yield* DataSpaceInstance;
     }),
-).pipe(Layer.provideMerge(DataspaceViewsLive), Layer.provideMerge(DataSpaceLive));
+).pipe(Layer.provideMerge(DataspaceViewsLive), Layer.provideMerge(DataSpecsLive), Layer.provideMerge(DataSpaceLive));

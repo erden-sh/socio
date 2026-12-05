@@ -177,6 +177,20 @@ export const FLAGS = [
         removeBy: '2027-06-30',
         issue: 'CB-452',
     },
+    {
+        // CB-452, build step 12: the dashboards routes under `/api/dashboards`
+        // and the web's Dashboards section. Off: the routes answer 404, as if
+        // they weren't there.
+        key: 'dashboards',
+        title: 'Dashboards',
+        description:
+            'Dashboards of tiles, charts, tables and checks over your datasets, kept for yourself or shared in a Space.',
+        stage: 'dev',
+        default: false,
+        owner: 'server',
+        removeBy: '2027-06-30',
+        issue: 'CB-452',
+    },
 ] as const satisfies readonly FlagDefinition[];
 
 export type FlagKey = (typeof FLAGS)[number]['key'];

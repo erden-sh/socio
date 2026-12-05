@@ -14,6 +14,7 @@ import { cloudModule } from '../cloud/module.js';
 import { computersModule, domainsModule, telegramModule, webModule } from '../composition/integration-modules.js';
 import { chatModule } from '../context/module.js';
 import { cyclesModule } from '../cycles/module.js';
+import { dashboardsModule } from '../dashboards/module.js';
 import { makeDataModule } from '../dataspace/module.js';
 import { dispatchSchema } from '../dispatch/migrations.js';
 import { flagsModule } from '../flags/module.js';
@@ -84,6 +85,7 @@ export const serverModules = [
     workspaceSecretsModule,
     soulsModule,
     chatNamesModule,
+    dashboardsModule,
 ] as const satisfies readonly ServerModule[];
 
 /**

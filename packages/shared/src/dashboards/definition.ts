@@ -681,28 +681,36 @@ export function definitionProblems(def: DashboardDefinition): SpecProblem[] {
     }
 
     (def.checks ?? []).forEach((check, i) => {
-        const sides: Array<'left' | 'right' | 'count'> = 'compare' in check ? ['left', 'right'] : ['count'];
-        for (const side of sides) {
-            const at = specPath(['checks', i, ...(side === 'count' ? ['count'] : ['compare', side])]);
-            // The side's measures are made from its `measure` (or `where`): problems point there.
-            const own = (path: string) =>
-                side === 'count'
-                    ? path
-                          .replace(`${at}.measures[1].where`, `${at}.where`)
-                          .replace(`${at}.measures[1]`, `${at}.where`)
-                          .replace(/\.measures\[0\].*$/, '')
-                    : path.replace(`${at}.measures[0]`, `${at}.measure`);
-            for (const p of blockQueryProblems(def, checkQuery(check, side), [
-                'checks',
-                i,
-                ...(side === 'count' ? ['count'] : ['compare', side]),
-            ])) {
-                problems.push({ ...p, path: own(p.path) });
+        for (const side of checkSides(check, i)) {
+            for (const p of blockQueryProblems(def, side.query, side.path)) {
+                problems.push({ ...p, path: side.own(p.path) });
             }
         }
     });
 
     return problems;
+}
+
+/**
+ * A check's sides as block queries, each with its place in the definition
+ * (`checks[i].compare.left`, `checks[i].count`) and `own`, which moves a
+ * problem's path from the measures the query is made of to what the author
+ * wrote: `measure` for a comparison, `where` (or the count) for a count.
+ */
+export function checkSides(check: DashboardCheck, i: number) {
+    const sides: Array<'left' | 'right' | 'count'> = 'compare' in check ? ['left', 'right'] : ['count'];
+    return sides.map((side) => {
+        const path: Array<string | number> = ['checks', i, ...(side === 'count' ? ['count'] : ['compare', side])];
+        const at = specPath(path);
+        const own = (problemPath: string) =>
+            side === 'count'
+                ? problemPath
+                      .replace(`${at}.measures[1].where`, `${at}.where`)
+                      .replace(`${at}.measures[1]`, `${at}.where`)
+                      .replace(/\.measures\[0\].*$/, '')
+                : problemPath.replace(`${at}.measures[0]`, `${at}.measure`);
+        return { side, path, own, query: checkQuery(check, side) };
+    });
 }
 
 /** The `{{ name }}` references in a text block's Markdown. */

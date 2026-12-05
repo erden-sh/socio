@@ -1,0 +1,161 @@
+import { and, asc, desc, eq, inArray, isNull, or } from 'drizzle-orm';
+
+import type { SqliteData } from '@socio/data/open';
+import type { DashboardState } from '@socio/shared/dashboards/api';
+
+import type { DashboardRepository, StoredDashboard } from '../../domain/repositories.js';
+
+import { dashboards, dashboardState, dashboardVersions } from './schema.js';
+
+const d = dashboards;
+const live = (id: string) => and(eq(d.id, id), isNull(d.deletedAt));
+const columns = {
+    id: d.id,
+    ownerUserId: d.ownerUserId,
+    spaceId: d.spaceId,
+    createdFor: d.createdFor,
+    title: d.title,
+    definition: d.definition,
+    version: d.version,
+    status: d.status,
+    createdAt: d.createdAt,
+    updatedAt: d.updatedAt,
+    updatedBy: d.updatedBy,
+    publishedAt: d.publishedAt,
+};
+
+/**
+ * Dashboards on the connection's data layer (CB-110): reads on the open
+ * unit of work's handle, each write a unit of its own (or joining the
+ * open one).
+ */
+export class SqliteDashboards implements DashboardRepository {
+    constructor(private data: SqliteData) {}
+
+    private get db() {
+        return this.data.uow.executor();
+    }
+
+    private write<T>(label: string, work: () => Promise<T>) {
+        return this.data.uow.run(work, { label });
+    }
+
+    async get(id: string) {
+        return (await this.db.select(columns).from(d).where(live(id)).get()) as StoredDashboard | undefined;
+    }
+
+    async candidates(userId: string, spaceIds: readonly string[]) {
+        const mine = or(
+            and(isNull(d.spaceId), eq(d.ownerUserId, userId)),
+            eq(d.createdFor, userId),
+            ...(spaceIds.length ? [inArray(d.spaceId, [...spaceIds])] : []),
+        );
+        return (await this.db
+            .select(columns)
+            .from(d)
+            .where(and(isNull(d.deletedAt), mine))
+            .orderBy(asc(d.title), asc(d.id))
+            .all()) as StoredDashboard[];
+    }
+
+    insert(dashboard: StoredDashboard) {
+        return this.write('insert dashboard', async () => {
+            await this.db.insert(d).values(dashboard).run();
+            await this.db
+                .insert(dashboardVersions)
+                .values({
+                    dashboardId: dashboard.id,
+                    version: dashboard.version,
+                    title: dashboard.title,
+                    definition: dashboard.definition,
+                    savedBy: dashboard.updatedBy,
+                    savedAt: dashboard.updatedAt,
+                })
+                .run();
+        });
+    }
+
+    save(
+        id: string,
+        change: Pick<StoredDashboard, 'title' | 'definition' | 'updatedBy' | 'updatedAt'>,
+        baseVersion: number,
+    ) {
+        return this.write('save dashboard', async () => {
+            const version = baseVersion + 1;
+            const { changes } = await this.db
+                .update(d)
+                .set({ ...change, version })
+                .where(and(live(id), eq(d.version, baseVersion)))
+                .run();
+            if (Number(changes) === 0) {
+                return false;
+            }
+            await this.db
+                .insert(dashboardVersions)
+                .values({
+                    dashboardId: id,
+                    version,
+                    title: change.title,
+                    definition: change.definition,
+                    savedBy: change.updatedBy,
+                    savedAt: change.updatedAt,
+                })
+                .run();
+            return true;
+        });
+    }
+
+    publish(id: string, by: string, at: number) {
+        return this.write('publish dashboard', async () => {
+            const { changes } = await this.db
+                .update(d)
+                .set({ status: 'published', publishedAt: at, updatedAt: at, updatedBy: by })
+                .where(and(live(id), eq(d.status, 'draft')))
+                .run();
+            return Number(changes) > 0;
+        });
+    }
+
+    remove(id: string, by: string, at: number) {
+        return this.write('delete dashboard', async () => {
+            const { changes } = await this.db.update(d).set({ deletedAt: at, deletedBy: by }).where(live(id)).run();
+            return Number(changes) > 0;
+        });
+    }
+
+    async versions(id: string) {
+        return await this.db
+            .select({
+                version: dashboardVersions.version,
+                title: dashboardVersions.title,
+                savedAt: dashboardVersions.savedAt,
+                savedBy: dashboardVersions.savedBy,
+            })
+            .from(dashboardVersions)
+            .where(eq(dashboardVersions.dashboardId, id))
+            .orderBy(desc(dashboardVersions.version))
+            .all();
+    }
+
+    async state(id: string, userId: string) {
+        const row = await this.db
+            .select()
+            .from(dashboardState)
+            .where(and(eq(dashboardState.dashboardId, id), eq(dashboardState.userId, userId)))
+            .get();
+        return row ? { params: row.parameters, open: row.open, updatedAt: row.updatedAt } : undefined;
+    }
+
+    saveState(id: string, userId: string, state: DashboardState, at: number) {
+        return this.write('save dashboard state', async () => {
+            await this.db
+                .insert(dashboardState)
+                .values({ dashboardId: id, userId, parameters: state.params, open: state.open, updatedAt: at })
+                .onConflictDoUpdate({
+                    target: [dashboardState.dashboardId, dashboardState.userId],
+                    set: { parameters: state.params, open: state.open, updatedAt: at },
+                })
+                .run();
+        });
+    }
+}

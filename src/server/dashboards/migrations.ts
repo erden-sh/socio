@@ -1,0 +1,59 @@
+import type { SchemaSet } from '@socio/data/migrate';
+import { MODULE_IDS } from '@socio/shared/modules';
+
+/**
+ * Dashboards (CB-452, build step 12): definitions in the app database,
+ * beside grants, never in a dataset (decision 1).
+ *
+ * - `dashboards`: one row per dashboard, personal (`spaceId` NULL) or in a
+ *   Space, a `draft` seen only by the person it is for (`createdFor`, or
+ *   its owner) until they publish it, its definition at `version`, and a
+ *   soft delete.
+ * - `dashboard_versions`: every saved version's definition, for the history.
+ * - `dashboard_state`: each person's remembered parameters and open table
+ *   rows, restored on any device.
+ */
+export const dashboardsSchema: SchemaSet = {
+    id: MODULE_IDS.dashboards,
+    migrations: [
+        {
+            version: 1,
+            name: 'dashboards, their versions and each person’s state',
+            up: `CREATE TABLE dashboards(
+        id TEXT PRIMARY KEY CHECK(length(id) > 0),
+        ownerUserId TEXT NOT NULL,
+        spaceId TEXT,
+        createdFor TEXT,
+        title TEXT NOT NULL,
+        definition TEXT NOT NULL,
+        version INTEGER NOT NULL CHECK(version > 0),
+        status TEXT NOT NULL CHECK(status IN ('draft','published')),
+        createdAt INTEGER NOT NULL,
+        updatedAt INTEGER NOT NULL,
+        updatedBy TEXT NOT NULL,
+        publishedAt INTEGER,
+        deletedAt INTEGER,
+        deletedBy TEXT
+      );
+      CREATE INDEX dashboards_space ON dashboards(spaceId) WHERE deletedAt IS NULL;
+      CREATE INDEX dashboards_owner ON dashboards(ownerUserId) WHERE deletedAt IS NULL;
+      CREATE TABLE dashboard_versions(
+        dashboardId TEXT NOT NULL,
+        version INTEGER NOT NULL CHECK(version > 0),
+        title TEXT NOT NULL,
+        definition TEXT NOT NULL,
+        savedBy TEXT NOT NULL,
+        savedAt INTEGER NOT NULL,
+        PRIMARY KEY(dashboardId, version)
+      );
+      CREATE TABLE dashboard_state(
+        dashboardId TEXT NOT NULL,
+        userId TEXT NOT NULL,
+        parameters TEXT NOT NULL,
+        open TEXT NOT NULL,
+        updatedAt INTEGER NOT NULL,
+        PRIMARY KEY(dashboardId, userId)
+      );`,
+        },
+    ],
+};
