@@ -475,6 +475,41 @@ describe('parameter values', () => {
         expect(paramsFromQuery(def, { 'param.period': 'this_month' })).toEqual({});
         expect(rememberedParams(def, values)).toEqual({ basis: 'accrual', channel: 'online' });
     });
+
+    it('keep parameters named like the prototype’s keys as their own values', () => {
+        const named = {
+            parameters: [
+                {
+                    name: '__proto__',
+                    label: 'Channel',
+                    kind: 'choice' as const,
+                    choices: [
+                        { value: 'online', label: 'Online' },
+                        { value: 'store', label: 'Store' },
+                    ],
+                    default: 'online',
+                    remember: 'url' as const,
+                },
+                {
+                    name: 'constructor',
+                    label: 'Period',
+                    kind: 'window' as const,
+                    default: 'ytd' as const,
+                    remember: 'url' as const,
+                },
+                { name: 'toString', label: 'Kept', kind: 'window' as const, default: 'ytd' as const },
+            ],
+        };
+        // A link round-trips a `__proto__` parameter.
+        const query = paramsToQuery(named, resolveParams(named, JSON.parse('{"__proto__": "store"}')));
+        expect(query).toEqual({ 'param.__proto__': 'store' });
+        const back = resolveParams(named, paramsFromQuery(named, query));
+        expect(Object.hasOwn(back, '__proto__') && back['__proto__']).toBe('store');
+        expect(Object.getPrototypeOf(paramsFromQuery(named, query))).toBe(Object.prototype);
+        // Missing values are missing, never the prototype's.
+        expect(paramsToQuery(named, {})).toEqual({});
+        expect(rememberedParams(named, {})).toEqual({});
+    });
 });
 
 describe('checks', () => {

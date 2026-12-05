@@ -24,6 +24,19 @@ export const paramValues = z
     .record(dashboardName, paramValue)
     .refine((p) => Object.keys(p).length <= DASHBOARD_LIMITS.parameters, 'Too many parameters.');
 
+/**
+ * A parameter's value in `values`, read as an own property only: a
+ * parameter may be named `constructor` or `__proto__`, which an ordinary
+ * object would otherwise answer from its prototype.
+ */
+const own = <T>(values: Readonly<Record<string, T>>, name: string): T | undefined =>
+    Object.hasOwn(values, name) ? values[name] : undefined;
+
+/** Sets `name` as an own property, even `__proto__`, whose plain assignment sets the prototype instead. */
+function setOwn<T>(values: Record<string, T>, name: string, value: NoInfer<T>) {
+    Object.defineProperty(values, name, { value, enumerable: true, writable: true, configurable: true });
+}
+
 const sameWindow = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 /** A window, with a `between` of real dates in order. */
@@ -73,7 +86,7 @@ export function resolveParams(
             if (layer && Object.hasOwn(layer, param.name)) {
                 const value = acceptParam(param, layer[param.name]);
                 if (value !== undefined) {
-                    values[param.name] = value;
+                    setOwn(values, param.name, value);
                 }
             }
         }
@@ -117,16 +130,19 @@ export function paramsToQuery(
 ): Record<string, string> {
     const query: Record<string, string> = {};
     for (const param of def.parameters ?? []) {
-        const value = values[param.name];
+        const value = own(values, param.name);
         if (param.remember !== 'url' || value === undefined || sameWindow(value, param.default)) {
             continue;
         }
-        query[paramQueryKey(param.name)] =
+        setOwn(
+            query,
+            paramQueryKey(param.name),
             param.kind === 'choice'
                 ? String(value)
                 : param.kind === 'window'
                   ? encodeWindow(value as QueryWindow)
-                  : (value as [string, string]).join('..');
+                  : (value as [string, string]).join('..'),
+        );
     }
     return query;
 }
@@ -146,7 +162,7 @@ export function paramsFromQuery(
         const raw = param.kind === 'choice' ? text : param.kind === 'window' ? decodeWindow(text) : text.split('..');
         const value = acceptParam(param, raw);
         if (value !== undefined) {
-            out[param.name] = value;
+            setOwn(out, param.name, value);
         }
     }
     return out;
@@ -156,7 +172,7 @@ export function paramsFromQuery(
 export function rememberedParams(def: Pick<DashboardDefinition, 'parameters'>, values: ParamValues): ParamValues {
     return Object.fromEntries(
         (def.parameters ?? [])
-            .filter((p) => (p.remember ?? 'person') === 'person' && values[p.name] !== undefined)
-            .map((p) => [p.name, values[p.name]!]),
+            .filter((p) => (p.remember ?? 'person') === 'person' && own(values, p.name) !== undefined)
+            .map((p) => [p.name, own(values, p.name)!]),
     );
 }
