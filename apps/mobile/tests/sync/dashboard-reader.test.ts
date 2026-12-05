@@ -849,4 +849,64 @@ describe('review fixes (CB-452)', () => {
         expect(detail?.status === 'failed' && detail.error.kind).toBe('offline');
         reader.close();
     });
+
+    it('keeps saves in order across a reopen while one is still out', async () => {
+        const fake = fakeSource();
+        const timers = manualTimers();
+        const { copies } = memoryCopies();
+        const open = () =>
+            createDashboardReader({
+                source: fake.source,
+                copies,
+                id: 'db1',
+                spaceId: 'everyday',
+                setTimer: timers.setTimer,
+                clearTimer: timers.clearTimer,
+            });
+        const first = open();
+        await first.open();
+        first.choose('basis', 'accrual');
+        await vi.waitFor(() => expect(first.state().running).toBe(false));
+        const release = fake.holdSaves();
+        timers.fire();
+        await vi.waitFor(() => expect(fake.calls.state).toHaveLength(1));
+        first.close();
+
+        const again = open();
+        await again.open();
+        again.choose('basis', 'cash');
+        await vi.waitFor(() => expect(again.state().running).toBe(false));
+        timers.fire();
+        // The reopened screen's save waits for the one the closed screen left out.
+        await Promise.resolve();
+        expect(fake.calls.state).toHaveLength(1);
+        release();
+        await vi.waitFor(() => expect(fake.calls.state).toHaveLength(2));
+        expect(fake.calls.state.map((body) => body.params?.basis)).toEqual(['accrual', 'cash']);
+        again.close();
+    });
+
+    it('keeps opened and closed rows in the copy, so a reopen offline shows them as left', async () => {
+        const fake = fakeSource();
+        const { copies } = memoryCopies();
+        const open = async () => {
+            const reader = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: 'everyday' });
+            await reader.open();
+            return reader;
+        };
+        const first = await open();
+        first.toggleRow('by_region', 'West');
+        await vi.waitFor(() => expect(first.state().details[detailKey('by_region', 'West')]?.status).toBe('ready'));
+        first.close();
+
+        fake.offline(true);
+        const offline = await open();
+        expect(offline.state().open).toEqual({ by_region: ['West'] });
+        offline.toggleRow('by_region', 'West');
+        offline.close();
+
+        const last = await open();
+        expect(last.state().open).toEqual({ by_region: [] });
+        last.close();
+    });
 });

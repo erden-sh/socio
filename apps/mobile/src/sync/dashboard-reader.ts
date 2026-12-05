@@ -141,6 +141,26 @@ const EMPTY: DashboardReadState = {
     details: {},
 };
 
+/** The state save last queued for each dashboard, by its workspace's owner (its copies, else its source). */
+const saveQueues = new WeakMap<object, Map<string, Promise<void>>>();
+
+/** Runs `send` after every save queued before it for the dashboard, readers that closed included. */
+function queueSave(owner: object, id: string, send: () => Promise<void>): Promise<void> {
+    let queues = saveQueues.get(owner);
+    if (queues === undefined) {
+        queues = new Map();
+        saveQueues.set(owner, queues);
+    }
+    const next = (queues.get(id) ?? Promise.resolve()).then(send);
+    queues.set(id, next);
+    void next.then(() => {
+        if (queues.get(id) === next) {
+            queues.delete(id);
+        }
+    });
+    return next;
+}
+
 /** A dashboard's answer with `values`' remembered parameters in its state, as the save will send them. */
 function withChoices(dashboard: DashboardResponse, def: ReadDefinition, values: ParamValues): DashboardResponse {
     const state: DashboardState = {
@@ -200,8 +220,8 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
     let pendingParams = false;
     const pendingOpen = new Set<string>();
     let saveTimer: unknown = null;
-    /** A state save is out: the next waits for it, so saves land in the order they were made. */
-    let saving = false;
+    /** Saves queue per workspace (its copies, else the source) and dashboard, across readers. */
+    const saveOwner: object = copies ?? source;
 
     const set = (next: Partial<DashboardReadState>) => {
         if (closed) {
@@ -533,10 +553,6 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         if (def === null || (!pendingParams && pendingOpen.size === 0)) {
             return;
         }
-        if (saving) {
-            // What waits stays marked: the save out sends it once it ends.
-            return;
-        }
         const body: { params?: NonNullable<DashboardRunBody['params']>; open?: Record<string, string[]> } = {};
         if (pendingParams) {
             // The person's choices as they stand: one whose run failed was put back (`putBack`).
@@ -550,19 +566,31 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         if (body.params !== undefined && Object.keys(body.params).length === 0 && body.open === undefined) {
             return;
         }
-        saving = true;
-        try {
-            // Remembering is a convenience: a failed save leaves the screen as it is.
-            await source.saveState(id, body);
-        } catch (error) {
-            onError(error);
-        } finally {
-            saving = false;
+        // One save at a time per dashboard, this reader's and any other's (a reopen while one is out),
+        // in the order they were made: an older save never lands last.
+        await queueSave(saveOwner, id, async () => {
+            try {
+                // Remembering is a convenience: a failed save leaves the screen as it is.
+                await source.saveState(id, body);
+            } catch (error) {
+                onError(error);
+            }
+        });
+    }
+
+    /** Keeps the open rows in the copy too, so a reopen offline shows them as the person left them. */
+    function keepOpen() {
+        if (stored === null) {
+            return;
         }
-        // Changes made while it was out go next, as they stand now.
-        if (pendingParams || pendingOpen.size > 0) {
-            await save();
-        }
+        const dashboard: DashboardResponse = {
+            ...stored.dashboard,
+            state: {
+                params: stored.dashboard.state?.params ?? {},
+                open: Object.fromEntries(Object.entries(state.open).map(([block, rows]) => [block, [...rows]])),
+            },
+        };
+        void keep({ ...stored, dashboard, storedAt: now() }, mark());
     }
 
     async function openNow() {
@@ -657,6 +685,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                 set({ open, details });
             }
             pendingOpen.add(block);
+            keepOpen();
             saveSoon();
         },
         retryRow(block, row) {
