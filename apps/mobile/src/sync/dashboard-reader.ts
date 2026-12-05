@@ -547,8 +547,14 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
     }
 
     async function openNow() {
+        const since = mark();
         const copy = await readStored();
         if (closed) {
+            return;
+        }
+        if (copy !== null && droppedSince(since, copy.dashboard.dashboard.spaceId)) {
+            // Its Space went while the copy was read: nothing of it shows.
+            forget(spaceLost());
             return;
         }
         if (copy !== null) {
@@ -686,27 +692,25 @@ export async function readDashboardList(
         state = next;
         onState(next);
     };
+    // Taken before anything is read: a Space dropped while the stored list or the server's is read stays gone.
+    const since = copies?.mark() ?? 0;
+    const kept = (list: DashboardListResponse) =>
+        copies === null
+            ? list
+            : { ...list, dashboards: list.dashboards.filter((row) => !copies.droppedSince(row.spaceId, since)) };
     if (copies !== null && options.shown === undefined) {
         const stored = await copies.readList().catch((error: unknown) => {
             onError(error);
             return null;
         });
         if (stored !== null) {
-            set({ list: stored.list, storedAt: stored.storedAt, from: 'stored', loading: true, error: null });
+            set({ list: kept(stored.list), storedAt: stored.storedAt, from: 'stored', loading: true, error: null });
         }
     }
-    const since = copies?.mark() ?? 0;
     try {
         const answer = await source.list();
         const at = now();
-        // A Space dropped while the list was read stays gone: its rows were the person's before.
-        const list =
-            copies === null
-                ? answer
-                : {
-                      ...answer,
-                      dashboards: answer.dashboards.filter((row) => !copies.droppedSince(row.spaceId, since)),
-                  };
+        const list = kept(answer);
         set({ list, storedAt: at, from: 'server', loading: false, error: null });
         await copies?.putList({ v: 1, kind: 'list', list, storedAt: at }, since).catch(onError);
     } catch (error) {

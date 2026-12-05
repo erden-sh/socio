@@ -689,4 +689,39 @@ describe('review fixes (CB-452)', () => {
         expect(fake.calls.state[1]?.params).toMatchObject({ basis: 'cash' });
         reader.close();
     });
+
+    it('shows nothing of a stored copy whose Space was dropped while it was read', async () => {
+        const fake = fakeSource();
+        fake.offline(true);
+        const { copies, rows, key } = memoryCopies();
+        rows.set(key('everyday', 'db1'), storedCopy());
+        const read = copies.read;
+        copies.read = async (spaceId, id) => {
+            const copy = await read(spaceId, id);
+            // The Space goes after the copy was read, before the reader shows it.
+            await copies.dropSpace('everyday');
+            return copy;
+        };
+        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: 'everyday' });
+        await reader.open();
+        expect(reader.state().dashboard).toBeNull();
+        expect(reader.state().run).toBeNull();
+        expect(reader.state().refused?.code).toBe(DASHBOARD_ROUTE_CODES.forbidden);
+        expect(fake.calls.read).toEqual([]);
+        reader.close();
+    });
+
+    it('leaves a Space dropped while the list is read out of the list shown and kept', async () => {
+        const fake = fakeSource();
+        const { copies } = memoryCopies();
+        const list = fake.source.list;
+        fake.source.list = async () => {
+            const answer = await list();
+            await copies.dropSpace('everyday');
+            return answer;
+        };
+        const state = await readDashboardList(fake.source, copies, () => {});
+        expect(state.list?.dashboards).toEqual([]);
+        expect((await copies.readList())?.list.dashboards).toEqual([]);
+    });
 });
