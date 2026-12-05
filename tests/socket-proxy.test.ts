@@ -567,6 +567,18 @@ it('rejects a wrapped spec and a case-folded volume option before the engine see
     const nodeEval = service();
     nodeEval.TaskTemplate.ContainerSpec.Healthcheck.Test = ['CMD', 'node', '-e', 'process.exit(0)'];
     expect(pluginServiceErrors(nodeEval, policy()).length).toBeGreaterThan(0);
+    const [, , , script] = service().TaskTemplate.ContainerSpec.Healthcheck.Test;
+    const injected = service();
+    injected.TaskTemplate.ContainerSpec.Healthcheck.Test[3] = script!.replace(
+        "+'/healthz',void 0,0)",
+        "+'/healthz',void 0,0);process.exit(0)//',void 0,0)",
+    );
+    expect(injected.TaskTemplate.ContainerSpec.Healthcheck.Test[3]).not.toBe(script);
+    expect(pluginServiceErrors(injected, policy()).join(' ')).toMatch(/healthcheck/i);
+    const fetchCheck = service();
+    fetchCheck.TaskTemplate.ContainerSpec.Healthcheck.Test[3] =
+        "fetch('http://127.0.0.1:'+(process.env.PORT||8080)+'/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))";
+    expect(pluginServiceErrors(fetchCheck, policy()).join(' ')).toMatch(/healthcheck/i);
     const unbound = service();
     unbound.TaskTemplate.ContainerSpec.Secrets![0]!.SecretID = 'session-secret-id';
     expect(

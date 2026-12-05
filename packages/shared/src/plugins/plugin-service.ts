@@ -646,13 +646,24 @@ const NANOS = 1_000_000_000;
  * The only healthcheck the socket proxy accepts. The port is the label
  * `socio.plugin.port`. The path is the manifest's health path. No shell
  * and no extra arguments.
+ *
+ * It uses `node:http`, not `fetch`: undici refuses the Fetch standard's
+ * blocked ports ("bad port"), so a fetch check always failed for a service
+ * on one of them (3659 in the app port range, 3000 to 3999, among them). It
+ * keeps fetch's rules: healthy is a final 2xx; 301, 302, 303, 307 and 308
+ * with a Location are followed, up to 20 times; anything else, an error or
+ * a bad Location exits 1. No output, and no timeout of its own (the
+ * healthcheck's `Timeout` stops it).
  */
 export function pluginHealthTest(port: number, healthPath: string) {
     return [
         'CMD',
         'node',
         '-e',
-        `fetch('http://127.0.0.1:'+(process.env.PORT||${port})+'${healthPath}').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))`,
+        "const h=require('node:http'),g=(u,b,n)=>{try{const c=new URL(u,b);h.get(c,r=>{const l=r.headers.location;" +
+            'if(n<20&&l&&[301,302,303,307,308].includes(r.statusCode)){r.resume();return g(l,c,n+1)}' +
+            "process.exit(r.statusCode>=200&&r.statusCode<300?0:1)}).on('error',()=>process.exit(1))}" +
+            `catch{process.exit(1)}};g('http://127.0.0.1:'+(process.env.PORT||${port})+'${healthPath}',void 0,0)`,
     ];
 }
 
