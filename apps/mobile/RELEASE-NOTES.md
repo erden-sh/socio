@@ -5,6 +5,45 @@ build's "What to Test" in TestFlight (AGENTS.md, Versions). An entry is `## <ver
 <YYYY-MM-DD>)`, or `(build pending)` until it is uploaded, then a short **What to test** list in plain
 words, grouped by screen.
 
+## 0.2.12 (build pending)
+
+Dashboards on the phone, the rest of the dataset views in the app, and fixes for links and the keyboard on Android.
+
+**What to test**
+
+Dashboards (if your workspace has Dashboards)
+
+- Open More, then Dashboards. Your own dashboards come first (a draft says "Draft"), then each Space's dashboards under its name.
+- Open one: tiles, charts and tables show the latest figures, with "Updated" and a time at the top.
+- Tap a setting chip at the top and pick another period or option: the figures change to match. Open the same dashboard on another device: your choice is still there.
+- In a table whose rows have an arrow, tap a row: it opens to show that row's detail. Tap it again to close it.
+- A table with many columns scrolls sideways, and its total row moves with it. No figure is cut off.
+- Pull down to refresh.
+- Turn on airplane mode and open the dashboard again: it shows the last figures with "Offline. Showing the last run, from" and the time.
+- A block over data you can't read says so instead of showing figures.
+
+Datasets (on a workspace that has dataset views turned on)
+
+- List, board, calendar and gallery views now open in the app, alongside table views. They no longer say "Opens on the web".
+- List: each row is a card with its title and fields. Tap a card to open the row.
+- Board: the column chips at the top show their counts. Swipe them to the end: any hidden columns come after "Hidden columns", and tapping one shows its cards. In a column with more than 50 cards, scroll down or tap Load more to see the rest.
+- Board: press and hold a card and choose Move to…: pick another column and the card moves at once, with both counts updated.
+- Calendar: it opens on today. Try Day, Week, Month and Agenda, with the Previous and Next arrows and Today. Tap an entry to open the row. Entries at the same time sit side by side.
+- Gallery: cards show their cover picture, title and fields. A card with no picture, or with a PDF, shows a gray placeholder. Tap a card to open the row.
+- Turn on airplane mode and open a calendar or gallery view again: it shows what you last saw. The calendar shows only the days it already read.
+
+Links (Android)
+
+- With Socio closed, tap a Socio link (for example in an email or a message), or tap one right after opening the app while it is still starting: it opens the right screen, not the last one you had open.
+
+Issues (Android)
+
+- Open an issue and tap the comment box: the box sits right on top of the keyboard, with no gap between them. With the keyboard down, it sits just above the tab bar.
+
+Language
+
+- Nothing should change in English. More screens now read their words from translation files: the Chats list and a chat, the Inbox, the attention rows, More, the banners at the top, Rooms and Approvals. Look for blank words or odd text like "app.chat.title" on those screens.
+
 ## 0.2.11 (build 4493, 2026-12-04)
 
 Sign-in codes in boxes, like the web; select part of a message; and more of the dataset views from the web.
