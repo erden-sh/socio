@@ -1,0 +1,167 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { createMemoryRouter, RouterProvider } from 'react-router';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+import type { DashboardResponse, DashboardRunResponse } from '@socio/shared/dashboards/api';
+import { salesDashboard, salesDetail, salesRun } from '@socio/shared/dashboards/definition-fixtures';
+import type { WorkspaceState } from '@socio/shared/types';
+
+import { DashboardPage } from '../src/modules/dashboards/DashboardPage';
+import { ShellContext, type Shell } from '../src/shell/shell-context';
+
+// The Dashboards page (CB-452): a run of another version of the
+// definition is never shown under this one; a table row's detail uses the
+// settings its totals were run with; settings kept in the link use the
+// shared link format (`param.<name>`).
+
+declare global {
+    var IS_REACT_ACT_ENVIRONMENT: boolean;
+}
+
+globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+} as unknown as typeof ResizeObserver;
+
+const shell = {
+    workspace: {
+        user: { id: 'u-ada', name: 'Ada', role: 'admin' },
+        flags: { on: ['dashboards'] },
+        spaces: [],
+        dots: [],
+    } as unknown as WorkspaceState,
+} as unknown as Shell;
+
+const stored = (version: number, title = 'Acme sales'): DashboardResponse => ({
+    schema: 1,
+    dashboard: {
+        id: 'db1',
+        title,
+        spaceId: null,
+        ownerUserId: 'u-ada',
+        status: 'published',
+        version,
+        updatedAt: 1,
+        canEdit: true,
+        canPublish: false,
+        definition: { ...salesDashboard, title },
+    },
+    state: null,
+});
+
+let host: HTMLDivElement;
+let root: Root;
+let requests: Array<{ method: string; path: string; search: string; body: unknown }>;
+/** What the server answers next, by request. */
+let server: { dashboard: () => DashboardResponse; run: () => DashboardRunResponse };
+
+beforeEach(() => {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    requests = [];
+    server = { dashboard: () => stored(3), run: () => salesRun };
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+        const url = new URL(input, 'http://app.test');
+        const method = init?.method ?? 'GET';
+        const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : undefined;
+        requests.push({ method, path: url.pathname, search: url.search, body });
+        const answer =
+            url.pathname === '/api/dashboards/db1'
+                ? server.dashboard()
+                : url.pathname.endsWith('/run')
+                  ? server.run()
+                  : url.pathname.endsWith('/detail')
+                    ? salesDetail
+                    : {};
+        return Response.json(answer);
+    });
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+});
+afterEach(() => {
+    act(() => root.unmount());
+    host.remove();
+    document.body.innerHTML = '';
+    vi.unstubAllGlobals();
+});
+
+async function until(check: () => boolean, what: string) {
+    for (let i = 0; i < 200; i++) {
+        if (check()) {
+            return;
+        }
+        await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
+    }
+    throw new Error(`Timed out waiting for ${what}: ${document.body.textContent}`);
+}
+
+function render(path: string) {
+    const router = createMemoryRouter([{ path: '/dashboards/:id', element: <DashboardPage id="db1" /> }], {
+        initialEntries: [path],
+    });
+    act(() =>
+        root.render(
+            <ShellContext.Provider value={shell}>
+                <RouterProvider router={router} />
+            </ShellContext.Provider>,
+        ),
+    );
+    return router;
+}
+
+const runs = () => requests.filter((r) => r.path.endsWith('/run'));
+const loads = () => requests.filter((r) => r.method === 'GET' && r.path === '/api/dashboards/db1');
+const title = () => document.querySelector('[data-slot="page-header-title"]')?.textContent ?? '';
+
+it('loads the definition again when a run answers another version, and shows only a matching pair', async () => {
+    // Someone saved version 4 (a new title) after this page loaded version 3.
+    server.run = () => ({ ...salesRun, version: 4 });
+    server.dashboard = () => (loads().length > 1 ? stored(4, 'Acme sales (new)') : stored(3));
+    render('/dashboards/db1');
+    await until(() => loads().length === 2, 'the definition loaded again');
+    await until(() => !!document.querySelector('[data-block="by_region"] tbody tr'), 'the figures');
+    expect(title()).toBe('Acme sales (new)');
+    expect(runs()).toHaveLength(2);
+});
+
+it('never shows a run of another version, and stops after loading the definition again once', async () => {
+    server.run = () => ({ ...salesRun, version: 4 });
+    // The definition stays at 3: every run answers a version the page doesn't have.
+    render('/dashboards/db1');
+    await until(
+        () => !!document.querySelector('[data-block="by_region"] [role="alert"], [data-block="by_region"] button'),
+        'the failed state',
+    );
+    await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+    expect(loads()).toHaveLength(2);
+    expect(runs()).toHaveLength(2);
+    expect(document.querySelector('[data-block="by_region"] tbody tr')).toBeNull();
+    expect(document.querySelector('[data-block="by_region"]')!.textContent).toContain('Couldn’t run this dashboard.');
+});
+
+it('asks a row’s detail with the settings its totals were run with', async () => {
+    // The server filled in a remembered period this page didn't send.
+    server.run = () => ({ ...salesRun, params: { basis: 'accrual', period: 'ytd', channel: 'online' } });
+    render('/dashboards/db1');
+    await until(() => !!document.querySelector('[data-block="by_region"] button.block-fold'), 'the table');
+    expect(runs()[0]!.body).toEqual({ params: {} });
+    await act(async () =>
+        document.querySelector<HTMLButtonElement>('[data-block="by_region"] button.block-fold')!.click(),
+    );
+    await until(() => requests.some((r) => r.path.endsWith('/detail')), 'the detail');
+    const detail = requests.find((r) => r.path.endsWith('/detail'))!;
+    expect(detail.body).toMatchObject({
+        block: 'by_region',
+        params: { basis: 'accrual', period: 'ytd', channel: 'online' },
+    });
+});
+
+it('reads settings kept in the link in the shared format', async () => {
+    render('/dashboards/db1?param.period=ytd&period=previous_year');
+    await until(() => runs().length === 1, 'the run');
+    // `param.period` is the link's; a bare `period` isn't a setting.
+    expect(runs()[0]!.body).toEqual({ params: { period: 'ytd' } });
+});

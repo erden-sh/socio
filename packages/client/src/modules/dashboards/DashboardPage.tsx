@@ -7,6 +7,7 @@ import { Trans, useTranslation } from '@socio/i18n/react';
 import { StatusPill, tableRowKey } from '@socio/plugin-ui/blocks';
 import type { DashboardDetailResponse, DashboardResponse, DashboardRunResponse } from '@socio/shared/dashboards/api';
 import { readDashboardDefinition } from '@socio/shared/dashboards/definition';
+import { paramQueryKey, paramsFromQuery, paramsToQuery } from '@socio/shared/dashboards/params';
 import type { ParamValue, ParamValues } from '@socio/shared/dashboards/resolve';
 import type { SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import { MODULE_IDS } from '@socio/shared/modules';
@@ -23,19 +24,6 @@ import './dashboards.css';
 
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-
-/** A value as the address keeps it: a choice or a named window as is, anything else as JSON. */
-const toSearch = (value: ParamValue) => (typeof value === 'string' ? value : JSON.stringify(value));
-function fromSearch(text: string): ParamValue {
-    if (!/^[[{]/.test(text)) {
-        return text;
-    }
-    try {
-        return JSON.parse(text) as ParamValue;
-    } catch {
-        return text;
-    }
-}
 
 /**
  * A dashboard: its settings, then its blocks, run as the viewer. A
@@ -55,10 +43,15 @@ export function DashboardPage({ id }: { id: string }) {
     const [running, setRunning] = useState(false);
     const [open, setOpen] = useState<Record<string, string[]>>({});
     const latest = useRef(0);
+    /** The version of the definition on the page: a run of another is never shown under it. */
+    const shownVersion = useRef<number | undefined>(undefined);
+    /** The run version the definition was last loaded again for: once, never in a loop. */
+    const reloadedFor = useRef<number | undefined>(undefined);
 
     const load = useCallback(() => {
         api<DashboardResponse>(`/dashboards/${encodeURIComponent(id)}`).then(
             (answer) => {
+                shownVersion.current = answer.dashboard.version;
                 setLoaded(answer);
                 setOpen(answer.state?.open ?? {});
             },
@@ -68,17 +61,13 @@ export function DashboardPage({ id }: { id: string }) {
     useEffect(load, [load]);
 
     const def = useMemo(() => (loaded ? readDashboardDefinition(loaded.dashboard.definition) : undefined), [loaded]);
-    // The link's values, then this visit's choices; the server fills in the remembered ones and the defaults.
-    const params = useMemo(() => {
-        const out: ParamValues = {};
-        for (const param of def?.parameters ?? []) {
-            const text = param.remember === 'url' ? search.get(param.name) : null;
-            if (text !== null) {
-                out[param.name] = fromSearch(text);
-            }
-        }
-        return { ...out, ...chosen };
-    }, [def, search, chosen]);
+    // The link's values (in the shared link format), then this visit's choices;
+    // the server fills in the remembered ones and the defaults.
+    const linked = useMemo(
+        () => (def ? paramsFromQuery(def, Object.fromEntries(search.entries())) : {}),
+        [def, search],
+    );
+    const params = useMemo(() => ({ ...linked, ...chosen }), [linked, chosen]);
     const paramsKey = JSON.stringify(params);
 
     const runNow = useCallback(
@@ -90,11 +79,24 @@ export function DashboardPage({ id }: { id: string }) {
                 ...(fresh ? { fresh: true } : {}),
             }).then(
                 (answer) => {
-                    if (n === latest.current) {
-                        setRun(answer);
-                        setRunError(undefined);
-                        setRunning(false);
+                    if (n !== latest.current) {
+                        return;
                     }
+                    if (answer.version !== shownVersion.current) {
+                        if (reloadedFor.current !== answer.version) {
+                            // Someone saved the dashboard since it loaded: load it again, which runs it again.
+                            reloadedFor.current = answer.version;
+                            load();
+                        } else {
+                            // Loading it again didn't bring the version the run used: say so, never loop.
+                            setRunError(new Error(t('dashboards:page.run-error')));
+                            setRunning(false);
+                        }
+                        return;
+                    }
+                    setRun(answer);
+                    setRunError(undefined);
+                    setRunning(false);
                 },
                 (error: unknown) => {
                     if (n === latest.current) {
@@ -104,7 +106,7 @@ export function DashboardPage({ id }: { id: string }) {
                 },
             );
         },
-        [id, paramsKey],
+        [id, paramsKey, load, t],
     );
     useEffect(() => {
         if (def) {
@@ -119,10 +121,17 @@ export function DashboardPage({ id }: { id: string }) {
     const change = (name: string, value: ParamValue) => {
         const param = def?.parameters?.find((p) => p.name === name);
         if (param?.remember === 'url') {
+            const linkedNow = { ...linked, [name]: value };
             setSearch(
                 (current) => {
                     const next = new URLSearchParams(current);
-                    next.set(name, toSearch(value));
+                    for (const p of def?.parameters ?? []) {
+                        next.delete(paramQueryKey(p.name));
+                    }
+                    // A default value leaves the link: the shared encoder drops it.
+                    for (const [key, text] of Object.entries(paramsToQuery(def!, linkedNow))) {
+                        next.set(key, text);
+                    }
                     return next;
                 },
                 { preventScrollReset: true },
@@ -138,13 +147,14 @@ export function DashboardPage({ id }: { id: string }) {
     };
     const loadDetail = async (block: string, row: SpecRow, label: string): Promise<SpecResult> => {
         const parent = run?.blocks[block];
-        if (parent?.status !== 'ok') {
+        if (!run || parent?.status !== 'ok') {
             throw new Error(t('dashboards:page.run-error'));
         }
         const answer = await api<DashboardDetailResponse>(`/dashboards/${encodeURIComponent(id)}/detail`, 'POST', {
             block,
             row: tableRowKey(parent.result, row, label),
-            params,
+            // The settings the shown totals were run with, remembered ones included.
+            params: run.params,
         });
         if (answer.answer.status !== 'ok') {
             throw new ApiError('', 200, answer.answer.status === 'error' ? answer.answer.code : undefined);
