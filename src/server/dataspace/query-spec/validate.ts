@@ -9,19 +9,26 @@ import type { FieldSetting } from '@socio/shared/dataset-query/kinds';
 import type { SpecValidateBody, SpecValidation } from '@socio/shared/dataset-query/spec';
 import { ianaTimeZone } from '@socio/shared/time-zone';
 
+import { readerOf, type DataReader } from '../contract.js';
+
 import { checkSpec, parseSpec, specFields } from './check.js';
 import { compileSpec } from './compile.js';
 import { DUCKDB } from './duckdb.js';
-import { planColumns } from './run.js';
+import { planColumns, readerDetail } from './run.js';
 
 export interface SpecSources {
     /** The dataset and its tables, through the person's own read access (404 otherwise). */
     detailFor(userId: string, datasetId: string): DatasetDetail;
+    /** A socio's own reach: `SpecRunSources.socioReach`. */
+    socioReach?(socio: Extract<DataReader, { kind: 'dot' }>, datasetId: string): void;
     /** The table's field settings; none without it. */
     fieldSettings?(datasetId: string, table: string): FieldSetting[];
 }
 
-export function validateSpec(sources: SpecSources, userId: string, body: SpecValidateBody): SpecValidation {
+/** A spec checked for a reader (a person's id, or a reader: `readerDetail`). */
+export function validateSpec(sources: SpecSources, who: string | DataReader, body: SpecValidateBody): SpecValidation {
+    const reader = readerOf(who);
+    const { userId } = reader;
     const { spec, problems } = parseSpec(body.spec);
     if (!spec) {
         return { ok: false, problems };
@@ -34,8 +41,8 @@ export function validateSpec(sources: SpecSources, userId: string, body: SpecVal
             problems: [{ path: '$.source', message: 'Plugin data sources aren’t available yet; use a dataset table.' }],
         };
     }
-    // Throws the data space's own 404 when the person can't read it.
-    const detail = sources.detailFor(userId, source.dataset);
+    // Throws the data space's own 404 when the reader can't read it.
+    const detail = readerDetail(sources, reader, source.dataset);
     const table = detail.tables.find((t) => t.name === source.table);
     if (!table) {
         return {

@@ -125,6 +125,7 @@ import type {
     AgentActor,
     AppDataDelegation,
     DataActor,
+    DataReader,
     DataBatchResult,
     DataBatchStatement,
     DataColumnInput,
@@ -4275,6 +4276,18 @@ export class DataSpace implements DataSpaceShape {
             sizeBytes: row.sizeBytes,
             updatedAt: new Date(row.updatedAt).toISOString(),
         }));
+    }
+    /**
+     * Refuses a dataset a socio can't reach for a query spec (CB-452, step
+     * 13): it reaches its scratch dataset and the datasets granted to it, as
+     * `data_query` resolves them (the same refusal and audit). The spec
+     * runner also checks the person's own read access (`readerDetail`).
+     */
+    socioReach(socio: Extract<DataReader, { kind: 'dot' }>, datasetId: string): void {
+        const { row } = this.resolve(socio, datasetId, 'read');
+        if (row.id !== datasetId) {
+            throw new DataError('Dataset not found.', 404, 'dataspace.dataset_not_found');
+        }
     }
     describe(actor: AgentActor, ref?: string) {
         this.limitRate(actor);

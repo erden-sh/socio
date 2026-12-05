@@ -128,6 +128,21 @@ export type DataActor =
       };
 export type AgentActor = Exclude<DataActor, { kind: 'user' }>;
 
+/**
+ * Who a spec or a dashboard is read for (CB-452, step 13): a person; a
+ * connected agent acting for one (`agent`, with the person's access); or
+ * one of their socios in a turn, which reads only what both the person and
+ * its own grants reach (its scratch dataset and the datasets granted to
+ * it), and no analytical tables yet. Query timings keep only the kind.
+ */
+export type DataReader =
+    | { kind: 'user'; userId: string; agent?: true }
+    | { kind: 'dot'; userId: string; dotId: string; threadId?: string };
+
+/** A person's id as a reader; a reader as itself. */
+export const readerOf = (who: string | DataReader): DataReader =>
+    typeof who === 'string' ? { kind: 'user', userId: who } : who;
+
 // ── Rows ─────────────────────────────────────────────────────────────────
 
 /** Who deleted a row, when, and what it went with (CB-64). */
@@ -843,14 +858,15 @@ export interface DataConfigShape {
 export class DataConfig extends Context.Service<DataConfig, DataConfigShape>()('socio/dataspace/DataConfig') {}
 
 /**
- * Query specs checked as a person (CB-452), for the features above the
+ * Query specs checked as a reader (CB-452), for the features above the
  * data space that keep specs of their own (dashboards): the same check as
  * `POST /api/data/specs/validate`, against the live table of a dataset
- * the person may read. `validate` throws the data space's own 404
- * (`dataspace.dataset_not_found`) for a dataset they can't read.
+ * the reader may read. `validate` throws the data space's own 404
+ * (`dataspace.dataset_not_found`) for a dataset they can't read. A
+ * person's id reads as that person.
  */
 export interface DataSpecsShape {
-    validate(userId: string, body: SpecValidateBody): SpecValidation;
+    validate(reader: string | DataReader, body: SpecValidateBody): SpecValidation;
     /**
      * A spec run as the person, through the same runner as
      * `POST /api/data/specs/run` (one cache, one per-viewer rate), for the
@@ -862,7 +878,7 @@ export interface DataSpecsShape {
      * table row's detail).
      */
     run(
-        userId: string,
+        reader: string | DataReader,
         body: SpecRunBody,
         surface: DataQueryRun['surface'],
         at?: number,

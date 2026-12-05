@@ -25,6 +25,8 @@ import { rowidKey, rowKey, type KeyValue } from '@socio/shared/dataset-views/sch
 import type { DataQueryOutcome, DataQueryRun } from '@socio/shared/operations/operations-data-sources';
 import { ianaTimeZone } from '@socio/shared/time-zone';
 
+import { readerOf, type DataReader } from '../contract.js';
+
 import { checkSpec, parseSpec, specFields } from './check.js';
 import {
     bucketPartial,
@@ -47,9 +49,18 @@ export interface SpecRunSources {
     fieldSettings?(datasetId: string, table: string): FieldSetting[];
     /** The workspace's people, to sort and name person fields. */
     specPeople?(): ReadonlyArray<{ id: string; name: string }>;
-    /** The data space's read-only query, as the person: authorizer, runner process, timeout, row and byte caps. */
+    /**
+     * Refuses (the data space's 404) a dataset a socio can't reach: neither
+     * its scratch dataset nor one granted to it. Without it, socios read no
+     * specs.
+     */
+    socioReach?(socio: Extract<DataReader, { kind: 'dot' }>, datasetId: string): void;
+    /**
+     * The data space's read-only query, as the reader (a socio as itself,
+     * audited as its own): authorizer, runner process, timeout, row and byte caps.
+     */
     query(
-        actor: { kind: 'user'; userId: string },
+        actor: DataReader,
         datasetId: string,
         sql: string,
         params: Array<string | number | null>,
@@ -125,6 +136,28 @@ export function withParams(spec: unknown, params: Record<string, FilterValue> | 
 }
 
 /**
+ * A dataset and its tables as the reader may read them: through the
+ * person's own read access, and for a socio also its own reach (its
+ * scratch dataset or a grant), without analytical tables, which socios
+ * don't reach yet (CB-369). Throws the data space's 404 otherwise.
+ */
+export function readerDetail(
+    sources: Pick<SpecRunSources, 'detailFor' | 'socioReach'>,
+    reader: DataReader,
+    datasetId: string,
+): DatasetDetail {
+    if (reader.kind !== 'dot') {
+        return sources.detailFor(reader.userId, datasetId);
+    }
+    if (!sources.socioReach) {
+        throw new DataError('Dataset not found.', 404, 'dataspace.dataset_not_found');
+    }
+    sources.socioReach(reader, datasetId);
+    const detail = sources.detailFor(reader.userId, datasetId);
+    return { ...detail, tables: detail.tables.filter((table) => table.kind !== 'analytical') };
+}
+
+/**
  * The data space's one runner, shared by `POST /api/data/specs/run` and
  * the features that run specs of their own (dashboards, `DataSpecs.run`),
  * so a person has one cache and one rate whichever surface asks.
@@ -169,9 +202,14 @@ export class SpecRunner {
         this.options.onQuery = onQuery;
     }
 
-    /** The answer, or the spec's problems. Throws the data space's errors (404, 429, 504 …). */
+    /**
+     * The answer, or the spec's problems. Throws the data space's errors (404, 429, 504 …).
+     * `who`: a person's id, or a reader. A connected agent's or a socio's
+     * run is recorded as the `agent` surface (a socio's with the `socio`
+     * asker), never with who asked.
+     */
     async run(
-        userId: string,
+        who: string | DataReader,
         body: SpecRunBody,
         surface: SpecQueryTiming['surface'] = 'view',
         asker: SpecQueryTiming['asker'] = 'person',
@@ -181,6 +219,14 @@ export class SpecRunner {
         exact?: ReadonlyArray<ExactGroup>,
     ): Promise<SpecResult | SpecRunRefusal> {
         const started = this.now();
+        const reader = readerOf(who);
+        const { userId } = reader;
+        if (reader.kind === 'dot') {
+            surface = 'agent';
+            asker = 'socio';
+        } else if (reader.agent) {
+            surface = 'agent';
+        }
         const input = withParams(body.spec, body.params);
         const { spec, problems } = parseSpec(input);
         if (!spec) {
@@ -195,7 +241,7 @@ export class SpecRunner {
                 ],
             };
         }
-        const detail = this.sources.detailFor(userId, source.dataset);
+        const detail = readerDetail(this.sources, reader, source.dataset);
         const table = detail.tables.find((t) => t.name === source.table);
         if (!table) {
             return {
@@ -296,7 +342,12 @@ export class SpecRunner {
         const read =
             engine === 'duckdb'
                 ? analyticsQuery!(userId, source.dataset, compiled.sql, compiled.params)
-                : this.sources.query({ kind: 'user', userId }, source.dataset, compiled.sql, compiled.params);
+                : this.sources.query(
+                      reader.kind === 'dot' ? reader : { kind: 'user', userId },
+                      source.dataset,
+                      compiled.sql,
+                      compiled.params,
+                  );
         const run = read
             .then((raw): Entry => {
                 const result = shapeResult(compiled, raw, people, this.now());
