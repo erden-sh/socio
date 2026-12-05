@@ -361,6 +361,8 @@ export default ({ config }: ConfigContext): ExpoConfig => {
             './plugins/menu-gradle.ts',
             // The date picker's library builds on the app's Material Components, offline (CB-469).
             './plugins/datetimepicker-gradle.ts',
+            // A link that comes while the app starts reaches Linking.getInitialURL (Android).
+            './plugins/early-links.ts',
             // Vendored from T3 Code (vendor/t3code/SYNC.md).
             `${T3}/withAndroidGradleHeap.cjs`,
             `${T3}/withAndroidModernPopupMenu.cjs`,

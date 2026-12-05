@@ -1,0 +1,17 @@
+# A link that comes while the app starts, Android, after any flow that signs in (board-open.yaml;
+# run.mjs --credentials): the app is stopped, launched from the launcher, and the Diagnostics link
+# sent at once, while React Native still starts. It opens Diagnostics, over the kept screen. Before
+# plugins/early-links.ts it was lost and the app stayed on its kept screen (a link sent as the launch
+# itself, `am start -a VIEW` on a stopped app, always worked: Linking.getInitialURL).
+appId: ${APP_ID}
+name: link-while-starting
+---
+- launchApp:
+    stopApp: true
+- openLink: ${APP_SCHEME}://diagnostics
+- extendedWaitUntil:
+    visible:
+      id: diagnostics-outbox
+    timeout: 60000
+- takeScreenshot: link-while-starting
+- runFlow: common/back.yaml

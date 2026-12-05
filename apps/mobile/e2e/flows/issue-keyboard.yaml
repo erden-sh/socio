@@ -1,0 +1,43 @@
+# An issue's comment box on the keyboard, after board-open.yaml (workspace A up; run.mjs
+# --credentials): the issue is a page pushed in a tab, whose bottom safe area on Android counts the
+# tab bar. With the keyboard up the box sits right on it: no band of the tab bar's height between
+# them (294 px at 420 dpi before the fix). The footer's own padding is what the safe area adds:
+# `issue-composer-footer-inset` is as tall as that, there with the keyboard down and gone with it up.
+appId: ${APP_ID}
+name: issue-keyboard
+---
+- runFlow:
+    file: common/open-issue.yaml
+    env:
+      COLUMN: open
+      TITLE: 'A: Export the board as CSV'
+- extendedWaitUntil:
+    visible:
+      id: issue-composer-input
+    timeout: 20000
+# Keyboard down: the footer keeps the bottom safe area (the tab bar's room) under the box.
+- assertVisible:
+    id: issue-composer-footer-inset
+- takeScreenshot: issue-keyboard-down
+- tapOn:
+    id: issue-composer-input
+- inputText: 'A comment typed on the keyboard'
+- extendedWaitUntil:
+    visible:
+      id: issue-composer-input
+      text: 'A comment typed on the keyboard'
+    timeout: 20000
+# Keyboard up: the page is lifted by the keyboard's height, and the footer gives the inset up, so
+# the box sits on the keyboard (before the fix, 8 dp plus the tab bar's room above it).
+- extendedWaitUntil:
+    notVisible:
+      id: issue-composer-footer-inset
+    timeout: 10000
+- assertVisible:
+    id: issue-composer-footer
+- takeScreenshot: issue-keyboard-up
+- hideKeyboard
+- extendedWaitUntil:
+    visible:
+      id: issue-composer-footer-inset
+    timeout: 10000

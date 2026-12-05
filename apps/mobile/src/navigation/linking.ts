@@ -71,3 +71,13 @@ export function withoutFragment(path: string): string {
     const hash = path.indexOf('#');
     return hash === -1 ? path : path.slice(0, hash);
 }
+
+/**
+ * The launch URL to open, or null: none, or one the `url` listener already took (`heard`). On
+ * Android a link that comes while the app starts is put on the activity's intent, so it is also the
+ * launch URL (plugins/early-links.ts); root-navigation.tsx listens before it reads it, and a link
+ * that came between the two would otherwise open twice.
+ */
+export function launchUrlToOpen(url: string | null | undefined, heard: readonly string[]): string | null {
+    return url && !heard.includes(url) ? url : null;
+}
