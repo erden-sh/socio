@@ -49,6 +49,7 @@ import {
     queryCombos,
     resolveBlockQuery,
     runSpecs,
+    wholeWindow,
     uniqueProblems,
     type SourceQuery,
 } from '@socio/shared/dashboards/resolve';
@@ -239,7 +240,13 @@ export class Dashboards {
      * their blocks answer `dashboards.source_unavailable` when run.
      */
     private liveProblems(userId: string, def: DashboardDefinition): SpecProblem[] {
-        const queries: Array<{ query: SourceQuery; path: Array<string | number>; own?: (path: string) => string }> = [];
+        const queries: Array<{
+            query: SourceQuery;
+            path: Array<string | number>;
+            own?: (path: string) => string;
+            /** A check side: it runs as one figure over the whole window (`wholeWindow`). */
+            whole?: boolean;
+        }> = [];
         for (const [name, block] of Object.entries(def.blocks)) {
             if ('query' in block && 'source' in block.query) {
                 queries.push({ query: block.query as SourceQuery, path: ['blocks', name, 'query'] });
@@ -248,13 +255,15 @@ export class Dashboards {
                 queries.push({ query: block.detail.query as SourceQuery, path: ['blocks', name, 'detail', 'query'] });
             }
         }
-        (def.checks ?? []).forEach((check, i) => queries.push(...checkSides(check, i)));
+        (def.checks ?? []).forEach((check, i) =>
+            queries.push(...checkSides(check, i).map((side) => ({ ...side, whole: true }))),
+        );
 
         const problems: SpecProblem[] = [];
         const unreadable = new Set<string>();
         // Each block query's answer columns, for every parameter value that changes them.
         const answers = new Map<string, QueryAnswer[]>();
-        for (const { query, path, own = (p: string) => p } of queries) {
+        for (const { query, path, own = (p: string) => p, whole } of queries) {
             const source = Object.hasOwn(def.sources, query.source) ? def.sources[query.source] : undefined;
             if (!source || !('dataset' in source)) {
                 continue;
@@ -275,7 +284,8 @@ export class Dashboards {
                     // The merged answer's columns are the first spec's, then the comparisons':
                     // its default x is the first's time column outside a window.
                     let time: boolean | undefined;
-                    for (const spec of runSpecs(resolved.spec)) {
+                    // Checked as it runs: a check side without its bucket.
+                    for (const spec of runSpecs(whole ? wholeWindow(resolved.spec) : resolved.spec)) {
                         const checked = this.ports.specs.validate(userId, { spec });
                         for (const p of checked.problems) {
                             problems.push({ path: own(at + p.path.slice(1)), message: p.message });

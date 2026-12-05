@@ -933,6 +933,16 @@ it('checks a side over its whole window, whatever bucket it names', async () => 
     const run = await json<Run>(f.alice(`/dashboards/${made.dashboard.id}/run`, 'POST', { blocks: ['status'] }));
     // February's row without a kind counts, not only January's bucket.
     expect(run.checks.find((c) => c.name === 'every_kind')).toMatchObject({ status: 'fail', rows: 2, unmatched: 1 });
+
+    // Checked as it runs: a day bucket over 26 years is one figure, not 9,000 buckets past the cap.
+    const long = { between: ['2000-01-01', '2026-01-01'] };
+    const sides = (d as unknown as { checks: Array<{ count?: object; compare?: { left: object } }> }).checks;
+    Object.assign(sides[0]!.count!, { time: { field: 'paid_on', bucket: 'day' }, window: long });
+    Object.assign(sides[1]!.compare!.left, { time: { field: 'paid_on', bucket: 'day' }, window: long });
+    expect(await json<DashboardValidation>(f.alice('/dashboards/validate', 'POST', { definition: d }))).toEqual({
+        ok: true,
+        problems: [],
+    });
 });
 
 it('has no detail for a day group when the detail reads days in another zone', async () => {
