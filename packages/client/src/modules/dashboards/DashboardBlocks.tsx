@@ -1,0 +1,291 @@
+import type { ReactNode } from 'react';
+
+import { useTranslation } from '@socio/i18n/react';
+import {
+    BarChart,
+    BlockCard,
+    BlockState,
+    Callout,
+    ChecksCard,
+    DataTable,
+    LineChart,
+    Notes,
+    StatusPill,
+    TextBlock,
+    Tiles,
+    type BlockStatus,
+    type TileProps,
+} from '@socio/plugin-ui/blocks';
+import type { BlockAnswer, DashboardRunResponse } from '@socio/shared/dashboards/api';
+import type { DashboardBlock, ReadDefinition, UnsupportedBlock } from '@socio/shared/dashboards/definition';
+import {
+    bindingsFor,
+    blockUnverified,
+    conditionHolds,
+    type DashboardCheckResult,
+    type DashboardFigures,
+} from '@socio/shared/dashboards/evaluate';
+import type { SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
+
+import { useErrorText } from '../../i18n/error-text';
+import { ApiError } from '../../lib/api';
+
+/** What the blocks draw from: the definition, its run (absent while the first one loads) and what the page does. */
+export interface BlocksProps {
+    def: ReadDefinition;
+    run?: DashboardRunResponse;
+    /** The run failed as a whole: every block says so, with a retry. */
+    failed?: { message: string; retry: () => void };
+    /** A table row's nested table. */
+    loadDetail: (block: string, row: SpecRow, label: string) => Promise<SpecResult>;
+    open: Record<string, string[]>;
+    onOpen: (block: string, keys: string[]) => void;
+}
+
+/** The comparison window a column names (`net:previous_year`), for "vs previous year". */
+const windowOf = (column: string | undefined) => (column?.includes(':') ? column.slice(column.indexOf(':') + 1) : '');
+
+/** The checks a block lists, in its order, with what the run answered for each. */
+function checksOf(names: readonly string[], checks: readonly DashboardCheckResult[]) {
+    return names.flatMap((name) => checks.filter((check) => check.name === name));
+}
+
+/** Whether a block takes its place: a callout only once the run says its condition holds. */
+const shown = (
+    block: DashboardBlock | UnsupportedBlock,
+    run: DashboardRunResponse | undefined,
+    figures: DashboardFigures,
+) => block.type !== 'callout' || (!!run && (!block.visibleWhen || conditionHolds(block.visibleWhen, figures)));
+
+/**
+ * The x column a chart reads: the one it names, or, when the result has
+ * no such column, its time column. A time axis's column is named after
+ * the time field the query read, which a `$switch` on that field
+ * changes with a parameter.
+ */
+export function xOf(result: SpecResult | undefined, x: string, bucket: string | undefined) {
+    if (!result || !bucket || result.columns.some((column) => column.name === x)) {
+        return x;
+    }
+    return result.columns.find((column) => column.role === 'time')?.name ?? x;
+}
+
+/**
+ * A dashboard's blocks, row by row as its layout places them: each
+ * block's answer from the run, its unverified and warning marks, and
+ * its texts' bound figures, all decided by the shared rules
+ * (`@socio/shared/dashboards/evaluate`), as on Socio Mobile.
+ */
+export function DashboardBlocks(props: BlocksProps) {
+    const { def, run } = props;
+    const figures: DashboardFigures = {
+        results: Object.fromEntries(
+            Object.entries(run?.blocks ?? {}).flatMap(([name, answer]) =>
+                answer.status === 'ok' ? [[name, answer.result]] : [],
+            ),
+        ),
+        checks: run?.checks ?? [],
+    };
+    return (
+        <div className="dashboard-rows" data-slot="dashboard-blocks">
+            {def.layout.rows.map((row, i) => {
+                // A callout whose condition doesn't hold takes no room: the row's other blocks share it.
+                const places = row.blocks.flatMap((name, at) =>
+                    Object.hasOwn(def.blocks, name) && shown(def.blocks[name]!, run, figures)
+                        ? [{ name, width: row.widths?.[at] ?? 1 }]
+                        : [],
+                );
+                if (!places.length) {
+                    return null;
+                }
+                return (
+                    <div
+                        // Rows have no names; their order is the definition's.
+                        // oxlint-disable-next-line react/no-array-index-key -- a layout row is its place
+                        key={i}
+                        className="dashboard-row"
+                        style={{ gridTemplateColumns: places.map((p) => `minmax(0, ${p.width}fr)`).join(' ') }}
+                    >
+                        {places.map(({ name }) => (
+                            <OneBlock key={name} name={name} block={def.blocks[name]!} figures={figures} {...props} />
+                        ))}
+                    </div>
+                );
+            })}
+        </div>
+    );
+}
+
+function OneBlock({
+    name,
+    block,
+    figures,
+    ...props
+}: BlocksProps & { name: string; block: DashboardBlock | UnsupportedBlock; figures: DashboardFigures }): ReactNode {
+    const { t } = useTranslation(['dashboards']);
+    const errorText = useErrorText(['dashboards', 'dataspace']);
+    const id = `block-${name}`;
+    const answer: BlockAnswer | undefined = props.run?.blocks[name];
+    const result = answer?.status === 'ok' ? answer.result : undefined;
+    const state: BlockStatus | undefined = props.failed
+        ? { status: 'error', message: props.failed.message, onRetry: props.failed.retry }
+        : !props.run
+          ? { status: 'loading' }
+          : answer?.status === 'no_access'
+            ? { status: 'no-access', source: answer.source }
+            : answer?.status === 'error'
+              ? {
+                    status: 'error',
+                    message: errorText(new ApiError(answer.message ?? '', 200, answer.code), '') || undefined,
+                }
+              : undefined;
+    const bindings = (markdown: string) => bindingsFor(markdown, figures);
+    const versus = (column?: string) =>
+        windowOf(column) && t('dashboards:page.vs', { window: t(`dashboards:versus.${windowOf(column)}` as never) });
+    switch (block.type) {
+        case 'tiles': {
+            const unverified = blockUnverified(block, figures);
+            const tiles: TileProps[] = block.tiles.map((tile) => {
+                const spark = tile.spark && figures.results[tile.spark.block];
+                return {
+                    label: tile.label,
+                    result,
+                    measure: tile.measure,
+                    ...(tile.comparison
+                        ? {
+                              comparison: tile.comparison,
+                              comparisonLabel: tile.comparisonLabel ?? versus(tile.comparison),
+                          }
+                        : {}),
+                    ...(tile.showPrevious ? { showPrevious: true } : {}),
+                    ...(tile.better ? { better: tile.better } : {}),
+                    ...(tile.highlight ? { highlight: true } : {}),
+                    ...(spark && tile.spark ? { spark: { result: spark, measure: tile.spark.measure } } : {}),
+                    ...(tile.warnWhen && props.run && conditionHolds(tile.warnWhen, figures)
+                        ? { warning: { mark: t('dashboards:page.warning') } }
+                        : {}),
+                    ...(unverified ? { unverified: true } : {}),
+                    ...(state ? { state } : {}),
+                };
+            });
+            return (
+                <div id={id} className="dashboard-block" data-block={name}>
+                    <Tiles label={block.title} tiles={tiles} />
+                </div>
+            );
+        }
+        case 'bar':
+        case 'line': {
+            const Chart = block.type === 'bar' ? BarChart : LineChart;
+            return (
+                <div id={id} className="dashboard-block" data-block={name}>
+                    <Chart
+                        title={block.title}
+                        {...(block.description ? { description: block.description } : {})}
+                        result={result}
+                        x={xOf(result, block.x, block.bucket)}
+                        xLabel={block.xLabel}
+                        {...(block.bucket ? { bucket: block.bucket } : {})}
+                        series={block.series}
+                        {...(block.comparison ? { comparison: block.comparison } : {})}
+                        {...(block.type === 'bar' && block.stacked ? { stacked: true } : {})}
+                        {...(state ? { state } : {})}
+                    />
+                </div>
+            );
+        }
+        case 'table': {
+            const detail = block.detail;
+            return (
+                <div id={id} className="dashboard-block" data-block={name}>
+                    <DataTable
+                        title={block.title}
+                        {...(block.description ? { description: block.description } : {})}
+                        result={result}
+                        label={block.label}
+                        columns={block.columns}
+                        {...(detail
+                            ? {
+                                  loadDetail: (row: SpecRow) => props.loadDetail(name, row, block.label.column),
+                                  ...(detail.label ? { detailLabel: detail.label } : {}),
+                                  expanded: props.open[name] ?? [],
+                                  onExpandedChange: (keys: string[]) => props.onOpen(name, keys),
+                              }
+                            : {})}
+                        {...(state ? { state } : {})}
+                    />
+                </div>
+            );
+        }
+        case 'checks': {
+            const checks = checksOf(block.checks, figures.checks);
+            const gaps = checksOf(block.gaps ?? [], figures.checks).flatMap((check) =>
+                typeof check.unmatched === 'number'
+                    ? [t('dashboards:page.gap', { label: check.label, count: check.unmatched })]
+                    : [],
+            );
+            const format = checks.find((check) => check.format)?.format;
+            return (
+                <div className="dashboard-block" data-block={name}>
+                    <ChecksCard
+                        id={id}
+                        title={block.title}
+                        checks={checks}
+                        {...(gaps.length ? { gaps } : {})}
+                        {...(format ? { format } : {})}
+                        {...(props.run ? { now: props.run.at } : {})}
+                        {...(state ? { state } : {})}
+                    />
+                </div>
+            );
+        }
+        case 'status': {
+            const checks = checksOf(block.checks, figures.checks);
+            // The pill links to the checks block that lists the same checks, when there is one.
+            const target = Object.entries(props.def.blocks).find(
+                ([, other]) => other.type === 'checks' && block.checks.every((c) => other.checks.includes(c)),
+            )?.[0];
+            return (
+                <div id={id} className="dashboard-block dashboard-status" data-block={name}>
+                    <BlockCard title={block.title}>
+                        {props.run ? (
+                            <StatusPill checks={checks} {...(target ? { href: `#block-${target}` } : {})} />
+                        ) : (
+                            <BlockState compact state={state ?? { status: 'loading' }} />
+                        )}
+                    </BlockCard>
+                </div>
+            );
+        }
+        case 'text':
+            return (
+                <div id={id} className="dashboard-block" data-block={name}>
+                    <TextBlock label={block.title} text={block.markdown} bindings={bindings(block.markdown)} />
+                </div>
+            );
+        case 'callout':
+            return (
+                <div id={id} className="dashboard-block" data-block={name}>
+                    <Callout
+                        tone={block.tone}
+                        lead={block.lead}
+                        {...(block.markdown ? { text: block.markdown, bindings: bindings(block.markdown) } : {})}
+                    />
+                </div>
+            );
+        case 'notes':
+            return (
+                <section id={id} className="dashboard-block dashboard-notes" data-block={name} aria-label={block.title}>
+                    <Notes text={block.markdown} bindings={bindings(block.markdown)} />
+                </section>
+            );
+        default:
+            return (
+                <div id={id} className="dashboard-block" data-block={name}>
+                    <BlockCard title={block.title}>
+                        <BlockState compact state={{ status: 'empty', message: t('dashboards:page.unsupported') }} />
+                    </BlockCard>
+                </div>
+            );
+    }
+}

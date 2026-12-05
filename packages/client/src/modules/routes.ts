@@ -3,6 +3,7 @@ import agents from './agents/routes';
 import approvals from './approvals/routes';
 import apps from './apps/routes';
 import chat from './chat/routes';
+import dashboards from './dashboards/routes';
 import data from './dataspace/routes';
 import dots from './dots/routes';
 import issues from './issues/routes';
@@ -30,6 +31,7 @@ export const moduleRoutes = [
     activity,
     memories,
     data,
+    dashboards,
     media,
     approvals,
     apps,

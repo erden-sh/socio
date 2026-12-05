@@ -20,7 +20,8 @@
         "settings": "Settings",
         "operations": "Operations",
         "operator": "Platform",
-        "ask": "Ask a socio"
+        "ask": "Ask a socio",
+        "dashboards": "Dashboards"
     },
     "nav": {
         "activity": "Scheduled & activity",

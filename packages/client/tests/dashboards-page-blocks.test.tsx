@@ -1,0 +1,137 @@
+// @vitest-environment jsdom
+import axe from 'axe-core';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+import type { DashboardRunResponse } from '@socio/shared/dashboards/api';
+import { readDashboardDefinition } from '@socio/shared/dashboards/definition';
+import { futureBlockDashboard, salesDashboard, salesRun } from '@socio/shared/dashboards/definition-fixtures';
+import { salesByMonth, westByCategory } from '@socio/shared/dashboards/fixtures';
+
+import { DashboardBlocks, xOf, type BlocksProps } from '../src/modules/dashboards/DashboardBlocks';
+
+// The Dashboards page's blocks (CB-452): a stored definition and its run
+// mapped onto the block components, row by row, with the shared rules
+// deciding marks, warnings and which callouts show.
+
+declare global {
+    var IS_REACT_ACT_ENVIRONMENT: boolean;
+}
+
+let root: Root | undefined;
+let host: HTMLDivElement;
+beforeEach(() => {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    host = document.createElement('div');
+    document.body.append(host);
+});
+afterEach(() => {
+    act(() => root?.unmount());
+    root = undefined;
+    host.remove();
+});
+
+function render(props: Partial<BlocksProps> & Pick<BlocksProps, 'def'>) {
+    root ??= createRoot(host);
+    const all: BlocksProps = {
+        loadDetail: () => Promise.resolve(westByCategory),
+        open: {},
+        onOpen: () => undefined,
+        ...props,
+    };
+    act(() => root!.render(<main>{<DashboardBlocks {...all} />}</main>));
+    return host;
+}
+
+const sales = readDashboardDefinition(salesDashboard)!;
+const block = (view: Element, name: string) => view.querySelector(`[data-block="${name}"]`);
+
+it('lays out every block of a run, row by row at the layout’s widths, and passes axe', async () => {
+    const view = render({ def: sales, run: salesRun });
+    const rows = [...view.querySelectorAll<HTMLElement>('.dashboard-row')];
+    expect(rows.map((row) => [...row.children].map((child) => child.getAttribute('data-block')))).toEqual([
+        ['kpis', 'health'],
+        ['by_month'],
+        ['by_region', 'trend'],
+        // The payouts check is unknown, not failed: its callout takes no place.
+        ['checks', 'summary'],
+        ['notes'],
+    ]);
+    expect(rows[0]!.style.gridTemplateColumns).toBe('minmax(0px, 3fr) minmax(0px, 1fr)');
+    expect(rows[3]!.style.gridTemplateColumns).toBe('minmax(0px, 1fr) minmax(0px, 1fr)');
+    expect(block(view, 'kpis')!.textContent).toContain('Net sales');
+    // The tiles wait on the payouts check (`unverifiedWhen`), which couldn't run for this viewer.
+    expect(block(view, 'kpis')!.textContent).toContain('Unverified');
+    // The status block's pill links to the checks block listing the same checks.
+    expect(block(view, 'health')!.querySelector('a')!.getAttribute('href')).toBe('#block-checks');
+    expect(block(view, 'checks')!.textContent).toContain('Orders without a paid date: 12 rows');
+    const passed = salesRun.checks.map((check) =>
+        check.name === 'payouts_match' ? { ...check, status: 'pass' as const, reason: undefined } : check,
+    );
+    render({ def: sales, run: { ...salesRun, checks: passed } });
+    expect(block(view, 'kpis')!.textContent).not.toContain('Unverified');
+    expect(block(view, 'kpis')!.textContent).toContain('vs previous year');
+    const result = await axe.run(view, { rules: { 'color-contrast': { enabled: false } } });
+    expect(result.violations.map((v) => v.id)).toEqual([]);
+});
+
+it('shows a callout once its condition holds, and a block of an unknown type as such', () => {
+    const failed: DashboardRunResponse = {
+        ...salesRun,
+        checks: salesRun.checks.map((check) =>
+            check.name === 'payouts_match' ? { ...check, status: 'fail', reason: undefined } : check,
+        ),
+    };
+    const view = render({ def: readDashboardDefinition(futureBlockDashboard)!, run: failed });
+    expect(block(view, 'gap_note')!.textContent).toContain("Payouts don't match orders yet.");
+    expect(block(view, 'map')!.textContent).toContain('This block needs a newer version of Socio.');
+});
+
+it('marks every block loading before the first run, and failed with a retry when the run fails', () => {
+    let view = render({ def: sales });
+    expect(view.querySelectorAll('[aria-busy="true"]').length).toBeGreaterThan(0);
+    // A callout waits for the run: nothing to show yet.
+    expect(block(view, 'gap_note')).toBeNull();
+    const retry = vi.fn();
+    view = render({ def: sales, failed: { message: 'The figures didn’t load.', retry } });
+    const button = [...view.querySelectorAll('button')].find((b) => /try again/i.test(b.textContent ?? ''));
+    expect(button).toBeDefined();
+    act(() => button!.click());
+    expect(retry).toHaveBeenCalled();
+});
+
+it('answers a block the viewer can’t read as no access, and the rest still draw', () => {
+    const run: DashboardRunResponse = {
+        ...salesRun,
+        blocks: { ...salesRun.blocks, by_region: { status: 'no_access', source: 'orders' } },
+    };
+    const view = render({ def: sales, run });
+    expect(block(view, 'by_region')!.querySelector('tbody')).toBeNull();
+    expect(block(view, 'by_month')!.querySelector('svg')).not.toBeNull();
+});
+
+it('opens a table row’s detail through the page, and keeps the open rows', async () => {
+    const loadDetail = vi.fn(() => Promise.resolve(westByCategory));
+    const onOpen = vi.fn();
+    const view = render({ def: sales, run: salesRun, loadDetail, onOpen });
+    const fold = block(view, 'by_region')!.querySelectorAll<HTMLButtonElement>('button.block-fold')[0]!;
+    await act(async () => fold.click());
+    expect(loadDetail).toHaveBeenCalledWith(
+        'by_region',
+        expect.objectContaining({ values: expect.any(Object) }),
+        'region',
+    );
+    expect(onOpen).toHaveBeenCalledWith('by_region', [expect.any(String)]);
+});
+
+it('reads a time axis from the result’s time column when the named one isn’t there', () => {
+    const renamed = {
+        ...salesByMonth,
+        columns: salesByMonth.columns.map((c) => (c.name === 'month' ? { ...c, name: 'paid_on' } : c)),
+    };
+    expect(xOf(salesByMonth, 'month', 'month')).toBe('month');
+    expect(xOf(renamed, 'month', 'month')).toBe('paid_on');
+    // A group axis names its column: no fallback.
+    expect(xOf(renamed, 'region', undefined)).toBe('region');
+});

@@ -20,7 +20,8 @@
         "settings": "Workspace settings, the model and setup status.",
         "operations": "How the workspace is used, what fails and what it costs, over time.",
         "operator": "Inference backends, the subscriptions users may connect, and domains.",
-        "ask": "Ask a socio about what is on your screen."
+        "ask": "Ask a socio about what is on your screen.",
+        "dashboards": "Tiles, charts, tables and checks over your datasets, for yourself or a Space."
     },
     "member-description": {
         "learning": "Procedures your socios have learned, reviewed by an admin.",
