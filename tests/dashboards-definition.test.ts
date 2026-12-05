@@ -1,0 +1,542 @@
+// The dashboard definition contract (CB-452): the schema and its rules,
+// parameter slots, parameter values, checks and the figures blocks bind.
+// The server, the web client and Socio Mobile read the same fixtures.
+import { describe, expect, it } from 'vitest';
+
+import { dashboardDetailBody, dashboardRunBody, dashboardStateBody } from '@socio/shared/dashboards/api';
+import {
+    checkDashboardDefinition,
+    DASHBOARD_BLOCK_TYPES,
+    readDashboardDefinition,
+    type DashboardCheck,
+    type DashboardDefinition,
+} from '@socio/shared/dashboards/definition';
+import {
+    futureBlockDashboard,
+    salesDashboard,
+    salesDetail,
+    salesRun,
+} from '@socio/shared/dashboards/definition-fixtures';
+import {
+    allowedDifference,
+    bindingsFor,
+    blockUnverified,
+    conditionHolds,
+    evaluateCheck,
+    type DashboardFigures,
+} from '@socio/shared/dashboards/evaluate';
+import {
+    decodeWindow,
+    encodeWindow,
+    paramsFromQuery,
+    paramsToQuery,
+    rememberedParams,
+    resolveParams,
+} from '@socio/shared/dashboards/params';
+import { blockSpec, checkSpec, defaultParams, resolveBlockQuery } from '@socio/shared/dashboards/resolve';
+import type { QueryWindow } from '@socio/shared/dataset-query/spec';
+import { setActiveLocale } from '@socio/shared/locale';
+
+const json = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
+const sales = (): DashboardDefinition => json(salesDashboard) as unknown as DashboardDefinition;
+const ctx = { workspaceTimeZone: 'America/New_York' };
+
+// oxlint-disable-next-line typescript/no-explicit-any -- the tests edit the fixture's JSON freely
+type Json = any;
+
+/** The problems of `sales()` after `edit`. */
+function problemsAfter(edit: (def: Json) => void) {
+    const def = sales() as Json;
+    edit(def);
+    const checked = checkDashboardDefinition(def);
+    return checked.ok ? [] : checked.problems;
+}
+
+describe('dashboard definitions', () => {
+    it('accept the sales fixture, which is plain JSON and uses every block type', () => {
+        expect(json(salesDashboard)).toEqual(salesDashboard);
+        const checked = checkDashboardDefinition(salesDashboard);
+        expect(checked.problems).toEqual([]);
+        expect(checked.ok).toBe(true);
+        expect(new Set(Object.values(salesDashboard.blocks).map((b) => b.type))).toEqual(
+            new Set(DASHBOARD_BLOCK_TYPES),
+        );
+    });
+
+    it('refuse unknown keys and block types with their paths', () => {
+        expect(problemsAfter((d) => (d.blocks.kpis.color = 'red'))).toEqual([
+            expect.objectContaining({ path: '$.blocks.kpis' }),
+        ]);
+        expect(problemsAfter((d) => (d.blocks.notes.type = 'map')).map((p) => p.path)).toEqual(['$.blocks.notes.type']);
+    });
+
+    it('place every block exactly once, with one width per block', () => {
+        expect(
+            problemsAfter((d) => {
+                d.layout.rows[1].blocks.push('kpis', 'nothing');
+                d.layout.rows[2].widths = [1];
+                d.layout.rows.pop();
+            }),
+        ).toEqual([
+            { path: '$.layout.rows[1].blocks[1]', message: '"kpis" is already in row 1.' },
+            { path: '$.layout.rows[1].blocks[2]', message: 'There is no block "nothing".' },
+            { path: '$.layout.rows[2].widths', message: 'Give one width per block, or none.' },
+            { path: '$.blocks.notes', message: '"notes" isn\'t in the layout.' },
+        ]);
+    });
+
+    it('keep to the limits', () => {
+        const many = problemsAfter((d) => {
+            for (let row = 0; row < 8; row++) {
+                const names = [0, 1, 2, 3].map((i) => `n${row}_${i}`);
+                names.forEach((n) => (d.blocks[n] = { type: 'notes', title: 'N', markdown: '' }));
+                d.layout.rows.push({ blocks: names });
+            }
+        });
+        expect(many).toEqual([{ path: '$.blocks', message: 'Use at most 40 blocks.' }]);
+        expect(
+            problemsAfter((d) => (d.blocks.notes.markdown = 'x'.repeat(19_000).repeat(14))).map((p) => p.message),
+        ).toEqual(['Keep a dashboard under 256 KB.']);
+        expect(problemsAfter((d) => (d.blocks.kpis.tiles[1].highlight = true)).map((p) => p.message)).toEqual([
+            'Highlight one tile at most.',
+        ]);
+    });
+
+    it('name only checks, blocks and sources that exist', () => {
+        expect(
+            problemsAfter((d) => {
+                d.blocks.kpis.unverifiedWhen = ['nope'];
+                d.blocks.health.checks = ['payouts_match', 'nope'];
+                d.blocks.checks.gaps = ['every_region'];
+                d.blocks.gap_note.visibleWhen = {
+                    all: [
+                        { check: 'nope', is: 'fail' },
+                        { measure: 'notes.net', lt: 0 },
+                    ],
+                };
+                d.blocks.summary.markdown = '{{ tile.nope.net }} and {{ other.thing }}';
+                d.blocks.by_month.table = 'kpis';
+                d.blocks.kpis.query.source = 'ledger';
+            }),
+        ).toEqual([
+            { path: '$.blocks.kpis.unverifiedWhen[0]', message: 'There is no check "nope".' },
+            { path: '$.blocks.kpis.query.source', message: 'There is no source "ledger".' },
+            { path: '$.blocks.health.checks[1]', message: 'There is no check "nope".' },
+            { path: '$.blocks.by_month.table', message: '"kpis" isn\'t a table block.' },
+            {
+                path: '$.blocks.checks.gaps[0]',
+                message: '"every_region" isn\'t an informational check (severity "info").',
+            },
+            {
+                path: '$.blocks.summary.markdown',
+                message: '"{{ tile.nope.net }}" names no block or check of this dashboard.',
+            },
+            {
+                path: '$.blocks.summary.markdown',
+                message: '"{{ other.thing }}" names no block or check of this dashboard.',
+            },
+            { path: '$.blocks.gap_note.visibleWhen.all[0].check', message: 'There is no check "nope".' },
+            { path: '$.blocks.gap_note.visibleWhen.all[1].measure', message: '"notes" isn\'t a block with a query.' },
+        ]);
+    });
+
+    it('share a query only with a block that has its own', () => {
+        expect(
+            problemsAfter((d) => {
+                d.blocks.by_region.query = { block: 'trend' };
+            }).map((p) => [p.path, p.message]),
+        ).toEqual([
+            ['$.blocks.by_region.query.block', '"trend" reads another block\'s query; name that block instead.'],
+        ]);
+        expect(problemsAfter((d) => (d.blocks.trend.query = { block: 'notes' })).map((p) => p.message)).toEqual([
+            '"notes" isn\'t a block with a query.',
+        ]);
+    });
+
+    it('check parameters and their defaults', () => {
+        expect(
+            problemsAfter((d) => {
+                d.parameters[0].default = 'barter';
+                d.parameters[1].default = 'this_month';
+                d.parameters.push({
+                    name: 'range',
+                    label: 'Range',
+                    kind: 'date_range',
+                    default: ['2026-02-01', '2026-01-01'],
+                });
+                d.parameters.push({
+                    name: 'basis',
+                    label: 'Again',
+                    kind: 'date_range',
+                    default: ['2026-01-01', '2026-02-01'],
+                });
+            }),
+        ).toEqual([
+            { path: '$.parameters[4].name', message: 'The parameter "basis" is named twice.' },
+            { path: '$.parameters[0].default', message: '"barter" isn\'t one of the choices.' },
+            { path: '$.parameters[1].default', message: 'The default must be one of the choices.' },
+            { path: '$.parameters[3].default', message: 'A date range runs from the earlier date to the later one.' },
+        ]);
+    });
+
+    it('check every value a switch can take, and slots only where the schema allows them', () => {
+        const at = '$.blocks.by_month.query';
+        expect(
+            problemsAfter((d) => (d.blocks.by_month.query.time.field.cases = { cash: 'paid_on' })).map((p) => [
+                p.path,
+                p.message,
+            ]),
+        ).toEqual([[`${at}.time.field.cases`, 'Give the choice "accrual" a field or measure name.']]);
+        expect(
+            problemsAfter((d) => (d.blocks.by_month.query.time.field.cases.barter = 'x')).map((p) => p.path),
+        ).toEqual([`${at}.time.field.cases.barter`]);
+        // A switch on a value, a window or a non-choice parameter.
+        expect(
+            problemsAfter((d) => {
+                d.blocks.by_month.query.measures[0].where.value = {
+                    $switch: 'basis',
+                    cases: { cash: 'a', accrual: 'b' },
+                };
+                d.blocks.by_month.query.window = { $param: 'basis' };
+                d.blocks.by_month.query.time.field.$switch = 'period';
+            }).map((p) => p.message),
+        ).toEqual([
+            '"period" isn\'t a choice; only a choice switches.',
+            '"basis" is a choice; a window takes a window or date range parameter.',
+            'A switch picks a field or measure name: use it as a field, of or order.',
+        ]);
+        expect(
+            problemsAfter((d) => (d.blocks.by_region.query.filter.value = { $param: 'period' })).map((p) => p.message),
+        ).toEqual(['"period" is a window; use it as the query\'s window, not as a value.']);
+        expect(
+            problemsAfter((d) => (d.blocks.by_region.query.filter.value = { $param: 'nope' })).map((p) => p.message),
+        ).toEqual(['There is no parameter "nope".']);
+    });
+
+    it("report the query spec's own problems at their place in the definition, once per switch value", () => {
+        expect(
+            problemsAfter((d) => {
+                d.blocks.by_month.query.measures[0].op = 'median';
+                d.blocks.by_month.query.time.field.cases.accrual = { coalesce: ['placed_on'] };
+            }).map((p) => p.path),
+        ).toEqual(['$.blocks.by_month.query.time.field.cases', '$.blocks.by_month.query.measures[0]']);
+        expect(
+            problemsAfter((d) => (d.checks[1].count.where = { field: 'region', op: 'is_nothing' })).map((p) => p.path),
+        ).toEqual(['$.checks[1].count.where']);
+        expect(
+            new Set(problemsAfter((d) => (d.blocks.by_region.detail.query.groupBy = 'category')).map((p) => p.path)),
+        ).toEqual(new Set(['$.blocks.by_region.detail.query.groupBy']));
+    });
+
+    it('cap the switch combinations a query can make', () => {
+        const problems = problemsAfter((d) => {
+            for (const n of ['a', 'b', 'c']) {
+                d.parameters.push({
+                    name: n,
+                    label: n,
+                    kind: 'choice',
+                    choices: ['1', '2', '3', '4', '5'].map((value) => ({ value, label: value })),
+                    default: '1',
+                });
+            }
+            const cases = Object.fromEntries(['1', '2', '3', '4', '5'].map((v) => [v, 'net']));
+            d.blocks.by_region.query.sort = ['a', 'b', 'c'].map((n) => ({ field: { $switch: n, cases } }));
+        });
+        expect(problems).toEqual([
+            { path: '$.blocks.by_region.query', message: 'Its switches make more than 64 queries; use fewer.' },
+        ]);
+    });
+});
+
+describe('resolving a block', () => {
+    const def = sales();
+
+    it("fills each slot with the viewer's values, in the workspace zone by default", () => {
+        const values = { ...defaultParams(def), basis: 'accrual', period: 'ytd', channel: 'in_store' };
+        const month = blockSpec(def, 'by_month', values, ctx);
+        expect(month).toMatchObject({ runs: 'by_month', ok: true });
+        const spec = month!.ok ? month!.spec : null;
+        expect(spec?.time).toEqual({ field: 'placed_on', bucket: 'month' });
+        expect(spec?.window).toBe('ytd');
+        expect(spec?.timeZone).toBe('America/New_York');
+        expect(spec?.source).toEqual(salesDashboard.sources.orders);
+        const region = blockSpec(def, 'by_region', values, ctx);
+        expect(region?.ok && region.spec.filter).toEqual({ field: 'channel', op: 'is', value: 'in_store' });
+    });
+
+    it('runs a shared query once, under the block that owns it', () => {
+        expect(blockSpec(def, 'trend', defaultParams(def), ctx)).toMatchObject({ runs: 'by_month', ok: true });
+        expect(blockSpec(def, 'notes', defaultParams(def), ctx)).toBeNull();
+        expect(blockSpec(def, 'nothing', defaultParams(def), ctx)).toBeNull();
+    });
+
+    it('gives a date range as a window and as a between value, and spreads list parameters', () => {
+        const withRange = {
+            ...def,
+            timeZone: 'Europe/Paris',
+            parameters: [
+                ...def.parameters!,
+                {
+                    name: 'range',
+                    label: 'Range',
+                    kind: 'date_range' as const,
+                    default: ['2026-01-01', '2026-03-31'] as [string, string],
+                },
+            ],
+        };
+        const resolved = resolveBlockQuery(
+            withRange,
+            {
+                source: 'orders',
+                time: { field: 'paid_on' },
+                window: { $param: 'range' },
+                windows: [{ $param: 'range' }, 'previous_year'],
+                filter: {
+                    all: [
+                        { field: 'paid_on', op: 'between', value: { $param: 'range' } },
+                        { field: 'channel', op: 'is_any_of', value: [{ $param: 'channel' }, 'wholesale'] },
+                    ],
+                },
+                measures: [{ name: 'n', op: 'count' }],
+            },
+            { range: ['2026-02-01', '2026-02-28'] },
+            ctx,
+        );
+        expect(resolved.ok && resolved.spec).toMatchObject({
+            window: { between: ['2026-02-01', '2026-02-28'] },
+            windows: [{ between: ['2026-02-01', '2026-02-28'] }, 'previous_year'],
+            filter: {
+                all: [
+                    { field: 'paid_on', op: 'between', value: ['2026-02-01', '2026-02-28'] },
+                    { field: 'channel', op: 'is_any_of', value: ['online', 'wholesale'] },
+                ],
+            },
+            timeZone: 'Europe/Paris',
+        });
+    });
+
+    it('makes each side of a check one aggregate', () => {
+        const [compare, count] = def.checks! as [DashboardCheck, DashboardCheck];
+        const left = checkSpec(def, compare, 'left', defaultParams(def), ctx);
+        expect(left.ok && left.spec).toMatchObject({
+            source: salesDashboard.sources.orders,
+            measures: [{ name: 'value', op: 'sum', field: 'net' }],
+            window: 'previous_month',
+        });
+        const right = checkSpec(def, compare, 'right', defaultParams(def), ctx);
+        expect(right.ok && right.spec.source).toEqual(salesDashboard.sources.payouts);
+        const rows = checkSpec(def, count, 'count', defaultParams(def), ctx);
+        expect(rows.ok && rows.spec.measures).toEqual([
+            { name: 'rows', op: 'count' },
+            { name: 'unmatched', op: 'count', where: { field: 'region', op: 'is_empty' } },
+        ]);
+    });
+});
+
+describe('parameter values', () => {
+    const def = sales();
+
+    it('start at the defaults, then take each layer a parameter accepts', () => {
+        expect(resolveParams(def)).toEqual({ basis: 'cash', period: 'trailing_12_months', channel: 'online' });
+        expect(
+            resolveParams(
+                def,
+                { basis: 'accrual', period: 'previous_year', channel: 'barter' },
+                { period: 'this_month', basis: 'cash', unknown: 'x' },
+                null,
+            ),
+        ).toEqual({ basis: 'cash', period: 'previous_year', channel: 'online' });
+        // A window parameter without choices takes any window; the prototype is never read.
+        const open = { parameters: [{ name: 'w', label: 'W', kind: 'window' as const, default: 'ytd' as const }] };
+        expect(resolveParams(open, { w: { last_n: { count: 3, unit: 'month' } } })).toEqual({
+            w: { last_n: { count: 3, unit: 'month' } },
+        });
+        expect(resolveParams(open, JSON.parse('{"__proto__": {"w": "previous_year"}}'))).toEqual({ w: 'ytd' });
+    });
+
+    it('carry link parameters in the query string and round-trip every window', () => {
+        for (const w of [
+            'ytd',
+            { last_n: { count: 3, unit: 'month' } },
+            { between: ['2026-01-01', '2026-03-31'] },
+        ] satisfies QueryWindow[]) {
+            expect(decodeWindow(encodeWindow(w))).toEqual(w);
+        }
+        expect(decodeWindow('last_3_fortnight')).toBeUndefined();
+        expect(decodeWindow('2026-02-30..2026-03-01')).toBeUndefined();
+        const values = { basis: 'accrual', period: 'ytd', channel: 'online' };
+        expect(paramsToQuery(def, values)).toEqual({ 'param.period': 'ytd' });
+        expect(paramsToQuery(def, defaultParams(def))).toEqual({});
+        expect(paramsFromQuery(def, { 'param.period': 'ytd', 'param.basis': 'accrual' })).toEqual({ period: 'ytd' });
+        expect(paramsFromQuery(def, { 'param.period': 'this_month' })).toEqual({});
+        expect(rememberedParams(def, values)).toEqual({ basis: 'accrual', channel: 'online' });
+    });
+});
+
+describe('checks', () => {
+    const [compare, count, info] = sales().checks!;
+
+    it('pass within the larger of the absolute and relative tolerance', () => {
+        expect(allowedDifference({ abs: 100, rel: 0.001 }, 500_000, 499_000)).toBe(500);
+        expect(evaluateCheck(compare!, { left: 500_000, right: 499_600 }, 1)).toMatchObject({
+            status: 'pass',
+            difference: 400,
+            tolerance: 500,
+        });
+        expect(evaluateCheck(compare!, { left: 1_000, right: 850 }, 1)).toMatchObject({
+            status: 'fail',
+            difference: 150,
+        });
+        expect(evaluateCheck(compare!, { left: 0.3, right: 0.1 + 0.2 }, 1, {})).toMatchObject({ status: 'pass' });
+    });
+
+    it('are unknown, never passing, when a side is missing', () => {
+        expect(evaluateCheck(compare!, { left: 10, right: null }, 1, { reason: 'payouts' })).toEqual({
+            name: 'payouts_match',
+            label: 'Payouts match orders',
+            status: 'unknown',
+            left: 10,
+            right: null,
+            reason: 'payouts',
+            at: 1,
+        });
+        expect(evaluateCheck(count!, {}, 1).status).toBe('unknown');
+        expect(evaluateCheck(compare!, { left: Number.NaN, right: 1 }, 1).status).toBe('unknown');
+    });
+
+    it('count against zero, nonzero or a ceiling', () => {
+        expect(evaluateCheck(count!, { rows: 10, unmatched: 0 }, 1)).toMatchObject({
+            status: 'pass',
+            rows: 10,
+            unmatched: 0,
+        });
+        expect(evaluateCheck(count!, { rows: 10, unmatched: 2 }, 1).status).toBe('fail');
+        expect(evaluateCheck(info!, { rows: 10, unmatched: 1_000 }, 1)).toMatchObject({
+            status: 'pass',
+            severity: 'info',
+        });
+        expect(evaluateCheck(info!, { rows: 10, unmatched: 1_001 }, 1).status).toBe('fail');
+        expect(
+            evaluateCheck({ ...count!, count: { ...(count as Json).count, expect: 'nonzero' } }, { unmatched: 0 }, 1)
+                .status,
+        ).toBe('fail');
+    });
+});
+
+describe('figures from a run', () => {
+    const def = sales();
+    const answers = (checks = salesRun.checks): DashboardFigures => ({
+        results: Object.fromEntries(
+            Object.entries(salesRun.blocks).map(([name, a]) => [name, a.status === 'ok' ? a.result : undefined]),
+        ),
+        checks,
+    });
+
+    it('mark a block unverified unless its checks pass', () => {
+        expect(blockUnverified(def.blocks.kpis!, answers())).toBe(true);
+        const passing = salesRun.checks.map((c) => ({ ...c, status: 'pass' as const }));
+        expect(blockUnverified(def.blocks.kpis!, answers(passing))).toBe(false);
+        expect(blockUnverified(def.blocks.by_month!, answers())).toBe(false);
+        expect(blockUnverified(def.blocks.kpis!, answers([]))).toBe(true);
+    });
+
+    it('show callouts and warn tiles by their conditions, never on a missing figure', () => {
+        const failing = salesRun.checks.map((c) =>
+            c.name === 'payouts_match' ? { ...c, status: 'fail' as const } : c,
+        );
+        expect(conditionHolds({ check: 'payouts_match', is: 'fail' }, answers())).toBe(false);
+        expect(conditionHolds({ check: 'payouts_match', is: 'fail' }, answers(failing))).toBe(true);
+        expect(conditionHolds({ measure: 'kpis.net', gt: 0 }, answers())).toBe(true);
+        expect(conditionHolds({ measure: 'kpis.net', gt: 0, lt: 1 }, answers())).toBe(false);
+        expect(conditionHolds({ measure: 'checks.net', lt: 1 }, answers())).toBe(false);
+        expect(conditionHolds({ measure: 'kpis.nothing', lt: 1 }, answers())).toBe(false);
+        expect(
+            conditionHolds(
+                {
+                    any: [
+                        { measure: 'kpis.nothing', lt: 1 },
+                        { check: 'every_region', is: 'pass' },
+                    ],
+                },
+                answers(),
+            ),
+        ).toBe(true);
+    });
+
+    it('bind figures by their kind, leaving out what is missing', () => {
+        setActiveLocale('en-US');
+        const checks = [
+            ...salesRun.checks.slice(1),
+            {
+                name: 'payouts_match',
+                label: 'Payouts match orders',
+                status: 'fail' as const,
+                left: 1_000,
+                right: 850.5,
+                difference: 149.5,
+                format: { kind: 'currency' as const, currency: 'USD' },
+                at: 1,
+            },
+        ];
+        expect(
+            bindingsFor(
+                '{{ tile.kpis.net }} {{ check.payouts_match.difference }} {{ check.every_region.rows }} {{ tile.kpis.nothing }} {{ check.payouts_match.label }} {{ tile.notes.x }}',
+                answers(checks),
+            ),
+        ).toEqual({
+            'tile.kpis.net': '$1,418,240',
+            'check.payouts_match.difference': '$149.50',
+            'check.every_region.rows': '18,204',
+        });
+    });
+});
+
+describe('reading a stored definition', () => {
+    it('keeps a block of an unknown type as unsupported, with its title', () => {
+        const read = readDashboardDefinition(json(futureBlockDashboard));
+        expect(read?.blocks.map).toEqual({ type: 'unsupported', was: 'map', title: 'Orders on a map' });
+        expect(read?.blocks.kpis).toEqual(salesDashboard.blocks.kpis);
+        expect(Object.keys(read!.blocks)).toEqual(Object.keys(futureBlockDashboard.blocks));
+    });
+
+    it("reads a newer schema, leaving out parameters and checks it can't read", () => {
+        const newer = json({
+            ...salesDashboard,
+            schema: 2,
+            surprise: true,
+            sources: { ...salesDashboard.sources, lake: { warehouse: 'w1' } },
+            layout: { ...salesDashboard.layout, gap: 'wide' },
+            parameters: [...salesDashboard.parameters, { name: 'place', kind: 'map_area', default: null }],
+            checks: [...salesDashboard.checks, { name: 'later', label: 'Later', trend: {} }],
+        });
+        const read = readDashboardDefinition(newer);
+        expect(read?.layout.rows).toEqual(salesDashboard.layout.rows);
+        expect(read?.parameters?.map((p) => p.name)).toEqual(['basis', 'period', 'channel']);
+        expect(read?.checks?.map((c) => c.name)).toEqual(['payouts_match', 'every_region', 'no_region_date']);
+        expect(readDashboardDefinition({ title: 'No blocks' })).toBeNull();
+        expect(readDashboardDefinition('nope')).toBeNull();
+    });
+});
+
+describe('route bodies', () => {
+    it('take parameter values, blocks and open rows, and nothing else', () => {
+        expect(
+            dashboardRunBody.safeParse({
+                params: { period: { between: ['2026-01-01', '2026-01-31'] } },
+                blocks: ['kpis'],
+            }).success,
+        ).toBe(true);
+        expect(dashboardRunBody.safeParse({ params: { basis: 'cash; drop' } }).success).toBe(false);
+        expect(dashboardRunBody.safeParse({ spec: {} }).success).toBe(false);
+        expect(dashboardDetailBody.safeParse({ block: 'by_region', row: '["West"]' }).success).toBe(true);
+        expect(
+            dashboardStateBody.safeParse({ open: { by_region: ['["West"]'] }, params: { basis: 'cash' } }).success,
+        ).toBe(true);
+        expect(dashboardStateBody.safeParse({ open: { 'by region': [] } }).success).toBe(false);
+    });
+
+    it('fixtures are plain JSON', () => {
+        expect(json(salesRun)).toEqual(salesRun);
+        expect(json(salesDetail)).toEqual(salesDetail);
+    });
+});

@@ -26,6 +26,22 @@ export function tileFigure(result: Pick<SpecResult, 'totals' | 'rows'>, column: 
     return figure(result.rows[0]?.values[column]);
 }
 
+/**
+ * A table row's key, as a table's open rows hold it: the row's own key,
+ * else every value that isn't a figure, as JSON (`["West"]`,
+ * `["West","Chairs"]`), so `null` and `""` and repeated labels stay apart.
+ * `label` is the label column, for a result whose columns are all figures.
+ */
+export function tableRowKey(result: Pick<SpecResult, 'columns'>, row: SpecRow, label: string): string {
+    if (row.key !== undefined) {
+        return row.key;
+    }
+    // Every column that isn't a figure: groups, time buckets, segments, periods and fields.
+    const groups = result.columns.filter((column) => column.role !== 'measure');
+    const names = groups.length ? groups.map((column) => column.name) : [label];
+    return JSON.stringify(names.map((name) => row.values[name] ?? null));
+}
+
 /** Which way a change is good: up (sales), down (refunds), or neither. */
 export type Better = 'up' | 'down' | 'none';
 /** A change read against `Better`: an arrow's color, never the only sign. */

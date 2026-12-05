@@ -1,0 +1,329 @@
+/**
+ * A dashboard block's query made into a plain query spec (CB-452):
+ * the source named by key, and the viewer's parameters put in their
+ * typed slots. Parameters fill slots, never text:
+ *
+ * - `{ "$param": name }` as a filter value: a choice's value, or a date
+ *   range's `[from, to]` (for `between`).
+ * - `{ "$param": name }` as `window`, or an item of `windows`: a window
+ *   parameter's window, or a date range as `{ between: [from, to] }`.
+ * - `{ "$switch": name, "cases": { <choice>: <name> } }` as a `field`,
+ *   `of` or `order`: the field or measure name for the chosen value.
+ *   Every choice needs a case, so a viewer can't pick a field the
+ *   definition doesn't list.
+ *
+ * What comes out is checked by the query spec's own schema; the server
+ * then checks it against the source's live fields, as for any spec, and
+ * runs it as the viewer. The compiler never sees a slot.
+ */
+import { querySpec, specPath, type QuerySpec, type SpecProblem } from '../dataset-query/spec.js';
+
+import type { BlockQuery, DashboardCheck, DashboardDefinition, DashboardParam, DateRangeValue } from './definition.js';
+
+/** A parameter's value: a choice's value, a window, or a date range. */
+export type ParamValue = string | QuerySpec['window'] | DateRangeValue;
+export type ParamValues = Record<string, ParamValue>;
+
+/** What resolving needs beyond the definition: the zone `timeZone: "workspace"` means. */
+export interface ResolveContext {
+    workspaceTimeZone: string;
+}
+
+/** A block query that names a source (not another block). */
+export type SourceQuery = Record<string, unknown> & { source: string };
+/** The block whose query a `{ block }` query shares; undefined for a query of its own. */
+export const sharedBlock = (query: BlockQuery): string | undefined =>
+    'source' in query ? undefined : (query as { block: string }).block;
+
+type Path = Array<string | number>;
+
+/** Where a switch may stand: a field or measure name. */
+const SWITCH_KEYS = new Set(['field', 'of', 'order']);
+/** The most switch combinations one query's check at save tries. */
+const SWITCH_COMBINATIONS = 64;
+
+const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+const isParam = (v: unknown): v is { $param: string } =>
+    isObject(v) && Object.keys(v).length === 1 && typeof v.$param === 'string';
+const isSwitch = (v: unknown): v is { $switch: string; cases: Record<string, unknown> } =>
+    isObject(v) && '$switch' in v;
+
+/** Each parameter's default. */
+export function defaultParams(def: Pick<DashboardDefinition, 'parameters'>): ParamValues {
+    return Object.fromEntries([...(def.parameters ?? [])].reverse().map((p) => [p.name, p.default]));
+}
+
+/** The zone a definition's queries run in. */
+export function dashboardTimeZone(def: Pick<DashboardDefinition, 'timeZone'>, ctx: ResolveContext) {
+    return !def.timeZone || def.timeZone === 'workspace' ? ctx.workspaceTimeZone : def.timeZone;
+}
+
+class Filler {
+    readonly problems: SpecProblem[] = [];
+    /** The slots that had problems, so the spec's own check doesn't report them again. */
+    readonly bad: string[] = [];
+    private readonly params: Map<string, DashboardParam>;
+
+    constructor(
+        def: Pick<DashboardDefinition, 'parameters'>,
+        private readonly values: ParamValues,
+    ) {
+        // The first of two parameters with one name is the one that counts (the save reports the second).
+        this.params = new Map([...(def.parameters ?? [])].reverse().map((p) => [p.name, p]));
+    }
+
+    problem(path: Path, message: string) {
+        this.problems.push({ path: specPath(path), message });
+    }
+
+    private param(name: string, path: Path) {
+        const param = this.params.get(name);
+        if (!param) {
+            this.problem(path, `There is no parameter "${name}".`);
+        }
+        return param;
+    }
+
+    fill(node: unknown, path: Path, key: string | number | undefined): unknown {
+        if (Array.isArray(node)) {
+            return node.flatMap((item, i) => {
+                const value = this.fill(item, [...path, i], key === 'windows' ? 'window' : i);
+                // A list parameter inside a list (`is_any_of: [{ $param }]`) is its items.
+                return key !== 'windows' && isParam(item) && Array.isArray(value) ? value : [value];
+            });
+        }
+        if (isParam(node) || isSwitch(node)) {
+            const before = this.problems.length;
+            const value = isParam(node)
+                ? this.paramValue(node.$param, path, key === 'window')
+                : this.switchValue(node, path, key);
+            // A switch whose chosen value has no case (a default the save refuses) is a bad slot too.
+            if (this.problems.length > before || value === undefined) {
+                this.bad.push(specPath(path));
+            }
+            // A bad switch stands as a harmless name, so the spec's own check reports only the rest.
+            return value === undefined && isSwitch(node) ? '_' : value;
+        }
+        if (isObject(node)) {
+            return Object.fromEntries(Object.entries(node).map(([k, v]) => [k, this.fill(v, [...path, k], k)]));
+        }
+        return node;
+    }
+
+    private paramValue(name: string, path: Path, window: boolean): unknown {
+        const param = this.param(name, path);
+        if (!param) {
+            return { $param: name };
+        }
+        const value = this.values[name] ?? param.default;
+        if (window) {
+            if (param.kind === 'choice') {
+                this.problem(path, `"${name}" is a choice; a window takes a window or date range parameter.`);
+                return { $param: name };
+            }
+            return param.kind === 'date_range' ? { between: value } : value;
+        }
+        if (param.kind === 'window') {
+            this.problem(path, `"${name}" is a window; use it as the query's window, not as a value.`);
+            return { $param: name };
+        }
+        return value;
+    }
+
+    private switchValue(node: { $switch: unknown; cases?: unknown }, path: Path, key: string | number | undefined) {
+        if (typeof key !== 'string' || !SWITCH_KEYS.has(key)) {
+            this.problem(path, 'A switch picks a field or measure name: use it as a field, of or order.');
+            return undefined;
+        }
+        const keys = Object.keys(node);
+        if (
+            typeof node.$switch !== 'string' ||
+            !isObject(node.cases) ||
+            keys.some((k) => k !== '$switch' && k !== 'cases')
+        ) {
+            this.problem(path, 'Write a switch as { "$switch": <parameter>, "cases": { <choice>: <name> } }.');
+            return undefined;
+        }
+        const param = this.param(node.$switch, [...path, '$switch']);
+        if (!param) {
+            return undefined;
+        }
+        if (param.kind !== 'choice') {
+            this.problem([...path, '$switch'], `"${param.name}" isn't a choice; only a choice switches.`);
+            return undefined;
+        }
+        const cases = node.cases;
+        for (const choice of param.choices) {
+            if (typeof cases[choice.value] !== 'string') {
+                this.problem([...path, 'cases'], `Give the choice "${choice.value}" a field or measure name.`);
+            }
+        }
+        for (const extra of Object.keys(cases).filter((k) => !param.choices.some((c) => c.value === k))) {
+            this.problem([...path, 'cases', extra], `"${extra}" isn't one of "${param.name}"'s choices.`);
+        }
+        const value = cases[String(this.values[param.name] ?? param.default)];
+        return typeof value === 'string' ? value : undefined;
+    }
+}
+
+export type ResolvedQuery = { ok: true; spec: QuerySpec } | { ok: false; problems: SpecProblem[] };
+
+/**
+ * A block query (`{ source }` form) as a query spec, for `values`.
+ * Problems have paths from `path`, the query's place in the definition.
+ */
+export function resolveBlockQuery(
+    def: Pick<DashboardDefinition, 'sources' | 'parameters' | 'timeZone'>,
+    query: SourceQuery,
+    values: ParamValues,
+    ctx: ResolveContext | undefined,
+    path: Path = [],
+): ResolvedQuery {
+    const filler = new Filler(def, values);
+    const { source, ...rest } = query;
+    const filled = filler.fill(rest, path, undefined) as Record<string, unknown>;
+    const resolvedSource = Object.hasOwn(def.sources, source) ? def.sources[source] : undefined;
+    if (!resolvedSource) {
+        filler.problem([...path, 'source'], `There is no source "${source}".`);
+        filler.bad.push(specPath([...path, 'source']));
+    }
+    const zone =
+        filled.timeZone ??
+        (ctx ? dashboardTimeZone(def, ctx) : def.timeZone === 'workspace' ? undefined : def.timeZone);
+    const parsed = querySpec.safeParse({ ...filled, source: resolvedSource, ...(zone ? { timeZone: zone } : {}) });
+    const within = (at: string) =>
+        filler.bad.some((bad) => at === bad || at.startsWith(`${bad}.`) || at.startsWith(`${bad}[`));
+    const problems = [
+        ...filler.problems,
+        ...(parsed.success ? [] : parsed.error.issues)
+            .map((issue) => ({ path: specPath([...path, ...(issue.path as Path)]), message: issue.message }))
+            .filter((problem) => !within(problem.path)),
+    ];
+    if (parsed.success && !problems.length && !filler.bad.length) {
+        return { ok: true, spec: parsed.data };
+    }
+    // A switch on a value its parameter doesn't offer: the save reports the parameter itself.
+    return {
+        ok: false,
+        problems: problems.length
+            ? problems
+            : [{ path: filler.bad[0]!, message: 'This switch has no case for the chosen value.' }],
+    };
+}
+
+/** The query a block runs: its own, or the block it names (`{ block }`); none for a block without one. */
+export function blockSource(
+    def: Pick<DashboardDefinition, 'blocks'>,
+    name: string,
+): { block: string; query: SourceQuery } | null {
+    const block = Object.hasOwn(def.blocks, name) ? def.blocks[name] : undefined;
+    if (!block || !('query' in block)) {
+        return null;
+    }
+    const shared = sharedBlock(block.query);
+    if (shared !== undefined) {
+        const other = Object.hasOwn(def.blocks, shared) ? def.blocks[shared] : undefined;
+        return other && 'query' in other && sharedBlock(other.query) === undefined
+            ? { block: shared, query: other.query as SourceQuery }
+            : null;
+    }
+    return { block: name, query: block.query as SourceQuery };
+}
+
+/** The choice parameters a query's switches read. */
+function switchParams(node: unknown, out = new Set<string>()): Set<string> {
+    if (Array.isArray(node)) {
+        node.forEach((item) => switchParams(item, out));
+    } else if (isObject(node)) {
+        if (isSwitch(node) && typeof node.$switch === 'string') {
+            out.add(node.$switch);
+        }
+        Object.values(node).forEach((v) => switchParams(v, out));
+    }
+    return out;
+}
+
+/**
+ * A block query's problems for every value its switches can take (the
+ * other parameters at their defaults), so a viewer's choice can never
+ * make a query the save didn't check. Only shape problems: the server
+ * adds those against the sources' live fields.
+ */
+export function blockQueryProblems(
+    def: Pick<DashboardDefinition, 'sources' | 'parameters' | 'timeZone'>,
+    query: SourceQuery,
+    path: Path,
+): SpecProblem[] {
+    const params = new Map([...(def.parameters ?? [])].reverse().map((p) => [p.name, p]));
+    let combos: ParamValues[] = [defaultParams(def)];
+    for (const name of switchParams(query)) {
+        const param = params.get(name);
+        if (param?.kind !== 'choice') {
+            continue;
+        }
+        combos = combos.flatMap((values) => param.choices.map((c) => ({ ...values, [name]: c.value })));
+        if (combos.length > SWITCH_COMBINATIONS) {
+            return [
+                {
+                    path: specPath(path),
+                    message: `Its switches make more than ${SWITCH_COMBINATIONS} queries; use fewer.`,
+                },
+            ];
+        }
+    }
+    const seen = new Set<string>();
+    const problems: SpecProblem[] = [];
+    for (const values of combos) {
+        const resolved = resolveBlockQuery(def, query, values, undefined, path);
+        for (const p of resolved.ok ? [] : resolved.problems) {
+            const key = `${p.path}\n${p.message}`;
+            if (!seen.has(key)) {
+                seen.add(key);
+                problems.push(p);
+            }
+        }
+    }
+    return problems;
+}
+
+/** A check's side as a block query: one measure, named `value`, or `rows` and `unmatched` for a count. */
+export function checkQuery(check: DashboardCheck, side: 'left' | 'right' | 'count'): BlockQuery & { source: string } {
+    if ('compare' in check) {
+        const s = check.compare[side === 'count' ? 'left' : side];
+        return {
+            source: s.source,
+            measures: [{ name: 'value', ...s.measure }],
+            ...(s.filter === undefined ? {} : { filter: s.filter }),
+            ...(s.time === undefined ? {} : { time: s.time }),
+            ...(s.window === undefined ? {} : { window: s.window }),
+        };
+    }
+    const c = check.count;
+    return {
+        source: c.source,
+        measures: [
+            { name: 'rows', op: 'count' },
+            { name: 'unmatched', op: 'count', where: c.where },
+        ],
+        ...(c.filter === undefined ? {} : { filter: c.filter }),
+        ...(c.time === undefined ? {} : { time: c.time }),
+        ...(c.window === undefined ? {} : { window: c.window }),
+    };
+}
+
+/** A block's spec for `values`, and the block whose query it is (`runs`), which the server runs once. */
+export function blockSpec(def: DashboardDefinition, name: string, values: ParamValues, ctx: ResolveContext) {
+    const source = blockSource(def, name);
+    return source ? { runs: source.block, ...resolveBlockQuery(def, source.query, values, ctx) } : null;
+}
+
+/** One side of a check as a spec for `values`. */
+export function checkSpec(
+    def: DashboardDefinition,
+    check: DashboardCheck,
+    side: 'left' | 'right' | 'count',
+    values: ParamValues,
+    ctx: ResolveContext,
+) {
+    return resolveBlockQuery(def, checkQuery(check, side), values, ctx);
+}
