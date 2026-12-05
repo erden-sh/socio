@@ -178,7 +178,7 @@ describe('the menu and who a quote names', () => {
     it('names a reply’s socio, another person, or the reader by their name in the room', () => {
         const reply = { kind: 'reply' as const, text: 'Hi', streaming: false };
         expect(replyAuthor(reply, { socio: 'Archiver' })).toBe('Archiver');
-        const sebas: Speaker = { kind: 'socio', name: 'Sebas', character: 'local' as never };
+        const sebas = { kind: 'socio', name: 'Sebas', character: 'local' as never } as const satisfies Speaker;
         expect(replyAuthor({ ...reply, speaker: sebas }, { socio: 'Archiver', room })).toBe('Sebas');
         const person = {
             kind: 'user' as const,

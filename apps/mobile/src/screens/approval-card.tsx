@@ -17,13 +17,20 @@ import {
     approvalCardView,
     asksTo,
     blockWords,
+    DESCRIBED,
+    DETAILS_NOT_OPENED,
+    DETAILS_TITLE,
     inert,
+    OPENING_DETAILS,
     outcomeNotice,
     readableParams,
     waitingInChat,
 } from '../chat/approval-card';
 import type { Card } from '../chat/cards';
-import { OPEN_IN_APPROVALS } from '../chat/chat-view';
+import { OPEN_IN_APPROVALS_LINE } from '../chat/chat-view';
+import { ACTIONS } from '../chat/long-press';
+import { useSay } from '../i18n/use-t';
+import type { Line, Words } from '../i18n/words';
 import {
     useCollections,
     useHasWorkspaceScope,
@@ -33,6 +40,7 @@ import {
     useWriteHold,
 } from '../live';
 import { approvalAction } from '../navigation/tabs';
+import { sayNow } from '../platform/locale';
 import type { ApprovalActions } from '../sync/approval-actions';
 import { Button, GlassSurface, AppSymbol, Text } from '../ui';
 import { cx } from '../ui/cx';
@@ -60,7 +68,7 @@ export interface ChatApprovals {
     readonly gone: ReadonlySet<string>;
     context(id: string): ApprovalContext;
     /** What the last tap on this request came to, if anything. */
-    notice(id: string): string | null;
+    notice(id: string): Words | null;
     act(id: string, key: ApprovalButtonKey): void;
     /** The bar for the oldest request waiting, or null. */
     readonly bar: ApprovalBarView | null;
@@ -110,13 +118,13 @@ export function useChatApprovals(
             }
         };
     }, [approvals, key]);
-    const [notices, setNotices] = useState<ReadonlyMap<string, string>>(() => new Map());
+    const [notices, setNotices] = useState<ReadonlyMap<string, Words>>(() => new Map());
     const { views, gone, blocked } = readApprovals(
         approvals,
         ids,
         `${tick} ${rows.length} ${rows.map((row) => `${row.id}:${row.status}`).join(',')} ${String(status.reconnecting)} ${String(hold)}`,
     );
-    const setNotice = (id: string, text: string | null) =>
+    const setNotice = (id: string, text: Words | null) =>
         setNotices((current) => {
             const next = new Map(current);
             if (text === null) {
@@ -144,7 +152,7 @@ export function useChatApprovals(
                 const text = outcomeNotice(outcome);
                 setNotice(id, text);
                 if (text !== null) {
-                    AccessibilityInfo.announceForAccessibility(text);
+                    AccessibilityInfo.announceForAccessibility(sayNow(text));
                 }
             },
             () => setNotice(id, outcomeNotice({ kind: 'failed', status: null })),
@@ -159,7 +167,7 @@ export function useChatApprovals(
             const state = approvals.state(id);
             return view === undefined
                 ? `${id}:${String(gone.has(id))}`
-                : `${id}:${view.status}:${String(view.review?.opened)}:${String(view.continuation?.status)}:${String(view.auto?.undoneAt)}:${String(state.busy)}:${String(state.unconfirmed)}:${notices.get(id) ?? ''}`;
+                : `${id}:${view.status}:${String(view.review?.opened)}:${String(view.continuation?.status)}:${String(view.auto?.undoneAt)}:${String(state.busy)}:${String(state.unconfirmed)}:${notices.get(id)?.key ?? ''}`;
         }),
     ].join(' ');
     return {
@@ -186,16 +194,17 @@ export function ActionRow({
     /** A last button of the row's (a chat card's "Open in Approvals"). */
     children?: ReactNode;
 }) {
+    const say = useSay();
     return (
         <View className="flex-row flex-wrap gap-2">
             {actions.map((action) => (
                 <Button
                     key={action.key}
-                    label={action.label}
+                    label={say(action.label)}
                     variant={action.variant}
                     disabled={action.disabled}
                     busy={action.busy}
-                    accessibilityHint={action.hint ?? undefined}
+                    accessibilityHint={action.hint === null ? undefined : say(action.hint)}
                     onPress={() => onAction(action.key)}
                     testID={`${testID}-${action.key}`}
                 />
@@ -206,39 +215,41 @@ export function ActionRow({
 }
 
 /** A fact's label and value, inline so it wraps at any text size (no fixed widths). */
-function Fact({ label, value, mono }: { label: string; value: string; mono: boolean }) {
+function Fact({ label, value, mono }: { label: Line; value: Line; mono: boolean }) {
+    const say = useSay();
     return (
         <Text variant="footnote">
             <Text variant="footnote" tone="muted">
-                {`${label}  `}
+                {`${say(label)}  `}
             </Text>
             <Text variant="footnote" style={mono ? { fontFamily: MONO } : undefined}>
-                {value}
+                {say(value)}
             </Text>
         </Text>
     );
 }
 
 function Body({ body, testID }: { body: ApprovalBody; testID: string }) {
+    const say = useSay();
     return (
         <View className="gap-2">
             {body.lead === '' ? null : (
                 <Text>
-                    {body.lead}
-                    {body.tag === null ? '' : ` · ${body.tag}`}
+                    {say(body.lead)}
+                    {body.tag === null ? '' : ` · ${say(body.tag)}`}
                 </Text>
             )}
             {body.facts.length === 0 ? null : (
                 <View className="gap-1">
                     {body.facts.map((fact) => (
-                        <Fact key={fact.label} {...fact} />
+                        <Fact key={fact.label.key} {...fact} />
                     ))}
                 </View>
             )}
             {body.list === null ? null : (
                 <View className="gap-1">
                     <Text variant="footnote" weight="medium">
-                        {body.list.title}
+                        {say(body.list.title)}
                     </Text>
                     {body.list.items.map((item) => (
                         <Text key={item} variant="footnote">{`•  ${item}`}</Text>
@@ -252,17 +263,17 @@ function Body({ body, testID }: { body: ApprovalBody; testID: string }) {
                     tone={line.tone === 'muted' ? 'muted' : 'default'}
                     weight={line.tone === 'warning' ? 'medium' : 'normal'}
                 >
-                    {line.text}
+                    {say(line.text)}
                 </Text>
             ))}
             {body.params === null ? null : (
                 <View className="gap-1" testID={`${testID}-params`}>
                     <Text variant="footnote" weight="medium" accessibilityRole="header">
-                        {body.params.title}
+                        {say(body.params.title)}
                     </Text>
-                    {body.params.counts.map((count) => (
-                        <Text key={count} variant="footnote">
-                            {count}
+                    {body.params.counts.map((count, index) => (
+                        <Text key={index} variant="footnote">
+                            {say(count)}
                         </Text>
                     ))}
                     <View className="rounded-md border border-border bg-muted p-2">
@@ -272,7 +283,7 @@ function Body({ body, testID }: { body: ApprovalBody; testID: string }) {
                     </View>
                     {body.params.note === null ? null : (
                         <Text variant="footnote" tone="muted">
-                            {body.params.note}
+                            {say(body.params.note)}
                         </Text>
                     )}
                 </View>
@@ -287,7 +298,7 @@ function Body({ body, testID }: { body: ApprovalBody; testID: string }) {
             {body.display.length === 0 ? null : (
                 <View className="gap-1">
                     <Text variant="footnote" tone="muted">
-                        As described by the app (its own words):
+                        {say(DESCRIBED)}
                     </Text>
                     {body.display.map((line, index) => (
                         <Fact key={index} label={line.label} value={line.value} mono={false} />
@@ -296,7 +307,9 @@ function Body({ body, testID }: { body: ApprovalBody; testID: string }) {
             )}
             {body.quote === null ? null : (
                 <View className="gap-1">
-                    <Text variant="footnote" tone="muted">{`${body.quote.who} says:`}</Text>
+                    <Text variant="footnote" tone="muted">
+                        {say(body.quote.said)}
+                    </Text>
                     <View className="border-l-2 border-border pl-2">
                         <Text>{body.quote.text}</Text>
                     </View>
@@ -325,10 +338,16 @@ function ActionableCard({
     onOpen: (() => void) | null;
     testID: string;
 }) {
+    const say = useSay();
     const look = BADGE_LOOKS[card.badge.tone];
     return (
         <View testID={testID} className="gap-3 self-stretch rounded-xl border border-border bg-card p-3">
-            <View accessible accessibilityRole="header" accessibilityLabel={card.accessibilityLabel} className="gap-2">
+            <View
+                accessible
+                accessibilityRole="header"
+                accessibilityLabel={say(card.accessibilityLabel)}
+                className="gap-2"
+            >
                 <View className="flex-row items-start gap-2">
                     <AppSymbol
                         name={card.badge.tone === 'approved' ? 'shield-check' : 'shield-alert'}
@@ -336,12 +355,12 @@ function ActionableCard({
                         color={card.badge.tone === 'waiting' ? 'primary' : 'muted-foreground'}
                     />
                     <Text weight="medium" className="flex-1">
-                        {card.title}
+                        {say(card.title)}
                     </Text>
                 </View>
                 <View className={cx('self-start rounded-full px-2 py-0.5', look.box)}>
                     <Text variant="footnote" tone={look.tone} testID={`${testID}-status`}>
-                        {card.badge.text}
+                        {say(card.badge.text)}
                     </Text>
                 </View>
             </View>
@@ -353,21 +372,28 @@ function ActionableCard({
             )}
             {card.auto === null ? null : (
                 <View className="gap-0.5 rounded-md border border-dashed border-border p-2">
-                    <Text variant="footnote" weight="medium">{`${card.auto.lead}:`}</Text>
+                    <Text variant="footnote" weight="medium">
+                        {say(card.auto.lead)}
+                    </Text>
                     <Text variant="footnote">{card.auto.reason}</Text>
                 </View>
             )}
             <Text variant="footnote" tone="muted">
-                {card.line}
+                {say(card.line)}
             </Text>
             {card.notice === null ? null : (
                 <Text variant="footnote" weight="medium" accessibilityLiveRegion="polite" testID={`${testID}-notice`}>
-                    {card.notice}
+                    {say(card.notice)}
                 </Text>
             )}
             <ActionRow actions={card.actions} onAction={onAction} testID={testID}>
                 {onOpen === null ? null : (
-                    <Button label={OPEN_IN_APPROVALS} variant="ghost" onPress={onOpen} testID={`${testID}-open`} />
+                    <Button
+                        label={say(OPEN_IN_APPROVALS_LINE)}
+                        variant="ghost"
+                        onPress={onOpen}
+                        testID={`${testID}-open`}
+                    />
                 )}
             </ActionRow>
         </View>
@@ -425,6 +451,9 @@ export function ApprovalCardById({ id, approvals, testID }: { id: string; approv
 
 /** The bar above the composer: the oldest request waiting in the chat. */
 export function ApprovalBar({ bar, onAction }: { bar: ApprovalBarView; onAction: (key: ApprovalButtonKey) => void }) {
+    const say = useSay();
+    // The label and the summary, the module's line, as a screen reader's two sentences.
+    const label = bar.summary === '' ? say(bar.accessibilityLabel) : `${say(bar.accessibilityLabel)}. ${bar.summary}`;
     return (
         <View className="px-4 pb-3">
             <GlassSurface
@@ -433,16 +462,16 @@ export function ApprovalBar({ bar, onAction }: { bar: ApprovalBarView; onAction:
                 fallbackClassName="border border-border bg-card"
                 className="gap-3 p-3"
             >
-                <View accessible accessibilityLabel={`${bar.accessibilityLabel}. ${bar.summary}`} className="gap-1">
+                <View accessible accessibilityLabel={label} className="gap-1">
                     <View className="flex-row flex-wrap items-center gap-2">
                         <AppSymbol name="shield-alert" size={16} color="primary" />
                         <Text weight="medium" className="shrink">
-                            {bar.title}
+                            {say(bar.title)}
                         </Text>
                         {bar.count === null ? null : (
                             <View className="rounded-full bg-muted px-2 py-0.5">
                                 <Text variant="footnote" tone="muted" testID="chat-approval-bar-count">
-                                    {bar.count}
+                                    {say(bar.count)}
                                 </Text>
                             </View>
                         )}
@@ -455,7 +484,7 @@ export function ApprovalBar({ bar, onAction }: { bar: ApprovalBarView; onAction:
                 </View>
                 {bar.note === null ? null : (
                     <Text variant="footnote" weight="medium" testID="chat-approval-bar-note">
-                        {bar.note}
+                        {say(bar.note)}
                     </Text>
                 )}
                 <ActionRow actions={bar.actions} onAction={onAction} testID="chat-approval-bar" />
@@ -469,16 +498,14 @@ export function ApprovalBar({ bar, onAction }: { bar: ApprovalBarView; onAction:
 type DetailsState =
     | { readonly kind: 'opening' }
     | { readonly kind: 'opened'; readonly text: string }
-    | { readonly kind: 'problem'; readonly text: string };
-
-export const OPENING_DETAILS = 'Opening the details…';
-export const DETAILS_NOT_OPENED = 'Couldn’t open the details. Try again.';
+    | { readonly kind: 'problem'; readonly text: Words };
 
 export function ApprovalDetailsScreen({ route }: StaticScreenProps<{ id: string }>) {
     return useHasWorkspaceScope() ? <ApprovalDetails id={route.params.id} /> : null;
 }
 
 function ApprovalDetails({ id }: { id: string }) {
+    const say = useSay();
     const { approvals } = useWorkspaceScope();
     const navigation = useNavigation();
     const insets = useSafeAreaInsets();
@@ -516,7 +543,7 @@ function ApprovalDetails({ id }: { id: string }) {
             contentContainerStyle={{ padding: 20, paddingBottom: 20 + insets.bottom, gap: 12 }}
         >
             <Text weight="medium" accessibilityRole="header">
-                {view === undefined ? 'Details' : asksTo(view)}
+                {say(view === undefined ? DETAILS_TITLE : asksTo(view))}
             </Text>
             {state.kind === 'opened' ? (
                 <View className="rounded-md border border-border bg-muted p-2">
@@ -526,11 +553,11 @@ function ApprovalDetails({ id }: { id: string }) {
                 </View>
             ) : (
                 <Text variant="subheadline" tone="muted" accessibilityLiveRegion="polite">
-                    {state.kind === 'opening' ? OPENING_DETAILS : state.text}
+                    {say(state.kind === 'opening' ? OPENING_DETAILS : state.text)}
                 </Text>
             )}
             <Button
-                label="Done"
+                label={say(ACTIONS.done)}
                 variant="secondary"
                 onPress={() => navigation.goBack()}
                 testID="approval-details-done"

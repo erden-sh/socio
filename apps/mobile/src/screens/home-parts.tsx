@@ -3,6 +3,7 @@ import { useState, useSyncExternalStore } from 'react';
 import { Alert, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
 
 import { outboxStateStore } from '../chat/composer';
+import { useSay } from '../i18n/use-t';
 import { useCollections, useLiveQuery, useUnsent, useWorkspaceScope } from '../live';
 import type { BarMenu } from '../navigation/bar-items';
 import { useDrawer } from '../navigation/drawer-context';
@@ -340,7 +341,7 @@ export function SectionView(props: {
     items: ReadonlyMap<string, ChatListItem>;
     onToggle: () => void;
     onAllChats: () => void;
-    /** Rooms: New room, which opens the web (room administration is the web's). */
+    /** Rooms: New room, which opens the app's New room sheet. */
     onNewRoom?: () => void;
     /** Socios: each row's new-chat button (the web's Home cards). */
     onNewChat?: (socioId: string) => void;
@@ -348,6 +349,7 @@ export function SectionView(props: {
     onOpenSocio?: (socioId: string) => void;
 }) {
     const { section } = props;
+    const say = useSay();
     const openChat = useOpenChat();
     const count = section.id === 'socios' ? section.socios.length : section.chats.length;
     return (
@@ -448,10 +450,10 @@ export function SectionView(props: {
                                     testID="home-new-room"
                                     leadingSize={20}
                                     leading={<AppSymbol name="plus" color="muted-foreground" />}
-                                    title={NEW_ROOM}
-                                    subtitle={NEW_ROOM_HINT}
-                                    accessibilityLabel={NEW_ROOM}
-                                    accessibilityHint={NEW_ROOM_HINT}
+                                    title={say(NEW_ROOM)}
+                                    subtitle={say(NEW_ROOM_HINT)}
+                                    accessibilityLabel={say(NEW_ROOM)}
+                                    accessibilityHint={say(NEW_ROOM_HINT)}
                                     onPress={props.onNewRoom}
                                 />
                             ) : null}

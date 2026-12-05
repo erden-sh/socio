@@ -4,14 +4,25 @@ import { Pressable, useWindowDimensions, View } from 'react-native';
 import type { HistoryRun } from '@socio/shared/chat/chat-history';
 import type { LocalId } from '@socio/shared/mascot';
 
-import type { PersonMark, RoomHeaderView } from '../chat/room-people';
+import {
+    headerLabel,
+    MEMBERS_HINT,
+    MEMBERS_TITLE,
+    type PersonMark,
+    ROOM_MENU,
+    type RoomHeaderView,
+    statusSaid,
+} from '../chat/room-people';
 import {
     CANCEL_QUEUED,
+    cancelLabel,
     MENTIONS_YOU,
     type OthersBubble,
     readRoomFailures,
     type RoomNoteRow,
+    SOCIO_BADGE,
     unwordedRuns,
+    YOU_BADGE,
 } from '../chat/room-transcript';
 import type { Speaker } from '../chat/transcript';
 import { useSay } from '../i18n/use-t';
@@ -54,11 +65,9 @@ export function SocioMark({ character, size = 24 }: { character: LocalId; size?:
     return <LocalAvatar character={character} size={size} />;
 }
 
-/** The web's badge beside a socio's name in a room (RoomSpeaker.tsx). */
-export const SOCIO_BADGE = 'socio';
-
 /** Who wrote a room message, above it; the reader's own on the right. */
 export function SpeakerLine({ speaker }: { speaker: Speaker }) {
+    const say = useSay();
     return (
         <View
             className={
@@ -73,13 +82,13 @@ export function SpeakerLine({ speaker }: { speaker: Speaker }) {
                 tone={speaker.kind === 'socio' ? 'default' : 'muted'}
                 className="shrink"
             >
-                {speaker.name}
+                {say(speaker.name)}
             </Text>
             {speaker.kind === 'person' && speaker.mentionsYou === true ? <MentionedYou /> : null}
             {speaker.kind === 'socio' ? (
                 <View className="rounded-sm border border-border px-1" testID="room-socio-badge">
                     <Text variant="footnote" tone="muted">
-                        {SOCIO_BADGE}
+                        {say(SOCIO_BADGE)}
                     </Text>
                 </View>
             ) : null}
@@ -92,6 +101,7 @@ export function SpeakerLine({ speaker }: { speaker: Speaker }) {
  * light (the brand is under 4.5:1 on its tint at this size, CB-219); "mentions you" to a screen reader.
  */
 function MentionedYou() {
+    const say = useSay();
     const scheme = useScheme();
     const colors = colorsOf(scheme);
     const color = scheme === 'light' ? colors['chat-link'] : colors.primary;
@@ -99,13 +109,13 @@ function MentionedYou() {
         <View
             testID="room-mentioned-you"
             accessible
-            accessibilityLabel={MENTIONS_YOU}
+            accessibilityLabel={say(MENTIONS_YOU)}
             className="flex-row items-center gap-0.5 rounded-sm px-1"
             style={{ backgroundColor: `${colors.primary}1a` }}
         >
             <AppSymbol name="at-sign" size={12} weight="medium" color={{ value: color }} />
             <Text variant="footnote" weight="medium" style={{ color }}>
-                you
+                {say(YOU_BADGE)}
             </Text>
         </View>
     );
@@ -147,7 +157,7 @@ export function OthersBubbleView({
     busy: boolean;
     onCancel: (bubble: OthersBubble) => void;
 }) {
-    const files = bubble.files === 0 ? '' : ` · ${bubble.files} ${bubble.files === 1 ? 'file' : 'files'}`;
+    const say = useSay();
     return (
         <View className="max-w-[80%] gap-1" testID={`chat-${bubble.id.replace(':', '-')}`}>
             <View className="rounded-2xl rounded-bl-sm border border-dashed border-border p-3">
@@ -155,19 +165,19 @@ export function OthersBubbleView({
             </View>
             <View className="flex-row flex-wrap items-center gap-x-3 gap-y-1">
                 <Text variant="footnote" tone="muted">
-                    {`${bubble.caption}${files}`}
+                    {say(bubble.caption)}
                 </Text>
                 {bubble.cancellable ? (
                     <Pressable
                         testID={`chat-${bubble.id.replace(':', '-')}-cancel`}
                         accessibilityRole="button"
-                        accessibilityLabel={`${CANCEL_QUEUED} ${bubble.caption.split(' · ')[0]}’s message`}
+                        accessibilityLabel={say(cancelLabel(bubble))}
                         disabled={busy}
                         onPress={() => onCancel(bubble)}
                         className="min-h-9 justify-center rounded-md px-2 active:bg-muted disabled:opacity-50"
                     >
                         <Text variant="footnote" weight="medium" tone="primary">
-                            {CANCEL_QUEUED}
+                            {say(CANCEL_QUEUED)}
                         </Text>
                     </Pressable>
                 ) : null}
@@ -193,8 +203,12 @@ export function RoomBar({
     /** The room's menu: notifications, Members, the web. */
     onMenu: () => void;
 }) {
+    const say = useSay();
     const { width } = useWindowDimensions();
     const members = onMembers;
+    const status = statusSaid(header, say);
+    const presence = header.presence === null ? '' : say(header.presence);
+    const label = headerLabel(header, say);
     // UIKit centers the title between the bar's buttons: it fits in what the wider side leaves,
     // here ⋯ and the socios' faces.
     const titleWidth = width - (members === null || header.socios.length === 0 ? 170 : 260);
@@ -202,21 +216,14 @@ export function RoomBar({
         title: header.title,
         edge: 'hard',
         titleView: {
-            signature: JSON.stringify([
-                header.label,
-                header.title,
-                header.status,
-                header.presence,
-                members !== null,
-                titleWidth,
-            ]),
+            signature: JSON.stringify([label, header.title, status, presence, members !== null, titleWidth]),
             element: () => (
                 <Pressable
                     testID="room-header"
                     accessible
                     accessibilityRole="header"
-                    accessibilityLabel={header.label}
-                    accessibilityHint={members === null ? undefined : 'Shows the members'}
+                    accessibilityLabel={label}
+                    accessibilityHint={members === null ? undefined : say(MEMBERS_HINT)}
                     disabled={members === null}
                     onPress={members ?? undefined}
                     style={{ maxWidth: titleWidth }}
@@ -226,7 +233,7 @@ export function RoomBar({
                         {header.title}
                     </Text>
                     <Text variant="footnote" tone="muted" numberOfLines={1} testID="room-status">
-                        {header.presence === '' ? header.status : header.presence}
+                        {presence === '' ? status : presence}
                     </Text>
                 </Pressable>
             ),
@@ -234,7 +241,7 @@ export function RoomBar({
         right: [
             {
                 id: 'room-menu-button',
-                label: 'Room menu',
+                label: say(ROOM_MENU),
                 symbol: 'ellipsis',
                 icon: 'ellipsis',
                 iconOnly: true,
@@ -251,7 +258,7 @@ export function RoomBar({
                               <Pressable
                                   testID="room-members-button"
                                   accessibilityRole="button"
-                                  accessibilityLabel="Members"
+                                  accessibilityLabel={say(MEMBERS_TITLE)}
                                   accessibilityHint={header.socios.map((socio) => socio.name).join(', ')}
                                   onPress={members}
                                   className="min-h-9 flex-row items-center justify-center px-1 active:opacity-60"

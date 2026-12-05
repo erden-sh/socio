@@ -58,7 +58,7 @@ describe('where New room is', () => {
         expect(composeMenu({ canChat: false, state: ON })).toEqual([NEW_ROOM_ITEM]);
         expect(composeMenu({ canChat: false, state: null })).toEqual([]);
         expect(en(NEW_CHAT_ITEM.label)).toBe(NEW_CHAT);
-        expect(en(NEW_ROOM_ITEM.label)).toBe(NEW_ROOM);
+        expect(en(NEW_ROOM_ITEM.label)).toBe(en(NEW_ROOM));
         const chats = app('screens/chats.tsx');
         // The bar's Compose: a native menu (a UIMenu on iOS, Material's popup on Android) once it holds both.
         expect(chats).toContain(
@@ -69,7 +69,7 @@ describe('where New room is', () => {
 
     it('opens the app’s own form from Home’s Rooms, no longer the web', () => {
         expect(app('screens/home.tsx')).toContain("onNewRoom={() => navigation.navigate('NewRoom')}");
-        expect(NEW_ROOM_HINT).not.toMatch(/browser/i);
+        expect(en(NEW_ROOM_HINT)).not.toMatch(/browser/i);
         expect(app('shell/room-invites.ts')).not.toContain('NEW_ROOM_HREF');
     });
 
@@ -94,13 +94,16 @@ describe('the form', () => {
         ).create;
         expect(dialog).toContain("description={t('rooms.dialogs:create.description')}");
         expect(dialog).toContain("placeholder={t('rooms.dialogs:create.name-placeholder')}");
-        expect(words.description).toBe(NEW_ROOM_INTRO);
-        expect(words['name-placeholder']).toBe(ROOM_NAME_PLACEHOLDER);
+        // The same keys, so a translation is the web's.
+        expect(NEW_ROOM_INTRO).toEqual({ key: 'rooms.dialogs:create.description' });
+        expect(ROOM_NAME_PLACEHOLDER).toEqual({ key: 'rooms.dialogs:create.name-placeholder' });
+        expect(en(NEW_ROOM_INTRO)).toBe(words.description);
+        expect(en(ROOM_NAME_PLACEHOLDER)).toBe(words['name-placeholder']);
         expect(dialog).toContain('const socios = shell.workspace.dots.filter((dot) => roomEligibleSocio(dot));');
         expect(words['people-hint']).toBe(
             'You are a member and admin already. Invited people get an invite to accept.',
         );
-        expect(PEOPLE_HINT).toBe('You are a member and admin already. People you add get an invite to accept.');
+        expect(en(PEOPLE_HINT)).toBe('You are a member and admin already. People you add get an invite to accept.');
     });
 
     it('offers company socios only, not archived, and opens with the default one', () => {
@@ -108,8 +111,8 @@ describe('the form', () => {
         expect(roomSocios(DOTS).every((socio) => socio.character !== null && socio.person === null)).toBe(true);
         expect(startSocios(DOTS, { settings: {}, tasks: [] } as never)).toEqual(['d-sebas']);
         expect(startSocios([dot('d-mine', 'Mine', { ownerId: 'u-ada' })], null)).toEqual([]);
-        expect(sociosNote(0, 0)).toMatch(/no company socio/);
-        expect(sociosNote(2, 0)).toBe('No socio matches.');
+        expect(en(sociosNote(0, 0))).toMatch(/no company socio/);
+        expect(en(sociosNote(2, 0))).toBe('No socio matches.');
         expect(sociosNote(2, 1)).toBeNull();
     });
 
@@ -118,7 +121,7 @@ describe('the form', () => {
         chosen = toggleChoice(chosen, 'd-sebas');
         expect(chosen).toEqual(['d-manny', 'd-sebas']);
         const socios = roomSocios(DOTS);
-        expect(roomChips(socios, chosen, true).map((chip) => [chip.name, chip.lead, chip.removeLabel])).toEqual([
+        expect(roomChips(socios, chosen, true).map((chip) => [chip.name, chip.lead, en(chip.removeLabel)])).toEqual([
             ['Manny', true, 'Remove Manny'],
             ['Sebas', false, 'Remove Sebas'],
         ]);
@@ -130,11 +133,9 @@ describe('the form', () => {
         expect(people[1]!.person).toMatchObject({ initials: 'JR' });
         expect(pickerRows(people, ['u-jose'], 'jose').map((row) => [row.id, row.checked])).toEqual([['u-jose', true]]);
         expect(pickerRows(people, [], ' BE ').map((row) => row.id)).toEqual(['u-ben']);
-        expect(pickerRows(socios, chosen, '', true)[1]).toMatchObject({
-            id: 'd-manny',
-            lead: true,
-            accessibilityLabel: 'Manny, lead',
-        });
+        const manny = pickerRows(socios, chosen, '', true)[1]!;
+        expect(manny).toMatchObject({ id: 'd-manny', lead: true });
+        expect(en(manny.accessibilityLabel)).toBe('Manny, lead');
         // A chosen one that went (a socio archived meanwhile) leaves the chips.
         expect(roomChips(socios, ['d-gone', 'd-sebas'], true).map((chip) => [chip.id, chip.lead])).toEqual([
             ['d-sebas', true],
@@ -142,12 +143,14 @@ describe('the form', () => {
     });
 
     it('says why the people picker is empty', () => {
-        expect(peopleNote(null, 0, '')).toBe('Loading people…');
+        expect(en(peopleNote(null, 0, ''))).toBe('Loading people…');
         expect(peopleNote({ kind: 'blocked', reason: 'offline' }, 0, '')).toBe(ROOM_NEEDS_CONNECTION);
-        expect(peopleNote({ kind: 'done', people: [] }, 0, '')).toBe('Nobody else can be invited yet.');
-        expect(peopleNote({ kind: 'done', people: [{ userId: 'u', name: 'Ben' }] }, 0, 'zz')).toBe('No one matches.');
+        expect(en(peopleNote({ kind: 'done', people: [] }, 0, ''))).toBe('Nobody else can be invited yet.');
+        expect(en(peopleNote({ kind: 'done', people: [{ userId: 'u', name: 'Ben' }] }, 0, 'zz'))).toBe(
+            'No one matches.',
+        );
         expect(peopleNote({ kind: 'done', people: [{ userId: 'u', name: 'Ben' }] }, 1, '')).toBeNull();
-        expect(peopleNote({ kind: 'no-answer' }, 0, '')).toMatch(/Couldn’t load/);
+        expect(en(peopleNote({ kind: 'no-answer' }, 0, ''))).toMatch(/Couldn’t load/);
     });
 
     it('creates only with a name, a socio, nothing in flight and a connection', () => {
@@ -162,11 +165,11 @@ describe('the form', () => {
         expect(roomCreateCopy({ kind: 'done', room: { id: 'r', title: 'R' } })).toBeNull();
         expect(roomCreateCopy({ kind: 'busy' })).toBeNull();
         expect(roomCreateCopy({ kind: 'blocked', reason: 'offline' })).toBe(ROOM_NEEDS_CONNECTION);
-        expect(roomCreateCopy({ kind: 'blocked', reason: 'update' })).toBe('Update Socio to do this');
-        expect(roomCreateCopy({ kind: 'refused', reason: 'rooms_off' })).toBe('Rooms are off in this workspace.');
-        expect(roomCreateCopy({ kind: 'refused', reason: 'personal_socio' })).toMatch(/company socios only/);
-        expect(roomCreateCopy({ kind: 'refused', reason: 'not_eligible' })).toMatch(/can’t be invited/);
-        expect(roomCreateCopy({ kind: 'refused', reason: 'server words' })).toBe(
+        expect(en(roomCreateCopy({ kind: 'blocked', reason: 'update' }))).toBe('Update Socio to do this');
+        expect(en(roomCreateCopy({ kind: 'refused', reason: 'rooms_off' }))).toBe('Rooms are off in this workspace.');
+        expect(en(roomCreateCopy({ kind: 'refused', reason: 'personal_socio' }))).toMatch(/company socios only/);
+        expect(en(roomCreateCopy({ kind: 'refused', reason: 'not_eligible' }))).toMatch(/can’t be invited/);
+        expect(en(roomCreateCopy({ kind: 'refused', reason: 'server words' }))).toBe(
             'Couldn’t create the room. Try again.',
         );
         expect(roomCreateCopy({ kind: 'no-answer' })).toBe(ROOM_NO_ANSWER);

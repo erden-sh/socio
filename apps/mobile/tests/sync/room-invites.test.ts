@@ -128,7 +128,7 @@ describe('accepting and declining, online only', () => {
         expect(await s.actions.decline('room-1')).toEqual({ kind: 'gone' });
         expect(s.invitesChanged).toHaveBeenCalledTimes(2);
         expect(s.joined).not.toHaveBeenCalled();
-        expect(roomActionCopy({ kind: 'gone' }, 'invite')).toBe(INVITE_GONE);
+        expect(roomActionCopy({ kind: 'gone' }, 'invite')).toEqual(INVITE_GONE);
     });
 
     it('words a refusal by its code, never the server’s text, and a lost answer', async () => {
@@ -139,12 +139,12 @@ describe('accepting and declining, online only', () => {
         });
         const expired = await s.actions.accept('room-1', 1);
         expect(expired).toEqual({ kind: 'refused', reason: 'expired' });
-        expect(roomActionCopy(expired, 'invite')).not.toContain('server words');
-        expect(roomActionCopy(expired, 'invite')).toMatch(/run out/);
+        expect(en(roomActionCopy(expired, 'invite'))).not.toContain('server words');
+        expect(en(roomActionCopy(expired, 'invite'))).toMatch(/run out/);
         expect(await s.actions.accept('room-2', 1)).toEqual({ kind: 'no-answer' });
         const failed = await s.actions.accept('room-3', 1);
-        expect(roomActionCopy(failed, 'invite')).toBe(ACTION_FALLBACK);
-        expect(roomActionCopy({ kind: 'blocked', reason: 'offline' }, 'invite')).toBe('Needs a connection');
+        expect(roomActionCopy(failed, 'invite')).toEqual(ACTION_FALLBACK);
+        expect(en(roomActionCopy({ kind: 'blocked', reason: 'offline' }, 'invite'))).toBe('Needs a connection');
         expect(s.invitesChanged).not.toHaveBeenCalled();
     });
 
@@ -225,7 +225,7 @@ describe('the room’s notification level', () => {
         expect(notifyReadRetry({ kind: 'done', value: 'all' })).toBeNull();
         const menu = readFileSync(new URL('../../src/screens/room-menu.tsx', import.meta.url), 'utf8');
         expect(menu).toContain('notifyReadRetry(outcome)');
-        expect(menu).toContain('label={NOTIFY_RETRY}');
+        expect(menu).toContain('label={say(NOTIFY_RETRY)}');
         expect(menu).toMatch(/\[actions, id, level, offline, attempt\]/);
     });
 
@@ -275,7 +275,7 @@ describe('the room’s notification level', () => {
 
     it('marks the level read, none before', () => {
         expect(notifyChoices(null).map((choice) => choice.selected)).toEqual([false, false, false]);
-        expect(notifyChoices('mentions').map((choice) => [choice.label, choice.selected])).toEqual([
+        expect(notifyChoices('mentions').map((choice) => [en(choice.label), choice.selected])).toEqual([
             ['Everything', false],
             ['Mentions and my turns', true],
             ['Muted', false],

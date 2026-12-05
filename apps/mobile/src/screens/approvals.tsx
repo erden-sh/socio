@@ -5,18 +5,20 @@ import { View } from 'react-native';
 import { MODULE_IDS } from '@socio/shared/modules';
 
 import { GONE } from '../chat/approval-card';
+import { useSay } from '../i18n/use-t';
 import { useCollections, useHasWorkspaceScope, useLiveQuery, useSyncOnFocus, useSyncRefresh } from '../live';
 import { useNativeBar } from '../navigation/native-bar';
 import {
+    APPROVALS_INTRO,
     approvalsList,
     NO_DECISIONS,
     NOTHING_WAITING,
     READ_WHEN_ONLINE,
     READING_REQUEST,
     RECENT_TITLE,
-    WAITING_TITLE,
+    REQUEST_TITLE,
 } from '../shell/approvals';
-import { moduleEntry } from '../shell/modules';
+import { moduleEntry, moduleTitleLine } from '../shell/modules';
 import { Screen, Text, usePullToRefresh } from '../ui';
 
 import { ApprovalCardById, useChatApprovals } from './approval-card';
@@ -36,13 +38,11 @@ import { PageIntro, StatusBanners } from './shell-parts';
 
 const SYNCED = ['approvals'] as const;
 const MODULE = moduleEntry(MODULE_IDS.approvals);
-/** The list's description, the web ApprovalsPage's. */
-export const APPROVALS_INTRO =
-    'Actions with side effects wait for you: a new dataset, changes to a shared one, access to your data. Approve or deny them here or in the chat, or let auto review decide the routine ones. Reading and querying data a socio may use never needs approval.';
 const EDGES = ['right', 'bottom', 'left'] as const;
 
 export function ApprovalsScreen() {
-    useNativeBar({ title: MODULE.title, tone: MODULE.tone });
+    const say = useSay();
+    useNativeBar({ title: say(moduleTitleLine(MODULE)), tone: MODULE.tone });
     return useHasWorkspaceScope() ? (
         <ScopedApprovals />
     ) : (
@@ -63,6 +63,7 @@ function ScopedApprovals() {
 }
 
 function ApprovalsList() {
+    const say = useSay();
     const collections = useCollections();
     const navigation = useNavigation();
     useSyncOnFocus(SYNCED);
@@ -78,18 +79,18 @@ function ApprovalsList() {
         <>
             <StatusBanners />
             <PageIntro
-                subtitle={APPROVALS_INTRO}
+                subtitle={say(APPROVALS_INTRO)}
                 subtitleLines={0}
                 tile={{ tone: MODULE.tone, icon: MODULE_ICONS[MODULE.icon] }}
                 testID="approvals-heading"
             />
             <View className="gap-2" testID="approvals-waiting">
                 <Text accessibilityRole="header" variant="footnote" weight="medium" tone="muted">
-                    {list.waitingLabel === null ? WAITING_TITLE : `${WAITING_TITLE} · ${list.waitingLabel}`}
+                    {say(list.waitingTitle)}
                 </Text>
                 {list.waiting.length === 0 ? (
                     <Text variant="subheadline" tone="muted">
-                        {NOTHING_WAITING}
+                        {say(NOTHING_WAITING)}
                     </Text>
                 ) : (
                     list.waiting.map((view) => (
@@ -104,11 +105,11 @@ function ApprovalsList() {
             </View>
             <View className="gap-2" testID="approvals-recent">
                 <Text accessibilityRole="header" variant="footnote" weight="medium" tone="muted">
-                    {RECENT_TITLE}
+                    {say(RECENT_TITLE)}
                 </Text>
                 {list.recent.length === 0 ? (
                     <Text variant="subheadline" tone="muted">
-                        {NO_DECISIONS}
+                        {say(NO_DECISIONS)}
                     </Text>
                 ) : (
                     list.recent.map((view) => (
@@ -126,6 +127,8 @@ function ApprovalsList() {
 }
 
 export function ApprovalScreen({ route }: StaticScreenProps<{ id: string }>) {
+    const say = useSay();
+    useNativeBar({ title: say(REQUEST_TITLE) });
     return (
         <Screen testID="approval-screen" edges={EDGES}>
             {useHasWorkspaceScope() ? <OneApproval id={route.params.id} /> : null}
@@ -134,6 +137,7 @@ export function ApprovalScreen({ route }: StaticScreenProps<{ id: string }>) {
 }
 
 function OneApproval({ id }: { id: string }) {
+    const say = useSay();
     const navigation = useNavigation();
     const approvals = useChatApprovals(
         [id],
@@ -154,7 +158,7 @@ function OneApproval({ id }: { id: string }) {
                     accessibilityLiveRegion="polite"
                     testID="approval-request-state"
                 >
-                    {approvals.gone.has(id) ? GONE : waitingWord}
+                    {say(approvals.gone.has(id) ? GONE : waitingWord)}
                 </Text>
             )}
         </>

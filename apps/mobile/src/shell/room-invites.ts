@@ -2,7 +2,7 @@ import { ROOM_NOTIFY_CHOICES, type RoomNotifyLevel } from '@socio/shared/rooms/r
 import type { RoomInvite } from '@socio/shared/rooms/rooms';
 import type { State } from '@socio/shared/types';
 
-import { inbox, type Words } from '../i18n/words';
+import { inbox, roomDialogs, rooms, webRooms, type Words } from '../i18n/words';
 import type { RoomActionBlock, RoomActionOutcome, RoomActions } from '../sync/room-actions';
 
 import { roomsOn } from './chat-list';
@@ -20,24 +20,27 @@ import { type InviteRow, SECTION_TITLES } from './inbox';
 //   reversal of the earlier plan for making a room: src/shell/new-room.ts).
 // Every outcome is worded here by its kind and code, never the server's text.
 // The invite rows (the Inbox's and Home's) and the sheet's line say `app.inbox`
-// keys; the sheet's buttons and outcomes and the room's menu are the Rooms
-// wave's. TODO(i18n wave Rooms): say JOIN, DECLINE, JOIN_HINT, the outcomes'
-// copy and the room menu's words as keys.
+// keys; the sheet's buttons and outcomes and the room's menu `app.rooms` keys
+// (the notification choices shared's ROOM_NOTIFY_CHOICES word for word in en-US).
 
 /** The invites' heading, in the Inbox and over Home's Rooms. */
 export const INVITES_TITLE = SECTION_TITLES.invites;
 /** What a screen reader adds to an invite's row: tapping it shows the invite's sheet. */
 export const SHOWS_INVITE = inbox('invites.opens');
-export const JOIN = 'Join';
-export const DECLINE = 'Decline';
-export const NEW_ROOM = 'New room';
-export const NEW_ROOM_HINT = 'People and socios in one conversation';
-export const JOIN_HINT = 'Joins the room and shares what the text above says';
+export const JOIN = rooms('invite.join');
+export const DECLINE = roomDialogs('invites.decline');
+/** Home's New room row, and the New room sheet's title. */
+export const NEW_ROOM = roomDialogs('create.title');
+export const NEW_ROOM_HINT = rooms('new.hint');
+export const JOIN_HINT = rooms('invite.join-hint');
+/** Said once Join or Decline went through. */
+export const joinedLine = (title: string): Words => rooms('invite.joined', { title });
+export const declinedLine = (title: string): Words => rooms('invite.declined', { title });
 /** A room's page on the web, for "Open in your browser" (through useOpenLink). */
 export const roomWebHref = (roomId: string) => `/chats/${encodeURIComponent(roomId)}`;
-export const NOTIFICATIONS_TITLE = 'Notifications';
-export const MEMBERS = 'Members';
-export const NOTIFY_OFFLINE = 'Your notification setting shows once you’re online.';
+export const NOTIFICATIONS_TITLE = rooms('menu.notifications');
+export const MEMBERS = webRooms('members');
+export const NOTIFY_OFFLINE = rooms('menu.notify-offline');
 
 /** The invites the person sees, newest first, as Inbox and Home rows; none while rooms are off. */
 export function inviteRows(
@@ -94,29 +97,29 @@ export function inviteDetail(invite: RoomInvite): InviteDetail {
 }
 
 /** Why a request can't go now, in the screens' words. */
-export const BLOCK_COPY: Readonly<Record<RoomActionBlock, string>> = {
-    offline: 'Needs a connection',
-    away: 'Needs a connection',
-    'sign-in': 'Sign in again to do this',
-    update: 'Update Socio to do this',
+export const BLOCK_COPY: Readonly<Record<RoomActionBlock, Words>> = {
+    offline: rooms('outcomes.blocked.offline'),
+    away: rooms('outcomes.blocked.offline'),
+    'sign-in': rooms('outcomes.blocked.sign-in'),
+    update: rooms('outcomes.blocked.update'),
 };
 
 /** The refusals' words, by code (shared's `RoomRefusal`) or status. */
-const REFUSAL_COPY: Readonly<Record<string, string>> = {
-    expired: 'This invite has run out. Ask for a new one.',
-    rooms_off: 'Rooms are off in this workspace.',
-    archived: 'This room is archived.',
-    disclosure: 'What joining shares has changed. Open the invite again.',
-    'http-401': 'Sign in again to do this',
-    'http-429': 'Too many tries. Wait a moment.',
+export const REFUSAL_COPY: Readonly<Record<string, Words>> = {
+    expired: rooms('outcomes.refused.expired'),
+    rooms_off: rooms('outcomes.refused.rooms-off'),
+    archived: rooms('outcomes.refused.archived'),
+    disclosure: rooms('outcomes.refused.disclosure'),
+    'http-401': rooms('outcomes.blocked.sign-in'),
+    'http-429': rooms('outcomes.refused.too-many'),
 };
-export const ACTION_FALLBACK = 'That didn’t work. Try again.';
-export const INVITE_GONE = 'This invite isn’t there any more.';
-export const ROOM_GONE = 'You are no longer in this room.';
-export const NO_ANSWER = 'No answer from the workspace. Check before you try again.';
+export const ACTION_FALLBACK = rooms('outcomes.fallback');
+export const INVITE_GONE = rooms('outcomes.invite-gone');
+export const ROOM_GONE = rooms('outcomes.room-gone');
+export const NO_ANSWER = rooms('outcomes.no-answer');
 
 /** What an outcome says on screen, or null when it worked (or another request is going). */
-export function roomActionCopy(outcome: RoomActionOutcome<unknown>, about: 'invite' | 'room'): string | null {
+export function roomActionCopy(outcome: RoomActionOutcome<unknown>, about: 'invite' | 'room'): Words | null {
     switch (outcome.kind) {
         case 'done':
         case 'busy':
@@ -132,7 +135,7 @@ export function roomActionCopy(outcome: RoomActionOutcome<unknown>, about: 'invi
     }
 }
 
-export const NOTIFY_RETRY = 'Try again';
+export const NOTIFY_RETRY = rooms('menu.try-again');
 
 /**
  * When the room menu reads the reader's level again after a read: once the
@@ -187,19 +190,26 @@ export function whenRoomFree(
 
 export interface NotifyChoice {
     readonly level: RoomNotifyLevel;
-    readonly label: string;
-    readonly note: string;
+    readonly label: Words;
+    readonly note: Words;
     readonly selected: boolean;
-    readonly accessibilityLabel: string;
+    /** "Everything. Every reply in the room, …". */
+    readonly accessibilityLabel: Words;
 }
+
+/** Each level's key, the words shared's ROOM_NOTIFY_CHOICES give it in English. */
+const NOTIFY_KEYS: Readonly<Record<RoomNotifyLevel, string>> = { all: 'all', mentions: 'mentions', mute: 'mute' };
 
 /** The room menu's notification choices, the reader's marked; none marked until it has been read. */
 export function notifyChoices(level: RoomNotifyLevel | null): NotifyChoice[] {
     return ROOM_NOTIFY_CHOICES.map((choice) => ({
         level: choice.level,
-        label: choice.label,
-        note: choice.note,
+        label: rooms(`menu.levels.${NOTIFY_KEYS[choice.level]}`),
+        note: rooms(`menu.levels.${NOTIFY_KEYS[choice.level]}-note`),
         selected: choice.level === level,
-        accessibilityLabel: `${choice.label}. ${choice.note}`,
+        accessibilityLabel: rooms('menu.choice', {
+            label: rooms(`menu.levels.${NOTIFY_KEYS[choice.level]}`),
+            note: rooms(`menu.levels.${NOTIFY_KEYS[choice.level]}-note`),
+        }),
     }));
 }

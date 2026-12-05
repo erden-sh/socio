@@ -603,7 +603,11 @@ describe('why a turn failed', () => {
     it('says a room’s problem line as shared’s problemText does, and never the server’s text', () => {
         for (const found of PROBLEMS) {
             const said = say(en, problemLine(found));
-            expect(said, JSON.stringify(found)).toBe(problemText(found));
+            // A message stamped with no name is a team member's (the room's speaker line too), where shared
+            // would leave the name out; the reason reads the same.
+            const expected =
+                found.author?.name === '' ? problemText(found).replace(/^’s /, 'Team member’s ') : problemText(found);
+            expect(said, JSON.stringify(found)).toBe(expected);
             expect(said).not.toContain('Provider said');
             expect(said).not.toContain('300000 ms');
         }

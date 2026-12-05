@@ -75,6 +75,101 @@ export interface EnglishResources {
             'save-failed': 'Could not save the allowed domains.';
         };
     };
+    'app.approvals': {
+        status: {
+            pending: 'Needs your approval';
+            approved: 'Approved';
+            approved_bypass: 'Approved by your setting';
+            approved_auto: 'Approved automatically';
+            denied: 'Denied';
+            denied_bypass: 'Denied by your setting';
+            denied_auto: 'Denied automatically';
+            expired: 'Expired';
+            failed: 'Failed';
+            undone: 'Undone';
+        };
+        decided: {
+            failed: 'Approved, but it didn’t run.';
+            done: 'Approved. The socio carried on in the chat.';
+            done_denied: 'Denied. The socio carried on in the chat.';
+            'not-carried-on': 'Approved. The socio couldn’t carry on.';
+            'not-carried-on_denied': 'Denied. The socio couldn’t carry on.';
+            skipped: 'Approved. The socio didn’t carry on.';
+            skipped_denied: 'Denied. The socio didn’t carry on.';
+        };
+        until: 'Nothing happens until you decide. Expires {{expires, datetime(month: short; day: numeric; hour: numeric; minute: 2-digit)}}.';
+        actions: {
+            'open-details': 'Open details';
+        };
+        blocked: {
+            offline: 'Needs a connection';
+            'sign-in': 'Sign in again to decide';
+            update: 'Update Socio to decide';
+        };
+        notices: {
+            'open-to-approve': 'Open the details to approve';
+            'open-to-decide': 'Open the request to decide';
+            unconfirmed: 'Couldn’t confirm your decision';
+            'unconfirmed-note': 'Couldn’t confirm your decision. It’s checked again once you’re online.';
+            gone: 'This request isn’t there any more.';
+            'not-checked': 'Couldn’t check this request. It’s read again soon.';
+            'not-sent': 'Couldn’t send that. Try again.';
+        };
+        card: {
+            label: 'Approval request: {{title}}. {{status}}';
+        };
+        bar: {
+            label: 'Pending approval: {{title}}';
+            label_more: 'Pending approval: {{title}}, {{position}}';
+            'open-first': 'Show the request and open its details to approve it.';
+        };
+        body: {
+            access: {
+                lead: '{{socio}} wants to {{verb}} {{app}} for you for {{duration}}.';
+                widens: 'Allowing replaces the narrower access it has in this chat.';
+            };
+            action: {
+                lead: '{{socio}} asks to run {{action}} in {{app}} for you.';
+                lead_operation: '{{socio}} asks to {{words}} through {{app}} for you (Socio data operation {{op}}).';
+                tag: 'Consequential';
+                params: 'What will run: its parameters, as Socio received them ({{size}})';
+                items_one: '{{count, number}} item in {{path}}';
+                items_other: '{{count, number}} items in {{path}}';
+                showing: 'Showing the first {{shown}} of {{total}}.';
+                showing_opened: 'Showing the first {{shown}} of {{total}}. Open details to see all of it.';
+                showing_pending: 'Showing the first {{shown}} of {{total}}. Open the details before you allow this.';
+                bytes_one: '{{count, number}} byte';
+                bytes_other: '{{count, number}} bytes';
+                kb: '{{kb, number(minimumFractionDigits: 1; maximumFractionDigits: 1)}} KB';
+            };
+            coding: {
+                lead: '{{socio}} wants to work on {{repository}} for you for {{duration}}.';
+                budget: '{{tokens}} tokens';
+                plan: 'This session runs on your own {{plan}} plan, and uses your plan’s limits.';
+            };
+            runtime: {
+                lead: '{{socio}} asks for a {{kind}} in {{repository}}.';
+            };
+        };
+        details: {
+            title: 'Details';
+            opening: 'Opening the details…';
+            failed: 'Couldn’t open the details. Try again.';
+        };
+        list: {
+            'waiting-count_one': 'Waiting for you · {{count, number}} waiting';
+            'waiting-count_other': 'Waiting for you · {{count, number}} waiting';
+        };
+        request: {
+            title: 'Approval request';
+            reading: 'Reading the request…';
+            'read-when-online': 'This request is read once you’re online.';
+        };
+        inbox: {
+            label: '{{title}}. Needs your approval';
+            label_summary: '{{title}}. Needs your approval. {{summary}}';
+        };
+    };
     'app.chat': {
         list: {
             'all-chats': 'All chats';
@@ -916,6 +1011,135 @@ export interface EnglishResources {
             opens: 'Opens the page';
         };
     };
+    'app.rooms': {
+        header: {
+            people_one: '{{count, number}} person';
+            people_other: '{{count, number}} people';
+            answers_one: '{{names, list(type: unit; style: short)}} answers';
+            answers_other: '{{names, list(type: unit; style: short)}} answer';
+            admin: 'you’re an admin';
+            paused: 'all socios paused';
+            'members-hint': 'Shows the members';
+            menu: 'Room menu';
+        };
+        'read-only': {
+            'rooms-off': 'Rooms are turned off in Settings, so this room is read-only. You can still read it and leave.';
+            archived: 'This room is archived: it is kept as it was, and nothing new runs in it.';
+            'no-lead': 'No socio answers in this room now. A room admin can pick another lead in Members.';
+        };
+        running: {
+            thinking: '{{socio}} is thinking…';
+            writing: '{{socio}} is writing…';
+            answering: '{{socio}} is answering…';
+        };
+        composer: {
+            'the-socio': 'the socio';
+            'stop-offline': 'Needs a connection to stop the answer.';
+            length: '{{length, number}} of {{max, number}} characters';
+            length_over: '{{length, number}} of {{max, number}} characters. Shorten it to send.';
+        };
+        mentions: {
+            label: 'Mention {{name}}';
+            label_socio: 'Mention {{name}}, socio';
+            label_lead: 'Mention {{name}}, socio, lead';
+        };
+        queued: {
+            caption: '{{name}} · Queued · {{written}}';
+            caption_held: '{{name}} · Can’t send now';
+            files_one: '{{count, number}} file';
+            files_other: '{{count, number}} files';
+            'with-files': '{{caption}} · {{files}}';
+            cancel: 'Cancel';
+            'cancel-label': 'Cancel {{name}}’s message';
+            'cancel-outcome': {
+                offline: 'Couldn’t cancel it. Check your connection and try again.';
+                delivered: 'Too late to cancel: it has gone to the room’s socio.';
+                refused: 'Couldn’t cancel it: only the room’s admins can.';
+                archived: 'Couldn’t cancel it: this room is archived.';
+                'rooms-off': 'Couldn’t cancel it: rooms are off in this workspace.';
+                failed: 'Couldn’t cancel it. Try again in a moment.';
+            };
+        };
+        members: {
+            people: 'People';
+            socios: 'Socios';
+            you: '{{name}} (you)';
+            'asked-for': 'Asked for';
+            row: '{{name}}, {{detail}}';
+            manage: 'Manage on the web';
+            offline: 'The room’s members show once you’re online.';
+        };
+        menu: {
+            notifications: 'Notifications';
+            'notify-offline': 'Your notification setting shows once you’re online.';
+            'try-again': 'Try again';
+            choice: '{{label}}. {{note}}';
+            levels: {
+                all: 'Everything';
+                'all-note': 'Every reply in the room, mentions and your own turns.';
+                mentions: 'Mentions and my turns';
+                'mentions-note': 'When someone mentions you, and when your own turns finish.';
+                mute: 'Muted';
+                'mute-note': 'Nothing from this room.';
+            };
+        };
+        invite: {
+            join: 'Join';
+            'join-hint': 'Joins the room and shares what the text above says';
+            joined: 'You joined {{title}}.';
+            declined: 'Declined {{title}}.';
+        };
+        outcomes: {
+            blocked: {
+                offline: 'Needs a connection';
+                'sign-in': 'Sign in again to do this';
+                update: 'Update Socio to do this';
+            };
+            refused: {
+                expired: 'This invite has run out. Ask for a new one.';
+                'rooms-off': 'Rooms are off in this workspace.';
+                archived: 'This room is archived.';
+                disclosure: 'What joining shares has changed. Open the invite again.';
+                'too-many': 'Too many tries. Wait a moment.';
+            };
+            fallback: 'That didn’t work. Try again.';
+            'invite-gone': 'This invite isn’t there any more.';
+            'room-gone': 'You are no longer in this room.';
+            'no-answer': 'No answer from the workspace. Check before you try again.';
+        };
+        new: {
+            hint: 'People and socios in one conversation';
+            create: 'Create';
+            socios: 'Socios';
+            people: 'People';
+            'add-socios': 'Add socios';
+            'add-people': 'Add people';
+            'search-socios': 'Search socios';
+            'search-people': 'Search people';
+            chosen: '{{count, number}} chosen';
+            'socios-hint': 'Company socios only. The first one leads; each one more starts as a request a workspace admin approves.';
+            'people-hint': 'You are a member and admin already. People you add get an invite to accept.';
+            lead: '{{name}}, lead';
+            remove: 'Remove {{name}}';
+            'loading-people': 'Loading people…';
+            'people-failed': 'Couldn’t load the people. Close this and try again.';
+            nobody: 'Nobody else can be invited yet.';
+            'no-one-matches': 'No one matches.';
+            'no-socio-matches': 'No socio matches.';
+            'needs-connection': 'Needs a connection: the workspace makes new rooms.';
+            'no-answer': 'No answer from the workspace. Check your chats before you try again.';
+            failed: 'Couldn’t create the room. Try again.';
+            'discard-question': 'Discard this new room?';
+            refused: {
+                invalid: 'Choose a socio and name the room in 1 to {{max, number}} characters.';
+                'invalid-title': 'Name the room in 1 to {{max, number}} characters.';
+                'personal-socio': 'A room takes company socios only. Choose another socio.';
+                'not-found': 'One of those socios isn’t there any more. Choose again.';
+                'not-eligible': 'One of those people can’t be invited. Choose again.';
+                forbidden: 'You can’t create rooms in this workspace.';
+            };
+        };
+    };
     'app.settings': {
         title: 'Settings';
         description: 'How $t(common:product) looks and works on this phone. Everything else is in your workspace’s settings on the web.';
@@ -1148,6 +1372,7 @@ export interface EnglishResources {
             copy: 'Copy';
             ok: 'OK';
             'not-now': 'Not now';
+            done: 'Done';
         };
         prompt: {
             'too-long': 'Keep it to {{max, number}} characters or fewer.';

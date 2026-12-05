@@ -34,7 +34,7 @@ import {
     UNCONFIRMED,
     unconfirmedCandidates,
     UPLOADING_FILES,
-    writtenAgo,
+    writtenAgoLine,
     composerInputHeight,
     EMPTY_INPUT_HEIGHT,
 } from '../../src/chat/composer';
@@ -358,10 +358,10 @@ describe('pending bubbles', () => {
     });
 
     it('words a message’s age', () => {
-        expect(writtenAgo(NOW, NOW)).toBe('written just now');
-        expect(writtenAgo(NOW - 5 * 60_000, NOW)).toBe('written 5 min ago');
-        expect(writtenAgo(NOW - 3 * 60 * 60_000, NOW)).toBe('written 3 h ago');
-        expect(writtenAgo(NOW - 50 * 60 * 60_000, NOW)).toBe('written 2 d ago');
+        expect(en(writtenAgoLine(NOW, NOW))).toBe('written just now');
+        expect(en(writtenAgoLine(NOW - 5 * 60_000, NOW))).toBe('written 5 min ago');
+        expect(en(writtenAgoLine(NOW - 3 * 60 * 60_000, NOW))).toBe('written 3 h ago');
+        expect(en(writtenAgoLine(NOW - 50 * 60 * 60_000, NOW))).toBe('written 2 d ago');
     });
 });
 

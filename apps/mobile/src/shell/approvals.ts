@@ -1,8 +1,8 @@
 import type { ApprovalView } from '@socio/shared/approvals';
 import { inertText } from '@socio/shared/text/inert-text';
 
-import { asksTo, NEEDS_YOUR_APPROVAL } from '../chat/approval-card';
-import { inbox, type Words } from '../i18n/words';
+import { asksTo } from '../chat/approval-card';
+import { approvals, approvalsPage, inbox, type Words } from '../i18n/words';
 
 // The approvals list and the Inbox's approval rows, under Node. The rows are
 // the scope's `approvals` collection: the person's own requests, waiting and
@@ -22,17 +22,19 @@ export const RECENT_SHOWN = 50;
 /** How many waiting requests the Inbox shows as rows before "See all". */
 export const INBOX_APPROVALS_SHOWN = 3;
 
-export const WAITING_TITLE = 'Waiting for you';
-export const RECENT_TITLE = 'Recent decisions';
-export const NOTHING_WAITING = 'Nothing is waiting.';
-export const NO_DECISIONS = 'None yet.';
+/** The list's first line, the web ApprovalsPage's description; its section titles are the web page's too. */
+export const APPROVALS_INTRO = approvalsPage('description');
+export const WAITING_TITLE = approvalsPage('waiting.title');
+export const RECENT_TITLE = approvalsPage('recent.title');
+export const NOTHING_WAITING = approvalsPage('waiting.none');
+export const NO_DECISIONS = approvalsPage('recent.none');
 /** The Inbox's row under its approvals, which opens the list (`app.inbox`). */
 export const SEE_ALL = inbox('approvals.see-all');
 /** What a screen reader adds to an Inbox approval row: tapping it opens the request. */
 export const OPENS_REQUEST = inbox('approvals.opens');
-export const REQUEST_TITLE = 'Approval request';
-export const READING_REQUEST = 'Reading the request…';
-export const READ_WHEN_ONLINE = 'This request is read once you’re online.';
+export const REQUEST_TITLE = approvals('request.title');
+export const READING_REQUEST = approvals('request.reading');
+export const READ_WHEN_ONLINE = approvals('request.read-when-online');
 
 /** The web's path for the list, and for one request (Telegram's notices link there too). */
 export const APPROVALS_PATH = '/approvals';
@@ -43,8 +45,8 @@ export interface ApprovalsListView {
     readonly waiting: readonly ApprovalView[];
     /** Decided, newest decision first, at most RECENT_SHOWN. */
     readonly recent: readonly ApprovalView[];
-    /** "3 waiting", for the header; null when nothing waits. */
-    readonly waitingLabel: string | null;
+    /** "Waiting for you", with "· 3 waiting" when something waits: the section's heading. */
+    readonly waitingTitle: Words;
 }
 
 const decidedAt = (view: ApprovalView) => view.decidedAt ?? view.createdAt;
@@ -55,21 +57,25 @@ export function approvalsList(views: readonly ApprovalView[]): ApprovalsListView
         .filter((view) => view.status !== 'pending')
         .sort((a, b) => decidedAt(b) - decidedAt(a) || b.createdAt - a.createdAt)
         .slice(0, RECENT_SHOWN);
-    return { waiting, recent, waitingLabel: waiting.length === 0 ? null : `${waiting.length} waiting` };
+    return {
+        waiting,
+        recent,
+        waitingTitle: waiting.length === 0 ? WAITING_TITLE : approvals('list.waiting-count', { count: waiting.length }),
+    };
 }
 
 /**
- * One waiting request as an Inbox row. Its words are the approval card's (chat/approval-card.ts,
- * which the chat's card, its bar and the Approvals page share), so they move to keys with it.
- * TODO(i18n wave Approvals): say `title` and `accessibilityLabel` as keys once approval-card.ts does.
+ * One waiting request as an Inbox row, in the approval card's words (chat/approval-card.ts, which
+ * the chat's card, its bar and the Approvals page share).
  */
 export interface ApprovalRow {
     readonly id: string;
     /** "Ada asks to create datasets". */
-    readonly title: string;
+    readonly title: Words;
     /** The module's one line, as inert text; null when it has none. */
     readonly summary: string | null;
-    readonly accessibilityLabel: string;
+    /** "Ada asks to create datasets. Needs your approval", then the summary. */
+    readonly accessibilityLabel: Words;
 }
 
 export interface InboxApprovals {
@@ -90,7 +96,10 @@ export function inboxApprovals(views: readonly ApprovalView[]): InboxApprovals {
             id: view.id,
             title,
             summary,
-            accessibilityLabel: `${title}. ${NEEDS_YOUR_APPROVAL}${summary === null ? '' : `. ${summary}`}`,
+            accessibilityLabel:
+                summary === null
+                    ? approvals('inbox.label', { title })
+                    : approvals('inbox.label', { context: 'summary', title, summary }),
         };
     });
     return {

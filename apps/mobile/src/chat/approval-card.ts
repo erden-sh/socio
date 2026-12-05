@@ -1,23 +1,26 @@
+import type { AppAccessLevel } from '@socio/shared/actor-scopes';
 import { APPROVAL_STATUSES, type ApprovalStatus, type ApprovalView, autoReasonLine } from '@socio/shared/approvals';
 import { approvalAsk, decidedOnCard, mustOpenFirst } from '@socio/shared/approvals-view';
 import type { CodingRuntimeCard, CodingSessionCard } from '@socio/shared/coding/coding-sessions';
+import { lowerText } from '@socio/shared/locale';
 import {
-    ACCESS_VERB,
     ACTION_PARAMS,
     type AppAccessCard,
     type AppActionCard,
     type CardAppFacts,
-    minutesText,
     type SocioAccessCard,
 } from '@socio/shared/socio-access';
 import { inertText } from '@socio/shared/text/inert-text';
 
+import { approvalCard, approvals, codingCard, type Line, socioAccess, type Words } from '../i18n/words';
 import {
     type ApprovalBlock,
     type ApprovalOutcome,
     type ApprovalRequestState,
     approvalRule,
 } from '../sync/approval-actions';
+
+import { ACTIONS } from './long-press';
 
 // The approval card and bar in a chat, in words, under Node. The data and the
 // decisions are src/sync/approval-actions.ts's; this says what the card and
@@ -47,81 +50,79 @@ import {
 // The app never shows the server's refusal text: a 409 or 404 is
 // worded from the request as read again.
 
-export const ASKS_FALLBACK = 'Approval request';
-export const NEEDS_YOUR_APPROVAL = 'Needs your approval';
-export const UNDONE = 'Undone';
-export const NEEDS_CONNECTION = 'Needs a connection';
-export const SIGN_IN_TO_DECIDE = 'Sign in again to decide';
-export const UPDATE_TO_DECIDE = 'Update Socio to decide';
-export const OPEN_TO_APPROVE = 'Open the details to approve';
-export const UNCONFIRMED = 'Couldn’t confirm your decision';
-export const UNCONFIRMED_NOTE = 'Couldn’t confirm your decision. It’s checked again once you’re online.';
-export const GONE = 'This request isn’t there any more.';
-export const NOT_CHECKED = 'Couldn’t check this request. It’s read again soon.';
-export const NOT_SENT = 'Couldn’t send that. Try again.';
-export const ON_CARD = 'Show the request to see what it asks and decide on its card.';
-export const OPEN_FIRST_ON_BAR = 'Show the request and open its details to approve it.';
-export const APPROVE = 'Approve';
-export const ALLOW = 'Allow';
-export const ALLOW_FOR_TASK = 'Allow for this task';
-export const DENY = 'Deny';
-export const UNDO = 'Undo';
-export const OPEN_DETAILS = 'Open details';
-export const SHOW_REQUEST = 'Show request';
-export const BAR_LABEL = 'Pending approval';
-export const CARD_LABEL = 'Approval request';
+// Every word of the app's own is a key of `app.approvals` (`approvals()`), said by the screen; what the
+// web's card says the same way is its `approvals.card` key (`approvalCard()`: "Ada asks to …", Approve
+// and Deny, the decided lines, the auto review's lead-ins, the bar's), Undo the shared button
+// (`app.shell`), an access level's verb and its duration the web's `settings.shared` keys (shared's
+// ACCESS_VERB and minutesText, in English, are the web's words for the same). What a
+// socio, an app or the server wrote stays as it is: the capability's label in "asks to …", the
+// summary, the details, the parameters, the allowed list and the never line, the outcome and the auto
+// review's reason (shared's `autoReasonLine`, which the web shows in English too).
+
+export const NEEDS_YOUR_APPROVAL = approvals('status.pending');
+export const UNDONE = approvals('status.undone');
+export const NEEDS_CONNECTION = approvals('blocked.offline');
+export const SIGN_IN_TO_DECIDE = approvals('blocked.sign-in');
+export const UPDATE_TO_DECIDE = approvals('blocked.update');
+export const OPEN_TO_APPROVE = approvals('notices.open-to-approve');
+export const UNCONFIRMED = approvals('notices.unconfirmed');
+export const UNCONFIRMED_NOTE = approvals('notices.unconfirmed-note');
+export const GONE = approvals('notices.gone');
+export const NOT_CHECKED = approvals('notices.not-checked');
+export const NOT_SENT = approvals('notices.not-sent');
+export const ON_CARD = approvalCard('bar.on-card');
+export const OPEN_FIRST_ON_BAR = approvals('bar.open-first');
+export const APPROVE = approvalCard('card.approve');
+export const ALLOW = socioAccess('access.allow');
+export const ALLOW_FOR_TASK = socioAccess('access.allowForTask');
+export const DENY = approvalCard('card.deny');
+/** Undo on an automatic approval: the shared button. */
+export const UNDO = ACTIONS.undo;
+export const OPEN_DETAILS = approvals('actions.open-details');
+/** The details sheet's title while its request isn't read, and its lines. */
+export const DETAILS_TITLE = approvals('details.title');
+export const OPENING_DETAILS = approvals('details.opening');
+export const DETAILS_NOT_OPENED = approvals('details.failed');
+/** The lead-in over an action's own description, shown last as the app's words. */
+export const DESCRIBED = socioAccess('action.describedLead');
+export const SHOW_REQUEST = approvalCard('bar.show');
 
 /** How a request was decided, as the copy table keys it (`none`: not yet, or not said). */
 export const DECIDED_VIA = ['user', 'bypass', 'auto', 'expiry', 'none'] as const;
 export type DecidedVia = (typeof DECIDED_VIA)[number];
 
-const every = (text: string): Record<DecidedVia, string> => ({
-    user: text,
-    bypass: text,
-    auto: text,
-    expiry: text,
-    none: text,
-});
-
-/** The status badge's words: "Needs your approval", "Approved automatically", "Approved by your setting". */
-export const STATUS_COPY: Record<ApprovalStatus, Record<DecidedVia, string>> = {
-    pending: every(NEEDS_YOUR_APPROVAL),
-    approved: {
-        ...every('Approved'),
-        bypass: 'Approved by your setting',
-        auto: 'Approved automatically',
-    },
-    denied: {
-        ...every('Denied'),
-        bypass: 'Denied by your setting',
-        auto: 'Denied automatically',
-    },
-    expired: every('Expired'),
-    failed: every('Failed'),
-};
+/**
+ * The status badge's line: "Needs your approval", "Approved automatically", "Approved by your
+ * setting". The status is the key; `bypass` and `auto` are its context for approved and denied.
+ */
+export function statusLine(status: ApprovalStatus, via: DecidedVia): Words {
+    return (status === 'approved' || status === 'denied') && (via === 'bypass' || via === 'auto')
+        ? approvals(`status.${status}`, { context: via })
+        : approvals(`status.${status}`);
+}
 
 export type BadgeTone = 'waiting' | 'approved' | 'other';
 
-/** The badge: its words and tone. An undone automatic approval says so first. */
+/** The badge: its line and tone. An undone automatic approval says so first. */
 export function statusBadge(view: Pick<ApprovalView, 'status' | 'decidedVia' | 'auto'>): {
-    text: string;
+    text: Words;
     tone: BadgeTone;
 } {
     const tone: BadgeTone = view.status === 'pending' ? 'waiting' : view.status === 'approved' ? 'approved' : 'other';
     if (view.auto?.undoneAt) {
         return { text: UNDONE, tone: 'other' };
     }
-    return { text: STATUS_COPY[view.status][view.decidedVia ?? 'none'], tone };
+    return { text: statusLine(view.status, view.decidedVia ?? 'none'), tone };
 }
 
-/** "Ada asks to create datasets" (the web's `asksTo`). */
-export function asksTo(view: Pick<ApprovalView, 'dotName' | 'capabilityLabel'>): string {
+/** "Ada asks to create datasets" (the web's `asksTo`): the socio and the capability's label are data. */
+export function asksTo(view: Pick<ApprovalView, 'dotName' | 'capabilityLabel'>): Words {
     const { socio, capability } = approvalAsk(view);
-    return `${socio} asks to ${capability}`;
+    return approvalCard('bar.asks', { socio, capability });
 }
 
 /** What Approve says: "Allow" on a structured card, "Allow for this task" for access beyond read, else "Approve". */
-export function approveLabel(card: SocioAccessCard | null | undefined): string {
+export function approveLabel(card: SocioAccessCard | null | undefined): Words {
     if (!card) {
         return APPROVE;
     }
@@ -129,92 +130,93 @@ export function approveLabel(card: SocioAccessCard | null | undefined): string {
 }
 
 /** The words for why nothing can be sent now. */
-export function blockWords(block: ApprovalBlock): string {
+export function blockWords(block: ApprovalBlock): Words {
     return block === 'sign-in' ? SIGN_IN_TO_DECIDE : block === 'update' ? UPDATE_TO_DECIDE : NEEDS_CONNECTION;
 }
 
+/** The decided lines the web's card words as the phone's does. */
+const WEB_DECIDED = new Set(['decided.plain', 'decided.waiting', 'decided.running']);
+
 /**
- * The decided line (the web's `decidedLine`, with "socio"): how the socio
- * carries on after the person's decision, or how it was decided otherwise.
+ * The decided line (the web's `decidedLine`, with "socio"): how the socio carries on after the
+ * person's decision, or how it was decided otherwise. A denial is each line's `denied` context.
  */
-export function decidedLine(view: ApprovalView): string {
+export function decidedLine(view: ApprovalView): Words {
     if (view.decidedVia === 'auto') {
-        return 'Decided by auto review in your place.';
+        return approvalCard('decided.auto');
     }
     if (view.status === 'expired') {
-        return 'Expired without a decision.';
+        return approvalCard('decided.expired');
     }
     if (view.status === 'failed') {
-        return 'Approved, but it didn’t run.';
+        return approvals('decided.failed');
     }
-    const verb = view.status === 'denied' ? 'Denied' : 'Approved';
+    const denied: Record<string, string> = view.status === 'denied' ? { context: 'denied' } : {};
+    // The web's card's words where it says the same (`approvals.card`), the app's own where it says "chat".
+    const line = (key: string, values: Words['values'] = {}) => {
+        const all = { ...denied, ...values };
+        const words = WEB_DECIDED.has(key) ? approvalCard : approvals;
+        return Object.keys(all).length === 0 ? words(key) : words(key, all);
+    };
     const continuation = view.continuation;
     if (!continuation) {
-        return `${verb}.`;
+        return line('decided.plain');
     }
     const others = continuation.waitingFor;
     switch (continuation.status) {
         case 'waiting':
-            return others
-                ? `${verb}. The socio carries on once you decide ${others === 1 ? 'the other request' : `the other ${others} requests`} from this turn.`
-                : `${verb}. The socio is carrying on…`;
+            return others ? line('decided.waiting', { count: others }) : line('decided.running');
         case 'running':
-            return `${verb}. The socio is carrying on…`;
+            return line('decided.running');
         case 'done':
-            return `${verb}. The socio carried on in the chat.`;
+            return line('decided.done');
         case 'failed':
-            return `${verb}. The socio couldn’t carry on.`;
+            return line('decided.not-carried-on');
         case 'skipped':
-            return `${verb}. The socio didn’t carry on.`;
+            return line('decided.skipped');
     }
 }
 
-/** A request's expiry, as the card says it ("Nov 8, 3:45 PM"). */
-export const expiryText = (ms: number, timeZone?: string): string =>
-    new Date(ms).toLocaleString('en-US', {
-        month: 'short',
-        day: 'numeric',
-        hour: 'numeric',
-        minute: '2-digit',
-        ...(timeZone === undefined ? {} : { timeZone }),
-    });
+/** A waiting request's line: "Nothing happens until you decide. Expires Nov 8, 3:45 PM.", the date through Intl. */
+export const untilLine = (expiresAt: number): Words => approvals('until', { expires: expiresAt });
 
 // ----- The card's body -----
 
 export interface BodyFact {
-    readonly label: string;
-    readonly value: string;
+    readonly label: Words;
+    readonly value: Line;
     /** An address, a branch or code: monospace. */
     readonly mono: boolean;
 }
 
 export interface BodyLine {
-    readonly text: string;
+    /** A line of the app's own, or the server's (the never line), as it is. */
+    readonly text: Line;
     readonly tone: 'default' | 'muted' | 'warning';
 }
 
 /** What the card says between its heading and its actions, from the request's structured card or its summary. */
 export interface ApprovalBody {
-    /** One sentence: what is asked, in the platform's words. */
-    readonly lead: string;
+    /** One sentence: what is asked, in the platform's words (a summary as the module wrote it). */
+    readonly lead: Line;
     /** "Consequential", for an app's action. */
-    readonly tag: string | null;
+    readonly tag: Words | null;
     readonly facts: readonly BodyFact[];
-    /** "This lets it" and its lines. */
-    readonly list: { readonly title: string; readonly items: readonly string[] } | null;
+    /** "This lets it" and its lines (the server's). */
+    readonly list: { readonly title: Words; readonly items: readonly string[] } | null;
     readonly lines: readonly BodyLine[];
     /** An action's parameters, as Socio received them (inert, wrapping). */
     readonly params: {
-        readonly title: string;
-        readonly counts: readonly string[];
+        readonly title: Words;
+        readonly counts: readonly Words[];
         readonly text: string;
         /** "Showing the first 2.0 KB of 9.0 KB.", while not all of it shows. */
-        readonly note: string | null;
+        readonly note: Words | null;
     } | null;
     /** The app's own description of it, shown last as its own. */
     readonly display: readonly { readonly label: string; readonly value: string }[];
-    /** The socio's words, quoted as theirs. */
-    readonly quote: { readonly who: string; readonly text: string } | null;
+    /** The socio's words, quoted as theirs, under "Ada says:". */
+    readonly quote: { readonly said: Words; readonly text: string } | null;
     /** A coding runtime request's exact command or change, in monospace. */
     readonly code: string | null;
 }
@@ -231,10 +233,22 @@ export function readableParams(text: string): string {
     }
 }
 
-export const sizeText = (bytes: number): string =>
-    bytes < 1024 ? `${bytes} bytes` : `${(bytes / 1024).toFixed(1)} KB`;
+/** A size: "512 bytes", "2.0 KB", through Intl. */
+export const sizeText = (bytes: number): Words =>
+    bytes < 1024
+        ? approvals('body.action.bytes', { count: bytes })
+        : approvals('body.action.kb', { kb: Number((bytes / 1024).toFixed(1)) });
 
 const tokensText = (value: number) => (value >= 1000 ? `${Math.round(value / 1000)}k` : String(value));
+
+/** For how long a grant lasts ("1 hour", "90 minutes"): the web's keys, shared's `minutesText` rule. */
+export const durationLine = (minutes: number): Words =>
+    minutes % 60 === 0
+        ? socioAccess('access.hours', { count: minutes / 60 })
+        : socioAccess('access.minutes', { count: minutes });
+
+/** What an access level lets the socio do ("read and change"): the web's keys for shared's ACCESS_VERB. */
+export const accessVerbLine = (access: AppAccessLevel): Words => socioAccess(`access.verb.${access}`);
 
 const EMPTY_BODY = {
     tag: null,
@@ -249,42 +263,37 @@ const EMPTY_BODY = {
 
 function appFacts(app: CardAppFacts): BodyFact[] {
     return [
-        { label: 'App', value: inert(app.label, 200), mono: false },
-        { label: 'Address', value: app.origin, mono: true },
-        { label: 'Owner', value: inert(app.owner, 200), mono: false },
+        { label: socioAccess('access.facts.app'), value: inert(app.label, 200), mono: false },
+        { label: socioAccess('access.facts.address'), value: app.origin, mono: true },
+        { label: socioAccess('access.facts.owner'), value: inert(app.owner, 200), mono: false },
     ];
 }
 
-const visibleLine = (socio: string, room: string | null): BodyLine[] =>
-    room === null
-        ? []
-        : [{ text: `${socio}’s answers here are visible to everyone in ${inert(room, 200)}.`, tone: 'default' }];
+const visibleLine = (said: Words | null): BodyLine[] => (said === null ? [] : [{ text: said, tone: 'default' }]);
 
 function accessBody(card: AppAccessCard): ApprovalBody {
     return {
         ...EMPTY_BODY,
-        lead: `${card.socioName} wants to ${ACCESS_VERB[card.access]} ${inert(card.app.label, 200)} for you for ${minutesText(card.minutes)}.`,
+        lead: approvals('body.access.lead', {
+            socio: card.socioName,
+            verb: accessVerbLine(card.access),
+            app: inert(card.app.label, 200),
+            duration: durationLine(card.minutes),
+        }),
         facts: appFacts(card.app),
-        list: { title: 'This lets it', items: card.allows },
+        list: { title: socioAccess('access.letsIt'), items: card.allows },
         lines: [
             { text: card.never, tone: 'muted' },
-            ...visibleLine(card.socioName, card.visibleTo),
-            ...(card.app.development
-                ? [
-                      {
-                          text: 'This is a development app on your own socio’s computer: that socio can change its code, so these limits rely on your trust in it.',
-                          tone: 'warning' as const,
-                      },
-                  ]
-                : []),
-            ...(card.widens
-                ? [{ text: 'Allowing replaces the narrower access it has in this chat.', tone: 'muted' as const }]
-                : []),
-            ...(card.alwaysAsk
-                ? [{ text: 'This app asks for your decision every time.', tone: 'muted' as const }]
-                : []),
+            ...visibleLine(
+                card.visibleTo === null
+                    ? null
+                    : socioAccess('access.visibleTo', { socio: card.socioName, place: inert(card.visibleTo, 200) }),
+            ),
+            ...(card.app.development ? [{ text: socioAccess('access.development'), tone: 'warning' as const }] : []),
+            ...(card.widens ? [{ text: approvals('body.access.widens'), tone: 'muted' as const }] : []),
+            ...(card.alwaysAsk ? [{ text: socioAccess('access.alwaysAsk'), tone: 'muted' as const }] : []),
         ],
-        quote: { who: card.socioName, text: inert(card.task, 600) },
+        quote: { said: socioAccess('access.says', { who: card.socioName }), text: inert(card.task, 600) },
     };
 }
 
@@ -292,80 +301,111 @@ function actionBody(card: AppActionCard, view: ApprovalView): ApprovalBody {
     const { params } = card;
     // The card holds only the inline cut: the whole text lives in the details sheet, so a cut
     // preview always says it is cut, opened or not (the web counts it whole only once it holds it).
-    const nextStep =
-        view.review?.opened === true
-            ? ' Open details to see all of it.'
-            : view.status === 'pending'
-              ? ' Open the details before you allow this.'
-              : '';
+    const nextStep: Record<string, string> =
+        view.review?.opened === true ? { context: 'opened' } : view.status === 'pending' ? { context: 'pending' } : {};
     return {
         ...EMPTY_BODY,
         lead: card.operation
-            ? `${card.socioName} asks to ${inert(card.operation.words, 200)} through ${inert(card.app.label, 200)} for you (Socio data operation ${inert(card.operation.op, 100)}).`
-            : `${card.socioName} asks to run ${inert(card.action, 200)} in ${inert(card.app.label, 200)} for you.`,
-        tag: 'Consequential',
+            ? approvals('body.action.lead', {
+                  context: 'operation',
+                  socio: card.socioName,
+                  words: inert(card.operation.words, 200),
+                  app: inert(card.app.label, 200),
+                  op: inert(card.operation.op, 100),
+              })
+            : approvals('body.action.lead', {
+                  socio: card.socioName,
+                  action: inert(card.action, 200),
+                  app: inert(card.app.label, 200),
+              }),
+        tag: approvals('body.action.tag'),
         facts: appFacts(card.app),
         params: {
-            title: `What will run: its parameters, as Socio received them (${sizeText(params.bytes)})`,
-            counts: params.counts.map(
-                (item) => `${item.count} ${item.count === 1 ? 'item' : 'items'} in ${inert(item.path, 200)}`,
+            title: approvals('body.action.params', { size: sizeText(params.bytes) }),
+            counts: params.counts.map((item) =>
+                approvals('body.action.items', { count: item.count, path: inert(item.path, 200) }),
             ),
             text: params.complete ? readableParams(inert(params.preview)) : inert(params.preview),
             note: params.complete
                 ? null
-                : `Showing the first ${sizeText(ACTION_PARAMS.inlineBytes)} of ${sizeText(params.bytes)}.${nextStep}`,
+                : approvals('body.action.showing', {
+                      ...nextStep,
+                      shown: sizeText(ACTION_PARAMS.inlineBytes),
+                      total: sizeText(params.bytes),
+                  }),
         },
         display: card.display.map((line) => ({ label: inert(line.label, 100), value: inert(line.value, 400) })),
     };
 }
 
 function codingBody(card: CodingSessionCard): ApprovalBody {
+    const agent = card.harness?.label ?? 'OpenCode';
+    const host = card.model.host;
+    const model = card.plan
+        ? codingCard('model-route', { context: 'plan', model: card.model.label })
+        : card.model.outsideProvider
+          ? host
+              ? codingCard('model-route', { context: 'outside', model: card.model.label, host })
+              : codingCard('model-route', { context: 'outside-unknown', model: card.model.label })
+          : codingCard('model-route', { model: card.model.label });
     return {
         ...EMPTY_BODY,
-        lead: `${card.socioName} wants to work on ${card.repository} for you for ${minutesText(card.minutes)}.`,
+        lead: approvals('body.coding.lead', {
+            socio: card.socioName,
+            repository: card.repository,
+            duration: durationLine(card.minutes),
+        }),
         facts: [
             {
-                label: 'Coding agent',
-                value: `${card.harness?.label ?? 'OpenCode'}${card.harness?.route === 'subscription' ? ', outside Socio’s gateway' : ', on Socio’s model gateway'}`,
+                label: codingCard('agent'),
+                value:
+                    card.harness?.route === 'subscription'
+                        ? codingCard('agent-route', { context: 'subscription', agent })
+                        : codingCard('agent-route', { agent }),
                 mono: false,
             },
-            { label: 'Base', value: card.base, mono: true },
-            ...(card.push ? [{ label: 'Its branch', value: card.branchPattern, mono: true }] : []),
+            { label: codingCard('base'), value: card.base, mono: true },
+            ...(card.push ? [{ label: codingCard('branch'), value: card.branchPattern, mono: true }] : []),
+            { label: codingCard('model'), value: model, mono: false },
             {
-                label: 'Model',
-                value: `${card.model.label}${card.plan ? ', on your own plan' : card.model.outsideProvider ? `, at ${card.model.host ?? 'an outside provider'}` : ', on the operator’s own servers'}`,
+                label: codingCard('budget'),
+                value: approvals('body.coding.budget', { tokens: tokensText(card.budgetTokens) }),
                 mono: false,
             },
-            { label: 'Budget', value: `${tokensText(card.budgetTokens)} tokens`, mono: false },
         ],
-        list: { title: 'It can', items: card.allows },
+        list: { title: codingCard('can'), items: card.allows },
         lines: [
             ...(card.plan
-                ? [
-                      {
-                          text: `This session runs on your own ${card.plan.label} plan, and uses your plan’s limits.`,
-                          tone: 'warning' as const,
-                      },
-                  ]
+                ? [{ text: approvals('body.coding.plan', { plan: card.plan.label }), tone: 'warning' as const }]
                 : card.model.outsideProvider
                   ? [
                         {
-                            text: `The repository’s code it works on is sent to ${card.model.host ?? 'an outside provider'}.`,
+                            text: host
+                                ? codingCard('outside', { host })
+                                : codingCard('outside', { context: 'unknown' }),
                             tone: 'warning' as const,
                         },
                     ]
                   : []),
             { text: card.never, tone: 'muted' },
-            ...visibleLine(card.socioName, card.visibleTo),
+            ...visibleLine(
+                card.visibleTo === null
+                    ? null
+                    : codingCard('visible', { socio: card.socioName, room: inert(card.visibleTo, 200) }),
+            ),
         ],
-        quote: { who: card.socioName, text: inert(card.task, 600) },
+        quote: { said: codingCard('says', { socio: card.socioName }), text: inert(card.task, 600) },
     };
 }
 
 function runtimeBody(card: CodingRuntimeCard): ApprovalBody {
     return {
         ...EMPTY_BODY,
-        lead: `${card.socioName} asks for a ${card.kindLabel.toLowerCase()} in ${card.repository}.`,
+        lead: approvals('body.runtime.lead', {
+            socio: card.socioName,
+            kind: lowerText(card.kindLabel),
+            repository: card.repository,
+        }),
         code: inert(card.action),
     };
 }
@@ -400,13 +440,13 @@ export type ApprovalButtonKey = 'approve' | 'deny' | 'open' | 'undo' | 'show';
 /** A button of the card or the bar: its words, its look, and why it can't be pressed. */
 export interface ApprovalButton {
     readonly key: ApprovalButtonKey;
-    readonly label: string;
+    readonly label: Words;
     readonly variant: 'primary' | 'secondary' | 'ghost';
     readonly disabled: boolean;
     /** Its request in flight. */
     readonly busy: boolean;
     /** Why it is disabled, read out with it, or null. */
-    readonly hint: string | null;
+    readonly hint: Words | null;
 }
 
 /** What the card or the bar knows of the request on this device. */
@@ -418,10 +458,10 @@ export interface ApprovalContext {
 
 const button = (
     key: ApprovalButtonKey,
-    label: string,
+    label: Words,
     variant: ApprovalButton['variant'],
     busy: ApprovalRequestState['busy'],
-    hint: string | null = null,
+    hint: Words | null = null,
 ): ApprovalButton => ({
     key,
     label,
@@ -433,7 +473,7 @@ const button = (
 });
 
 /** Why a request to the server can't go now: the block's words, or the unconfirmed decision. */
-function sendHint(context: ApprovalContext): string | null {
+function sendHint(context: ApprovalContext): Words | null {
     if (context.blocked !== null) {
         return blockWords(context.blocked);
     }
@@ -443,24 +483,24 @@ function sendHint(context: ApprovalContext): string | null {
 export interface ApprovalCardView {
     readonly id: string;
     /** "Ada asks to create datasets". */
-    readonly title: string;
-    readonly badge: { readonly text: string; readonly tone: BadgeTone };
+    readonly title: Words;
+    readonly badge: { readonly text: Words; readonly tone: BadgeTone };
     readonly body: ApprovalBody;
     /** What the decision came to, in the server's words (a failure in red). */
     readonly outcome: { readonly text: string; readonly failed: boolean } | null;
-    /** The auto review: its verdict and reason. */
-    readonly auto: { readonly lead: string; readonly reason: string } | null;
+    /** The auto review: its verdict and reason (shared's `autoReasonLine`, as the web shows it). */
+    readonly auto: { readonly lead: Words; readonly reason: string } | null;
     /** "Nothing happens until you decide. Expires …", or the decided line. */
-    readonly line: string;
+    readonly line: Words;
     /** Why it can't be decided now, the unconfirmed decision, or what the last tap came to. */
-    readonly notice: string | null;
+    readonly notice: Words | null;
     readonly actions: readonly ApprovalButton[];
     /** The card's label for a screen reader: what is asked and where it stands. */
-    readonly accessibilityLabel: string;
+    readonly accessibilityLabel: Words;
 }
 
 /** What an action's outcome leaves on the card, beyond the request read again (never the server's text). */
-export function outcomeNotice(outcome: ApprovalOutcome): string | null {
+export function outcomeNotice(outcome: ApprovalOutcome): Words | null {
     switch (outcome.kind) {
         case 'blocked':
             return blockWords(outcome.reason);
@@ -477,6 +517,14 @@ export function outcomeNotice(outcome: ApprovalOutcome): string | null {
     }
 }
 
+/** The auto review's lead-in, by its verdict. */
+const autoLead = (verdict: string): Words =>
+    verdict === 'escalated'
+        ? approvalCard('auto.escalated')
+        : verdict === 'approved'
+          ? approvalCard('auto.approved')
+          : approvalCard('auto.denied');
+
 /**
  * The card of a request this device has read: its words, and its buttons
  * with each one's state. `notice` is what the last tap came to, if anything.
@@ -484,8 +532,7 @@ export function outcomeNotice(outcome: ApprovalOutcome): string | null {
 export function approvalCardView(
     view: ApprovalView,
     context: ApprovalContext,
-    notice: string | null = null,
-    timeZone?: string,
+    notice: Words | null = null,
 ): ApprovalCardView {
     const { busy } = context.state;
     const waiting = view.status === 'pending';
@@ -517,23 +564,11 @@ export function approvalCardView(
         badge,
         body: approvalBody(view),
         outcome: view.outcome ? { text: view.outcome, failed: view.status === 'failed' } : null,
-        auto: auto
-            ? {
-                  lead:
-                      auto.verdict === 'escalated'
-                          ? 'Auto review passed this to you'
-                          : auto.verdict === 'approved'
-                            ? 'Approved by auto review'
-                            : 'Denied by auto review',
-                  reason: autoReasonLine(auto),
-              }
-            : null,
-        line: waiting
-            ? `Nothing happens until you decide. Expires ${expiryText(view.expiresAt, timeZone)}.`
-            : decidedLine(view),
+        auto: auto ? { lead: autoLead(auto.verdict), reason: autoReasonLine(auto) } : null,
+        line: waiting ? untilLine(view.expiresAt) : decidedLine(view),
         notice: blocked ?? unconfirmed ?? notice,
         actions,
-        accessibilityLabel: `${CARD_LABEL}: ${title}. ${badge.text}`,
+        accessibilityLabel: approvals('card.label', { title, status: badge.text }),
     };
 }
 
@@ -556,14 +591,15 @@ export function waitingInChat(ids: readonly string[], view: (id: string) => Appr
 export interface ApprovalBarView {
     /** The request it decides: the oldest waiting. */
     readonly id: string;
-    readonly title: string;
+    readonly title: Words;
+    /** The module's one line, as it wrote it. */
     readonly summary: string;
     /** "1 of 2" while more wait, else null. */
-    readonly count: string | null;
+    readonly count: Words | null;
     /** The bar's label for a screen reader, with the count. */
-    readonly accessibilityLabel: string;
+    readonly accessibilityLabel: Words;
     /** "Needs a connection", or why it must be decided on the card. */
-    readonly note: string | null;
+    readonly note: Words | null;
     /** Deny and Approve, or Deny and Show request. */
     readonly actions: readonly ApprovalButton[];
 }
@@ -579,13 +615,16 @@ export function approvalBarView(waiting: readonly ApprovalView[], context: Appro
     const onCard = decidedOnCard(first.card);
     const openFirst = !onCard && mustOpenFirst(first);
     const title = asksTo(first);
-    const count = waiting.length > 1 ? `1 of ${waiting.length}` : null;
+    const count = waiting.length > 1 ? approvalCard('bar.position', { total: waiting.length }) : null;
     return {
         id: first.id,
         title,
         summary: first.summary,
         count,
-        accessibilityLabel: `${BAR_LABEL}: ${title}${count === null ? '' : `, ${count}`}`,
+        accessibilityLabel:
+            count === null
+                ? approvals('bar.label', { title })
+                : approvals('bar.label', { context: 'more', title, position: count }),
         note: send ?? (onCard ? ON_CARD : openFirst ? OPEN_FIRST_ON_BAR : null),
         actions: [
             button('deny', DENY, 'secondary', busy, send),
@@ -602,14 +641,14 @@ export const COPY_STATUSES: readonly ApprovalStatus[] = APPROVAL_STATUSES;
 // ----- The Inbox's row -----
 
 /** The Inbox row's line when its request must be decided on its page. */
-export const OPEN_TO_DECIDE = 'Open the request to decide';
+export const OPEN_TO_DECIDE = approvals('notices.open-to-decide');
 
 /** An Inbox row's decision: Deny and Approve in place, or none, and the row opens the request. */
 export interface InboxDecisionView {
     /** Deny and Approve, or empty when the request must be opened to decide. */
     readonly actions: readonly ApprovalButton[];
     /** Why the buttons can't be pressed, the unconfirmed decision, what the last tap came to, or why to open it. */
-    readonly note: string | null;
+    readonly note: Words | null;
 }
 
 /**
@@ -621,7 +660,7 @@ export interface InboxDecisionView {
 export function inboxDecisionView(
     view: ApprovalView,
     context: ApprovalContext,
-    notice: string | null = null,
+    notice: Words | null = null,
 ): InboxDecisionView {
     if (view.status !== 'pending') {
         return { actions: [], note: notice };

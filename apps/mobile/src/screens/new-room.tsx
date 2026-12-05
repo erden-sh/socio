@@ -6,6 +6,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { MODULE_IDS } from '@socio/shared/modules';
 
+import { ACTIONS } from '../chat/long-press';
+import { useSay } from '../i18n/use-t';
+import type { Line, Words } from '../i18n/words';
 import { useCollections, useHasWorkspaceScope, useLiveQuery, useWorkspaceScope } from '../live';
 import { pageSheetTopInset } from '../navigation/presets';
 import { isHandOff } from '../navigation/shell-actions';
@@ -15,6 +18,7 @@ import {
     ADD_PEOPLE,
     ADD_SOCIOS,
     canSubmitRoom,
+    chosenCount,
     CREATE_ROOM,
     DISCARD_ROOM,
     DISCARD_ROOM_QUESTION,
@@ -90,7 +94,8 @@ function NewRoom() {
     const [title, setTitle] = useState('');
     const [socioIds, setSocioIds] = useState<string[]>(start);
     const [userIds, setUserIds] = useState<string[]>([]);
-    const [notice, setNotice] = useState<string | null>(null);
+    const say = useSay();
+    const [notice, setNotice] = useState<Words | null>(null);
     const [picking, setPicking] = useState<Picking>(null);
     const [query, setQuery] = useState('');
     const [people, setPeople] = useState<RoomPeopleOutcome | null>(null);
@@ -127,8 +132,8 @@ function NewRoom() {
             return;
         }
         ask.open({
-            title: DISCARD_ROOM_QUESTION,
-            actions: [DISCARD_ROOM],
+            title: say(DISCARD_ROOM_QUESTION),
+            actions: [{ ...DISCARD_ROOM, label: say(DISCARD_ROOM.label) }],
             onAction: () => navigation.dispatch(data.action),
         });
     });
@@ -160,6 +165,7 @@ function NewRoom() {
                           ? setSocioIds((chosen) => toggleChoice(chosen, id))
                           : setUserIds((chosen) => toggleChoice(chosen, id)),
                   onClose: closePicker,
+                  say,
               }),
         closePicker,
     );
@@ -198,15 +204,15 @@ function NewRoom() {
                 <View className="h-16 flex-row items-center gap-2 px-4">
                     <Button
                         variant="ghost"
-                        label="Cancel"
+                        label={say(ACTIONS.cancel)}
                         onPress={() => navigation.goBack()}
                         testID="new-room-cancel"
                     />
                     <Text accessibilityRole="header" numberOfLines={1} className="min-w-0 flex-1 text-center">
-                        {NEW_ROOM_TITLE}
+                        {say(NEW_ROOM_TITLE)}
                     </Text>
                     <Button
-                        label={CREATE_ROOM}
+                        label={say(CREATE_ROOM)}
                         onPress={create}
                         disabled={!canSubmitRoom(title, socioIds, busy, blocked)}
                         busy={busy}
@@ -225,19 +231,19 @@ function NewRoom() {
                     <View className="flex-row items-center gap-3">
                         <ToneTile tone={CHAT.tone} icon={MODULE_ICONS[CHAT.icon]} />
                         <Text variant="subheadline" tone="muted" className="min-w-0 flex-1" testID="new-room-intro">
-                            {NEW_ROOM_INTRO}
+                            {say(NEW_ROOM_INTRO)}
                         </Text>
                     </View>
                     {shown === null ? null : (
                         <Text tone="destructive" accessibilityLiveRegion="polite" testID="new-room-notice">
-                            {shown}
+                            {say(shown)}
                         </Text>
                     )}
                     <Field
-                        label={ROOM_NAME_LABEL}
+                        label={say(ROOM_NAME_LABEL)}
                         value={title}
                         onChangeText={setTitle}
-                        placeholder={ROOM_NAME_PLACEHOLDER}
+                        placeholder={say(ROOM_NAME_PLACEHOLDER)}
                         maxLength={ROOM_NAME_MAX}
                         autoFocus
                         editable={!busy}
@@ -273,18 +279,19 @@ function NewRoom() {
 /** A grouped section: its header, the chosen ones as chips, then the Add row that opens the picker. */
 function ChoiceSection(props: {
     id: 'socios' | 'people';
-    title: string;
-    hint: string;
-    add: string;
+    title: Words;
+    hint: Words;
+    add: Words;
     chips: readonly RoomChip[];
     disabled: boolean;
     onAdd: () => void;
     onRemove: (id: string) => void;
 }) {
+    const say = useSay();
     return (
         <View className="gap-1.5" testID={`new-room-${props.id}`}>
             <Text accessibilityRole="header" variant="section" className="px-1">
-                {props.title}
+                {say(props.title)}
             </Text>
             <GroupedCard>
                 {props.chips.length === 0 ? null : (
@@ -297,7 +304,7 @@ function ChoiceSection(props: {
                 <Pressable
                     testID={`new-room-add-${props.id}`}
                     accessibilityRole="button"
-                    accessibilityLabel={props.add}
+                    accessibilityLabel={say(props.add)}
                     accessibilityState={{ disabled: props.disabled }}
                     disabled={props.disabled}
                     onPress={props.onAdd}
@@ -308,12 +315,12 @@ function ChoiceSection(props: {
                 >
                     <AppSymbol name="plus" size={18} color="primary" />
                     <Text className="min-w-0 flex-1" tone="primary">
-                        {props.add}
+                        {say(props.add)}
                     </Text>
                 </Pressable>
             </GroupedCard>
             <Text variant="footnote" tone="muted" className="px-1">
-                {props.hint}
+                {say(props.hint)}
             </Text>
         </View>
     );
@@ -321,6 +328,7 @@ function ChoiceSection(props: {
 
 /** A chosen socio or person: its mark, its name ("lead" for the first socio) and a remove button. */
 function Chip(props: { chip: RoomChip; disabled: boolean; onRemove: (id: string) => void }) {
+    const say = useSay();
     const { chip } = props;
     return (
         <View
@@ -333,13 +341,13 @@ function Chip(props: { chip: RoomChip; disabled: boolean; onRemove: (id: string)
             </Text>
             {chip.lead ? (
                 <Text variant="footnote" tone="muted">
-                    {LEAD}
+                    {say(LEAD)}
                 </Text>
             ) : null}
             <Pressable
                 testID={`new-room-remove-${chip.id}`}
                 accessibilityRole="button"
-                accessibilityLabel={chip.removeLabel}
+                accessibilityLabel={say(chip.removeLabel)}
                 disabled={props.disabled}
                 hitSlop={8}
                 onPress={() => props.onRemove(chip.id)}
@@ -367,22 +375,24 @@ function pickerSheet(props: {
     chosen: readonly string[];
     query: string;
     onQuery: (query: string) => void;
-    note: string | null;
+    note: Words | null;
     onToggle: (id: string) => void;
     onClose: () => void;
+    say: (line: Line) => string;
 }): RouteSheetContent {
+    const { say } = props;
     const socios = props.kind === 'socios';
     const rows = pickerRows(props.choices, props.chosen, props.query, socios);
     return {
         testID: `new-room-${props.kind}-sheet`,
-        title: socios ? ADD_SOCIOS : ADD_PEOPLE,
-        subtitle: props.chosen.length === 0 ? undefined : `${props.chosen.length} chosen`,
+        title: say(socios ? ADD_SOCIOS : ADD_PEOPLE),
+        subtitle: props.chosen.length === 0 ? undefined : say(chosenCount(props.chosen.length)),
         tall: true,
-        actions: <Button label={PICKER_DONE} onPress={props.onClose} testID={`new-room-${props.kind}-done`} />,
+        actions: <Button label={say(PICKER_DONE)} onPress={props.onClose} testID={`new-room-${props.kind}-done`} />,
         body: (
             <>
                 <SearchField
-                    label={socios ? SEARCH_SOCIOS : SEARCH_PEOPLE}
+                    label={say(socios ? SEARCH_SOCIOS : SEARCH_PEOPLE)}
                     value={props.query}
                     onChangeText={props.onQuery}
                     testID={`new-room-${props.kind}-search`}
@@ -404,7 +414,7 @@ function pickerSheet(props: {
                 )}
                 {props.note === null ? null : (
                     <Text variant="subheadline" tone="muted" testID={`new-room-${props.kind}-note`}>
-                        {props.note}
+                        {say(props.note)}
                     </Text>
                 )}
             </>
@@ -413,12 +423,13 @@ function pickerSheet(props: {
 }
 
 function PickerRowView(props: { row: PickerRow; first: boolean; testID: string; onToggle: (id: string) => void }) {
+    const say = useSay();
     const { row } = props;
     return (
         <Pressable
             testID={props.testID}
             accessibilityRole="checkbox"
-            accessibilityLabel={row.accessibilityLabel}
+            accessibilityLabel={say(row.accessibilityLabel)}
             accessibilityState={{ checked: row.checked }}
             onPress={() => props.onToggle(row.id)}
             className={cx(
@@ -432,7 +443,7 @@ function PickerRowView(props: { row: PickerRow; first: boolean; testID: string; 
             </Text>
             {row.lead ? (
                 <Text variant="footnote" tone="muted">
-                    {LEAD}
+                    {say(LEAD)}
                 </Text>
             ) : null}
             {row.checked ? <AppSymbol name="check" size={18} color="primary" /> : null}

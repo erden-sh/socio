@@ -4,6 +4,7 @@ import { AccessibilityInfo, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useSay } from '../i18n/use-t';
+import type { Words } from '../i18n/words';
 import { useCollections, useHasWorkspaceScope, useLiveQuery, useWorkspaceScope } from '../live';
 import { chatAction } from '../navigation/tabs';
 import { askForNotifications } from '../platform/notification-ask';
@@ -11,10 +12,12 @@ import type { InviteRow } from '../shell/inbox';
 import {
     BLOCK_COPY,
     DECLINE,
+    declinedLine,
     INVITE_GONE,
     inviteDetail,
     JOIN,
     JOIN_HINT,
+    joinedLine,
     roomActionCopy,
     SHOWS_INVITE,
 } from '../shell/room-invites';
@@ -52,13 +55,13 @@ function RoomInvite({ roomId }: { roomId: string }) {
     const { data: invites } = useLiveQuery({ query: (q) => q.from({ invite: collections.roomInvites }) });
     const invite = invites.find((item) => item.roomId === roomId);
     const { actions, blocked, busy } = useRoomActions(roomId);
-    const [notice, setNotice] = useState<string | null>(null);
+    const [notice, setNotice] = useState<Words | null>(null);
     const [working, setWorking] = useState<'join' | 'decline' | null>(null);
     const line = useSay();
-    const say = (words: string | null) => {
+    const say = (words: Words | null) => {
         setNotice(words);
         if (words !== null) {
-            AccessibilityInfo.announceForAccessibility(words);
+            AccessibilityInfo.announceForAccessibility(line(words));
         }
     };
     if (invite === undefined) {
@@ -69,13 +72,14 @@ function RoomInvite({ roomId }: { roomId: string }) {
                 contentContainerStyle={{ padding: 20, paddingBottom: 20 + insets.bottom, gap: 16 }}
             >
                 <Text variant="subheadline" tone="muted" testID="room-invite-gone">
-                    {INVITE_GONE}
+                    {line(INVITE_GONE)}
                 </Text>
             </ScrollView>
         );
     }
     const detail = inviteDetail(invite);
     const blockedWords = blocked === null ? null : BLOCK_COPY[blocked];
+    const shown = notice ?? blockedWords;
     const join = () => {
         setWorking('join');
         say(null);
@@ -83,7 +87,7 @@ function RoomInvite({ roomId }: { roomId: string }) {
             .accept(roomId, detail.disclosureVersion)
             .then((outcome) => {
                 if (outcome.kind === 'done') {
-                    AccessibilityInfo.announceForAccessibility(`You joined ${detail.title}.`);
+                    AccessibilityInfo.announceForAccessibility(line(joinedLine(detail.title)));
                     navigation.goBack();
                     navigation.dispatch(chatAction(roomId));
                     void askForNotifications('invite');
@@ -100,7 +104,7 @@ function RoomInvite({ roomId }: { roomId: string }) {
             .decline(roomId)
             .then((outcome) => {
                 if (outcome.kind === 'done') {
-                    AccessibilityInfo.announceForAccessibility(`Declined ${detail.title}.`);
+                    AccessibilityInfo.announceForAccessibility(line(declinedLine(detail.title)));
                     navigation.goBack();
                     return;
                 }
@@ -125,30 +129,30 @@ function RoomInvite({ roomId }: { roomId: string }) {
             <View className="rounded-xl bg-muted p-4" testID="room-invite-disclosure">
                 <Text>{detail.disclosure}</Text>
             </View>
-            {notice === null && blockedWords === null ? null : (
+            {shown === null ? null : (
                 <Text variant="subheadline" tone="muted" testID="room-invite-notice">
-                    {notice ?? blockedWords}
+                    {line(shown)}
                 </Text>
             )}
             <View className="flex-row gap-3">
                 <View className="flex-1">
                     <Button
                         variant="secondary"
-                        label={DECLINE}
+                        label={line(DECLINE)}
                         onPress={decline}
                         disabled={blocked !== null || ((busy || working !== null) && working !== 'decline')}
                         busy={working === 'decline'}
-                        accessibilityHint={blockedWords ?? undefined}
+                        accessibilityHint={blockedWords === null ? undefined : line(blockedWords)}
                         testID="room-invite-decline"
                     />
                 </View>
                 <View className="flex-1">
                     <Button
-                        label={JOIN}
+                        label={line(JOIN)}
                         onPress={join}
                         disabled={blocked !== null || ((busy || working !== null) && working !== 'join')}
                         busy={working === 'join'}
-                        accessibilityHint={blockedWords ?? JOIN_HINT}
+                        accessibilityHint={line(blockedWords ?? JOIN_HINT)}
                         testID="room-invite-join"
                     />
                 </View>

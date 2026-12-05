@@ -36,16 +36,13 @@ export interface ChatView {
 }
 
 /**
- * "Open in your browser" and "Open in Approvals" in English for the screens outside the Chat surface
- * (the page reader, a room's menu, the approval card) until their waves; a chat's cards say
- * `OPEN_IN_BROWSER_LINE` and `OPEN_IN_APPROVALS_LINE`.
+ * "Open in your browser" in English for the page reader until its wave; a chat's cards and a room's
+ * menu say `OPEN_IN_BROWSER_LINE`.
  */
-// TODO(i18n wave page reader): drop OPEN_IN_BROWSER once the page reader and a room's menu (Rooms wave) say OPEN_IN_BROWSER_LINE.
+// TODO(i18n wave page reader): drop OPEN_IN_BROWSER once the page reader says OPEN_IN_BROWSER_LINE.
 export const OPEN_IN_BROWSER = 'Open in your browser';
-// TODO(i18n wave Approvals): drop OPEN_IN_APPROVALS once the approval card says OPEN_IN_APPROVALS_LINE.
-export const OPEN_IN_APPROVALS = 'Open in Approvals';
 export const OPEN_IN_BROWSER_LINE = line('chat.open-in-browser');
-/** An approval card's link in a chat (the web's ApprovalCard `linkToPage`): the request's own page in the app. */
+/** An approval card's link in a chat (the web's ApprovalCard `linkToPage`): the request's own page in the app (approval-card.tsx). */
 export const OPEN_IN_APPROVALS_LINE = line('chat.open-in-approvals');
 export const MISSING_CHAT_TITLE = line('chat.missing.title');
 /** The headline over a chat that isn't there: the web's `NotFound what="Conversation"` (ChatViews.tsx). */

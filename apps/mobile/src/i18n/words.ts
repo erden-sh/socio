@@ -100,6 +100,100 @@ export function moduleName(key: string): Words {
     return { key: `${MODULE_NAMES}:${key}` };
 }
 
+/**
+ * The app's Rooms namespace: a room's bar (its status, who is here, why it is read-only), its
+ * speakers and queued messages, its composer and `@` picker, its menu and Members sheet, an invite's
+ * sheet and New room.
+ */
+export const ROOMS = 'app.rooms';
+
+/** A Rooms line: `key` in ROOMS. */
+export function rooms(key: string, values?: Words['values']): Words {
+    return values === undefined ? { key: `${ROOMS}:${key}` } : { key: `${ROOMS}:${key}`, values };
+}
+
+/**
+ * The app's Approvals namespace: an approval request's card and the bar above a chat's composer, the
+ * Inbox's approval rows, the Approvals list and a request's own page.
+ */
+export const APPROVALS = 'app.approvals';
+
+/** An Approvals line: `key` in APPROVALS. */
+export function approvals(key: string, values?: Words['values']): Words {
+    return values === undefined ? { key: `${APPROVALS}:${key}` } : { key: `${APPROVALS}:${key}`, values };
+}
+
+/**
+ * The web's words for socio access (`settings.shared`): what an access level lets a socio do with an
+ * app and for how long (shared's ACCESS_VERB and minutesText in English), Allow, the app's facts and the
+ * access card's notes. An approval card says these keys, as the web's does, so the wording is
+ * translated once.
+ */
+export const SOCIO_ACCESS = 'settings.shared';
+
+/** A socio access line: `key` in SOCIO_ACCESS (`access.verb.read`, `access.hours`). */
+export function socioAccess(key: string, values?: Words['values']): Words {
+    return values === undefined ? { key: `${SOCIO_ACCESS}:${key}` } : { key: `${SOCIO_ACCESS}:${key}`, values };
+}
+
+/**
+ * The web's room screen's namespace (`rooms`): the words a phone's room says as the web's does, the
+ * message box and its @ list, a message's speaker and who is here (shared's `presenceLine`, which the
+ * web keys here), so each is translated once.
+ */
+export const WEB_ROOMS = 'rooms';
+
+/** A web room line: `key` in WEB_ROOMS (`presence.here`, `composer.label`). */
+export function webRooms(key: string, values?: Words['values']): Words {
+    return values === undefined ? { key: `${WEB_ROOMS}:${key}` } : { key: `${WEB_ROOMS}:${key}`, values };
+}
+
+/**
+ * The web's approval card's namespace (`approvals.card`): "Ada asks to create datasets" (the web's
+ * `asksTo`), the decided lines, the auto review's lead-ins and the bar's words a phone's card says too.
+ */
+export const APPROVAL_CARD = 'approvals.card';
+
+/** A web approval card line: `key` in APPROVAL_CARD (`bar.asks`, `decided.plain`). */
+export function approvalCard(key: string, values?: Words['values']): Words {
+    return values === undefined ? { key: `${APPROVAL_CARD}:${key}` } : { key: `${APPROVAL_CARD}:${key}`, values };
+}
+
+/** The web's Approvals page's namespace (`approvals`): its description and section titles. */
+export const APPROVALS_PAGE = 'approvals';
+
+/** A web Approvals page line: `key` in APPROVALS_PAGE (`description`, `waiting.title`). */
+export function approvalsPage(key: string): Words {
+    return { key: `${APPROVALS_PAGE}:${key}` };
+}
+
+/**
+ * The web's coding session card's namespace (`coding.card`): its facts' labels, where the model runs,
+ * what the session can do and where its code goes, which a phone's coding approval card says too.
+ */
+export const CODING_CARD = 'coding.card';
+
+/** A web coding card line: `key` in CODING_CARD (`base`, `model-route`). */
+export function codingCard(key: string, values?: Words['values']): Words {
+    return values === undefined ? { key: `${CODING_CARD}:${key}` } : { key: `${CODING_CARD}:${key}`, values };
+}
+
+/** The web's room dialogs' namespace (`rooms.dialogs`): New room's and an invite's words the phone says too. */
+export const ROOM_DIALOGS = 'rooms.dialogs';
+
+/** A web room dialog line: `key` in ROOM_DIALOGS (`create.title`, `invites.decline`). */
+export function roomDialogs(key: string, values?: Words['values']): Words {
+    return values === undefined ? { key: `${ROOM_DIALOGS}:${key}` } : { key: `${ROOM_DIALOGS}:${key}`, values };
+}
+
+/** The web's Members panel's namespace (`rooms.members`): a member's and a socio's badges. */
+export const ROOM_MEMBERS = 'rooms.members';
+
+/** A web Members line: `key` in ROOM_MEMBERS (`member.invited`, `socio.lead`). */
+export function roomMembers(key: string): Words {
+    return { key: `${ROOM_MEMBERS}:${key}` };
+}
+
 /** A `t`, as the hook gives it (or an instance's, in tests). */
 export type Translate = (key: string, options?: Record<string, unknown>) => string;
 

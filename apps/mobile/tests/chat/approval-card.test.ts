@@ -31,8 +31,8 @@ import {
     outcomeNotice,
     SHOW_REQUEST,
     SIGN_IN_TO_DECIDE,
-    STATUS_COPY,
     statusBadge,
+    statusLine,
     UNCONFIRMED,
     UNCONFIRMED_NOTE,
     UNDO,
@@ -41,8 +41,8 @@ import {
     waitingInChat,
 } from '../../src/chat/approval-card';
 import { SEE_IN_APPROVALS } from '../../src/chat/cards';
-import { OPEN_IN_APPROVALS } from '../../src/chat/chat-view';
-import { en } from '../helpers/words';
+import { OPEN_IN_APPROVALS_LINE } from '../../src/chat/chat-view';
+import { en, enView } from '../helpers/words';
 
 // The approval card and bar in a chat, in words and roles, over the approvals'
 // views and states.
@@ -96,25 +96,26 @@ describe('the copy table', () => {
     it('has words for every status by every way it was decided, never the web’s "Waiting for you" or "(auto)"', () => {
         for (const status of APPROVAL_STATUSES) {
             for (const via of DECIDED_VIA) {
-                const text = STATUS_COPY[status][via];
+                const text = en(statusLine(status, via));
                 expect(text, `${status}/${via}`).toMatch(/^[A-Z]/);
                 expect(text).not.toMatch(/Waiting for you|\(auto\)|\(bypass\)/);
             }
         }
-        expect(STATUS_COPY.pending.none).toBe(NEEDS_YOUR_APPROVAL);
-        expect(STATUS_COPY.approved.auto).toBe('Approved automatically');
-        expect(STATUS_COPY.approved.bypass).toBe('Approved by your setting');
-        expect(STATUS_COPY.denied.auto).toBe('Denied automatically');
-        expect(STATUS_COPY.expired.expiry).toBe('Expired');
+        expect(statusLine('pending', 'none')).toEqual(NEEDS_YOUR_APPROVAL);
+        expect(en(statusLine('approved', 'auto'))).toBe('Approved automatically');
+        expect(en(statusLine('approved', 'bypass'))).toBe('Approved by your setting');
+        expect(en(statusLine('denied', 'auto'))).toBe('Denied automatically');
+        expect(en(statusLine('denied', 'user'))).toBe('Denied');
+        expect(en(statusLine('expired', 'expiry'))).toBe('Expired');
     });
 
     it('badges by status and how it was decided; an undone automatic approval says so', () => {
         expect(statusBadge(view('a'))).toEqual({ text: NEEDS_YOUR_APPROVAL, tone: 'waiting' });
-        expect(statusBadge(view('a', { status: 'approved', decidedVia: 'auto' }))).toEqual({
+        expect(enView(statusBadge(view('a', { status: 'approved', decidedVia: 'auto' })))).toEqual({
             text: 'Approved automatically',
             tone: 'approved',
         });
-        expect(statusBadge(view('a', { status: 'denied', decidedVia: undefined }))).toEqual({
+        expect(enView(statusBadge(view('a', { status: 'denied', decidedVia: undefined })))).toEqual({
             text: 'Denied',
             tone: 'other',
         });
@@ -139,28 +140,38 @@ describe('the copy table', () => {
     });
 
     it('says what is asked and how the socio carries on, with "socio" and never the server’s text', () => {
-        expect(asksTo(view('a'))).toBe('Sebas asks to create dataset');
-        expect(decidedLine(view('a', { status: 'approved', decidedVia: 'user' }))).toBe('Approved.');
+        expect(en(asksTo(view('a')))).toBe('Sebas asks to create dataset');
+        expect(asksTo(view('a'))).toEqual({
+            key: 'approvals.card:bar.asks',
+            values: { socio: 'Sebas', capability: 'create dataset' },
+        });
+        expect(en(decidedLine(view('a', { status: 'approved', decidedVia: 'user' })))).toBe('Approved.');
         expect(
-            decidedLine(
-                view('a', {
-                    status: 'denied',
-                    decidedVia: 'user',
-                    continuation: { status: 'waiting', id: null, detail: null, waitingFor: 2 },
-                }),
+            en(
+                decidedLine(
+                    view('a', {
+                        status: 'denied',
+                        decidedVia: 'user',
+                        continuation: { status: 'waiting', id: null, detail: null, waitingFor: 2 },
+                    }),
+                ),
             ),
         ).toBe('Denied. The socio carries on once you decide the other 2 requests from this turn.');
         expect(
-            decidedLine(
-                view('a', {
-                    status: 'approved',
-                    decidedVia: 'user',
-                    continuation: { status: 'failed', id: 'r', detail: 'Model exploded: 500', waitingFor: 0 },
-                }),
+            en(
+                decidedLine(
+                    view('a', {
+                        status: 'approved',
+                        decidedVia: 'user',
+                        continuation: { status: 'failed', id: 'r', detail: 'Model exploded: 500', waitingFor: 0 },
+                    }),
+                ),
             ),
         ).toBe('Approved. The socio couldn’t carry on.');
-        expect(decidedLine(view('a', { status: 'expired', decidedVia: 'expiry' }))).toBe('Expired without a decision.');
-        expect(decidedLine(view('a', { status: 'approved', decidedVia: 'auto' }))).toMatch(/auto review/);
+        expect(en(decidedLine(view('a', { status: 'expired', decidedVia: 'expiry' })))).toBe(
+            'Expired without a decision.',
+        );
+        expect(en(decidedLine(view('a', { status: 'approved', decidedVia: 'auto' })))).toMatch(/auto review/);
     });
 
     it('words each outcome without the server’s text', () => {
@@ -180,11 +191,20 @@ describe('the copy table', () => {
 
 describe('the card', () => {
     it('offers Deny and Approve while it waits, with the expiry, labelled for a screen reader', () => {
-        const card = approvalCardView(view('a'), idle, null, 'UTC');
-        expect(card.title).toBe('Sebas asks to create dataset');
-        expect(card.badge.text).toBe(NEEDS_YOUR_APPROVAL);
-        expect(card.line).toBe('Nothing happens until you decide. Expires Nov 8, 3:45 PM.');
-        expect(card.accessibilityLabel).toBe(`Approval request: Sebas asks to create dataset. ${NEEDS_YOUR_APPROVAL}`);
+        const card = approvalCardView(view('a'), idle, null);
+        expect(en(card.title)).toBe('Sebas asks to create dataset');
+        expect(card.badge.text).toEqual(NEEDS_YOUR_APPROVAL);
+        // The date through Intl, in the phone's own time zone.
+        const expires = new Intl.DateTimeFormat('en-US', {
+            month: 'short',
+            day: 'numeric',
+            hour: 'numeric',
+            minute: '2-digit',
+        }).format(view('a').expiresAt);
+        expect(en(card.line)).toBe(`Nothing happens until you decide. Expires ${expires}.`);
+        expect(en(card.accessibilityLabel)).toBe(
+            `Approval request: Sebas asks to create dataset. ${en(NEEDS_YOUR_APPROVAL)}`,
+        );
         expect(card.actions).toEqual([
             { key: 'deny', label: DENY, variant: 'secondary', disabled: false, busy: false, hint: null },
             { key: 'approve', label: APPROVE, variant: 'primary', disabled: false, busy: false, hint: null },
@@ -249,8 +269,8 @@ describe('the card', () => {
         };
         const card = approvalCardView(view('a', { status: 'approved', decidedVia: 'auto', auto }), idle);
         expect(card.actions.map((b) => [b.key, b.label])).toEqual([['undo', UNDO]]);
-        expect(card.auto).toEqual({ lead: 'Approved by auto review', reason: 'Looks routine. (risk low)' });
-        expect(card.badge.text).toBe('Approved automatically');
+        expect(enView(card.auto)).toEqual({ lead: 'Approved by auto review:', reason: 'Looks routine. (risk low)' });
+        expect(en(card.badge.text)).toBe('Approved automatically');
         expect(approvalCardView(view('a', { status: 'denied', decidedVia: 'user' }), idle).actions).toEqual([]);
         expect(
             approvalCardView(
@@ -266,23 +286,23 @@ describe('the card', () => {
         expect(
             byKey(approvalCardView(view('a', { card: access({ access: 'read' }) }), idle).actions).approve.label,
         ).toBe(ALLOW);
-        expect(write.body.lead).toBe('Sebas wants to read and change Ledger for you for 1 hour.');
-        expect(write.body.facts).toEqual([
+        expect(en(write.body.lead)).toBe('Sebas wants to read and change Ledger for you for 1 hour.');
+        expect(enView(write.body.facts)).toEqual([
             { label: 'App', value: 'Ledger', mono: false },
             { label: 'Address', value: 'https://ledger.example.test', mono: true },
             { label: 'Owner', value: 'Ada', mono: false },
         ]);
-        expect(write.body.lines.map((line) => line.text)).toContain(
+        expect(write.body.lines.map((line) => en(line.text))).toContain(
             'Sebas’s answers here are visible to everyone in Launch room.',
         );
         // A zero-width space shows as its code point, never hidden.
-        expect(write.body.quote).toEqual({ who: 'Sebas', text: 'Log the[U+200B] invoices' });
+        expect(enView(write.body.quote)).toEqual({ said: 'Sebas says:', text: 'Log the[U+200B] invoices' });
     });
 
     it('shows an action’s parameters as text, always says it is cut, whole and indented once complete', () => {
         const cut = approvalBody(view('a', { card: action(), review: { mustOpen: true, opened: false } }));
-        expect(cut.tag).toBe('Consequential');
-        expect(cut.params).toMatchObject({
+        expect(en(cut.tag)).toBe('Consequential');
+        expect(enView(cut.params)).toMatchObject({
             text: '{"to":"x"}',
             counts: ['3 items in lines'],
             note: 'Showing the first 2.0 KB of 8.8 KB. Open the details before you allow this.',
@@ -290,12 +310,12 @@ describe('the card', () => {
         expect(cut.display).toEqual([{ label: 'To', value: 'Acme' }]);
         // Opened, the card still holds only the cut: it keeps saying so, without the instruction to open first.
         const opened = approvalBody(view('a', { card: action(), review: { mustOpen: true, opened: true } }));
-        expect(opened.params).toMatchObject({
+        expect(enView(opened.params)).toMatchObject({
             text: '{"to":"x"}',
             note: 'Showing the first 2.0 KB of 8.8 KB. Open details to see all of it.',
         });
         const decided = approvalBody(view('a', { status: 'denied', card: action() }));
-        expect(decided.params?.note).toBe('Showing the first 2.0 KB of 8.8 KB.');
+        expect(en(decided.params?.note)).toBe('Showing the first 2.0 KB of 8.8 KB.');
         const whole = approvalBody(view('a', { card: action({ complete: true, bytes: 10 }) }));
         expect(whole.params).toMatchObject({ text: '{\n  "to": "x"\n}', note: null });
     });
@@ -318,7 +338,7 @@ describe('the bar', () => {
 
     it('says "1 of 2" in its label and offers Deny and Approve', () => {
         const bar = approvalBarView([view('old'), view('new')], idle)!;
-        expect(bar).toMatchObject({
+        expect(enView(bar)).toMatchObject({
             id: 'old',
             title: 'Sebas asks to create dataset',
             count: '1 of 2',
@@ -405,12 +425,12 @@ describe("where a card's link goes", () => {
     const card = () => readFileSync(new URL('../../src/screens/approval-card.tsx', import.meta.url), 'utf8');
 
     it("opens the request's page in the app from a chat, as the web's Open in Approvals, never the browser", () => {
-        expect(OPEN_IN_APPROVALS).toBe('Open in Approvals');
+        expect(en(OPEN_IN_APPROVALS_LINE)).toBe('Open in Approvals');
         const source = card();
         expect(source).not.toContain('OPEN_IN_BROWSER');
         expect(source).not.toContain('openLink(');
         expect(source).toContain('onOpen={() => navigation.dispatch(approvalAction(fallback.id))}');
-        expect(source).toContain('<Button label={OPEN_IN_APPROVALS} variant="ghost" onPress={onOpen}');
+        expect(source).toMatch(/label=\{say\(OPEN_IN_APPROVALS_LINE\)\}\s*variant="ghost"\s*onPress=\{onOpen\}/);
     });
 
     it("opens the app's request page from the plain card shown before the request is read (the cards' fallback)", () => {

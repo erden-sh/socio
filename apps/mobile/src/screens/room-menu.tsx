@@ -5,7 +5,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { RoomNotifyLevel } from '@socio/shared/rooms/room-notices';
 
-import { OPEN_IN_BROWSER } from '../chat/chat-view';
+import { OPEN_IN_BROWSER_LINE } from '../chat/chat-view';
+import { useSay } from '../i18n/use-t';
+import type { Words } from '../i18n/words';
 import { useHasWorkspaceScope } from '../live';
 import {
     BLOCK_COPY,
@@ -38,12 +40,13 @@ export function RoomMenuScreen({ route }: StaticScreenProps<{ id: string }>) {
 }
 
 function RoomMenu({ id }: { id: string }) {
+    const say = useSay();
     const navigation = useNavigation();
     const insets = useSafeAreaInsets();
     const openLink = useOpenLink();
     const { actions, blocked, busy } = useRoomActions(id);
     const [level, setLevel] = useState<RoomNotifyLevel | null>(null);
-    const [notice, setNotice] = useState<string | null>(null);
+    const [notice, setNotice] = useState<Words | null>(null);
     const offline = blocked === 'offline' || blocked === 'away';
     // A failed read offers Try again; a read that met another request for the room goes again once it ends.
     const [attempt, setAttempt] = useState(0);
@@ -101,7 +104,7 @@ function RoomMenu({ id }: { id: string }) {
                 const words = roomActionCopy(outcome, 'room');
                 setNotice(words);
                 if (words !== null) {
-                    AccessibilityInfo.announceForAccessibility(words);
+                    AccessibilityInfo.announceForAccessibility(say(words));
                 }
             })
             .catch(() => {});
@@ -117,7 +120,7 @@ function RoomMenu({ id }: { id: string }) {
         >
             <View className="gap-1">
                 <Text accessibilityRole="header" variant="footnote" weight="medium" tone="muted">
-                    {NOTIFICATIONS_TITLE}
+                    {say(NOTIFICATIONS_TITLE)}
                 </Text>
                 <View className="rounded-xl border border-border bg-card" accessibilityRole="radiogroup">
                     {choices.map((choice, index) => (
@@ -125,12 +128,12 @@ function RoomMenu({ id }: { id: string }) {
                             key={choice.level}
                             testID={`room-notify-${choice.level}`}
                             accessibilityRole="radio"
-                            accessibilityLabel={choice.accessibilityLabel}
+                            accessibilityLabel={say(choice.accessibilityLabel)}
                             accessibilityState={{
                                 checked: choice.selected,
                                 disabled: unread || blocked !== null || busy,
                             }}
-                            accessibilityHint={blockedWords ?? undefined}
+                            accessibilityHint={blockedWords === null ? undefined : say(blockedWords)}
                             disabled={unread || blocked !== null || busy}
                             onPress={() => pick(choice.level)}
                             className={
@@ -140,9 +143,9 @@ function RoomMenu({ id }: { id: string }) {
                             }
                         >
                             <View className="min-w-0 flex-1 gap-0.5">
-                                <Text weight="medium">{choice.label}</Text>
+                                <Text weight="medium">{say(choice.label)}</Text>
                                 <Text variant="footnote" tone="muted">
-                                    {choice.note}
+                                    {say(choice.note)}
                                 </Text>
                             </View>
                             <View className="w-5">
@@ -153,17 +156,17 @@ function RoomMenu({ id }: { id: string }) {
                 </View>
                 {notice !== null || (unread && offline) ? (
                     <Text variant="footnote" tone="muted" testID="room-menu-notice">
-                        {notice ?? NOTIFY_OFFLINE}
+                        {say(notice ?? NOTIFY_OFFLINE)}
                     </Text>
                 ) : null}
                 {failed && unread ? (
                     <View className="items-start">
                         <Button
                             variant="ghost"
-                            label={NOTIFY_RETRY}
+                            label={say(NOTIFY_RETRY)}
                             onPress={readAgain}
                             disabled={blocked !== null || busy}
-                            accessibilityHint={blockedWords ?? undefined}
+                            accessibilityHint={blockedWords === null ? undefined : say(blockedWords)}
                             testID="room-menu-retry"
                         />
                     </View>
@@ -174,7 +177,7 @@ function RoomMenu({ id }: { id: string }) {
                     first
                     testID="room-menu-members"
                     icon="users"
-                    label={MEMBERS}
+                    label={say(MEMBERS)}
                     onPress={() => {
                         navigation.goBack();
                         navigation.navigate('RoomMembers', { id });
@@ -183,7 +186,7 @@ function RoomMenu({ id }: { id: string }) {
                 <MenuRow
                     testID="room-menu-browser"
                     icon="external-link"
-                    label={OPEN_IN_BROWSER}
+                    label={say(OPEN_IN_BROWSER_LINE)}
                     onPress={() => openLink(roomWebHref(id))}
                 />
             </View>

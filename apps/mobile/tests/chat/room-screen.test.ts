@@ -12,15 +12,18 @@ import type { Dot } from '@socio/shared/types';
 import { EMPTY_ROOM, emptyTranscriptLine } from '../../src/chat/chat-view';
 import type { PendingBubble } from '../../src/chat/composer';
 import { linkTarget } from '../../src/chat/markdown-links';
-import { MANAGE_ON_WEB, membersView, PERSON_TONES, presenceSaid, roomHeader } from '../../src/chat/room-people';
 import {
-    CANCEL_ARCHIVED,
-    CANCEL_DELIVERED,
-    CANCEL_FAILED,
-    CANCEL_NOT_DONE,
-    CANCEL_REFUSED,
-    CANCEL_ROOMS_OFF,
+    headerLabel,
+    MANAGE_ON_WEB,
+    membersView,
+    PERSON_TONES,
+    presenceSaid,
+    roomHeader,
+    statusSaid,
+} from '../../src/chat/room-people';
+import {
     cancelAnswer,
+    cancelLabel,
     MENTIONS_YOU,
     mentionsYou,
     cancelOthersQueued,
@@ -33,12 +36,13 @@ import {
     roomRows,
     roomRunningNote,
     shouldMarkRead,
+    SOCIO_BADGE,
     unwordedRuns,
 } from '../../src/chat/room-transcript';
 import { messageText } from '../../src/chat/transcript';
 import type { Line } from '../../src/i18n/words';
 import type { AuthedFetch } from '../../src/net/authed-fetch';
-import { en } from '../helpers/words';
+import { en, enView } from '../helpers/words';
 
 // The room screen's view models over the room seed's captured pages
 // (servers.mjs --capture: the seeded room's `/history` as Ada and as Ben).
@@ -102,7 +106,7 @@ const context = (me: string, patch: Partial<RoomContext> = {}): RoomContext => (
 const said = (rows: readonly RoomRow[]) =>
     rows.map((row) =>
         row.kind === 'user' || row.kind === 'reply'
-            ? `${row.kind} ${row.speaker?.kind}:${row.speaker?.name}`
+            ? `${row.kind} ${row.speaker?.kind}:${row.speaker === undefined ? '' : en(row.speaker.name)}`
             : row.kind === 'room-note'
               ? `${row.note} ${en(row.text)}`
               : row.kind,
@@ -184,9 +188,9 @@ describe('a room transcript from /history', () => {
         expect(rows.some((row) => row.kind === 'trace' && row.turn === null)).toBe(false);
         expect(said(rows).at(-1)).toBe('user person:Ben');
         // Two socios answer: the note can't name one until a reply streams.
-        expect(roomRunningNote(turn, context(ADA))).toBe('A socio is thinking…');
+        expect(en(roomRunningNote(turn, context(ADA)))).toBe('A socio is thinking…');
         const solo = context(ADA, { view: view({ socios: [view().socios[0]!] }) });
-        expect(roomRunningNote(turn, solo)).toBe('Sebas is thinking…');
+        expect(en(roomRunningNote(turn, solo))).toBe('Sebas is thinking…');
         expect(roomRunningNote(NO_LIVE_TURN, solo)).toBeNull();
     });
 
@@ -241,14 +245,17 @@ describe('the "@you" badge (CB-416, the web\'s MentionedYou)', () => {
         }
         // The reader's own message is "You", never marked.
         const own = mentioning(asBen, 'A: smoke context 2', [{ name: 'Ben', you: true }]);
-        expect(speakers(roomRows(own, NO_LIVE_TURN, context(BEN))).at(-1)).toEqual({ kind: 'you', name: 'You' });
+        expect(enView(speakers(roomRows(own, NO_LIVE_TURN, context(BEN))).at(-1))).toEqual({
+            kind: 'you',
+            name: 'You',
+        });
     });
 
     it('shows beside the name in the speaker line, said as "mentions you"', () => {
         const parts = readFileSync(new URL('../../src/screens/room-parts.tsx', import.meta.url), 'utf8');
         expect(parts).toContain("speaker.kind === 'person' && speaker.mentionsYou === true ? <MentionedYou /> : null");
-        expect(parts).toContain('accessibilityLabel={MENTIONS_YOU}');
-        expect(MENTIONS_YOU).toBe('mentions you');
+        expect(parts).toContain('accessibilityLabel={say(MENTIONS_YOU)}');
+        expect(en(MENTIONS_YOU)).toBe('mentions you');
     });
 });
 
@@ -265,24 +272,26 @@ describe("the room's header and Members sheet", () => {
             ],
             me: ADA,
         });
-        expect(header.status).toBe('Room · 2 people · Sebas, Manny answer · you’re an admin');
+        expect(statusSaid(header, en)).toBe('Room · 2 people · Sebas, Manny answer · you’re an admin');
         expect(header.socios.map((socio) => socio.name)).toEqual(['Sebas', 'Manny']);
-        expect(header.presence).toBe('Ben is here');
+        expect(en(header.presence)).toBe('Ben is here');
         expect(header.here).toHaveLength(1);
-        expect(header.label).toBe(
+        expect(headerLabel(header, en)).toBe(
             'A: launch room. Room · 2 people · Sebas, Manny answer · you’re an admin. Ben is here',
         );
-        expect(presenceSaid(['Ana', 'Bo', 'Cy', 'Di'])).toBe('Ana, Bo and 2 others are here');
-        expect(presenceSaid([])).toBe('');
+        expect(en(presenceSaid(['Ana', 'Bo', 'Cy', 'Di']))).toBe('Ana, Bo and 2 others are here');
+        expect(en(presenceSaid(['Ana', 'Bo', 'Cy']))).toBe('Ana, Bo and 1 other are here');
+        expect(en(presenceSaid(['Ana', 'Bo']))).toBe('Ana and Bo are here');
+        expect(presenceSaid([])).toBeNull();
     });
 
     it('lists the people, then the socios, and manages them on the web through useOpenLink', () => {
         const members = membersView('room 1', view(), dots, ADA);
-        expect(members.people.map((row) => [row.name, row.detail])).toEqual([
+        expect(members.people.map((row) => [en(row.name), en(row.detail)])).toEqual([
             ['Ada (you)', 'Admin'],
             ['Ben', null],
         ]);
-        expect(members.socios.map((row) => [row.name, row.detail])).toEqual([
+        expect(members.socios.map((row) => [en(row.name), en(row.detail)])).toEqual([
             ['Sebas', 'Lead'],
             ['Manny', null],
         ]);
@@ -312,10 +321,11 @@ describe('pending messages and read marks in a room', () => {
             120_000,
             true,
         );
-        expect(others.map((bubble) => bubble.caption)).toEqual([
+        expect(others.map((bubble) => en(bubble.caption))).toEqual([
             'Ben · Queued · written 2 min ago',
-            'Cy · Can’t send now',
+            'Cy · Can’t send now · 1 file',
         ]);
+        expect(en(cancelLabel(others[0]!))).toBe('Cancel Ben’s message');
     });
 
     it("leaves out a queued message the live turn holds, delivered before the queue's next read", () => {
@@ -371,13 +381,31 @@ describe('pending messages and read marks in a room', () => {
 
     it('reads the queue again after any answer, says why it was too late or refused, and blames the connection only for none', () => {
         expect(cancelAnswer('done')).toEqual({ notice: null, refresh: true });
-        expect(cancelAnswer('delivered')).toEqual({ notice: CANCEL_DELIVERED, refresh: true });
-        expect(cancelAnswer('refused')).toEqual({ notice: CANCEL_REFUSED, refresh: true });
-        expect(cancelAnswer('archived')).toEqual({ notice: CANCEL_ARCHIVED, refresh: true });
-        expect(cancelAnswer('rooms-off')).toEqual({ notice: CANCEL_ROOMS_OFF, refresh: true });
+        expect(enView(cancelAnswer('delivered'))).toEqual({
+            notice: 'Too late to cancel: it has gone to the room’s socio.',
+            refresh: true,
+        });
+        expect(enView(cancelAnswer('refused'))).toEqual({
+            notice: 'Couldn’t cancel it: only the room’s admins can.',
+            refresh: true,
+        });
+        expect(enView(cancelAnswer('archived'))).toEqual({
+            notice: 'Couldn’t cancel it: this room is archived.',
+            refresh: true,
+        });
+        expect(enView(cancelAnswer('rooms-off'))).toEqual({
+            notice: 'Couldn’t cancel it: rooms are off in this workspace.',
+            refresh: true,
+        });
         // A 5xx reads the queue again and doesn't blame the connection.
-        expect(cancelAnswer('failed')).toEqual({ notice: CANCEL_NOT_DONE, refresh: true });
-        expect(cancelAnswer('offline')).toEqual({ notice: CANCEL_FAILED, refresh: false });
+        expect(enView(cancelAnswer('failed'))).toEqual({
+            notice: 'Couldn’t cancel it. Try again in a moment.',
+            refresh: true,
+        });
+        expect(enView(cancelAnswer('offline'))).toEqual({
+            notice: 'Couldn’t cancel it. Check your connection and try again.',
+            refresh: false,
+        });
     });
 
     it('marks read while the newest run is on screen and the app is active, never backwards', () => {
@@ -444,7 +472,7 @@ describe('the room as the web shows it', () => {
 
     it("marks a socio's name with the web's small socio badge", () => {
         const parts = source('room-parts.tsx');
-        expect(parts).toContain("export const SOCIO_BADGE = 'socio';");
+        expect(en(SOCIO_BADGE)).toBe('socio');
         expect(parts).toMatch(
             /speaker\.kind === 'socio' \? \(\s*<View className="rounded-sm border border-border px-1"/,
         );

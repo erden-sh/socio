@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { ScheduleView } from '@socio/shared/schedule-types';
 import type { Task } from '@socio/shared/types';
 
+import { APPROVALS_INTRO } from '../../src/shell/approvals';
 import {
     ACTIVITY_HEADING,
     activityRows,
@@ -17,6 +18,7 @@ import {
     scheduleSocioOptions,
     taskStatusTone,
 } from '../../src/shell/schedules';
+import { en } from '../helpers/words';
 
 // Batch A of the 2026-11-18 parity audit (CB-401): the module pages' big
 // titles beside their tone tiles through PageHeader, the neutral tabs and
@@ -28,7 +30,7 @@ const read = (file: string) => readFileSync(new URL(`../../src/screens/${file}`,
 
 describe('the module pages’ headers (CB-420)', () => {
     const HEADINGS: readonly (readonly [string, string, string])[] = [
-        ['approvals.tsx', 'approvals-heading', 'MODULE.title'],
+        ['approvals.tsx', 'approvals-heading', 'say(moduleTitleLine(MODULE))'],
         ['memories.tsx', 'memories-heading', 'MODULE.title'],
         ['learning.tsx', 'learning-heading', 'moduleTitle(MODULE, admin)'],
         ['activity.tsx', 'activity-heading', 'ACTIVITY_TITLE'],
@@ -59,7 +61,7 @@ describe('the module pages’ headers (CB-420)', () => {
     it('gives each page the web’s words', () => {
         expect(ACTIVITY_HEADING).toBe('A little follow-through.');
         expect(read('learning.tsx')).toContain("(admin ? 'What your socios are learning.' : 'Skills.')");
-        expect(read('approvals.tsx')).toMatch(/APPROVALS_INTRO =\s*'Actions with side effects wait for you:/);
+        expect(en(APPROVALS_INTRO)).toMatch(/^Actions with side effects wait for you:/);
     });
 });
 
