@@ -85,13 +85,21 @@ class Filler {
     }
 
     /**
-     * `node` with its slots filled. `inValue`: inside a filter condition's
-     * `value`, the only place besides a window a parameter may stand.
+     * `node` with its slots filled. `inValue`: `node` is a filter
+     * condition's `value` or an item of its list, the only places besides a
+     * window a parameter may stand. Never inside a token there
+     * (`{ relative, count, unit }`): a parameter there would make shapes
+     * the save never checked.
      */
     fill(node: unknown, path: Path, key: string | number | undefined, inValue = false): unknown {
         if (Array.isArray(node)) {
             return node.flatMap((item, i) => {
-                const value = this.fill(item, [...path, i], key === 'windows' ? 'window' : i, inValue);
+                const value = this.fill(
+                    item,
+                    [...path, i],
+                    key === 'windows' ? 'window' : i,
+                    inValue && key === 'value',
+                );
                 // A list parameter inside a list (`is_any_of: [{ $param }]`) is its items.
                 return inValue && isParam(item) && Array.isArray(value) ? value : [value];
             });
@@ -120,7 +128,7 @@ class Filler {
         }
         if (isObject(node)) {
             return Object.fromEntries(
-                Object.entries(node).map(([k, v]) => [k, this.fill(v, [...path, k], k, inValue || k === 'value')]),
+                Object.entries(node).map(([k, v]) => [k, this.fill(v, [...path, k], k, k === 'value')]),
             );
         }
         return node;

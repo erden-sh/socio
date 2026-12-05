@@ -67,7 +67,10 @@ export const DASHBOARD_LIMITS = {
 /** A name in a definition (a block, source, parameter or check): letters, digits and `_`. */
 export const dashboardName = z
     .string()
-    .regex(SPEC_NAME, 'Use letters, digits and _ (up to 63, starting with a letter or _).');
+    .regex(SPEC_NAME, 'Use letters, digits and _ (up to 63, starting with a letter or _).')
+    // A name a plain object already answers (`__proto__`, `constructor`, `toString`) would be
+    // dropped or misread by the records that carry values by name, from request bodies on.
+    .refine((name) => !(name in Object.prototype), 'This name is reserved: choose another.');
 const title = z.string().trim().min(1).max(DASHBOARD_LIMITS.title);
 const description = z.string().max(DASHBOARD_LIMITS.description);
 const markdown = z.string().max(DASHBOARD_LIMITS.markdown);

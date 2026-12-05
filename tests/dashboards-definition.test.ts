@@ -275,6 +275,55 @@ describe('hostile definitions', () => {
                     }),
             ),
         ).toEqual([]);
+        // Never inside a token a value holds: its shape would change with the viewer's choice.
+        const inToken = problemsAfter((d) => {
+            d.parameters.push({
+                name: 'unit',
+                label: 'Unit',
+                kind: 'choice',
+                choices: [
+                    { value: 'month', label: 'Month' },
+                    { value: 'fortnight', label: 'Fortnight' },
+                ],
+                default: 'month',
+            });
+            d.blocks.by_region.query.filter = {
+                field: 'placed_on',
+                op: 'after',
+                value: { relative: 'past', count: 1, unit: { $param: 'unit' } },
+            };
+        });
+        expect(inToken).toContainEqual({
+            path: '$.blocks.by_region.query.filter.value.unit',
+            message: 'A parameter fills a filter value or a window; to pick a field or measure, use a $switch.',
+        });
+        // Nor inside an item of a list value.
+        expect(
+            problemsAfter(
+                (d) =>
+                    (d.blocks.by_region.query.filter = {
+                        field: 'placed_on',
+                        op: 'is_any_of',
+                        value: [{ relative: 'past', count: { $param: 'channel' }, unit: 'month' }],
+                    }),
+            ).map((p) => p.path),
+        ).toContain('$.blocks.by_region.query.filter.value[0].count');
+    });
+
+    it('reserve the names a plain object already has', () => {
+        for (const name of ['__proto__', 'constructor', 'toString']) {
+            const problems = problemsAfter((d) =>
+                Object.defineProperty(d.parameters, d.parameters.length, {
+                    value: { ...d.parameters[0], name },
+                    enumerable: true,
+                    writable: true,
+                    configurable: true,
+                }),
+            );
+            expect(problems.map((p) => p.message)).toContain('This name is reserved: choose another.');
+        }
+        // So a request can't carry a value the record schema would drop.
+        expect(dashboardRunBody.safeParse(JSON.parse('{"params":{"__proto__":"store"}}')).data?.params).toEqual({});
     });
 
     it('report deep nesting as a problem instead of overflowing the stack', () => {
@@ -297,7 +346,7 @@ describe('hostile definitions', () => {
 
     it('never take a prototype key for a block, check or case', () => {
         expect(problemsAfter((d) => d.layout.rows[1].blocks.push('constructor')).map((p) => p.message)).toEqual([
-            'There is no block "constructor".',
+            'This name is reserved: choose another.',
         ]);
         const proto = JSON.parse(
             JSON.stringify(salesDashboard)
@@ -319,7 +368,7 @@ describe('hostile definitions', () => {
                     }),
             ).map((p) => p.path),
         ).toEqual(['$.blocks.by_month.query.time.field.cases.constructor']);
-        // A parameter named like a prototype member takes its default, not Object's.
+        // A parameter named like a prototype member (refused at save) still takes its default, not Object's.
         const def = sales();
         def.parameters!.push({
             name: 'constructor',
