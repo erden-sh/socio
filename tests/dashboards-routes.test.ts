@@ -3,7 +3,8 @@
  * `dashboards` flag. Personal and Space dashboards, drafts and
  * publishing, saves by version with `409 dashboards.conflict`, the
  * history, each person's state, the ETag refresh, and every save checked
- * against the sources' live fields as the person saving.
+ * against the sources' live fields as the person saving; and (12c)
+ * running it as the viewer, a table row's detail included.
  */
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -86,10 +87,22 @@ async function fixture(flags: Record<string, boolean> = { dashboards: true }) {
         }),
     });
     expect(made.status).toBe(200);
+    /** Rows into `payments`, as the socio. */
+    const seed = async (rows: Array<Record<string, unknown>>) => {
+        const answer = await app.request(
+            'http://company-brain-app:4310/api/data/datasets/scratch/tables/payments/rows',
+            {
+                method: 'POST',
+                headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ rows }),
+            },
+        );
+        expect(answer.status).toBe(200);
+    };
     const alice = await as('alice');
     const datasets = (await (await alice('/data/datasets')).json()) as DatasetView[];
     const dataset = datasets.find((d) => d.kind === 'scratch')!;
-    return { alice, bob: await as('bob'), dataset, spaceId: dot.spaceId!, db: workspace.db };
+    return { alice, bob: await as('bob'), dataset, spaceId: dot.spaceId!, db: workspace.db, seed };
 }
 
 const json = async <T>(response: Response | Promise<Response>, status = 200): Promise<T> => {
@@ -477,4 +490,232 @@ it('keeps the open rows of the tables a state save doesn’t name, and closes th
     await put({ by_kind: ['["a"]'] });
     expect((await put({ again: ['["b"]'] })).open).toEqual({ by_kind: ['["a"]'], again: ['["b"]'] });
     expect((await put({ by_kind: [] })).open).toEqual({ again: ['["b"]'] });
+});
+
+// Runs (build step 12c) -------------------------------------------------------
+
+const YEAR = new Date().getUTCFullYear();
+const PAYMENTS = [
+    { id: 'p1', amount: 10, kind: 'card', paid_on: `${YEAR}-01-10` },
+    { id: 'p2', amount: 20, kind: 'card', paid_on: `${YEAR}-01-11` },
+    { id: 'p3', amount: 5, kind: 'cash', paid_on: `${YEAR}-01-12` },
+    { id: 'p4', amount: 7, kind: 'card', paid_on: `${YEAR - 1}-01-10` },
+    { id: 'p5', amount: 3, kind: 'check', paid_on: `${YEAR - 1}-01-10` },
+    { id: 'p6', amount: 4, kind: null, paid_on: `${YEAR}-01-13` },
+];
+
+/** The payments dashboard with a chart sharing the table's query, and two checks. */
+const runnable = (datasetId: string) => {
+    const d = definitionOf(datasetId, {
+        checks: [
+            {
+                name: 'sums_match',
+                label: 'Sums match',
+                compare: {
+                    left: { source: 'payments', measure: { op: 'sum', field: 'amount' } },
+                    right: {
+                        source: 'payments',
+                        measure: { op: 'sum', field: 'amount' },
+                        filter: { field: 'amount', op: 'gt', value: 4 },
+                    },
+                    tolerance: { abs: 1 },
+                },
+            },
+            {
+                name: 'every_kind',
+                label: 'Every payment has a kind',
+                count: { source: 'payments', where: { field: 'kind', op: 'is_empty' }, expect: 'zero' },
+            },
+        ],
+    });
+    d.layout.rows.push({ blocks: ['chart', 'status'] });
+    Object.assign(d.blocks, {
+        chart: {
+            type: 'bar',
+            title: 'By kind',
+            query: { block: 'by_kind' },
+            x: 'kind',
+            xLabel: 'Kind',
+            series: [{ column: 'total', label: 'Total' }],
+        },
+        status: { type: 'status', title: 'Checks', checks: ['every_kind'] },
+    });
+    return d;
+};
+
+type Run = import('@socio/shared/dashboards/api').DashboardRunResponse;
+type Detail = import('@socio/shared/dashboards/api').DashboardDetailResponse;
+const valuesOf = (answer: Run['blocks'][string] | undefined) =>
+    answer?.status === 'ok' ? answer.result.rows.map((r) => r.values) : answer;
+
+it('runs each block and check as the viewer, a shared query once', async () => {
+    const f = await fixture();
+    await f.seed(PAYMENTS);
+    const made = await json<DashboardResponse>(
+        f.alice('/dashboards', 'POST', { definition: runnable(f.dataset.id) }),
+        201,
+    );
+    const id = made.dashboard.id;
+    const run = await json<Run>(f.alice(`/dashboards/${id}/run`, 'POST', {}));
+    expect(run).toMatchObject({ schema: 1, version: 1, params: { measure: 'amount' } });
+    expect(typeof run.timeZone).toBe('string');
+    expect(valuesOf(run.blocks.kpis)).toEqual([{ total: 6 }]);
+    const byKind = valuesOf(run.blocks.by_kind) as Array<Record<string, unknown>>;
+    expect(byKind).toEqual(
+        expect.arrayContaining([
+            { kind: 'card', total: 37 },
+            { kind: 'cash', total: 5 },
+            { kind: 'check', total: 3 },
+            { kind: null, total: 4 },
+        ]),
+    );
+    // The chart reads the table's query: the same answer.
+    expect(run.blocks.chart).toEqual(run.blocks.by_kind);
+    // Blocks without a query have no answer.
+    expect(run.blocks.status).toBeUndefined();
+    expect(run.checks.map((c) => [c.name, c.status])).toEqual([
+        ['sums_match', 'fail'],
+        ['every_kind', 'fail'],
+    ]);
+    expect(run.checks[0]).toMatchObject({ left: 49, right: 42, difference: 7, tolerance: 1 });
+    expect(run.checks[1]).toMatchObject({ rows: 6, unmatched: 1 });
+
+    // A switch's value from the request, then remembered values under it.
+    const counted = await json<Run>(f.alice(`/dashboards/${id}/run`, 'POST', { params: { measure: 'id' } }));
+    expect(counted.params).toEqual({ measure: 'id' });
+    await json(f.alice(`/dashboards/${id}/state`, 'PUT', { params: { measure: 'id' } }));
+    expect((await json<Run>(f.alice(`/dashboards/${id}/run`, 'POST', {}))).params).toEqual({ measure: 'id' });
+
+    // Only some blocks: those, what they read, and the checks they show.
+    const some = await json<Run>(f.alice(`/dashboards/${id}/run`, 'POST', { blocks: ['chart', 'status'] }));
+    expect(Object.keys(some.blocks).sort()).toEqual(['by_kind', 'chart']);
+    expect(some.checks.map((c) => c.name)).toEqual(['every_kind']);
+    expect(
+        (await json<{ code: string }>(f.alice(`/dashboards/${id}/run`, 'POST', { blocks: ['nope'] }), 400)).code,
+    ).toBe('dashboards.unknown_block');
+    expect((await json<{ code: string }>(f.alice(`/dashboards/${id}/run`, 'POST', { at: 1 }), 400)).code).toBe(
+        'dashboards.bad_request',
+    );
+    // Bob can't see Alice's personal dashboard, so can't run it.
+    expect((await json<{ code: string }>(f.bob(`/dashboards/${id}/run`, 'POST', {}), 404)).code).toBe(
+        'dashboards.not_found',
+    );
+});
+
+it('answers no_access for a source the viewer can’t read, and leaves its checks unknown', async () => {
+    const f = await fixture();
+    await f.seed(PAYMENTS);
+    const made = await json<DashboardResponse>(
+        f.alice('/dashboards', 'POST', { spaceId: f.spaceId, definition: runnable(f.dataset.id) }),
+        201,
+    );
+    const id = made.dashboard.id;
+    await json(f.alice(`/dashboards/${id}/publish`, 'POST'));
+    // Bob reads the Space but not Alice's scratch: seeing the dashboard never grants its data.
+    const run = await json<Run>(f.bob(`/dashboards/${id}/run`, 'POST', {}));
+    expect(run.blocks.kpis).toEqual({ status: 'no_access', source: 'payments' });
+    expect(run.blocks.by_kind).toEqual({ status: 'no_access', source: 'payments' });
+    expect(run.checks.map((c) => [c.name, c.status])).toEqual([
+        ['sums_match', 'unknown'],
+        ['every_kind', 'unknown'],
+    ]);
+    expect(run.checks[0]!.reason).toContain('payments');
+    const detail = await json<Detail>(f.bob(`/dashboards/${id}/detail`, 'POST', { block: 'by_kind', row: '["card"]' }));
+    expect(detail.answer).toEqual({ status: 'no_access', source: 'payments' });
+});
+
+it('runs a window with its comparison windows as two specs, merged into one result', async () => {
+    const f = await fixture();
+    await f.seed(PAYMENTS);
+    const d = runnable(f.dataset.id);
+    Object.assign(d.blocks.by_kind.query, {
+        time: { field: 'paid_on' },
+        window: 'ytd',
+        windows: ['previous_year'],
+    });
+    const made = await json<DashboardResponse>(f.alice('/dashboards', 'POST', { definition: d }), 201);
+    const run = await json<Run>(f.alice(`/dashboards/${made.dashboard.id}/run`, 'POST', {}));
+    const answer = run.blocks.by_kind;
+    expect(answer?.status).toBe('ok');
+    if (answer?.status !== 'ok') {
+        return;
+    }
+    expect(answer.result.columns.map((c) => c.name)).toEqual(['kind', 'total', 'total:previous_year']);
+    expect(answer.result.window?.label).toBeDefined();
+    expect(answer.result.windows?.map((w) => w.label)).toEqual(['previous_year']);
+    const byKind = Object.fromEntries(answer.result.rows.map((r) => [String(r.values.kind), r.values]));
+    expect(byKind.card).toEqual({ kind: 'card', total: 30, 'total:previous_year': 7 });
+    expect(byKind.cash).toEqual({ kind: 'cash', total: 5, 'total:previous_year': null });
+    // A group only the comparison has is kept, its window's figure empty.
+    expect(byKind.check).toEqual({ kind: 'check', total: null, 'total:previous_year': 3 });
+});
+
+it('answers a table row’s detail: its detail query narrowed to the row', async () => {
+    const f = await fixture();
+    await f.seed(PAYMENTS);
+    const made = await json<DashboardResponse>(
+        f.alice('/dashboards', 'POST', { definition: runnable(f.dataset.id) }),
+        201,
+    );
+    const id = made.dashboard.id;
+    const detail = await json<Detail>(
+        f.alice(`/dashboards/${id}/detail`, 'POST', { block: 'by_kind', row: '["card"]' }),
+    );
+    expect(detail.version).toBe(1);
+    expect(valuesOf(detail.answer)).toEqual(
+        expect.arrayContaining([
+            { id: 'p1', total: 10 },
+            { id: 'p2', total: 20 },
+            { id: 'p4', total: 7 },
+        ]),
+    );
+    expect((valuesOf(detail.answer) as unknown[]).length).toBe(3);
+    // The row with no kind narrows to an empty kind.
+    const none = await json<Detail>(f.alice(`/dashboards/${id}/detail`, 'POST', { block: 'by_kind', row: '[null]' }));
+    expect(valuesOf(none.answer)).toEqual([{ id: 'p6', total: 4 }]);
+    const refused = async (body: unknown, status: number) =>
+        (await json<{ code: string }>(f.alice(`/dashboards/${id}/detail`, 'POST', body), status)).code;
+    expect(await refused({ block: 'by_kind', row: '["gold"]' }, 404)).toBe('dashboards.row_not_found');
+    expect(await refused({ block: 'kpis', row: '["card"]' }, 400)).toBe('dashboards.no_detail');
+    expect(await refused({ block: 'nope', row: '["card"]' }, 400)).toBe('dashboards.unknown_block');
+    expect(await refused({ block: 'by_kind' }, 400)).toBe('dashboards.bad_request');
+});
+
+it('matches a bucketed window’s rows to its comparisons by their place in the window', async () => {
+    const f = await fixture();
+    await f.seed(PAYMENTS);
+    const d = runnable(f.dataset.id);
+    Object.assign(d.blocks.by_kind.query, {
+        groupBy: [],
+        time: { field: 'paid_on', bucket: 'month' },
+        window: 'ytd',
+        windows: ['previous_year'],
+    });
+    d.blocks.by_kind.label = { column: 'paid_on', label: 'Month' };
+    const made = await json<DashboardResponse>(f.alice('/dashboards', 'POST', { definition: d }), 201);
+    const run = await json<Run>(f.alice(`/dashboards/${made.dashboard.id}/run`, 'POST', { blocks: ['by_kind'] }));
+    const answer = run.blocks.by_kind;
+    expect(answer?.status).toBe('ok');
+    if (answer?.status !== 'ok') {
+        return;
+    }
+    expect(answer.result.columns.map((c) => [c.name, c.role])).toEqual([
+        ['paid_on', 'time'],
+        ['total', 'measure'],
+        ['period', 'period'],
+        ['paid_on:previous_year', 'time'],
+        ['total:previous_year', 'measure'],
+    ]);
+    const january = answer.result.rows.find((r) => r.values.paid_on === `${YEAR}-01-01`);
+    expect(january?.values).toEqual({
+        paid_on: `${YEAR}-01-01`,
+        total: 39,
+        period: 1,
+        'paid_on:previous_year': `${YEAR - 1}-01-01`,
+        'total:previous_year': 10,
+    });
+    // Every month of either window, once.
+    expect(answer.result.rows).toHaveLength(12);
+    const february = answer.result.rows.find((r) => r.values.paid_on === `${YEAR}-02-01`);
+    expect(february?.values).toMatchObject({ period: 2, 'paid_on:previous_year': `${YEAR - 1}-02-01` });
 });

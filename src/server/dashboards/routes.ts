@@ -14,6 +14,8 @@ import type { AppEnv } from '@socio/foundation/http/app-env';
 import {
     createDashboardBody,
     DASHBOARD_ROUTE_CODES,
+    dashboardDetailBody,
+    dashboardRunBody,
     dashboardStateBody,
     updateDashboardBody,
     validateDashboardBody,
@@ -115,6 +117,16 @@ export function dashboardRoutes(service: Dashboards, flags: FlagGate) {
         '/dashboards/:id/state',
         limit,
         answer(async (c, userId) => service.saveState(userId, c.req.param('id')!, await body(c, dashboardStateBody))),
+    );
+    app.post(
+        '/dashboards/:id/run',
+        limit,
+        answer(async (c, userId) => service.run(userId, c.req.param('id')!, await body(c, dashboardRunBody))),
+    );
+    app.post(
+        '/dashboards/:id/detail',
+        limit,
+        answer(async (c, userId) => service.detail(userId, c.req.param('id')!, await body(c, dashboardDetailBody))),
     );
     return app;
 }

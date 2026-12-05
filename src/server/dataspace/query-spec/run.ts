@@ -116,6 +116,21 @@ export function withParams(spec: unknown, params: Record<string, FilterValue> | 
     return params ? walk(spec, 0) : spec;
 }
 
+/**
+ * The data space's one runner, shared by `POST /api/data/specs/run` and
+ * the features that run specs of their own (dashboards, `DataSpecs.run`),
+ * so a person has one cache and one rate whichever surface asks.
+ */
+const runners = new WeakMap<SpecRunSources, SpecRunner>();
+export function sharedSpecRunner(sources: SpecRunSources): SpecRunner {
+    let runner = runners.get(sources);
+    if (!runner) {
+        runner = new SpecRunner(sources);
+        runners.set(sources, runner);
+    }
+    return runner;
+}
+
 export class SpecRunner {
     private cache = new Map<string, Entry>();
     private running = new Map<string, Promise<Entry>>();
@@ -139,6 +154,11 @@ export class SpecRunner {
         this.maxEntries = options.maxEntries ?? 200;
         this.maxBytes = options.maxBytes ?? 16 * 1024 * 1024;
         this.now = options.now ?? Date.now;
+    }
+
+    /** Where each query's timings go (Operations), when the routes that record them are built. */
+    reportTo(onQuery: NonNullable<SpecRunOptions['onQuery']>) {
+        this.options.onQuery = onQuery;
     }
 
     /** The answer, or the spec's problems. Throws the data space's errors (404, 429, 504 …). */

@@ -26,6 +26,7 @@ import { Audit, Conversations, People, Socios, Spaces } from '../workspace/contr
 
 import { Data, DataConfig, DataSpecs, DataspaceViews, type DataLimits, type DataSettings } from './contract.js';
 import { dataspaceViews } from './data-views.js';
+import { sharedSpecRunner } from './query-spec/run.js';
 import { validateSpec } from './query-spec/validate.js';
 import { DataSpace, type DataSpaceOptions } from './space.js';
 import { DataSpaceInstance } from './tags.js';
@@ -140,7 +141,10 @@ export const DataSpecsLive = Layer.effect(
     DataSpecs,
     Effect.gen(function* () {
         const space = yield* DataSpaceInstance;
-        return { validate: (userId, body) => validateSpec(space, userId, body) };
+        return {
+            validate: (userId, body) => validateSpec(space, userId, body),
+            run: (userId, body, surface, at) => sharedSpecRunner(space).run(userId, body, surface, 'person', at),
+        };
     }),
 );
 

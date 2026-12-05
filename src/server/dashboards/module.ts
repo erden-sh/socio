@@ -1,8 +1,11 @@
 import { sqliteData } from '@socio/data/open';
+import { operationsSettingsView } from '@socio/foundation/operations/settings-view';
 
 import { DataSpecs } from '../dataspace/contract.js';
 import { Flags } from '../flags/contract.js';
 import type { ServerModule } from '../modules/contract.js';
+import { OperationsConfig } from '../operations/contract.js';
+import { WorkspaceSettings } from '../settings/contract.js';
 import { Spaces } from '../workspace/contract.js';
 
 import { SqliteDashboards } from './infra/sqlite/dashboards.js';
@@ -13,8 +16,8 @@ import { Dashboards } from './service.js';
 /**
  * Dashboards (CB-452, build step 12): their tables and `/api/dashboards`,
  * behind the `dashboards` flag. The Spaces' access and the data space's
- * spec checks come from the app's services when the routes are built;
- * running blocks (12c) and the web's Dashboards section (12d) come next.
+ * spec runner come from the app's services when the routes are built;
+ * the web's Dashboards section (12d) comes next.
  */
 export const dashboardsModule: ServerModule = {
     ...dashboardsSchema,
@@ -28,6 +31,11 @@ export const dashboardsModule: ServerModule = {
                 editsSpace: (userId, spaceId) => spaces.editsSpace(userId, spaceId),
             },
             specs: services.get(DataSpecs),
+            workspaceTimeZone: () =>
+                operationsSettingsView(
+                    services.get(WorkspaceSettings).settings(),
+                    services.get(OperationsConfig).operations,
+                ).timeZone,
         });
         return dashboardRoutes(service, services.get(Flags));
     },

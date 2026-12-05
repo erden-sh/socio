@@ -1,0 +1,242 @@
+/**
+ * Running a dashboard (CB-452, build step 12c), over a stand-in spec
+ * runner: what each failure answers, which queries run (a shared one
+ * once, only what the asked blocks need), and how a window's answer and
+ * its comparisons' become one result.
+ */
+import { expect, it } from 'vitest';
+
+import { DataError } from '@socio/foundation/dataspace/data-error';
+import { checkDashboardDefinition, type DashboardDefinition } from '@socio/shared/dashboards/definition';
+import type { SpecResult, SpecRunBody } from '@socio/shared/dataset-query/result';
+
+import { DashboardRuns, mergeResults, needed, rowConditions } from '../src/server/dashboards/runs.js';
+
+const ctx = { workspaceTimeZone: 'UTC' };
+const how = { fresh: false, at: 1_000 };
+
+const result = (columns: Array<[string, SpecResult['columns'][number]['role']]>, rows: object[]): SpecResult => ({
+    engine: 'sqlite',
+    columns: columns.map(([name, role]) => ({ name, role, kind: role === 'measure' ? 'number' : 'text' })),
+    rows: rows.map((values) => ({ values: values as SpecResult['rows'][number]['values'] })),
+    totals: null,
+    truncated: false,
+    timeZone: 'UTC',
+    today: '2026-12-05',
+    sourceRange: { from: '2026-01-01', to: '2026-12-05' },
+    at: 5,
+    cached: false,
+});
+
+const definition = (extra: Record<string, unknown> = {}): DashboardDefinition => {
+    const def = {
+        schema: 1,
+        title: 'Sales',
+        sources: {
+            orders: { dataset: 'ds_1', table: 'orders' },
+            ledger: { plugin: 'acme', source: 'ledger' },
+        },
+        layout: { rows: [{ blocks: ['kpis', 'by_region', 'chart'] }, { blocks: ['ledger', 'note'] }] },
+        blocks: {
+            kpis: {
+                type: 'tiles',
+                title: 'Totals',
+                query: { source: 'orders', measures: [{ name: 'net', op: 'sum', field: 'amount' }] },
+                tiles: [{ measure: 'net', label: 'Net' }],
+            },
+            by_region: {
+                type: 'table',
+                title: 'By region',
+                query: {
+                    source: 'orders',
+                    groupBy: [{ field: 'region' }],
+                    measures: [{ name: 'net', op: 'sum', field: 'amount' }],
+                },
+                label: { column: 'region', label: 'Region' },
+                columns: [{ column: 'net', label: 'Net' }],
+            },
+            chart: {
+                type: 'bar',
+                title: 'By region',
+                query: { block: 'by_region' },
+                x: 'region',
+                xLabel: 'Region',
+                series: [{ column: 'net', label: 'Net' }],
+            },
+            ledger: {
+                type: 'tiles',
+                title: 'Ledger',
+                query: { source: 'ledger', measures: [{ name: 'net', op: 'sum', field: 'amount' }] },
+                tiles: [{ measure: 'net', label: 'Net' }],
+            },
+            note: { type: 'text', title: 'Note', markdown: 'Net is {{ tile.kpis.net }}; {{ check.matches.left }}.' },
+        },
+        checks: [
+            {
+                name: 'matches',
+                label: 'Matches',
+                compare: {
+                    left: { source: 'orders', measure: { op: 'sum', field: 'amount' } },
+                    right: { source: 'ledger', measure: { op: 'sum', field: 'amount' } },
+                },
+            },
+        ],
+        ...extra,
+    };
+    const checked = checkDashboardDefinition(def);
+    expect(checked.problems).toEqual([]);
+    if (!checked.ok) {
+        throw new Error('The definition has problems.');
+    }
+    return checked.definition;
+};
+
+/** A runner answering by the spec's first measure's name, recording each spec it ran. */
+const runner = (answer: (body: SpecRunBody) => Promise<SpecResult | { ok: false; problems: [] }>) => {
+    const ran: SpecRunBody[] = [];
+    return {
+        ran,
+        runs: new DashboardRuns({
+            specs: {
+                run: (_userId, body, surface, at) => {
+                    expect([surface, at]).toEqual(['dashboard', how.at]);
+                    ran.push(body);
+                    return answer(body);
+                },
+            },
+        }),
+    };
+};
+
+it('runs a shared query once, and answers a plugin source as unavailable without running it', async () => {
+    const { ran, runs } = runner(async (body) => {
+        const spec = body.spec as { groupBy?: unknown[]; measures: Array<{ name: string }> };
+        return spec.groupBy
+            ? result(
+                  [
+                      ['region', 'group'],
+                      ['net', 'measure'],
+                  ],
+                  [{ region: 'West', net: 3 }],
+              )
+            : result([[spec.measures[0]!.name, 'measure']], [{ [spec.measures[0]!.name]: 7 }]);
+    });
+    const answer = await runs.run('ada', definition(), {}, ctx, how);
+    expect(Object.keys(answer.blocks).sort()).toEqual(['by_region', 'chart', 'kpis', 'ledger']);
+    expect(answer.blocks.chart).toBe(answer.blocks.by_region);
+    expect(answer.blocks.ledger).toMatchObject({ status: 'error', code: 'dashboards.source_unavailable' });
+    // kpis, by_region (once for the chart too) and the check's readable side.
+    expect(ran).toHaveLength(3);
+    expect(answer.checks).toEqual([
+        expect.objectContaining({ name: 'matches', status: 'unknown', left: 7, right: null, at: how.at }),
+    ]);
+    expect(answer.checks[0]!.reason).toBe('Plugin data sources aren’t available yet.');
+});
+
+it('answers each failure with its code, and a source the viewer can’t read as no_access', async () => {
+    const failures: Array<[unknown, unknown]> = [
+        [
+            new DataError('No such dataset.', 404, 'dataspace.dataset_not_found'),
+            { status: 'no_access', source: 'orders' },
+        ],
+        [new DataError('Not yours.', 403, 'dataspace.forbidden'), { status: 'no_access', source: 'orders' }],
+        [
+            new DataError('Too many.', 429, 'dataspace.query_rate_limited'),
+            { status: 'error', code: 'dataspace.query_rate_limited', message: 'Too many.' },
+        ],
+        [
+            new DataError('Slow.', 504, 'dataspace.query_timeout'),
+            { status: 'error', code: 'dataspace.query_timeout', message: 'Slow.' },
+        ],
+        // A data space code a dashboard doesn't list is a failed query, never passed on.
+        [
+            new DataError('Odd.', 400, 'dataspace.something_else'),
+            { status: 'error', code: 'dashboards.query_failed', message: 'Odd.' },
+        ],
+        [new Error('boom: /secret/path'), { status: 'error', code: 'dashboards.query_failed' }],
+    ];
+    for (const [error, expected] of failures) {
+        const { runs } = runner(() => Promise.reject(error));
+        const answer = await runs.run('ada', definition(), {}, ctx, { ...how, only: ['kpis'] });
+        expect(answer.blocks.kpis, String(error)).toEqual(expected);
+    }
+    const { runs } = runner(async () => ({ ok: false, problems: [] }));
+    expect((await runs.run('ada', definition(), {}, ctx, { ...how, only: ['kpis'] })).blocks.kpis).toEqual({
+        status: 'error',
+        code: 'dataspace.spec_problems',
+    });
+});
+
+it('runs only the asked blocks, the blocks they read and the checks they show', () => {
+    const def = definition();
+    expect(needed(def, ['chart'])).toEqual({ blocks: new Set(['chart', 'by_region']), checks: new Set() });
+    expect(needed(def, ['note'])).toEqual({ blocks: new Set(['note', 'kpis']), checks: new Set(['matches']) });
+});
+
+it('narrows to a row by its groups, and finds no detail for a row placed by a time bucket', () => {
+    const grouped = result(
+        [
+            ['region', 'group'],
+            ['net', 'measure'],
+        ],
+        [],
+    );
+    grouped.columns[0]!.field = 'region';
+    expect(rowConditions(grouped, { values: { region: 'West', net: 1 } })).toEqual([
+        { field: 'region', op: 'is', value: 'West' },
+    ]);
+    expect(rowConditions(grouped, { values: { region: null, net: 1 } })).toEqual([{ field: 'region', op: 'is_empty' }]);
+    // A field grouped in buckets has no one value to narrow by.
+    expect(rowConditions(grouped, { values: { region: 'West', net: 1 } }, new Set(['region']))).toBeNull();
+    const bucketed = result(
+        [
+            ['paid_on', 'time'],
+            ['net', 'measure'],
+        ],
+        [],
+    );
+    expect(rowConditions(bucketed, { values: { paid_on: '2026-01-01', net: 1 } })).toBeNull();
+});
+
+it('merges a window’s answer and its comparisons’ by group, totals and subtotals too', () => {
+    const main = {
+        ...result(
+            [
+                ['region', 'group'],
+                ['net', 'measure'],
+            ],
+            [
+                { region: 'West', net: 3 },
+                { region: null, net: 1 },
+            ],
+        ),
+        totals: { net: 4 },
+        cached: true,
+    };
+    const comparisons = {
+        ...result(
+            [
+                ['region', 'group'],
+                ['net:previous_year', 'measure'],
+            ],
+            [
+                { region: null, 'net:previous_year': 2 },
+                { region: 'East', 'net:previous_year': 5 },
+            ],
+        ),
+        totals: { 'net:previous_year': 7 },
+        windows: [{ label: 'previous_year', from: '2025-01-01', to: '2025-12-31', partial: false }],
+        sourceRange: { from: '2025-01-01', to: '2025-12-31' },
+    };
+    const merged = mergeResults(main, comparisons);
+    expect(merged.columns.map((c) => c.name)).toEqual(['region', 'net', 'net:previous_year']);
+    expect(merged.rows.map((r) => r.values)).toEqual([
+        { region: 'West', net: 3, 'net:previous_year': null },
+        { region: null, net: 1, 'net:previous_year': 2 },
+        { region: 'East', net: null, 'net:previous_year': 5 },
+    ]);
+    expect(merged.totals).toEqual({ net: 4, 'net:previous_year': 7 });
+    expect(merged.windows).toEqual(comparisons.windows);
+    expect(merged.sourceRange).toEqual({ from: '2025-01-01', to: '2026-12-05' });
+    expect(merged.cached).toBe(false);
+});

@@ -41,7 +41,8 @@ import type {
     SharedAreaView,
     TableInfo,
 } from '@socio/shared/data-types';
-import type { SpecValidateBody, SpecValidation } from '@socio/shared/dataset-query/spec';
+import type { SpecResult, SpecRunBody } from '@socio/shared/dataset-query/result';
+import type { SpecProblem, SpecValidateBody, SpecValidation } from '@socio/shared/dataset-query/spec';
 import type { DataLimits } from '@socio/shared/dataspace/limits';
 import type { DataQueryRun } from '@socio/shared/operations/operations-data-sources';
 import type {
@@ -850,6 +851,20 @@ export class DataConfig extends Context.Service<DataConfig, DataConfigShape>()('
  */
 export interface DataSpecsShape {
     validate(userId: string, body: SpecValidateBody): SpecValidation;
+    /**
+     * A spec run as the person, through the same runner as
+     * `POST /api/data/specs/run` (one cache, one per-viewer rate), for the
+     * `surface` that shows it. The answer, or the spec's problems; throws
+     * the data space's errors (404 for a dataset they can't read, 429,
+     * 504 …). `at`: the time relative dates resolve at, so one
+     * dashboard's queries all read the same "today".
+     */
+    run(
+        userId: string,
+        body: SpecRunBody,
+        surface: DataQueryRun['surface'],
+        at?: number,
+    ): Promise<SpecResult | { ok: false; problems: SpecProblem[] }>;
 }
 
 export class DataSpecs extends Context.Service<DataSpecs, DataSpecsShape>()('socio/dataspace/DataSpecs') {}

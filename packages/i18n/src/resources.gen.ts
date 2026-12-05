@@ -4211,8 +4211,13 @@ export interface EnglishResources {
         conflict: 'Someone saved this dashboard since you opened it. Keep yours, take theirs, or save yours as a new dashboard.';
         forbidden: 'You can see this dashboard but not change it.';
         invalid: 'This dashboard has problems.';
+        no_detail: 'This table’s rows have no detail to open.';
         not_found: 'There is no such dashboard.';
+        query_failed: 'This block’s query didn’t run. Try again in a moment.';
+        row_not_found: 'That row isn’t in this table any more. Refresh the dashboard.';
+        source_unavailable: 'This block reads a plugin’s data, which this server can’t read yet.';
         too_large: 'Send a smaller dashboard: up to 256 KB.';
+        unknown_block: 'This dashboard has no such block. Refresh it to get its latest version.';
     };
     'errors.dataspace': {
         access_ended: 'This access was revoked or has ended.';
