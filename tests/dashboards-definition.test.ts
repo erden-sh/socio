@@ -34,7 +34,7 @@ import {
     rememberedParams,
     resolveParams,
 } from '@socio/shared/dashboards/params';
-import { blockSpec, checkSpec, defaultParams, resolveBlockQuery } from '@socio/shared/dashboards/resolve';
+import { blockSpec, checkSpec, defaultParams, resolveBlockQuery, runSpecs } from '@socio/shared/dashboards/resolve';
 import type { QueryWindow } from '@socio/shared/dataset-query/spec';
 import { setActiveLocale } from '@socio/shared/locale';
 
@@ -308,6 +308,38 @@ describe('hostile definitions', () => {
                     }),
             ).map((p) => p.path),
         ).toContain('$.blocks.by_region.query.filter.value[0].count');
+    });
+
+    it('check every window a list’s parameter offers, not just its default', () => {
+        // The default (trailing 12 months) passes; a viewer picking "previous_year" would list it twice.
+        const twice = problemsAfter((d) => (d.blocks.kpis.query.windows = [{ $param: 'period' }, 'previous_year']));
+        expect(twice.map((p) => p.path)).toEqual([expect.stringMatching(/^\$\.blocks\.kpis\.query\.windows/)]);
+        expect(problemsAfter((d) => (d.blocks.kpis.query.windows = [{ $param: 'period' }]))).toEqual([]);
+        // A window any value can fill could repeat another: it needs choices in a list.
+        const open = problemsAfter((d) => {
+            d.parameters.push({
+                name: 'range',
+                label: 'Range',
+                kind: 'date_range',
+                default: ['2026-01-01', '2026-03-31'],
+            });
+            d.blocks.kpis.query.windows = [{ $param: 'range' }, 'previous_year'];
+        });
+        expect(open).toEqual([
+            {
+                path: '$.blocks.kpis.query.windows',
+                message: 'In a list of windows, "range" needs choices, so each one can be checked.',
+            },
+        ]);
+    });
+
+    it('run a window and its comparison windows as two specs', () => {
+        const kpis = blockSpec(sales() as DashboardDefinition, 'kpis', defaultParams(sales()), ctx);
+        const specs = kpis?.ok ? runSpecs(kpis.spec) : [];
+        expect(specs.map((s) => [s.window, s.windows])).toEqual([
+            ['trailing_12_months', undefined],
+            [undefined, ['previous_year']],
+        ]);
     });
 
     it('keep a source’s verified filter fixed', () => {

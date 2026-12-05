@@ -273,10 +273,54 @@ function switchParams(node: unknown, out = new Set<string>()): Set<string> {
     return out;
 }
 
+/** A window a list holds twice (the viewer's pick and a fixed one, say): each would be the same column. */
+function windowRepeats(spec: QuerySpec, path: Path): SpecProblem[] {
+    const keys = (spec.windows ?? []).map((w) => JSON.stringify(w));
+    return keys.flatMap((k, i) =>
+        keys.indexOf(k) === i
+            ? []
+            : [{ path: specPath([...path, 'windows', i]), message: 'This window is listed twice.' }],
+    );
+}
+
 /**
- * A block query's problems for every value its switches can take (the
- * other parameters at their defaults), so a viewer's choice can never
- * make a query the save didn't check. Only shape problems: the server
+ * The specs a block's spec runs as. A dashboard query may have a
+ * `window` and comparison `windows` together (a tile's figure and its
+ * "vs last year"); the server runs those as two specs, the window's and
+ * the comparisons', whose columns (`net`, `net:previous_year`) the run
+ * puts in one result.
+ */
+export function runSpecs(spec: QuerySpec): QuerySpec[] {
+    if (spec.window === undefined || !spec.windows?.length) {
+        return [spec];
+    }
+    const { windows, ...main } = spec;
+    const { window: _window, ...comparisons } = spec;
+    return [main, { ...comparisons, windows }];
+}
+
+/** The parameters a query's lists of windows (`windows: [{ $param }]`) hold. */
+function windowListParams(node: unknown, out = new Set<string>()): Set<string> {
+    if (Array.isArray(node)) {
+        node.forEach((item) => windowListParams(item, out));
+    } else if (isObject(node)) {
+        if (Object.hasOwn(node, 'windows') && Array.isArray(node.windows)) {
+            for (const item of node.windows) {
+                if (isParam(item) && typeof item.$param === 'string') {
+                    out.add(item.$param);
+                }
+            }
+        }
+        Object.values(node).forEach((v) => windowListParams(v, out));
+    }
+    return out;
+}
+
+/**
+ * A block query's problems for every value its switches and its lists'
+ * window parameters can take (the other parameters at their defaults),
+ * so a viewer's choice can never make a query the save didn't check: a
+ * window picked twice in one list, for example. Only shape problems: the server
  * adds those against the sources' live fields.
  */
 export function blockQueryProblems(
@@ -286,12 +330,28 @@ export function blockQueryProblems(
 ): SpecProblem[] {
     const params = new Map([...(def.parameters ?? [])].reverse().map((p) => [p.name, p]));
     let combos: ParamValues[] = [defaultParams(def)];
+    const listProblems: SpecProblem[] = [];
+    const varied: Array<[string, ParamValue[]]> = [];
     for (const name of switchParams(query)) {
         const param = params.get(name);
-        if (param?.kind !== 'choice') {
-            continue;
+        if (param?.kind === 'choice') {
+            varied.push([name, param.choices.map((c) => c.value)]);
         }
-        combos = combos.flatMap((values) => param.choices.map((c) => ({ ...values, [name]: c.value })));
+    }
+    for (const name of windowListParams(query)) {
+        const param = params.get(name);
+        if (param?.kind === 'window' && param.choices) {
+            varied.push([name, param.choices]);
+        } else if (param && param.kind !== 'choice') {
+            // Any window could repeat another in the list: only a fixed set can be checked.
+            listProblems.push({
+                path: specPath([...path, 'windows']),
+                message: `In a list of windows, "${name}" needs choices, so each one can be checked.`,
+            });
+        }
+    }
+    for (const [name, choices] of varied) {
+        combos = combos.flatMap((values) => choices.map((c) => ({ ...values, [name]: c })));
         if (combos.length > SWITCH_COMBINATIONS) {
             return [
                 {
@@ -302,10 +362,10 @@ export function blockQueryProblems(
         }
     }
     const seen = new Set<string>();
-    const problems: SpecProblem[] = [];
+    const problems: SpecProblem[] = [...listProblems];
     for (const values of combos) {
         const resolved = resolveBlockQuery(def, query, values, undefined, path);
-        for (const p of resolved.ok ? [] : resolved.problems) {
+        for (const p of resolved.ok ? windowRepeats(resolved.spec, path) : resolved.problems) {
             const key = `${p.path}\n${p.message}`;
             if (!seen.has(key)) {
                 seen.add(key);
