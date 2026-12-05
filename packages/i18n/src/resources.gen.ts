@@ -590,6 +590,7 @@ export interface EnglishResources {
             'day-entries_other': '{{day}}, {{count, number}} entries';
             more: '+{{count, number}}';
             unread: 'Couldn’t read these days. Pull to try again.';
+            reading: 'Reading these days…';
         };
     };
     'app.getting-in': {

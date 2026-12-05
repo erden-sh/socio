@@ -51,6 +51,7 @@
         "day-entries_one": "{{day}}, {{count, number}} entry",
         "day-entries_other": "{{day}}, {{count, number}} entries",
         "more": "+{{count, number}}",
-        "unread": "Couldn’t read these days. Pull to try again."
+        "unread": "Couldn’t read these days. Pull to try again.",
+        "reading": "Reading these days…"
     }
 }

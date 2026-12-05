@@ -35,6 +35,7 @@ import {
     PHONE_CALENDAR_MODES,
     type RowCard,
     type TableView,
+    timedLanes,
     weekdayName,
     weekStart,
 } from '../shell/dataset-view';
@@ -716,6 +717,8 @@ function ColumnFooter(props: {
 // ----- Calendar -----
 
 const HOUR = 48;
+/** The least height a timed entry is drawn at. */
+const MIN_ENTRY = 22;
 const dateNumber = (day: string) => String(Number(day.slice(8, 10)));
 
 /** Each range's words: its switch's label, and its arrows' (`app.datasets`). */
@@ -860,6 +863,12 @@ export function TimeGrid(props: {
     const shown = props.entries.filter((e) => e.startDay <= days[days.length - 1]! && e.endDay >= days[0]!);
     const timed = shown.filter((e) => e.startMinute !== null && !e.multiDay);
     const across = shown.filter((e) => e.startMinute === null || e.multiDay);
+    // Entries at the same time sit side by side, never one over another (MIN_ENTRY: the least drawn).
+    const timedOn = (d: string) => {
+        const on = timed.filter((entry) => entry.startDay === d);
+        const lanes = timedLanes(on, (MIN_ENTRY / HOUR) * 60);
+        return on.map((entry) => ({ entry, lane: lanes.get(entry.card.key) ?? { lane: 0, lanes: 1 } }));
+    };
     const minutes = timed.flatMap((e) => [e.startMinute ?? 0, e.endMinute ?? 0]);
     const first = minutes.length === 0 ? 8 : Math.max(0, Math.floor(Math.min(...minutes) / 60) - 1);
     const last = minutes.length === 0 ? 18 : Math.min(24, Math.ceil(Math.max(...minutes) / 60) + 1);
@@ -926,29 +935,27 @@ export function TimeGrid(props: {
                         {hours.map((h) => (
                             <View key={h} style={{ height: HOUR }} className="border-t border-border" />
                         ))}
-                        {timed
-                            .filter((entry) => entry.startDay === d)
-                            .map((entry) => (
-                                <View
-                                    key={entry.card.key}
-                                    className="absolute flex-row px-0.5"
-                                    style={{
-                                        left: 0,
-                                        right: 0,
-                                        top: (((entry.startMinute ?? 0) - first * 60) / 60) * HOUR,
-                                        height: Math.max(
-                                            22,
-                                            (((entry.endMinute ?? 0) - (entry.startMinute ?? 0)) / 60) * HOUR,
-                                        ),
-                                    }}
-                                >
-                                    <EntryBlock
-                                        entry={entry}
-                                        compact={compact}
-                                        onOpen={() => props.onOpen(entry.card.key)}
-                                    />
-                                </View>
-                            ))}
+                        {timedOn(d).map(({ entry, lane }) => (
+                            <View
+                                key={entry.card.key}
+                                className="absolute flex-row px-0.5"
+                                style={{
+                                    left: `${(lane.lane / lane.lanes) * 100}%`,
+                                    width: `${100 / lane.lanes}%`,
+                                    top: (((entry.startMinute ?? 0) - first * 60) / 60) * HOUR,
+                                    height: Math.max(
+                                        MIN_ENTRY,
+                                        (((entry.endMinute ?? 0) - (entry.startMinute ?? 0)) / 60) * HOUR,
+                                    ),
+                                }}
+                            >
+                                <EntryBlock
+                                    entry={entry}
+                                    compact={compact}
+                                    onOpen={() => props.onOpen(entry.card.key)}
+                                />
+                            </View>
+                        ))}
                     </View>
                 ))}
             </View>

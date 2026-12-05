@@ -42,8 +42,10 @@ import {
     recordRowOf,
     recordView,
     rowCard,
+    type CalendarEntry,
     stepCalendar,
     tableView,
+    timedLanes,
     weekdayName,
     toggledOption,
     withColumnHidden,
@@ -329,6 +331,53 @@ describe('the calendar', () => {
             multiDay: false,
         });
         expect(entries.map((e) => e.card.key).sort()).toEqual(['"b1"', '"b2"', '"b5"']);
+    });
+});
+
+describe('a day’s timed entries side by side (timedLanes)', () => {
+    const at = (key: string, startMinute: number, endMinute: number) =>
+        ({
+            card: { key },
+            startDay: '2026-11-03',
+            endDay: '2026-11-03',
+            startMinute,
+            endMinute,
+        }) as unknown as CalendarEntry;
+    const lanes = (entries: CalendarEntry[], min = 0) => Object.fromEntries(timedLanes(entries, min));
+
+    it('gives two entries at the same time a lane each, so neither covers the other', () => {
+        expect(lanes([at('a', 600, 660), at('b', 600, 660)])).toEqual({
+            a: { lane: 0, lanes: 2 },
+            b: { lane: 1, lanes: 2 },
+        });
+    });
+
+    it('keeps entries that only touch, or come apart, at the full width', () => {
+        expect(lanes([at('a', 600, 660), at('b', 660, 720), at('c', 800, 830)])).toEqual({
+            a: { lane: 0, lanes: 1 },
+            b: { lane: 0, lanes: 1 },
+            c: { lane: 0, lanes: 1 },
+        });
+    });
+
+    it('shares lanes across a chain of overlaps and reuses a lane once it is free', () => {
+        // a 9–11, b 9:30–10, c 10:15–12: b's lane is free again for c, a run of two lanes.
+        expect(lanes([at('c', 615, 720), at('a', 540, 660), at('b', 570, 600)])).toEqual({
+            a: { lane: 0, lanes: 2 },
+            b: { lane: 1, lanes: 2 },
+            c: { lane: 1, lanes: 2 },
+        });
+    });
+
+    it('counts the least drawn height: short entries close together still sit side by side', () => {
+        expect(lanes([at('a', 600, 605), at('b', 610, 615)])).toEqual({
+            a: { lane: 0, lanes: 1 },
+            b: { lane: 0, lanes: 1 },
+        });
+        expect(lanes([at('a', 600, 605), at('b', 610, 615)], 27.5)).toEqual({
+            a: { lane: 0, lanes: 2 },
+            b: { lane: 1, lanes: 2 },
+        });
     });
 });
 

@@ -139,9 +139,9 @@ const FIXED_HEIGHTS: Record<string, readonly string[]> = {
         'hours.length * HOUR',
         'HOUR',
         `Math.max(
-                                            22,
-                                            (((entry.endMinute ?? 0) - (entry.startMinute ?? 0)) / 60) * HOUR,
-                                        )`,
+                                        MIN_ENTRY,
+                                        (((entry.endMinute ?? 0) - (entry.startMinute ?? 0)) / 60) * HOUR,
+                                    )`,
     ],
 };
 

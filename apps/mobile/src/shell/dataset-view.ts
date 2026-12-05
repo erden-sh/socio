@@ -647,6 +647,54 @@ export function calendarHolds(page: Pick<ViewRowsPage, 'range'>, range: { from: 
     return page.range === undefined || (page.range.from <= range.from && page.range.to >= range.to);
 }
 
+/** A timed entry's place across its day's column: lane `lane` of `lanes` side by side. */
+export interface TimedLane {
+    readonly lane: number;
+    readonly lanes: number;
+}
+
+/**
+ * Side-by-side lanes for one day's timed entries, so entries at the same time never cover each
+ * other: each run of entries that overlap (one after another, `minMinutes` the least an entry
+ * takes, as drawn) shares its lanes, each entry in the first lane free at its start.
+ */
+export function timedLanes(entries: readonly CalendarEntry[], minMinutes = 0): Map<string, TimedLane> {
+    const span = (entry: CalendarEntry) => {
+        const start = entry.startMinute ?? 0;
+        return { start, end: Math.max(entry.endMinute ?? start, start + minMinutes) };
+    };
+    const sorted = entries
+        .map((entry) => ({ key: entry.card.key, ...span(entry) }))
+        .sort((a, b) => a.start - b.start || b.end - a.end);
+    const placed = new Map<string, TimedLane>();
+    let run: { key: string; lane: number }[] = [];
+    let ends: number[] = [];
+    let runEnd = -Infinity;
+    const close = () => {
+        for (const { key, lane } of run) {
+            placed.set(key, { lane, lanes: ends.length });
+        }
+        run = [];
+        ends = [];
+    };
+    for (const entry of sorted) {
+        if (entry.start >= runEnd) {
+            close();
+        }
+        let lane = ends.findIndex((end) => end <= entry.start);
+        if (lane === -1) {
+            lane = ends.length;
+            ends.push(entry.end);
+        } else {
+            ends[lane] = entry.end;
+        }
+        run.push({ key: entry.key, lane });
+        runEnd = Math.max(runEnd, entry.end);
+    }
+    close();
+    return placed;
+}
+
 /** The entries on `day`. */
 export const entriesOn = (entries: readonly CalendarEntry[], day: string) =>
     entries.filter((entry) => entry.startDay <= day && entry.endDay >= day);

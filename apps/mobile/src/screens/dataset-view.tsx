@@ -888,6 +888,7 @@ function DatasetView({ params }: { params: Params }) {
                             datasetId={datasetId}
                             live={source.live}
                             opening={read.opening}
+                            failed={read.error !== null}
                             calendar={{
                                 mode: mode ?? phoneCalendarOpening(view),
                                 day,
@@ -978,6 +979,8 @@ function Layout(props: {
     live: boolean;
     /** The view is being read (a calendar's days after a move among them). */
     opening: boolean;
+    /** The last read failed (offline, say). */
+    failed: boolean;
     calendar: {
         mode: CalendarMode;
         day: string;
@@ -1016,7 +1019,12 @@ function Layout(props: {
             const { mode, day, today } = props.calendar;
             const entries = calendarEntries(page, opened, format);
             const range = calendarRange(mode, day);
-            const unread = !props.opening && !calendarHolds(page, range);
+            // Days the page wasn't read for show none of its rows: while their read is on its way (or
+            // about to start: the move's reload runs after this render) they say so, never "nothing
+            // here"; once it failed, the banner says they couldn't be read.
+            const holds = calendarHolds(page, range);
+            const unread = !holds && !props.opening && props.failed;
+            const reading = !holds && !unread;
             return (
                 <View className="gap-3" testID="dataset-calendar">
                     <CalendarHead
@@ -1033,7 +1041,16 @@ function Layout(props: {
                             {say(datasets('calendar.unread'))}
                         </Banner>
                     ) : null}
-                    {mode === 'month' ? (
+                    {reading ? (
+                        <Text
+                            variant="footnote"
+                            tone="muted"
+                            className="py-6 text-center"
+                            testID="dataset-calendar-reading"
+                        >
+                            {say(datasets('calendar.reading'))}
+                        </Text>
+                    ) : mode === 'month' ? (
                         <MonthGrid day={day} entries={entries} today={today} onDay={props.calendar.onDay} />
                     ) : mode === 'agenda' ? (
                         <AgendaList

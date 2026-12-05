@@ -40,5 +40,6 @@
     "calendar.agenda-empty": "Shown in a calendar view's agenda (a list of the next 30 days) when none of those days has a row.",
     "calendar.day-entries": "What a screen reader says for one day of a calendar view's month grid: {{day}} is the date written out (\"Wednesday, Nov 25\"), {{count}} how many rows fall on it.",
     "calendar.more": "Under the first two rows in one day of a calendar view's month grid, when the day has more: {{count}} is how many more. Keep it very short; the day's box is narrow.",
-    "calendar.unread": "Line in a calendar view when the days it shows couldn't be read from the server (offline, say): pulling the screen down reads them again."
+    "calendar.unread": "Line in a calendar view when the days it shows couldn't be read from the server (offline, say): pulling the screen down reads them again.",
+    "calendar.reading": "Line in a calendar view while the days it now shows are being read from the server, after moving to other days. It stands in for the days until they arrive."
 }
