@@ -190,6 +190,16 @@ export const FLAGS = [
         owner: 'server',
         removeBy: '2027-06-30',
         issue: 'CB-452',
+        // The socios' read-only data tools (step 13c); connected agents' `data:read` follows the flag too.
+        tools: [
+            'list_data_sources',
+            'describe_source',
+            'preview_query',
+            'list_dashboards',
+            'read_dashboard',
+            'validate_dashboard',
+            'preview_dashboard',
+        ],
     },
 ] as const satisfies readonly FlagDefinition[];
 
