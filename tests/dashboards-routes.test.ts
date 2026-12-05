@@ -719,3 +719,44 @@ it('matches a bucketed window’s rows to its comparisons by their place in the 
     const february = answer.result.rows.find((r) => r.values.paid_on === `${YEAR}-02-01`);
     expect(february?.values).toMatchObject({ period: 2, 'paid_on:previous_year': `${YEAR - 1}-02-01` });
 });
+
+it('narrows a detail to exactly its row’s group: case apart, numbers and empty text', async () => {
+    const f = await fixture();
+    await f.seed([
+        { id: 'a1', amount: 10, kind: 'card', paid_on: `${YEAR}-01-10` },
+        { id: 'a2', amount: 10, kind: 'Card', paid_on: `${YEAR}-01-11` },
+        { id: 'a3', amount: 2.5, kind: '', paid_on: `${YEAR}-01-12` },
+        { id: 'a4', amount: 2.5, kind: 'card', paid_on: `${YEAR}-01-13` },
+    ]);
+    const d = runnable(f.dataset.id);
+    const byAmount = structuredClone(d.blocks.by_kind);
+    Object.assign(byAmount, {
+        title: 'By amount',
+        query: { ...byAmount.query, groupBy: [{ field: 'amount' }], measures: [{ name: 'n', op: 'count' }] },
+        label: { column: 'amount', label: 'Amount' },
+        columns: [{ column: 'n', label: 'Payments' }],
+    });
+    Object.assign(d.blocks, { by_amount: byAmount });
+    d.layout.rows.push({ blocks: ['by_amount'] });
+    const made = await json<DashboardResponse>(f.alice('/dashboards', 'POST', { definition: d }), 201);
+    const id = made.dashboard.id;
+    const detail = async (block: string, row: string) =>
+        (
+            (valuesOf(
+                (await json<Detail>(f.alice(`/dashboards/${id}/detail`, 'POST', { block, row }))).answer,
+            ) as Array<{ id: string }>) ?? []
+        )
+            .map((r) => r.id)
+            .sort();
+    const run = await json<Run>(f.alice(`/dashboards/${id}/run`, 'POST', { blocks: ['by_kind'] }));
+    // Text groups keep case, and so does their detail.
+    expect((valuesOf(run.blocks.by_kind) as Array<{ kind: unknown }>).map((r) => r.kind).sort()).toEqual(
+        expect.arrayContaining(['Card', 'card']),
+    );
+    expect(await detail('by_kind', '["card"]')).toEqual(['a1', 'a4']);
+    expect(await detail('by_kind', '["Card"]')).toEqual(['a2']);
+    expect(await detail('by_kind', '[null]')).toEqual(['a3']);
+    // A number group narrows by the number.
+    expect(await detail('by_amount', '[10]')).toEqual(['a1', 'a2']);
+    expect(await detail('by_amount', '[2.5]')).toEqual(['a3', 'a4']);
+});

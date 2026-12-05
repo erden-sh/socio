@@ -57,6 +57,7 @@ import {
 import {
     baseColumnType,
     DATE_KINDS,
+    GROUPABLE_KINDS,
     NUMBER_KINDS,
     TEXT_KINDS,
     type FieldKind,
@@ -72,6 +73,7 @@ import {
     type QuerySegment,
     type QuerySpec,
     type RunningMeasure,
+    type SpecProblem,
 } from '@socio/shared/dataset-query/spec';
 
 import { identifier } from '../sql.js';
@@ -120,10 +122,34 @@ export interface CompileInput {
         within?: FilterNode;
         skip?: FilterNode;
     };
+    /**
+     * Rows whose grouping value for each field equals `value` exactly, as
+     * an unbucketed `groupBy` of that field computes it (`null`: no
+     * value): a dashboard table row's detail (CB-452). Built by the
+     * server from a result's group, beside the spec's own filter; each
+     * field is one `exactProblems` passed.
+     */
+    exact?: ReadonlyArray<ExactGroup>;
     /** The key columns in key order (`PRAGMA table_info`'s `pk`); default: in column order. */
     keys?: readonly string[];
     /** The engine the statement is for: SQLite (the default) or DuckDB. */
     dialect?: Dialect;
+}
+
+/** A group's value, as a result holds it: rows with exactly that value of the field. */
+export interface ExactGroup {
+    field: string;
+    value: string | number | boolean | null;
+}
+
+/** Why `exact` can't narrow this table: a field it doesn't have, or can't group on. */
+export function exactProblems(exact: ReadonlyArray<ExactGroup>, fields: Map<string, SpecField>): SpecProblem[] {
+    return exact.flatMap(({ field }) => {
+        const f = fields.get(field);
+        return f && f.nameable && GROUPABLE_KINDS.includes(f.kind)
+            ? []
+            : [{ path: '$.filter', message: `The rows can't be narrowed by "${field.slice(0, 80)}" here.` }];
+    });
 }
 
 /** A grouping of the answer, as `run.ts` shapes it. */
@@ -629,6 +655,38 @@ class Compiler {
     }
 
     /** A grouping's key in `q3` (`c_g<n>`) and its natural order (option order, empty last). */
+    /** A field grouping's value for a row: what `groupBy` groups by, and what `exact` compares. */
+    private groupValue(group: { field: string; bucket?: DateBucket | { step: number } }): string {
+        const kind = this.kindOf(group.field);
+        const raw = this.refs.raw(group.field);
+        if (DATE_KINDS.includes(kind)) {
+            const day = this.refs.localDay(group.field);
+            return typeof group.bucket === 'string' ? this.d.bucketOf(day, group.bucket) : day;
+        }
+        if (NUMBER_KINDS.includes(kind)) {
+            const num = this.refs.num(group.field);
+            return typeof group.bucket === 'object'
+                ? `(floor(${this.d.real(num)} / ${this.b.bind(group.bucket.step)}) * ${this.b.bind(group.bucket.step)})`
+                : num;
+        }
+        if (kind === 'checkbox') {
+            return this.refs.checked(group.field);
+        }
+        return `CASE WHEN ${this.d.isBlank(raw, this.refs.typeOf(group.field))} THEN NULL ELSE ${raw} END`;
+    }
+
+    /** `exact`'s conditions: each field's grouping value equal to the row's, exactly (`IS NULL` for none). */
+    private exactConditions(): string[] {
+        return (this.input.exact ?? []).map(({ field, value }) => {
+            const key = this.groupValue({ field });
+            if (value === null) {
+                return `(${key} IS NULL)`;
+            }
+            const bound = this.b.bind(typeof value === 'boolean' ? (value ? 1 : 0) : value);
+            return `coalesce(${this.d.binary(key)} = ${this.d.binary(bound)}, 0)`;
+        });
+    }
+
     private groupKey(
         group: NonNullable<QuerySpec['groupBy']>[number],
         n: number,
@@ -647,25 +705,11 @@ class Compiler {
         }
         const field = this.field(group.field);
         const kind = this.kindOf(group.field);
-        const raw = this.refs.raw(group.field);
         const nullsLast = (key: string, dir: string) => [`(${key} IS NULL)`, `${key}${dir}`];
-        let key: string;
+        const key = this.groupValue(group);
         let order = nullsLast;
-        let shownKind: FieldKind = field.kind;
-        if (DATE_KINDS.includes(kind)) {
-            const day = this.refs.localDay(group.field);
-            key = typeof group.bucket === 'string' ? this.d.bucketOf(day, group.bucket) : day;
-            shownKind = 'date';
-        } else if (NUMBER_KINDS.includes(kind)) {
-            const num = this.refs.num(group.field);
-            key =
-                typeof group.bucket === 'object'
-                    ? `(floor(${this.d.real(num)} / ${this.b.bind(group.bucket.step)}) * ${this.b.bind(group.bucket.step)})`
-                    : num;
-        } else if (kind === 'checkbox') {
-            key = this.refs.checked(group.field);
-        } else {
-            key = `CASE WHEN ${this.d.isBlank(raw, this.refs.typeOf(group.field))} THEN NULL ELSE ${raw} END`;
+        const shownKind: FieldKind = DATE_KINDS.includes(kind) ? 'date' : field.kind;
+        if (!DATE_KINDS.includes(kind) && !NUMBER_KINDS.includes(kind) && kind !== 'checkbox') {
             if (field.kind === 'select' && field.options?.length) {
                 const options = field.options;
                 order = (k, dir) => [
@@ -797,6 +841,7 @@ class Compiler {
         const span = this.input.page;
         const where = and([
             ...(spec.filter ? [this.filter(spec.filter)] : []),
+            ...this.exactConditions(),
             ...(span?.within ? [this.filter(span.within)] : []),
             // A filter is 1 or 0, never null: NOT leaves out exactly its rows.
             ...(span?.skip ? [`NOT ${this.filter(span.skip)}`] : []),
@@ -1214,7 +1259,7 @@ class Compiler {
         const spec = this.spec;
         const bucket = spec.time?.bucket;
         const { windows, comparison } = this.windowPlan();
-        const where = spec.filter ? this.filter(spec.filter) : '1';
+        const where = and([...(spec.filter ? [this.filter(spec.filter)] : []), ...this.exactConditions()]);
         this.timeColumns();
         const groups = (spec.groupBy ?? []).map((g, i) => this.groupKey(g, i));
         this.measureColumns();

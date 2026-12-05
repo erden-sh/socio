@@ -32,7 +32,7 @@ import {
 } from '@socio/shared/dashboards/resolve';
 import { bucketsOf } from '@socio/shared/dataset-query/dates';
 import type { SpecCell, SpecColumn, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
-import type { DateBucket, FilterNode, QuerySpec } from '@socio/shared/dataset-query/spec';
+import type { DateBucket } from '@socio/shared/dataset-query/spec';
 
 import type { DataSpecsShape } from '../dataspace/contract.js';
 
@@ -190,44 +190,35 @@ export function mergeResults(main: SpecResult, comparisons: SpecResult, bucket?:
     };
 }
 
+/** A group's value that narrows a query to a row: its field, and the value exactly. */
+export interface RowGroup {
+    field: string;
+    value: string | number | boolean | null;
+}
+
 /**
- * The conditions that narrow a query to a row: one per group, each
- * reading a field. Null when a column that places the row reads no one
- * field's value (a time bucket, a segment, a period, a field grouped in
- * buckets, `bucketed`): such a row has no detail.
+ * The groups that narrow a query to a row: each group's field and its
+ * value, compared exactly as the grouping computed it. Null when a
+ * column that places the row reads no one field's value (a time bucket,
+ * a segment, a period, a field grouped in buckets, `bucketed`): such a
+ * row has no detail.
  */
 export function rowConditions(
     parent: Pick<SpecResult, 'columns'>,
     row: SpecRow,
     bucketed: ReadonlySet<string> = new Set(),
-): FilterNode[] | null {
-    const conditions: FilterNode[] = [];
+): RowGroup[] | null {
+    const groups: RowGroup[] = [];
     for (const column of parent.columns) {
         if (column.role === 'measure') {
             continue;
         }
-        // A time bucket, a segment or a period has no one field to narrow by.
         if (column.role !== 'group' || !column.field || bucketed.has(column.field)) {
             return null;
         }
-        const value = row.values[column.name] ?? null;
-        conditions.push(
-            value === null
-                ? { field: column.field, op: 'is_empty' }
-                : { field: column.field, op: 'is', value: value as string | number | boolean },
-        );
+        groups.push({ field: column.field, value: row.values[column.name] ?? null });
     }
-    return conditions.length ? conditions : null;
-}
-
-/** A query's spec with `conditions` added to its filter, keeping it as shallow as it was. */
-export function narrowed(spec: QuerySpec, conditions: FilterNode[]): QuerySpec {
-    const filter: FilterNode = !spec.filter
-        ? { all: conditions }
-        : 'all' in spec.filter
-          ? { all: [...spec.filter.all, ...conditions] }
-          : { all: [spec.filter, ...conditions] };
-    return { ...spec, filter };
+    return groups.length ? groups : null;
 }
 
 /** What a set of blocks needs: those blocks, the blocks they read figures or queries from, and the checks they show. */
@@ -291,7 +282,7 @@ export class DashboardRuns {
         values: ParamValues,
         ctx: ResolveContext,
         how: RunHow,
-        narrow?: FilterNode[],
+        exact?: RowGroup[],
     ): Promise<Answer> {
         const source = Object.hasOwn(def.sources, query.source) ? def.sources[query.source] : undefined;
         if (!source || typeof source !== 'object' || !('dataset' in source)) {
@@ -305,11 +296,17 @@ export class DashboardRuns {
         if (!resolved.ok) {
             return { status: 'error', code: DASHBOARD_RUN_CODES.specProblems, message: resolved.problems[0]?.message };
         }
-        const spec = narrow ? narrowed(resolved.spec, narrow) : resolved.spec;
+        const spec = resolved.spec;
         const results: SpecResult[] = [];
         for (const one of runSpecs(spec)) {
             try {
-                const answer = await this.ports.specs.run(userId, { spec: one, fresh: how.fresh }, 'dashboard', how.at);
+                const answer = await this.ports.specs.run(
+                    userId,
+                    { spec: one, fresh: how.fresh },
+                    'dashboard',
+                    how.at,
+                    exact,
+                );
                 if ('ok' in answer) {
                     return {
                         status: 'error',
@@ -323,7 +320,11 @@ export class DashboardRuns {
                     return { status: 'no_access', source: query.source };
                 }
                 if (error instanceof DataError) {
-                    return { status: 'error', code: blockErrorCode(error.code), message: error.message };
+                    const code = blockErrorCode(error.code);
+                    // A code the list doesn't have may carry the engine's own text (paths, SQL): never shown.
+                    return code === DASHBOARD_RUN_CODES.queryFailed
+                        ? { status: 'error', code }
+                        : { status: 'error', code, message: error.message };
                 }
                 return { status: 'error', code: DASHBOARD_RUN_CODES.queryFailed };
             }

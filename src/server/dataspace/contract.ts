@@ -857,13 +857,16 @@ export interface DataSpecsShape {
      * `surface` that shows it. The answer, or the spec's problems; throws
      * the data space's errors (404 for a dataset they can't read, 429,
      * 504 …). `at`: the time relative dates resolve at, so one
-     * dashboard's queries all read the same "today".
+     * dashboard's queries all read the same "today". `exact`: only the
+     * rows whose grouping value of each field is exactly `value` (a
+     * table row's detail).
      */
     run(
         userId: string,
         body: SpecRunBody,
         surface: DataQueryRun['surface'],
         at?: number,
+        exact?: ReadonlyArray<{ field: string; value: string | number | boolean | null }>,
     ): Promise<SpecResult | { ok: false; problems: SpecProblem[] }>;
 }
 

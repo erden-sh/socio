@@ -148,11 +148,8 @@ it('answers each failure with its code, and a source the viewer can’t read as 
             new DataError('Slow.', 504, 'dataspace.query_timeout'),
             { status: 'error', code: 'dataspace.query_timeout', message: 'Slow.' },
         ],
-        // A data space code a dashboard doesn't list is a failed query, never passed on.
-        [
-            new DataError('Odd.', 400, 'dataspace.something_else'),
-            { status: 'error', code: 'dashboards.query_failed', message: 'Odd.' },
-        ],
+        // A data space code a dashboard doesn't list is a failed query, its text never passed on.
+        [new DataError('Odd.', 400, 'dataspace.something_else'), { status: 'error', code: 'dashboards.query_failed' }],
         [new Error('boom: /secret/path'), { status: 'error', code: 'dashboards.query_failed' }],
     ];
     for (const [error, expected] of failures) {
@@ -183,9 +180,9 @@ it('narrows to a row by its groups, and finds no detail for a row placed by a ti
     );
     grouped.columns[0]!.field = 'region';
     expect(rowConditions(grouped, { values: { region: 'West', net: 1 } })).toEqual([
-        { field: 'region', op: 'is', value: 'West' },
+        { field: 'region', value: 'West' },
     ]);
-    expect(rowConditions(grouped, { values: { region: null, net: 1 } })).toEqual([{ field: 'region', op: 'is_empty' }]);
+    expect(rowConditions(grouped, { values: { region: null, net: 1 } })).toEqual([{ field: 'region', value: null }]);
     // A field grouped in buckets has no one value to narrow by.
     expect(rowConditions(grouped, { values: { region: 'West', net: 1 } }, new Set(['region']))).toBeNull();
     const bucketed = result(
