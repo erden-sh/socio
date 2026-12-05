@@ -189,11 +189,8 @@ export function firstRequest(
     if (layout === 'table' || layout === 'gallery') {
         return { schema: 1, limit: rowsLimit(layout) };
     }
-    if (layout === 'list') {
-        const first = (view.query.sort as Array<{ field: string; dir?: string }> | undefined)?.[0];
-        const dated = first !== undefined && (first.dir ?? 'asc') === 'asc' && /(_at|date|day)$/.test(first.field);
-        return dated ? { schema: 1, around: 'today' } : { schema: 1 };
-    }
+    // A list reads from its top, never `around: 'today'` (the web's opening of a dated list): that page
+    // leaves out the rows before today, and the phone has no "earlier" read (`opensAt`) to reach them.
     return { schema: 1 };
 }
 
@@ -309,9 +306,13 @@ export interface BoardView {
     readonly cards: readonly RowCard[];
     /** The cursor of the focused column's next page, null at its end (or before a folded one is read). */
     readonly more: string | null;
+    /**
+     * The focused column's read stopped short with no cursor to go on (`truncated` with no `next`,
+     * such as a cursor past the server's size): cards it holds aren't shown, and no Load more reads them.
+     */
+    readonly incomplete: boolean;
 }
 
-/** Cards a column read apart from the first page: a folded column's, or a column's later pages. */
 /**
  * The row a record sheet shows: as the pages read hold it, else the last one it showed or wrote. A
  * board column's later card leaves the board when the view is read again after its edit (its column
@@ -335,12 +336,15 @@ export function columnMoreOf(
     return read !== null && focused !== undefined && read.key === focused ? read.state : 'idle';
 }
 
+/** Cards a column read apart from the first page: a folded column's, or a column's later pages. */
 export interface ColumnRows {
     /** The column they are of: used only while it is the one in focus. */
     readonly key: string | null;
     readonly rows: readonly ViewRow[];
     /** The column's next cursor after them; null at its end. */
     readonly next: string | null;
+    /** The last read stopped short with no cursor to go on (the server's `truncated`). */
+    readonly truncated?: boolean;
 }
 
 const columnKey = (value: string | boolean | null) => (value === null ? null : String(value));
@@ -416,6 +420,14 @@ export function boardView(
         focus,
         cards: rows.map((row) => rowCard(row, opened, page, format)),
         more: read !== undefined ? read.next : (focused?.next ?? null),
+        incomplete:
+            read !== undefined
+                ? read.next === null && read.truncated === true
+                : focused !== undefined &&
+                  !focused.folded &&
+                  focused.next === null &&
+                  page.truncated &&
+                  rows.length < focused.count,
     };
 }
 

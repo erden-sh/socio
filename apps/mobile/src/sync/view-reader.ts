@@ -102,6 +102,8 @@ export interface ViewColumn {
     readonly next: string | null;
     readonly users: Readonly<Record<string, ViewUser>>;
     readonly files: Readonly<Record<string, ViewFile>>;
+    /** The last read stopped short with no cursor to go on (its `truncated`). */
+    readonly truncated: boolean;
 }
 
 export interface ViewReaderOptions {
@@ -917,6 +919,7 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
                         next: answer.next,
                         users: { ...held?.users, ...answer.users },
                         files: { ...held?.files, ...answer.files },
+                        truncated: answer.truncated,
                     },
                     columnRead: null,
                 });

@@ -89,10 +89,13 @@ describe('every contract fixture on the phone', () => {
         });
     }
 
-    it('reads the first page as each fixture does: a table’s and gallery’s size, a date-ordered list at today', () => {
+    it('reads the first page as each fixture does: a table’s and gallery’s size; a list from its top', () => {
         expect(firstRequest(TABLE_FIXTURE.definition.view, 'table', null)).toEqual(TABLE_FIXTURE.request);
         expect(firstRequest(GALLERY_FIXTURE.definition.view, 'gallery', null)).toEqual(GALLERY_FIXTURE.request);
-        expect(firstRequest(LIST_FIXTURE.definition.view, 'list', null)).toEqual(LIST_FIXTURE.request);
+        // Never `around: 'today'` (the web's opening, LIST_FIXTURE.request): the rows before today stay
+        // reachable, since the phone has no "earlier" read of the rows `opensAt` skips.
+        expect(LIST_FIXTURE.request).toEqual({ schema: 1, around: 'today' });
+        expect(firstRequest(LIST_FIXTURE.definition.view, 'list', null)).toEqual({ schema: 1 });
         expect(firstRequest(BOARD_FIXTURE.definition.view, 'board', null)).toEqual(BOARD_FIXTURE.request);
         expect(firstRequest(CALENDAR_FIXTURE.definition.view, 'calendar', CALENDAR_FIXTURE.request.range!)).toEqual(
             CALENDAR_FIXTURE.request,
@@ -233,6 +236,30 @@ describe('the board', () => {
                 .filter((t) => !t.checked)
                 .map((t) => t.label),
         ).toEqual(['No Room', 'Room A', 'Annex']);
+    });
+
+    it('says a column read short with no cursor to go on, on the first page and on a column’s own reads', () => {
+        const b5 = BOARD_FIXTURE.page.rows.find((row) => row.key === '"b5"')!;
+        const page = (truncated: boolean, next: string | null) => ({
+            ...BOARD_FIXTURE.page,
+            truncated,
+            groups: [{ key: 'opt_c', label: 'Roof', count: 60, next, folded: false }],
+        });
+        // The first page: the server stopped short and sent no cursor for the column, 1 card of 60.
+        expect(boardView(page(true, null), opened, format, 'opt_c').incomplete).toBe(true);
+        expect(boardView(page(false, null), opened, format, 'opt_c').incomplete).toBe(false);
+        expect(boardView(page(true, 'c.roof.50'), opened, format, 'opt_c').incomplete).toBe(false);
+        // A column's own read (a folded one's first, or a later one): its last answer's `truncated`.
+        const read = (truncated: boolean, next: string | null) =>
+            boardView(page(false, 'c.roof.50'), opened, format, 'opt_c', {
+                key: 'opt_c',
+                rows: [b5],
+                next,
+                truncated,
+            }).incomplete;
+        expect(read(true, null)).toBe(true);
+        expect(read(false, null)).toBe(false);
+        expect(read(true, 'c.roof.100')).toBe(false);
     });
 
     it('shows a hidden column again as a draft that lists every column', () => {

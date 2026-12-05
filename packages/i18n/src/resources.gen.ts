@@ -566,6 +566,7 @@ export interface EnglishResources {
             loading: 'Loading…';
             failed: 'Couldn’t load more cards.';
             'try-again': 'Try again';
+            truncated: 'Some of this column’s cards couldn’t be read here. Open the view on the web to see them all.';
             move: 'Move to…';
             'move-title': 'Move to';
             'move-card': 'Move {{card}} to another column';

@@ -1284,6 +1284,23 @@ describe('a board column’s own reads (`group`)', () => {
         expect(held.rows).toHaveLength(5);
     });
 
+    it('keeps whether a column’s last read stopped short, on its first read and a later one', async () => {
+        const { source } = boardServer();
+        const short: ViewSource = {
+            ...source,
+            async rows(ref: TableRef, viewId: string, request: ViewRowsRequest) {
+                const page = await source.rows(ref, viewId, request);
+                return request.group === undefined ? page : { ...page, truncated: true, next: null };
+            },
+        };
+        const made = reader(short, null);
+        await made.open();
+        await made.column('West');
+        expect(made.state().column).toMatchObject({ key: 'West', next: null, truncated: true });
+        await made.column('West', 'col:1');
+        expect(made.state().column).toMatchObject({ next: null, truncated: true });
+    });
+
     it('reads the view again when a column’s cards come at another version than the board shown', async () => {
         const { server, source } = boardServer({ version: true });
         const made = reader(source, null);

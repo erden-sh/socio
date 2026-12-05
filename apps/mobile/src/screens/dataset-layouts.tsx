@@ -509,12 +509,14 @@ export function BoardLayout(props: {
                     </SwipeCards>
                 </View>
             </GestureDetector>
-            {column === undefined || (board.cards.length === 0 && props.more !== 'failed') ? null : (
+            {column === undefined ||
+            (board.cards.length === 0 && props.more !== 'failed' && !board.incomplete) ? null : (
                 <ColumnFooter
                     shown={board.cards.length}
                     count={column.count}
                     more={props.more}
                     next={board.more !== null}
+                    incomplete={board.incomplete}
                     onMore={props.onMore}
                 />
             )}
@@ -523,10 +525,23 @@ export function BoardLayout(props: {
 }
 
 /** Under a column's cards: how many show of how many it holds, and its next cards' button. */
-function ColumnFooter(props: { shown: number; count: number; more: ColumnMore; next: boolean; onMore: () => void }) {
+function ColumnFooter(props: {
+    shown: number;
+    count: number;
+    more: ColumnMore;
+    next: boolean;
+    incomplete: boolean;
+    onMore: () => void;
+}) {
     const say = useSay();
     if (!props.next && props.more === 'idle') {
-        return null;
+        return props.incomplete ? (
+            <View className="items-center gap-2" testID="dataset-board-footer">
+                <Text variant="footnote" tone="muted" className="text-center" testID="dataset-board-truncated">
+                    {say(datasets('board.truncated'))}
+                </Text>
+            </View>
+        ) : null;
     }
     return (
         <View className="items-center gap-2" testID="dataset-board-footer">

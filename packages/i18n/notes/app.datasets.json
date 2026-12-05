@@ -20,6 +20,7 @@
     "board.loading": "Shown in place of Load more while the column's next cards are read.",
     "board.failed": "Shown under a board's column when its next cards couldn't be read, over Try again.",
     "board.try-again": "Button under \"Couldn’t load more cards.\": reads the column's next cards again.",
+    "board.truncated": "Under a board column's cards when the server stopped its read short and gave no way to read the rest (for example a sort value too long to page by). There is no Load more; the web shows the whole column.",
     "board.move": "Item in the menu a long press on a board's card opens: opens the list of columns to move the card to. The ellipsis says it opens a choice.",
     "board.move-title": "Title of the sheet listing the columns a board's card can move to. Same words as the web's menu.",
     "board.move-card": "What a screen reader says for the action that moves a board's card: {{card}} is the card's title. Same words as the web.",
