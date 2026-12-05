@@ -21,9 +21,13 @@ import { DataError } from '@socio/foundation/dataspace/data-error';
 import {
     DASHBOARD_ROUTE_CODES,
     type CreateDashboardBody,
+    type DashboardDetailBody,
+    type DashboardDetailResponse,
     type DashboardListResponse,
     type DashboardResponse,
     type DashboardRouteCode,
+    type DashboardRunBody,
+    type DashboardRunResponse,
     type DashboardState,
     type DashboardStateBody,
     type DashboardSummary,
@@ -40,6 +44,8 @@ import {
 } from '@socio/shared/dashboards/definition';
 import { rememberedParams, resolveParams } from '@socio/shared/dashboards/params';
 import {
+    blockSource,
+    dashboardTimeZone,
     queryCombos,
     resolveBlockQuery,
     runSpecs,
@@ -51,6 +57,7 @@ import { specPath, type SpecProblem } from '@socio/shared/dataset-query/spec';
 import type { DataSpecsShape } from '../dataspace/contract.js';
 
 import type { DashboardRepository, StoredDashboard } from './domain/repositories.js';
+import { DashboardRuns } from './runs.js';
 
 /** A refused request, answered as `{ error, code, … }` with `status`. */
 export class DashboardError extends Error {
@@ -82,6 +89,8 @@ export interface DashboardsPorts {
     };
     /** Specs checked against live tables as a person (`DataSpecs`). */
     specs: DataSpecsShape;
+    /** The workspace's zone, for a definition in `workspace` time. */
+    workspaceTimeZone: () => string;
     now?: () => number;
 }
 
@@ -90,9 +99,11 @@ const forWhom = (d: StoredDashboard) => d.createdFor ?? d.ownerUserId;
 
 export class Dashboards {
     private now: () => number;
+    private runs: DashboardRuns;
 
     constructor(private ports: DashboardsPorts) {
         this.now = ports.now ?? (() => Date.now());
+        this.runs = new DashboardRuns({ specs: ports.specs });
     }
 
     // Access -------------------------------------------------------------------
@@ -420,5 +431,99 @@ export class Dashboards {
             }),
             this.now(),
         );
+    }
+
+    // Runs ---------------------------------------------------------------------
+
+    /** A dashboard the person sees, its definition as read, and the values it runs with. */
+    private async runnable(userId: string, id: string, params: Record<string, unknown> | undefined) {
+        const d = await this.visible(userId, id);
+        const def = readDashboardDefinition(d.definition);
+        if (!def) {
+            throw notFound();
+        }
+        const state = await this.ports.repo.state(id, userId);
+        const values = resolveParams(def, state?.params, params);
+        const ctx = { workspaceTimeZone: this.ports.workspaceTimeZone() };
+        return { d, def, values, ctx };
+    }
+
+    /**
+     * `POST /dashboards/:id/run`: each block's answer and each check's
+     * result, run as the person with the defaults, their remembered
+     * values and the request's (in that order). `blocks` narrows it to
+     * those blocks and what they need.
+     */
+    async run(userId: string, id: string, body: DashboardRunBody): Promise<DashboardRunResponse> {
+        const { d, def, values, ctx } = await this.runnable(userId, id, body.params);
+        const unknown = (body.blocks ?? []).find((name) => !Object.hasOwn(def.blocks, name));
+        if (unknown !== undefined) {
+            throw new DashboardError(
+                `This dashboard has no block "${unknown}".`,
+                400,
+                DASHBOARD_ROUTE_CODES.unknownBlock,
+                { block: unknown },
+            );
+        }
+        const at = this.now();
+        const { blocks, checks } = await this.runs.run(userId, def, values, ctx, {
+            ...(body.blocks ? { only: body.blocks } : {}),
+            fresh: body.fresh ?? false,
+            at,
+        });
+        return {
+            schema: DASHBOARDS_SCHEMA,
+            version: d.version,
+            params: values,
+            timeZone: dashboardTimeZone(def, ctx),
+            blocks,
+            checks,
+            at,
+        };
+    }
+
+    /**
+     * `POST /dashboards/:id/detail`: a table row's nested table, its
+     * `detail` query narrowed to the row's groups. The row is found by
+     * its key in the block's own result, as the person reads it now.
+     */
+    async detail(userId: string, id: string, body: DashboardDetailBody): Promise<DashboardDetailResponse> {
+        const { d, def, values, ctx } = await this.runnable(userId, id, body.params);
+        const block = Object.hasOwn(def.blocks, body.block) ? def.blocks[body.block] : undefined;
+        if (!block) {
+            throw new DashboardError(
+                `This dashboard has no block "${body.block}".`,
+                400,
+                DASHBOARD_ROUTE_CODES.unknownBlock,
+                { block: body.block },
+            );
+        }
+        const source = blockSource(def as DashboardDefinition, body.block);
+        const noDetail = () =>
+            new DashboardError(`"${body.block}" has no detail for its rows.`, 400, DASHBOARD_ROUTE_CODES.noDetail, {
+                block: body.block,
+            });
+        if (block.type !== 'table' || !block.detail || !source) {
+            throw noDetail();
+        }
+        const label = block.label.column;
+        const answer = await this.runs.detail(
+            userId,
+            def,
+            { name: body.block, query: source.query, detail: block.detail.query as SourceQuery, label },
+            body.row,
+            values,
+            ctx,
+            { fresh: body.fresh ?? false, at: this.now() },
+        );
+        if (answer === 'row_not_found') {
+            throw new DashboardError('That row isn’t in this table any more.', 404, DASHBOARD_ROUTE_CODES.rowNotFound, {
+                block: body.block,
+            });
+        }
+        if (answer === 'no_detail') {
+            throw noDetail();
+        }
+        return { schema: DASHBOARDS_SCHEMA, version: d.version, answer };
     }
 }

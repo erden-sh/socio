@@ -19,6 +19,7 @@ import type { SpecResult } from '@socio/shared/dataset-query/result';
 
 import { sqliteApprovals } from '../../src/server/approvals/services.js';
 import type { StageAnswer } from '../../src/server/dataspace/analytics/ipc.js';
+import type { ExactGroup } from '../../src/server/dataspace/query-spec/compile.js';
 import {
     SpecRunner,
     type SpecRunOptions,
@@ -174,14 +175,27 @@ function finish(
     /** Runs a spec as `userId` (Ana by default); throws on problems, with them. */
     const run = async (
         spec: Record<string, unknown>,
-        extra: { as?: string; timeZone?: string; params?: Record<string, never> } = {},
+        extra: {
+            as?: string;
+            timeZone?: string;
+            params?: Record<string, never>;
+            /** A dashboard row's detail narrowing (`CompileInput.exact`). */
+            exact?: ExactGroup[];
+        } = {},
     ) => {
-        const answer = await runner.run(extra.as ?? 'u_ana', {
-            spec: { source: { dataset: dataset.id, table: tables[0]!.name }, ...spec },
-            ...(extra.timeZone ? { timeZone: extra.timeZone } : {}),
-            ...(extra.params ? { params: extra.params } : {}),
-            fresh: true,
-        });
+        const answer = await runner.run(
+            extra.as ?? 'u_ana',
+            {
+                spec: { source: { dataset: dataset.id, table: tables[0]!.name }, ...spec },
+                ...(extra.timeZone ? { timeZone: extra.timeZone } : {}),
+                ...(extra.params ? { params: extra.params } : {}),
+                fresh: true,
+            },
+            'view',
+            'person',
+            undefined,
+            extra.exact,
+        );
         if ('ok' in answer) {
             throw new Error(`Spec refused: ${JSON.stringify((answer as SpecRunRefusal).problems)}`);
         }

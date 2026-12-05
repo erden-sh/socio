@@ -40,7 +40,7 @@ import { dataView } from './data-views.js';
 import { contentDisposition, servedDatasetFile } from './dataset-files.js';
 import { APPROVAL_HEADER, DataAuthority, OBO_HEADER } from './obo.js';
 import { BatchExpectationError } from './query-runner.js';
-import { SpecRunner } from './query-spec/run.js';
+import { sharedSpecRunner } from './query-spec/run.js';
 import { validateSpec } from './query-spec/validate.js';
 import type { DataSpace } from './space.js';
 import { ViewRefusal } from './table-views.js';
@@ -653,7 +653,10 @@ export function dataRoutes(
     // 400 with every one of them.
     // Each run's timings, off its path: the port only queues them (CB-452).
     const timings = platform.timings;
-    const specs = new SpecRunner(space, timings ? { onQuery: (run) => timings.record(run) } : {});
+    const specs = sharedSpecRunner(space);
+    if (timings) {
+        specs.reportTo((run) => timings.record(run));
+    }
     app.post(
         '/data/specs/run',
         userOnly,

@@ -26,7 +26,15 @@ import type { DataQueryOutcome, DataQueryRun } from '@socio/shared/operations/op
 import { ianaTimeZone } from '@socio/shared/time-zone';
 
 import { checkSpec, parseSpec, specFields } from './check.js';
-import { bucketPartial, compileSpec, tooManyBuckets, type CompiledSpec, type Plan } from './compile.js';
+import {
+    bucketPartial,
+    compileSpec,
+    exactProblems,
+    tooManyBuckets,
+    type CompiledSpec,
+    type ExactGroup,
+    type Plan,
+} from './compile.js';
 import { DUCKDB } from './duckdb.js';
 
 /** What the runner reads, as the person asking. */
@@ -116,6 +124,21 @@ export function withParams(spec: unknown, params: Record<string, FilterValue> | 
     return params ? walk(spec, 0) : spec;
 }
 
+/**
+ * The data space's one runner, shared by `POST /api/data/specs/run` and
+ * the features that run specs of their own (dashboards, `DataSpecs.run`),
+ * so a person has one cache and one rate whichever surface asks.
+ */
+const runners = new WeakMap<SpecRunSources, SpecRunner>();
+export function sharedSpecRunner(sources: SpecRunSources): SpecRunner {
+    let runner = runners.get(sources);
+    if (!runner) {
+        runner = new SpecRunner(sources);
+        runners.set(sources, runner);
+    }
+    return runner;
+}
+
 export class SpecRunner {
     private cache = new Map<string, Entry>();
     private running = new Map<string, Promise<Entry>>();
@@ -141,6 +164,11 @@ export class SpecRunner {
         this.now = options.now ?? Date.now;
     }
 
+    /** Where each query's timings go (Operations), when the routes that record them are built. */
+    reportTo(onQuery: NonNullable<SpecRunOptions['onQuery']>) {
+        this.options.onQuery = onQuery;
+    }
+
     /** The answer, or the spec's problems. Throws the data space's errors (404, 429, 504 …). */
     async run(
         userId: string,
@@ -149,6 +177,8 @@ export class SpecRunner {
         asker: SpecQueryTiming['asker'] = 'person',
         /** The time relative dates resolve at, when a caller fixed it (a dataset view's paged read, CB-451). */
         at?: number,
+        /** Only the rows of one group (`CompileInput.exact`): a dashboard table row's detail. */
+        exact?: ReadonlyArray<ExactGroup>,
     ): Promise<SpecResult | SpecRunRefusal> {
         const started = this.now();
         const input = withParams(body.spec, body.params);
@@ -200,10 +230,16 @@ export class SpecRunner {
             (check.spec.timeZone && ianaTimeZone(check.spec.timeZone)) ||
             (body.timeZone && ianaTimeZone(body.timeZone)) ||
             'UTC';
+        const fields = specFields(table.columns, settings);
+        const narrowing = exact?.length ? exactProblems(exact, fields) : [];
+        if (narrowing.length) {
+            return { ok: false, problems: narrowing };
+        }
         const people = this.sources.specPeople?.() ?? [];
         const compiled = compileSpec({
             spec: check.spec,
-            fields: specFields(table.columns, settings),
+            fields,
+            ...(exact?.length ? { exact } : {}),
             table: { name: table.name, columns: table.columns },
             timeZone,
             now: at ?? started,
