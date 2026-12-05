@@ -973,12 +973,23 @@ fake server and a real `cache.db` (`node:sqlite`):
   a drop under them stops what they read and shows the loss as a refused read does
   (`view_pages_dropped`); drops are counted (`mark`, `droppedSince`), so an answer to a read that began
   before its dataset's or Space's drop is neither stored nor shown (the reader's runs, `readViewList`). The sign-out wipe and Remove from this device delete cache.db whole;
-  `tests/sync/view-pages-lifecycle.test.ts` and `tests/data/wipe.test.ts`. The phone draws the table
-  layout only (`LIVE_LAYOUTS`), and reads its rows only when the list's `layouts` names it (no
-  `layouts`, a server before it: the table); no analytical table either. Those views, and a rows or
-  index read answered `400 dataspace.view_layout_unsupported`, open with their definition and "Open
-  this view on the web" (the dataset's web page through `useOpenLink`), never an error; the dataset's
-  list says "Opens on the web" on their rows (`viewRowSubtitle`). The first page's `total` shows in
+  `tests/sync/view-pages-lifecycle.test.ts` and `tests/data/wipe.test.ts`. The phone draws the table,
+  list and board layouts (`LIVE_LAYOUTS`, CB-469 waves A and B), and reads a layout's rows only when the
+  list's `layouts` names it (no `layouts`, a server before it: the table); no analytical table either.
+  A list is a card per row (its title field, then the priority fields; a tap opens the row's sheet, as
+  the table's). A board shows one column at a time under its column chips (the swipe between them, the
+  hidden ones under "Hidden columns"), the columns as the first page's `groups` sent them; a folded
+  column (hidden, or past `VIEW_READ_LIMITS.boardColumns`) reads its own first page when focused, and a
+  column's next cards come by its own cursor (`group`, Load more or the scroll near the end), held by
+  the screen until the view is read again, never stored. A board is never reconciled by the index (the
+  index reads one column at a time): its reopen reads the first page again. A card's long-press offers
+  Move to…, a sheet of the other columns (no dragging), which writes the group field as a cell edit
+  with its `from`, so a `cell_conflict` asks in the system's alert (Take theirs, Keep mine). Calendar,
+  gallery and every other layout, and a rows or index read answered `400
+  dataspace.view_layout_unsupported`, open with their definition and "Open this view on the web" (the
+  dataset's web page through `useOpenLink`; only ⋯ in the bar), never an error; the dataset's list says
+  "Opens on the web" on their rows (`viewRowSubtitle`). The list, the board, Move to and the open-on-web
+  screen say their words through `app.datasets` (`tests/i18n/datasets.test.ts`). The first page's `total` shows in
   the footer ("100 of 240 rows"); a reconcile that didn't read to the end leaves it out (`withTotal`).
   The dev preview's fixtures read every layout and store nothing. Codes are the shared contract's
   (`VIEW_READ_CODES`, `VIEW_WRITE_CODES`), never written by hand: `READ_CODE_KINDS` (view-source.ts)
@@ -987,7 +998,8 @@ fake server and a real `cache.db` (`node:sqlite`):
   shared adds fails the typecheck until it is placed and worded. New row sends a `createId` made once
   per form: a 200 replay is success, a replay's `row_gone` and `key_taken` have their own lines
   (`newRowRefusalCopy`). `tests/sync/view-reader.test.ts`, and `tests/contract/dataset-views.test.ts`
-  against servers.mjs `--datasets` (a board view "By room" too: Maestro's `dataset-views-board.yaml`).
+  against servers.mjs `--datasets` (a list "All bookings", a board "By room" with West hidden and a
+  gallery too: Maestro's `dataset-views-board.yaml`).
 - **Spaces kept offline** (`kept-spaces.ts`, `keep-offline.ts`; the scope's `keptSpaces` and
   `keepOffline`). The choice is user.db's `prefs` (migration 3, `KEPT_SPACES_PREF`, a JSON list of Space
   ids), so Clear cache keeps it; a read-only user.db shows it and takes no change (`writable`). Builds from

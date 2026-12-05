@@ -77,7 +77,7 @@ function pagingServer(count: number) {
     let down = false;
     let summed = false;
     let counted = false;
-    let served: string[] | undefined;
+    let served: string[] | null | undefined;
     let spaceId: string | null = 'everyday';
     let people: Record<string, ViewUser> = { ...TABLE_FIXTURE.page.users };
     const calls: Array<{ route: string; request?: unknown }> = [];
@@ -126,13 +126,15 @@ function pagingServer(count: number) {
         async list(): Promise<ViewListResponse> {
             offline();
             calls.push({ route: 'list' });
+            const { layouts: fixtureLayouts, ...fixture } = TABLE_FIXTURE.list;
             return {
-                ...TABLE_FIXTURE.list,
+                ...fixture,
+                // null: a server before `layouts` (#164) sends none.
+                ...(served === null ? {} : { layouts: served ?? fixtureLayouts }),
                 dataset: { ...TABLE_FIXTURE.list.dataset, spaceId },
                 table: { ...TABLE_FIXTURE.list.table, analytical },
                 views: [{ ...TABLE_FIXTURE.list.views[0]!, id: VIEW.id, version, layout }],
                 lastUsedViewId: VIEW.id,
-                ...(served === undefined ? {} : { layouts: served }),
             };
         },
         async definition(): Promise<ViewDefinitionResponse> {
@@ -209,8 +211,8 @@ function pagingServer(count: number) {
         counted(on: boolean) {
             counted = on;
         },
-        /** The list's `layouts` (#164, #173); undefined: a server before it. */
-        served(layouts: string[] | undefined) {
+        /** The list's `layouts` (#164, #173); null: a server before it; undefined: the fixture's. */
+        served(layouts: string[] | null | undefined) {
             served = layouts;
         },
         /** The Space the list names for the dataset. */
@@ -1019,7 +1021,7 @@ describe('what a workspace doesn’t read yet', () => {
 
     it('opens a layout the server doesn’t read rows of as unavailable, the fixtures’ every layout as usual', async () => {
         const server = pagingServer(10);
-        server.layout('board');
+        server.layout('calendar');
         const made = reader(server.source, null);
         await made.open();
         expect(made.state()).toMatchObject({ unavailable: 'layout' });
@@ -1045,7 +1047,7 @@ describe('what a workspace doesn’t read yet', () => {
 });
 
 describe('layouts the phone doesn’t draw, and the server’s layouts (#164, #173)', () => {
-    it.each(['list', 'board', 'calendar', 'gallery'])(
+    it.each(['calendar', 'gallery'])(
         'opens a %s view with its definition and no rows, not as an error',
         async (layout) => {
             const server = pagingServer(10);
@@ -1059,6 +1061,49 @@ describe('layouts the phone doesn’t draw, and the server’s layouts (#164, #1
         },
     );
 
+    it.each(['list', 'board'])(
+        'reads a %s view’s rows when the server lists it, not from a server before `layouts`',
+        async (layout) => {
+            const server = pagingServer(10);
+            server.layout(layout);
+            server.served(['table', 'list', 'board', 'calendar', 'gallery']);
+            const made = reader(server.source, null);
+            await made.open();
+            expect(made.state()).toMatchObject({ unavailable: null, from: 'live', error: null });
+            expect(keysOf(made)).toHaveLength(10);
+            const old = pagingServer(10);
+            old.layout(layout);
+            old.served(null);
+            const before = reader(old.source, null);
+            await before.open();
+            expect(before.state()).toMatchObject({ unavailable: 'layout', page: null, error: null });
+            expect(old.calls.some((c) => c.route === 'rows')).toBe(false);
+        },
+    );
+
+    it('reconciles a stored list by the index, and reads a stored board’s first page again', async () => {
+        for (const layout of ['list', 'board']) {
+            const pages = await storedPages();
+            const server = pagingServer(20);
+            server.layout(layout);
+            server.served(['table', 'list', 'board']);
+            const first = reader(server.source, pages);
+            await first.open();
+            await pages.flush();
+            first.close();
+            server.calls.splice(0);
+            const again = reader(server.source, pages);
+            await again.open();
+            expect(again.state(), layout).toMatchObject({ unavailable: null, from: 'live', error: null });
+            expect(keysOf(again), layout).toHaveLength(20);
+            // A board's index reads one column at a time (`group`): it is never asked for a whole board.
+            expect(
+                server.calls.map((c) => c.route),
+                layout,
+            ).toEqual(layout === 'board' ? ['list', 'definition', 'rows'] : ['list', 'definition', 'index', 'people']);
+        }
+    });
+
     it('reads no rows of a table view the server’s list leaves out of `layouts`', async () => {
         const server = pagingServer(10);
         server.served(['board']);
@@ -1069,7 +1114,7 @@ describe('layouts the phone doesn’t draw, and the server’s layouts (#164, #1
     });
 
     it('reads a table view as before from a server that sends no `layouts`, or lists the table', async () => {
-        for (const layouts of [undefined, ['table']]) {
+        for (const layouts of [null, ['table']]) {
             const server = pagingServer(10);
             server.served(layouts);
             const made = reader(server.source, null);

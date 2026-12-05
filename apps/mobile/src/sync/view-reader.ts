@@ -33,25 +33,32 @@ import { type TableRef, type ViewSource, ViewSourceError, viewUrls } from './vie
 // - **Paging** follows the signed keyset cursor (`next`) a page at a time,
 //   appending; a cursor the view outlived (`409 cursor_stale`) reopens the
 //   view and its rows together, from the top.
-// - The phone draws the table layout only (`LIVE_LAYOUTS`), and reads rows of
-//   no analytical table, nor of a layout the server's list doesn't name in
-//   `layouts`: those open with their definition and "Open this view on the
-//   web", rather than ask for rows the server refuses. A rows read the server
-//   answers `400 dataspace.view_layout_unsupported` opens the same way.
+// - The phone draws the table, list and board layouts (`LIVE_LAYOUTS`), and
+//   reads rows of no analytical table, nor of a layout the server's list
+//   doesn't name in `layouts`: those (and calendar and gallery) open with their
+//   definition and "Open this view on the web", rather than ask for rows the
+//   server refuses. A rows read the server answers `400
+//   dataspace.view_layout_unsupported` opens the same way.
+// - A board is never reconciled by the index: the server's index reads one
+//   column at a time (`group`), and the first page's columns carry counts the
+//   index can't see, so a board's reopen reads its first page again.
 // No React Native: tests/sync runs it under Node.
 
 /**
- * The layouts the phone draws from a workspace's rows (the table; the others are later waves). The
- * fixtures read every one.
+ * The layouts the phone draws from a workspace's rows (the table, the list and the board, CB-469
+ * waves A and B; calendar and gallery are later waves). The fixtures read every one.
  */
-export const LIVE_LAYOUTS: readonly string[] = ['table'];
+export const LIVE_LAYOUTS: readonly string[] = ['table', 'list', 'board'];
+
+/** What a server that sends no `layouts` (one before #164) reads rows of: the table alone. */
+const SERVED_BEFORE_LAYOUTS: readonly string[] = ['table'];
 
 /**
  * Whether the phone reads a layout's rows from a workspace: one it draws (`LIVE_LAYOUTS`) that the
  * server serves (`ViewListResponse.layouts`; a server before that list serves the table).
  */
 export function readsLayout(layout: string, served: readonly string[] | undefined): boolean {
-    return LIVE_LAYOUTS.includes(layout) && (served === undefined || served.includes(layout));
+    return LIVE_LAYOUTS.includes(layout) && (served ?? SERVED_BEFORE_LAYOUTS).includes(layout);
 }
 
 /** Why a view's rows aren't read on the phone: an analytical table, or a layout it can't draw or the server can't read. */
@@ -524,14 +531,17 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
             publish(head, { page: null, from: 'live', opening: false, unavailable, error: null });
             return;
         }
-        const first = options.request(effective, readViewDefinition(effective, 'phone').layout);
+        const layout = readViewDefinition(effective, 'phone').layout;
+        const first = options.request(effective, layout);
         const reconcilable =
             stored !== null &&
             stored.page.rows.length > 0 &&
             sameJson(stored.request, first) &&
             sameDefinition(stored.definition, definition) &&
             // A grouped view sends a multi-value row once per group, which the index doesn't say.
-            (effective.query.groupBy ?? []).length === 0;
+            (effective.query.groupBy ?? []).length === 0 &&
+            // A board's index reads one column at a time, and its columns' counts are the first page's.
+            layout !== 'board';
         if (!reconcilable) {
             await readFirst(mine, head, first);
             return;

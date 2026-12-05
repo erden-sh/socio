@@ -5,6 +5,8 @@ import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue } from 're
 
 import type { CalendarMode } from '@socio/shared/dataset-views/definition';
 
+import { useSay } from '../i18n/use-t';
+import { datasets } from '../i18n/words';
 import { ACTIVE_OFFSET, FAIL_OFFSET, pageShift } from '../shell/board-swipe';
 import {
     addDays,
@@ -15,10 +17,8 @@ import {
     calendarTitle,
     columnPicker,
     daysOf,
-    emptyColumn,
     entriesOn,
     type FieldValue,
-    HIDDEN_COLUMNS,
     paletteTone,
     PHONE_CALENDAR_MODES,
     type RowCard,
@@ -31,6 +31,7 @@ import { theme } from '../theme/theme';
 import { AppSymbol, Button, SegmentedControl, Text } from '../ui';
 import { cx } from '../ui/cx';
 
+import { ActionMenu } from './action-menu';
 import { type BoardSwipe, boardSwipeCallbacks } from './board-swipe-gesture';
 
 // The layouts of a dataset view on the phone (CB-469, CB-451), drawn from
@@ -107,9 +108,12 @@ export function RowCardView(props: {
     cover?: ReactNode;
     /** A long-press opens the row's menu (a board card's Move to). */
     menu?: boolean;
+    /** A board card's Move to…, also a screen reader's action on the card. */
+    onMove?: () => void;
     testID: string;
 }) {
     const { card, expanded } = props;
+    const say = useSay();
     const more = card.more.length;
     return (
         <View className="overflow-hidden rounded-xl border border-border bg-card" testID={props.testID}>
@@ -117,12 +121,19 @@ export function RowCardView(props: {
             <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={card.accessibilityLabel}
-                accessibilityHint="Opens the record"
+                accessibilityHint={say(datasets('rows.opens'))}
                 accessibilityState={more > 0 ? { expanded } : undefined}
-                accessibilityActions={
-                    more > 0 ? [{ name: 'expand', label: expanded ? 'Show fewer fields' : 'Show every field' }] : []
+                accessibilityActions={[
+                    ...(more > 0
+                        ? [{ name: 'expand', label: say(datasets(expanded ? 'rows.collapse' : 'rows.expand')) }]
+                        : []),
+                    ...(props.onMove === undefined
+                        ? []
+                        : [{ name: 'move', label: say(datasets('board.move-card', { card: card.title })) }]),
+                ]}
+                onAccessibilityAction={(event) =>
+                    event.nativeEvent.actionName === 'move' ? props.onMove?.() : props.onToggle()
                 }
-                onAccessibilityAction={() => props.onToggle()}
                 onPress={props.onOpen}
                 {...(props.menu === true ? { onLongPress: LONG_PRESS_TO_MENU } : {})}
                 className="gap-2 p-3 active:bg-accent"
@@ -167,6 +178,8 @@ export function CardList(props: {
     cover?: (key: string) => ReactNode;
     /** Wraps each card (a board card in its Move to menu). */
     wrap?: (key: string, card: ReactElement) => ReactNode;
+    /** A board card's Move to…. */
+    onMove?: (key: string) => void;
     empty: string;
     testID: string;
 }) {
@@ -189,6 +202,7 @@ export function CardList(props: {
                         onOpen={() => props.onOpen(card.key)}
                         cover={props.cover?.(card.key)}
                         menu={props.wrap !== undefined}
+                        {...(props.onMove === undefined ? {} : { onMove: () => props.onMove?.(card.key) })}
                         testID={`${props.testID}-row-${card.key}`}
                     />
                 );
@@ -319,6 +333,7 @@ export function TableLayout({ table, onOpen }: { table: TableView; onOpen: (key:
 /** The column chips: every visible column with its count, then the hidden ones after a divider. */
 function ColumnChips({ board, onFocus }: { board: BoardView; onFocus: (key: string | null) => void }) {
     const { shown, hidden } = columnPicker(board);
+    const say = useSay();
     const focused = board.swipeable[board.focus]?.key;
     const reduceMotion = useReducedMotion();
     const scroller = useRef<ScrollViewInstance>(null);
@@ -340,7 +355,12 @@ function ColumnChips({ board, onFocus }: { board: BoardView; onFocus: (key: stri
                 key={String(column.key)}
                 onLayout={(event) => spots.current.set(String(column.key), event.nativeEvent.layout)}
                 accessibilityRole="tab"
-                accessibilityLabel={`${column.label}, ${column.count}${column.hidden ? ', hidden' : ''}`}
+                accessibilityLabel={say(
+                    datasets(column.hidden ? 'board.column-hidden' : 'board.column', {
+                        column: column.label,
+                        count: column.count,
+                    }),
+                )}
                 accessibilityState={{ selected: on }}
                 onPress={() => onFocus(column.key)}
                 testID={`dataset-board-chip-${String(column.key)}`}
@@ -367,12 +387,13 @@ function ColumnChips({ board, onFocus }: { board: BoardView; onFocus: (key: stri
             className="-mx-4 grow-0"
             contentContainerClassName="items-center gap-2 px-4"
             accessibilityRole="tablist"
+            accessibilityLabel={say(datasets('board.columns'))}
             testID="dataset-board-columns"
         >
             {shown.map(chip)}
             {hidden.length === 0 ? null : (
                 <Text variant="footnote" tone="muted" className="px-1" testID="dataset-board-hidden">
-                    {HIDDEN_COLUMNS}
+                    {say(datasets('board.hidden-columns'))}
                 </Text>
             )}
             {hidden.map(chip)}
@@ -390,16 +411,39 @@ function SwipeCards({ swipe, index, children }: { swipe: BoardSwipe; index: numb
     return <Animated.View style={style}>{children}</Animated.View>;
 }
 
+/** The focused column's later cards: none to read, being read, or refused (try again). */
+export type ColumnMore = 'idle' | 'loading' | 'failed';
+
 export function BoardLayout(props: {
     board: BoardView;
     expanded: ReadonlySet<string>;
     onToggle: (key: string) => void;
     onOpen: (key: string) => void;
     onFocus: (key: string | null) => void;
-    wrap?: (key: string, card: ReactElement) => ReactNode;
-    empty: string;
+    /** A card's Move to…, from its long-press menu: none when cards can't move here. */
+    onMove?: (key: string) => void;
+    /** The focused column's next cards: their state, and the read (`board.more`'s cursor). */
+    more: ColumnMore;
+    onMore: () => void;
 }) {
-    const { board } = props;
+    const { board, onMove } = props;
+    const say = useSay();
+    // A card's long-press: Move to…, which opens the sheet of the other columns (no dragging).
+    const wrap =
+        onMove === undefined
+            ? undefined
+            : (key: string, card: ReactElement) => (
+                  <ActionMenu
+                      key={key}
+                      trigger="longPress"
+                      request={{
+                          actions: [{ name: 'move', label: say(datasets('board.move')), icon: 'arrow.right.square' }],
+                          onAction: () => onMove(key),
+                      }}
+                  >
+                      {card}
+                  </ActionMenu>
+              );
     const width = useWindowDimensions().width;
     const reduceMotion = useReducedMotion();
     const swipe: BoardSwipe = {
@@ -458,13 +502,51 @@ export function BoardLayout(props: {
                             expanded={props.expanded}
                             onToggle={props.onToggle}
                             onOpen={props.onOpen}
-                            empty={column === undefined ? props.empty : emptyColumn(column.label)}
-                            {...(props.wrap === undefined ? {} : { wrap: props.wrap })}
+                            empty={say(datasets(props.more === 'loading' ? 'board.loading' : 'board.empty'))}
+                            {...(wrap === undefined || onMove === undefined ? {} : { wrap, onMove })}
                             testID="dataset-board-cards"
                         />
                     </SwipeCards>
                 </View>
             </GestureDetector>
+            {column === undefined || (board.cards.length === 0 && props.more !== 'failed') ? null : (
+                <ColumnFooter
+                    shown={board.cards.length}
+                    count={column.count}
+                    more={props.more}
+                    next={board.more !== null}
+                    onMore={props.onMore}
+                />
+            )}
+        </View>
+    );
+}
+
+/** Under a column's cards: how many show of how many it holds, and its next cards' button. */
+function ColumnFooter(props: { shown: number; count: number; more: ColumnMore; next: boolean; onMore: () => void }) {
+    const say = useSay();
+    if (!props.next && props.more === 'idle') {
+        return null;
+    }
+    return (
+        <View className="items-center gap-2" testID="dataset-board-footer">
+            <Text variant="footnote" tone="muted" className="text-center" testID="dataset-board-count">
+                {props.more === 'failed'
+                    ? say(datasets('board.failed'))
+                    : say(datasets('board.shown', { shown: props.shown, count: Math.max(props.count, props.shown) }))}
+            </Text>
+            {props.more === 'loading' ? (
+                <Text variant="footnote" tone="muted">
+                    {say(datasets('board.loading'))}
+                </Text>
+            ) : (
+                <Button
+                    label={say(datasets(props.more === 'failed' ? 'board.try-again' : 'board.load-more'))}
+                    variant="ghost"
+                    onPress={props.onMore}
+                    testID="dataset-board-more"
+                />
+            )}
         </View>
     );
 }

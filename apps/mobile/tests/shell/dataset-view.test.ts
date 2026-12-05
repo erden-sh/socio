@@ -19,7 +19,6 @@ import {
     calendarRange,
     calendarTitle,
     columnPicker,
-    emptyColumn,
     columnValue,
     conditionText,
     editText,
@@ -159,7 +158,6 @@ describe('the board', () => {
         expect(board.focus).toBe(1);
         expect(board.cards).toHaveLength(1);
         expect(boardView(BOARD_FIXTURE.page, opened, format, 'opt_b').cards).toEqual([]);
-        expect(emptyColumn('Room B')).toBe('Nothing in Room B.');
         expect(columnPicker(board).hidden.map((c) => c.label)).toEqual(['Room A']);
         expect(board.columns.find((c) => c.key === 'opt_a')?.total).toBe('Sum $125.50');
     });
@@ -170,7 +168,11 @@ describe('the board', () => {
         expect(roof.cards[0]?.lead.map((f) => f.text)).toEqual(['Cam Lee']);
         const source = createFixtureViewSource();
         const hidden = await source.rows(FIXTURE_REF, 'v_board', { schema: 1, group: 'opt_a' });
-        const roomA = boardView(BOARD_FIXTURE.page, opened, format, 'opt_a', hidden.rows);
+        const roomA = boardView(BOARD_FIXTURE.page, opened, format, 'opt_a', {
+            key: 'opt_a',
+            rows: hidden.rows,
+            next: null,
+        });
         expect(roomA.swipeable.map((c) => c.key)).toEqual(['opt_b', null, 'opt_c', 'opt_a']);
         expect(roomA.cards.map((c) => c.key)).toEqual(['"b1"']);
         expect(moveTargets(roomA, 'opt_a').map((t) => [t.key, t.checked])).toEqual([
@@ -182,6 +184,53 @@ describe('the board', () => {
         const room = BOARD_FIXTURE.list.fields.find((f) => f.field === 'room')!;
         expect(columnValue(null, room)).toBeNull();
         expect(columnValue('opt_b', room)).toBe('opt_b');
+    });
+
+    it('takes a live board’s columns as the server sent them, folded past the first 20, each with its cursor', () => {
+        const live = {
+            ...BOARD_FIXTURE.page,
+            groups: [
+                { key: 'opt_c', label: 'Roof', count: 60, next: 'c.roof.50', folded: false },
+                { key: null, label: 'No Room', count: 1, next: null, folded: false },
+                // Hidden by the view.
+                { key: 'opt_a', label: 'Room A', count: 1, next: 'c.opt_a.0', folded: true },
+                // Past `VIEW_READ_LIMITS.boardColumns`: folded, not hidden.
+                { key: 'opt_z', label: 'Annex', count: 3, next: 'c.opt_z.0', folded: true },
+            ],
+        };
+        const board = boardView(live, opened, format, undefined);
+        expect(board.columns.map((c) => [c.key, c.label, c.count, c.hidden, c.folded, c.next])).toEqual([
+            ['opt_c', 'Roof', 60, false, false, 'c.roof.50'],
+            [null, 'No Room', 1, false, false, null],
+            ['opt_a', 'Room A', 1, true, true, null],
+            ['opt_z', 'Annex', 3, false, true, null],
+        ]);
+        expect(board.swipeable.map((c) => c.key)).toEqual(['opt_c', null, 'opt_z']);
+        expect(board.cards.map((c) => c.key)).toEqual(['"b5"']);
+        // The focused column's next cards come by its own cursor.
+        expect(board.more).toBe('c.roof.50');
+        const b5 = BOARD_FIXTURE.page.rows.find((row) => row.key === '"b5"')!;
+        const b9 = { ...b5, key: '"b9"' };
+        const later = boardView(live, opened, format, 'opt_c', { key: 'opt_c', rows: [b5, b9], next: null });
+        expect(later.cards.map((c) => c.key)).toEqual(['"b5"', '"b9"']);
+        expect(later.more).toBeNull();
+        // A folded column has no cards until its own first read, and no cursor before it.
+        const annex = boardView(live, opened, format, 'opt_z');
+        expect(annex.cards).toEqual([]);
+        expect(annex.more).toBeNull();
+        // Rows read for another column are never this one's.
+        const other = boardView(live, opened, format, 'opt_z', { key: 'opt_c', rows: [b9], next: 'c.roof.100' });
+        expect(other.cards).toEqual([]);
+        expect(other.more).toBeNull();
+        const read = boardView(live, opened, format, 'opt_z', { key: 'opt_z', rows: [b9], next: 'c.opt_z.50' });
+        expect(read.cards.map((c) => c.key)).toEqual(['"b9"']);
+        expect(read.more).toBe('c.opt_z.50');
+        // Move to lists every column, the card's own checked (the sheet leaves it out).
+        expect(
+            moveTargets(board, 'opt_c')
+                .filter((t) => !t.checked)
+                .map((t) => t.label),
+        ).toEqual(['No Room', 'Room A', 'Annex']);
     });
 
     it('shows a hidden column again as a draft that lists every column', () => {

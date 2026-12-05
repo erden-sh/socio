@@ -11,6 +11,10 @@
         "label": "Mobile app · Chats",
         "where": "The phone app's Chats tab and a chat: the list of chats and rooms with its menus and swipes, the conversation with its message box, attachments, the long-press menu of a message (Copy, Select text, Share), the cards socios (AI agents) post, the steps of a reply and why a reply failed."
     },
+    "app.datasets": {
+        "label": "Mobile app · Dataset views",
+        "where": "The phone app's view of a dataset's table, opened from a Space: the list and board layouts with their cards, a board's columns, its Load more and the Move to sheet a long press on a card opens, and the screen for a view that opens on the web."
+    },
     "app.getting-in": {
         "label": "Mobile app · Getting in",
         "where": "The phone app's screens before a workspace opens: adding a workspace (invite, QR code, web address), signing in with a password, a code, Google or Apple, signing in by a computer's QR code (Add a device), and joining from an invite."
