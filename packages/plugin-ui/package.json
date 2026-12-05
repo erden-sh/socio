@@ -3,7 +3,7 @@
     "version": "0.0.0",
     "private": true,
     "type": "module",
-    "description": "Shared UI for Socio plugin apps: calendar, editor shell, preview frame, catalog cards, page shell, the iframe bridge, and data blocks (charts).",
+    "description": "Shared UI for Socio plugin apps: calendar, editor shell, preview frame, catalog cards, page shell, the iframe bridge, and data blocks (charts, tiles, tables, checks).",
     "scripts": {
         "typecheck": "pnpm -w exec tsc -p packages/plugin-ui/tsconfig.json --noEmit",
         "lint": "pnpm -w exec oxlint packages/plugin-ui"
@@ -21,7 +21,8 @@
     "peerDependencies": {
         "lucide-react": "^1.48.0",
         "react": "^19.3.0",
-        "react-dom": "^19.3.0"
+        "react-dom": "^19.3.0",
+        "react-markdown": "^10.1.0"
     },
     "license": "SEE LICENSE IN ../../LICENSE",
     "author": {

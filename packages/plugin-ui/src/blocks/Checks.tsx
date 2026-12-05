@@ -1,0 +1,160 @@
+import { CircleCheck, CircleDashed, CircleHelp, CircleX } from 'lucide-react';
+
+import { Trans, useTranslation } from '@socio/i18n/react';
+import {
+    formatFigure,
+    worstStatus,
+    type CheckResult,
+    type CheckStatus,
+    type FigureColumn,
+} from '@socio/shared/dashboards/blocks';
+
+import { BlockCard, useBlockWords, type BlockStatus } from './Block';
+
+const ICONS = { pass: CircleCheck, fail: CircleX, unknown: CircleHelp } as const;
+
+/** How long ago `at` was, in whole minutes, hours or days, for "Checked 12 minutes ago". */
+function age(at: number, now: number) {
+    const minutes = Math.max(0, Math.round((now - at) / 60_000));
+    if (minutes < 1) {
+        return { context: 'now', count: 0 };
+    }
+    if (minutes < 60) {
+        return { context: 'minutes', count: minutes };
+    }
+    const hours = Math.round(minutes / 60);
+    return hours < 48 ? { context: 'hours', count: hours } : { context: 'days', count: Math.round(hours / 24) };
+}
+
+/**
+ * The "Data confidence" card: each check with an icon and a
+ * hidden word for its state, its two figures and the difference, or why
+ * it couldn't run; then the known gaps. `id` is what a status pill links to.
+ */
+export function ChecksCard({
+    checks,
+    gaps,
+    format,
+    title,
+    now = Date.now(),
+    state,
+    id,
+}: {
+    checks: readonly CheckResult[];
+    /** Known gaps: informational counts, already in words. */
+    gaps?: readonly string[];
+    /** How the compared figures read (a currency's column). */
+    format?: FigureColumn;
+    title?: string;
+    now?: number;
+    state?: BlockStatus;
+    id?: string;
+}) {
+    const { t } = useTranslation(['blocks']);
+    if (!useBlockWords()) {
+        return null;
+    }
+    const at = checks.length ? Math.min(...checks.map((check) => check.at)) : null;
+    const show = (value: number | null | undefined) => (value == null ? '—' : formatFigure(value, format));
+    return (
+        <BlockCard
+            id={id}
+            title={title ?? t('blocks:checks.title')}
+            description={at === null ? undefined : t('blocks:checks.checked', age(at, now))}
+            state={state ?? (checks.length ? undefined : { status: 'empty', message: t('blocks:checks.none') })}
+        >
+            <ul className="block-checks">
+                {checks.map((check) => {
+                    const Icon = ICONS[check.status];
+                    const compared = check.left !== undefined && check.right !== undefined;
+                    return (
+                        <li key={check.name} data-status={check.status}>
+                            <Icon aria-hidden="true" />
+                            <div>
+                                <p className="check-name">
+                                    <span className="sr-only">
+                                        {t('blocks:checks.status', { context: check.status })}
+                                    </span>
+                                    {check.label}
+                                </p>
+                                <p className="check-figures">
+                                    {check.status === 'unknown' ? (
+                                        (check.reason ?? t('blocks:checks.cant-run'))
+                                    ) : compared ? (
+                                        <Trans
+                                            t={t}
+                                            i18nKey="blocks:checks.compare"
+                                            context={
+                                                check.tolerance === undefined
+                                                    ? undefined
+                                                    : check.status === 'pass'
+                                                      ? 'within'
+                                                      : 'over'
+                                            }
+                                            values={{
+                                                left: show(check.left),
+                                                right: show(check.right),
+                                                difference: show(check.difference),
+                                                tolerance: show(check.tolerance),
+                                            }}
+                                            components={{ b: <b /> }}
+                                        />
+                                    ) : (
+                                        <Trans
+                                            t={t}
+                                            i18nKey="blocks:checks.count"
+                                            count={check.rows ?? 0}
+                                            values={{ unmatched: check.unmatched ?? 0 }}
+                                            components={{ b: <b /> }}
+                                        />
+                                    )}
+                                </p>
+                            </div>
+                        </li>
+                    );
+                })}
+            </ul>
+            {gaps && gaps.length > 0 && (
+                <div className="block-gaps">
+                    <h4>{t('blocks:checks.gaps')}</h4>
+                    <ul>
+                        {gaps.map((gap) => (
+                            <li key={gap}>{gap}</li>
+                        ))}
+                    </ul>
+                </div>
+            )}
+        </BlockCard>
+    );
+}
+
+/**
+ * The status pill: the worst state of a set of checks,
+ * with its icon and words ("1 check failing"), linking to the checks card.
+ */
+export function StatusPill({ checks, href }: { checks: readonly Pick<CheckResult, 'status'>[]; href?: string }) {
+    const { t } = useTranslation(['blocks']);
+    if (!useBlockWords()) {
+        return null;
+    }
+    const status: CheckStatus | null = worstStatus(checks);
+    // No checks yet is neither passing nor failing.
+    const Icon = status ? ICONS[status] : CircleDashed;
+    const count = checks.filter((check) => check.status === status).length;
+    const text = status ? t('blocks:pill.status', { context: status, count }) : t('blocks:checks.none');
+    const body = (
+        <>
+            <Icon aria-hidden="true" />
+            {text}
+        </>
+    );
+    return href ? (
+        <a className="status-pill" data-status={status ?? 'none'} href={href}>
+            {body}
+        </a>
+    ) : (
+        <span className="status-pill" data-status={status ?? 'none'}>
+            {body}
+        </span>
+    );
+}

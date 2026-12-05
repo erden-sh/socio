@@ -1,8 +1,8 @@
 /**
  * The headless half of dashboard blocks (CB-452): what a block draws,
  * worked out from a query spec's result (`SpecResult`) without React, so
- * the web's blocks (`@socio/plugin-ui`) and Socio Mobile read figures
- * and chart series the same way.
+ * the web's blocks (`@socio/plugin-ui`) and Socio Mobile read figures,
+ * changes, chart series and check states the same way.
  */
 import type { SpecCell, SpecColumn, SpecResult, SpecRow } from '../dataset-query/result.js';
 import { dateTimeFormat, numberFormat } from '../locale.js';
@@ -14,6 +14,42 @@ export const figure = (value: SpecCell | undefined): number | null =>
 /** The column a result names `name`, if it has one. */
 export const columnOf = (result: Pick<SpecResult, 'columns'>, name: string) =>
     result.columns.find((column) => column.name === name);
+
+/**
+ * One measure's figure for a tile: the database's total when the result
+ * has one, else the first row's value (an ungrouped query has one row).
+ */
+export function tileFigure(result: Pick<SpecResult, 'totals' | 'rows'>, column: string): number | null {
+    if (result.totals && column in result.totals) {
+        return figure(result.totals[column]);
+    }
+    return figure(result.rows[0]?.values[column]);
+}
+
+/** Which way a change is good: up (sales), down (refunds), or neither. */
+export type Better = 'up' | 'down' | 'none';
+/** A change read against `Better`: an arrow's color, never the only sign. */
+export type ChangeTone = 'good' | 'bad' | 'flat';
+
+export interface Change {
+    /** current − previous. */
+    difference: number;
+    /** The change as a fraction of the previous figure; null when it was 0. */
+    ratio: number | null;
+    direction: 'up' | 'down' | 'flat';
+    tone: ChangeTone;
+}
+
+/** How a figure moved from `previous`, or null when either is missing. */
+export function change(current: number | null, previous: number | null, better: Better = 'up'): Change | null {
+    if (current === null || previous === null) {
+        return null;
+    }
+    const difference = current - previous;
+    const direction = difference > 0 ? 'up' : difference < 0 ? 'down' : 'flat';
+    const tone: ChangeTone = direction === 'flat' || better === 'none' ? 'flat' : direction === better ? 'good' : 'bad';
+    return { difference, ratio: previous === 0 ? null : difference / Math.abs(previous), direction, tone };
+}
 
 /** What a figure's format needs to know of its column. */
 export type FigureColumn = Pick<SpecColumn, 'kind' | 'currency' | 'minorUnits'>;
@@ -153,6 +189,39 @@ export function chartModel(result: Pick<SpecResult, 'columns' | 'rows'>, input: 
         unverified: rows.map((row) => row.unverified === true),
         column,
     };
+}
+
+/** A check's state: unknown when its query failed or the viewer can't read a side. */
+export type CheckStatus = 'pass' | 'fail' | 'unknown';
+
+/** One check's result, as a dashboard's checks answer it. */
+export interface CheckResult {
+    name: string;
+    label: string;
+    status: CheckStatus;
+    /** The two figures compared, and how far apart they are. */
+    left?: number | null;
+    right?: number | null;
+    difference?: number | null;
+    /** The difference allowed. */
+    tolerance?: number;
+    /** Rows checked, and rows that didn't match. */
+    rows?: number;
+    unmatched?: number;
+    /** Why it couldn't run ("You don't have access to Ledger"), already in the reader's words. */
+    reason?: string;
+    at: number;
+}
+
+/** The worst state of a set of checks: one failing beats one that can't run; null while there are none. */
+export function worstStatus(checks: readonly Pick<CheckResult, 'status'>[]): CheckStatus | null {
+    if (!checks.length) {
+        return null;
+    }
+    if (checks.some((check) => check.status === 'fail')) {
+        return 'fail';
+    }
+    return checks.some((check) => check.status === 'unknown') ? 'unknown' : 'pass';
 }
 
 const DAY_MS = 86_400_000;

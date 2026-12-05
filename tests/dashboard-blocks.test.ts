@@ -1,11 +1,19 @@
 import { describe, expect, it } from 'vitest';
 
-import { bucketLabel, chartModel, formatFigure, partialDays } from '@socio/shared/dashboards/blocks';
-import { revenueByWeek, salesByMonth } from '@socio/shared/dashboards/fixtures';
+import {
+    bucketLabel,
+    change,
+    chartModel,
+    formatFigure,
+    partialDays,
+    tileFigure,
+    worstStatus,
+} from '@socio/shared/dashboards/blocks';
+import { revenueByWeek, salesByMonth, salesTiles } from '@socio/shared/dashboards/fixtures';
 import { BLOCK_STEPS, niceTicks } from '@socio/shared/dashboards/scale';
 
-// The headless half of dashboard blocks (CB-452): figures and chart
-// series from a query's result, the same for every client.
+// The headless half of dashboard blocks (CB-452): figures, changes, chart
+// series and check states from a query's result, the same for every client.
 
 describe('scale', () => {
     it('keeps the pages’ steps and gives blocks 2.5 as well', () => {
@@ -17,6 +25,21 @@ describe('scale', () => {
 });
 
 describe('figures', () => {
+    it('takes a tile’s figure from the totals, else the first row', () => {
+        expect(tileFigure(salesTiles, 'net')).toBe(1_418_240);
+        expect(tileFigure({ totals: null, rows: [{ values: { n: 3 } }] }, 'n')).toBe(3);
+        expect(tileFigure({ totals: null, rows: [] }, 'n')).toBeNull();
+    });
+
+    it('reads a change against which way is good', () => {
+        expect(change(110, 100)).toEqual({ difference: 10, ratio: 0.1, direction: 'up', tone: 'good' });
+        expect(change(110, 100, 'down')?.tone).toBe('bad');
+        expect(change(90, 100, 'down')?.tone).toBe('good');
+        expect(change(5, 0)?.ratio).toBeNull();
+        expect(change(100, 100)?.tone).toBe('flat');
+        expect(change(null, 100)).toBeNull();
+    });
+
     it('formats by kind: whole currency over 1,000 and whole amounts, cents otherwise, minor units, short axes', () => {
         const usd = { kind: 'currency', currency: 'USD' } as const;
         expect(formatFigure(159_630.25, usd)).toBe('$159,630');
@@ -76,4 +99,10 @@ describe('charts', () => {
         });
         expect(other.partial.some(Boolean)).toBe(false);
     });
+});
+
+it('sums up checks by their worst state', () => {
+    expect(worstStatus([{ status: 'pass' }, { status: 'unknown' }])).toBe('unknown');
+    expect(worstStatus([{ status: 'unknown' }, { status: 'fail' }])).toBe('fail');
+    expect(worstStatus([])).toBeNull();
 });
