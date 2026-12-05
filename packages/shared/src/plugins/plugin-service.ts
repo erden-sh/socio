@@ -167,7 +167,7 @@ export interface PluginHealthcheck {
     intervalSeconds?: number;
     timeoutSeconds?: number;
     /**
-     * Refused. The healthcheck is the runtime's fixed `node` fetch of `path`.
+     * Refused. The healthcheck is the runtime's fixed `node` HTTP GET of `path`.
      * A shell or extra arguments are not accepted.
      */
     command?: string[];

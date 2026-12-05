@@ -133,7 +133,7 @@ describe('plugin healthcheck command', () => {
         const body = swarmServiceBody({
             id: 'tracker',
             image: 'registry.example.com/tracker@sha256:' + 'a'.repeat(64),
-            spec: { image: 'registry.example.com/tracker', port: BLOCKED_PORT, healthPath: '/healthz' },
+            spec: { image: 'registry.example.com/tracker', port: BLOCKED_PORT, healthcheck: { path: '/healthz' } },
             replicas: 1,
             networkId: 'net-1',
             proof: 'proof',
