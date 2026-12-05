@@ -310,6 +310,26 @@ describe('hostile definitions', () => {
         ).toContain('$.blocks.by_region.query.filter.value[0].count');
     });
 
+    it('keep a source’s verified filter fixed', () => {
+        const message = 'A source’s verified filter is fixed: put a parameter or switch in a block’s filter instead.';
+        for (const value of [{ $param: 'channel' }, { $param: 'nope' }, { $param: 'period' }]) {
+            expect(
+                problemsAfter((d) => (d.sources.orders.verified = { field: 'channel', op: 'is', value })),
+            ).toContainEqual({ path: '$.sources.orders.verified.value', message });
+        }
+        expect(
+            problemsAfter(
+                (d) =>
+                    (d.sources.orders.verified = {
+                        all: [
+                            { field: 'status', op: 'is', value: 'settled' },
+                            { field: 'channel', op: 'is_any_of', value: [{ $param: 'channel' }] },
+                        ],
+                    }),
+            ),
+        ).toContainEqual({ path: '$.sources.orders.verified.all[1].value[0]', message });
+    });
+
     it('reserve the names a plain object already has', () => {
         for (const name of ['__proto__', 'constructor', 'toString']) {
             const problems = problemsAfter((d) =>

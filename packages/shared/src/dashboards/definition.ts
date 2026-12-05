@@ -470,6 +470,20 @@ export function utf8Length(text: string): number {
 }
 
 /** The rules between a well-shaped definition's parts. */
+/** Where `node` holds a `$param` or `$switch` (an own key), depth-first. Definitions are depth-checked first. */
+function slotPaths(node: unknown, path: Array<string | number>): Array<Array<string | number>> {
+    if (Array.isArray(node)) {
+        return node.flatMap((item, i) => slotPaths(item, [...path, i]));
+    }
+    if (typeof node !== 'object' || node === null) {
+        return [];
+    }
+    if (Object.hasOwn(node, '$param') || Object.hasOwn(node, '$switch')) {
+        return [path];
+    }
+    return Object.entries(node).flatMap(([k, v]) => slotPaths(v, [...path, k]));
+}
+
 export function definitionProblems(def: DashboardDefinition): SpecProblem[] {
     const problems: SpecProblem[] = [];
     const problem = (path: Array<string | number>, message: string) => problems.push({ path: specPath(path), message });
@@ -482,6 +496,17 @@ export function definitionProblems(def: DashboardDefinition): SpecProblem[] {
     }
     if (blocks.length > DASHBOARD_LIMITS.blocks) {
         problem(['blocks'], `Use at most ${DASHBOARD_LIMITS.blocks} blocks.`);
+    }
+    // A source's verified filter is fixed: what a viewer picks goes in a block's filter.
+    for (const [name, source] of Object.entries(def.sources)) {
+        if (source.verified !== undefined) {
+            for (const at of slotPaths(source.verified, ['sources', name, 'verified'])) {
+                problem(
+                    at,
+                    'A source’s verified filter is fixed: put a parameter or switch in a block’s filter instead.',
+                );
+            }
+        }
     }
     const twice = (names: string[], path: string, what: string) => {
         const seen = new Set<string>();
