@@ -133,7 +133,10 @@ describe('the blocks', () => {
         expect(en(net!.change!.text)).toBe('8.6%');
         expect(en(net!.versus!)).toBe('vs previous year');
         expect(net!.spark).toHaveLength(12);
-        expect(net!.spark![0]).toBe(42_100);
+        // The sparkline reads the block and measure its tile names (`net` of by_month since #198's fixture).
+        const byMonth = salesRun.blocks.by_month;
+        const months = byMonth?.status === 'ok' ? byMonth.result.rows : [];
+        expect(net!.spark).toEqual(months.map((row) => (typeof row.values.net === 'number' ? row.values.net : null)));
         expect(orders!.value).toBe('18,204');
         expect(average!.warning).toBe(false);
         // The tiles say they include figures not yet checked while `payouts_match` can't run.
