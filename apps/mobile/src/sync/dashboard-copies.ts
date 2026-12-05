@@ -124,6 +124,11 @@ export interface DashboardCopies {
     droppedSince(spaceId: string | null, mark: number): boolean;
     /** Calls `listener` with each Space dropped, as the drop begins. */
     onDropSpace(listener: (spaceId: string) => void): () => void;
+    /**
+     * Drops the stored list (refused: not the person's to see now); with `everything` (the
+     * workspace's dashboards are off) every dashboard's copy too.
+     */
+    dropList(everything?: boolean): Promise<void>;
     /** Drops one dashboard (gone, or no longer the person's to see). */
     drop(spaceId: string | null, id: string): Promise<void>;
     /** Drops every dashboard of a Space the person lost, and its rows in the stored list. */
@@ -218,6 +223,14 @@ export function createDashboardCopies(options: DashboardCopiesOptions): Dashboar
             return () => {
                 dropListeners.delete(listener);
             };
+        },
+        async dropList(everything) {
+            if (everything === true) {
+                placed.clear();
+                await store.dropPrefix('');
+                return;
+            }
+            await store.dropPrefix(LIST_KEY);
         },
         drop(spaceId, id) {
             placed.delete(id);

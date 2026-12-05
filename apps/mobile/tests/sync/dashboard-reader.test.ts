@@ -73,6 +73,12 @@ function memoryCopies() {
         putList: async (stored) => {
             list = stored;
         },
+        dropList: async (everything) => {
+            list = null;
+            if (everything === true) {
+                rows.clear();
+            }
+        },
         drop: async (spaceId, id) => {
             rows.delete(key(spaceId, id));
         },
@@ -1103,6 +1109,47 @@ describe('review fixes (CB-452)', () => {
         await vi.waitFor(() =>
             expect(['ready', 'failed']).toContain(reader.state().details[detailKey('by_region', 'West')]?.status),
         );
+        reader.close();
+    });
+
+    it('drops the stored list on a refusal, so reopening offline shows none, and with the flag off every copy', async () => {
+        const fake = fakeSource();
+        const { copies, rows, key } = memoryCopies();
+        rows.set(key('everyday', 'db1'), storedCopy());
+        expect((await readDashboardList(fake.source, copies, () => {})).list).not.toBeNull();
+        expect(await copies.readList()).not.toBeNull();
+        fake.source.list = async () => {
+            throw new DashboardSourceError('refused', 'off', 404, DASHBOARD_ROUTE_CODES.flagsUnavailable);
+        };
+        expect((await readDashboardList(fake.source, copies, () => {})).list).toBeNull();
+        expect(await copies.readList()).toBeNull();
+        expect(rows.size).toBe(0);
+        fake.offline(true);
+        fake.source.list = async () => {
+            throw new DashboardSourceError('offline', 'no answer');
+        };
+        const shown: (unknown | null)[] = [];
+        const reopened = await readDashboardList(fake.source, copies, (next) => shown.push(next.list));
+        expect(reopened.list).toBeNull();
+        expect(shown.every((list) => list === null)).toBe(true);
+    });
+
+    it('keeps the settings shown on a pull to refresh, those remembered for this visit only too', async () => {
+        const fake = fakeSource();
+        const { copies, rows, key } = memoryCopies();
+        // The stored run ran with `period` (remembered in the link only, never in the person's state).
+        rows.set(
+            key('everyday', 'db1'),
+            storedCopy({ ranAt: -RUN_REUSE_MS, run: { ...salesRun, params: { ...salesRun.params, period: 'ytd' } } }),
+        );
+        fake.offline(true);
+        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: 'everyday' });
+        await reader.open();
+        expect(reader.state().params).toMatchObject({ period: 'ytd' });
+        fake.offline(false);
+        await reader.refresh();
+        expect(fake.calls.run.at(-1)).toMatchObject({ params: { period: 'ytd' }, fresh: true });
+        expect(reader.state().params).toMatchObject({ period: 'ytd' });
         reader.close();
     });
 });

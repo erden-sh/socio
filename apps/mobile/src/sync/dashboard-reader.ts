@@ -437,7 +437,11 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         if (def === null || dashboard === null || closed) {
             return;
         }
-        const params = valuesFor(def, dashboard);
+        // A pull to refresh keeps the settings shown (those remembered only for this visit too).
+        const params =
+            fresh && state.run !== null
+                ? resolveParams(def, dashboard.state?.params, state.params, chosen)
+                : valuesFor(def, dashboard);
         const n = ++runs;
         const since = mark();
         const gen = generation;
@@ -807,7 +811,7 @@ export const NO_DASHBOARD_LIST: DashboardListState = {
  */
 export async function readDashboardList(
     source: Pick<DashboardSource, 'list'>,
-    copies: Pick<DashboardCopies, 'readList' | 'putList' | 'mark' | 'droppedSince'> | null,
+    copies: Pick<DashboardCopies, 'readList' | 'putList' | 'dropList' | 'mark' | 'droppedSince'> | null,
     onState: (state: DashboardListState) => void,
     options: {
         readonly now?: () => number;
@@ -846,6 +850,11 @@ export async function readDashboardList(
         await copies?.putList({ v: 1, kind: 'list', list, storedAt: at }, since).catch(onError);
     } catch (error) {
         const failed = asError(error);
+        if (copies !== null && lost(failed)) {
+            // Not the person's to see now: the stored list goes too, so an offline reopen shows none
+            // (and with the flag off, every dashboard's copy).
+            await copies.dropList(failed.code === DASHBOARD_ROUTE_CODES.flagsUnavailable).catch(onError);
+        }
         set(
             failed.kind === 'refused'
                 ? { ...NO_DASHBOARD_LIST, loading: false, error: failed }
