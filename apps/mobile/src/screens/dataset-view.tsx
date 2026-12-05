@@ -38,6 +38,7 @@ import {
     type BoardColumnView,
     boardView,
     columnMoreOf,
+    foldedToRead,
     calendarEntries,
     calendarRange,
     type CellFormat,
@@ -229,9 +230,11 @@ function DatasetView({ params }: { params: Params }) {
     /** The focused column's own read: another column's loading or failed read isn't this one's. */
     const columnMore: ColumnMore = columnMoreOf(columnRead, focusedColumn?.key);
     // A folded column in focus reads its own first page: the board's first one sends none of its
-    // cards. Again for each first page the reader shows (a read of the view drops the columns' own).
-    const focusedFolded = focusedColumn?.folded === true ? focusedColumn.key : undefined;
-    const needsColumn = focusedFolded !== undefined && column?.key !== focusedFolded;
+    // cards. Again for each first page the reader shows (a read of the view drops the columns' own),
+    // once the view's read ends: the reader takes no column read while it opens (`foldedToRead`).
+    const toRead = foldedToRead(focusedColumn, column, read.opening);
+    const needsColumn = toRead !== null;
+    const focusedFolded = toRead?.key;
     useEffect(() => {
         if (needsColumn && focusedFolded !== undefined) {
             void reader?.column(focusedFolded);

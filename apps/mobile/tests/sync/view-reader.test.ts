@@ -1326,6 +1326,28 @@ describe('a board column’s own reads (`group`)', () => {
         expect(await pages.read(PLACE, VIEW.id)).toBeNull();
     });
 
+    it('takes no column read while the view is read again, and ends a failed refresh with no column held', async () => {
+        const pages = await storedPages();
+        const { server, source } = boardServer();
+        const first = reader(source, pages);
+        await first.open();
+        await first.column('West');
+        await pages.flush();
+        first.close();
+        server.down(true);
+        const again = reader(source, pages);
+        const reading = again.open();
+        // The stored page shows while the read goes on: a column read now is not taken.
+        await again.column('West');
+        expect(again.state()).toMatchObject({ opening: true, column: null, columnRead: null });
+        await reading;
+        // The refresh failed: the stored board shows, the column still to read (the screen reads it now).
+        expect(again.state()).toMatchObject({ opening: false, from: 'stored', column: null, columnRead: null });
+        server.down(false);
+        await again.column('West');
+        expect(again.state().column?.rows).toHaveLength(5);
+    });
+
     it('says a column read that didn’t come, keeping the board', async () => {
         const { source } = boardServer({ refuse: new ViewSourceError('offline', 'Network request failed') });
         const made = reader(source, null);

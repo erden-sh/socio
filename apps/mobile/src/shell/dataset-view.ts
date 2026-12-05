@@ -336,6 +336,22 @@ export function columnMoreOf(
     return read !== null && focused !== undefined && read.key === focused ? read.state : 'idle';
 }
 
+/**
+ * The folded column whose own first page to read: the focused one, while its cards aren't held and
+ * the view isn't being read (the reader takes no column read then). A refresh that shows the stored
+ * page while it reads, then fails, ends its read with the column still to read: it is read then.
+ */
+export function foldedToRead(
+    focused: Pick<BoardColumnView, 'key' | 'folded'> | undefined,
+    held: { readonly key: string | null } | null,
+    opening: boolean,
+): { readonly key: string | null } | null {
+    if (focused === undefined || !focused.folded || opening || held?.key === focused.key) {
+        return null;
+    }
+    return { key: focused.key };
+}
+
 /** Cards a column read apart from the first page: a folded column's, or a column's later pages. */
 export interface ColumnRows {
     /** The column they are of: used only while it is the one in focus. */

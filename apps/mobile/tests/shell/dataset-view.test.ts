@@ -34,6 +34,7 @@ import {
     phoneCalendarOpening,
     phoneOrder,
     columnMoreOf,
+    foldedToRead,
     recordRowOf,
     recordView,
     rowCard,
@@ -462,5 +463,20 @@ describe('a column’s own read state', () => {
         expect(columnMoreOf({ key: null, state: 'loading' }, null)).toBe('loading');
         expect(columnMoreOf({ key: null, state: 'loading' }, undefined)).toBe('idle');
         expect(columnMoreOf(null, 'North')).toBe('idle');
+    });
+});
+
+describe('a folded column’s own first read', () => {
+    const west = { key: 'West', folded: true };
+    it('waits while the view is read, and comes once that read ends, a failed refresh included', () => {
+        // A refresh shows the stored page and drops the column's cards while it reads: no read yet.
+        expect(foldedToRead(west, null, true)).toBeNull();
+        // The refresh fails: only `opening` changes, and the column is read then.
+        expect(foldedToRead(west, null, false)).toEqual({ key: 'West' });
+        expect(foldedToRead(west, { key: 'West' }, false)).toBeNull();
+        expect(foldedToRead(west, { key: 'North' }, false)).toEqual({ key: 'West' });
+        expect(foldedToRead({ key: 'North', folded: false }, null, false)).toBeNull();
+        expect(foldedToRead({ key: null, folded: true }, null, false)).toEqual({ key: null });
+        expect(foldedToRead(undefined, null, false)).toBeNull();
     });
 });
