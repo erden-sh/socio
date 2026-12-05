@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { dashboardDetailBody, dashboardRunBody, dashboardStateBody } from '@socio/shared/dashboards/api';
 import {
     checkDashboardDefinition,
+    utf8Length,
     DASHBOARD_BLOCK_TYPES,
     readDashboardDefinition,
     type DashboardCheck,
@@ -248,6 +249,109 @@ describe('dashboard definitions', () => {
     });
 });
 
+describe('hostile definitions', () => {
+    it('take a parameter only in a filter value or a window, never as a field', () => {
+        expect(problemsAfter((d) => (d.blocks.by_region.query.measures[1].field = { $param: 'channel' }))).toEqual([
+            {
+                path: '$.blocks.by_region.query.measures[1].field',
+                message: 'A parameter fills a filter value or a window; to pick a field or measure, use a $switch.',
+            },
+        ]);
+        expect(
+            problemsAfter((d) => (d.blocks.by_region.query.groupBy = [{ field: { $param: 'basis' } }])).map(
+                (p) => p.path,
+            ),
+        ).toEqual(['$.blocks.by_region.query.groupBy[0].field']);
+        // Inside a segment rule's condition, a value is still a value.
+        expect(
+            problemsAfter(
+                (d) =>
+                    (d.blocks.by_region.query.segments = {
+                        name: 'kind',
+                        rules: [
+                            { label: 'Picked', when: { field: 'channel', op: 'is', value: { $param: 'channel' } } },
+                        ],
+                        other: 'Other',
+                    }),
+            ),
+        ).toEqual([]);
+    });
+
+    it('report deep nesting as a problem instead of overflowing the stack', () => {
+        let filter: unknown = { field: 'region', op: 'is_empty' };
+        for (let i = 0; i < 1_000; i++) {
+            filter = { all: [filter] };
+        }
+        const deep = {
+            ...sales(),
+            blocks: {
+                ...sales().blocks,
+                by_region: { ...sales().blocks.by_region, query: { source: 'orders', filter } },
+            },
+        };
+        const checked = checkDashboardDefinition(deep);
+        expect(checked.ok).toBe(false);
+        expect(checked.problems).toEqual([expect.objectContaining({ message: 'Nest at most 32 levels deep.' })]);
+        expect(readDashboardDefinition(deep)).toBeNull();
+    });
+
+    it('never take a prototype key for a block, check or case', () => {
+        expect(problemsAfter((d) => d.layout.rows[1].blocks.push('constructor')).map((p) => p.message)).toEqual([
+            'There is no block "constructor".',
+        ]);
+        const proto = JSON.parse(
+            JSON.stringify(salesDashboard)
+                .replace('"notes":{"type":"notes"', '"__proto__":{"type":"notes"')
+                .replace('"blocks":["notes"]', '"blocks":["__proto__"]'),
+        );
+        expect(checkDashboardDefinition(proto)).toEqual({
+            ok: false,
+            problems: [{ path: '$.blocks.__proto__', message: '"__proto__" is a reserved name.' }],
+        });
+        expect(readDashboardDefinition(proto)).toBeNull();
+        expect(
+            problemsAfter(
+                (d) =>
+                    (d.blocks.by_month.query.time.field.cases = {
+                        cash: 'paid_on',
+                        accrual: 'placed_on',
+                        constructor: 'x',
+                    }),
+            ).map((p) => p.path),
+        ).toEqual(['$.blocks.by_month.query.time.field.cases.constructor']);
+        // A parameter named like a prototype member takes its default, not Object's.
+        const def = sales();
+        def.parameters!.push({
+            name: 'constructor',
+            label: 'C',
+            kind: 'choice',
+            choices: [
+                { value: 'a', label: 'A' },
+                { value: 'b', label: 'B' },
+            ],
+            default: 'a',
+        });
+        const resolved = resolveBlockQuery(
+            def,
+            { source: 'orders', filter: { field: 'channel', op: 'is', value: { $param: 'constructor' } } },
+            {},
+            ctx,
+        );
+        expect(resolved.ok && resolved.spec.filter).toEqual({ field: 'channel', op: 'is', value: 'a' });
+    });
+
+    it('count the size limit in UTF-8 bytes', () => {
+        const wide = problemsAfter((d) => {
+            for (let i = 0; i < 5; i++) {
+                d.blocks[`wide${i}`] = { type: 'notes', title: 'Wide', markdown: '界'.repeat(20_000) };
+                d.layout.rows.push({ blocks: [`wide${i}`] });
+            }
+        });
+        expect(wide).toEqual([{ path: '$', message: 'Keep a dashboard under 256 KB.' }]);
+        expect(utf8Length('a界😀')).toBe(1 + 3 + 4);
+    });
+});
+
 describe('resolving a block', () => {
     const def = sales();
 
@@ -388,6 +492,14 @@ describe('checks', () => {
             difference: 150,
         });
         expect(evaluateCheck(compare!, { left: 0.3, right: 0.1 + 0.2 }, 1, {})).toMatchObject({ status: 'pass' });
+        // No tolerance means none: a difference of one on a billion fails.
+        const exact = { ...compare!, compare: { ...(compare as Json).compare, tolerance: undefined } };
+        expect(evaluateCheck(exact, { left: 1_000_000_000, right: 999_999_999 }, 1)).toMatchObject({
+            status: 'fail',
+            difference: 1,
+            tolerance: 0,
+        });
+        expect(evaluateCheck(exact, { left: 0.3, right: 0.1 + 0.2 }, 1).status).toBe('pass');
     });
 
     it('are unknown, never passing, when a side is missing', () => {

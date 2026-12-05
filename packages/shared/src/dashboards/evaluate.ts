@@ -65,9 +65,12 @@ export function evaluateCheck(
         }
         const difference = left - right;
         const tolerance = allowedDifference(check.compare.tolerance, left, right);
-        // Within a rounding error of the allowed difference counts as within it.
+        // Within a floating-point rounding error of the allowed difference (a few units in the
+        // last place of the larger side) counts as within it: exact for whole numbers up to 2^52.
         const status: CheckStatus =
-            Math.abs(difference) <= tolerance + 1e-9 * Math.max(1, Math.abs(left), Math.abs(right)) ? 'pass' : 'fail';
+            Math.abs(difference) <= tolerance + 4 * Number.EPSILON * Math.max(Math.abs(left), Math.abs(right))
+                ? 'pass'
+                : 'fail';
         return { ...base, status, left, right, difference, tolerance };
     }
     const { rows, unmatched } = figures;

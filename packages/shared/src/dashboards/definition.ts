@@ -404,7 +404,11 @@ export type DefinitionCheck =
 
 /** Whether `input` is a definition a save accepts, with every problem at once. */
 export function checkDashboardDefinition(input: unknown): DefinitionCheck {
-    if (JSON.stringify(input ?? null).length > DASHBOARD_LIMITS.bytes) {
+    const hostile = hostileJson(input);
+    if (hostile) {
+        return { ok: false, problems: [hostile] };
+    }
+    if (utf8Length(JSON.stringify(input ?? null)) > DASHBOARD_LIMITS.bytes) {
         return { ok: false, problems: [{ path: '$', message: 'Keep a dashboard under 256 KB.' }] };
     }
     const parsed = dashboardDefinition.safeParse(input);
@@ -416,6 +420,50 @@ export function checkDashboardDefinition(input: unknown): DefinitionCheck {
     }
     const problems = definitionProblems(parsed.data);
     return problems.length ? { ok: false, problems } : { ok: true, definition: parsed.data, problems: [] };
+}
+
+/** How deep a definition's JSON may nest: a filter's groups, a measure's arithmetic, with room to spare. */
+const MAX_DEPTH = 32;
+
+/**
+ * The first part of `input` that no definition has, found without
+ * recursion so a deep input can't overflow the stack: nesting deeper
+ * than `MAX_DEPTH`, or an own `__proto__` key (which parsing would drop
+ * silently while a reference to it still looks like a name).
+ */
+export function hostileJson(input: unknown): SpecProblem | null {
+    const stack: Array<{ value: unknown; path: Array<string | number> }> = [{ value: input, path: [] }];
+    while (stack.length) {
+        const { value, path } = stack.pop()!;
+        if (!value || typeof value !== 'object') {
+            continue;
+        }
+        if (path.length > MAX_DEPTH) {
+            return { path: specPath(path.slice(0, MAX_DEPTH)), message: `Nest at most ${MAX_DEPTH} levels deep.` };
+        }
+        if (Array.isArray(value)) {
+            value.forEach((item, i) => stack.push({ value: item, path: [...path, i] }));
+            continue;
+        }
+        for (const key of Object.keys(value)) {
+            if (key === '__proto__') {
+                return { path: specPath([...path, key]), message: '"__proto__" is a reserved name.' };
+            }
+            stack.push({ value: (value as Record<string, unknown>)[key], path: [...path, key] });
+        }
+    }
+    return null;
+}
+
+/** A string's length in UTF-8 bytes, as it is stored and sent. */
+export function utf8Length(text: string): number {
+    let bytes = 0;
+    for (let i = 0; i < text.length; i++) {
+        const code = text.charCodeAt(i);
+        // A surrogate pair is one 4-byte character: 2 bytes for each half.
+        bytes += code < 0x80 ? 1 : code < 0x800 || (code >= 0xd800 && code <= 0xdfff) ? 2 : 3;
+    }
+    return bytes;
 }
 
 /** The rules between a well-shaped definition's parts. */
@@ -476,7 +524,7 @@ export function definitionProblems(def: DashboardDefinition): SpecProblem[] {
             problem(['layout', 'rows', r, 'widths'], 'Give one width per block, or none.');
         }
         row.blocks.forEach((name, b) => {
-            if (!(name in def.blocks)) {
+            if (!Object.hasOwn(def.blocks, name)) {
                 problem(['layout', 'rows', r, 'blocks', b], `There is no block "${name}".`);
             } else if (placed.has(name)) {
                 problem(['layout', 'rows', r, 'blocks', b], `"${name}" is already in row ${placed.get(name)! + 1}.`);
@@ -505,7 +553,7 @@ export function definitionProblems(def: DashboardDefinition): SpecProblem[] {
                 knownCheck([...at, 'check'], leaf.check);
             } else {
                 const owner = leaf.measure.split('.')[0]!;
-                const block = def.blocks[owner];
+                const block = Object.hasOwn(def.blocks, owner) ? def.blocks[owner] : undefined;
                 if (!block || !('query' in block)) {
                     problem([...at, 'measure'], `"${owner}" isn't a block with a query.`);
                 }
@@ -540,7 +588,9 @@ export function definitionProblems(def: DashboardDefinition): SpecProblem[] {
                 }
                 block.tiles.forEach((tile, i) => {
                     if (tile.spark) {
-                        const other = def.blocks[tile.spark.block];
+                        const other = Object.hasOwn(def.blocks, tile.spark.block)
+                            ? def.blocks[tile.spark.block]
+                            : undefined;
                         if (!other || !('query' in other)) {
                             problem(
                                 [...at, 'tiles', i, 'spark', 'block'],
@@ -555,7 +605,10 @@ export function definitionProblems(def: DashboardDefinition): SpecProblem[] {
                 break;
             case 'bar':
             case 'line':
-                if (block.table && def.blocks[block.table]?.type !== 'table') {
+                if (
+                    block.table &&
+                    !(Object.hasOwn(def.blocks, block.table) && def.blocks[block.table]!.type === 'table')
+                ) {
                     problem([...at, 'table'], `"${block.table}" isn't a table block.`);
                 }
                 break;
@@ -585,7 +638,13 @@ export function definitionProblems(def: DashboardDefinition): SpecProblem[] {
             case 'notes':
                 for (const ref of bindingRefs(block.markdown)) {
                     const [kind, owner] = ref.split('.');
-                    if (kind === 'tile' ? !(owner! in def.blocks) : kind === 'check' ? !checks.has(owner!) : true) {
+                    if (
+                        kind === 'tile'
+                            ? !Object.hasOwn(def.blocks, owner!)
+                            : kind === 'check'
+                              ? !checks.has(owner!)
+                              : true
+                    ) {
                         problem([...at, 'markdown'], `"{{ ${ref} }}" names no block or check of this dashboard.`);
                     }
                 }
@@ -670,6 +729,9 @@ const wireDefinition = z
  * doesn't parse.
  */
 export function readDashboardDefinition(input: unknown): ReadDefinition | null {
+    if (hostileJson(input)) {
+        return null;
+    }
     const parsed = wireDefinition.safeParse(input);
     if (!parsed.success) {
         return null;

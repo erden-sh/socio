@@ -84,30 +84,51 @@ class Filler {
         return param;
     }
 
-    fill(node: unknown, path: Path, key: string | number | undefined): unknown {
+    /**
+     * `node` with its slots filled. `inValue`: inside a filter condition's
+     * `value`, the only place besides a window a parameter may stand.
+     */
+    fill(node: unknown, path: Path, key: string | number | undefined, inValue = false): unknown {
         if (Array.isArray(node)) {
             return node.flatMap((item, i) => {
-                const value = this.fill(item, [...path, i], key === 'windows' ? 'window' : i);
+                const value = this.fill(item, [...path, i], key === 'windows' ? 'window' : i, inValue);
                 // A list parameter inside a list (`is_any_of: [{ $param }]`) is its items.
-                return key !== 'windows' && isParam(item) && Array.isArray(value) ? value : [value];
+                return inValue && isParam(item) && Array.isArray(value) ? value : [value];
             });
         }
         if (isParam(node) || isSwitch(node)) {
             const before = this.problems.length;
-            const value = isParam(node)
-                ? this.paramValue(node.$param, path, key === 'window')
-                : this.switchValue(node, path, key);
+            let value: unknown;
+            if (isSwitch(node)) {
+                value = this.switchValue(node, path, key);
+            } else if (key === 'window' || inValue) {
+                value = this.paramValue(node.$param, path, key === 'window');
+            } else {
+                this.problem(
+                    path,
+                    'A parameter fills a filter value or a window; to pick a field or measure, use a $switch.',
+                );
+            }
             // A switch whose chosen value has no case (a default the save refuses) is a bad slot too.
             if (this.problems.length > before || value === undefined) {
                 this.bad.push(specPath(path));
             }
-            // A bad switch stands as a harmless name, so the spec's own check reports only the rest.
-            return value === undefined && isSwitch(node) ? '_' : value;
+            // A bad switch or a misplaced parameter stands as a harmless name, so the
+            // spec's own check reports only the rest.
+            const misplaced = isParam(node) && key !== 'window' && !inValue;
+            return value === undefined && (isSwitch(node) || misplaced) ? '_' : (value ?? node);
         }
         if (isObject(node)) {
-            return Object.fromEntries(Object.entries(node).map(([k, v]) => [k, this.fill(v, [...path, k], k)]));
+            return Object.fromEntries(
+                Object.entries(node).map(([k, v]) => [k, this.fill(v, [...path, k], k, inValue || k === 'value')]),
+            );
         }
         return node;
+    }
+
+    /** The viewer's value for `param` (an own key only, never the prototype's), else its default. */
+    private value(param: DashboardParam): ParamValue {
+        return Object.hasOwn(this.values, param.name) ? this.values[param.name]! : param.default;
     }
 
     private paramValue(name: string, path: Path, window: boolean): unknown {
@@ -115,7 +136,7 @@ class Filler {
         if (!param) {
             return { $param: name };
         }
-        const value = this.values[name] ?? param.default;
+        const value = this.value(param);
         if (window) {
             if (param.kind === 'choice') {
                 this.problem(path, `"${name}" is a choice; a window takes a window or date range parameter.`);
@@ -154,14 +175,15 @@ class Filler {
         }
         const cases = node.cases;
         for (const choice of param.choices) {
-            if (typeof cases[choice.value] !== 'string') {
+            if (!Object.hasOwn(cases, choice.value) || typeof cases[choice.value] !== 'string') {
                 this.problem([...path, 'cases'], `Give the choice "${choice.value}" a field or measure name.`);
             }
         }
         for (const extra of Object.keys(cases).filter((k) => !param.choices.some((c) => c.value === k))) {
             this.problem([...path, 'cases', extra], `"${extra}" isn't one of "${param.name}"'s choices.`);
         }
-        const value = cases[String(this.values[param.name] ?? param.default)];
+        const chosen = String(this.value(param));
+        const value = Object.hasOwn(cases, chosen) ? cases[chosen] : undefined;
         return typeof value === 'string' ? value : undefined;
     }
 }
