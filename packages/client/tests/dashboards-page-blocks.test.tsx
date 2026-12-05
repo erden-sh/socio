@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { DashboardRunResponse } from '@socio/shared/dashboards/api';
 import { readDashboardDefinition } from '@socio/shared/dashboards/definition';
 import { futureBlockDashboard, salesDashboard, salesRun } from '@socio/shared/dashboards/definition-fixtures';
-import { salesByMonth, westByCategory } from '@socio/shared/dashboards/fixtures';
+import { salesByMonth, salesByRegion, westByCategory } from '@socio/shared/dashboards/fixtures';
 
 import { DashboardBlocks, xOf, type BlocksProps } from '../src/modules/dashboards/DashboardBlocks';
 
@@ -45,6 +45,16 @@ function render(props: Partial<BlocksProps> & Pick<BlocksProps, 'def'>) {
 }
 
 const sales = readDashboardDefinition(salesDashboard)!;
+
+async function until(check: () => boolean, what: string) {
+    for (let i = 0; i < 200; i++) {
+        if (check()) {
+            return;
+        }
+        await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
+    }
+    throw new Error(`Timed out waiting for ${what}: ${host.textContent}`);
+}
 const block = (view: Element, name: string) => view.querySelector(`[data-block="${name}"]`);
 
 it('lays out every block of a run, row by row at the layout’s widths, and passes axe', async () => {
@@ -123,6 +133,62 @@ it('opens a table row’s detail through the page, and keeps the open rows', asy
         'region',
     );
     expect(onOpen).toHaveBeenCalledWith('by_region', [expect.any(String)]);
+});
+
+it('marks a chart’s and a table’s figures, details included, while their unverifiedWhen check isn’t passing', async () => {
+    const def = readDashboardDefinition({
+        ...salesDashboard,
+        blocks: {
+            ...salesDashboard.blocks,
+            by_month: { ...salesDashboard.blocks.by_month, unverifiedWhen: ['payouts_match'] },
+            by_region: { ...salesDashboard.blocks.by_region, unverifiedWhen: ['payouts_match'] },
+        },
+    })!;
+    const marks = (element: Element | null) => element!.textContent!.split('Unverified').length - 1;
+    // A chart shows a point's marks in its tooltip: point at the first month from the keyboard.
+    const pointed = (view: Element) => {
+        const svg = block(view, 'by_month')!.querySelector('svg[data-chart]')!;
+        act(() => svg.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true })));
+        return block(view, 'by_month')!;
+    };
+    // payouts_match is unknown in the sample run.
+    const view = render({ def, run: salesRun, open: { by_region: [salesByRegion.rows[0]!.key!] } });
+    expect(marks(pointed(view))).toBeGreaterThan(0);
+    await until(() => !!block(view, 'by_region')!.querySelector('tr[data-detail] .row-label'), 'the detail');
+    const rows = [...block(view, 'by_region')!.querySelectorAll('tbody tr')].filter(
+        (row) => !row.hasAttribute('data-excluded') && row.querySelector('.row-label'),
+    );
+    // Every row is marked: the block's own and the opened row's detail.
+    expect(rows.some((row) => row.hasAttribute('data-detail'))).toBe(true);
+    expect(rows.filter((row) => !row.textContent!.includes('Unverified'))).toEqual([]);
+    // Once the check passes, nothing is marked.
+    const passed = salesRun.checks.map((check) =>
+        check.name === 'payouts_match' ? { ...check, status: 'pass' as const, reason: undefined } : check,
+    );
+    render({ def, run: { ...salesRun, checks: passed } });
+    expect(marks(pointed(view))).toBe(0);
+    expect(marks(block(view, 'by_region'))).toBe(0);
+});
+
+it('shows the figures left out of a table’s total only when the definition asks', () => {
+    const excluded = { rows: 2, value: { net: 410 } };
+    const run: DashboardRunResponse = {
+        ...salesRun,
+        blocks: { ...salesRun.blocks, by_region: { status: 'ok', result: { ...salesByRegion, excluded } } },
+    };
+    const table = (showExcluded: boolean | undefined) => {
+        const def = readDashboardDefinition({
+            ...salesDashboard,
+            blocks: { ...salesDashboard.blocks, by_region: { ...salesDashboard.blocks.by_region, showExcluded } },
+        })!;
+        const found = !!block(render({ def, run }), 'by_region')!.querySelector('tr[data-excluded]');
+        act(() => root?.unmount());
+        root = undefined;
+        return found;
+    };
+    expect(table(true)).toBe(true);
+    expect(table(false)).toBe(false);
+    expect(table(undefined)).toBe(false);
 });
 
 it('draws bars side by side when the definition says stacked: false, stacked otherwise', () => {

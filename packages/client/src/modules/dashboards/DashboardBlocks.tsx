@@ -177,12 +177,15 @@ function OneBlock({
         case 'bar':
         case 'line': {
             const Chart = block.type === 'bar' ? BarChart : LineChart;
+            const unverified = blockUnverified(block, figures);
+            const shown =
+                result && once(result, `chart:${unverified}`, () => (unverified ? markUnverified(result) : result));
             return (
                 <div id={id} className="dashboard-block" data-block={name}>
                     <Chart
                         title={block.title}
                         {...(block.description ? { description: block.description } : {})}
-                        result={result}
+                        result={shown}
                         x={xOf(result, block.x, block.bucket)}
                         xLabel={block.xLabel}
                         {...(block.bucket ? { bucket: block.bucket } : {})}
@@ -196,17 +199,28 @@ function OneBlock({
         }
         case 'table': {
             const detail = block.detail;
+            const unverified = blockUnverified(block, figures);
+            // Unverified figures left out of the total show only when the definition asks;
+            // a block whose unverifiedWhen check isn't passing marks every row.
+            const shape = (answer: SpecResult): SpecResult => {
+                const { excluded, ...counted } = answer;
+                const table = { ...counted, ...(block.showExcluded && excluded ? { excluded } : {}) };
+                return unverified ? markUnverified(table) : table;
+            };
             return (
                 <div id={id} className="dashboard-block" data-block={name}>
                     <DataTable
                         title={block.title}
                         {...(block.description ? { description: block.description } : {})}
-                        result={result}
+                        result={
+                            result && once(result, `table:${unverified}:${!!block.showExcluded}`, () => shape(result))
+                        }
                         label={block.label}
                         columns={block.columns}
                         {...(detail
                             ? {
-                                  loadDetail: (row: SpecRow) => props.loadDetail(name, row, block.label.column),
+                                  loadDetail: async (row: SpecRow) =>
+                                      shape(await props.loadDetail(name, row, block.label.column)),
                                   ...(detail.label ? { detailLabel: detail.label } : {}),
                                   expanded: props.open[name] ?? [],
                                   onExpandedChange: (keys: string[]) => props.onOpen(name, keys),
@@ -288,4 +302,29 @@ function OneBlock({
                 </div>
             );
     }
+}
+
+/**
+ * The same shaped copy of a run's answer on every render: a table drops its
+ * rows' details when its result changes, so a copy made per render would
+ * close them while they load.
+ */
+const shapes = new WeakMap<object, Map<string, SpecResult>>();
+function once(result: SpecResult, key: string, make: () => SpecResult): SpecResult {
+    let byKey = shapes.get(result);
+    if (!byKey) {
+        byKey = new Map();
+        shapes.set(result, byKey);
+    }
+    let shaped = byKey.get(key);
+    if (!shaped) {
+        shaped = make();
+        byKey.set(key, shaped);
+    }
+    return shaped;
+}
+
+/** A block whose `unverifiedWhen` check isn't passing: every row is marked unverified. */
+function markUnverified<R extends { rows: SpecRow[] }>(result: R): R {
+    return { ...result, rows: result.rows.map((row) => ({ ...row, unverified: true as const })) };
 }
