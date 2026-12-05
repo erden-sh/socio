@@ -682,6 +682,16 @@ class Compiler {
             if (value === null) {
                 return `(${key} IS NULL)`;
             }
+            if (NUMBER_KINDS.includes(this.kindOf(field))) {
+                // An integer past 2^53 comes back as its exact text: compared as that integer, not a float or text.
+                const bound =
+                    typeof value === 'string' && /^-?\d{1,40}$/.test(value)
+                        ? `CAST(${this.b.bind(value)} AS HUGEINT)`
+                        : typeof value === 'number' && Number.isFinite(value)
+                          ? this.b.bind(value)
+                          : null;
+                return bound === null ? '0' : `coalesce(${key} = ${bound}, 0)`;
+            }
             const bound = this.b.bind(typeof value === 'boolean' ? (value ? 1 : 0) : value);
             return `coalesce(${this.d.binary(key)} = ${this.d.binary(bound)}, 0)`;
         });
@@ -808,9 +818,11 @@ class Compiler {
 
     /** A `datetime` grouping other than the time: its days may lie outside the rows' dates. */
     private wholeSpan() {
-        return (this.spec.groupBy ?? []).some(
-            (g) => 'field' in g && this.field(g.field).kind === 'datetime' && !this.timeFields().includes(g.field),
-        );
+        // A datetime grouping or narrowing (`exact`) reads days outside the window: every offset of the zone.
+        return [
+            ...(this.spec.groupBy ?? []).flatMap((g) => ('field' in g ? [g.field] : [])),
+            ...(this.input.exact ?? []).map((e) => e.field),
+        ].some((name) => this.field(name).kind === 'datetime' && !this.timeFields().includes(name));
     }
 
     private keyColumns() {
