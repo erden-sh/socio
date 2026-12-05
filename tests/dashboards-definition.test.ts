@@ -244,7 +244,27 @@ describe('dashboard definitions', () => {
             d.blocks.by_region.query.sort = ['a', 'b', 'c'].map((n) => ({ field: { $switch: n, cases } }));
         });
         expect(problems).toEqual([
-            { path: '$.blocks.by_region.query', message: 'Its switches make more than 64 queries; use fewer.' },
+            { path: '$.blocks.by_region.query', message: 'Its parameters make more than 64 queries; use fewer.' },
+        ]);
+    });
+    it('check every value a filter value’s choice parameter offers, not just its default', () => {
+        // Three choices of five values in filter values make 125 queries, each checked: too many.
+        const problems = problemsAfter((d) => {
+            for (const n of ['a', 'b', 'c']) {
+                d.parameters.push({
+                    name: n,
+                    label: n,
+                    kind: 'choice',
+                    choices: ['1', '2', '3', '4', '5'].map((value) => ({ value, label: value })),
+                    default: '1',
+                });
+            }
+            d.blocks.by_region.query.filter = {
+                all: ['a', 'b', 'c'].map((n) => ({ field: 'region', op: 'is', value: { $param: n } })),
+            };
+        });
+        expect(problems).toEqual([
+            { path: '$.blocks.by_region.query', message: 'Its parameters make more than 64 queries; use fewer.' },
         ]);
     });
 });

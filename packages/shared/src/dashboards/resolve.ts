@@ -260,15 +260,18 @@ export function blockSource(
     return { block: name, query: block.query as SourceQuery };
 }
 
-/** The choice parameters a query's switches read. */
-function switchParams(node: unknown, out = new Set<string>()): Set<string> {
+/** The parameters a query reads, by its switches and its `$param` slots. */
+function usedParams(node: unknown, out = new Set<string>()): Set<string> {
     if (Array.isArray(node)) {
-        node.forEach((item) => switchParams(item, out));
+        node.forEach((item) => usedParams(item, out));
     } else if (isObject(node)) {
         if (isSwitch(node) && typeof node.$switch === 'string') {
             out.add(node.$switch);
         }
-        Object.values(node).forEach((v) => switchParams(v, out));
+        if (isParam(node) && typeof node.$param === 'string') {
+            out.add(node.$param);
+        }
+        Object.values(node).forEach((v) => usedParams(v, out));
     }
     return out;
 }
@@ -317,8 +320,8 @@ function windowListParams(node: unknown, out = new Set<string>()): Set<string> {
 }
 
 /**
- * A block query's problems for every value its switches and its lists'
- * window parameters can take (the other parameters at their defaults),
+ * A block query's problems for every value its parameters with a fixed
+ * set of values (choices, windows with choices) can take (the other parameters at their defaults),
  * so a viewer's choice can never make a query the save didn't check: a
  * window picked twice in one list, for example. Only shape problems: the server
  * adds those against the sources' live fields.
@@ -332,17 +335,18 @@ export function blockQueryProblems(
     let combos: ParamValues[] = [defaultParams(def)];
     const listProblems: SpecProblem[] = [];
     const varied: Array<[string, ParamValue[]]> = [];
-    for (const name of switchParams(query)) {
+    // Every parameter with a fixed set of values: each value a viewer may pick is checked.
+    for (const name of usedParams(query)) {
         const param = params.get(name);
         if (param?.kind === 'choice') {
             varied.push([name, param.choices.map((c) => c.value)]);
+        } else if (param?.kind === 'window' && param.choices) {
+            varied.push([name, param.choices]);
         }
     }
     for (const name of windowListParams(query)) {
         const param = params.get(name);
-        if (param?.kind === 'window' && param.choices) {
-            varied.push([name, param.choices]);
-        } else if (param && param.kind !== 'choice') {
+        if (param && param.kind !== 'choice' && !(param.kind === 'window' && param.choices)) {
             // Any window could repeat another in the list: only a fixed set can be checked.
             listProblems.push({
                 path: specPath([...path, 'windows']),
@@ -356,7 +360,7 @@ export function blockQueryProblems(
             return [
                 {
                     path: specPath(path),
-                    message: `Its switches make more than ${SWITCH_COMBINATIONS} queries; use fewer.`,
+                    message: `Its parameters make more than ${SWITCH_COMBINATIONS} queries; use fewer.`,
                 },
             ];
         }
