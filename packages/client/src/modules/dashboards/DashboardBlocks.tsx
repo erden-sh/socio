@@ -26,6 +26,7 @@ import {
     type DashboardFigures,
 } from '@socio/shared/dashboards/evaluate';
 import type { SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
+import { dateTimeFormat } from '@socio/shared/locale';
 
 import { useErrorText } from '../../i18n/error-text';
 import { ApiError } from '../../lib/api';
@@ -44,6 +45,45 @@ export interface BlocksProps {
 
 /** The comparison window a column names (`net:previous_year`), for "vs previous year". */
 const windowOf = (column: string | undefined) => (column?.includes(':') ? column.slice(column.indexOf(':') + 1) : '');
+
+const NAMED_VERSUS = new Set([
+    'ytd',
+    'previous_year',
+    'trailing_12_months',
+    'this_month',
+    'previous_month',
+    'previous_quarter',
+    'previous_period',
+]);
+const LAST_N = /^last_(\d+)_(day|week|month|quarter|year)$/;
+const BETWEEN = /^between_(\d{4}-\d{2}-\d{2})_(\d{4}-\d{2}-\d{2})$/;
+const day = (iso: string) => {
+    const [y, m, d] = iso.split('-').map(Number);
+    return dateTimeFormat({ dateStyle: 'medium', timeZone: 'UTC' }).format(Date.UTC(y!, m! - 1, d!));
+};
+
+/**
+ * A comparison window's words after "vs", from its label (`windowLabel`): a named
+ * window, the last few units, two dates, or the label itself for one this client
+ * doesn't know.
+ */
+export function useVersusWords(): (label: string) => string {
+    const { t } = useTranslation(['dashboards']);
+    return (label) => {
+        if (NAMED_VERSUS.has(label)) {
+            return t(`dashboards:versus.${label}` as never);
+        }
+        const last = LAST_N.exec(label);
+        if (last) {
+            return t(`dashboards:versus.last-${last[2]}` as never, { count: Number(last[1]) });
+        }
+        const between = BETWEEN.exec(label);
+        if (between) {
+            return t('dashboards:versus.between', { from: day(between[1]!), to: day(between[2]!) });
+        }
+        return label.replaceAll('_', ' ');
+    };
+}
 
 /** The checks a block lists, in its order, with what the run answered for each. */
 function checksOf(names: readonly string[], checks: readonly DashboardCheckResult[]) {
@@ -122,6 +162,7 @@ function OneBlock({
     figures,
     ...props
 }: BlocksProps & { name: string; block: DashboardBlock | UnsupportedBlock; figures: DashboardFigures }): ReactNode {
+    const versusOf = useVersusWords();
     const { t } = useTranslation(['dashboards']);
     const errorText = useErrorText(['dashboards', 'dataspace']);
     const id = `block-${name}`;
@@ -141,7 +182,7 @@ function OneBlock({
               : undefined;
     const bindings = (markdown: string) => bindingsFor(markdown, figures);
     const versus = (column?: string) =>
-        windowOf(column) && t('dashboards:page.vs', { window: t(`dashboards:versus.${windowOf(column)}` as never) });
+        windowOf(column) && t('dashboards:page.vs', { window: versusOf(windowOf(column)) });
     switch (block.type) {
         case 'tiles': {
             const unverified = blockUnverified(block, figures);

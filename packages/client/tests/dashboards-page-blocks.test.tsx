@@ -9,7 +9,7 @@ import { readDashboardDefinition } from '@socio/shared/dashboards/definition';
 import { futureBlockDashboard, salesDashboard, salesRun } from '@socio/shared/dashboards/definition-fixtures';
 import { salesByMonth, salesByRegion, westByCategory } from '@socio/shared/dashboards/fixtures';
 
-import { DashboardBlocks, xOf, type BlocksProps } from '../src/modules/dashboards/DashboardBlocks';
+import { DashboardBlocks, useVersusWords, xOf, type BlocksProps } from '../src/modules/dashboards/DashboardBlocks';
 
 // The Dashboards page's blocks (CB-452): a stored definition and its run
 // mapped onto the block components, row by row, with the shared rules
@@ -223,4 +223,20 @@ it('reads a time axis from the result’s time column when the named one isn’t
     expect(xOf(renamed, 'month', 'month')).toBe('paid_on');
     // A group axis names its column: no fallback.
     expect(xOf(renamed, 'region', undefined)).toBe('region');
+});
+
+it('words every comparison window after "vs", custom ones included', () => {
+    let words: (label: string) => string = () => '';
+    function Probe() {
+        words = useVersusWords();
+        return null;
+    }
+    root ??= createRoot(host);
+    act(() => root!.render(<Probe />));
+    expect(words('previous_year')).toBe('previous year');
+    expect(words('last_3_month')).toBe('the last 3 months');
+    expect(words('last_1_week')).toBe('the last week');
+    expect(words('between_2026-01-01_2026-03-31')).toBe('Jan 1, 2026 to Mar 31, 2026');
+    // A label this client doesn't know reads as words, never as a key.
+    expect(words('next_fortnight')).toBe('next fortnight');
 });

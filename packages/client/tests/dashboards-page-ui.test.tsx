@@ -189,7 +189,7 @@ it('asks a row’s detail with the settings its totals were run with', async () 
     server.run = () => ({ ...salesRun, params: { basis: 'accrual', period: 'ytd', channel: 'online' } });
     render('/dashboards/db1');
     await until(() => !!document.querySelector('[data-block="by_region"] button.block-fold'), 'the table');
-    expect(runs()[0]!.body).toEqual({ params: {} });
+    expect(runs()[0]!.body).toEqual({ params: { period: 'trailing_12_months' } });
     await act(async () =>
         document.querySelector<HTMLButtonElement>('[data-block="by_region"] button.block-fold')!.click(),
     );
@@ -240,14 +240,14 @@ it('drops a choice the run didn’t take, shows the setting it ran with, and doe
     await press('channel', 'In store');
     await until(() => runs().length === 2, 'the run');
     await until(() => !!document.querySelector('[data-block="by_region"] tbody tr'), 'the figures');
-    expect(runs()[1]!.body).toEqual({ params: { channel: 'in_store' } });
+    expect(runs()[1]!.body).toEqual({ params: { period: 'trailing_12_months', channel: 'in_store' } });
     expect(pressed('channel')).toBe('Online');
     await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
     expect(runs()).toHaveLength(2);
     // The next choice doesn't send the refused one again.
     await press('basis', 'Accrual');
     await until(() => runs().length === 3, 'the next run');
-    expect(runs()[2]!.body).toEqual({ params: { basis: 'accrual' } });
+    expect(runs()[2]!.body).toEqual({ params: { period: 'trailing_12_months', basis: 'accrual' } });
 });
 
 it('saves remembered settings one at a time, so the last choice is the one kept', async () => {
@@ -268,7 +268,7 @@ it('saves remembered settings one at a time, so the last choice is the one kept'
 });
 
 it('lets the link decide a setting a newer definition keeps there, over an earlier choice', async () => {
-    render('/dashboards/db1');
+    const router = render('/dashboards/db1');
     await until(() => !!document.querySelector('[data-block="by_region"] tbody tr'), 'the figures');
     // The server runs what it's asked.
     const echo = (version: number) => (body: { params: Record<string, unknown> }) => ({
@@ -292,16 +292,18 @@ it('lets the link decide a setting a newer definition keeps there, over an earli
     await until(() => loads().length === 2, 'version 4');
     await until(() => !!document.querySelector('[data-block="by_region"] tbody tr'), 'version 4’s figures');
     const before = runs().length;
-    // The link has no basis: the earlier local choice doesn't count, and Cash is what runs.
-    expect((runs()[before - 1]!.body as { params: Record<string, unknown> }).params.basis).toBeUndefined();
+    // The link has no basis: the earlier local choice doesn't count, and Cash (its default) is asked for.
+    expect((runs()[before - 1]!.body as { params: Record<string, unknown> }).params.basis).toBe('cash');
     expect(pressed('basis')).toBe('Cash');
     await press('basis', 'Accrual');
     await until(() => runs().length > before, 'the linked run');
     expect((runs().at(-1)!.body as { params: Record<string, unknown> }).params.basis).toBe('accrual');
-    // Back to Cash, the default: the link drops it, and no earlier choice brings Accrual back.
+    // Back to Cash, the default: the link drops it, and the run still asks for Cash, so a
+    // value the server remembered from before can't bring Accrual back.
     await press('basis', 'Cash');
     await until(() => runs().length > before + 1, 'the cash run');
-    expect((runs().at(-1)!.body as { params: Record<string, unknown> }).params.basis).toBeUndefined();
+    expect((runs().at(-1)!.body as { params: Record<string, unknown> }).params.basis).toBe('cash');
+    expect(router.state.location.search).not.toContain('param.basis');
     await until(() => pressed('basis') === 'Cash', 'Cash shown');
 });
 

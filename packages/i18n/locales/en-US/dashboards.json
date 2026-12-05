@@ -55,7 +55,18 @@
         "this_month": "this month",
         "previous_month": "previous month",
         "previous_quarter": "previous quarter",
-        "previous_period": "previous period"
+        "previous_period": "previous period",
+        "last-day_one": "the last day",
+        "last-day_other": "the last {{count, number}} days",
+        "last-week_one": "the last week",
+        "last-week_other": "the last {{count, number}} weeks",
+        "last-month_one": "the last month",
+        "last-month_other": "the last {{count, number}} months",
+        "last-quarter_one": "the last quarter",
+        "last-quarter_other": "the last {{count, number}} quarters",
+        "last-year_one": "the last year",
+        "last-year_other": "the last {{count, number}} years",
+        "between": "{{from}} to {{to}}"
     },
     "editor": {
         "title-new": "New dashboard",

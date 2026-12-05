@@ -75,10 +75,18 @@ export function DashboardPage({ id }: { id: string }) {
     const def = useMemo(() => (loaded ? readDashboardDefinition(loaded.dashboard.definition) : undefined), [loaded]);
     // The link's values (in the shared link format), then this visit's choices;
     // the server fills in the remembered ones and the defaults.
-    const linked = useMemo(
-        () => (def ? paramsFromQuery(def, Object.fromEntries(search.entries())) : {}),
-        [def, search],
-    );
+    // A parameter kept in the link that the link leaves out is at its default (the link
+    // drops defaults): the run is asked for it, so a value remembered before the
+    // definition moved it to the link can't win.
+    const linked = useMemo(() => {
+        if (!def) {
+            return {};
+        }
+        const defaults = Object.fromEntries(
+            (def.parameters ?? []).filter((p) => p.remember === 'url').map((p) => [p.name, p.default as ParamValue]),
+        );
+        return { ...defaults, ...paramsFromQuery(def, Object.fromEntries(search.entries())) };
+    }, [def, search]);
     // A parameter the definition keeps in the link takes no local choice, even one made
     // before a newer definition moved it there.
     const own = useMemo(
