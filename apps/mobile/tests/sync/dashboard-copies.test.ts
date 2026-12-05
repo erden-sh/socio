@@ -167,6 +167,40 @@ describe('dashboard copies on disk', () => {
             .toEqual(['mine']);
     });
 
+    it('keeps nothing a read began before its Space was dropped, and tells readers at once', async () => {
+        const s = await setup();
+        const pages = s.makeStore();
+        const heard: string[] = [];
+        const stop = pages.dashboards.onDropSpace((spaceId) => heard.push(spaceId));
+        const since = pages.dashboards.mark();
+        await pages.dashboards.dropSpace('everyday');
+        expect(heard).toEqual(['everyday']);
+        expect(pages.dashboards.droppedSince('everyday', since)).toBe(true);
+        expect(pages.dashboards.droppedSince(null, since)).toBe(false);
+        expect(await pages.dashboards.put('everyday', 'db1', stored('db1', 'everyday'), since)).toBe(false);
+        expect(await pages.dashboards.put(null, 'mine', stored('mine', null), since)).toBe(true);
+        await pages.dashboards.putList(
+            {
+                v: 1,
+                kind: 'list',
+                list: {
+                    schema: 1,
+                    dashboards: [response('db1', 'everyday').dashboard, response('mine', null).dashboard],
+                },
+                storedAt: 5,
+            },
+            since,
+        );
+        await pages.flush();
+        expect(await s.onDisk()).toEqual(['list', 'p/mine/']);
+        expect((await pages.dashboards.readList())?.list.dashboards.map((row) => row.id)).toEqual(['mine']);
+        // A read begun after the drop keeps its copy.
+        expect(await pages.dashboards.put('everyday', 'db1', stored('db1', 'everyday'), pages.dashboards.mark())).toBe(
+            true,
+        );
+        stop();
+    });
+
     it('drops them as the store opens when the Space went while the app was killed', async () => {
         const s = await setup();
         const pages = s.makeStore();

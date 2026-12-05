@@ -48,10 +48,19 @@ function memoryCopies() {
     const rows = new Map<string, StoredDashboard>();
     let list: StoredDashboardList | null = null;
     const key = (spaceId: string | null, id: string) => `${spaceId ?? '-'}/${id}`;
+    let drops = 0;
+    const droppedAt = new Map<string, number>();
+    const dropListeners = new Set<(spaceId: string) => void>();
+    const droppedSince = (spaceId: string | null, mark: number) =>
+        spaceId !== null && (droppedAt.get(spaceId) ?? 0) > mark;
     const copies: DashboardCopies = {
         read: async (spaceId, id) => rows.get(key(spaceId, id)) ?? null,
-        put: async (spaceId, id, stored) => {
+        put: async (spaceId, id, stored, since) => {
+            if (since !== undefined && droppedSince(spaceId, since)) {
+                return false;
+            }
             rows.set(key(spaceId, id), stored);
+            return true;
         },
         readList: async () => list,
         putList: async (stored) => {
@@ -60,7 +69,26 @@ function memoryCopies() {
         drop: async (spaceId, id) => {
             rows.delete(key(spaceId, id));
         },
-        dropSpace: async () => {},
+        mark: () => drops,
+        droppedSince,
+        onDropSpace: (listener) => {
+            dropListeners.add(listener);
+            return () => {
+                dropListeners.delete(listener);
+            };
+        },
+        dropSpace: async (spaceId) => {
+            drops += 1;
+            droppedAt.set(spaceId, drops);
+            for (const listener of [...dropListeners]) {
+                listener(spaceId);
+            }
+            for (const k of [...rows.keys()]) {
+                if (k.startsWith(`${spaceId}/`)) {
+                    rows.delete(k);
+                }
+            }
+        },
         heldSpaces: async () => new Set(),
         flush: async () => {},
         close: async () => {},
@@ -80,6 +108,9 @@ function fakeSource(options: { version?: number } = {}) {
     let offline = false;
     let refuse: DashboardSourceError | null = null;
     let runVersion: number | null = null;
+    let detailVersion: number | null = null;
+    /** Holds the next run's answer until it is let go. */
+    let holdRun: Promise<void> | null = null;
     const source: DashboardSource = {
         async list() {
             calls.list += 1;
@@ -102,6 +133,9 @@ function fakeSource(options: { version?: number } = {}) {
         },
         async run(_id, body) {
             calls.run.push(body);
+            if (holdRun !== null) {
+                await holdRun;
+            }
             if (offline) {
                 throw new DashboardSourceError('offline', 'no answer');
             }
@@ -114,7 +148,7 @@ function fakeSource(options: { version?: number } = {}) {
         },
         async detail(_id, body) {
             calls.detail.push(body);
-            return salesDetail;
+            return { ...salesDetail, version: detailVersion ?? version };
         },
         async saveState(_id, body) {
             calls.state.push(body);
@@ -128,6 +162,20 @@ function fakeSource(options: { version?: number } = {}) {
         },
         setRunVersion: (next: number | null) => {
             runVersion = next;
+        },
+        setDetailVersion: (next: number | null) => {
+            detailVersion = next;
+        },
+        /** Holds runs until the returned function is called. */
+        holdRuns: () => {
+            let release = () => {};
+            holdRun = new Promise<void>((resolve) => {
+                release = () => {
+                    holdRun = null;
+                    resolve();
+                };
+            });
+            return release;
         },
         offline: (on: boolean) => {
             offline = on;
@@ -443,5 +491,86 @@ describe('the list', () => {
         const refused = await readDashboardList(fake.source, copies, () => {}, { shown: offline });
         expect(refused.list).toBeNull();
         expect(refused.error?.code).toBe(DASHBOARD_ROUTE_CODES.flagsUnavailable);
+    });
+});
+
+describe('review fixes (CB-452)', () => {
+    it('clears a lost Space’s dashboard at once, and neither keeps nor shows a run begun before the drop', async () => {
+        const fake = fakeSource();
+        const { copies, rows, key } = memoryCopies();
+        rows.set(key('everyday', 'db1'), storedCopy({ ranAt: -RUN_REUSE_MS }));
+        const release = fake.holdRuns();
+        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: 'everyday' });
+        const opening = reader.open();
+        await vi.waitFor(() => expect(fake.calls.run).toHaveLength(1));
+        await copies.dropSpace('everyday');
+        expect(reader.state().dashboard).toBeNull();
+        expect(reader.state().refused?.code).toBe(DASHBOARD_ROUTE_CODES.forbidden);
+        release();
+        await opening;
+        expect(rows.has(key('everyday', 'db1'))).toBe(false);
+        expect(reader.state().run).toBeNull();
+        expect(reader.state().dashboard).toBeNull();
+        reader.close();
+    });
+
+    it('reopens offline with the settings the stored run ran with', async () => {
+        const fake = fakeSource();
+        const { copies, rows, key } = memoryCopies();
+        const first = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: 'everyday' });
+        await first.open();
+        first.choose('basis', 'accrual');
+        await vi.waitFor(() => expect(first.state().run?.params).toMatchObject({ basis: 'accrual' }));
+        await vi.waitFor(() =>
+            expect(rows.get(key('everyday', 'db1'))?.run?.params).toMatchObject({ basis: 'accrual' }),
+        );
+        first.close();
+        expect(rows.get(key('everyday', 'db1'))?.dashboard.state?.params).toMatchObject({ basis: 'accrual' });
+
+        fake.offline(true);
+        const again = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: 'everyday' });
+        await again.open();
+        expect(again.state().run?.params).toMatchObject({ basis: 'accrual' });
+        expect(again.state().params).toMatchObject({ basis: 'accrual' });
+        again.close();
+    });
+
+    it('shows the settings of a stored run even when the remembered state says otherwise', async () => {
+        const fake = fakeSource();
+        fake.offline(true);
+        const { copies, rows, key } = memoryCopies();
+        const accrual = { ...salesRun, params: { ...salesRun.params, basis: 'accrual' } };
+        rows.set(key('everyday', 'db1'), storedCopy({ run: accrual }));
+        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: 'everyday' });
+        await reader.open();
+        expect(reader.state().params).toMatchObject({ basis: 'accrual' });
+        reader.close();
+    });
+
+    it('drops a row’s detail of another version, then reads the definition and runs again', async () => {
+        const fake = fakeSource();
+        const reader = createDashboardReader({ source: fake.source, copies: null, id: 'db1', spaceId: null });
+        await reader.open();
+        expect(reader.state().run?.version).toBe(3);
+        // Saved as version 4 after the phone read version 3: the detail answers 4.
+        fake.setVersion(4);
+        reader.toggleRow('by_region', 'West');
+        await vi.waitFor(() => expect(reader.state().run?.version).toBe(4));
+        expect(reader.state().dashboard?.dashboard.version).toBe(4);
+        // The open row's detail is read again under version 4, and only that one shows.
+        await vi.waitFor(() => expect(reader.state().details[detailKey('by_region', 'West')]?.status).toBe('ready'));
+        expect(fake.calls.detail).toHaveLength(2);
+        reader.close();
+    });
+
+    it('reads again only once for a detail that keeps answering another version', async () => {
+        const fake = fakeSource();
+        const reader = createDashboardReader({ source: fake.source, copies: null, id: 'db1', spaceId: null });
+        await reader.open();
+        fake.setDetailVersion(9);
+        reader.toggleRow('by_region', 'West');
+        await vi.waitFor(() => expect(reader.state().details[detailKey('by_region', 'West')]?.status).toBe('failed'));
+        expect(fake.calls.run).toHaveLength(2);
+        reader.close();
     });
 });

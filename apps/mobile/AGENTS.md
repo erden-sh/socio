@@ -1028,7 +1028,11 @@ fake server and a real `cache.db` (`node:sqlite`):
   is kept and drawn only with the definition version it ran with (`pairedRun`); a run of another
   version reads the definition once more. The copies are a bounded kind in the page store
   (`dashboard-copies`, 30 items, keyed `p/<id>/` or `s/<space>/<id>/`), so a lost Space drops its
-  dashboards with its pages; offline the last run shows with its time. Settings (choice, window,
+  dashboards with its pages; drops are counted (`mark`, `droppedSince`), so an answer to a read begun
+  before its Space's drop is neither kept nor shown, and an open reader clears at once (`onDropSpace`).
+  Offline the last run shows with its time, and with the settings it ran with: a run's choices go
+  into the copy's remembered state. A row's detail of another version than the shown run's is dropped,
+  and the definition is read and run again, once per version. Settings (choice, window,
   date range) run again at once and, with open table rows, are saved by a debounced `PUT …/state`
   (`STATE_DEBOUNCE_MS`), only for `remember: 'person'`. Blocks stack in layout row order (`widths`
   ignored); every view model is `src/shell/dashboards.ts`'s, the charts' geometry and the web's chart

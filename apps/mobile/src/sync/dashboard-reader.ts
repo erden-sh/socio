@@ -5,6 +5,7 @@ import {
     type DashboardResponse,
     type DashboardRunBody,
     type DashboardRunResponse,
+    type DashboardState,
 } from '@socio/shared/dashboards/api';
 import { tableRowKey } from '@socio/shared/dashboards/blocks';
 import { readDashboardDefinition, type DashboardParam, type ReadDefinition } from '@socio/shared/dashboards/definition';
@@ -31,7 +32,16 @@ import { type DashboardSource, DashboardSourceError } from './dashboard-source';
 //   keyed by `tableRowKey`), in memory only; rows the person's state keeps
 //   open read theirs after each run.
 // - A run that answers another definition version than the one shown reads
-//   the definition again once; until they agree no run shows.
+//   the definition again once; until they agree no run shows. A row's detail
+//   of another version than the shown run's is dropped, and the definition is
+//   read and run again (once per version it answered), so a breakdown never
+//   shows under another version's headings.
+// - The settings shown with a run are the ones it ran with, and a run's
+//   choices go into the copy's remembered state, so an offline reopen shows
+//   the figures with the settings that made them.
+// - A Space the person lost (the copies' `dropSpace`) clears the screen at
+//   once, and an answer to a read begun before that drop is neither kept
+//   nor shown (`mark`, `droppedSince`).
 // No React Native: tests/sync runs it under Node.
 
 /** A stored run with the same choices this recent is shown, not run again. */
@@ -119,6 +129,15 @@ const EMPTY: DashboardReadState = {
     details: {},
 };
 
+/** A dashboard's answer with `values`' remembered parameters in its state, as the save will send them. */
+function withChoices(dashboard: DashboardResponse, def: ReadDefinition, values: ParamValues): DashboardResponse {
+    const state: DashboardState = {
+        params: { ...dashboard.state?.params, ...rememberedParams(def, values) },
+        open: dashboard.state?.open ?? {},
+    };
+    return { ...dashboard, state };
+}
+
 /** Values as a request body takes them: a parameter with no value is left out. */
 export const sentParams = (values: ParamValues): NonNullable<DashboardRunBody['params']> =>
     Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined)) as NonNullable<
@@ -181,36 +200,75 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
     const valuesFor = (def: ReadDefinition | null, dashboard: DashboardResponse | null) =>
         def === null ? {} : resolveParams(def, dashboard?.state?.params, chosen);
 
+    /** The drops so far, taken as a read begins. */
+    const mark = () => copies?.mark() ?? 0;
+    /** Whether the dashboard's Space (`where`, else the one known) was dropped since `since`. */
+    const droppedSince = (since: number, where?: string | null) =>
+        copies !== null &&
+        ((where !== undefined && copies.droppedSince(where, since)) ||
+            (spaceId !== undefined && copies.droppedSince(spaceId, since)));
+    /** Versions a detail answered that the definition was read again for. */
+    const refreshedFor = new Set<number>();
+
+    /** The dashboard is no longer the person's: nothing of it shows, and answers in flight are dropped. */
+    function forget(refused: DashboardSourceError) {
+        stored = null;
+        runs += 1;
+        detailReads.clear();
+        set({ ...EMPTY, opening: false, refused });
+    }
+
+    const spaceLost = () =>
+        new DashboardSourceError('refused', 'The Space was lost.', 403, DASHBOARD_ROUTE_CODES.forbidden);
+
+    const stopDrops =
+        copies?.onDropSpace((dropped) => {
+            if (spaceId === dropped && !closed) {
+                forget(spaceLost());
+            }
+        }) ?? (() => {});
+
     /** Shows a dashboard's answer, with its run when it ran with that version. */
     function show(dashboard: DashboardResponse, run: DashboardRunResponse | null, from: 'stored' | 'server') {
         const definition = readDashboardDefinition(dashboard.dashboard.definition);
         const kept = dashboard.state?.open ?? {};
+        const paired = pairedRun(run, dashboard.dashboard.version);
         set({
             dashboard,
             definition,
             unreadable: definition === null,
-            run: pairedRun(run, dashboard.dashboard.version),
-            params: valuesFor(definition, dashboard),
+            run: paired,
+            // The settings shown are the shown run's, then this visit's choices.
+            params:
+                definition === null || paired === null
+                    ? valuesFor(definition, dashboard)
+                    : resolveParams(definition, dashboard.state?.params, paired.params, chosen),
             from,
             // The person's open rows as their state keeps them; this visit's toggles win.
             open: from === 'stored' || Object.keys(state.open).length === 0 ? kept : state.open,
         });
     }
 
-    async function keep(next: StoredDashboard) {
-        stored = next;
+    /** Keeps a copy read since `since`; false when its Space was dropped since (nothing kept). */
+    async function keep(next: StoredDashboard, since: number): Promise<boolean> {
         if (copies === null || closed) {
-            return;
+            stored = next;
+            return true;
         }
         const where = next.dashboard.dashboard.spaceId;
+        if (droppedSince(since, where)) {
+            return false;
+        }
+        stored = next;
         try {
             if (spaceId !== undefined && spaceId !== where) {
                 await copies.drop(spaceId, id);
             }
             spaceId = where;
-            await copies.put(where, id, next);
+            return await copies.put(where, id, next, since);
         } catch (error) {
             onError(error);
+            return true;
         }
     }
 
@@ -234,9 +292,14 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
 
     /** Reads the definition with the stored ETag. Returns whether it changed. */
     async function readDefinition(): Promise<'changed' | 'unchanged' | 'failed'> {
+        const since = mark();
         try {
             const read = await source.read(id, stored?.tag ?? null);
             if (closed) {
+                return 'failed';
+            }
+            if (droppedSince(since, read.status === 'fresh' ? read.response.dashboard.spaceId : undefined)) {
+                forget(spaceLost());
                 return 'failed';
             }
             if (read.status === 'unchanged' && stored !== null) {
@@ -255,20 +318,22 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                     ranAt: stored?.ranAt ?? null,
                     storedAt: now(),
                 };
+                if (!(await keep(next, since))) {
+                    forget(spaceLost());
+                    return 'failed';
+                }
                 show(read.response, run, 'server');
                 set({ error: null, refused: null });
-                await keep(next);
                 return 'changed';
             }
             return 'failed';
         } catch (error) {
             const failed = asError(error);
             if (lost(failed)) {
-                stored = null;
                 if (copies !== null && spaceId !== undefined) {
                     await copies.drop(spaceId, id).catch(onError);
                 }
-                set({ ...EMPTY, opening: false, refused: failed });
+                forget(failed);
             } else {
                 set({ error: failed });
             }
@@ -284,10 +349,15 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         }
         const params = valuesFor(def, dashboard);
         const n = ++runs;
+        const since = mark();
         set({ running: true, params });
         try {
             const answer = await source.run(id, { params: sentParams(params), ...(fresh ? { fresh: true } : {}) });
             if (closed || n !== runs) {
+                return;
+            }
+            if (droppedSince(since)) {
+                forget(spaceLost());
                 return;
             }
             if (answer.version !== state.dashboard?.dashboard.version) {
@@ -301,7 +371,20 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             set({ run: answer, running: false, error: null, details: {} });
             detailReads.clear();
             if (stored !== null) {
-                await keep({ ...stored, run: answer, asked: params, ranAt: now(), storedAt: now() });
+                // The run's choices go into the copy's remembered state too (the save sends them),
+                // so a reopen offline shows these figures with these settings.
+                const next: StoredDashboard = {
+                    ...stored,
+                    dashboard: withChoices(stored.dashboard, def, params),
+                    run: answer,
+                    asked: params,
+                    ranAt: now(),
+                    storedAt: now(),
+                };
+                if (!(await keep(next, since))) {
+                    forget(spaceLost());
+                    return;
+                }
             }
             loadOpenDetails();
         } catch (error) {
@@ -346,6 +429,8 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                 set({ details: { ...state.details, [key]: detail } });
             }
         };
+        const since = mark();
+        const shown = state.run?.version;
         try {
             // The row is the shown run's: its detail runs with that run's values.
             const answer = await source.detail(id, {
@@ -353,6 +438,32 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                 row,
                 params: sentParams(state.run?.params ?? state.params),
             });
+            if (closed || detailReads.get(key) !== n || droppedSince(since)) {
+                return;
+            }
+            if (answer.version !== shown || answer.version !== state.run?.version) {
+                // Saved since the shown run: its breakdown may not fit these headings. Read and run again, once per version.
+                detailReads.delete(key);
+                const { [key]: _stale, ...details } = state.details;
+                if (refreshedFor.has(answer.version)) {
+                    set({
+                        details: {
+                            ...details,
+                            [key]: {
+                                status: 'failed',
+                                error: new DashboardSourceError('failed', 'The dashboard changed.'),
+                            },
+                        },
+                    });
+                    return;
+                }
+                refreshedFor.add(answer.version);
+                set({ details });
+                if ((await readDefinition()) !== 'failed') {
+                    await run(false);
+                }
+                return;
+            }
             settle({ status: 'ready', answer: answer.answer });
         } catch (error) {
             settle({ status: 'failed', error: asError(error) });
@@ -489,6 +600,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                 void save();
             }
             closed = true;
+            stopDrops();
             listeners.clear();
         },
     };
@@ -518,7 +630,7 @@ export const NO_DASHBOARD_LIST: DashboardListState = {
  */
 export async function readDashboardList(
     source: Pick<DashboardSource, 'list'>,
-    copies: Pick<DashboardCopies, 'readList' | 'putList'> | null,
+    copies: Pick<DashboardCopies, 'readList' | 'putList' | 'mark' | 'droppedSince'> | null,
     onState: (state: DashboardListState) => void,
     options: {
         readonly now?: () => number;
@@ -543,11 +655,20 @@ export async function readDashboardList(
             set({ list: stored.list, storedAt: stored.storedAt, from: 'stored', loading: true, error: null });
         }
     }
+    const since = copies?.mark() ?? 0;
     try {
-        const list = await source.list();
+        const answer = await source.list();
         const at = now();
+        // A Space dropped while the list was read stays gone: its rows were the person's before.
+        const list =
+            copies === null
+                ? answer
+                : {
+                      ...answer,
+                      dashboards: answer.dashboards.filter((row) => !copies.droppedSince(row.spaceId, since)),
+                  };
         set({ list, storedAt: at, from: 'server', loading: false, error: null });
-        await copies?.putList({ v: 1, kind: 'list', list, storedAt: at }).catch(onError);
+        await copies?.putList({ v: 1, kind: 'list', list, storedAt: at }, since).catch(onError);
     } catch (error) {
         const failed = asError(error);
         set(

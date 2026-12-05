@@ -20,6 +20,10 @@ import { createBoundedStore } from './bounded-kind';
 //   every dashboard of it in one step (`dropSpace`), and the store's open
 //   sweeps the ones a kill left (`heldSpaces`).
 // - The list is one copy (`list`), dropped of a lost Space's rows as it is read.
+// - Drops are counted (`mark`, `droppedSince`): an answer to a read that began
+//   before its Space was dropped is neither kept (`put`, `putList` with the
+//   read's mark) nor shown (the reader checks), and open readers hear each
+//   drop at once (`onDropSpace`).
 // - A copy over 4 MB never reaches disk (the bounded kind's item limit).
 // No React Native: tests/sync runs it under Node.
 
@@ -106,10 +110,20 @@ function checkList(body: unknown): StoredDashboardList | null {
 export interface DashboardCopies {
     /** A dashboard's copy, from memory or disk; null with none. */
     read(spaceId: string | null, id: string): Promise<StoredDashboard | null>;
-    /** Keeps a dashboard's copy; a copy kept under another Space (it moved) goes. */
-    put(spaceId: string | null, id: string, stored: StoredDashboard): Promise<void>;
+    /**
+     * Keeps a dashboard's copy; a copy kept under another Space (it moved) goes. With `since` (the
+     * read's `mark()`), a copy of a Space dropped after it is not kept: false.
+     */
+    put(spaceId: string | null, id: string, stored: StoredDashboard, since?: number): Promise<boolean>;
     readList(): Promise<StoredDashboardList | null>;
-    putList(stored: StoredDashboardList): Promise<void>;
+    /** Keeps the list; with `since`, without the rows of Spaces dropped after it. */
+    putList(stored: StoredDashboardList, since?: number): Promise<void>;
+    /** The drops so far, counted: taken as a read begins. */
+    mark(): number;
+    /** Whether `spaceId`'s dashboards were dropped after `mark` (never for a personal one). */
+    droppedSince(spaceId: string | null, mark: number): boolean;
+    /** Calls `listener` with each Space dropped, as the drop begins. */
+    onDropSpace(listener: (spaceId: string) => void): () => void;
     /** Drops one dashboard (gone, or no longer the person's to see). */
     drop(spaceId: string | null, id: string): Promise<void>;
     /** Drops every dashboard of a Space the person lost, and its rows in the stored list. */
@@ -156,12 +170,22 @@ export function createDashboardCopies(options: DashboardCopiesOptions): Dashboar
     });
     /** Where each dashboard was last kept, so a move drops the old copy. */
     const placed = new Map<string, string>();
+    /** Drops counted, and the count at each Space's last drop. */
+    let drops = 0;
+    const droppedAt = new Map<string, number>();
+    const dropListeners = new Set<(spaceId: string) => void>();
+    const droppedSince = (spaceId: string | null, mark: number) =>
+        spaceId !== null && (droppedAt.get(spaceId) ?? 0) > mark;
     const value = async (key: string) => (await store.preload(key)).state.value;
     return {
         async read(spaceId, id) {
             return checkDashboard(await value(dashboardCopyKey(spaceId, id)));
         },
-        async put(spaceId, id, stored) {
+        async put(spaceId, id, stored, since) {
+            // Checked before anything waits: a drop that begins later deletes what this writes.
+            if (since !== undefined && droppedSince(spaceId, since)) {
+                return false;
+            }
             const key = dashboardCopyKey(spaceId, id);
             const before = placed.get(id);
             placed.set(id, key);
@@ -169,16 +193,42 @@ export function createDashboardCopies(options: DashboardCopiesOptions): Dashboar
                 await store.dropPrefix(before);
             }
             await store.put(key, stored);
+            return true;
         },
         async readList() {
             return checkList(await value(LIST_KEY));
         },
-        putList: (stored) => store.put(LIST_KEY, stored),
+        putList(stored, since) {
+            const kept =
+                since === undefined
+                    ? stored
+                    : {
+                          ...stored,
+                          list: {
+                              ...stored.list,
+                              dashboards: stored.list.dashboards.filter((row) => !droppedSince(row.spaceId, since)),
+                          },
+                      };
+            return store.put(LIST_KEY, kept);
+        },
+        mark: () => drops,
+        droppedSince,
+        onDropSpace(listener) {
+            dropListeners.add(listener);
+            return () => {
+                dropListeners.delete(listener);
+            };
+        },
         drop(spaceId, id) {
             placed.delete(id);
             return store.dropPrefix(dashboardCopyKey(spaceId, id));
         },
         async dropSpace(spaceId) {
+            drops += 1;
+            droppedAt.set(spaceId, drops);
+            for (const listener of [...dropListeners]) {
+                listener(spaceId);
+            }
             await store.dropPrefix(spaceCopyPrefix(spaceId));
             const list = checkList(store.peek(LIST_KEY)?.state.value ?? (await value(LIST_KEY)));
             if (list !== null && list.list.dashboards.some((row) => row.spaceId === spaceId)) {
