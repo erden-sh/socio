@@ -23,6 +23,7 @@ import {
 } from '../../src/chat/room-composer';
 import type { NewOutboxWrite, OutboxRow } from '../../src/sync/outbox';
 import { ROOM_MESSAGE_KIND } from '../../src/sync/room-send';
+import { en } from '../helpers/words';
 
 // The room composer's view models. The `@` picker over the seeded room's
 // people and socios (servers.mjs's ids), its accessibility labels and count, the
@@ -68,11 +69,11 @@ const picker = (text: string, caret = text.length, dismissed: number | null = nu
 
 describe('the room box', () => {
     it('says whom it talks to, the lead cut to fit, or the @ hint with several socios', () => {
-        expect(roomPlaceholder(one.socios, 'Sebas')).toBe('Message the room and Sebas…');
-        expect(roomPlaceholder(one.socios, 'A socio with a name far too long for one line')).toBe(
+        expect(en(roomPlaceholder(one.socios, 'Sebas'))).toBe('Message the room and Sebas…');
+        expect(en(roomPlaceholder(one.socios, 'A socio with a name far too long for one line'))).toBe(
             'Message the room and A socio with a name far…',
         );
-        expect(roomPlaceholder(view.socios, 'Sebas')).toBe('Message the room, or @ a socio…');
+        expect(en(roomPlaceholder(view.socios, 'Sebas'))).toBe('Message the room, or @ a socio…');
         expect(leadName({ view, leadId: SEBAS, dots })).toBe('Sebas');
         expect(leadName({ view: null, leadId: MANNY, dots })).toBe('Manny');
     });
@@ -90,8 +91,8 @@ describe('the room box', () => {
 
     it('shows the length near the limit and refuses past it, before sending', () => {
         expect(lengthNotice('x'.repeat(STEERING_MAX_CHARS - 500))).toBeNull();
-        expect(lengthNotice('x'.repeat(7600))).toBe('7,600 of 8,000 characters');
-        expect(lengthNotice('x'.repeat(8001))).toBe('8,001 of 8,000 characters. Shorten it to send.');
+        expect(en(lengthNotice('x'.repeat(7600)))).toBe('7,600 of 8,000 characters');
+        expect(en(lengthNotice('x'.repeat(8001)))).toBe('8,001 of 8,000 characters. Shorten it to send.');
         expect(tooLong('x'.repeat(STEERING_MAX_CHARS))).toBe(false);
         expect(tooLong('x'.repeat(STEERING_MAX_CHARS + 1))).toBe(true);
     });
@@ -101,21 +102,21 @@ describe('the @ picker', () => {
     it('lists the active people but the writer, then the answering socios, as buttons with labels', () => {
         const open = picker('hello @');
         expect(open.query).toEqual({ start: 6, query: '' });
-        expect(open.rows.map((row) => row.accessibilityLabel)).toEqual([
+        expect(open.rows.map((row) => en(row.accessibilityLabel))).toEqual([
             'Mention Ben',
             'Mention Manny, socio',
             'Mention Sebas, socio, lead',
         ]);
-        expect(open.rows.map((row) => row.badge)).toEqual([null, 'socio', 'socio · lead']);
+        expect(open.rows.map((row) => en(row.badge))).toEqual([null, 'socio', 'socio · lead']);
         expect(open.rows[0]!.mark?.initials).toBe('B');
         expect(open.rows[2]!.character).toBe('sebas');
-        expect(open.said).toBe('1 person and 2 socios to mention');
+        expect(en(open.said)).toBe('1 person and 2 socios to mention');
     });
 
     it('narrows by any word of a name, and stays shut where no mention starts', () => {
         expect(picker('@se').rows.map((row) => row.label)).toEqual(['Sebas']);
         expect(picker('ada@be').rows).toEqual([]);
-        expect(picker('@zz').said).toBe('');
+        expect(picker('@zz').said).toBeNull();
         expect(picker('no at sign').query).toBeNull();
         // Read at the caret, not the text's end.
         expect(picker('@be and more', 3).rows.map((row) => row.label)).toEqual(['Ben']);
@@ -130,13 +131,13 @@ describe('the @ picker', () => {
         const twins = { ...view, members: [member(ADA, 'Ada'), member(BEN, 'Bo'), member(CY, 'Bo')] };
         const rows = mentionPicker({ text: '@bo', caret: 3, dismissed: null, view: twins, me: ADA, dots }).rows;
         expect(rows.map((row) => row.label)).toEqual(['Bo · 1', 'Bo · 2']);
-        expect(rows.map((row) => row.accessibilityLabel)).toEqual(['Mention Bo · 1', 'Mention Bo · 2']);
+        expect(rows.map((row) => en(row.accessibilityLabel))).toEqual(['Mention Bo · 1', 'Mention Bo · 2']);
     });
 
     it('counts in words', () => {
-        expect(mentionsSaid([{ kind: 'person' }, { kind: 'person' }])).toBe('2 people to mention');
-        expect(mentionsSaid([{ kind: 'socio' }])).toBe('1 socio to mention');
-        expect(mentionsSaid([])).toBe('');
+        expect(en(mentionsSaid([{ kind: 'person' }, { kind: 'person' }]))).toBe('2 people to mention');
+        expect(en(mentionsSaid([{ kind: 'socio' }]))).toBe('1 socio to mention');
+        expect(mentionsSaid([])).toBeNull();
     });
 
     it('puts @Name in place of the query; a person is recorded by id, a socio routes by its text', () => {

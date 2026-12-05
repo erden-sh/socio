@@ -22,7 +22,14 @@ import { LOCALE_FILES } from './locale-files';
  * New Space; `app.chat` the Chats list, a chat, its composer, message menus, attachments and traces;
  * `app.datasets` a dataset view's list, board, calendar and gallery layouts, Move to and a view that
  * opens on the web. `app.inbox` what needs the person at the top of Chats and Spaces and Home's room
- * invites; `modules` the features' names, the web's, which More's rows say.
+ * invites; `modules` the features' names, the web's, which More's rows say. `app.rooms` a room's bar,
+ * composer, menu, Members, an invite's sheet and New room; `app.approvals` an approval request's card
+ * and bar, the Approvals list and a request's page; `settings.shared` the web's socio access words (an
+ * access level's verb, how long, Allow, an app's facts) and `coding.card` the web's coding card's,
+ * which an approval card says as the web's does; `rooms.dialogs` and `rooms.members` the web's New
+ * room, invite and Members words the phone's say too; `rooms`, `approvals.card` and `approvals` the
+ * web's room, approval card and Approvals page words the phone says as the web does (who is here,
+ * "Ada asks to …", the decided lines), each translated once.
  */
 export const APP_NAMESPACES = [
     'common',
@@ -34,6 +41,15 @@ export const APP_NAMESPACES = [
     'app.datasets',
     'app.inbox',
     'modules',
+    'app.rooms',
+    'app.approvals',
+    'rooms',
+    'approvals.card',
+    'approvals',
+    'settings.shared',
+    'coding.card',
+    'rooms.dialogs',
+    'rooms.members',
 ] as const;
 
 export type AppNamespace = (typeof APP_NAMESPACES)[number];

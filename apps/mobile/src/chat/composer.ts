@@ -156,7 +156,7 @@ export interface PendingBubble {
     readonly waiting: boolean;
     /** Refused or unconfirmed: drawn in the destructive tone. */
     readonly problem: boolean;
-    /** Where it stands: a line of the composer's, or a room's queued note (English until the Rooms wave). */
+    /** Where it stands: a line of the composer's, or a room's queued note (`app.rooms`). */
     readonly caption: Line | null;
     readonly actions: readonly BubbleAction[];
     /** The files it carries, from their copies on the phone. */
@@ -222,20 +222,6 @@ export function writtenAgoLine(createdAt: number, now: number): Words {
     return hours < 24
         ? line('composer.written-hours', { count: hours })
         : line('composer.written-days', { count: Math.floor(hours / 24) });
-}
-
-/** `writtenAgoLine` in English, for a room's queued messages (room-transcript.ts) until the Rooms wave. */
-// TODO(i18n wave Rooms): drop this English twin once room-transcript.ts says writtenAgoLine.
-export function writtenAgo(createdAt: number, now: number): string {
-    const minutes = Math.max(0, Math.floor((now - createdAt) / 60_000));
-    if (minutes < 1) {
-        return 'written just now';
-    }
-    if (minutes < 60) {
-        return `written ${minutes} min ago`;
-    }
-    const hours = Math.floor(minutes / 60);
-    return hours < 24 ? `written ${hours} h ago` : `written ${Math.floor(hours / 24)} d ago`;
 }
 
 const GONE_REASONS = new Set(['gone', 'no-chat', 'socio-gone']);

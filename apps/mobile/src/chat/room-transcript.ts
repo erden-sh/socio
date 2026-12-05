@@ -5,7 +5,7 @@ import type { OthersQueuedMessage } from '@socio/shared/chat/steering';
 import { characterFor, characterOf } from '@socio/shared/mascot';
 import type { LiveTurn, RoomMessage } from '@socio/shared/rooms/live-turn';
 import { handoffLine, handoffOf, type TranscriptHandoff } from '@socio/shared/rooms/room-handoffs';
-import { answeringSocios, replySocio, runningNote } from '@socio/shared/rooms/room-view';
+import { answeringSocios, replySocio } from '@socio/shared/rooms/room-view';
 import type { RoomView } from '@socio/shared/rooms/rooms';
 import { type TurnFailure, turnFailureKind } from '@socio/shared/turn-failures';
 import {
@@ -16,11 +16,11 @@ import {
     SOCIO_METADATA,
 } from '@socio/shared/types';
 
-import type { Line } from '../i18n/words';
+import { type Line, rooms, webRooms, type Words } from '../i18n/words';
 import type { AuthedFetch } from '../net/authed-fetch';
 import { readJson } from '../net/read-body';
 
-import { type BubbleAction, type PendingBubble, writtenAgo } from './composer';
+import { type BubbleAction, type PendingBubble, writtenAgoLine } from './composer';
 import { roomPeople } from './room-people';
 import { messageText, type Speaker, type TranscriptExtras, type TranscriptRow, transcriptRows } from './transcript';
 import { problemLine } from './turn-failure-copy';
@@ -55,7 +55,7 @@ export interface RoomNoteRow {
     /** `handoff:<message id>` or `problem:<run id>`. */
     readonly id: string;
     readonly note: 'handoff' | 'problem';
-    /** A problem's line (`problemLine`, keys of `app.chat`), or a handoff's (shared's, English until the Rooms wave). */
+    /** A problem's line (`problemLine`, keys of `app.chat`), or a handoff's (shared's `handoffLine`, kept as data). */
     readonly text: Line;
 }
 
@@ -140,7 +140,8 @@ export function authorOf(message: Message, me: string): MessageAuthor | undefine
         return undefined;
     }
     const name = metadata[SENDER_NAME_METADATA];
-    return { id, name: typeof name === 'string' && name !== '' ? name : 'Team member', you: id === me };
+    // No name stamped: empty, which the speaker line says as "Team member" (TEAM_MEMBER), as the web does.
+    return { id, name: typeof name === 'string' ? name : '', you: id === me };
 }
 
 /** The socio a reply names: the live turn's, else the stored one's `socioDot`. */
@@ -171,22 +172,27 @@ function handoffIn(message: Message): (Omit<TranscriptHandoff, 'byName'> & { rea
           };
 }
 
-/** A socio's name as the room knows it: the room's, else the workspace's, else "A socio". */
-function socioName(id: string, given: string, context: RoomContext): string {
+/** A socio's name as the room knows it: the room's, else the workspace's; undefined when neither knows it. */
+function socioName(id: string, given: string, context: RoomContext): string | undefined {
     return (
         (given !== '' ? given : undefined) ??
         context.view?.socios.find((socio) => socio.dotId === id)?.name ??
-        context.dots.find((dot) => dot.id === id)?.name ??
-        'A socio'
+        context.dots.find((dot) => dot.id === id)?.name
     );
 }
+
+/**
+ * An unknown socio's name inside a handoff's line, which is shared's `handoffLine` in English and
+ * shows as data (the web's words for it), so its name stays in that line's language too.
+ */
+const HANDOFF_SOCIO = 'A socio';
 
 /** The lead as a Dot-like for shared's rules, from the workspace's socios or the room's view. */
 function leadOf(context: RoomContext): Pick<Dot, 'id' | 'name'> {
     return (
         context.dots.find((dot) => dot.id === context.leadId) ?? {
             id: context.leadId,
-            name: socioName(context.leadId, '', context),
+            name: socioName(context.leadId, '', context) ?? '',
         }
     );
 }
@@ -252,8 +258,14 @@ export function roomRows(
                     note: 'handoff',
                     text: handoffLine({
                         kind: handoff.kind,
-                        from: { id: handoff.from.id, name: socioName(handoff.from.id, handoff.from.name, context) },
-                        to: { id: handoff.to.id, name: socioName(handoff.to.id, handoff.to.name, context) },
+                        from: {
+                            id: handoff.from.id,
+                            name: socioName(handoff.from.id, handoff.from.name, context) ?? HANDOFF_SOCIO,
+                        },
+                        to: {
+                            id: handoff.to.id,
+                            name: socioName(handoff.to.id, handoff.to.name, context) ?? HANDOFF_SOCIO,
+                        },
                         reason: handoff.reason,
                         ...(handoff.by === undefined || memberName(handoff.by) === undefined
                             ? {}
@@ -284,7 +296,17 @@ export function roomRows(
 }
 
 /** What a screen reader hears for the "@you" badge (the web's sr-only words). */
-export const MENTIONS_YOU = 'mentions you';
+export const MENTIONS_YOU = webRooms('mentions.you-sr');
+/** The "@you" badge's word. */
+export const YOU_BADGE = webRooms('mentions.you');
+/** The web's badge beside a socio's name in a room (RoomSpeaker.tsx). */
+export const SOCIO_BADGE = webRooms('speaker.socio');
+/** The reader's own messages' speaker. */
+export const YOU = webRooms('you');
+/** A person whose message carries no name (stored before senders were recorded), as on the web. */
+export const TEAM_MEMBER = webRooms('speaker.team-member');
+/** A socio the room and the workspace don't know. */
+export const A_SOCIO = webRooms('a-socio');
 
 /** Whether a stored message's checked mentions (CB-216, `/history`'s `mentions`) name the reader. */
 export const mentionsYou = (message: Message) =>
@@ -296,11 +318,16 @@ function personSpeaker(
     mentioned: boolean,
 ): Speaker {
     if (author?.you === true) {
-        return { kind: 'you', name: 'You' };
+        return { kind: 'you', name: YOU };
     }
-    // A message stored before senders were recorded is a team member's, as on the web.
-    const name = people.name(author?.id, author?.name ?? 'Team member');
-    return { kind: 'person', name, ...people.mark(author?.id, name), ...(mentioned ? { mentionsYou: true } : {}) };
+    // A message stored before senders were recorded is a team member's, as on the web ("?" its initials).
+    const name = people.name(author?.id, author?.name ?? '');
+    return {
+        kind: 'person',
+        name: name === '' ? TEAM_MEMBER : name,
+        ...people.mark(author?.id, name),
+        ...(mentioned ? { mentionsYou: true } : {}),
+    };
 }
 
 function socioSpeaker(socioId: string | undefined, context: RoomContext, lead: Pick<Dot, 'id' | 'name'>): Speaker {
@@ -314,7 +341,8 @@ function socioSpeaker(socioId: string | undefined, context: RoomContext, lead: P
     const dot = id === undefined ? undefined : context.dots.find((known) => known.id === id);
     return {
         kind: 'socio',
-        name: found.dot?.name ?? found.name ?? 'A socio',
+        // An unknown lead's name is '' (leadOf): it is missing, as no name is.
+        name: found.dot?.name || found.name || A_SOCIO,
         character: dot !== undefined ? characterOf(dot) : characterFor(id ?? context.leadId),
     };
 }
@@ -322,9 +350,9 @@ function socioSpeaker(socioId: string | undefined, context: RoomContext, lead: P
 /**
  * What the status pill says while a turn runs in the room: the socio that
  * writes now (its streaming reply's), else the lead when it alone answers,
- * else "A socio", as shared's `runningNote` words it.
+ * else "A socio", as shared's `runningNote` words it ("Sebas is thinking…").
  */
-export function roomRunningNote(turn: LiveTurn, context: RoomContext): string | null {
+export function roomRunningNote(turn: LiveTurn, context: RoomContext): Words | null {
     if (!turn.running) {
         return null;
     }
@@ -332,24 +360,26 @@ export function roomRunningNote(turn: LiveTurn, context: RoomContext): string | 
     const socioId = streaming === undefined ? undefined : socioIdOf(streaming);
     const several = answeringSocios(context.view?.socios ?? []).length > 1;
     const name =
-        socioId !== undefined
+        (socioId !== undefined
             ? socioName(socioId, '', context)
             : several
-              ? 'A socio'
-              : socioName(context.leadId, '', context);
-    return runningNote(name, turn.phase);
+              ? undefined
+              : socioName(context.leadId, '', context)) ?? A_SOCIO;
+    const phase = turn.phase === 'thinking' || turn.phase === 'writing' ? turn.phase : 'answering';
+    return rooms(`running.${phase}`, { socio: name });
 }
 
 /**
  * The socio a screen reader names when the turn's reply has come: the last
- * reply's (each reply names its own in a room with several), else the lead.
+ * reply's (each reply names its own in a room with several), else the lead;
+ * null when neither is known (the announcement says "Your socio").
  */
-export function roomReplier(turn: LiveTurn, context: RoomContext): string {
+export function roomReplier(turn: LiveTurn, context: RoomContext): string | null {
     const reply = turn.messages.findLast(
         (message) => message.role === 'assistant' && messageText(message).trim() !== '',
     );
     const socioId = reply === undefined ? undefined : socioIdOf(reply);
-    return socioName(socioId ?? context.leadId, '', context);
+    return socioName(socioId ?? context.leadId, '', context) ?? null;
 }
 
 /**
@@ -377,16 +407,16 @@ export interface OthersBubble {
     /** `others:<server id>`: the list's key. */
     readonly id: string;
     readonly messageId: string;
-    /** "Ben · Queued · written 2 min ago", or "· Can't send now" for a held one. */
-    readonly caption: string;
+    /** Who wrote it, for Cancel's label. */
+    readonly author: string;
+    /** "Ben · Queued · written 2 min ago", or "Ben · Can't send now" for a held one, with its files counted. */
+    readonly caption: Words;
     readonly text: string;
     /** How many files it carries, said with the text. */
     readonly files: number;
     /** Whether it shows Cancel: never in a read-only room (archived, rooms off), which the server refuses. */
     readonly cancellable: boolean;
 }
-
-export const OTHERS_HELD = 'Can’t send now';
 
 /**
  * Everyone else's waiting messages for a room admin, oldest first, none the
@@ -410,20 +440,29 @@ export function othersBubbles(
             kind: 'others',
             id: `others:${message.id}`,
             messageId: message.id,
-            caption: `${message.author.name} · ${message.held === true ? OTHERS_HELD : `Queued · ${writtenAgo(message.createdAt, now)}`}`,
+            author: message.author.name,
+            caption: othersCaption(message, now),
             text: message.text,
             files: message.files,
             cancellable,
         }));
 }
 
-export const CANCEL_QUEUED = 'Cancel';
-export const CANCEL_FAILED = 'Couldn’t cancel it. Check your connection and try again.';
-export const CANCEL_DELIVERED = 'Too late to cancel: it has gone to the room’s socio.';
-export const CANCEL_REFUSED = 'Couldn’t cancel it: only the room’s admins can.';
-export const CANCEL_ARCHIVED = 'Couldn’t cancel it: this room is archived.';
-export const CANCEL_ROOMS_OFF = 'Couldn’t cancel it: rooms are off in this workspace.';
-export const CANCEL_NOT_DONE = 'Couldn’t cancel it. Try again in a moment.';
+/** "Ben · Queued · written 2 min ago" or "Ben · Can’t send now", then " · 2 files" when it carries any. */
+function othersCaption(message: OthersQueuedMessage, now: number): Words {
+    const caption =
+        message.held === true
+            ? rooms('queued.caption', { context: 'held', name: message.author.name })
+            : rooms('queued.caption', { name: message.author.name, written: writtenAgoLine(message.createdAt, now) });
+    return message.files === 0
+        ? caption
+        : rooms('queued.with-files', { caption, files: rooms('queued.files', { count: message.files }) });
+}
+
+export const CANCEL_QUEUED = rooms('queued.cancel');
+/** Cancel's label for a screen reader: "Cancel Ben’s message". */
+export const cancelLabel = (bubble: Pick<OthersBubble, 'author'>): Words =>
+    rooms('queued.cancel-label', { name: bubble.author });
 
 /**
  * What an admin's Cancel came to: `done` (the server took it, or it was
@@ -483,22 +522,22 @@ export async function cancelOthersQueued(
  * is read again: after every answer the server gave (it changed, or the
  * reader's view of it was stale), never after no answer.
  */
-export function cancelAnswer(outcome: CancelOutcome): { readonly notice: string | null; readonly refresh: boolean } {
+export function cancelAnswer(outcome: CancelOutcome): { readonly notice: Words | null; readonly refresh: boolean } {
     switch (outcome) {
         case 'done':
             return { notice: null, refresh: true };
         case 'delivered':
-            return { notice: CANCEL_DELIVERED, refresh: true };
+            return { notice: rooms('queued.cancel-outcome.delivered'), refresh: true };
         case 'archived':
-            return { notice: CANCEL_ARCHIVED, refresh: true };
+            return { notice: rooms('queued.cancel-outcome.archived'), refresh: true };
         case 'rooms-off':
-            return { notice: CANCEL_ROOMS_OFF, refresh: true };
+            return { notice: rooms('queued.cancel-outcome.rooms-off'), refresh: true };
         case 'refused':
-            return { notice: CANCEL_REFUSED, refresh: true };
+            return { notice: rooms('queued.cancel-outcome.refused'), refresh: true };
         case 'failed':
-            return { notice: CANCEL_NOT_DONE, refresh: true };
+            return { notice: rooms('queued.cancel-outcome.failed'), refresh: true };
         case 'offline':
-            return { notice: CANCEL_FAILED, refresh: false };
+            return { notice: rooms('queued.cancel-outcome.offline'), refresh: false };
     }
 }
 

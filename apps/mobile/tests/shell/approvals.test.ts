@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { ApprovalView } from '@socio/shared/approvals';
 
-import { asksTo, NEEDS_YOUR_APPROVAL } from '../../src/chat/approval-card';
+import { asksTo } from '../../src/chat/approval-card';
 import {
     approvalPath,
     approvalsList,
@@ -31,7 +31,7 @@ describe('the approvals list', () => {
         expect(list.waiting.map((item) => item.id)).toEqual(['new-wait', 'old-wait']);
         // A decision with no time sorts by when it was asked.
         expect(list.recent.map((item) => item.id)).toEqual(['done-late', 'expired', 'done-early']);
-        expect(list.waitingLabel).toBe('2 waiting');
+        expect(en(list.waitingTitle)).toBe('Waiting for you · 2 waiting');
     });
 
     it('keeps the server’s 50 most recent decisions, and says nothing waits', () => {
@@ -40,7 +40,7 @@ describe('the approvals list', () => {
         );
         const list = approvalsList(decided);
         expect(list.waiting).toEqual([]);
-        expect(list.waitingLabel).toBeNull();
+        expect(en(list.waitingTitle)).toBe('Waiting for you');
         expect(list.recent).toHaveLength(RECENT_SHOWN);
         expect(list.recent[0]?.id).toBe(`d${RECENT_SHOWN + 4}`);
     });
@@ -66,8 +66,11 @@ describe('the Inbox’s approvals', () => {
             id: 'w4',
             title: asksTo(first),
             summary: 'Create dataset “w4”',
-            accessibilityLabel: `${asksTo(first)}. ${NEEDS_YOUR_APPROVAL}. Create dataset “w4”`,
+            accessibilityLabel: expect.objectContaining({ key: 'app.approvals:inbox.label' }),
         });
+        expect(en(inbox.rows[0]!.accessibilityLabel)).toBe(
+            'Sebas asks to create dataset. Needs your approval. Create dataset “w4”',
+        );
         expect(en(inbox.seeAllLabel)).toBe(`${en(SEE_ALL)}, 5 waiting`);
         expect(en(inboxApprovals([views[4] as ApprovalView]).seeAllLabel)).toBe('See all approvals, 1 waiting');
     });
@@ -75,6 +78,6 @@ describe('the Inbox’s approvals', () => {
     it('shows a request with no summary by what it asks alone', () => {
         const inbox = inboxApprovals([view('w', 'pending', { summary: '  ' })]);
         expect(inbox.rows[0]?.summary).toBeNull();
-        expect(inbox.rows[0]?.accessibilityLabel).toBe(`${inbox.rows[0]?.title}. ${NEEDS_YOUR_APPROVAL}`);
+        expect(en(inbox.rows[0]!.accessibilityLabel)).toBe(`${en(inbox.rows[0]!.title)}. Needs your approval`);
     });
 });

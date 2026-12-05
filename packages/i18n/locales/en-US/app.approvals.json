@@ -1,0 +1,95 @@
+{
+    "status": {
+        "pending": "Needs your approval",
+        "approved": "Approved",
+        "approved_bypass": "Approved by your setting",
+        "approved_auto": "Approved automatically",
+        "denied": "Denied",
+        "denied_bypass": "Denied by your setting",
+        "denied_auto": "Denied automatically",
+        "expired": "Expired",
+        "failed": "Failed",
+        "undone": "Undone"
+    },
+    "decided": {
+        "failed": "Approved, but it didn’t run.",
+        "done": "Approved. The socio carried on in the chat.",
+        "done_denied": "Denied. The socio carried on in the chat.",
+        "not-carried-on": "Approved. The socio couldn’t carry on.",
+        "not-carried-on_denied": "Denied. The socio couldn’t carry on.",
+        "skipped": "Approved. The socio didn’t carry on.",
+        "skipped_denied": "Denied. The socio didn’t carry on."
+    },
+    "until": "Nothing happens until you decide. Expires {{expires, datetime(month: short; day: numeric; hour: numeric; minute: 2-digit)}}.",
+    "actions": {
+        "open-details": "Open details"
+    },
+    "blocked": {
+        "offline": "Needs a connection",
+        "sign-in": "Sign in again to decide",
+        "update": "Update Socio to decide"
+    },
+    "notices": {
+        "open-to-approve": "Open the details to approve",
+        "open-to-decide": "Open the request to decide",
+        "unconfirmed": "Couldn’t confirm your decision",
+        "unconfirmed-note": "Couldn’t confirm your decision. It’s checked again once you’re online.",
+        "gone": "This request isn’t there any more.",
+        "not-checked": "Couldn’t check this request. It’s read again soon.",
+        "not-sent": "Couldn’t send that. Try again."
+    },
+    "card": {
+        "label": "Approval request: {{title}}. {{status}}"
+    },
+    "bar": {
+        "label": "Pending approval: {{title}}",
+        "label_more": "Pending approval: {{title}}, {{position}}",
+        "open-first": "Show the request and open its details to approve it."
+    },
+    "body": {
+        "access": {
+            "lead": "{{socio}} wants to {{verb}} {{app}} for you for {{duration}}.",
+            "widens": "Allowing replaces the narrower access it has in this chat."
+        },
+        "action": {
+            "lead": "{{socio}} asks to run {{action}} in {{app}} for you.",
+            "lead_operation": "{{socio}} asks to {{words}} through {{app}} for you (Socio data operation {{op}}).",
+            "tag": "Consequential",
+            "params": "What will run: its parameters, as Socio received them ({{size}})",
+            "items_one": "{{count, number}} item in {{path}}",
+            "items_other": "{{count, number}} items in {{path}}",
+            "showing": "Showing the first {{shown}} of {{total}}.",
+            "showing_opened": "Showing the first {{shown}} of {{total}}. Open details to see all of it.",
+            "showing_pending": "Showing the first {{shown}} of {{total}}. Open the details before you allow this.",
+            "bytes_one": "{{count, number}} byte",
+            "bytes_other": "{{count, number}} bytes",
+            "kb": "{{kb, number(minimumFractionDigits: 1; maximumFractionDigits: 1)}} KB"
+        },
+        "coding": {
+            "lead": "{{socio}} wants to work on {{repository}} for you for {{duration}}.",
+            "budget": "{{tokens}} tokens",
+            "plan": "This session runs on your own {{plan}} plan, and uses your plan’s limits."
+        },
+        "runtime": {
+            "lead": "{{socio}} asks for a {{kind}} in {{repository}}."
+        }
+    },
+    "details": {
+        "title": "Details",
+        "opening": "Opening the details…",
+        "failed": "Couldn’t open the details. Try again."
+    },
+    "list": {
+        "waiting-count_one": "Waiting for you · {{count, number}} waiting",
+        "waiting-count_other": "Waiting for you · {{count, number}} waiting"
+    },
+    "request": {
+        "title": "Approval request",
+        "reading": "Reading the request…",
+        "read-when-online": "This request is read once you’re online."
+    },
+    "inbox": {
+        "label": "{{title}}. Needs your approval",
+        "label_summary": "{{title}}. Needs your approval. {{summary}}"
+    }
+}

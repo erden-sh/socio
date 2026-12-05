@@ -7,6 +7,10 @@
         "label": "Connected agents · Admin page",
         "where": "Admin › Connected agents: every outside agent (such as Claude Code) people connected to act for them, with its scopes and Disconnect, and the card that limits which domains agents may come from. For admins only."
     },
+    "app.approvals": {
+        "label": "Mobile app · Approvals",
+        "where": "The phone app's approval requests: the card in a chat, the bar above the message box, the rows at the top of the Chats tab, the Approvals page and one request's page."
+    },
     "app.chat": {
         "label": "Mobile app · Chats",
         "where": "The phone app's Chats tab and a chat: the list of chats and rooms with its menus and swipes, the conversation with its message box, attachments, the long-press menu of a message (Copy, Select text, Share), the cards socios (AI agents) post, the steps of a reply and why a reply failed."
@@ -23,6 +27,10 @@
         "label": "Mobile app · What needs you (Chats, Spaces, Home)",
         "where": "The phone app's lists of what needs you: at the top of the Chats tab (notices, room invitations, rooms with unread messages, notifications off, See all approvals), at the top of the Spaces tab (pages changed elsewhere) and the invitations on Home."
     },
+    "app.rooms": {
+        "label": "Mobile app · Rooms",
+        "where": "The phone app's rooms (group chats of people and socios): a room's bar and who is in it, its message box and @ list, its menu, the Members sheet, an invitation's Join and Decline, and the New room form."
+    },
     "app.settings": {
         "label": "Mobile app · Settings",
         "where": "The phone app's Settings and its pages: appearance, your name, the language, sign-in methods, notifications, the local cache, spaces kept offline, Advanced mode, removing the workspace from the phone, the legal links and the version footer."
@@ -37,11 +45,11 @@
     },
     "approvals": {
         "label": "Approvals · Approvals page",
-        "where": "The Approvals page, where you see requests waiting for you, choose per socio how each kind of action is approved (manual, auto or bypass), write guidance for auto review, and browse recent decisions and the audit log."
+        "where": "The Approvals page, where you see requests waiting for you, choose per socio how each kind of action is approved (manual, auto or bypass), write guidance for auto review, and browse recent decisions and the audit log. The phone app's Approvals list says its description and section titles too."
     },
     "approvals.card": {
         "label": "Approvals · Request card",
-        "where": "The card for one request a socio asks permission for, with Approve and Deny buttons. It shows in the chat, in the bar above the message box, on a request's own page, and in the Waiting for you panel on a socio's page."
+        "where": "The card for one request a socio asks permission for, with Approve and Deny buttons. It shows in the chat, in the bar above the message box, on a request's own page, and in the Waiting for you panel on a socio's page. The phone app's cards and bar use some too."
     },
     "apps": {
         "label": "Apps · Apps page",
@@ -125,7 +133,7 @@
     },
     "coding.card": {
         "label": "Coding · Approval cards",
-        "where": "The body of an approval card in a chat or on the Approvals page, when a socio asks to start a coding session on a repository or to run a command in one."
+        "where": "The body of an approval card in a chat or on the Approvals page, when a socio asks to start a coding session on a repository or to run a command in one. The phone app's coding cards use some too."
     },
     "coding.computer": {
         "label": "Coding · Computer panel",
@@ -685,15 +693,15 @@
     },
     "rooms": {
         "label": "Rooms · Room conversation",
-        "where": "The screen of a Room, a conversation several people and socios share: its header, messages, the message box with @mentions and /invite, and read-only Telegram team conversations."
+        "where": "The screen of a Room, a conversation several people and socios share: its header, messages, the message box with @mentions and /invite, and read-only Telegram team conversations. The phone app's rooms say some of these too (message box, @ list, speakers, who is here)."
     },
     "rooms.dialogs": {
         "label": "Rooms · Dialogs",
-        "where": "The pop-up dialogs for rooms: creating a room, turning a private chat into a room, renaming, leaving, answering room invitations, and linking a room to a Telegram topic."
+        "where": "The pop-up dialogs for rooms: creating a room, turning a private chat into a room, renaming, leaving, answering room invitations, and linking a room to a Telegram topic. The phone app's New room and invite sheet use some too."
     },
     "rooms.members": {
         "label": "Rooms · Members panel",
-        "where": "The panel beside a Room, opened from its header: its people, invitations and socios, with inviting, roles, the lead socio, the handoff limit and the room's usage and limits."
+        "where": "The panel beside a Room, opened from its header: its people, invitations and socios, with inviting, roles, the lead socio, the handoff limit and the room's usage and limits. The phone app's Members sheet uses some too."
     },
     "rooms.nav": {
         "label": "Rooms · Sidebar and room menu",
@@ -849,7 +857,7 @@
     },
     "settings.shared": {
         "label": "Socio access · Request cards and grants",
-        "where": "Shared words for socio access: the card in a chat where a socio asks to read or act in a mini app for you, and the list of granted accesses in Settings and on admin pages."
+        "where": "Shared words for socio access: the card in a chat where a socio asks to read or act in a mini app for you, the list of granted accesses in Settings and on admin pages, and the phone app's approval cards (levels, durations, Allow, app facts)."
     },
     "settings.socio-access": {
         "label": "Settings · Socio access",

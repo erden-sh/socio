@@ -14,5 +14,5 @@
 export const LOCALE_FILES = require.context(
     '../../../../packages/i18n/locales',
     true,
-    /^\.\/[A-Za-z0-9-]+\/(common|app\.getting-in|app\.settings|app\.shell|app\.spaces|app\.chat|app\.datasets|app\.inbox|modules)\.json$/,
+    /^\.\/[A-Za-z0-9-]+\/(common|app\.getting-in|app\.settings|app\.shell|app\.spaces|app\.chat|app\.datasets|app\.inbox|modules|app\.rooms|app\.approvals|settings\.shared|rooms|approvals\.card|approvals|coding\.card|rooms\.dialogs|rooms\.members)\.json$/,
 );

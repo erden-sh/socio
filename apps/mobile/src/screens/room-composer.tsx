@@ -21,6 +21,7 @@ import {
     tooLong,
 } from '../chat/room-composer';
 import type { RoomContext } from '../chat/room-transcript';
+import { useSay } from '../i18n/use-t';
 import type { Line } from '../i18n/words';
 import { useSyncStatus, useWorkspaceScope } from '../live';
 import { createRunClient } from '../net/run-client';
@@ -56,6 +57,7 @@ export function RoomComposer(props: {
     onSent: (row: OutboxRow) => void;
 }) {
     const { id, context } = props;
+    const say = useSay();
     const scope = useWorkspaceScope();
     const syncStatus = useSyncStatus();
     const box = chatDraft(id);
@@ -93,11 +95,12 @@ export function RoomComposer(props: {
         }
     }, [dismissed, start]);
     // The count, said once per change (the box isn't a combobox a reader follows).
+    const said = picker.said === null ? '' : say(picker.said);
     useEffect(() => {
-        if (picker.said !== '') {
-            AccessibilityInfo.announceForAccessibility(picker.said);
+        if (said !== '') {
+            AccessibilityInfo.announceForAccessibility(said);
         }
-    }, [picker.said]);
+    }, [said]);
     // A picked mention moved the caret once; the box owns it again after.
     useEffect(() => {
         if (selection === null) {
@@ -177,7 +180,7 @@ export function RoomComposer(props: {
         // Online only: a stop is never queued.
         if (syncStatus.reconnecting) {
             setNotice(STOP_NEEDS_CONNECTION);
-            AccessibilityInfo.announceForAccessibility(STOP_NEEDS_CONNECTION);
+            AccessibilityInfo.announceForAccessibility(say(STOP_NEEDS_CONNECTION));
             return;
         }
         setNotice(null);
@@ -220,11 +223,12 @@ export function RoomComposer(props: {
 
 /** The `@` picker over the box: each row a button, 44 pt tall, the avatar hidden from screen readers. */
 function MentionList({ picker, onPick }: { picker: MentionPicker; onPick: (row: MentionRow) => void }) {
+    const say = useSay();
     return (
         // Taps pick while the keyboard is up; about four rows show, the rest scroll.
         <ScrollView
             testID="room-mentions"
-            accessibilityLabel={MENTION_LIST_LABEL}
+            accessibilityLabel={say(MENTION_LIST_LABEL)}
             keyboardShouldPersistTaps="always"
             style={{ maxHeight: MENTION_LIST_HEIGHT }}
             contentContainerClassName="gap-1"
@@ -234,7 +238,7 @@ function MentionList({ picker, onPick }: { picker: MentionPicker; onPick: (row: 
                     key={row.key}
                     testID={`room-mention-${row.candidate.kind}-${row.label}`}
                     accessibilityRole="button"
-                    accessibilityLabel={row.accessibilityLabel}
+                    accessibilityLabel={say(row.accessibilityLabel)}
                     onPress={() => onPick(row)}
                     className="min-h-11 flex-row items-center gap-2 rounded-xl px-2 py-1 active:bg-muted"
                 >
@@ -250,7 +254,7 @@ function MentionList({ picker, onPick }: { picker: MentionPicker; onPick: (row: 
                     </Text>
                     {row.badge === null ? null : (
                         <Text variant="footnote" tone="muted">
-                            {row.badge}
+                            {say(row.badge)}
                         </Text>
                     )}
                 </Pressable>

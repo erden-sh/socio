@@ -22,6 +22,7 @@ import {
 import type { RoomSocioView, RoomView } from '@socio/shared/rooms/rooms';
 import type { Dot } from '@socio/shared/types';
 
+import { type Line, rooms, webRooms, type Words } from '../i18n/words';
 import { type Attachments, enqueueWithAttachments } from '../sync/attachments';
 import { chatDraft, type Drafts } from '../sync/chat-drafts';
 import type { ChatHistory } from '../sync/history';
@@ -51,34 +52,36 @@ import { authorOf } from './room-transcript';
 // No React Native here: tests/chat runs it under Node.
 
 /** The box's accessibility label. */
-export const ROOM_INPUT_LABEL = 'Message the room';
+export const ROOM_INPUT_LABEL = webRooms('composer.label');
 /** The picker's accessibility label. */
-export const MENTION_LIST_LABEL = 'People and socios in the room';
+export const MENTION_LIST_LABEL = webRooms('mentions.list');
 /** How many characters before the limit the count shows. */
 export const LENGTH_SHOWN_WITHIN = 500;
 /** Stop pressed offline: it is never queued. */
-export const STOP_NEEDS_CONNECTION = 'Needs a connection to stop the answer.';
+export const STOP_NEEDS_CONNECTION = rooms('composer.stop-offline');
+/** The lead socio's name when the app knows none, inside the placeholder. */
+export const THE_SOCIO = rooms('composer.the-socio');
 
 /** "Message the room and Sebas…", or with several socios answering, the `@` hint. */
-export function roomPlaceholder(socios: readonly Pick<RoomSocioView, 'status' | 'lead'>[], lead: string): string {
+export function roomPlaceholder(socios: readonly Pick<RoomSocioView, 'status' | 'lead'>[], lead: Line): Words {
     return answeringSocios(socios).length > 1
-        ? 'Message the room, or @ a socio…'
-        : `Message the room and ${fitName(lead)}…`;
+        ? webRooms('composer.placeholder-several')
+        : webRooms('composer.placeholder', { name: typeof lead === 'string' ? fitName(lead) : lead });
 }
-
-const grouped = (count: number) => String(count).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 
 /** Whether the box holds more than a room message may. */
 export const tooLong = (text: string) => text.length > STEERING_MAX_CHARS;
 
 /** The length, said once it nears the limit, and why Send is off past it; null well under it. */
-export function lengthNotice(text: string): string | null {
+export function lengthNotice(text: string): Words | null {
     const count = text.length;
     if (count <= STEERING_MAX_CHARS - LENGTH_SHOWN_WITHIN) {
         return null;
     }
-    const said = `${grouped(count)} of ${grouped(STEERING_MAX_CHARS)} characters`;
-    return count > STEERING_MAX_CHARS ? `${said}. Shorten it to send.` : said;
+    const values = { length: count, max: STEERING_MAX_CHARS };
+    return count > STEERING_MAX_CHARS
+        ? rooms('composer.length', { ...values, context: 'over' })
+        : rooms('composer.length', values);
 }
 
 /** A row of the `@` picker. */
@@ -88,21 +91,21 @@ export interface MentionRow {
     /** The name shown: "Ana Lima · 2" for same-named people (`personLabels`). */
     readonly label: string;
     /** "socio · lead", "socio", or null for a person. */
-    readonly badge: string | null;
+    readonly badge: Words | null;
     /** A person's avatar, or null for a socio. */
     readonly mark: PersonMark | null;
     /** A socio's character, or null for a person. */
     readonly character: LocalId | null;
     /** "Mention Ana Lima", "Mention Sebas, socio, lead". */
-    readonly accessibilityLabel: string;
+    readonly accessibilityLabel: Words;
 }
 
 /** The picker as the box stands: open while an `@query` fits someone and wasn't dismissed. */
 export interface MentionPicker {
     readonly query: { readonly start: number; readonly query: string } | null;
     readonly rows: readonly MentionRow[];
-    /** "2 people and 1 socio to mention", or empty while closed: said once per change. */
-    readonly said: string;
+    /** "2 people and 1 socio to mention", or null while closed: said once per change. */
+    readonly said: Words | null;
 }
 
 export interface MentionPickerInput {
@@ -125,14 +128,14 @@ export function mentionPicker(input: MentionPickerInput): MentionPicker {
     const { text, caret, view } = input;
     const query = caret === null ? undefined : mentionQuery(text, Math.min(caret, text.length));
     if (query === undefined || query.start === input.dismissed) {
-        return { query: query ?? null, rows: [], said: '' };
+        return { query: query ?? null, rows: [], said: null };
     }
     const candidates = matchingPeople(roomMentionables(view, input.me), query.query);
     const people = roomPeople(view);
     const rows = candidates.map((candidate): MentionRow => {
         const socio = candidate.kind === 'socio';
         const label = socio ? candidate.name : people.name(candidate.userId, candidate.name);
-        const badge = socio ? (candidate.lead ? 'socio · lead' : 'socio') : null;
+        const badge = socio ? webRooms(candidate.lead ? 'mentions.socio-lead' : 'mentions.socio') : null;
         const dot = socio ? input.dots.find((known) => known.id === candidate.dotId) : undefined;
         return {
             key: `${candidate.kind}:${candidate.userId}`,
@@ -141,21 +144,23 @@ export function mentionPicker(input: MentionPickerInput): MentionPicker {
             badge,
             mark: socio ? null : people.mark(candidate.userId, candidate.name),
             character: socio ? (dot === undefined ? characterFor(candidate.dotId!) : characterOf(dot)) : null,
-            accessibilityLabel: `Mention ${label}${socio ? `, socio${candidate.lead ? ', lead' : ''}` : ''}`,
+            accessibilityLabel: socio
+                ? rooms('mentions.label', { name: label, context: candidate.lead ? 'lead' : 'socio' })
+                : rooms('mentions.label', { name: label }),
         };
     });
     return { query, rows, said: mentionsSaid(candidates) };
 }
 
-/** "1 person to mention", "2 people and 1 socio to mention"; empty for none. */
-export function mentionsSaid(candidates: readonly Pick<MentionCandidate, 'kind'>[]): string {
+/** "1 person to mention", "2 people and 1 socio to mention" (a list through Intl); null for none. */
+export function mentionsSaid(candidates: readonly Pick<MentionCandidate, 'kind'>[]): Words | null {
     const people = candidates.filter((candidate) => candidate.kind === 'person').length;
     const socios = candidates.length - people;
     const parts = [
-        ...(people ? [`${people} ${people === 1 ? 'person' : 'people'}`] : []),
-        ...(socios ? [`${socios} ${socios === 1 ? 'socio' : 'socios'}`] : []),
+        ...(people ? [webRooms('mentions.people', { count: people })] : []),
+        ...(socios ? [webRooms('mentions.socios', { count: socios })] : []),
     ];
-    return parts.length ? `${parts.join(' and ')} to mention` : '';
+    return parts.length ? webRooms('mentions.status', { parts }) : null;
 }
 
 /** What a pick does: `@Name ` in place of the query, the caret after it, a person recorded by id. */
@@ -288,11 +293,11 @@ export function leadName(input: {
     view: Pick<RoomView, 'socios'> | null;
     leadId: string;
     dots: readonly Pick<Dot, 'id' | 'name'>[];
-}): string {
+}): Line {
     return (
         input.view?.socios.find((socio) => socio.lead)?.name ??
         input.view?.socios.find((socio) => socio.dotId === input.leadId)?.name ??
         input.dots.find((dot) => dot.id === input.leadId)?.name ??
-        'the socio'
+        THE_SOCIO
     );
 }

@@ -40,7 +40,8 @@
         "discard": "Discard",
         "copy": "Copy",
         "ok": "OK",
-        "not-now": "Not now"
+        "not-now": "Not now",
+        "done": "Done"
     },
     "prompt": {
         "too-long": "Keep it to {{max, number}} characters or fewer."

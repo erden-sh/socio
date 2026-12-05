@@ -69,16 +69,17 @@ export interface UserRow {
 
 /** Who wrote a room's message: the reader ("You"), another person, or a socio. */
 export type Speaker =
-    | { readonly kind: 'you'; readonly name: string }
+    | { readonly kind: 'you'; readonly name: Line }
     | {
           readonly kind: 'person';
-          readonly name: string;
+          /** Their name, or "Team member" when the message carries none. */
+          readonly name: Line;
           readonly initials: string;
           readonly tone: ToneName;
           /** The message mentions the reader: the web's "@you" badge beside the name (CB-416). */
           readonly mentionsYou?: true;
       }
-    | { readonly kind: 'socio'; readonly name: string; readonly character: LocalId };
+    | { readonly kind: 'socio'; readonly name: Line; readonly character: LocalId };
 
 export interface ReplyRow {
     readonly kind: 'reply';

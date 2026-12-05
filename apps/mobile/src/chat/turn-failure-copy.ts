@@ -1,7 +1,7 @@
 import type { RoomTurnProblem } from '@socio/shared/rooms/room-view';
 import { isTurnFailure, timeLimitOf, type TurnFailure } from '@socio/shared/turn-failures';
 
-import { chat as line, type Line, type Words } from '../i18n/words';
+import { chat as line, type Line, type Words, webRooms } from '../i18n/words';
 
 // A failed turn's words in the app, by its code: shared's `TURN_FAILURE_MESSAGES`,
 // `ROOM_FAILURE_NOTES` and `problemText` (rooms/room-view.ts) as keys of `app.chat`
@@ -89,6 +89,6 @@ export function problemLine(problem: RoomTurnProblem): Words {
     const who: Line = problem.author?.name || ITS_SENDER;
     const why = kind ? ROOM_FAILURE_LINES[kind](who) : ROOM_PROBLEM_FALLBACK_LINE;
     return problem.author
-        ? line('failures.theirs', { name: problem.author.name, why })
+        ? line('failures.theirs', { name: problem.author.name || webRooms('speaker.team-member'), why })
         : line('failures.a-message', { why });
 }

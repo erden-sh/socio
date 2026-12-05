@@ -170,7 +170,7 @@ function AttentionApprovals({ view }: { view: InboxView }) {
                         <Pressable
                             testID={`attention-approval-${row.id}`}
                             accessibilityRole="button"
-                            accessibilityLabel={row.accessibilityLabel}
+                            accessibilityLabel={say(row.accessibilityLabel)}
                             accessibilityHint={say(OPENS_REQUEST)}
                             onPress={() => open(row.id)}
                             className="flex-row items-center gap-3 p-3 active:bg-accent"
@@ -179,7 +179,7 @@ function AttentionApprovals({ view }: { view: InboxView }) {
                             <ToneTile tone={APPROVALS.tone} icon={MODULE_ICONS[APPROVALS.icon]} surface="card" />
                             <View className="min-w-0 flex-1 gap-0.5">
                                 <Text variant="row-title" numberOfLines={2}>
-                                    {row.title}
+                                    {say(row.title)}
                                 </Text>
                                 {row.summary === null ? null : (
                                     <Text variant="footnote" tone="muted" numberOfLines={2}>
@@ -199,7 +199,7 @@ function AttentionApprovals({ view }: { view: InboxView }) {
                                         accessibilityLiveRegion="polite"
                                         testID={`attention-approval-${row.id}-note`}
                                     >
-                                        {decision.note}
+                                        {say(decision.note)}
                                     </Text>
                                 )}
                                 {decision.actions.length === 0 ? null : (

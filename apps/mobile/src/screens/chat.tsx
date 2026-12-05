@@ -97,7 +97,7 @@ import { replyBox as replyDraft } from '../chat/quote-reply';
 import { reactionButtons, reactionsShown } from '../chat/reactions';
 import { replyReportsOf, replySocioName } from '../chat/reply-reports';
 import { ownWaiting, type RoomStarter } from '../chat/room-composer';
-import { roomHeader } from '../chat/room-people';
+import { roomHeader, roomReadOnlyLine } from '../chat/room-people';
 import {
     cancelAnswer,
     cancelOthersQueued,
@@ -162,7 +162,6 @@ import type { PageChatContext } from '../sync/page-conversation';
 import { openReviews, PAGE_REVIEW_VIEW } from '../sync/page-review';
 import type { ReactionsState } from '../sync/reactions';
 import { markRoomRead, ROOM_MESSAGE_VIEW } from '../sync/room-send';
-import { roomReadOnly } from '../sync/rooms';
 import type { WorkspaceScope } from '../sync/scope';
 import { keyboardScroll, Screen, Text } from '../ui';
 import { cx } from '../ui/cx';
@@ -430,9 +429,9 @@ function Room({
     const chat = chats.find((known) => known.id === id);
     const state = shellRows(shell).state;
     // Before the first state answer, Rooms count as on: a room never flashes read-only.
-    const readOnly = roomReadOnly(chat ?? {}, roomView.value, state === null || roomsOn(state));
+    const readOnly = roomReadOnlyLine(chat ?? {}, roomView.value, state === null || roomsOn(state));
     const me = scope.workspace.appUserId;
-    // A room's header is the Rooms wave's: its title goes in said.
+    // The header's title is said here; its status and presence are lines the bar says.
     const header = roomHeader({
         title: say(title),
         view: roomView.value,
@@ -455,7 +454,7 @@ function Room({
     const composer: ChatComposer = {
         sendTo: null,
         dotId: room.context.leadId,
-        readOnly: readOnly ?? null,
+        readOnly,
         room: true,
         roomId: id,
     };
@@ -585,7 +584,7 @@ interface ChatComposer {
     /** `sendableChatId`'s: never a room's. */
     readonly sendTo: string | null;
     readonly dotId: string | null;
-    /** A Telegram chat's or team topic's line, or a read-only room's (shared's, until the Rooms wave), in place of the composer. */
+    /** A Telegram chat's or team topic's line, or a read-only room's (`roomReadOnlyLine`), in place of the composer. */
     readonly readOnly: Line | null;
     /** A room: its own composer, no name suggestion. */
     readonly room: boolean;
@@ -840,10 +839,21 @@ function Transcript({
     const authorOf = (row: UserRow | ReplyRow) =>
         replyBox === null
             ? null
-            : replyAuthor(row, {
-                  socio,
-                  ...(room === undefined ? {} : { room: { view: room.context.view, me: room.context.me } }),
-              });
+            : replyAuthor(
+                  // A room's speaker as the screen says it: "Team member" and "A socio" go into the quote as words.
+                  {
+                      kind: row.kind,
+                      text: row.text,
+                      ...(row.kind === 'reply' ? { streaming: row.streaming } : {}),
+                      ...(row.speaker === undefined
+                          ? {}
+                          : { speaker: { kind: row.speaker.kind, name: say(row.speaker.name) } }),
+                  },
+                  {
+                      socio,
+                      ...(room === undefined ? {} : { room: { view: room.context.view, me: room.context.me } }),
+                  },
+              );
     const quoteInBox = (row: UserRow | ReplyRow) => {
         const author = authorOf(row);
         if (replyBox === null || author === null) {
@@ -903,7 +913,7 @@ function Transcript({
             : NO_OTHERS;
     const items: ListRow[] = [...rows, ...pending, ...others];
     const [cancelling, setCancelling] = useState<string | null>(null);
-    const [cancelNotice, setCancelNotice] = useState<string | null>(null);
+    const [cancelNotice, setCancelNotice] = useState<Words | null>(null);
     const cancelOthers = (bubble: OthersBubble) => {
         setCancelling(bubble.messageId);
         setCancelNotice(null);
@@ -918,7 +928,7 @@ function Transcript({
                 }
                 if (answer.notice !== null) {
                     setCancelNotice(answer.notice);
-                    AccessibilityInfo.announceForAccessibility(answer.notice);
+                    AccessibilityInfo.announceForAccessibility(say(answer.notice));
                 }
             })
             .finally(() => setCancelling(null));
@@ -1142,7 +1152,7 @@ function Transcript({
                 {cancelNotice === null ? null : (
                     <View className="px-4 pb-3">
                         <Text variant="footnote" tone="destructive" testID="chat-cancel-failed">
-                            {cancelNotice}
+                            {say(cancelNotice)}
                         </Text>
                     </View>
                 )}
