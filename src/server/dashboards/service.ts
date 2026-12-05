@@ -15,7 +15,7 @@
  * Seeing a dashboard never grants its data: each block runs as the
  * viewer (12c).
  */
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 
 import { DataError } from '@socio/foundation/dataspace/data-error';
 import {
@@ -92,7 +92,7 @@ export class Dashboards {
     private now: () => number;
 
     constructor(private ports: DashboardsPorts) {
-        this.now = ports.now ?? Date.now;
+        this.now = ports.now ?? (() => Date.now());
     }
 
     // Access -------------------------------------------------------------------
@@ -181,7 +181,14 @@ export class Dashboards {
         const d = await this.visible(userId, id);
         const state = await this.ports.repo.state(id, userId);
         const summary = this.summary(userId, d);
-        const etag = `W/"${[d.id, d.version, d.status, state?.updatedAt ?? 0, Number(summary.canEdit)].join('.')}"`;
+        // The state by its content, not its time: two saves in one millisecond still differ.
+        const stateTag = state
+            ? createHash('sha256')
+                  .update(JSON.stringify([state.params, state.open]))
+                  .digest('base64url')
+                  .slice(0, 16)
+            : '-';
+        const etag = `W/"${[d.id, d.version, d.status, stateTag, Number(summary.canEdit)].join('.')}"`;
         return {
             answer: {
                 schema: DASHBOARDS_SCHEMA,
@@ -379,24 +386,30 @@ export class Dashboards {
         if (!def) {
             throw notFound();
         }
-        const before = await this.ports.repo.state(id, userId);
-        const params = body.params
-            ? rememberedParams(def, resolveParams(def, before?.params, body.params))
-            : (before?.params ?? {});
         const tables = new Set(
             Object.entries(def.blocks)
                 .filter(([, block]) => block.type === 'table' && block.detail)
                 .map(([name]) => name),
         );
-        const open = body.open
-            ? Object.fromEntries(
-                  Object.entries(body.open)
-                      .filter(([name]) => tables.has(name))
-                      .map(([name, keys]) => [name, [...new Set(keys)].slice(0, OPEN_ROWS)]),
-              )
-            : (before?.open ?? {});
-        const state = { params, open };
-        await this.ports.repo.saveState(id, userId, state, this.now());
-        return state;
+        const open =
+            body.open &&
+            Object.fromEntries(
+                Object.entries(body.open)
+                    .filter(([name]) => tables.has(name))
+                    .map(([name, keys]) => [name, [...new Set(keys)].slice(0, OPEN_ROWS)]),
+            );
+        // Merged with the state before inside the write, so a person's
+        // concurrent saves (open rows here, a parameter there) don't undo each other.
+        return this.ports.repo.updateState(
+            id,
+            userId,
+            (before) => ({
+                params: body.params
+                    ? rememberedParams(def, resolveParams(def, before?.params, body.params))
+                    : (before?.params ?? {}),
+                open: open ?? before?.open ?? {},
+            }),
+            this.now(),
+        );
     }
 }

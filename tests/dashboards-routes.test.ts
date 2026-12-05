@@ -9,7 +9,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 
 import { schemaDrift } from '@socio/data/drift';
 import type {
@@ -412,6 +412,35 @@ it('answers an unchanged dashboard 304 to its ETag, and a changed one in full', 
     expect(next).not.toBe(etag);
     await json(f.alice(`/dashboards/${id}/publish`, 'POST'));
     expect((await f.alice(`/dashboards/${id}`, 'GET', undefined, { 'If-None-Match': next })).status).toBe(200);
+});
+
+it('keeps both of a person’s concurrent partial state saves', async () => {
+    const f = await fixture();
+    const id = (
+        await json<DashboardResponse>(f.alice('/dashboards', 'POST', { definition: definitionOf(f.dataset.id) }), 201)
+    ).dashboard.id;
+    const [a, b] = await Promise.all([
+        f.alice(`/dashboards/${id}/state`, 'PUT', { open: { by_kind: ['["card"]'] } }),
+        f.alice(`/dashboards/${id}/state`, 'PUT', { params: { measure: 'id' } }),
+    ]);
+    expect([a.status, b.status]).toEqual([200, 200]);
+    expect((await json<DashboardResponse>(f.alice(`/dashboards/${id}`))).state).toEqual({
+        params: { measure: 'id' },
+        open: { by_kind: ['["card"]'] },
+    });
+});
+
+it('tells two state saves in one millisecond apart by their ETags', async () => {
+    const f = await fixture();
+    const id = (
+        await json<DashboardResponse>(f.alice('/dashboards', 'POST', { definition: definitionOf(f.dataset.id) }), 201)
+    ).dashboard.id;
+    const now = vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 11, 5));
+    cleanup.push(() => now.mockRestore());
+    await json(f.alice(`/dashboards/${id}/state`, 'PUT', { params: { measure: 'id' } }));
+    const first = (await f.alice(`/dashboards/${id}`)).headers.get('etag')!;
+    await json(f.alice(`/dashboards/${id}/state`, 'PUT', { params: { measure: 'amount' } }));
+    expect((await f.alice(`/dashboards/${id}`, 'GET', undefined, { 'If-None-Match': first })).status).toBe(200);
 });
 
 it('remembers each person’s parameters and open rows, keeping only what the dashboard takes', async () => {

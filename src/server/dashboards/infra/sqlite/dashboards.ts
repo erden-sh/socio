@@ -146,8 +146,11 @@ export class SqliteDashboards implements DashboardRepository {
         return row ? { params: row.parameters, open: row.open, updatedAt: row.updatedAt } : undefined;
     }
 
-    saveState(id: string, userId: string, state: DashboardState, at: number) {
+    updateState(id: string, userId: string, merge: (before: DashboardState | undefined) => DashboardState, at: number) {
+        // Read, merge and write in one unit: the lock orders a person's concurrent saves.
         return this.write('save dashboard state', async () => {
+            const before = await this.state(id, userId);
+            const state = merge(before && { params: before.params, open: before.open });
             await this.db
                 .insert(dashboardState)
                 .values({ dashboardId: id, userId, parameters: state.params, open: state.open, updatedAt: at })
@@ -156,6 +159,7 @@ export class SqliteDashboards implements DashboardRepository {
                     set: { parameters: state.params, open: state.open, updatedAt: at },
                 })
                 .run();
+            return state;
         });
     }
 }

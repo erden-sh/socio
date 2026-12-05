@@ -36,5 +36,11 @@ export interface DashboardRepository {
     remove(id: string, by: string, at: number): Promise<boolean>;
     versions(id: string): Promise<DashboardVersion[]>;
     state(id: string, userId: string): Promise<(DashboardState & { updatedAt: number }) | undefined>;
-    saveState(id: string, userId: string, state: DashboardState, at: number): Promise<void>;
+    /** The person's state as `merge` makes it from the one before, read and written as one unit. */
+    updateState(
+        id: string,
+        userId: string,
+        merge: (before: DashboardState | undefined) => DashboardState,
+        at: number,
+    ): Promise<DashboardState>;
 }
