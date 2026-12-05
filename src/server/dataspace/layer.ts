@@ -142,9 +142,9 @@ export const DataSpecsLive = Layer.effect(
     Effect.gen(function* () {
         const space = yield* DataSpaceInstance;
         return {
-            validate: (userId, body) => validateSpec(space, userId, body),
-            run: (userId, body, surface, at, exact) =>
-                sharedSpecRunner(space).run(userId, body, surface, 'person', at, exact),
+            validate: (reader, body) => validateSpec(space, reader, body),
+            run: (reader, body, surface, at, exact) =>
+                sharedSpecRunner(space).run(reader, body, surface, 'person', at, exact),
         };
     }),
 );

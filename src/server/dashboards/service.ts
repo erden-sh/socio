@@ -55,7 +55,7 @@ import {
 } from '@socio/shared/dashboards/resolve';
 import { specPath, type SpecProblem } from '@socio/shared/dataset-query/spec';
 
-import type { DataSpecsShape } from '../dataspace/contract.js';
+import { readerOf, type DataReader, type DataSpecsShape } from '../dataspace/contract.js';
 
 import { columnProblems, type QueryAnswer } from './columns.js';
 import type { DashboardRepository, StoredDashboard } from './domain/repositories.js';
@@ -88,6 +88,12 @@ export interface DashboardsPorts {
         spaces(): ReadonlyArray<{ id: string }>;
         readsSpace(userId: string, spaceId: string): boolean;
         editsSpace(userId: string, spaceId: string): boolean;
+        /**
+         * Whether the socio of a chat may read a Space now (`socioReads`: one it
+         * has that everyone reading the chat may read). Without it, a socio
+         * reads no Space's dashboards.
+         */
+        socioReads?(threadId: string, spaceId: string, dotId: string): boolean;
     };
     /** Specs checked against live tables as a person (`DataSpecs`). */
     specs: DataSpecsShape;
@@ -110,16 +116,36 @@ export class Dashboards {
 
     // Access -------------------------------------------------------------------
 
-    sees(userId: string, d: StoredDashboard): boolean {
+    /**
+     * Whether a reader sees a dashboard: a person (or a connected agent acting
+     * for them) by the person's access; a socio in a chat only the person's
+     * personal dashboards and those of Spaces the socio may use in that chat,
+     * as its page tools read Spaces (step 13).
+     */
+    sees(who: string | DataReader, d: StoredDashboard): boolean {
+        const reader = readerOf(who);
+        const userId = reader.userId;
         const space = d.spaceId;
+        if (space !== null && !this.reachesSpace(reader, space)) {
+            return false;
+        }
         if (d.status === 'draft') {
             return userId === forWhom(d) && (space === null || this.ports.spaces.readsSpace(userId, space));
         }
         return space === null ? d.ownerUserId === userId : this.ports.spaces.readsSpace(userId, space);
     }
 
-    edits(userId: string, d: StoredDashboard): boolean {
-        if (!this.sees(userId, d)) {
+    /** A socio's reach into a Space's dashboards: only in a chat, and only a Space it may use there. */
+    private reachesSpace(reader: DataReader, spaceId: string) {
+        return (
+            reader.kind !== 'dot' ||
+            (!!reader.threadId && !!this.ports.spaces.socioReads?.(reader.threadId, spaceId, reader.dotId))
+        );
+    }
+
+    edits(who: string | DataReader, d: StoredDashboard): boolean {
+        const userId = readerOf(who).userId;
+        if (!this.sees(who, d)) {
             return false;
         }
         const space = d.spaceId;
@@ -129,8 +155,8 @@ export class Dashboards {
         return space === null ? d.ownerUserId === userId : this.ports.spaces.editsSpace(userId, space);
     }
 
-    private summary(userId: string, d: StoredDashboard): DashboardSummary {
-        const canEdit = this.edits(userId, d);
+    private summary(who: string | DataReader, d: StoredDashboard): DashboardSummary {
+        const canEdit = this.edits(who, d);
         return {
             id: d.id,
             title: d.title,
@@ -146,9 +172,9 @@ export class Dashboards {
     }
 
     /** A dashboard the person sees, else a 404 (a dashboard they can't see is one that isn't there). */
-    private async visible(userId: string, id: string) {
+    private async visible(who: string | DataReader, id: string) {
         const d = await this.ports.repo.get(id);
-        if (!d || !this.sees(userId, d)) {
+        if (!d || !this.sees(who, d)) {
             throw notFound();
         }
         return d;
@@ -168,21 +194,23 @@ export class Dashboards {
      * `GET /dashboards`: every dashboard the person sees, by title. `space`
      * narrows it: a Space's id for that Space's, `none` for their personal ones.
      */
-    async list(userId: string, space?: string): Promise<DashboardListResponse> {
+    async list(who: string | DataReader, space?: string): Promise<DashboardListResponse> {
+        const reader = readerOf(who);
+        const userId = reader.userId;
         const readable = this.ports.spaces
             .spaces()
             .map((s) => s.id)
-            .filter((id) => this.ports.spaces.readsSpace(userId, id));
+            .filter((id) => this.ports.spaces.readsSpace(userId, id) && this.reachesSpace(reader, id));
         const rows = await this.ports.repo.candidates(
             userId,
             space === undefined || space === 'none' ? readable : readable.filter((id) => id === space),
         );
         const shown = rows.filter(
             (d) =>
-                this.sees(userId, d) &&
+                this.sees(reader, d) &&
                 (space === undefined || (space === 'none' ? d.spaceId === null : d.spaceId === space)),
         );
-        return { schema: DASHBOARDS_SCHEMA, dashboards: shown.map((d) => this.summary(userId, d)) };
+        return { schema: DASHBOARDS_SCHEMA, dashboards: shown.map((d) => this.summary(reader, d)) };
     }
 
     /**
@@ -190,10 +218,11 @@ export class Dashboards {
      * the version, the status, what the person may do and their state, so
      * an unchanged dashboard answers 304.
      */
-    async read(userId: string, id: string): Promise<{ answer: DashboardResponse; etag: string }> {
-        const d = await this.visible(userId, id);
-        const state = await this.ports.repo.state(id, userId);
-        const summary = this.summary(userId, d);
+    async read(who: string | DataReader, id: string): Promise<{ answer: DashboardResponse; etag: string }> {
+        const reader = readerOf(who);
+        const d = await this.visible(reader, id);
+        const state = await this.ports.repo.state(id, reader.userId);
+        const summary = this.summary(reader, d);
         // The state by its content, not its time: two saves in one millisecond still differ.
         const stateTag = state
             ? createHash('sha256')
@@ -213,33 +242,33 @@ export class Dashboards {
     }
 
     /** `GET /dashboards/:id/versions`: the saved versions, newest first. */
-    async versions(userId: string, id: string): Promise<DashboardVersionsResponse> {
-        await this.visible(userId, id);
+    async versions(who: string | DataReader, id: string): Promise<DashboardVersionsResponse> {
+        await this.visible(who, id);
         return { schema: DASHBOARDS_SCHEMA, versions: await this.ports.repo.versions(id) };
     }
 
     // Checks -------------------------------------------------------------------
 
-    /** `POST /dashboards/validate`: a definition's problems, shape and live fields, for the person asking. */
-    validate(userId: string, input: unknown): DashboardValidation {
-        const problems = this.problems(userId, input);
+    /** `POST /dashboards/validate`: a definition's problems, shape and live fields, for the reader asking. */
+    validate(who: string | DataReader, input: unknown): DashboardValidation {
+        const problems = this.problems(who, input);
         return { ok: !problems.length, problems };
     }
 
-    private problems(userId: string, input: unknown): SpecProblem[] {
+    private problems(who: string | DataReader, input: unknown): SpecProblem[] {
         const checked = checkDashboardDefinition(input);
-        return checked.ok ? this.liveProblems(userId, checked.definition) : checked.problems;
+        return checked.ok ? this.liveProblems(who, checked.definition) : checked.problems;
     }
 
     /**
      * Every query a definition can run (each block's, each table's detail,
      * each check side, for every value its switches can take) checked
-     * against its source's live table as `userId`: a field that doesn't
+     * against its source's live table as the reader: a field that doesn't
      * exist, an operator its kind doesn't take, a source they can't read.
      * Plugin sources aren't checked: this server doesn't read them yet, and
      * their blocks answer `dashboards.source_unavailable` when run.
      */
-    private liveProblems(userId: string, def: DashboardDefinition): SpecProblem[] {
+    private liveProblems(who: string | DataReader, def: DashboardDefinition): SpecProblem[] {
         const queries: Array<{
             query: SourceQuery;
             path: Array<string | number>;
@@ -286,7 +315,7 @@ export class Dashboards {
                     let time: boolean | undefined;
                     // Checked as it runs: a check side without its bucket.
                     for (const spec of runSpecs(whole ? wholeWindow(resolved.spec) : resolved.spec)) {
-                        const checked = this.ports.specs.validate(userId, { spec });
+                        const checked = this.ports.specs.validate(who, { spec });
                         for (const p of checked.problems) {
                             problems.push({ path: own(at + p.path.slice(1)), message: p.message });
                         }
@@ -466,13 +495,13 @@ export class Dashboards {
     // Runs ---------------------------------------------------------------------
 
     /** A dashboard the person sees, its definition as read, and the values it runs with. */
-    private async runnable(userId: string, id: string, params: Record<string, unknown> | undefined) {
-        const d = await this.visible(userId, id);
+    private async runnable(who: string | DataReader, id: string, params: Record<string, unknown> | undefined) {
+        const d = await this.visible(who, id);
         const def = readDashboardDefinition(d.definition);
         if (!def) {
             throw notFound();
         }
-        const state = await this.ports.repo.state(id, userId);
+        const state = await this.ports.repo.state(id, readerOf(who).userId);
         const values = resolveParams(def, state?.params, params);
         const ctx = { workspaceTimeZone: this.ports.workspaceTimeZone() };
         return { d, def, values, ctx };
@@ -484,8 +513,8 @@ export class Dashboards {
      * values and the request's (in that order). `blocks` narrows it to
      * those blocks and what they need.
      */
-    async run(userId: string, id: string, body: DashboardRunBody): Promise<DashboardRunResponse> {
-        const { d, def, values, ctx } = await this.runnable(userId, id, body.params);
+    async run(who: string | DataReader, id: string, body: DashboardRunBody): Promise<DashboardRunResponse> {
+        const { d, def, values, ctx } = await this.runnable(who, id, body.params);
         const unknown = (body.blocks ?? []).find((name) => !Object.hasOwn(def.blocks, name));
         if (unknown !== undefined) {
             throw new DashboardError(
@@ -496,7 +525,7 @@ export class Dashboards {
             );
         }
         const at = this.now();
-        const { blocks, checks } = await this.runs.run(userId, def, values, ctx, {
+        const { blocks, checks } = await this.runs.run(who, def, values, ctx, {
             ...(body.blocks ? { only: body.blocks } : {}),
             fresh: body.fresh ?? false,
             at,
@@ -517,8 +546,8 @@ export class Dashboards {
      * `detail` query narrowed to the row's groups. The row is found by
      * its key in the block's own result, as the person reads it now.
      */
-    async detail(userId: string, id: string, body: DashboardDetailBody): Promise<DashboardDetailResponse> {
-        const { d, def, values, ctx } = await this.runnable(userId, id, body.params);
+    async detail(who: string | DataReader, id: string, body: DashboardDetailBody): Promise<DashboardDetailResponse> {
+        const { d, def, values, ctx } = await this.runnable(who, id, body.params);
         const block = Object.hasOwn(def.blocks, body.block) ? def.blocks[body.block] : undefined;
         if (!block) {
             throw new DashboardError(
@@ -538,7 +567,7 @@ export class Dashboards {
         }
         const label = block.label.column;
         const answer = await this.runs.detail(
-            userId,
+            who,
             def,
             { name: body.block, query: source.query, detail: block.detail.query as SourceQuery, label },
             body.row,

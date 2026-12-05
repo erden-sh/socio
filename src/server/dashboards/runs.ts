@@ -36,7 +36,7 @@ import type { SpecCell, SpecColumn, SpecResult, SpecRow } from '@socio/shared/da
 import type { DateBucket } from '@socio/shared/dataset-query/spec';
 import { ianaTimeZone } from '@socio/shared/time-zone';
 
-import type { DataSpecsShape } from '../dataspace/contract.js';
+import type { DataReader, DataSpecsShape } from '../dataspace/contract.js';
 
 /** How many of one run's queries go to the runner at once. */
 const PARALLEL = 4;
@@ -278,7 +278,7 @@ export class DashboardRuns {
      * `source` is the definition's name for the query's source.
      */
     async query(
-        userId: string,
+        who: string | DataReader,
         def: ReadDefinition,
         query: SourceQuery,
         values: ParamValues,
@@ -308,7 +308,7 @@ export class DashboardRuns {
         for (const one of runSpecs(spec)) {
             try {
                 const answer = await this.ports.specs.run(
-                    userId,
+                    who,
                     { spec: one, fresh: how.fresh },
                     'dashboard',
                     how.at,
@@ -346,7 +346,7 @@ export class DashboardRuns {
      * shares another's query (`{ block }`) gets the same answer, run once.
      */
     async run(
-        userId: string,
+        who: string | DataReader,
         def: ReadDefinition,
         values: ParamValues,
         ctx: ResolveContext,
@@ -369,11 +369,11 @@ export class DashboardRuns {
             ('compare' in check ? (['left', 'right'] as const) : (['count'] as const)).map((side) => ({ check, side })),
         );
         const jobs = [
-            ...[...runs.values()].map((r) => () => this.query(userId, def, r.query, values, ctx, options)),
+            ...[...runs.values()].map((r) => () => this.query(who, def, r.query, values, ctx, options)),
             ...sides.map(
                 ({ check, side }) =>
                     () =>
-                        this.query(userId, def, checkQuery(check, side), values, ctx, options, { whole: true }),
+                        this.query(who, def, checkQuery(check, side), values, ctx, options, { whole: true }),
             ),
         ];
         const answers = await pooled(jobs, (job) => job());
@@ -438,7 +438,7 @@ export class DashboardRuns {
      * `no_detail` when the row has no one field per group to narrow by.
      */
     async detail(
-        userId: string,
+        who: string | DataReader,
         def: ReadDefinition,
         block: { name: string; query: SourceQuery; detail: SourceQuery; label: string },
         row: string,
@@ -446,7 +446,7 @@ export class DashboardRuns {
         ctx: ResolveContext,
         how: RunHow,
     ): Promise<BlockAnswer | 'row_not_found' | 'no_detail'> {
-        const parent = await this.query(userId, def, block.query, values, ctx, how);
+        const parent = await this.query(who, def, block.query, values, ctx, how);
         if (parent.status !== 'ok') {
             return parent;
         }
@@ -472,6 +472,6 @@ export class DashboardRuns {
         if (days && zone !== undefined && zone !== parent.result.timeZone) {
             return 'no_detail';
         }
-        return this.query(userId, def, block.detail, values, ctx, how, { exact: conditions });
+        return this.query(who, def, block.detail, values, ctx, how, { exact: conditions });
     }
 }

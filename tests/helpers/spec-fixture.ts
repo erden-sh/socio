@@ -167,6 +167,7 @@ function finish(
         datasetVersion: (userId, id) => space.datasetVersion(userId, id),
         specPeople: () => space.specPeople(),
         query: (actor, id, sql, params) => space.query(actor, id, sql, params),
+        socioReach: (socio, id) => space.socioReach(socio, id),
         specAnalyticsQuery: (userId, id, sql, params) => space.specAnalyticsQuery(userId, id, sql, params),
         // The field settings hook (build step 4 stores them).
         fieldSettings: (_datasetId, table) => settings.get(table) ?? [],
