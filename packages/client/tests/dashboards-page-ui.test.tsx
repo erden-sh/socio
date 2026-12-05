@@ -9,6 +9,7 @@ import { salesDashboard, salesDetail, salesRun } from '@socio/shared/dashboards/
 import type { WorkspaceState } from '@socio/shared/types';
 
 import { DashboardPage } from '../src/modules/dashboards/DashboardPage';
+import { forgetSessionMemory } from '../src/shell/auth-channel';
 import { ShellContext, type Shell } from '../src/shell/shell-context';
 
 // The Dashboards page (CB-452): a run of another version of the
@@ -106,13 +107,13 @@ async function until(check: () => boolean, what: string) {
     throw new Error(`Timed out waiting for ${what}: ${document.body.textContent}`);
 }
 
-function render(path: string) {
+function render(path: string, as: Shell = shell) {
     const router = createMemoryRouter([{ path: '/dashboards/:id', element: <DashboardPage id="db1" /> }], {
         initialEntries: [path],
     });
     act(() =>
         root.render(
-            <ShellContext.Provider value={shell}>
+            <ShellContext.Provider value={as}>
                 <RouterProvider router={router} />
             </ShellContext.Provider>,
         ),
@@ -352,4 +353,35 @@ it('keeps saves in order across leaving the page and coming back', async () => {
         { params: { basis: 'cash' } },
         { params: { basis: 'accrual' } },
     ]);
+});
+
+it('never sends a save queued before a sign-out, or for the person signed in before', async () => {
+    render('/dashboards/db1');
+    await until(() => !!document.querySelector('[data-block="by_region"] tbody tr'), 'the figures');
+    const releases: Array<() => void> = [];
+    server.state = () => new Promise<unknown>((resolve) => releases.push(() => resolve({})));
+    const saves = () => requests.filter((r) => r.path.endsWith('/state')).map((r) => r.body);
+    // Two saves, the second waiting behind the first; then a sign-out.
+    await press('basis', 'Accrual');
+    await press('basis', 'Cash');
+    await until(() => releases.length === 1, 'the first save');
+    act(() => forgetSessionMemory());
+    await act(async () => releases[0]!());
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(saves()).toEqual([{ params: { basis: 'accrual' } }]);
+
+    // The same while the shell comes to show another person (signed in in another tab).
+    await press('basis', 'Accrual');
+    await press('basis', 'Cash');
+    await until(() => releases.length === 2, 'the next save');
+    const other = { workspace: { ...shell.workspace, user: { id: 'u-bea', name: 'Bea', role: 'member' } } };
+    render('/dashboards/db1', other as unknown as Shell);
+    await act(async () => releases[1]!());
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(saves()).toEqual([{ params: { basis: 'accrual' } }, { params: { basis: 'accrual' } }]);
+    // Bea's own choices are saved.
+    await until(() => !!document.querySelector('[data-block="by_region"] tbody tr'), 'the figures for Bea');
+    await press('basis', 'Cash');
+    await until(() => releases.length === 3, 'Bea’s save');
+    expect(saves().at(-1)).toEqual({ params: { basis: 'cash' } });
 });

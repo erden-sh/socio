@@ -8,7 +8,12 @@
  * column, so its query must have a time bucket outside its comparison
  * windows.
  */
-import type { DashboardDefinition } from '@socio/shared/dashboards/definition';
+import {
+    bindingRefs,
+    parseBinding,
+    type BlockCondition,
+    type DashboardDefinition,
+} from '@socio/shared/dashboards/definition';
 import type { ParamValues } from '@socio/shared/dashboards/resolve';
 import { specPath, type SpecProblem } from '@socio/shared/dataset-query/spec';
 import { listFormat } from '@socio/shared/locale';
@@ -55,7 +60,13 @@ export function columnProblems(def: DashboardDefinition, answers: ReadonlyMap<st
             ? answersOf(block.query.block as string, seen)
             : answers.get(at('blocks', name, 'query'));
     };
-    const need = (runs: QueryAnswer[] | undefined, column: string | undefined, path: Array<string | number>) => {
+    /** `lead` names the reference when the path alone doesn't (a binding in a Markdown, a condition's block). */
+    const need = (
+        runs: QueryAnswer[] | undefined,
+        column: string | undefined,
+        path: Array<string | number>,
+        lead = '',
+    ) => {
         if (!runs || column === undefined) {
             return;
         }
@@ -63,9 +74,35 @@ export function columnProblems(def: DashboardDefinition, answers: ReadonlyMap<st
             if (!answer.columns.has(column)) {
                 problems.push({
                     path: specPath(path),
-                    message: `The query doesn't answer a column "${column}"${when(answer, runs.length)}.${has(answer.columns)}`,
+                    message: `${lead}The query doesn't answer a column "${column}"${when(answer, runs.length)}.${has(answer.columns)}`,
                 });
                 return;
+            }
+        }
+    };
+    /** A condition's figures, `<block>.<column>`: each in that block's answer. */
+    const condition = (path: Array<string | number>, cond: BlockCondition) => {
+        const group = 'all' in cond ? 'all' : 'any' in cond ? 'any' : null;
+        const leaves = 'all' in cond ? cond.all : 'any' in cond ? cond.any : [cond];
+        leaves.forEach((leaf, i) => {
+            if ('measure' in leaf) {
+                const dot = leaf.measure.indexOf('.');
+                const owner = leaf.measure.slice(0, dot);
+                need(
+                    answersOf(owner),
+                    leaf.measure.slice(dot + 1),
+                    [...path, ...(group ? [group, i] : []), 'measure'],
+                    `"${owner}": `,
+                );
+            }
+        });
+    };
+    /** A Markdown's `{{ tile.<block>.<column> }}`: each in that block's answer. */
+    const bindings = (path: Array<string | number>, markdown: string | undefined) => {
+        for (const ref of bindingRefs(markdown ?? '')) {
+            const binding = parseBinding(ref);
+            if (binding?.kind === 'tile') {
+                need(answersOf(binding.block), binding.column, path, `"{{ ${ref} }}": `);
             }
         }
     };
@@ -110,6 +147,9 @@ export function columnProblems(def: DashboardDefinition, answers: ReadonlyMap<st
                 block.tiles.forEach((tile, i) => {
                     need(own, tile.measure, [...base, 'tiles', i, 'measure']);
                     need(own, tile.comparison, [...base, 'tiles', i, 'comparison']);
+                    if (tile.warnWhen) {
+                        condition([...base, 'tiles', i, 'warnWhen'], tile.warnWhen);
+                    }
                     if (tile.spark) {
                         need(answersOf(tile.spark.block), tile.spark.measure, [
                             ...base,
@@ -120,6 +160,16 @@ export function columnProblems(def: DashboardDefinition, answers: ReadonlyMap<st
                         ]);
                     }
                 });
+                break;
+            case 'callout':
+                if (block.visibleWhen) {
+                    condition([...base, 'visibleWhen'], block.visibleWhen);
+                }
+                bindings([...base, 'markdown'], block.markdown);
+                break;
+            case 'text':
+            case 'notes':
+                bindings([...base, 'markdown'], block.markdown);
                 break;
             default:
                 break;
