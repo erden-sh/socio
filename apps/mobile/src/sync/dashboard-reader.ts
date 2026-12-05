@@ -458,6 +458,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                 }
                 putBack();
                 set({ running: false, asked: null });
+                loadOpenDetails();
                 return;
             }
             set({
@@ -506,6 +507,8 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             }
             putBack();
             set({ running: false, asked: null, error: failed });
+            // The run shown stays: its open rows read their details, so each settles (a failure with Retry).
+            loadOpenDetails();
         }
     }
 

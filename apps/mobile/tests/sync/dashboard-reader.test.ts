@@ -1082,4 +1082,27 @@ describe('review fixes (CB-452)', () => {
         expect(rows.has(key('everyday', 'db1'))).toBe(false);
         reader.close();
     });
+
+    it('settles the kept-open rows’ details when the run fails after a fresh read', async () => {
+        const fake = fakeSource();
+        const { copies, rows, key } = memoryCopies();
+        rows.set(
+            key('everyday', 'db1'),
+            storedCopy({
+                ranAt: -RUN_REUSE_MS,
+                dashboard: dashboard(3, { params: {}, open: { by_region: ['West'] } }),
+            }),
+        );
+        fake.source.run = async () => {
+            throw new DashboardSourceError('refused', 'slow down', 429);
+        };
+        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: 'everyday' });
+        await reader.open();
+        expect(reader.state().error?.status).toBe(429);
+        expect(reader.state().run).not.toBeNull();
+        await vi.waitFor(() =>
+            expect(['ready', 'failed']).toContain(reader.state().details[detailKey('by_region', 'West')]?.status),
+        );
+        reader.close();
+    });
 });
