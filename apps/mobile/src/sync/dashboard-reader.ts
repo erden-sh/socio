@@ -254,6 +254,29 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         set({ ...EMPTY, opening: false, refused });
     }
 
+    /** The dashboard isn't the person's to read now (a refused read, run or detail): its copy goes too. */
+    async function lose(refused: DashboardSourceError) {
+        forget(refused);
+        if (copies !== null && spaceId !== undefined) {
+            await copies.drop(spaceId, id).catch(onError);
+        }
+    }
+
+    /** The server's answer with this visit's toggled tables' open rows, as the screen shows them. */
+    const withToggled = (response: DashboardResponse): DashboardResponse =>
+        toggled.size === 0
+            ? response
+            : {
+                  ...response,
+                  state: {
+                      params: response.state?.params ?? {},
+                      open: {
+                          ...response.state?.open,
+                          ...Object.fromEntries([...toggled].map((block) => [block, [...(state.open[block] ?? [])]])),
+                      },
+                  },
+              };
+
     const spaceLost = () =>
         new DashboardSourceError('refused', 'The Space was lost.', 403, DASHBOARD_ROUTE_CODES.forbidden);
 
@@ -353,7 +376,8 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                 const next: StoredDashboard = {
                     v: 1,
                     kind: 'dashboard',
-                    dashboard: read.response,
+                    // This visit's toggles stay in the copy until their save lands.
+                    dashboard: withToggled(read.response),
                     tag: read.tag,
                     run,
                     asked: stored?.asked ?? null,
@@ -373,10 +397,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         } catch (error) {
             const failed = asError(error);
             if (lost(failed)) {
-                if (copies !== null && spaceId !== undefined) {
-                    await copies.drop(spaceId, id).catch(onError);
-                }
-                forget(failed);
+                await lose(failed);
             } else {
                 set({ error: failed });
             }
@@ -439,14 +460,17 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             }
             loadOpenDetails();
         } catch (error) {
-            if (n !== runs) {
+            // A closed reader's run takes no failure either: its rollback would save over a newer screen's.
+            if (closed || n !== runs) {
                 return;
             }
             const failed = asError(error);
-            putBack();
             if (lost(failed)) {
-                await readDefinition();
+                // Refused: nothing of it shows or stays on the phone, with no read first.
+                await lose(failed);
+                return;
             }
+            putBack();
             set({ running: false, asked: null, error: failed });
         }
     }
@@ -534,7 +558,12 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             }
             settle({ status: 'ready', answer: answer.answer });
         } catch (error) {
-            settle({ status: 'failed', error: asError(error) });
+            const failed = asError(error);
+            if (!closed && detailReads.get(key) === n && lost(failed)) {
+                await lose(failed);
+                return;
+            }
+            settle({ status: 'failed', error: failed });
         }
     }
 
@@ -698,6 +727,8 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                 void save();
             }
             closed = true;
+            // Answers still out are dropped: a run's failure would put back and save older settings.
+            runs += 1;
             stopDrops();
             listeners.clear();
         },

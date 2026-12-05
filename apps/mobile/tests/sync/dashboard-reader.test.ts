@@ -909,4 +909,77 @@ describe('review fixes (CB-452)', () => {
         expect(last.state().open).toEqual({ by_region: [] });
         last.close();
     });
+
+    it('drops what shows and the copy when a row’s detail is refused for the dashboard', async () => {
+        const fake = fakeSource();
+        const { copies, rows, key } = memoryCopies();
+        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: 'everyday' });
+        await reader.open();
+        expect(rows.has(key('everyday', 'db1'))).toBe(true);
+        fake.source.detail = async () => {
+            throw new DashboardSourceError('refused', 'gone', 404, DASHBOARD_ROUTE_CODES.notFound);
+        };
+        reader.toggleRow('by_region', 'West');
+        await vi.waitFor(() => expect(reader.state().refused?.code).toBe(DASHBOARD_ROUTE_CODES.notFound));
+        expect(reader.state().dashboard).toBeNull();
+        expect(reader.state().run).toBeNull();
+        expect(rows.has(key('everyday', 'db1'))).toBe(false);
+        reader.close();
+    });
+
+    it('drops what shows and the copy when a run is refused, with no read first', async () => {
+        const fake = fakeSource();
+        const { copies, rows, key } = memoryCopies();
+        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: 'everyday' });
+        await reader.open();
+        const reads = fake.calls.read.length;
+        fake.source.run = async () => {
+            throw new DashboardSourceError('refused', 'no', 403, DASHBOARD_ROUTE_CODES.forbidden);
+        };
+        reader.choose('basis', 'accrual');
+        await vi.waitFor(() => expect(reader.state().refused?.code).toBe(DASHBOARD_ROUTE_CODES.forbidden));
+        expect(reader.state().dashboard).toBeNull();
+        expect(rows.has(key('everyday', 'db1'))).toBe(false);
+        expect(fake.calls.read).toHaveLength(reads);
+        reader.close();
+    });
+
+    it('takes no failure of a run after its reader closed: nothing is put back or saved', async () => {
+        const fake = fakeSource();
+        const timers = manualTimers();
+        const reader = createDashboardReader({
+            source: fake.source,
+            copies: null,
+            id: 'db1',
+            spaceId: null,
+            setTimer: timers.setTimer,
+            clearTimer: timers.clearTimer,
+        });
+        await reader.open();
+        const release = fake.holdRuns();
+        reader.choose('basis', 'accrual');
+        // Leaving saves the choice that waits.
+        reader.close();
+        await vi.waitFor(() => expect(fake.calls.state).toHaveLength(1));
+        fake.offline(true);
+        release();
+        await vi.waitFor(() => expect(fake.calls.run).toHaveLength(2));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(timers.size()).toBe(0);
+        expect(fake.calls.state).toHaveLength(1);
+        expect(fake.calls.state[0]?.params).toMatchObject({ basis: 'accrual' });
+    });
+
+    it('keeps this visit’s toggled rows in the copy over a fresh read', async () => {
+        const fake = fakeSource();
+        const { copies, rows, key } = memoryCopies();
+        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: 'everyday' });
+        await reader.open();
+        reader.toggleRow('by_region', 'East');
+        fake.setVersion(4);
+        await reader.refresh();
+        expect(rows.get(key('everyday', 'db1'))?.dashboard.dashboard.version).toBe(4);
+        expect(rows.get(key('everyday', 'db1'))?.dashboard.state?.open).toEqual({ by_region: ['East'] });
+        reader.close();
+    });
 });

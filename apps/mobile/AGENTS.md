@@ -1037,7 +1037,10 @@ fake server and a real `cache.db` (`node:sqlite`):
   sheet shows, so changing one never resets another to its default; the server's open rows rule
   every table the person hasn't toggled this visit. State saves go one at a time per dashboard, in a
   queue per workspace that outlives a screen (a reopen while one is out waits for it), so they land
-  in order; open and closed rows go into the copy too, so a reopen offline shows them as left; rows a stored copy keeps open read their details as it
+  in order; open and closed rows go into the copy too (a fresh read keeps this visit's toggles), so a reopen
+  offline shows them as left; a closed reader takes no late answer, failures included. A refusal
+  that means the dashboard isn't the person's now (`not_found`, `forbidden`, the flag off), to a
+  read, a run or a row's detail, clears the screen and drops the copy at once; rows a stored copy keeps open read their details as it
   opens offline too, so each settles (failed, with Retry). A line chart marks a value with no
   neighbor (one bucket, or gaps on both sides) with a dot. Unverified figures are marked wherever they
   are, not only where a check names them: a table or detail row with `unverified` says
