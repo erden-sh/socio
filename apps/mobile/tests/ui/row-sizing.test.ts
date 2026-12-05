@@ -123,6 +123,8 @@ const FIXED_HEIGHTS: Record<string, readonly string[]> = {
     'screens/swipe-row.tsx': ["'100%'", 'look.circle'],
     // The system's hairline between grouped rows.
     'ui/grouped.tsx': ['StyleSheet.hairlineWidth'],
+    // An empty spacer under a footer on the keyboard: the bottom safe area it gives up as the keyboard comes.
+    'ui/keyboard-footer.tsx': ['keyboardFooterInset(insets.bottom, progress.value)'],
     // A one-time code's boxes (CB-575): one row of single symbols, its height from the symbols' size
     // at the font scale (codeBoxMetrics, never under the Field's 44 pt), the hidden field over it,
     // and the separator's 2 pt minus stroke.

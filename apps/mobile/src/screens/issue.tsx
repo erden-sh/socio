@@ -68,6 +68,7 @@ import {
 } from '../ui';
 import { cx } from '../ui/cx';
 import { EmptyState, useWayBack } from '../ui/empty-state';
+import { KeyboardFooter } from '../ui/keyboard-footer';
 import { Squircle, SquircleImage } from '../ui/squircle';
 
 import { AttachMenu, AttachmentTray, useTray } from './attachments';
@@ -1004,18 +1005,23 @@ function CommentBox({ issueKey: key, detail }: { issueKey: string; detail: Issue
             })
             .finally(() => setBusy(false));
     };
+    // The KeyboardAvoidingView lifts the page by the keyboard's height: the footer gives the bottom
+    // safe area (in a tab on Android, the tab bar's too) up as the keyboard comes, so the box sits on it.
     return (
-        <Composer
-            text={draft.text}
-            onChangeText={draft.setText}
-            view={view}
-            onSend={send}
-            onStop={() => {}}
-            notice={notice}
-            tray={tray}
-            placeholder="Add a comment"
-            send="primary"
-            testID="issue-composer"
-        />
+        <KeyboardFooter testID="issue-composer-footer">
+            <Composer
+                text={draft.text}
+                onChangeText={draft.setText}
+                view={view}
+                onSend={send}
+                onStop={() => {}}
+                notice={notice}
+                tray={tray}
+                placeholder="Add a comment"
+                send="primary"
+                bottomInset={false}
+                testID="issue-composer"
+            />
+        </KeyboardFooter>
     );
 }

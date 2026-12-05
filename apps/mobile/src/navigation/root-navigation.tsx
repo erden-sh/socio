@@ -16,7 +16,7 @@ import { BUILD_VARIANT } from '../platform/variant';
 import { setWorkspaceScreenOpener, workspaceLinks } from '../platform/workspace-link';
 
 import { setInAppOpener } from './in-app';
-import { linkPrefix, pathFromUrl } from './linking';
+import { launchUrlToOpen, linkPrefix, pathFromUrl } from './linking';
 import { createExternalLinks, type LinkNavigator, linkResolver } from './links';
 import { type PresenceNavState, presencePath, screenPath } from './presence-path';
 import { RootStack } from './root-stack';
@@ -144,16 +144,24 @@ let launchUrlTaken = false;
 
 export function RootNavigation(props: { theme: Theme }) {
     useEffect(() => {
+        // Listening comes first, then the launch URL. On Android a link that came while the app
+        // started is the launch URL too (plugins/early-links.ts), and one that comes between the two
+        // reaches both: the launch URL is skipped when the listener already took it.
+        const heard: string[] = [];
+        const subscription = Linking.addEventListener('url', ({ url }) => {
+            heard.push(url);
+            openExternalUrl(url);
+        });
         if (!launchUrlTaken) {
             launchUrlTaken = true;
             // A sign-in sheet's flow past its 10 minutes goes first; one still live waits for its callback.
             sweepSheetFlow();
             sweepCodeFlow();
-            Linking.getInitialURL().then(openExternalUrl, (error: unknown) =>
-                console.warn('[links] reading the launch URL failed', error),
+            Linking.getInitialURL().then(
+                (url) => openExternalUrl(launchUrlToOpen(url, heard)),
+                (error: unknown) => console.warn('[links] reading the launch URL failed', error),
             );
         }
-        const subscription = Linking.addEventListener('url', ({ url }) => openExternalUrl(url));
         return () => subscription.remove();
     }, []);
     return (
