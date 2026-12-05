@@ -30,6 +30,7 @@ import {
     type FieldValue,
     type GalleryCover,
     galleryColumns,
+    galleryNear,
     hourName,
     paletteTone,
     PHONE_CALENDAR_MODES,
@@ -247,11 +248,17 @@ export function GalleryGrid(props: {
     datasetId: string;
     /** The workspace's files; the dev preview's fixtures have none to read. */
     live: boolean;
+    /** How far the screen has scrolled: covers are read only for the rows near it (`galleryNear`). */
+    scrollY: number;
     onOpen: (key: string) => void;
     empty: string;
     testID: string;
 }) {
-    const columns = galleryColumns(useWindowDimensions().width);
+    const window = useWindowDimensions();
+    const columns = galleryColumns(window.width);
+    // A row's height, measured from the first (cards differ little); until then, a cover and a few lines.
+    const [rowHeight, setRowHeight] = useState<number | null>(null);
+    const estimate = rowHeight ?? (window.width / columns) * 0.75 + 160;
     if (props.cards.length === 0) {
         return (
             <Text variant="subheadline" tone="muted" className="py-8 text-center" testID={`${props.testID}-empty`}>
@@ -264,14 +271,24 @@ export function GalleryGrid(props: {
     );
     return (
         <View className="gap-3" testID={props.testID}>
-            {rows.map((row) => (
-                <View key={row[0]!.card.key} className="flex-row gap-3">
+            {rows.map((row, index) => (
+                <View
+                    key={row[0]!.card.key}
+                    className="flex-row gap-3"
+                    onLayout={
+                        index === 0
+                            ? (event: { nativeEvent: { layout: { height: number } } }) =>
+                                  setRowHeight(event.nativeEvent.layout.height + GALLERY_GAP)
+                            : undefined
+                    }
+                >
                     {row.map((entry) => (
                         <GalleryCardView
                             key={entry.card.key}
                             entry={entry}
                             datasetId={props.datasetId}
                             live={props.live}
+                            near={galleryNear(index, estimate, props.scrollY, window.height)}
                             onOpen={() => props.onOpen(entry.card.key)}
                             testID={`${props.testID}-row-${entry.card.key}`}
                         />
@@ -285,10 +302,15 @@ export function GalleryGrid(props: {
     );
 }
 
+/** The gallery's gap between rows (`gap-3`). */
+const GALLERY_GAP = 12;
+
 function GalleryCardView(props: {
     entry: GalleryCard;
     datasetId: string;
     live: boolean;
+    /** The card is near the screen: its cover may be read. */
+    near: boolean;
     onOpen: () => void;
     testID: string;
 }) {
@@ -308,6 +330,7 @@ function GalleryCardView(props: {
                     datasetId={props.datasetId}
                     fileId={cover.fileId}
                     live={props.live}
+                    near={props.near}
                     testID={`${props.testID}-cover`}
                 />
             ) : (
@@ -357,8 +380,12 @@ function CoverPlaceholder({ testID }: { testID: string }) {
 }
 
 /** The cover's picture from the image cache: the tint while it loads, the placeholder when it can't. */
-function CoverImage(props: { datasetId: string; fileId: string; live: boolean; testID: string }) {
-    const picture = useDatasetPicture(props.datasetId, props.fileId, props.live);
+function CoverImage(props: { datasetId: string; fileId: string; live: boolean; near: boolean; testID: string }) {
+    const picture = useDatasetPicture(props.datasetId, props.fileId, props.live && props.near);
+    if (props.live && !props.near && picture.state !== 'ready') {
+        // Far from the screen and not held: the tint until the card comes near and its cover is read.
+        return <CoverFrame testID={props.testID} />;
+    }
     if (picture.state === 'gone' || picture.state === 'failed') {
         return <CoverPlaceholder testID={props.testID} />;
     }

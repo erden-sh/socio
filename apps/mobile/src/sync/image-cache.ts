@@ -296,3 +296,27 @@ export function createImageCache(options: ImageCacheOptions): ImageCache {
         },
     };
 }
+
+/**
+ * What a shown picture does next (the hooks' rule, `usePicture`): show its file (a local copy, or
+ * the cache's); wait while it isn't to be loaded (`load` false: off screen, or never); load it;
+ * or, when this stint already had it and the cache has since dropped it (`shown` is its key: the
+ * folder's bound evicted it for another picture), nothing: never loaded again by itself, or a page
+ * of pictures larger than the bound would evict and load one another forever. A new stint (`load`
+ * false then true again, or a new mount) may load it once more.
+ */
+export function pictureStep(state: {
+    readonly local: boolean;
+    readonly path: string | null;
+    readonly load: boolean;
+    readonly key: string;
+    readonly shown: string | null;
+}): 'show' | 'wait' | 'load' | 'evicted' {
+    if (state.local || state.path !== null) {
+        return 'show';
+    }
+    if (!state.load) {
+        return 'wait';
+    }
+    return state.shown === state.key ? 'evicted' : 'load';
+}

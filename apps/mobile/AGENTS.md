@@ -998,7 +998,10 @@ fake server and a real `cache.db` (`node:sqlite`):
   the phone. A gallery is cards two to a row on a phone (`galleryColumns`), read 60 at a time from its
   top, each covered by the cover field's first image (`galleryCover`, the web's choice) read through the
   dataset-files GET into the image cache (kind `dataset`, `useDatasetPicture`), else a placeholder (an
-  empty field, a PDF, a file gone, a type the phone can't draw); a tap opens the row's sheet. Every
+  empty field, a PDF, a file gone, a type the phone can't draw); a tap opens the row's sheet. Only rows
+  near the screen read their covers (`galleryNear`: a screen above, two below), and a shown picture the
+  cache's bound evicts is never read again by itself until it leaves the screen and comes back
+  (`pictureStep`, every kind's), so pictures past the bound never evict and read one another. Every
   other layout, and a rows or index read answered `400
   dataspace.view_layout_unsupported`, open with their definition and "Open this view on the web" (the
   dataset's web page through `useOpenLink`; only ⋯ in the bar), never an error; the dataset's list says

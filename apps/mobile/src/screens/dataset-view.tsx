@@ -1,6 +1,6 @@
 import { type StaticScreenProps, useNavigation } from '@react-navigation/native';
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Pressable, View } from 'react-native';
+import { Alert, Pressable, useWindowDimensions, View } from 'react-native';
 
 import {
     type RowWritten,
@@ -147,6 +147,11 @@ function DatasetView({ params }: { params: Params }) {
     const { format, today } = datasetFormat(preview);
 
     const [pickedView, setViewId] = useState<string | null>(params.viewId ?? null);
+    /** How far the screen has scrolled, by half screens, in which view: a gallery reads the covers near it. */
+    const [scrolled, setScrolled] = useState<{ view: string | null; y: number }>({ view: null, y: 0 });
+    // Another view starts at its top until its own scroll says otherwise.
+    const scrollY = scrolled.view === pickedView ? scrolled.y : 0;
+    const screenHeight = Math.max(1, useWindowDimensions().height);
     /** A board card whose Move to sheet shows. */
     const [moving, setMoving] = useState<string | null>(null);
     const say = useSay();
@@ -755,6 +760,14 @@ function DatasetView({ params }: { params: Params }) {
             <Screen
                 edges={['right', 'bottom', 'left']}
                 refreshControl={refreshControl}
+                onScrollY={(y) => {
+                    // Kept by half screens, so a scroll re-renders the view only as a gallery's
+                    // covers near the screen change.
+                    const band = Math.max(0, Math.floor(y / (screenHeight / 2))) * (screenHeight / 2);
+                    if (band !== scrollY) {
+                        setScrolled({ view: pickedView, y: band });
+                    }
+                }}
                 onNearEnd={() => {
                     if (board !== null) {
                         // A board pages one column at a time: the one in focus, by its own cursor.
@@ -889,6 +902,7 @@ function DatasetView({ params }: { params: Params }) {
                             live={source.live}
                             opening={read.opening}
                             failed={read.error !== null}
+                            scrollY={scrollY}
                             calendar={{
                                 mode: mode ?? phoneCalendarOpening(view),
                                 day,
@@ -981,6 +995,8 @@ function Layout(props: {
     opening: boolean;
     /** The last read failed (offline, say). */
     failed: boolean;
+    /** How far the screen has scrolled, by half screens (a gallery reads the covers near it). */
+    scrollY: number;
     calendar: {
         mode: CalendarMode;
         day: string;
@@ -1074,6 +1090,7 @@ function Layout(props: {
                     }))}
                     datasetId={props.datasetId}
                     live={props.live}
+                    scrollY={props.scrollY}
                     onOpen={props.onOpen}
                     empty={empty}
                     testID="dataset-gallery"

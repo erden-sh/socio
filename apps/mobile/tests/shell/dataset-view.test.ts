@@ -28,6 +28,7 @@ import {
     firstRequest,
     galleryColumns,
     galleryCover,
+    galleryNear,
     hourName,
     filterDraft,
     filterNode,
@@ -441,6 +442,14 @@ describe('what a calendar shows for its days (calendarShows)', () => {
 });
 
 describe('the gallery', () => {
+    it('reads covers only for the rows near the screen: one screen above, two below', () => {
+        // Rows 300 tall on an 800 screen.
+        const near = (row: number, scrollY: number) => galleryNear(row, 300, scrollY, 800);
+        expect([0, 1, 5, 6].map((row) => near(row, 0))).toEqual([true, true, true, false]);
+        // Scrolled to 3000: rows from 2200 to 4600 are near.
+        expect([6, 7, 15, 16].map((row) => near(row, 3000))).toEqual([false, true, true, false]);
+    });
+
     const page = GALLERY_FIXTURE.page;
     const row = (key: string, photo: unknown): ViewRow => ({
         key,

@@ -11,7 +11,13 @@ import { coverUrl } from '@socio/shared/pages/page-library';
 import { workspaceLayout } from '../../src/data';
 import type { AuthedFetch } from '../../src/net/authed-fetch';
 import { NetworkError } from '../../src/net/errors';
-import { createImageCache, datasetImageId, type ImageCacheFiles } from '../../src/sync/image-cache';
+import {
+    createImageCache,
+    datasetImageId,
+    type ImageCache,
+    type ImageCacheFiles,
+    pictureStep,
+} from '../../src/sync/image-cache';
 
 // The app's image cache (src/sync/image-cache.ts) on a
 // real directory: downloaded once through authedFetch into images/ (given its
@@ -256,5 +262,68 @@ describe('the image cache', () => {
         expect(await cache.load(att(1))).toEqual({ state: 'failed' });
         expect(readdirSync(s.layout.images)).toEqual([]);
         expect(cache.path(att(1))).toBeNull();
+    });
+});
+
+describe('pictures shown together past the cache’s bound (pictureStep)', () => {
+    const key = 'dataset:ds_1/f_1:0';
+    const step = (over: Partial<Parameters<typeof pictureStep>[0]>) =>
+        pictureStep({ local: false, path: null, load: true, key, shown: null, ...over });
+
+    it('shows a held file, waits off screen, loads once, and never again by itself after an eviction', () => {
+        expect(step({ path: '/images/x' })).toBe('show');
+        expect(step({ local: true })).toBe('show');
+        expect(step({ load: false })).toBe('wait');
+        expect(step({})).toBe('load');
+        expect(step({ shown: key })).toBe('evicted');
+        // Another picture in the same place loads.
+        expect(step({ shown: 'dataset:ds_1/f_0:0' })).toBe('load');
+    });
+
+    /**
+     * Mounted pictures as the hook drives them: each round, every one takes its step against the
+     * cache's paths and loads when told; until a round changes nothing.
+     */
+    async function settle(cache: ImageCache, ids: string[], rule: boolean) {
+        const shown = new Map<string, string | null>(ids.map((id) => [id, null]));
+        for (let round = 0; round < 20; round += 1) {
+            let loads = 0;
+            for (const id of ids) {
+                const key = `dataset:${id}:0`;
+                const next = pictureStep({
+                    local: false,
+                    path: cache.path(id, 0, 'dataset'),
+                    load: true,
+                    key,
+                    shown: rule ? shown.get(id)! : null,
+                });
+                if (next === 'show') {
+                    shown.set(id, key);
+                } else if (next === 'load') {
+                    loads += 1;
+                    if ((await cache.load(id, 0, 'dataset')).state === 'ready') {
+                        shown.set(id, key);
+                    }
+                }
+            }
+            if (loads === 0) {
+                return round;
+            }
+        }
+        return Infinity;
+    }
+
+    it('reads each of three covers once when only two fit, where reloading what was evicted never ends', async () => {
+        const ids = [1, 2, 3].map((n) => datasetImageId('ds_1', `f_${n}`));
+        const bounded = setup({ maxBytes: PNG.byteLength * 2 });
+        const cache = bounded.open();
+        expect(await settle(cache, ids, true)).toBeLessThan(20);
+        expect(bounded.requests).toHaveLength(3);
+        expect(new Set(bounded.requests).size).toBe(3);
+        // Without the rule, the three evict and read one another for as long as they show.
+        const thrash = setup({ maxBytes: PNG.byteLength * 2 });
+        const again = thrash.open();
+        expect(await settle(again, ids, false)).toBe(Infinity);
+        expect(thrash.requests.length).toBeGreaterThan(20);
     });
 });

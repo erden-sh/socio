@@ -508,6 +508,17 @@ export function galleryCover(
 /** How many cards a gallery's row holds: two on a phone, more on a wider screen. */
 export const galleryColumns = (width: number) => (width >= 900 ? 4 : width >= 600 ? 3 : 2);
 
+/**
+ * Whether a gallery row is near the screen, so its covers are read: within a screen above the
+ * part shown and two below it (rows of `rowHeight`, the grid's top taken as the content's, which
+ * the screen's margin covers). Only rows the person scrolls toward read their covers, so a long
+ * gallery never reads, nor holds in the cache, every page's pictures at once.
+ */
+export function galleryNear(row: number, rowHeight: number, scrollY: number, screenHeight: number): boolean {
+    const top = row * rowHeight;
+    return top + rowHeight >= scrollY - screenHeight && top <= scrollY + 2 * screenHeight;
+}
+
 // ----- Calendar (opens on the day, switches to week, month and agenda) -----
 
 export const CALENDAR_LABELS: Readonly<Record<CalendarMode, string>> = {
