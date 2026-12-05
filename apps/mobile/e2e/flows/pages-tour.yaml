@@ -156,15 +156,9 @@ name: pages-tour
 - inputText: 'Please smoke review a page'
 - tapOn:
     id: chat-composer-send
-- extendedWaitUntil:
-    visible: 'Ready for your review'
-    timeout: 60000
-- runFlow:
-    when:
-      platform: Android
-    commands:
-      - hideKeyboard
-- tapOn: 'Review'
+- runFlow: common/show-review.yaml
+- tapOn:
+    id: 'chat-card-.*-review'
 - extendedWaitUntil:
     visible:
       id: page-review-edit

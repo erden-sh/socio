@@ -1,6 +1,8 @@
 # After page-edit.yaml, with workspace A up (run.mjs --credentials
 # --no-workspace-left): the editor opens on the kept page, words are typed and
-# saved, then Ada signs out from More's Account. run.mjs lists the container
+# saved; Back leaves the editor, Back again the kept page, which opened in the
+# Spaces tab over its list (tabs.ts, restorePageAction); then Ada signs out
+# from More's Account. run.mjs lists the container
 # and fails on a workspace folder, an HTTP cache entry or anything a WebView
 # kept (`webViewStorage`: app_webview, Library/WebKit).
 appId: ${APP_ID}
@@ -41,14 +43,18 @@ name: page-edit-sign-out
     visible:
       text: '.*Before signing out.*'
     timeout: 30000
-# Home opened the kept page over itself: one Back reaches it.
+# The kept page opened in the Spaces tab, over its list: one Back reaches the list.
 - runFlow: common/back.yaml
 - extendedWaitUntil:
     visible:
-      id: home-screen
+      id: spaces-screen
     timeout: 10000
-- tapOn:
-    text: More
+- assertNotVisible:
+    id: page-screen
+- runFlow:
+    file: common/tab.yaml
+    env:
+      TAB: More
 - tapOn:
     id: more-account
 - tapOn:

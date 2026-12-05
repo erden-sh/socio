@@ -1,0 +1,27 @@
+# Empties the text field ${ID}, whatever it holds and wherever the tap lands. A tap puts the cursor
+# where it lands on both systems, and eraseText deletes back from the cursor, so text after it would
+# stay: iOS selects the paragraph with a triple tap; Android selects it all with a long press, then
+# the selection toolbar's Select all (its items are android:id/floating_toolbar_menu_item_text).
+appId: ${APP_ID}
+name: clear-field
+---
+- tapOn:
+    id: ${ID}
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn:
+          id: ${ID}
+          repeat: 3
+          delay: 80
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - longPressOn:
+          id: ${ID}
+      - tapOn:
+          id: '.*floating_toolbar_menu_item_text'
+          text: '(?i)select all'
+- eraseText: 120

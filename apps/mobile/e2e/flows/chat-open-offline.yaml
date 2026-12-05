@@ -1,8 +1,9 @@
 # After chat-open.yaml, with every workspace server stopped (Ctrl-C
 # servers.mjs; on a Mac, close the tunnel): a cold relaunch opens on the chat,
 # the workspace's last screen, its transcript drawn from the phone's copy
-# alone; Back leads to Home, and the chat opens again from its row, offline.
-# Run it with run.mjs --servers-down.
+# alone. The kept chat opens in the Chats tab, over its list (tabs.ts,
+# restoreChatAction), so Back leads to the chat list, and the chat opens again
+# from its row there, offline. Run it with run.mjs --servers-down.
 appId: ${APP_ID}
 name: chat-open-offline
 ---
@@ -17,8 +18,10 @@ name: chat-open-offline
 - runFlow: common/back.yaml
 - extendedWaitUntil:
     visible:
-      id: home-screen
+      id: chats-screen
     timeout: 10000
+- assertNotVisible:
+    id: chat-transcript
 - tapOn:
     text: '.*${CHAT_A}.*'
 - extendedWaitUntil:

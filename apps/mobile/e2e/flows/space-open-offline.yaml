@@ -1,7 +1,8 @@
 # After space-open.yaml, with every workspace server stopped (Ctrl-C
 # servers.mjs): a cold relaunch opens on A's Space, the workspace's last
-# screen, its pages drawn from the phone's copy alone, the tree too; Back
-# leads to Home. Run it with run.mjs --servers-down.
+# screen, its pages drawn from the phone's copy alone, the tree too. The kept
+# Space opens in the Spaces tab, over its list (tabs.ts, restoreSpaceAction),
+# so Back leads to the Spaces list. Run it with run.mjs --servers-down.
 appId: ${APP_ID}
 name: space-open-offline
 ---
@@ -29,5 +30,12 @@ name: space-open-offline
 - runFlow: common/back.yaml
 - extendedWaitUntil:
     visible:
-      id: home-screen
+      id: spaces-screen
     timeout: 10000
+- assertNotVisible:
+    id: space-screen
+- extendedWaitUntil:
+    visible:
+      text: '.*${SPACE_A}.*'
+    timeout: 10000
+- takeScreenshot: space-open-offline-list

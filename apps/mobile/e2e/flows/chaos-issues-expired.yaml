@@ -1,7 +1,8 @@
 # The issues' chaos subset, the expired session, after chaos-issues-settle.yaml
 # (the open issue's screen) behind chaos-proxy.mjs: with the server away a
-# comment waits; servers.mjs restarts with its clock eight days on, past the
-# week a session lasts; the server back, its answer is the 401 of an expired
+# comment waits; servers.mjs restarts with its clock 31 days on, past the 30
+# days a device's session lasts (src/server/auth/devices.ts,
+# DEVICE_SESSION_SECONDS); the server back, its answer is the 401 of an expired
 # session: the Expired banner, and the comment still waits (writes wait for
 # sign-in); Sign in, and it is sent once: act-as.mjs comments then finds
 # exactly one copy. The real clock goes back last.
@@ -28,10 +29,21 @@ name: chaos-issues-expired
     timeout: 20000
 - tapOn:
     id: issue-composer-send
+# The keyboard down (Android), so the page scrolls where the scrolls below swipe: with it up the
+# issue's scroll view ends above the comment box, and a swipe at the screen's middle misses it. Only
+# while the box has focus: Maestro's hideKeyboard with no keyboard up presses Back.
+- runFlow:
+    when:
+      platform: Android
+      visible:
+        id: issue-composer-input
+        focused: true
+    commands:
+      - hideKeyboard
 - runFlow:
     file: common/servers.yaml
     env:
-      AHEAD: '8'
+      AHEAD: '31'
 - runFlow:
     file: common/proxy.yaml
     env:

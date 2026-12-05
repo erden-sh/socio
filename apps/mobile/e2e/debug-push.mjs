@@ -113,11 +113,22 @@ export function broadcastArgs(pkg, action, extras) {
     return args;
 }
 
+/**
+ * No receiver answered: the installed app has no DebugPushReceiver. Only the debug build type carries
+ * it (modules/socio-push/android/src/debug), so a release APK never answers. The script exits with
+ * `NO_RECEIVER_EXIT` (3) for it, so a harness can skip `link-cold-room.yaml` on a release build.
+ */
+export class NoDebugReceiverError extends Error {}
+export const NO_RECEIVER_EXIT = 3;
+
 /** The receiver's result data from `am broadcast`'s output, or throws when it didn't answer. */
 export function resultOf(output) {
     const match = /result=1, data="(.*)"\s*$/m.exec(output);
     if (!match) {
-        throw new Error(`The debug receiver didn't answer (a debug build of the app?): ${output.trim()}`);
+        throw new NoDebugReceiverError(
+            "The debug push receiver didn't answer: it is only in a debug build of the app, never a release " +
+                `APK. Skip link-cold-room.yaml on a release build. (${output.trim()})`,
+        );
     }
     return match[1];
 }
@@ -152,6 +163,6 @@ if (import.meta.url === `file://${process.argv[1]}`) {
         main();
     } catch (error) {
         console.error(error instanceof Error ? error.message : error);
-        process.exit(1);
+        process.exit(error instanceof NoDebugReceiverError ? NO_RECEIVER_EXIT : 1);
     }
 }

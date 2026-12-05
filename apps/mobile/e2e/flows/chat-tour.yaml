@@ -7,11 +7,14 @@
 # task's "A: digest"), so the list is empty and Home is the first run with the
 # default socio (first-run.ts shows it only then), starts a new chat with
 # the server away (the offline new chat: a local id, "Waiting to send"),
-# watches it send and run once the server is back, opens its trace with
-# Advanced mode off, turns Advanced mode on in Settings, opens Technical
-# details, the trace again with Advanced on, and Diagnostics. Last, the
+# watches it send and run once the server is back, opens its steps in the
+# transcript (CB-434: the "Worked for" row opens in place) and the trace
+# sheet from a step with Advanced mode off, turns Advanced mode on in
+# Settings, opens Technical details, the sheet again with Advanced on, and
+# Diagnostics. Last, the
 # session states: servers.mjs restarts the workspace with its clock
-# eight days on, past the week a session lasts, so its next answer is the 401
+# 31 days on, past the 30 days a device's session lasts
+# (src/server/auth/devices.ts, DEVICE_SESSION_SECONDS), so its next answer is the 401
 # of an expired session; the Expired banner's Sign in signs Ada in again, and
 # the real clock comes back. Needs servers.mjs's control port (4549) too.
 appId: ${APP_ID}
@@ -30,12 +33,10 @@ name: chat-tour
 - inputText: 'Please smoke review a page'
 - tapOn:
     id: chat-composer-send
-- extendedWaitUntil:
-    visible: 'Ready for your review'
-    timeout: 60000
-- hideKeyboard
+- runFlow: common/show-review.yaml
 - takeScreenshot: tour-review-card
-- tapOn: 'Review'
+- tapOn:
+    id: 'chat-card-.*-review'
 - extendedWaitUntil:
     visible:
       id: page-review-save
@@ -54,11 +55,9 @@ name: chat-tour
 - inputText: 'One more smoke review please'
 - tapOn:
     id: chat-composer-send
-- extendedWaitUntil:
-    visible: 'Ready for your review'
-    timeout: 60000
-- hideKeyboard
-- tapOn: 'Review'
+- runFlow: common/show-review.yaml
+- tapOn:
+    id: 'chat-card-.*-review'
 - extendedWaitUntil:
     visible:
       id: page-review-skip
@@ -113,19 +112,31 @@ name: chat-tour
     file: common/proxy.yaml
     env:
       ACTION: up
-# The trace turn takes about 8 s once the chat exists.
+# The trace turn takes about 8 s once the chat exists. Its stored row (`chat-trace-<turn>`, not the
+# running turn's `chat-trace-live`) opens its steps in place; a step opens the trace sheet at it.
 - extendedWaitUntil:
-    visible: 'Worked for.*'
+    visible:
+      id: 'chat-trace-(?!live-).+-toggle'
     timeout: 120000
 - takeScreenshot: tour-trace-row
-- tapOn: 'Worked for.*'
+- tapOn:
+    id: 'chat-trace-(?!live-).+-toggle'
+- extendedWaitUntil:
+    visible:
+      id: 'chat-trace-(?!live-).+-steps'
+    timeout: 10000
+- takeScreenshot: tour-trace-steps
+- tapOn:
+    id: 'trace-line-.*'
+    index: 0
 - extendedWaitUntil:
     visible:
       id: turn-trace
     timeout: 10000
 - takeScreenshot: tour-trace
 - runFlow: common/close-sheet.yaml
-# Settings over the chat, by its link: Advanced mode on, then Technical details.
+# Settings by its link, which opens it in the More tab (its `tab` in routes.ts): Advanced mode on,
+# then Technical details.
 - runFlow:
     file: common/link.yaml
     env:
@@ -134,8 +145,20 @@ name: chat-tour
     visible:
       id: settings-screen
     timeout: 10000
+# The row is the switch for screen readers (its Switch is hidden from them, so Maestro sees only the
+# row), in the Advanced section near the end.
+- scrollUntilVisible:
+    element:
+      id: settings-advanced
+    direction: DOWN
+    timeout: 20000
 - tapOn:
-    id: settings-advanced-switch
+    id: settings-advanced
+- scrollUntilVisible:
+    element:
+      id: settings-technical-details
+    direction: DOWN
+    timeout: 10000
 - takeScreenshot: tour-settings
 - tapOn:
     id: settings-technical-details
@@ -146,8 +169,31 @@ name: chat-tour
 - takeScreenshot: tour-technical-details
 - runFlow: common/back.yaml
 - runFlow: common/back.yaml
-# The trace with Advanced mode on: each step opens to its details.
-- tapOn: 'Worked for.*'
+# Back to the More tab's root; the chat is still the Home tab's page (the first run pushed it there).
+- extendedWaitUntil:
+    visible:
+      id: more-screen
+    timeout: 10000
+- runFlow:
+    file: common/tab.yaml
+    env:
+      TAB: Home
+- extendedWaitUntil:
+    visible:
+      id: chat-transcript
+    timeout: 10000
+# The trace with Advanced mode on: each step opens to its details. The steps stayed open in the
+# transcript; open them again if they didn't.
+- runFlow:
+    when:
+      notVisible:
+        id: 'chat-trace-(?!live-).+-steps'
+    commands:
+      - tapOn:
+          id: 'chat-trace-(?!live-).+-toggle'
+- tapOn:
+    id: 'trace-line-.*'
+    index: 0
 - extendedWaitUntil:
     visible:
       id: turn-trace-advanced
@@ -169,7 +215,7 @@ name: chat-tour
 - runFlow:
     file: common/servers.yaml
     env:
-      AHEAD: '8'
+      AHEAD: '31'
 - extendedWaitUntil:
     visible:
       id: session-expired

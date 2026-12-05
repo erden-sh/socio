@@ -1,6 +1,7 @@
 # Leave workspace (CB-383; servers.mjs, run.mjs --credentials, --env LEAVE):
-# Ada, A's only admin, sees the row off with the server's reason under it and
-# signs out; Ben, a member, gets the row, opens the question and cancels, and
+# Ada, A's owner, sees the row off with the server's reason under it (the
+# owner's: shared's LEAVE_REFUSAL_MESSAGES.owner, which comes before the last
+# admin's) and signs out; Ben, a member, gets the row, opens the question and cancels, and
 # the row is still there. With LEAVE=true he leaves: the app erases the copy
 # and lands on Add workspace (with --no-workspace-left, run.mjs then fails on
 # any of A's folder left). Ben can leave once per servers.mjs run, so a second
@@ -35,7 +36,7 @@ name: leave-workspace
 - extendedWaitUntil:
     visible:
       id: leave-workspace-note
-      text: 'You are this workspace’s only admin.*'
+      text: 'You own this workspace\..*'
     timeout: 20000
 - takeScreenshot: leave-refused
 - tapOn:

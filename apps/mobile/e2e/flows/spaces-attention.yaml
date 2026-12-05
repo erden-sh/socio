@@ -5,7 +5,9 @@
 # the save meets the change, and the page shows at the top of the Spaces list,
 # under "Pages changed elsewhere", which the Spaces tab's badge counts; its row
 # opens the page under the conflict banner. Chats' attention section no longer
-# has it.
+# has it. The Spaces tab keeps its own stack (CB-459): page-two-offline.yaml
+# left the Space open there, so the tab shows it again, and a second tap on the
+# tab goes back to its list.
 appId: ${APP_ID}
 name: spaces-attention
 ---
@@ -19,8 +21,29 @@ name: spaces-attention
       TAB: Spaces
 - extendedWaitUntil:
     visible:
-      id: spaces-screen
+      id: '(spaces|space|page)-screen'
     timeout: 30000
+# The kept Space can draw a moment after the tab's list: give it that moment.
+- extendedWaitUntil:
+    visible:
+      id: '(space|page)-screen'
+    timeout: 5000
+    optional: true
+- repeat:
+    while:
+      visible:
+        id: '(space|page)-screen'
+    times: 3
+    commands:
+      - runFlow:
+          file: common/tab.yaml
+          env:
+            TAB: Spaces
+      - waitForAnimationToEnd
+- extendedWaitUntil:
+    notVisible:
+      id: '(space|page)-screen'
+    timeout: 10000
 - extendedWaitUntil:
     visible:
       id: spaces-attention-pages

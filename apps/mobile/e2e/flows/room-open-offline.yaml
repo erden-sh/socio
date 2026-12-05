@@ -1,8 +1,10 @@
 # After room-open.yaml, with every workspace server stopped (Ctrl-C
 # servers.mjs; on a Mac, close the tunnel): a cold relaunch opens on the room,
 # the workspace's last screen, its transcript and header (current names, its
-# socios) drawn from the phone's copy alone; Back leads to Home, and the room
-# opens again from its row, offline. Run it with run.mjs --servers-down.
+# socios) drawn from the phone's copy alone. The kept room opens in the Chats
+# tab, over its list (tabs.ts, restoreChatAction), so Back leads to the chat
+# list, and the room opens again from its row there, offline. Run it with
+# run.mjs --servers-down.
 appId: ${APP_ID}
 name: room-open-offline
 ---
@@ -19,8 +21,10 @@ name: room-open-offline
 - runFlow: common/back.yaml
 - extendedWaitUntil:
     visible:
-      id: home-screen
+      id: chats-screen
     timeout: 10000
+- assertNotVisible:
+    id: room-header
 - tapOn:
     text: '.*A: launch room.*'
 - extendedWaitUntil:
