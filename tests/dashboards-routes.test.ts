@@ -373,6 +373,28 @@ it('checks a window and its comparison windows as the two specs they run as', as
     ]);
 });
 
+it('checks every value a filter value’s choice parameter offers, not just its default', async () => {
+    const f = await fixture();
+    const d = definitionOf(f.dataset.id);
+    (d.parameters as unknown[]).push({
+        name: 'start',
+        label: 'Start',
+        kind: 'choice',
+        choices: [
+            { value: '2026-01-01', label: 'January' },
+            { value: '2026-12-01', label: 'December' },
+        ],
+        default: '2026-01-01',
+    });
+    Object.assign(d.blocks.by_kind.query, {
+        filter: { field: 'paid_on', op: 'between', value: [{ $param: 'start' }, '2026-06-01'] },
+    });
+    // The default passes; December would run from after its end.
+    const answer = await json<DashboardValidation>(f.alice('/dashboards/validate', 'POST', { definition: d }));
+    expect(answer.ok).toBe(false);
+    expect(answer.problems.map((p) => p.path)).toEqual([expect.stringMatching(/^\$\.blocks\.by_kind\.query\.filter/)]);
+});
+
 it('answers an unchanged dashboard 304 to its ETag, and a changed one in full', async () => {
     const f = await fixture();
     const id = (
