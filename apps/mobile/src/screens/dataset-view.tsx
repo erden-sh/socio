@@ -37,6 +37,7 @@ import {
 import {
     type BoardColumnView,
     boardView,
+    columnMoreOf,
     calendarEntries,
     calendarRange,
     type CellFormat,
@@ -47,6 +48,7 @@ import {
     moveTargets,
     openView,
     phoneCalendarOpening,
+    recordRowOf,
     recordView,
     rowCard,
     stepCalendar,
@@ -160,8 +162,7 @@ function DatasetView({ params }: { params: Params }) {
     });
     const { list, definition, page } = read;
     /** The focused column's cards read apart from the first page (the reader's), and their read's state. */
-    const { column } = read;
-    const columnMore: ColumnMore = read.columnMore;
+    const { column, columnRead } = read;
     const viewId = read.viewId ?? pickedView;
     const stored = storedLine(read, format.timeZone);
     const error = sheetError ?? (read.page === null && read.unavailable === null ? readError(read) : null);
@@ -170,6 +171,8 @@ function DatasetView({ params }: { params: Params }) {
     const [sheet, setSheet] = useState<'views' | 'options' | null>(null);
     const [optionsTab, setOptionsTab] = useState<OptionsTab>('filter');
     const [recordKey, setRecordKey] = useState<string | null>(null);
+    /** The record sheet's row as last shown or written, while the view read again may not hold it. */
+    const [heldRecord, setHeldRecord] = useState<ViewRow | null>(null);
     const [edit, setEdit] = useState<EditState>({ kind: 'idle' });
     const [cellConflict, setCellConflict] = useState<CellConflictView | null>(null);
     /** Names and files the writes' answers brought, until the next read has them. */
@@ -223,6 +226,8 @@ function DatasetView({ params }: { params: Params }) {
             : null;
 
     const focusedColumn = board?.swipeable[board.focus];
+    /** The focused column's own read: another column's loading or failed read isn't this one's. */
+    const columnMore: ColumnMore = columnMoreOf(columnRead, focusedColumn?.key);
     // A folded column in focus reads its own first page: the board's first one sends none of its
     // cards. Again for each first page the reader shows (a read of the view drops the columns' own).
     const focusedFolded = focusedColumn?.folded === true ? focusedColumn.key : undefined;
@@ -244,7 +249,7 @@ function DatasetView({ params }: { params: Params }) {
     };
 
     const allRows = [...(page?.rows ?? []), ...(column?.rows ?? [])];
-    const recordRow = recordKey === null ? undefined : allRows.find((row) => row.key === recordKey);
+    const recordRow = recordRowOf(recordKey, allRows, heldRecord);
     const personCells =
         recordRow === undefined || opened === null
             ? []
@@ -288,6 +293,9 @@ function DatasetView({ params }: { params: Params }) {
         row: ViewRow,
         names: { users?: Record<string, ViewUser>; files?: Record<string, ViewFile> },
     ) => {
+        if (row.key === recordKey) {
+            setHeldRecord(row);
+        }
         void reader?.written(row, names);
     };
 
@@ -642,6 +650,7 @@ function DatasetView({ params }: { params: Params }) {
               },
         () => {
             setRecordKey(null);
+            setHeldRecord(null);
             setCellConflict(null);
             setEdit({ kind: 'idle' });
         },
@@ -719,6 +728,7 @@ function DatasetView({ params }: { params: Params }) {
         setEdit({ kind: 'idle' });
         setCellConflict(null);
         setRecordKey(key);
+        setHeldRecord(allRows.find((row) => row.key === key) ?? null);
     };
 
     return (

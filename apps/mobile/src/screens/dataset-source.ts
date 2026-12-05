@@ -56,7 +56,7 @@ const NOTHING: ViewReadState = {
     error: null,
     reconciled: null,
     column: null,
-    columnMore: 'idle',
+    columnRead: null,
 };
 
 /**

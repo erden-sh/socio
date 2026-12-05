@@ -1258,7 +1258,7 @@ describe('a board column’s own reads (`group`)', () => {
         await made.column('West', 'col:1');
         expect(made.state().column?.rows).toHaveLength(10);
         expect(made.state()).toMatchObject({
-            columnMore: 'idle',
+            columnRead: null,
             column: { next: null, files: { f_col: PLAN } },
         });
         expect(server.calls.filter((c) => c.route === 'rows').map((c) => (c.request as ViewRowsRequest).group)).toEqual(
@@ -1268,7 +1268,20 @@ describe('a board column’s own reads (`group`)', () => {
         expect((await pages.read(PLACE, VIEW.id))?.page.rows).toHaveLength(30);
         // The view read again: the column's cards go with the first page they were read under.
         await made.reload();
-        expect(made.state()).toMatchObject({ column: null, columnMore: 'idle' });
+        expect(made.state()).toMatchObject({ column: null, columnRead: null });
+    });
+
+    it('puts a written row in place among a column’s own cards, with the names its answer brought', async () => {
+        const { source } = boardServer();
+        const made = reader(source, null);
+        await made.open();
+        await made.column('West');
+        const card = made.state().column!.rows[2]!;
+        made.patchRow({ ...card, values: { ...card.values, title: 'Renamed' } }, { users: { u_new: ADA } });
+        const held = made.state().column!;
+        expect(held.rows[2]).toMatchObject({ key: card.key, group: 'West', values: { title: 'Renamed' } });
+        expect(held.users).toMatchObject({ u_col: ADA, u_new: ADA });
+        expect(held.rows).toHaveLength(5);
     });
 
     it('reads the view again when a column’s cards come at another version than the board shown', async () => {
@@ -1278,7 +1291,7 @@ describe('a board column’s own reads (`group`)', () => {
         server.calls.length = 0;
         await made.column('West');
         expect(server.calls.map((c) => c.route)).toEqual(['rows', 'list', 'definition', 'rows']);
-        expect(made.state()).toMatchObject({ column: null, columnMore: 'idle', from: 'live', error: null });
+        expect(made.state()).toMatchObject({ column: null, columnRead: null, from: 'live', error: null });
     });
 
     it('drops the dataset and clears the board when a column’s read says the person lost it', async () => {
@@ -1301,7 +1314,11 @@ describe('a board column’s own reads (`group`)', () => {
         const made = reader(source, null);
         await made.open();
         await made.column('West');
-        expect(made.state()).toMatchObject({ columnMore: 'failed', column: null, error: null });
+        expect(made.state()).toMatchObject({
+            columnRead: { key: 'West', state: 'failed' },
+            column: null,
+            error: null,
+        });
         expect(keysOf(made)).toHaveLength(30);
     });
 });

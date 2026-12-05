@@ -312,6 +312,29 @@ export interface BoardView {
 }
 
 /** Cards a column read apart from the first page: a folded column's, or a column's later pages. */
+/**
+ * The row a record sheet shows: as the pages read hold it, else the last one it showed or wrote. A
+ * board column's later card leaves the board when the view is read again after its edit (its column
+ * reads it again only near the column's end), and the sheet stays on it.
+ */
+export function recordRowOf(key: string | null, rows: readonly ViewRow[], held: ViewRow | null): ViewRow | undefined {
+    if (key === null) {
+        return undefined;
+    }
+    return rows.find((row) => row.key === key) ?? (held?.key === key ? held : undefined);
+}
+
+/**
+ * The focused column's own read state (Load more, its failure): another column's read in flight or
+ * refused isn't this one's, so a column switched to after another's failure is idle.
+ */
+export function columnMoreOf(
+    read: { readonly key: string | null; readonly state: 'loading' | 'failed' } | null,
+    focused: string | null | undefined,
+): 'idle' | 'loading' | 'failed' {
+    return read !== null && focused !== undefined && read.key === focused ? read.state : 'idle';
+}
+
 export interface ColumnRows {
     /** The column they are of: used only while it is the one in focus. */
     readonly key: string | null;

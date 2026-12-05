@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import type { ViewRowsRequest } from '@socio/shared/dataset-views/contract';
+import type { ViewRow, ViewRowsRequest } from '@socio/shared/dataset-views/contract';
 import {
     BOARD_FIXTURE,
     CALENDAR_FIXTURE,
@@ -33,6 +33,8 @@ import {
     parseEdit,
     phoneCalendarOpening,
     phoneOrder,
+    columnMoreOf,
+    recordRowOf,
     recordView,
     rowCard,
     stepCalendar,
@@ -404,5 +406,34 @@ describe('the sheets’ drafts', () => {
         });
         expect(paletteTone('blue')).toBe('sky');
         expect(paletteTone('glitter')).toBe('slate');
+    });
+});
+
+describe('the record sheet’s row', () => {
+    const card = (key: string, title: string): ViewRow => ({ key, stamp: 'g1.1', values: { title } });
+
+    it('keeps a board column’s later card the view read again no longer holds, as last written', () => {
+        const rows = [card('"a"', 'A')];
+        const written = card('"z"', 'Z, renamed');
+        expect(recordRowOf('"a"', rows, null)).toBe(rows[0]);
+        // Card 51, edited: the first page read again holds 50 cards, and the sheet stays on it.
+        expect(recordRowOf('"z"', rows, written)).toBe(written);
+        // As the pages hold it once they do, and never another row's held copy.
+        const again = [...rows, card('"z"', 'Z, theirs')];
+        expect(recordRowOf('"z"', again, written)).toBe(again[1]);
+        expect(recordRowOf('"b"', rows, written)).toBeUndefined();
+        expect(recordRowOf(null, rows, written)).toBeUndefined();
+    });
+});
+
+describe('a column’s own read state', () => {
+    it('is the focused column’s alone: another column’s failure or loading leaves it idle', () => {
+        const failedWest = { key: 'West', state: 'failed' } as const;
+        expect(columnMoreOf(failedWest, 'West')).toBe('failed');
+        // Switched to North, read to its end: no "Couldn’t load more cards." and no dead Try again.
+        expect(columnMoreOf(failedWest, 'North')).toBe('idle');
+        expect(columnMoreOf({ key: null, state: 'loading' }, null)).toBe('loading');
+        expect(columnMoreOf({ key: null, state: 'loading' }, undefined)).toBe('idle');
+        expect(columnMoreOf(null, 'North')).toBe('idle');
     });
 });

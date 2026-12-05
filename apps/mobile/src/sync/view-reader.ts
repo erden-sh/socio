@@ -89,8 +89,8 @@ export interface ViewReadState {
      * its cursor. Held in memory only, never stored, and gone whenever the view is read again.
      */
     readonly column: ViewColumn | null;
-    /** The column's read: idle, being read, or refused (try again). */
-    readonly columnMore: 'idle' | 'loading' | 'failed';
+    /** A column's read in flight or refused (try again), by its group; null when none is. */
+    readonly columnRead: { readonly key: string | null; readonly state: 'loading' | 'failed' } | null;
 }
 
 /** A board column's cards read by its own cursor, with the names and files they mention. */
@@ -163,11 +163,11 @@ const INITIAL: ViewReadState = {
     error: null,
     reconciled: null,
     column: null,
-    columnMore: 'idle',
+    columnRead: null,
 };
 
 /** No column's cards held: the state's part every new read of the view starts from. */
-const NO_COLUMN = { column: null, columnMore: 'idle' } as const;
+const NO_COLUMN = { column: null, columnRead: null } as const;
 
 const effectiveOf = (definition: ViewDefinitionResponse) => definition.draft?.definition ?? definition.view;
 
@@ -900,7 +900,7 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
             }
             const mine = run;
             const asked = ++columnRun;
-            set({ columnMore: 'loading' });
+            set({ columnRead: { key: group, state: 'loading' } });
             try {
                 const answer = await source.rows(ref, viewId, columnRequest(request, group, cursor));
                 // Cards of another version than the board shown are a view the column outlived.
@@ -918,7 +918,7 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
                         users: { ...held?.users, ...answer.users },
                         files: { ...held?.files, ...answer.files },
                     },
-                    columnMore: 'idle',
+                    columnRead: null,
                 });
             } catch (error) {
                 const failed = asError(error);
@@ -942,13 +942,28 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
                     await failedRun(mine, failed);
                     return;
                 }
-                set({ columnMore: 'failed' });
+                set({ columnRead: { key: group, state: 'failed' } });
             }
         },
         patchRow(row, names = {}) {
-            const { page } = state;
+            const { page, column } = state;
             if (page === null) {
                 return;
+            }
+            const patched = (rows: readonly ViewRow[]) =>
+                rows.map((r) =>
+                    r.key === row.key ? { ...row, ...(r.group === undefined ? {} : { group: r.group }) } : r,
+                );
+            if (column !== null && column.rows.some((r) => r.key === row.key)) {
+                // A card the column's own read holds: the written row in its place there too.
+                set({
+                    column: {
+                        ...column,
+                        rows: patched(column.rows),
+                        users: { ...column.users, ...names.users },
+                        files: { ...column.files, ...names.files },
+                    },
+                });
             }
             set({
                 page: {
