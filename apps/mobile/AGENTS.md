@@ -1018,6 +1018,26 @@ fake server and a real `cache.db` (`node:sqlite`):
   (`newRowRefusalCopy`). `tests/sync/view-reader.test.ts`, and `tests/contract/dataset-views.test.ts`
   against servers.mjs `--datasets` (a list "All bookings", a board "By room" with West hidden, a gallery
   with pictures and a calendar too: Maestro's `dataset-views-board.yaml` and `dataset-views-layouts.yaml`).
+- **Dashboards** (CB-452 wave 1, viewing only; `dashboard-source.ts`, `dashboard-reader.ts`,
+  `dashboard-copies.ts`). Behind the workspace's `dashboards` flag (`dashboardsOn`): off, More has no
+  Dashboards row and every route answers 404 `flags.unavailable`. The list (`GET /api/dashboards`) groups
+  the person's own first, drafts marked, then each Space's (`dashboardGroups`). A dashboard reads
+  through a `DashboardReader`: the stored copy at once, then the definition with its ETag (a 304 keeps
+  the copy), then a run, unless one ran in the last `RUN_REUSE_MS` with the same settings, so focus
+  doesn't spend the person's 120 runs a minute; pull to refresh reads and runs with `fresh: true`. A run
+  is kept and drawn only with the definition version it ran with (`pairedRun`); a run of another
+  version reads the definition once more. The copies are a bounded kind in the page store
+  (`dashboard-copies`, 30 items, keyed `p/<id>/` or `s/<space>/<id>/`), so a lost Space drops its
+  dashboards with its pages; offline the last run shows with its time. Settings (choice, window,
+  date range) run again at once and, with open table rows, are saved by a debounced `PUT …/state`
+  (`STATE_DEBOUNCE_MS`), only for `remember: 'person'`. Blocks stack in layout row order (`widths`
+  ignored); every view model is `src/shell/dashboards.ts`'s, the charts' geometry and the web's chart
+  colors and patterns `dashboard-chart.ts`'s, drawn with react-native-svg. Answers: `ok` draws,
+  `no_access` says the source can't be read, `error` and route refusals are worded by `RUN_COPY` and
+  `ROUTE_COPY`, each a `Record` over shared's codes, never the server's `message`; an unknown block type
+  shows its title and Open on the web. Words are `app.dashboards` (`tests/i18n/dashboards.test.ts`).
+  `tests/sync/dashboard-reader.test.ts`, `tests/contract/dashboards.test.ts` against servers.mjs
+  `--dashboards`, Maestro's `dashboards.yaml`.
 - **Spaces kept offline** (`kept-spaces.ts`, `keep-offline.ts`; the scope's `keptSpaces` and
   `keepOffline`). The choice is user.db's `prefs` (migration 3, `KEPT_SPACES_PREF`, a JSON list of Space
   ids), so Clear cache keeps it; a read-only user.db shows it and takes no change (`writable`). Builds from

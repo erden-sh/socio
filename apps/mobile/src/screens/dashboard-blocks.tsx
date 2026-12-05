@@ -254,12 +254,15 @@ function Detail(props: { detail: DetailView; name: string; row: string; actions:
     );
 }
 
+/** A table's label column: wider than a figure's, so a name like "Northeast" isn't cut beside four figures. */
+const LABEL_COLUMN = { flex: 1.6 } as const;
+
 function Table({ table, name, actions }: { table: TableView; name: string; actions: BlockActions }) {
     const say = useSay();
     return (
         <View className="gap-1" testID={`dashboard-table-${name}`}>
             <View className="flex-row gap-2 border-b border-border pb-1.5">
-                <Text variant="caption1" weight="medium" tone="muted" className="min-w-0 flex-1">
+                <Text variant="caption1" weight="medium" tone="muted" className="min-w-0" style={LABEL_COLUMN}>
                     {table.label}
                 </Text>
                 {table.columns.map((column) => (
@@ -277,7 +280,7 @@ function Table({ table, name, actions }: { table: TableView; name: string; actio
             {table.rows.map((row) => {
                 const body = (
                     <View className="flex-row items-center gap-2 py-1.5">
-                        <View className="min-w-0 flex-1 flex-row items-center gap-1">
+                        <View className="min-w-0 flex-row items-center gap-1" style={LABEL_COLUMN}>
                             {table.opens ? (
                                 <AppSymbol
                                     name={row.open ? 'chevron-down' : 'chevron-right'}
@@ -285,7 +288,7 @@ function Table({ table, name, actions }: { table: TableView; name: string; actio
                                     color="muted-foreground"
                                 />
                             ) : null}
-                            <Text variant="subheadline" numberOfLines={1} className="min-w-0 shrink">
+                            <Text variant="subheadline" numberOfLines={2} className="min-w-0 shrink">
                                 {row.partial ? `${row.label}*` : row.label}
                             </Text>
                         </View>
@@ -320,7 +323,7 @@ function Table({ table, name, actions }: { table: TableView; name: string; actio
             })}
             {table.excluded === null ? null : (
                 <View className="flex-row gap-2 py-1.5" testID={`dashboard-table-${name}-excluded`}>
-                    <Text variant="footnote" tone="muted" className="min-w-0 flex-1">
+                    <Text variant="footnote" tone="muted" className="min-w-0" style={LABEL_COLUMN}>
                         {say(dashboards('table.excluded'))}
                     </Text>
                     {table.excluded.map((cell, i) => (
@@ -330,7 +333,7 @@ function Table({ table, name, actions }: { table: TableView; name: string; actio
             )}
             {table.total === null ? null : (
                 <View className="flex-row gap-2 pt-1.5" testID={`dashboard-table-${name}-total`}>
-                    <Text variant="subheadline" weight="semibold" className="min-w-0 flex-1">
+                    <Text variant="subheadline" weight="semibold" className="min-w-0" style={LABEL_COLUMN}>
                         {say(dashboards('table.total'))}
                     </Text>
                     {table.total.map((cell, i) => (

@@ -8,7 +8,7 @@
 //   node apps/mobile/e2e/servers.mjs [--count 1-3 | --ports 4351,4352,4353]
 //       [--model-port 4550] [--control 4549] [--device <serial>] [--no-adb] [--once]
 //       [--capture <dir>] [--no-rooms] [--dev-links] [--no-passkey] [--codes] [--feature-flags <list>]
-//       [--social [--social-code]] [--reports] [--cloud-port <port>] [--datasets]
+//       [--social [--social-code]] [--reports] [--cloud-port <port>] [--datasets] [--dashboards]
 //
 // Every child gets an environment built from scratch (PATH, plus the
 // recipe's settings), so no key or token from the shell reaches a server.
@@ -45,6 +45,9 @@
 // gallery with pictures and a calendar (datasets.mjs); the control port's `/web/dataset-view` saves that view as Ada on the web,
 // `/web/dataset-rows` changes rows, `/web/dataset-board-move` moves the board's top North card to
 // East, `/web/dataset-delete` deletes the dataset.
+// With --dashboards (CB-452) every workspace has the `dashboards` flag on, and A Ada's personal
+// "Acme sales" (every block the phone draws) and draft "Ideas", and Ben's "Team sales" in Ada's
+// Space, whose payouts block Ada can't read (dashboards.mjs); the credentials name their ids.
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -56,6 +59,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { parseArgs } from 'node:util';
 import { crc32, deflateSync } from 'node:zlib';
 
+import { seedDashboards, withDashboardFlags } from './dashboards.mjs';
 import { BOOKING_ROWS, BOOKINGS_TABLE, datasetControl, seedDatasets, withDatasetFlags } from './datasets.mjs';
 import { fakeCloud } from './fake-cloud.mjs';
 import {
@@ -133,7 +137,8 @@ const USAGE = `Usage: node apps/mobile/e2e/servers.mjs [options]
   --social-code        with --social: workspace A emails a code to link an unlinked test account (${'`'}ben${'`'}), the others can't
   --reports            AI reply reports (CB-382): the fake cloud grants reports:write and collects them; Ada shares them
   --cloud-port <port>  the fake cloud's port (default ${DEFAULT_CLOUD_PORT})
-  --datasets           dataset views (CB-469): their flags on, and on A a made-up dataset of bookings with a shared view`;
+  --datasets           dataset views (CB-469): their flags on, and on A a made-up dataset of bookings with a shared view
+  --dashboards         dashboards (CB-452): their flag on, and on A Ada's dashboards and Ben's in her Space`;
 
 /** @param {string} value @param {string} flag */
 function port(value, flag) {
@@ -172,6 +177,7 @@ export function parseServerArgs(argv, env = {}) {
             reports: { type: 'boolean', default: false },
             'cloud-port': { type: 'string' },
             datasets: { type: 'boolean', default: false },
+            dashboards: { type: 'boolean', default: false },
             help: { type: 'boolean', short: 'h', default: false },
         },
     });
@@ -224,8 +230,12 @@ export function parseServerArgs(argv, env = {}) {
         rooms: !values['no-rooms'],
         devLinks: values['dev-links'],
         passkey: !values['no-passkey'],
-        featureFlags: values.datasets ? withDatasetFlags(values['feature-flags']) : values['feature-flags'],
+        featureFlags: [values.datasets ? withDatasetFlags : null, values.dashboards ? withDashboardFlags : null].reduce(
+            (flags, add) => (add === null ? flags : add(flags)),
+            values['feature-flags'],
+        ),
         datasets: values.datasets,
+        dashboards: values.dashboards,
         codes: values.codes,
         social: values.social ? { cloudPort } : null,
         socialCode: values['social-code'],
@@ -1418,6 +1428,8 @@ async function main() {
     const rooms = new Map();
     /** @type {Map<string, Awaited<ReturnType<typeof seedDatasets>>>} */
     const datasets = new Map();
+    /** @type {Map<string, Awaited<ReturnType<typeof seedDashboards>>>} */
+    const dashboards = new Map();
     const running = servers.map((server) => {
         mkdirSync(server.home, { recursive: true });
         const { args, env } = serverStart(server.env, 0);
@@ -1469,6 +1481,9 @@ async function main() {
         if (options.datasets && server.letter === 'A') {
             datasets.set(server.letter, await seedDatasets(server, seeded.ada, say));
         }
+        if (options.dashboards && server.letter === 'A') {
+            dashboards.set(server.letter, await seedDashboards(server, seeded.ada, seeded.ben, say));
+        }
         if (options.capture && seeded.room && server === servers[0]) {
             await captureRoom(options.capture, seeded.room.id, { ada: seeded.ada, ben: seeded.ben });
         }
@@ -1511,6 +1526,8 @@ async function main() {
                   ),
               }
             : {}),
+        // --dashboards: the seeded dashboards' ids by workspace.
+        ...(dashboards.size > 0 ? { dashboards: Object.fromEntries(dashboards) } : {}),
         ...(options.social
             ? {
                   social: {
