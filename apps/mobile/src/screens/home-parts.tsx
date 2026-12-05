@@ -21,8 +21,20 @@ import {
 import { openIssueCount } from '../shell/board';
 import { type ChatListItem, chatListItem } from '../shell/chat-marks';
 import { newChatWithLabel } from '../shell/first-run';
-import { type HomeSection, type HomeTile, homeTiles } from '../shell/home';
+import {
+    ALL_CHATS,
+    allChatsLabel,
+    type HomeSection,
+    type HomeTile,
+    homeTiles,
+    moreLine,
+    SECTION_EMPTY,
+    SOCIO_ROW_HINT,
+    WORKSPACES_HINT,
+    workspacesLabel,
+} from '../shell/home';
 import { waitingProposals } from '../shell/memories';
+import { accountLabel } from '../shell/more';
 import { issuesQuery, memoriesQuery, memoryProfileQuery, shellQuery, shellRows, spacesQuery } from '../shell/queries';
 import { NEW_ROOM, NEW_ROOM_HINT } from '../shell/room-invites';
 import { unsentBadge } from '../shell/unsent';
@@ -44,9 +56,6 @@ import { useWorkspaceLogoPath, WorkspaceLogo } from './workspace-logo';
 // items and the tiles are Liquid Glass, else the app's card surface
 // (src/ui/glass.tsx).
 
-/** What a socio row says it does (CB-431). */
-export const SOCIO_ROW_HINT = 'Opens its page';
-
 /** A socio row's new-chat button: Messages' and Mail's compose symbol on iOS (`square.and.pencil`), Material's edit icon on Android. */
 export const SOCIO_NEW_CHAT_SYMBOL = 'square-pen';
 
@@ -66,13 +75,17 @@ export function useHomeMenu(): BarMenu {
     const collections = useCollections();
     const { data: shell } = useLiveQuery({ query: shellQuery(collections) });
     const { state, workspace } = shellRows(shell);
-    const actions = homeMenu(workspace?.user.role ?? null, state?.settings.paused === true);
+    const say = useSay();
+    const actions = homeMenu(workspace?.user.role ?? null, state?.settings.paused === true).map((action) => ({
+        ...action,
+        label: say(action.label),
+    }));
     const pause = (paused: boolean) => {
         void setAllPaused(scope.fetch, paused).then((done) => {
             if (done) {
                 scope.scheduler.poke();
             } else {
-                Alert.alert(paused ? PAUSE_ALL : RESUME_ALL, PAUSE_FAILED);
+                Alert.alert(say(paused ? PAUSE_ALL : RESUME_ALL), say(PAUSE_FAILED));
             }
         });
     };
@@ -82,9 +95,9 @@ export function useHomeMenu(): BarMenu {
                 navigation.navigate('FileIssue');
                 return;
             case 'pause-all':
-                Alert.alert(PAUSE_QUESTION.title, PAUSE_QUESTION.message, [
-                    { text: PAUSE_QUESTION.cancel, style: 'cancel' },
-                    { text: PAUSE_QUESTION.confirm, style: 'destructive', onPress: () => pause(true) },
+                Alert.alert(say(PAUSE_QUESTION.title), say(PAUSE_QUESTION.message), [
+                    { text: say(PAUSE_QUESTION.cancel), style: 'cancel' },
+                    { text: say(PAUSE_QUESTION.confirm), style: 'destructive', onPress: () => pause(true) },
                 ]);
                 return;
             case 'resume-all':
@@ -111,12 +124,13 @@ export function WorkspaceButton({ withName, size = 44 }: { withName: boolean; si
     const { data: shell } = useLiveQuery({ query: shellQuery(collections) });
     const name = workspaceName(shellRows(shell).state, scope.workspace);
     const logo = useWorkspaceLogoPath(scope);
+    const say = useSay();
     return (
         <Pressable
             testID="open-workspaces"
             accessibilityRole="button"
-            accessibilityLabel={`${name}, workspaces`}
-            accessibilityHint="Opens your workspaces"
+            accessibilityLabel={say(workspacesLabel(name))}
+            accessibilityHint={say(WORKSPACES_HINT)}
             onPress={drawer?.open}
             className="min-h-11 min-w-11 shrink flex-row items-center justify-center gap-2.5 rounded-full active:opacity-70"
         >
@@ -148,12 +162,13 @@ export function WorkspaceBarButton() {
     const name = workspaceName(shellRows(shell).state, scope.workspace);
     const logo = useWorkspaceLogoPath(scope);
     const { width } = useWindowDimensions();
+    const say = useSay();
     return (
         <Pressable
             testID="open-workspaces"
             accessibilityRole="button"
-            accessibilityLabel={`${name}, workspaces`}
-            accessibilityHint="Opens your workspaces"
+            accessibilityLabel={say(workspacesLabel(name))}
+            accessibilityHint={say(WORKSPACES_HINT)}
             onPress={drawer?.open}
             className="min-h-11 flex-row items-center gap-2 active:opacity-70"
             style={{ maxWidth: width - WORKSPACE_BAR_RESERVE }}
@@ -188,12 +203,14 @@ export function AccountButton({ inBar = false }: { inBar?: boolean }) {
     const { data: shell } = useLiveQuery({ query: shellQuery(collections) });
     const person = shellRows(shell).workspace?.user.name ?? scope.workspace.personName ?? '';
     const initial = person.trim().slice(0, 1).toUpperCase() || '?';
-    const unsent = unsentBadge(useUnsent().writes.length);
+    const writes = useUnsent().writes.length;
+    const unsent = unsentBadge(writes);
+    const say = useSay();
     return (
         <Pressable
             testID="open-account"
             accessibilityRole="button"
-            accessibilityLabel={unsent === null ? 'Account' : `Account, ${unsent} unsent`}
+            accessibilityLabel={say(accountLabel(writes))}
             onPress={() => navigation.navigate('Account')}
             className={
                 inBar
@@ -277,14 +294,15 @@ export function Tiles() {
         ),
     });
     const more = moreRows(workspace?.user.role ?? null);
+    const say = useSay();
     const open = (tile: HomeTile) => {
         const { target } = tile;
         if (target.kind === 'page') {
             navigation.dispatch(tabAction(target.name));
             return;
         }
-        const label = more.find((row) => row.id === target.id)?.label ?? tile.label;
-        navigation.dispatch(moreItemAction(target.id, label));
+        const label = more.find((row) => row.id === target.id)?.line ?? tile.label;
+        navigation.dispatch(moreItemAction(target.id, say(label)));
     };
     return (
         <ScrollView
@@ -299,7 +317,7 @@ export function Tiles() {
                     key={tile.key}
                     testID={tile.testID}
                     accessibilityRole="button"
-                    accessibilityLabel={tile.accessibilityLabel}
+                    accessibilityLabel={say(tile.accessibilityLabel)}
                     onPress={() => open(tile)}
                     className="rounded-2xl active:opacity-70"
                 >
@@ -312,10 +330,10 @@ export function Tiles() {
                         <ToneTile tone={tile.tone} icon={MODULE_ICONS[tile.icon]} surface="card" />
                         <View className="gap-0.5">
                             <Text weight="medium" numberOfLines={1}>
-                                {tile.label}
+                                {say(tile.label)}
                             </Text>
                             <Text variant="footnote" tone="muted" numberOfLines={1}>
-                                {tile.caption}
+                                {say(tile.caption)}
                             </Text>
                         </View>
                     </GlassSurface>
@@ -361,13 +379,13 @@ export function SectionView(props: {
             <Pressable
                 testID={`home-${section.id}-toggle`}
                 accessibilityRole="button"
-                accessibilityLabel={section.title}
+                accessibilityLabel={say(section.title)}
                 accessibilityState={{ expanded: !section.collapsed }}
                 onPress={props.onToggle}
                 className="min-h-11 flex-row items-center gap-2 rounded-md active:opacity-70"
             >
                 <Text accessibilityRole="header" variant="section" className="flex-1">
-                    {section.title}
+                    {say(section.title)}
                 </Text>
                 <AppSymbol
                     name={section.collapsed ? 'chevron-down' : 'chevron-up'}
@@ -379,7 +397,11 @@ export function SectionView(props: {
                 <View className="rounded-xl border border-border bg-card">
                     {section.id === 'socios' ? (
                         section.socios.length === 0 ? (
-                            <ListRow first title="No socios yet" accessibilityLabel="No socios yet" />
+                            <ListRow
+                                first
+                                title={say(SECTION_EMPTY.socios)}
+                                accessibilityLabel={say(SECTION_EMPTY.socios)}
+                            />
                         ) : (
                             section.socios.map((socio, index) => (
                                 // The row, which opens the socio's page, then its own new-chat button beside it
@@ -396,11 +418,13 @@ export function SectionView(props: {
                                             leading={<SocioAvatar character={socio.character} size={HOME_SOCIO_SIZE} />}
                                             leadingSize={HOME_SOCIO_SIZE}
                                             title={socio.name}
-                                            subtitle={socio.blurb}
+                                            subtitle={say(socio.blurb)}
                                             subtitleLines={2}
-                                            trailing={<SocioStateLabel state={socio.state} label={socio.stateLabel} />}
-                                            accessibilityLabel={socio.accessibilityLabel}
-                                            accessibilityHint={SOCIO_ROW_HINT}
+                                            trailing={
+                                                <SocioStateLabel state={socio.state} label={say(socio.stateLine)} />
+                                            }
+                                            accessibilityLabel={say(socio.label)}
+                                            accessibilityHint={say(SOCIO_ROW_HINT)}
                                             {...(props.onOpenSocio === undefined
                                                 ? {}
                                                 : { onPress: () => props.onOpenSocio?.(socio.id) })}
@@ -409,7 +433,7 @@ export function SectionView(props: {
                                     {props.onNewChat === undefined ? null : (
                                         <SymbolButton
                                             name={SOCIO_NEW_CHAT_SYMBOL}
-                                            label={newChatWithLabel(socio.name)}
+                                            label={say(newChatWithLabel(socio.name))}
                                             onPress={() => props.onNewChat?.(socio.id)}
                                             testID={`socio-${socio.id}-new-chat`}
                                         />
@@ -422,8 +446,8 @@ export function SectionView(props: {
                             {count === 0 ? (
                                 <ListRow
                                     first
-                                    title={section.id === 'rooms' ? 'No rooms yet' : 'No chats yet'}
-                                    accessibilityLabel={section.id === 'rooms' ? 'No rooms yet' : 'No chats yet'}
+                                    title={say(SECTION_EMPTY[section.id])}
+                                    accessibilityLabel={say(SECTION_EMPTY[section.id])}
                                 />
                             ) : null}
                             {section.chats.map((chat, index) => (
@@ -438,10 +462,10 @@ export function SectionView(props: {
                             {section.more > 0 ? (
                                 <ListRow
                                     testID="home-all-chats"
-                                    title="All chats"
-                                    subtitle={`${section.more} more`}
+                                    title={say(ALL_CHATS)}
+                                    subtitle={say(moreLine(section.more))}
                                     trailing={<AppSymbol name="chevron-right" color="muted-foreground" />}
-                                    accessibilityLabel={`All chats, ${section.more} more`}
+                                    accessibilityLabel={say(allChatsLabel(section.more))}
                                     onPress={props.onAllChats}
                                 />
                             ) : null}

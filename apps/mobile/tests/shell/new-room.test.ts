@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { Dot } from '@socio/shared/types';
 
 import { ROUTES } from '../../src/navigation/routes';
-import { NEW_CHAT } from '../../src/shell/first-run';
+import { NEW_CHAT_LINE } from '../../src/shell/first-run';
 import {
     canSubmitRoom,
     composeMenu,
@@ -57,7 +57,8 @@ describe('where New room is', () => {
         expect(composeMenu({ canChat: true, state: OFF })).toEqual([NEW_CHAT_ITEM]);
         expect(composeMenu({ canChat: false, state: ON })).toEqual([NEW_ROOM_ITEM]);
         expect(composeMenu({ canChat: false, state: null })).toEqual([]);
-        expect(en(NEW_CHAT_ITEM.label)).toBe(NEW_CHAT);
+        expect(NEW_CHAT_ITEM.label).toEqual(NEW_CHAT_LINE);
+        expect(en(NEW_CHAT_ITEM.label)).toBe('New chat');
         expect(en(NEW_ROOM_ITEM.label)).toBe(en(NEW_ROOM));
         const chats = app('screens/chats.tsx');
         // The bar's Compose: a native menu (a UIMenu on iOS, Material's popup on Android) once it holds both.

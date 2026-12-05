@@ -119,7 +119,7 @@ describe('every menu is the system’s', () => {
     it('opens on each ⋯ and filter button, and on each row and message a long-press', () => {
         // Home's ⋯ is in its native bar (CB-431): a menu bar item with useHomeMenu's items.
         expect(read('screens/home.tsx')).toMatch(
-            /id: 'home-menu',\s+label: HOME_MENU_LABEL,\s+symbol: 'ellipsis',[\s\S]*?menu,/,
+            /id: 'home-menu',\s+label: say\(HOME_MENU_LABEL\),\s+symbol: 'ellipsis',[\s\S]*?menu,/,
         );
         // The chat's ⋯ is in the native bar: a menu bar item (navigation/bar-items.ts).
         expect(read('screens/chat-header.tsx')).toContain('const menu: MenuRequest | null =');

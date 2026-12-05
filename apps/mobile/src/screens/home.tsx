@@ -2,6 +2,7 @@ import { useNavigation } from '@react-navigation/native';
 import { Fragment, useEffect, useState } from 'react';
 
 import { useSay } from '../i18n/use-t';
+import { common } from '../i18n/words';
 import { useCollections, useHasWorkspaceScope, useLiveQuery, useSyncOnFocus, useViewState } from '../live';
 import { useNativeBar } from '../navigation/native-bar';
 import { routeInVariant } from '../navigation/routes';
@@ -19,7 +20,14 @@ import { useFirstFrameWithData } from '../platform/cold-start';
 import { BUILD_VARIANT } from '../platform/variant';
 import { HOME_MENU_LABEL } from '../shell/account';
 import { chatList } from '../shell/chat-list';
-import { type HomeSectionId, homeSections, homeSocios, toggleSection } from '../shell/home';
+import {
+    DIAGNOSTICS,
+    type HomeSectionId,
+    homeSections,
+    homeSocios,
+    PLACEHOLDER_LINE,
+    toggleSection,
+} from '../shell/home';
 import { keptChat, keptIssue, keptPage, keptSpace, LAST_SCREEN_KEY, lastScreen } from '../shell/last-screen';
 import { shellQuery, sociosQuery, shellRows } from '../shell/queries';
 import { INVITES_TITLE, inviteRows } from '../shell/room-invites';
@@ -68,11 +76,12 @@ export function HomeScreen() {
 
 function HomePlaceholder() {
     useNativeBar({ hidden: true });
+    const say = useSay();
     return (
         <Placeholder
             testID="home-screen"
-            title="Socio"
-            caption="Your workspace opens here once you sign in."
+            title={say(common('product'))}
+            caption={say(PLACEHOLDER_LINE)}
             icon="house"
             tone="mint"
             diagnostics
@@ -90,6 +99,7 @@ function HomePlaceholder() {
 function useHomeBar(firstRun: boolean) {
     const name = useWorkspaceName();
     const menu = useHomeMenu();
+    const say = useSay();
     useNativeBar({
         title: '',
         hidden: firstRun,
@@ -106,7 +116,7 @@ function useHomeBar(firstRun: boolean) {
             { kind: 'custom', id: 'open-account', signature: 'account', element: () => <AccountButton inBar /> },
             {
                 id: 'home-menu',
-                label: HOME_MENU_LABEL,
+                label: say(HOME_MENU_LABEL),
                 symbol: 'ellipsis',
                 icon: 'ellipsis',
                 iconOnly: true,
@@ -139,10 +149,11 @@ function Home() {
 
 function Diagnostics() {
     const navigation = useNavigation();
+    const say = useSay();
     return HAS_DIAGNOSTICS ? (
         <Button
             variant="ghost"
-            label="Diagnostics"
+            label={say(DIAGNOSTICS)}
             icon="stethoscope"
             onPress={() => navigation.navigate('Diagnostics')}
             testID="open-diagnostics"

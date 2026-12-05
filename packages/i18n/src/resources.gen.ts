@@ -971,6 +971,60 @@ export interface EnglishResources {
             'switch-cancelled': 'Nothing changed on this device. Your password is set: sign in from the workspace’s address when you’re ready.';
         };
     };
+    'app.home': {
+        placeholder: 'Your workspace opens here once you sign in.';
+        diagnostics: 'Diagnostics';
+        bar: {
+            workspaces: '{{name}}, workspaces';
+            'workspaces-hint': 'Opens your workspaces';
+            menu: 'More actions';
+        };
+        pause: {
+            title: 'Pause all socios?';
+            message: 'Active compute stops and scheduled tasks wait until an admin resumes them.';
+            confirm: 'Pause all';
+            failed: 'Couldn’t change that. Check your connection and try again.';
+        };
+        tiles: {
+            board: 'Board';
+            scheduled: 'Scheduled';
+            spaces_one: '{{count, number}} space';
+            spaces_other: '{{count, number}} spaces';
+            'memories-later': 'What your socios know about you';
+            waiting_one: '{{count, number}} waiting';
+            waiting_other: '{{count, number}} waiting';
+            'nothing-waiting': 'Nothing waiting';
+            label: '{{label}}, {{caption}}';
+        };
+        sections: {
+            socios: 'Socios';
+            rooms: 'Rooms';
+            recent: 'Recent chats';
+            'no-socios': 'No socios yet';
+            'no-rooms': 'No rooms yet';
+            'no-chats': 'No chats yet';
+            more_one: '{{count, number}} more';
+            more_other: '{{count, number}} more';
+            'all-chats-label_one': 'All chats, {{count, number}} more';
+            'all-chats-label_other': 'All chats, {{count, number}} more';
+        };
+        socio: {
+            label: '{{name}}, {{state}}';
+            hint: 'Opens its page';
+        };
+        'new-chat': {
+            picker: 'Socio: {{name}}';
+            'picker-hint': 'Chooses who the new chat is with';
+            personal: 'Personal · {{blurb}}';
+            row_personal: '{{name}}, Personal';
+            row_chosen: '{{name}}, chosen';
+            row_both: '{{name}}, Personal, chosen';
+            'heading-personal': '{{name}} · Personal';
+            privacy: 'A personal socio and its chats belong to you. A workspace socio is shared, and so are pages in Spaces.';
+            starters: 'Suggestions';
+            'starter-hint': 'Puts this in the message box';
+        };
+    };
     'app.inbox': {
         sections: {
             notices: 'Notices';

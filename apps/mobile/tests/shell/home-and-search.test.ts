@@ -16,10 +16,12 @@ import {
     RECENT_LIMIT as HOME_RECENT,
     type SocioRow,
     MEMORIES_LATER,
+    SOCIO_STATE_LINE,
     toggleSection,
 } from '../../src/shell/home';
 import { moduleEntry } from '../../src/shell/modules';
 import { addMemoryAction, RECENT_LIMIT, type SearchLink, type SearchView, searchView } from '../../src/shell/search';
+import { en } from '../helpers/words';
 
 // Home's tiles and sections and the Search tab's view, under Node.
 
@@ -44,6 +46,8 @@ const socio = (id: string, name: string): SocioRow => ({
     characterKind: 'stone crab',
     blurb: 'Ready when you are.',
     state: 'idle',
+    stateLine: SOCIO_STATE_LINE.idle,
+    label: { key: 'app.home:socio.label', values: { name, state: SOCIO_STATE_LINE.idle } },
     stateLabel: 'Idle',
     accessibilityLabel: name,
 });
@@ -54,7 +58,7 @@ const roomsState = (enabled: boolean) => ({ settings: { rooms: { enabled } } }) 
 describe('Home’s tiles', () => {
     it('are the Board, the Spaces, Scheduled and Memories, in that order, each with its module’s icon and tone', () => {
         const tiles = homeTiles({ spaces: 0, state: null });
-        expect(tiles.map((t) => t.label)).toEqual(['Board', 'Spaces', 'Scheduled', 'Memories']);
+        expect(tiles.map((t) => en(t.label))).toEqual(['Board', 'Spaces', 'Scheduled', 'Memories']);
         const modules = [MODULE_IDS.issues, MODULE_IDS.spaces, MODULE_IDS.activity, MODULE_IDS.memories];
         tiles.forEach((tile, i) => {
             const entry = moduleEntry(modules[i]!);
@@ -68,15 +72,27 @@ describe('Home’s tiles', () => {
             state: { tasks: [task('scheduled'), task('running'), task('completed'), task('failed')] },
         });
         // Scheduled counts every task in `state.tasks`, finished or not, in the web Home's words (`homeCounts`).
-        expect(tiles.map((t) => t.caption)).toEqual([BOARD_LATER, '3 spaces', '4 scheduled tasks', MEMORIES_LATER]);
+        expect(tiles.map((t) => en(t.caption))).toEqual([
+            en(BOARD_LATER),
+            '3 spaces',
+            '4 scheduled tasks',
+            en(MEMORIES_LATER),
+        ]);
+        expect([en(BOARD_LATER), en(MEMORIES_LATER)]).toEqual([
+            'The team’s issue tracker',
+            'What your socios know about you',
+        ]);
         expect(
-            homeTiles({ spaces: 1, state: { tasks: [task('completed')] }, waitingProposals: 0 }).map((t) => t.caption),
-        ).toEqual([BOARD_LATER, '1 space', '1 scheduled task', 'Nothing waiting']);
-        expect(homeTiles({ spaces: 0, state: null })[2]!.caption).toBe('0 scheduled tasks');
-        expect(tiles[2]!.accessibilityLabel).toBe('Scheduled, 4 scheduled tasks');
+            homeTiles({ spaces: 1, state: { tasks: [task('completed')] }, waitingProposals: 0 }).map((t) =>
+                en(t.caption),
+            ),
+        ).toEqual([en(BOARD_LATER), '1 space', '1 scheduled task', 'Nothing waiting']);
+        expect(en(homeTiles({ spaces: 0, state: null })[2]!.caption)).toBe('0 scheduled tasks');
+        expect(en(tiles[2]!.accessibilityLabel)).toBe('Scheduled, 4 scheduled tasks');
         const memories = homeTiles({ spaces: 0, state: null, waitingProposals: 2 })[3]!;
-        expect([memories.caption, memories.accessibilityLabel]).toEqual(['2 waiting', 'Memories, 2 waiting']);
-        expect(tiles[1]!.accessibilityLabel).toBe('Spaces, 3 spaces');
+        expect([en(memories.caption), en(memories.accessibilityLabel)]).toEqual(['2 waiting', 'Memories, 2 waiting']);
+        expect(en(tiles[1]!.accessibilityLabel)).toBe('Spaces, 3 spaces');
+        expect(en(homeTiles({ spaces: 0, state: null, openIssues: 1_234 })[0]!.caption)).toBe('1,234 open');
     });
 
     it('go to the Board, Spaces and Memories pages, and to Scheduled & activity’s More page', () => {
@@ -102,7 +118,7 @@ describe('Home’s sections', () => {
     it('are Socios, Rooms while they’re on, and Recent chats, rooms and chats apart', () => {
         const on = homeSections({ socios, chats, state: roomsState(true), collapsed: new Set() });
         expect(ids(on)).toEqual(['socios', 'rooms', 'recent']);
-        expect(on.map((s) => s.title)).toEqual(['Socios', 'Rooms', 'Recent chats']);
+        expect(on.map((s) => en(s.title))).toEqual(['Socios', 'Rooms', 'Recent chats']);
         const [s, rooms, recent] = on;
         expect(s!.id === 'socios' && s!.socios.map((x) => x.id)).toEqual(['d1', 'd2']);
         expect(rooms!.id === 'rooms' && rooms!.chats.map((x) => x.id)).toEqual(['r1']);

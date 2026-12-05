@@ -4,11 +4,12 @@ import { Pressable, View } from 'react-native';
 
 import { MODULE_IDS } from '@socio/shared/modules';
 
+import { useSay } from '../i18n/use-t';
 import { useCollections, useHasWorkspaceScope, useLiveQuery, useSyncOnFocus, useWorkspaceScope } from '../live';
 import { useNativeBar } from '../navigation/native-bar';
 import { moreItemAction, newChatAction, scheduleAction, taskAction } from '../navigation/tabs';
 import { NetworkError } from '../net/errors';
-import { NEW_CHAT } from '../shell/first-run';
+import { NEW_CHAT_LINE } from '../shell/first-run';
 import { goalsQuery, schedulesQuery, shellQuery, shellRows, sociosQuery } from '../shell/queries';
 import {
     SOCIO_ARCHIVED,
@@ -106,6 +107,7 @@ function SocioPage({ socioId }: { socioId: string }) {
         now: Date.now(),
     });
     const startChat = () => navigation.dispatch(newChatAction(socioId));
+    const say = useSay();
     useNativeBar({
         // The name comes into the bar once the head's has scrolled under it.
         title: nameGone && view !== null ? view.name : '',
@@ -115,7 +117,7 @@ function SocioPage({ socioId }: { socioId: string }) {
                 : [
                       {
                           id: 'socio-new-chat',
-                          label: NEW_CHAT,
+                          label: say(NEW_CHAT_LINE),
                           symbol: 'square.and.pencil',
                           icon: 'square-pen',
                           iconOnly: true,

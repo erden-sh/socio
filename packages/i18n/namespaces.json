@@ -23,6 +23,10 @@
         "label": "Mobile app · Getting in",
         "where": "The phone app's screens before a workspace opens: adding a workspace (invite, QR code, web address), signing in with a password, a code, Google or Apple, signing in by a computer's QR code (Add a device), and joining from an invite."
     },
+    "app.home": {
+        "label": "Mobile app · Home and New chat",
+        "where": "The phone app's Home tab: the tiles (Board, Spaces, Scheduled, Memories), the Socios, Rooms and Recent chats sections, the buttons and ⋯ menu at its top, and New chat, which a new account first sees: the socio picker, the privacy line and the suggestions."
+    },
     "app.inbox": {
         "label": "Mobile app · What needs you (Chats, Spaces, Home)",
         "where": "The phone app's lists of what needs you: at the top of the Chats tab (notices, room invitations, rooms with unread messages, notifications off, See all approvals), at the top of the Spaces tab (pages changed elsewhere) and the invitations on Home."
@@ -89,7 +93,7 @@
     },
     "chat.composer": {
         "label": "Chat · Message box",
-        "where": "The box at the bottom of a conversation where you type a message, with its buttons for attaching files, adding a source link, choosing a skill and sending. Also the welcome and suggested first messages of a new chat, and send errors."
+        "where": "The box at the bottom of a conversation where you type a message, with its buttons for attaching files, adding a source link, choosing a skill and sending. Also the welcome and suggested first messages of a new chat, and send errors. The phone app's New chat says the suggested first messages too."
     },
     "chat.dot-home": {
         "label": "Chat · Socio home page",
@@ -445,7 +449,7 @@
     },
     "issues.slots": {
         "label": "Issues · Shortcuts elsewhere in the app",
-        "where": "Issue tracker pieces shown outside the Issues page: the Report issue button in the header and account menu, the File issue button under a failed run, the Issues card on Home, a socio's Filed on the board panel, and toasts when a socio's request is done."
+        "where": "Issue tracker pieces shown outside the Issues page: the Report issue button in the header and account menu, the File issue button under a failed run, the Issues card on Home, a socio's Filed on the board panel, and toasts when a socio's request is done. The phone app's Home uses some too."
     },
     "issues.terms": {
         "label": "Issues · Statuses, priorities and labels",
@@ -889,7 +893,7 @@
     },
     "shell": {
         "label": "App · Header and errors",
-        "where": "The app's frame on every page: the header with breadcrumbs, search, Help and (for admins) pause buttons, the connection indicator, notice toasts, the loading screen and the error and page-not-found screens."
+        "where": "The app's frame on every page: the header with breadcrumbs, search, Help and (for admins) pause buttons, the connection indicator, notice toasts, the loading screen and the error and page-not-found screens. The phone app's Home menu says Pause and Resume all socios too."
     },
     "shell.add-device": {
         "label": "App · Add a device",
@@ -897,7 +901,7 @@
     },
     "shell.dot-state": {
         "label": "App · Socio status",
-        "where": "The short status word beside a socio (Idle, Working, Paused) on the home page and on the socio's own home page."
+        "where": "The short status word beside a socio (Idle, Working, Paused) on the home page and on the socio's own home page. The phone app's Home and New chat say them too."
     },
     "shell.help": {
         "label": "App · Help and account menus",
@@ -905,7 +909,7 @@
     },
     "shell.home": {
         "label": "App · Home page",
-        "where": "The home page you see after signing in: its heading with counts of your socios, Spaces and chats, your socios, the apps you can open, small status widgets, recent conversations and what's new."
+        "where": "The home page you see after signing in: its heading with counts of your socios, Spaces and chats, your socios, the apps you can open, small status widgets, recent conversations and what's new. The phone app's Home says some too."
     },
     "shell.palette": {
         "label": "App · Search palette",
