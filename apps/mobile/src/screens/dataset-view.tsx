@@ -40,7 +40,7 @@ import {
     columnMoreOf,
     foldedToRead,
     calendarEntries,
-    calendarHolds,
+    calendarShows,
     calendarRange,
     type CellFormat,
     columnValue,
@@ -1019,12 +1019,10 @@ function Layout(props: {
             const { mode, day, today } = props.calendar;
             const entries = calendarEntries(page, opened, format);
             const range = calendarRange(mode, day);
-            // Days the page wasn't read for show none of its rows: while their read is on its way (or
-            // about to start: the move's reload runs after this render) they say so, never "nothing
-            // here"; once it failed, the banner says they couldn't be read.
-            const holds = calendarHolds(page, range);
-            const unread = !holds && !props.opening && props.failed;
-            const reading = !holds && !unread;
+            // Days the page wasn't read for never show its rows (`calendarShows`): the move's reload
+            // runs after this render, so until it answers they say they're being read, and a failed
+            // read leaves only its banner.
+            const shows = calendarShows(page, range, { opening: props.opening, failed: props.failed });
             return (
                 <View className="gap-3" testID="dataset-calendar">
                     <CalendarHead
@@ -1036,12 +1034,12 @@ function Layout(props: {
                         onToday={props.calendar.onToday}
                         onDay={props.calendar.onDay}
                     />
-                    {unread ? (
+                    {shows === 'unread' ? (
                         <Banner tone="info" testID="dataset-calendar-unread">
                             {say(datasets('calendar.unread'))}
                         </Banner>
                     ) : null}
-                    {reading ? (
+                    {shows === 'unread' ? null : shows === 'reading' ? (
                         <Text
                             variant="footnote"
                             tone="muted"

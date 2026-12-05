@@ -17,6 +17,7 @@ import {
     boardView,
     calendarEntries,
     calendarHolds,
+    calendarShows,
     calendarRange,
     calendarTitle,
     columnPicker,
@@ -45,6 +46,7 @@ import {
     type CalendarEntry,
     stepCalendar,
     tableView,
+    timedBox,
     timedLanes,
     weekdayName,
     toggledOption,
@@ -378,6 +380,63 @@ describe('a day’s timed entries side by side (timedLanes)', () => {
             a: { lane: 0, lanes: 2 },
             b: { lane: 1, lanes: 2 },
         });
+    });
+
+    it('draws a late entry by its lifted place, so lanes follow what shows', () => {
+        // By their minutes 23:40 and 23:55 never meet; drawn 30 minutes tall on a grid ending at
+        // midnight, both are lifted to 23:30, so they sit side by side.
+        expect(lanes([at('a', 1435, 1440), at('b', 1420, 1425)], 0)).toEqual({
+            a: { lane: 0, lanes: 1 },
+            b: { lane: 0, lanes: 1 },
+        });
+        expect(Object.fromEntries(timedLanes([at('a', 1435, 1440), at('b', 1420, 1425)], 30, 1440))).toEqual({
+            a: { lane: 0, lanes: 2 },
+            b: { lane: 1, lanes: 2 },
+        });
+    });
+});
+
+describe('where a timed entry is drawn (timedBox)', () => {
+    const grid = { firstHour: 22, hours: 2, hourHeight: 48, minHeight: 22 };
+
+    it('places an entry by its minutes from the grid’s first hour', () => {
+        expect(timedBox({ startMinute: 22 * 60 + 30, endMinute: 23 * 60 + 30 }, grid)).toEqual({ top: 24, height: 48 });
+    });
+
+    it('lifts an entry near midnight so it ends with the grid, whole and tappable', () => {
+        // 23:55–24:00: 4 points of minutes, drawn 22 tall, ending at the grid's bottom (96).
+        expect(timedBox({ startMinute: 23 * 60 + 55, endMinute: 24 * 60 }, grid)).toEqual({ top: 74, height: 22 });
+    });
+
+    it('never draws above the grid or taller than it', () => {
+        expect(timedBox({ startMinute: 22 * 60, endMinute: 22 * 60 + 1 }, grid)).toEqual({ top: 0, height: 22 });
+        expect(timedBox({ startMinute: 21 * 60, endMinute: 24 * 60 }, grid)).toEqual({ top: 0, height: 96 });
+    });
+});
+
+describe('what a calendar shows for its days (calendarShows)', () => {
+    const november = { from: '2026-11-01', to: '2026-12-12' };
+    const readFor = (from: string, to: string) => ({ range: { from, to, dateField: 'day', timeZone: 'UTC' } });
+
+    it('shows the days a page was read for, and every day for a page with no range', () => {
+        expect(calendarShows(readFor('2026-11-01', '2026-12-12'), november, { opening: false, failed: false })).toBe(
+            'days',
+        );
+        expect(calendarShows({}, november, { opening: false, failed: true })).toBe('days');
+    });
+
+    it('says the days are being read while their read is on its way or about to start', () => {
+        const before = readFor('2026-10-01', '2026-10-31');
+        expect(calendarShows(before, november, { opening: true, failed: false })).toBe('reading');
+        expect(calendarShows(before, november, { opening: false, failed: false })).toBe('reading');
+        // An error from before the move, its read under way: still reading.
+        expect(calendarShows(before, november, { opening: true, failed: true })).toBe('reading');
+    });
+
+    it('shows only the failure once the move’s read failed, never the other days’ rows as empty days', () => {
+        expect(calendarShows(readFor('2026-10-01', '2026-10-31'), november, { opening: false, failed: true })).toBe(
+            'unread',
+        );
     });
 });
 

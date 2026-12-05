@@ -658,9 +658,14 @@ export interface TimedLane {
  * other: each run of entries that overlap (one after another, `minMinutes` the least an entry
  * takes, as drawn) shares its lanes, each entry in the first lane free at its start.
  */
-export function timedLanes(entries: readonly CalendarEntry[], minMinutes = 0): Map<string, TimedLane> {
+export function timedLanes(
+    entries: readonly CalendarEntry[],
+    minMinutes = 0,
+    gridEnd = 24 * 60,
+): Map<string, TimedLane> {
     const span = (entry: CalendarEntry) => {
-        const start = entry.startMinute ?? 0;
+        // As drawn: at least `minMinutes`, lifted to end by the grid's end (`timedBox`).
+        const start = Math.max(0, Math.min(entry.startMinute ?? 0, gridEnd - minMinutes));
         return { start, end: Math.max(entry.endMinute ?? start, start + minMinutes) };
     };
     const sorted = entries
@@ -693,6 +698,42 @@ export function timedLanes(entries: readonly CalendarEntry[], minMinutes = 0): M
     }
     close();
     return placed;
+}
+
+/**
+ * Where a timed entry is drawn on a grid of `hours` hours from `firstHour`, `hourHeight` each: its
+ * minutes, at least `minHeight` tall, lifted when it would run past the grid's end (a 23:55 entry
+ * ends at midnight, whole), never above its top.
+ */
+export function timedBox(
+    entry: Pick<CalendarEntry, 'startMinute' | 'endMinute'>,
+    grid: { firstHour: number; hours: number; hourHeight: number; minHeight: number },
+): { top: number; height: number } {
+    const total = grid.hours * grid.hourHeight;
+    const start = entry.startMinute ?? 0;
+    const height = Math.min(
+        total,
+        Math.max(grid.minHeight, (((entry.endMinute ?? start) - start) / 60) * grid.hourHeight),
+    );
+    const top = ((start - grid.firstHour * 60) / 60) * grid.hourHeight;
+    return { top: Math.max(0, Math.min(top, total - height)), height };
+}
+
+/**
+ * What a calendar shows for `range`: its days once the page was read for them (`days`; a page with
+ * no `range`, the dev preview's, holds every day), "Reading these days…" while their read is on its
+ * way or about to start (`reading`), and only the failure's banner once it failed (`unread`): never
+ * another range's rows as these days', which would read as days with nothing on them.
+ */
+export function calendarShows(
+    page: Pick<ViewRowsPage, 'range'>,
+    range: { from: string; to: string },
+    read: { opening: boolean; failed: boolean },
+): 'days' | 'reading' | 'unread' {
+    if (calendarHolds(page, range)) {
+        return 'days';
+    }
+    return !read.opening && read.failed ? 'unread' : 'reading';
 }
 
 /** The entries on `day`. */

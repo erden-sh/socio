@@ -132,17 +132,7 @@ const FIXED_HEIGHTS: Record<string, readonly string[]> = {
     // A dataset table's rows (CB-469): its sticky column and the scrolled cells share one height,
     // scaled with the text size, one line a cell; and the calendar's time grid, an hour a band, an
     // entry as tall as its time (at least a line of its title, cut short).
-    'screens/dataset-layouts.tsx': [
-        'rowHeight',
-        'rowHeight',
-        'HOUR',
-        'hours.length * HOUR',
-        'HOUR',
-        `Math.max(
-                                        MIN_ENTRY,
-                                        (((entry.endMinute ?? 0) - (entry.startMinute ?? 0)) / 60) * HOUR,
-                                    )`,
-    ],
+    'screens/dataset-layouts.tsx': ['rowHeight', 'rowHeight', 'HOUR', 'hours.length * HOUR', 'HOUR', 'box.height'],
 };
 
 /** The fixed-height class names the app may write (Tailwind's h-*), each with its reason. */
