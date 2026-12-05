@@ -12,15 +12,16 @@ import {
     defaultSocioId,
     fillStarter,
     firstRun,
-    NEW_CHAT,
+    NEW_CHAT_LINE,
     newChatView,
     newChatWithLabel,
     noInferenceMessage,
     PRIVACY_LINE,
     STARTER_HINT,
     STARTERS,
+    starterLine,
 } from '../../src/shell/first-run';
-import { NO_INSTRUCTIONS } from '../../src/shell/home';
+import { NO_INSTRUCTIONS_LINE } from '../../src/shell/home';
 import { chatsQuery, shellQuery, shellRows, sociosQuery } from '../../src/shell/queries';
 import { DraftError, newChatDraft } from '../../src/sync/chat-drafts';
 import { cleanupScopeCollections, createScopeCollections, type ScopeCollections } from '../../src/sync/collections';
@@ -114,10 +115,11 @@ describe('the first run', () => {
             blurb: 'Keeps the team on track.',
             personal: false,
         });
-        expect(view!.socios[1]).toMatchObject({ name: 'Pip', personal: true, blurb: NO_INSTRUCTIONS });
+        expect(view!.socios[1]).toMatchObject({ name: 'Pip', personal: true, blurb: NO_INSTRUCTIONS_LINE });
+        expect(en(view!.socios[1]!.blurb)).toBe('Ready when you are.');
         expect(en(view!.composerLabel)).toBe('Message Sebas');
         expect(view!.privacy).toBe(PRIVACY_LINE);
-        expect(view!.privacy).toBe(
+        expect(en(view!.privacy)).toBe(
             'A personal socio and its chats belong to you. A workspace socio is shared, and so are pages in Spaces.',
         );
         // The fake server's setup says nothing about the model: no notice.
@@ -173,13 +175,13 @@ describe('no model on the first run', () => {
             ...rows,
             workspace: withInference(rows.workspace, { available: false, byoAllowed: true }),
         });
-        expect(connect?.noInference).toBe(NO_INFERENCE_MESSAGES.connect);
+        expect(en(connect?.noInference)).toBe(NO_INFERENCE_MESSAGES.connect);
         expect(connect?.canConnect).toBe(true);
         const operator = firstRun({
             ...rows,
             workspace: withInference(rows.workspace, { available: false, byoAllowed: false }),
         });
-        expect(operator?.noInference).toBe(NO_INFERENCE_MESSAGES.operator);
+        expect(en(operator?.noInference)).toBe(NO_INFERENCE_MESSAGES.operator);
         expect(operator?.canConnect).toBe(false);
         const available = firstRun({
             ...rows,
@@ -196,7 +198,7 @@ describe('no model on the first run', () => {
             ];
         });
         const workspace = withInference(rows.workspace, { available: false, byoAllowed: false });
-        expect(firstRun({ ...rows, workspace })?.noInference).toBe(NO_INFERENCE_MESSAGES.operator);
+        expect(en(firstRun({ ...rows, workspace })?.noInference)).toBe(NO_INFERENCE_MESSAGES.operator);
         expect(firstRun({ ...rows, workspace, picked: 'own' })?.noInference).toBeNull();
     });
 
@@ -281,15 +283,15 @@ describe('New chat at any time (Home, a socio row, the Chats tab)', () => {
         expect(home).toContain('onNewChat={(socioId) => navigation.dispatch(newChatAction(socioId))}');
         const parts = read('screens/home-parts.tsx');
         expect(parts).not.toContain('export function NewChatButton');
-        expect(parts).toContain('label={newChatWithLabel(socio.name)}');
+        expect(parts).toContain('label={say(newChatWithLabel(socio.name))}');
         expect(parts).toContain('testID={`socio-${socio.id}-new-chat`}');
-        expect(newChatWithLabel('Sebas')).toBe('New chat with Sebas');
+        expect(en(newChatWithLabel('Sebas'))).toBe('New chat with Sebas');
         const chats = read('screens/chats.tsx');
         // The Chats tab's bar (CB-420): Compose as a native item, an SF Symbol on iOS, starting
         // New chat with the default socio (a menu with New room while rooms are on, CB-470).
         expect(chats).toMatch(/id: 'chats-new-chat',[\s\S]*?symbol: 'square\.and\.pencil',/);
         expect(chats).toContain('navigation.dispatch(newChatAction(newChatWith));');
-        expect(NEW_CHAT).toBe('New chat');
+        expect(en(NEW_CHAT_LINE)).toBe('New chat');
     });
 });
 
@@ -311,19 +313,24 @@ describe('starter prompts on New chat (CB-359)', () => {
                 ) as { new: { starters: Record<string, string> } }
             ).new.starters,
         );
-        expect(words).toEqual([...STARTERS]);
+        expect(words).toEqual(STARTERS.map((key) => en(starterLine(key))));
         expect(read('packages/client/src/views/ChatViews.tsx')).toContain(
             "const STARTERS = ['think', 'research', 'plan']",
         );
-        expect(STARTERS).toEqual(['Help me think this through', 'Research a public page', 'Make a plan I can follow']);
+        expect(STARTERS).toEqual(['think', 'research', 'plan']);
+        expect(STARTERS.map((key) => en(starterLine(key)))).toEqual([
+            'Help me think this through',
+            'Research a public page',
+            'Make a plan I can follow',
+        ]);
     });
 
     it('show for every socio, on the first run and on New chat at any time', async () => {
         const fresh = firstRun(await seeded());
-        expect(fresh?.starters).toEqual(STARTERS.map((text) => ({ text, enabled: true })));
+        expect(fresh?.starters).toEqual(STARTERS.map((key) => ({ key, line: starterLine(key), enabled: true })));
         for (const picked of ['sebas', 'mine']) {
             const view = newChatView({ dots: DOTS, state: STATE, workspace: WORKSPACE, picked });
-            expect(view?.starters.map((starter) => starter.text)).toEqual([...STARTERS]);
+            expect(view?.starters.map((starter) => starter.key)).toEqual([...STARTERS]);
         }
     });
 
@@ -333,7 +340,7 @@ describe('starter prompts on New chat (CB-359)', () => {
             ...rows,
             workspace: withInference(rows.workspace, { available: false, byoAllowed: true }),
         });
-        expect(none?.noInference).toBe(NO_INFERENCE_MESSAGES.connect);
+        expect(en(none?.noInference)).toBe(NO_INFERENCE_MESSAGES.connect);
         expect(none?.starters.every((starter) => !starter.enabled)).toBe(true);
         const some = firstRun({
             ...rows,
@@ -345,9 +352,9 @@ describe('starter prompts on New chat (CB-359)', () => {
     it("fill the socio's new-chat box with exactly the starter, in place of what was there, and send nothing", () => {
         const box = new Map<string, string>([[newChatDraft('sebas'), 'half a thought']]);
         const drafts = { write: (scope: string, text: string) => void box.set(scope, text) };
-        expect(fillStarter(drafts, 'sebas', STARTERS[1])).toBe(true);
+        expect(fillStarter(drafts, 'sebas', en(starterLine('research')))).toBe(true);
         expect(box.get(newChatDraft('sebas'))).toBe('Research a public page');
-        expect(fillStarter(drafts, 'mine', STARTERS[2])).toBe(true);
+        expect(fillStarter(drafts, 'mine', en(starterLine('plan')))).toBe(true);
         expect(box.get(newChatDraft('mine'))).toBe('Make a plan I can follow');
         expect(box.get(newChatDraft('sebas'))).toBe('Research a public page');
         // A locked draft (a newer build's) keeps what it holds; anything else still throws.
@@ -359,7 +366,7 @@ describe('starter prompts on New chat (CB-359)', () => {
                     },
                 },
                 'sebas',
-                STARTERS[0],
+                'Help me think this through',
             ),
         ).toBe(false);
         expect(() =>
@@ -370,7 +377,7 @@ describe('starter prompts on New chat (CB-359)', () => {
                     },
                 },
                 'sebas',
-                STARTERS[0],
+                'Help me think this through',
             ),
         ).toThrow('closed');
     });
@@ -381,10 +388,11 @@ describe('starter prompts on New chat (CB-359)', () => {
             screen.indexOf('function StarterPrompts('),
             screen.indexOf('/** How long the new chat waits'),
         );
-        expect(body).toContain('onPress={() => fillStarter(drafts, socioId, starter.text)}');
+        // The box gets the starter's words in the app's language, as the web's `setPrompt(t(...))`.
+        expect(body).toContain('onPress={() => fillStarter(drafts, socioId, say(starter.line))}');
         expect(body).not.toContain('enqueueNewChat');
-        expect(body).toContain('accessibilityLabel={starter.text}');
-        expect(body).toContain('accessibilityHint={STARTER_HINT}');
+        expect(body).toContain('accessibilityLabel={say(starter.line)}');
+        expect(body).toContain('accessibilityHint={say(STARTER_HINT)}');
         expect(body).toContain('disabled={!starter.enabled}');
         expect(body).toMatch(/useKeyboardState\(\(state\) => state\.isVisible\)[\s\S]*if \(keyboard/);
         // Outlined neutral cards, as the web's outline buttons, not filled mint ones.
@@ -393,7 +401,7 @@ describe('starter prompts on New chat (CB-359)', () => {
         expect(body).toMatch(/className=\{cx\(\s*'[^']*\bborder border-border\b[^']*'/);
         expect(body).toContain('<Text variant="footnote" tone="muted"');
         expect(body).toContain('<AppSymbol name="arrow-up-right" size={12} color="muted-foreground" />');
-        expect(STARTER_HINT).toBe('Puts this in the message box');
+        expect(en(STARTER_HINT)).toBe('Puts this in the message box');
         // Just above the composer, as the web's are, with only the model picker between,
         // which takes their place while its list is open.
         // The composer (the picker, then the box) is laid out once: in the scroll view right after

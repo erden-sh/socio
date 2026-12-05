@@ -2,8 +2,10 @@ import { useNavigation } from '@react-navigation/native';
 
 import { formatTokens } from '@socio/shared/token-count';
 
+import { useSay } from '../i18n/use-t';
 import { routeInVariant } from '../navigation/routes';
 import { BUILD_VARIANT } from '../platform/variant';
+import { DIAGNOSTICS } from '../shell/home';
 import type { ToneName } from '../theme/theme';
 import { Button, Screen, Text, ToneTile } from '../ui';
 import type { SymbolName } from '../ui/symbols';
@@ -35,6 +37,7 @@ export function Placeholder(props: {
     diagnostics?: boolean;
 }) {
     const navigation = useNavigation();
+    const say = useSay();
     return (
         <Screen testID={props.testID} centered>
             <ToneTile tone={props.tone} icon={props.icon} />
@@ -52,7 +55,7 @@ export function Placeholder(props: {
             {props.diagnostics === true && HAS_DIAGNOSTICS ? (
                 <Button
                     variant="ghost"
-                    label="Diagnostics"
+                    label={say(DIAGNOSTICS)}
                     icon="stethoscope"
                     onPress={() => navigation.navigate('Diagnostics')}
                     testID="open-diagnostics"

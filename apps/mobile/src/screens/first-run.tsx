@@ -21,9 +21,14 @@ import { tabRootPadsBottom } from '../navigation/tab-bar-inset';
 import { chatAction } from '../navigation/tabs';
 import { randomId } from '../platform/crypto';
 import {
+    chosenHeading,
     fillStarter,
     firstRun,
     type FirstRunView,
+    PICKER_HINT,
+    pickerLabel,
+    pickerRowLabel,
+    pickerSubtitle,
     STARTER_HINT,
     type StarterPrompt,
     STARTERS_LABEL,
@@ -107,6 +112,7 @@ export function FirstRun(props: {
     testID?: string;
 }) {
     const { view } = props;
+    const say = useSay();
     const [open, setOpen] = useState(false);
     const [modelsOpen, setModelsOpen] = useState(false);
     // The choice holds for the socio it was made with; another socio starts on its default.
@@ -147,8 +153,8 @@ export function FirstRun(props: {
                     <Pressable
                         testID="socio-picker"
                         accessibilityRole="button"
-                        accessibilityLabel={`Socio: ${chosen.name}`}
-                        accessibilityHint="Chooses who the new chat is with"
+                        accessibilityLabel={say(pickerLabel(chosen.name))}
+                        accessibilityHint={say(PICKER_HINT)}
                         accessibilityState={{ expanded: open }}
                         onPress={() => setOpen(!open)}
                         className="min-h-11 min-w-0 flex-row items-center gap-1.5 rounded-md px-2 active:bg-accent"
@@ -170,9 +176,9 @@ export function FirstRun(props: {
                             testID={`pick-socio-${socio.id}`}
                             leading={<SocioAvatar character={socio.character} />}
                             title={socio.name}
-                            subtitle={socio.personal ? `Personal · ${socio.blurb}` : socio.blurb}
+                            subtitle={say(pickerSubtitle(socio))}
                             trailing={socio.id === chosen.id ? <AppSymbol name="check" color="foreground" /> : null}
-                            accessibilityLabel={`${socio.name}${socio.personal ? ', Personal' : ''}${socio.id === chosen.id ? ', chosen' : ''}`}
+                            accessibilityLabel={say(pickerRowLabel(socio, socio.id === chosen.id))}
                             onPress={() => {
                                 props.pick(socio.id);
                                 setOpen(false);
@@ -184,20 +190,20 @@ export function FirstRun(props: {
             <View className="items-center gap-2" testID="first-run-socio">
                 <SocioAvatar character={chosen.character} />
                 <Text accessibilityRole="header" variant="headline">
-                    {chosen.personal ? `${chosen.name} · Personal` : chosen.name}
+                    {say(chosenHeading(chosen))}
                 </Text>
                 <Text variant="subheadline" tone="muted" className="text-center" numberOfLines={3}>
-                    {chosen.blurb}
+                    {say(chosen.blurb)}
                 </Text>
             </View>
             {view.noInference === null ? null : (
                 <Banner tone="warning" testID="no-inference">
-                    {view.noInference}
+                    {say(view.noInference)}
                 </Banner>
             )}
             <View className="grow" />
             <Text variant="footnote" tone="muted" className="text-center" testID="privacy-line">
-                {view.privacy}
+                {say(view.privacy)}
             </Text>
             {modelsOpen ? null : <StarterPrompts socioId={chosen.id} starters={view.starters} />}
             {pinned ? null : composer}
@@ -269,28 +275,34 @@ function PinnedComposer({ children }: { children: ReactNode }) {
 function StarterPrompts({ socioId, starters }: { socioId: string; starters: readonly StarterPrompt[] }) {
     const { drafts } = useWorkspaceScope();
     const keyboard = useKeyboardState((state) => state.isVisible);
+    const say = useSay();
     if (keyboard || starters.length === 0) {
         return null;
     }
     return (
-        <View accessibilityLabel={STARTERS_LABEL} accessibilityRole="list" className="gap-2" testID="new-chat-starters">
+        <View
+            accessibilityLabel={say(STARTERS_LABEL)}
+            accessibilityRole="list"
+            className="gap-2"
+            testID="new-chat-starters"
+        >
             {starters.map((starter, index) => (
                 <Pressable
-                    key={starter.text}
+                    key={starter.key}
                     testID={`starter-${index}`}
                     accessibilityRole="button"
-                    accessibilityLabel={starter.text}
-                    accessibilityHint={STARTER_HINT}
+                    accessibilityLabel={say(starter.line)}
+                    accessibilityHint={say(STARTER_HINT)}
                     accessibilityState={{ disabled: !starter.enabled }}
                     disabled={!starter.enabled}
-                    onPress={() => fillStarter(drafts, socioId, starter.text)}
+                    onPress={() => fillStarter(drafts, socioId, say(starter.line))}
                     className={cx(
                         'min-h-11 flex-row items-center gap-2 rounded-lg border border-border px-3.5 py-2.5 active:bg-accent',
                         !starter.enabled && 'opacity-50',
                     )}
                 >
                     <Text variant="footnote" tone="muted" className="min-w-0 flex-1">
-                        {starter.text}
+                        {say(starter.line)}
                     </Text>
                     <AppSymbol name="arrow-up-right" size={12} color="muted-foreground" />
                 </Pressable>

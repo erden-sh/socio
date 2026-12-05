@@ -5,6 +5,7 @@ import type { Role } from '@socio/shared/types';
 
 import { LEAVE_CHECK_FAILED } from '../data/leave-workspace';
 import type { WorkspaceRow } from '../data/registry';
+import { home, issueSlots, shell, webShell, type Words } from '../i18n/words';
 import { OUTBOX_COPY } from '../sync/outbox';
 import type { ShellState, ShellWorkspace } from '../sync/shell';
 
@@ -337,10 +338,12 @@ export const ACCOUNT_LINKS: readonly AccountLink[] = [
 /** Home's ⋯ menu, the web's phone header menu (shell/AppHeader.tsx): what each row does. */
 export type HomeMenuName = 'report-issue' | 'pause-all' | 'resume-all';
 
-export const REPORT_ISSUE = 'Report issue';
-export const PAUSE_ALL = 'Pause all socios';
-export const RESUME_ALL = 'Resume all socios';
-export const HOME_MENU_LABEL = 'More actions';
+// Home's ⋯ says lines (words.ts): the web's Report issue and Pause and Resume all socios, and
+// `app.home` keys for the rest.
+export const REPORT_ISSUE = issueSlots('report');
+export const PAUSE_ALL = webShell('header.pause');
+export const RESUME_ALL = webShell('header.resume');
+export const HOME_MENU_LABEL = home('bar.menu');
 
 /**
  * Home's ⋯ menu: Report issue, then for an admin Pause all socios, or Resume
@@ -350,7 +353,7 @@ export const HOME_MENU_LABEL = 'More actions';
 export function homeMenu(
     role: Role | null | undefined,
     paused: boolean,
-): readonly { readonly name: HomeMenuName; readonly label: string; readonly destructive?: boolean }[] {
+): readonly { readonly name: HomeMenuName; readonly label: Words; readonly destructive?: boolean }[] {
     // An older server may still send the retired `operator` role (CB-390).
     const admin = normalizeRole(role) === 'admin';
     return [
@@ -366,18 +369,18 @@ export function homeMenu(
 }
 
 /** The question before pausing every socio. Cancel is the default; resuming asks nothing (the web asks neither). */
-export const PAUSE_QUESTION: SignOutQuestion = {
-    title: 'Pause all socios?',
-    message: 'Active compute stops and scheduled tasks wait until an admin resumes them.',
-    confirm: 'Pause all',
-    cancel: 'Cancel',
+export const PAUSE_QUESTION: { readonly [Part in keyof SignOutQuestion]: Words } = {
+    title: home('pause.title'),
+    message: home('pause.message'),
+    confirm: home('pause.confirm'),
+    cancel: shell('actions.cancel'),
 };
 
 /** The workspace's settings, where `paused` lives (the web's `PATCH /api/settings`, admins only). */
 export const SETTINGS_PATH = '/api/settings';
 
 /** Said when the server didn't take a pause or a resume. */
-export const PAUSE_FAILED = 'Couldn’t change that. Check your connection and try again.';
+export const PAUSE_FAILED = home('pause.failed');
 
 /**
  * Pauses (or resumes) every socio, as the web's header does: `PATCH
