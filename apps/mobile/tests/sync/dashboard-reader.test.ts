@@ -982,4 +982,33 @@ describe('review fixes (CB-452)', () => {
         expect(rows.get(key('everyday', 'db1'))?.dashboard.state?.open).toEqual({ by_region: ['East'] });
         reader.close();
     });
+
+    it('applies nothing of a definition read begun before a refusal cleared the dashboard', async () => {
+        const fake = fakeSource();
+        const { copies, rows, key } = memoryCopies();
+        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: 'everyday' });
+        await reader.open();
+        // A refresh's read waits; meanwhile a row's detail is refused for the dashboard.
+        let answerRead = () => {};
+        const read = fake.source.read;
+        fake.source.read = async (id, _tag) => {
+            await new Promise<void>((resolve) => {
+                answerRead = resolve;
+            });
+            return read(id, null);
+        };
+        fake.source.detail = async () => {
+            throw new DashboardSourceError('refused', 'no', 403, DASHBOARD_ROUTE_CODES.forbidden);
+        };
+        const refreshing = reader.refresh();
+        reader.toggleRow('by_region', 'West');
+        await vi.waitFor(() => expect(reader.state().refused?.code).toBe(DASHBOARD_ROUTE_CODES.forbidden));
+        fake.offline(true);
+        answerRead();
+        await refreshing;
+        expect(reader.state().dashboard).toBeNull();
+        expect(reader.state().refused?.code).toBe(DASHBOARD_ROUTE_CODES.forbidden);
+        expect(rows.has(key('everyday', 'db1'))).toBe(false);
+        reader.close();
+    });
 });

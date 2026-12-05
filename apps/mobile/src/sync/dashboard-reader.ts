@@ -243,12 +243,30 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         copies !== null &&
         ((where !== undefined && copies.droppedSince(where, since)) ||
             (spaceId !== undefined && copies.droppedSince(spaceId, since)));
+    /** Changes as the dashboard is lost (`forget`): a read or write begun before it applies nothing. */
+    let generation = 0;
+
+    /**
+     * Whether the dashboard was lost since `gen`. A copy written meanwhile may have landed after the
+     * loss dropped it, so it goes again.
+     */
+    async function lostSince(gen: number) {
+        if (gen === generation) {
+            return false;
+        }
+        if (copies !== null && spaceId !== undefined) {
+            await copies.drop(spaceId, id).catch(onError);
+        }
+        return true;
+    }
+
     /** Versions a detail answered that the definition was read again for. */
     const refreshedFor = new Set<number>();
 
     /** The dashboard is no longer the person's: nothing of it shows, and answers in flight are dropped. */
     function forget(refused: DashboardSourceError) {
         stored = null;
+        generation += 1;
         runs += 1;
         detailReads.clear();
         set({ ...EMPTY, opening: false, refused });
@@ -358,9 +376,11 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
     /** Reads the definition with the stored ETag. Returns whether it changed. */
     async function readDefinition(): Promise<'changed' | 'unchanged' | 'failed'> {
         const since = mark();
+        const gen = generation;
         try {
             const read = await source.read(id, stored?.tag ?? null);
-            if (closed) {
+            // Lost meanwhile (a refused run or detail): an answer to a read begun before applies nothing.
+            if (closed || gen !== generation) {
                 return 'failed';
             }
             if (droppedSince(since, read.status === 'fresh' ? read.response.dashboard.spaceId : undefined)) {
@@ -389,6 +409,9 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                     forget(spaceLost());
                     return 'failed';
                 }
+                if (closed || (await lostSince(gen))) {
+                    return 'failed';
+                }
                 show(read.response, run, 'server');
                 set({ error: null, refused: null });
                 return 'changed';
@@ -396,6 +419,9 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             return 'failed';
         } catch (error) {
             const failed = asError(error);
+            if (closed || gen !== generation) {
+                return 'failed';
+            }
             if (lost(failed)) {
                 await lose(failed);
             } else {
@@ -414,6 +440,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         const params = valuesFor(def, dashboard);
         const n = ++runs;
         const since = mark();
+        const gen = generation;
         set({ running: true, asked: sameValues(state.params, params) ? null : params });
         try {
             const answer = await source.run(id, { params: sentParams(params), ...(fresh ? { fresh: true } : {}) });
@@ -455,6 +482,9 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                 };
                 if (!(await keep(next, since)) || droppedSince(since)) {
                     forget(spaceLost());
+                    return;
+                }
+                if (await lostSince(gen)) {
                     return;
                 }
             }
@@ -619,13 +649,15 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                 open: Object.fromEntries(Object.entries(state.open).map(([block, rows]) => [block, [...rows]])),
             },
         };
-        void keep({ ...stored, dashboard, storedAt: now() }, mark());
+        const gen = generation;
+        void keep({ ...stored, dashboard, storedAt: now() }, mark()).then(() => lostSince(gen));
     }
 
     async function openNow() {
         const since = mark();
+        const gen = generation;
         const copy = await readStored();
-        if (closed) {
+        if (closed || gen !== generation) {
             return;
         }
         if (copy !== null && droppedSince(since, copy.dashboard.dashboard.spaceId)) {
