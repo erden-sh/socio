@@ -1,38 +1,246 @@
-# After dataset-views.yaml, workspace A still up (CB-469 wave A): the phone
-# draws the table layout only, so the dataset's list marks Ada's board "By
-# room" as one that opens on the web, and opening it shows "Open this view on
-# the web" with its button, not an error and no rows. Back on the list, the
-# shared table view opens as before, where dataset-views-revoked.yaml goes on.
+# After dataset-views.yaml, workspace A still up (CB-469 waves A and B): the
+# phone draws Ada's list "All bookings" and board "By room", and opens her
+# gallery on the web.
+# - The list: a line per booking with its title and fields; a tap opens the
+#   row's sheet, as the table's does.
+# - The board: the room chips (West hidden, under "Hidden columns"), North's
+#   first 50 of 60 cards, then its last 10 by Load more (or the scroll's own
+#   read near the end); the hidden West reads its own cards when chosen.
+# - Move to…: a card's long-press, then the sheet of the other rooms; South
+#   takes the card. Ada then moves North's top card to East on the web
+#   (`/web/dataset-board-move`), so the phone's Move to of it from North meets
+#   the cell conflict, asked in the system's alert: Take theirs.
+# - The gallery opens on the web: the headline, one line and the button, with
+#   no Views and no Filter and sort in the bar.
+# Back on the list, the shared table view opens as before, where
+# dataset-views-revoked.yaml goes on.
 appId: ${APP_ID}
 name: dataset-views-board
 ---
 - runFlow: common/back.yaml
 - extendedWaitUntil:
     visible:
+      text: '.*All bookings.*'
+    timeout: 30000
+# The gallery's row says it opens on the web; the list's and the board's don't (`viewRowSubtitle`'s tests).
+- assertVisible:
+    text: '.*Opens on the web.*'
+- takeScreenshot: dataset-views-board-views
+# The list.
+- tapOn:
+    text: '.*All bookings.*'
+- extendedWaitUntil:
+    visible:
+      id: dataset-list
+    timeout: 30000
+- assertNotVisible:
+    id: dataset-view-unavailable
+- assertVisible:
+    text: ".*'s booking [0-9]+.*"
+- takeScreenshot: dataset-views-list
+- tapOn:
+    text: ".*'s booking [0-9]+"
+    index: 0
+- extendedWaitUntil:
+    visible:
+      id: dataset-record-title-edit
+    timeout: 10000
+- takeScreenshot: dataset-views-list-row
+- runFlow: common/close-sheet.yaml
+- runFlow: common/back.yaml
+# The board.
+- extendedWaitUntil:
+    visible:
       text: '.*By room.*'
     timeout: 30000
-# The view's row says it (iOS reads the row by its own label, so only Android's text is checked).
-- runFlow:
-    when:
-      platform: Android
-    commands:
-      - assertVisible:
-          text: '.*Opens on the web.*'
-- takeScreenshot: dataset-views-board-list
 - tapOn:
     text: '.*By room.*'
+- extendedWaitUntil:
+    visible:
+      id: dataset-board
+    timeout: 30000
+- assertVisible:
+    id: dataset-board-chip-North
+- assertNotVisible:
+    id: dataset-view-footer
+- takeScreenshot: dataset-views-board
+# The hidden West is at the chips' end, under "Hidden columns".
+- repeat:
+    while:
+      notVisible:
+        id: dataset-board-chip-West
+    times: 5
+    commands:
+      - swipe:
+          from:
+            id: dataset-board-columns
+          direction: LEFT
+- assertVisible:
+    id: dataset-board-hidden
+- takeScreenshot: dataset-views-board-chips
+# Back to North.
+- repeat:
+    while:
+      notVisible:
+        id: dataset-board-chip-North
+    times: 5
+    commands:
+      - swipe:
+          from:
+            id: dataset-board-columns
+          direction: RIGHT
+# North's next cards: by Load more, or by the scroll's own read near the end (its footer, "50 of 60
+# cards", may come and go between two swipes). Past 60 cards, the end has no footer.
+- repeat:
+    times: 30
+    commands:
+      - swipe:
+          start: 50%, 85%
+          end: 50%, 20%
+          duration: 250
+- runFlow:
+    when:
+      visible:
+        id: dataset-board-more
+    commands:
+      - takeScreenshot: dataset-views-board-load-more
+      - tapOn:
+          id: dataset-board-more
+- extendedWaitUntil:
+    notVisible:
+      id: dataset-board-footer
+    timeout: 15000
+- takeScreenshot: dataset-views-board-end
+- repeat:
+    times: 40
+    while:
+      notVisible:
+        id: dataset-board-columns
+    commands:
+      - swipe:
+          start: 50%, 25%
+          end: 50%, 85%
+          duration: 250
+# The hidden column reads its own cards.
+- repeat:
+    while:
+      notVisible:
+        id: dataset-board-chip-West
+    times: 5
+    commands:
+      - swipe:
+          from:
+            id: dataset-board-columns
+          direction: LEFT
+- tapOn:
+    id: dataset-board-chip-West
+- extendedWaitUntil:
+    visible:
+      id: dataset-board-cards
+    timeout: 15000
+- assertNotVisible:
+    id: dataset-board-cards-empty
+- takeScreenshot: dataset-views-board-hidden
+- repeat:
+    while:
+      notVisible:
+        id: dataset-board-chip-North
+    times: 5
+    commands:
+      - swipe:
+          from:
+            id: dataset-board-columns
+          direction: RIGHT
+- tapOn:
+    id: dataset-board-chip-North
+- extendedWaitUntil:
+    visible:
+      id: dataset-board-cards
+    timeout: 15000
+# Move to…: the long-press menu, then the sheet of the other rooms.
+- longPressOn:
+    text: ".*'s booking [0-9]+"
+    index: 0
+- tapOn: 'Move to…'
+- extendedWaitUntil:
+    visible:
+      id: dataset-board-move-columns
+    timeout: 10000
+- assertVisible:
+    id: dataset-board-move-South
+- assertNotVisible:
+    id: dataset-board-move-North
+- takeScreenshot: dataset-views-board-move
+- tapOn:
+    id: dataset-board-move-South
+- extendedWaitUntil:
+    visible:
+      text: 'South, 61 cards'
+    timeout: 15000
+- assertVisible: 'North, 59 cards'
+- takeScreenshot: dataset-views-board-moved
+# Ada moves North's top card to East on the web: the phone's Move to of it from North conflicts.
+- runScript:
+    file: common/web.js
+    env:
+      METHOD: POST
+      ROUTE: /web/dataset-board-move
+- longPressOn:
+    text: ".*'s booking [0-9]+"
+    index: 0
+- tapOn: 'Move to…'
+- extendedWaitUntil:
+    visible:
+      id: dataset-board-move-South
+    timeout: 10000
+- tapOn:
+    id: dataset-board-move-South
+- extendedWaitUntil:
+    visible:
+      text: 'Room changed elsewhere'
+    timeout: 15000
+- takeScreenshot: dataset-views-board-conflict
+- tapOn: 'Take theirs'
+- extendedWaitUntil:
+    visible:
+      text: 'East, 61 cards'
+    timeout: 15000
+- assertVisible: 'North, 58 cards'
+- runFlow: common/back.yaml
+# The gallery opens on the web.
+- extendedWaitUntil:
+    visible:
+      text: '.*Gallery.*'
+    timeout: 30000
+- tapOn:
+    text: '.*Gallery.*'
 - extendedWaitUntil:
     visible:
       id: dataset-view-unavailable
     timeout: 30000
 - assertVisible: 'Open this view on the web'
+- assertVisible: 'The phone doesn’t show gallery views yet.'
+- assertNotVisible:
+    text: '.*It opens on the web.*'
 - assertVisible:
     id: dataset-view-open-web
 - assertNotVisible:
     id: dataset-view-error
-- assertNotVisible:
-    id: dataset-table
-- takeScreenshot: dataset-views-board-web
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - assertNotVisible:
+          id: dataset-options
+      - assertNotVisible:
+          id: dataset-views
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - assertNotVisible: 'Filter and sort'
+      - assertNotVisible: 'Views'
+- takeScreenshot: dataset-views-gallery-web
 - runFlow: common/back.yaml
 - extendedWaitUntil:
     visible:

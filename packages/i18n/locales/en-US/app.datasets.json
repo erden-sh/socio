@@ -1,0 +1,37 @@
+{
+    "web": {
+        "headline": "Open this view on the web",
+        "open": "Open on the web",
+        "analytical": "Analytical tables open on the web for now.",
+        "server": "This server doesn’t send this view to the phone yet.",
+        "calendar": "The phone doesn’t show calendar views yet.",
+        "gallery": "The phone doesn’t show gallery views yet.",
+        "other": "The phone doesn’t show this kind of view yet."
+    },
+    "rows": {
+        "empty": "No rows match this view.",
+        "opens": "Opens the row",
+        "expand": "Show every field",
+        "collapse": "Show fewer fields"
+    },
+    "board": {
+        "columns": "Columns",
+        "hidden-columns": "Hidden columns",
+        "column_one": "{{column}}, {{count, number}} card",
+        "column_other": "{{column}}, {{count, number}} cards",
+        "column-hidden_one": "{{column}}, {{count, number}} card, hidden",
+        "column-hidden_other": "{{column}}, {{count, number}} cards, hidden",
+        "empty": "No cards.",
+        "shown_one": "{{shown, number}} of {{count, number}} card",
+        "shown_other": "{{shown, number}} of {{count, number}} cards",
+        "load-more": "Load more",
+        "loading": "Loading…",
+        "failed": "Couldn’t load more cards.",
+        "try-again": "Try again",
+        "truncated": "Some of this column’s cards couldn’t be read here. Open the view on the web to see them all.",
+        "move": "Move to…",
+        "move-title": "Move to",
+        "move-card": "Move {{card}} to another column",
+        "move-none": "This board has no other column to move it to."
+    }
+}

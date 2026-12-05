@@ -66,6 +66,17 @@ export function chat(key: string, values?: Words['values']): Words {
     return values === undefined ? { key: `${CHAT}:${key}` } : { key: `${CHAT}:${key}`, values };
 }
 
+/**
+ * The app's dataset views' namespace: a view's list and board layouts, the board's Move to sheet and
+ * a view that opens on the web.
+ */
+export const DATASETS = 'app.datasets';
+
+/** A dataset view line: `key` in DATASETS. */
+export function datasets(key: string, values?: Words['values']): Words {
+    return values === undefined ? { key: `${DATASETS}:${key}` } : { key: `${DATASETS}:${key}`, values };
+}
+
 /** A `t`, as the hook gives it (or an instance's, in tests). */
 export type Translate = (key: string, options?: Record<string, unknown>) => string;
 

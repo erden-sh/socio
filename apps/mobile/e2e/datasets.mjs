@@ -5,6 +5,8 @@
 // of a table view and a shared view sorted by amount (an analytical table
 // needs a service plugin, so the unit tests cover those). The `dataset-views` and
 // `datasets-in-spaces` flags go on for every workspace (an internal deployment).
+// Ada also shares a list ("All bookings"), a board by room ("By room", its West
+// column hidden) and a gallery ("Gallery", which the phone opens on the web).
 // The control port then plays Ada on the web (`datasetControl`): saving the
 // shared view (so the phone's own save meets a 409 view_conflict) and changing
 // rows (so a reopen's reconcile has stamps to compare).
@@ -18,8 +20,14 @@ export const BOOKING_ROWS = 240;
 export const DATASET_NAME = 'Room bookings';
 export const BOOKINGS_TABLE = 'bookings';
 export const SHARED_VIEW = 'Largest first';
-/** A board of the bookings by room: a layout the phone opens on the web (CB-469 wave A). */
+/** A board of the bookings by room, West hidden: 60 cards a room, so each column has a second page (CB-469 wave B). */
 export const BOARD_VIEW = 'By room';
+/** A list of the bookings by title (CB-469 wave B). */
+export const LIST_VIEW = 'All bookings';
+/** A gallery: a layout the phone still opens on the web. */
+export const GALLERY_VIEW = 'Gallery';
+/** The board's hidden column. */
+export const HIDDEN_ROOM = 'West';
 
 const ROOMS = ['North', 'South', 'East', 'West'];
 const PEOPLE = ['Ada', 'Ben', 'Cy', 'Dee', 'Eve'];
@@ -162,7 +170,7 @@ export async function seedDatasets(server, ada, say) {
                 layout: 'board',
                 query: { sort: [{ field: 'amount', dir: 'desc' }] },
                 fields: [{ field: 'title' }, { field: 'room' }, { field: 'amount' }],
-                options: { groupField: 'room' },
+                options: { groupField: 'room', columns: [{ value: HIDDEN_ROOM, hidden: true }] },
                 visibility: 'dataset',
             },
         })
@@ -170,10 +178,47 @@ export async function seedDatasets(server, ada, say) {
     if (typeof board?.view?.id !== 'string') {
         throw new Error(`${server.letter}: the board view wasn't saved: ${JSON.stringify(board)}`);
     }
-    say(
-        `${server.letter}: dataset "${DATASET_NAME}" in "${server.space}" with ${rows.length} bookings; views "${SHARED_VIEW}" (${made.view.id}), "${BOARD_VIEW}" (${board.view.id})`,
+    /** @param {string} name @param {string} layout @param {Record<string, unknown>} options @param {unknown} query */
+    const share = async (name, layout, options, query) => {
+        const saved = await (
+            await ada('POST', views, {
+                schema: 1,
+                definition: {
+                    schema: 1,
+                    dataset: dataset.id,
+                    table: BOOKINGS_TABLE,
+                    name,
+                    layout,
+                    query,
+                    fields: [{ field: 'title' }, { field: 'room' }, { field: 'amount' }, { field: 'day' }],
+                    options,
+                    visibility: 'dataset',
+                },
+            })
+        ).json();
+        if (typeof saved?.view?.id !== 'string') {
+            throw new Error(`${server.letter}: the ${layout} view wasn't saved: ${JSON.stringify(saved)}`);
+        }
+        return saved.view.id;
+    };
+    const listViewId = await share(
+        LIST_VIEW,
+        'list',
+        { titleField: 'title' },
+        { sort: [{ field: 'title', dir: 'asc' }] },
     );
-    return { datasetId: dataset.id, viewId: made.view.id, boardViewId: board.view.id, token };
+    const galleryViewId = await share(GALLERY_VIEW, 'gallery', { titleField: 'title' }, {});
+    say(
+        `${server.letter}: dataset "${DATASET_NAME}" in "${server.space}" with ${rows.length} bookings; views "${SHARED_VIEW}" (${made.view.id}), "${BOARD_VIEW}" (${board.view.id}), "${LIST_VIEW}" (${listViewId}), "${GALLERY_VIEW}" (${galleryViewId})`,
+    );
+    return {
+        datasetId: dataset.id,
+        viewId: made.view.id,
+        boardViewId: board.view.id,
+        listViewId,
+        galleryViewId,
+        token,
+    };
 }
 
 /**
@@ -182,9 +227,11 @@ export async function seedDatasets(server, ada, say) {
  * phone's save from the version before is a 409 view_conflict);
  * `POST /web/dataset-rows?count=3` changes that many bookings' amounts (new stamps for a reconcile);
  * `POST /web/dataset-delete` deletes the dataset (the phone loses it: 404 dataset_not_found);
+ * `POST /web/dataset-board-move` moves the top card of the board's first column (North) to East
+ * (a cell edit, so the phone's Move to of that card from North meets a 409 cell_conflict);
  * `GET /web/dataset` the dataset's ids.
  * @param {{ port: number }} server
- * @param {{ datasetId: string, viewId: string, boardViewId: string, token: string }} seeded
+ * @param {{ datasetId: string, viewId: string, boardViewId: string, listViewId: string, galleryViewId: string, token: string }} seeded
  * @param {(method: string, path: string, body?: unknown) => Promise<{ status: number, body: any }>} web webSession's caller
  */
 export function datasetControl(server, seeded, web) {
@@ -218,6 +265,25 @@ export function datasetControl(server, seeded, web) {
                 const rows = bookingRows(count).map((row) => ({ ...row, amount: row.amount + round * 1000 }));
                 await data('POST', `${base}/rows`, { rows, key: ['id'] });
                 return { changed: rows.map((row) => row.id) };
+            }
+            case 'POST /web/dataset-board-move': {
+                // Ada moves the card the phone's board shows first (North's top card, by amount) to East.
+                const views = `${base}/views/${encodeURIComponent(seeded.boardViewId)}`;
+                const read = await web('POST', `${views}/rows`, { schema: 1, group: 'North', limit: 1 });
+                const card = read.body?.rows?.[0];
+                if (read.status !== 200 || card === undefined) {
+                    throw new Error(`Reading the board's North column answered ${read.status}.`);
+                }
+                const moved = await web('PATCH', `${base}/rows/${encodeURIComponent(card.key)}`, {
+                    schema: 1,
+                    field: 'room',
+                    from: 'North',
+                    to: 'East',
+                });
+                if (moved.status !== 200) {
+                    throw new Error(`Moving the card answered ${moved.status}: ${JSON.stringify(moved.body)}`);
+                }
+                return { key: card.key, title: card.values.title, room: 'East' };
             }
             case 'POST /web/dataset-delete': {
                 // Ada deletes the dataset on the web: every read of it answers 404 dataset_not_found.

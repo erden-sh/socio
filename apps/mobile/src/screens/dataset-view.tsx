@@ -1,6 +1,6 @@
 import { type StaticScreenProps, useNavigation } from '@react-navigation/native';
 import { useEffect, useRef, useState } from 'react';
-import { Alert, View } from 'react-native';
+import { Alert, Pressable, View } from 'react-native';
 
 import {
     type RowWritten,
@@ -13,10 +13,13 @@ import {
     type WriteCell,
 } from '@socio/shared/dataset-views/contract';
 import type { CalendarMode, ViewDefinition, ViewLayout } from '@socio/shared/dataset-views/definition';
+import { canEditField } from '@socio/shared/dataset-views/fallback';
 import { cellItems, formatCell } from '@socio/shared/dataset-views/format';
 import { MODULE_IDS } from '@socio/shared/modules';
 
 import type { PickSource } from '../chat/attachment-tray';
+import { useSay } from '../i18n/use-t';
+import { datasets } from '../i18n/words';
 import { useHasWorkspaceScope } from '../live';
 import { useNativeBar } from '../navigation/native-bar';
 import { datasetFieldsAction, datasetNewRowAction } from '../navigation/tabs';
@@ -32,7 +35,10 @@ import {
     unavailableCopy,
 } from '../shell/dataset-reads';
 import {
+    type BoardColumnView,
     boardView,
+    columnMoreOf,
+    foldedToRead,
     calendarEntries,
     calendarRange,
     type CellFormat,
@@ -43,6 +49,7 @@ import {
     moveTargets,
     openView,
     phoneCalendarOpening,
+    recordRowOf,
     recordView,
     rowCard,
     stepCalendar,
@@ -62,7 +69,8 @@ import {
 import { moduleEntry } from '../shell/modules';
 import type { ViewReadState } from '../sync/view-reader';
 import { type Refused, type TableRef, type ViewSource, ViewSourceError } from '../sync/view-source';
-import { Banner, Button, Screen, Text, usePullToRefresh } from '../ui';
+import { AppSymbol, Banner, Button, Screen, Text, usePullToRefresh } from '../ui';
+import { cx } from '../ui/cx';
 import { EmptyState } from '../ui/empty-state';
 
 import { ActionMenu } from './action-menu';
@@ -71,6 +79,7 @@ import {
     AgendaList,
     BoardLayout,
     CalendarHead,
+    type ColumnMore,
     CardList,
     CoverTile,
     MonthGrid,
@@ -96,9 +105,15 @@ import { StatusBanners } from './shell-parts';
 // `view_conflict` opens the comparison sheet: Keep mine, Take theirs, Save
 // mine as a new view), Save as new view, or Reset. A row opens the record
 // sheet with every field and its editing, a cell's conflict shown there (a
-// board card's Move in an alert); a board card's long-press moves it to any
-// column. The column in focus, the calendar's range and day, the cards
-// expanded and a table read as a list are this screen's state, never a draft.
+// board card's Move in an alert); a board card's long-press offers Move to…,
+// a sheet of the other columns (the web's Move to; no dragging), which writes
+// the group field as a cell edit. A folded column (hidden, or past the first
+// page's 20) reads its own first page when focused, and any column its next
+// cards by its own cursor (`group`), kept here until the view is read again.
+// The column in focus, the calendar's range and day, the cards expanded and a
+// table read as a list are this screen's state, never a draft. A view the
+// phone doesn't read rows of shows "Open this view on the web" with only ⋯ in
+// the bar: Views, Filter and sort have nothing to act on there.
 
 const DATA = moduleEntry(MODULE_IDS.data);
 
@@ -127,9 +142,10 @@ function DatasetView({ params }: { params: Params }) {
     const { format, today } = datasetFormat(preview);
 
     const [pickedView, setViewId] = useState<string | null>(params.viewId ?? null);
-    const [columnRows, setColumnRows] = useState<{ key: string | null; rows: readonly ViewRow[] } | null>(null);
+    /** A board card whose Move to sheet shows. */
+    const [moving, setMoving] = useState<string | null>(null);
+    const say = useSay();
     const [sheetError, setError] = useState<string | null>(null);
-    const [reload, setReload] = useState(0);
     // View state on the device, never a draft (CB-451).
     const [focusKey, setFocusKey] = useState<string | null | undefined>(undefined);
     const [mode, setMode] = useState<CalendarMode | null>(params.mode ?? null);
@@ -146,6 +162,8 @@ function DatasetView({ params }: { params: Params }) {
         },
     });
     const { list, definition, page } = read;
+    /** The focused column's cards read apart from the first page (the reader's), and their read's state. */
+    const { column, columnRead } = read;
     const viewId = read.viewId ?? pickedView;
     const stored = storedLine(read, format.timeZone);
     const error = sheetError ?? (read.page === null && read.unavailable === null ? readError(read) : null);
@@ -154,6 +172,8 @@ function DatasetView({ params }: { params: Params }) {
     const [sheet, setSheet] = useState<'views' | 'options' | null>(null);
     const [optionsTab, setOptionsTab] = useState<OptionsTab>('filter');
     const [recordKey, setRecordKey] = useState<string | null>(null);
+    /** The record sheet's row as last shown or written, while the view read again may not hold it. */
+    const [heldRecord, setHeldRecord] = useState<ViewRow | null>(null);
     const [edit, setEdit] = useState<EditState>({ kind: 'idle' });
     const [cellConflict, setCellConflict] = useState<CellConflictView | null>(null);
     /** Names and files the writes' answers brought, until the next read has them. */
@@ -179,7 +199,6 @@ function DatasetView({ params }: { params: Params }) {
             navigation.addListener('focus', () => {
                 if (focused.current) {
                     void reader?.open();
-                    setReload((n) => n + 1);
                 }
                 focused.current = true;
             }),
@@ -189,46 +208,51 @@ function DatasetView({ params }: { params: Params }) {
     const readAgain = () => {
         setError(null);
         void reader?.reload();
-        setReload((n) => n + 1);
     };
 
     const view = definition === null ? null : (definition.draft?.definition ?? definition.view);
     const shownPage =
         page === null
             ? null
-            : { ...page, users: { ...extra.users, ...page.users }, files: { ...extra.files, ...page.files } };
+            : {
+                  ...page,
+                  users: { ...extra.users, ...column?.users, ...page.users },
+                  files: { ...extra.files, ...column?.files, ...page.files },
+              };
     const opened =
         list === null || view === null || page === null ? null : openView(list, view, page, definition?.skipped);
     const board =
         opened !== null && shownPage !== null && opened.layout === 'board'
-            ? boardView(
-                  shownPage,
-                  opened,
-                  format,
-                  focusKey,
-                  columnRows !== null && columnRows.key === focusKey ? columnRows.rows : undefined,
-              )
+            ? boardView(shownPage, opened, format, focusKey, column ?? undefined)
             : null;
 
-    // A hidden column in focus reads its own rows (`group`): the first page sends none of them.
-    const focusedHidden =
-        board?.swipeable[board.focus]?.hidden === true ? board.swipeable[board.focus]!.key : undefined;
+    const focusedColumn = board?.swipeable[board.focus];
+    /** The focused column's own read: another column's loading or failed read isn't this one's. */
+    const columnMore: ColumnMore = columnMoreOf(columnRead, focusedColumn?.key);
+    // A folded column in focus reads its own first page: the board's first one sends none of its
+    // cards. Again for each first page the reader shows (a read of the view drops the columns' own),
+    // once the view's read ends: the reader takes no column read while it opens (`foldedToRead`).
+    const toRead = foldedToRead(focusedColumn, column, read.opening);
+    const needsColumn = toRead !== null;
+    const focusedFolded = toRead?.key;
     useEffect(() => {
-        if (focusedHidden === undefined || viewId === null) {
+        if (needsColumn && focusedFolded !== undefined) {
+            void reader?.column(focusedFolded);
+        }
+    }, [reader, needsColumn, focusedFolded, page]);
+    const moreCards = () => {
+        if (focusedColumn === undefined || board === null || columnMore === 'loading') {
             return;
         }
-        let live = true;
-        source
-            .rows({ datasetId, table }, viewId, { schema: 1, group: focusedHidden })
-            .then((answer) => live && setColumnRows({ key: focusedHidden, rows: answer.rows }))
-            .catch((failure: unknown) => live && setError(wordError(failure)));
-        return () => {
-            live = false;
-        };
-    }, [source, datasetId, table, viewId, focusedHidden, reload]);
+        if (board.more !== null) {
+            void reader?.column(focusedColumn.key, board.more);
+        } else if (focusedColumn.folded && column?.key !== focusedColumn.key) {
+            void reader?.column(focusedColumn.key);
+        }
+    };
 
-    const allRows = [...(page?.rows ?? []), ...(columnRows?.rows ?? [])];
-    const recordRow = recordKey === null ? undefined : allRows.find((row) => row.key === recordKey);
+    const allRows = [...(page?.rows ?? []), ...(column?.rows ?? [])];
+    const recordRow = recordRowOf(recordKey, allRows, heldRecord);
     const personCells =
         recordRow === undefined || opened === null
             ? []
@@ -272,7 +296,9 @@ function DatasetView({ params }: { params: Params }) {
         row: ViewRow,
         names: { users?: Record<string, ViewUser>; files?: Record<string, ViewFile> },
     ) => {
-        setReload((n) => n + 1);
+        if (row.key === recordKey) {
+            setHeldRecord(row);
+        }
         void reader?.written(row, names);
     };
 
@@ -431,6 +457,53 @@ function DatasetView({ params }: { params: Params }) {
         !list.table.analytical;
     const choices = view === null || rights === undefined ? null : saveChoices(view, rights);
 
+    // A board card's Move to (the web's): the group field written as a cell edit, from what the card
+    // holds, so a change made elsewhere since is a `cell_conflict`, asked in the system's alert.
+    const groupField = view?.options.groupField === undefined ? undefined : opened?.fields.get(view.options.groupField);
+    const canMove =
+        board !== null && groupField !== undefined && rights !== undefined && canEditField(groupField, rights);
+    const moveCard = (key: string, to: string | null) => {
+        const row = allRows.find((r) => r.key === key);
+        if (groupField !== undefined && row !== undefined) {
+            void saveCell(
+                key,
+                groupField.field,
+                row.values[groupField.field] ?? null,
+                columnValue(to, groupField) as WriteCell,
+            );
+        }
+    };
+    const movingCard = moving === null ? undefined : board?.cards.find((card) => card.key === moving);
+    const moveFrom = focusedColumn?.key ?? null;
+    const moveChoices =
+        board === null
+            ? []
+            : moveTargets(board, moveFrom).flatMap((target) => {
+                  const at = board.columns.find((c) => c.key === target.key);
+                  return target.checked || at === undefined ? [] : [at];
+              });
+    useRouteSheet(
+        movingCard === undefined || !canMove
+            ? null
+            : {
+                  testID: 'dataset-board-move',
+                  title: say(datasets('board.move-title')),
+                  subtitle: movingCard.title,
+                  tall: moveChoices.length > 5,
+                  body: (
+                      <MoveColumns
+                          choices={moveChoices}
+                          none={say(datasets('board.move-none'))}
+                          onChoose={(to) => {
+                              setMoving(null);
+                              moveCard(movingCard.key, to);
+                          }}
+                      />
+                  ),
+              },
+        () => setMoving(null),
+    );
+
     useNativeBar({
         title: view?.name ?? list?.table.title ?? DATA.title,
         tone: DATA.tone,
@@ -438,22 +511,26 @@ function DatasetView({ params }: { params: Params }) {
             list === null
                 ? []
                 : [
-                      {
-                          id: 'dataset-views',
-                          label: 'Views',
-                          symbol: 'square.grid.2x2',
-                          icon: 'layout-grid' as const,
-                          iconOnly: true,
-                          onPress: () => setSheet('views'),
-                      },
-                      {
-                          id: 'dataset-options',
-                          label: 'Filter and sort',
-                          symbol: 'line.3.horizontal.decrease',
-                          icon: 'list-filter' as const,
-                          iconOnly: true,
-                          onPress: () => setSheet('options'),
-                      },
+                      ...(read.unavailable !== null
+                          ? []
+                          : [
+                                {
+                                    id: 'dataset-views',
+                                    label: 'Views',
+                                    symbol: 'square.grid.2x2',
+                                    icon: 'layout-grid' as const,
+                                    iconOnly: true,
+                                    onPress: () => setSheet('views'),
+                                },
+                                {
+                                    id: 'dataset-options',
+                                    label: 'Filter and sort',
+                                    symbol: 'line.3.horizontal.decrease',
+                                    icon: 'list-filter' as const,
+                                    iconOnly: true,
+                                    onPress: () => setSheet('options'),
+                                },
+                            ]),
                       {
                           id: 'dataset-more',
                           label: 'More',
@@ -576,6 +653,7 @@ function DatasetView({ params }: { params: Params }) {
               },
         () => {
             setRecordKey(null);
+            setHeldRecord(null);
             setCellConflict(null);
             setEdit({ kind: 'idle' });
         },
@@ -640,7 +718,6 @@ function DatasetView({ params }: { params: Params }) {
     // Pull to refresh reconciles what is shown (the index, then only what changed), every page read kept.
     const refreshControl = usePullToRefresh(async () => {
         setError(null);
-        setReload((n) => n + 1);
         await reader?.open();
     });
     const toggle = (key: string) => {
@@ -654,6 +731,7 @@ function DatasetView({ params }: { params: Params }) {
         setEdit({ kind: 'idle' });
         setCellConflict(null);
         setRecordKey(key);
+        setHeldRecord(allRows.find((row) => row.key === key) ?? null);
     };
 
     return (
@@ -662,7 +740,12 @@ function DatasetView({ params }: { params: Params }) {
                 edges={['right', 'bottom', 'left']}
                 refreshControl={refreshControl}
                 onNearEnd={() => {
-                    if (pageMore(read) === 'more') {
+                    if (board !== null) {
+                        // A board pages one column at a time: the one in focus, by its own cursor.
+                        if (board.more !== null && columnMore === 'idle') {
+                            moreCards();
+                        }
+                    } else if (pageMore(read) === 'more') {
                         void reader?.more();
                     }
                 }}
@@ -672,11 +755,11 @@ function DatasetView({ params }: { params: Params }) {
                     <EmptyState headline="This view didn’t open" line={error} testID="dataset-view-error" />
                 ) : read.unavailable !== null && list !== null ? (
                     <EmptyState
-                        headline={unavailableCopy(read.unavailable, view?.layout ?? 'table').headline}
-                        line={unavailableCopy(read.unavailable, view?.layout ?? 'table').line}
+                        headline={say(unavailableCopy(read.unavailable, view?.layout ?? 'table').headline)}
+                        line={say(unavailableCopy(read.unavailable, view?.layout ?? 'table').line)}
                         tile={{ tone: DATA.tone, icon: layoutIcon(view?.layout ?? 'table') }}
                         action={{
-                            label: OPEN_ON_WEB,
+                            label: say(OPEN_ON_WEB),
                             variant: 'primary',
                             onPress: () => openLink(datasetWebPath(datasetId)),
                             testID: 'dataset-view-open-web',
@@ -782,21 +865,10 @@ function DatasetView({ params }: { params: Params }) {
                             onToggle={toggle}
                             onOpen={open}
                             onFocus={setFocusKey}
-                            onMove={(key, column) => {
-                                const groupField =
-                                    view.options.groupField === undefined
-                                        ? undefined
-                                        : opened.fields.get(view.options.groupField);
-                                const row = allRows.find((r) => r.key === key);
-                                if (groupField !== undefined && row !== undefined) {
-                                    void saveCell(
-                                        key,
-                                        groupField.field,
-                                        row.values[groupField.field] ?? null,
-                                        columnValue(column, groupField) as WriteCell,
-                                    );
-                                }
-                            }}
+                            more={columnMore}
+                            onMore={moreCards}
+                            canMove={canMove}
+                            onMoveStart={setMoving}
                             calendar={{
                                 mode: mode ?? phoneCalendarOpening(view),
                                 day,
@@ -810,13 +882,15 @@ function DatasetView({ params }: { params: Params }) {
                                 onToday: () => setDay(today),
                             }}
                         />
-                        <PageFooter
-                            rows={shownPage.rows.length}
-                            total={shownPage.total}
-                            truncated={shownPage.truncated}
-                            more={pageMore(read)}
-                            onMore={() => void reader?.more()}
-                        />
+                        {opened.layout === 'board' ? null : (
+                            <PageFooter
+                                rows={shownPage.rows.length}
+                                total={shownPage.total}
+                                truncated={shownPage.truncated}
+                                more={pageMore(read)}
+                                onMore={() => void reader?.more()}
+                            />
+                        )}
                     </>
                 )}
             </Screen>
@@ -872,7 +946,13 @@ function Layout(props: {
     onToggle: (key: string) => void;
     onOpen: (key: string) => void;
     onFocus: (key: string | null) => void;
-    onMove: (key: string, column: string | null) => void;
+    /** The focused board column's next cards. */
+    more: ColumnMore;
+    onMore: () => void;
+    /** Whether a board card may move (the group field is editable here). */
+    canMove: boolean;
+    /** A board card's long-press chose Move to…: its sheet opens. */
+    onMoveStart: (key: string) => void;
     calendar: {
         mode: CalendarMode;
         day: string;
@@ -884,7 +964,8 @@ function Layout(props: {
     };
 }) {
     const { page, opened, format } = props;
-    const empty = 'No rows match this view.';
+    const say = useSay();
+    const empty = say(datasets('rows.empty'));
     switch (props.layout) {
         case 'table':
             return <TableLayout table={tableView(page, opened, format)} onOpen={props.onOpen} />;
@@ -894,19 +975,16 @@ function Layout(props: {
                 return null;
             }
             return (
-                <BoardMoves board={board} onMove={props.onMove}>
-                    {(wrap) => (
-                        <BoardLayout
-                            board={board}
-                            expanded={props.expanded}
-                            onToggle={props.onToggle}
-                            onOpen={props.onOpen}
-                            onFocus={props.onFocus}
-                            empty={empty}
-                            wrap={wrap}
-                        />
-                    )}
-                </BoardMoves>
+                <BoardLayout
+                    board={board}
+                    expanded={props.expanded}
+                    onToggle={props.onToggle}
+                    onOpen={props.onOpen}
+                    onFocus={props.onFocus}
+                    more={props.more}
+                    onMore={props.onMore}
+                    {...(props.canMove ? { onMove: props.onMoveStart } : {})}
+                />
             );
         }
         case 'calendar': {
@@ -981,38 +1059,41 @@ function Layout(props: {
     }
 }
 
-/** A board card's long-press: "Move to" with every column as a target (dragging is optional, CB-451). */
-function BoardMoves(props: {
-    board: NonNullable<ReturnType<typeof boardView>>;
-    onMove: (key: string, column: string | null) => void;
-    children: (wrap: (key: string, card: React.ReactElement) => React.ReactNode) => React.ReactNode;
+/** The Move to sheet's body: every other column, with its count; a tap moves the card there. */
+function MoveColumns(props: {
+    choices: readonly BoardColumnView[];
+    none: string;
+    onChoose: (key: string | null) => void;
 }) {
-    const current = props.board.swipeable[props.board.focus]?.key ?? null;
-    const wrap = (key: string, card: React.ReactElement) => {
-        const targets = moveTargets(props.board, current);
+    if (props.choices.length === 0) {
         return (
-            <ActionMenu
-                key={key}
-                trigger="longPress"
-                request={{
-                    title: 'Move to',
-                    actions: targets.map((t) => ({
-                        name: `move:${String(t.key)}`,
-                        label: t.label,
-                        checked: t.checked,
-                        disabled: t.checked,
-                    })),
-                    onAction: (name) => {
-                        const raw = name.slice('move:'.length);
-                        props.onMove(key, raw === 'null' ? null : raw);
-                    },
-                }}
-            >
-                {card}
-            </ActionMenu>
+            <Text variant="subheadline" tone="muted" testID="dataset-board-move-none">
+                {props.none}
+            </Text>
         );
-    };
-    return <>{props.children(wrap)}</>;
+    }
+    return (
+        <View className="overflow-hidden rounded-xl border border-border" testID="dataset-board-move-columns">
+            {props.choices.map((choice, index) => (
+                <Pressable
+                    key={String(choice.key)}
+                    accessibilityRole="button"
+                    onPress={() => props.onChoose(choice.key)}
+                    testID={`dataset-board-move-${String(choice.key)}`}
+                    className={cx(
+                        'min-h-11 flex-row items-center gap-3 p-3 active:bg-accent',
+                        index > 0 && 'border-t border-border',
+                    )}
+                >
+                    {choice.hidden ? <AppSymbol name="eye-off" size={14} color="muted-foreground" /> : null}
+                    <Text numberOfLines={1} className="min-w-0 flex-1">
+                        {choice.label}
+                    </Text>
+                    <Text variant="meta">{choice.count}</Text>
+                </Pressable>
+            ))}
+        </View>
+    );
 }
 
 /** Under the rows: how many show, and the next page's button (what a scroll near the end reads too). */

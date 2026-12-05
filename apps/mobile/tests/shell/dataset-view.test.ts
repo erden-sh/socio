@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import type { ViewRowsRequest } from '@socio/shared/dataset-views/contract';
+import type { ViewRow, ViewRowsRequest } from '@socio/shared/dataset-views/contract';
 import {
     BOARD_FIXTURE,
     CALENDAR_FIXTURE,
@@ -19,7 +19,6 @@ import {
     calendarRange,
     calendarTitle,
     columnPicker,
-    emptyColumn,
     columnValue,
     conditionText,
     editText,
@@ -34,6 +33,9 @@ import {
     parseEdit,
     phoneCalendarOpening,
     phoneOrder,
+    columnMoreOf,
+    foldedToRead,
+    recordRowOf,
     recordView,
     rowCard,
     stepCalendar,
@@ -88,10 +90,13 @@ describe('every contract fixture on the phone', () => {
         });
     }
 
-    it('reads the first page as each fixture does: a table’s and gallery’s size, a date-ordered list at today', () => {
+    it('reads the first page as each fixture does: a table’s and gallery’s size; a list from its top', () => {
         expect(firstRequest(TABLE_FIXTURE.definition.view, 'table', null)).toEqual(TABLE_FIXTURE.request);
         expect(firstRequest(GALLERY_FIXTURE.definition.view, 'gallery', null)).toEqual(GALLERY_FIXTURE.request);
-        expect(firstRequest(LIST_FIXTURE.definition.view, 'list', null)).toEqual(LIST_FIXTURE.request);
+        // Never `around: 'today'` (the web's opening, LIST_FIXTURE.request): the rows before today stay
+        // reachable, since the phone has no "earlier" read of the rows `opensAt` skips.
+        expect(LIST_FIXTURE.request).toEqual({ schema: 1, around: 'today' });
+        expect(firstRequest(LIST_FIXTURE.definition.view, 'list', null)).toEqual({ schema: 1 });
         expect(firstRequest(BOARD_FIXTURE.definition.view, 'board', null)).toEqual(BOARD_FIXTURE.request);
         expect(firstRequest(CALENDAR_FIXTURE.definition.view, 'calendar', CALENDAR_FIXTURE.request.range!)).toEqual(
             CALENDAR_FIXTURE.request,
@@ -159,7 +164,6 @@ describe('the board', () => {
         expect(board.focus).toBe(1);
         expect(board.cards).toHaveLength(1);
         expect(boardView(BOARD_FIXTURE.page, opened, format, 'opt_b').cards).toEqual([]);
-        expect(emptyColumn('Room B')).toBe('Nothing in Room B.');
         expect(columnPicker(board).hidden.map((c) => c.label)).toEqual(['Room A']);
         expect(board.columns.find((c) => c.key === 'opt_a')?.total).toBe('Sum $125.50');
     });
@@ -170,7 +174,11 @@ describe('the board', () => {
         expect(roof.cards[0]?.lead.map((f) => f.text)).toEqual(['Cam Lee']);
         const source = createFixtureViewSource();
         const hidden = await source.rows(FIXTURE_REF, 'v_board', { schema: 1, group: 'opt_a' });
-        const roomA = boardView(BOARD_FIXTURE.page, opened, format, 'opt_a', hidden.rows);
+        const roomA = boardView(BOARD_FIXTURE.page, opened, format, 'opt_a', {
+            key: 'opt_a',
+            rows: hidden.rows,
+            next: null,
+        });
         expect(roomA.swipeable.map((c) => c.key)).toEqual(['opt_b', null, 'opt_c', 'opt_a']);
         expect(roomA.cards.map((c) => c.key)).toEqual(['"b1"']);
         expect(moveTargets(roomA, 'opt_a').map((t) => [t.key, t.checked])).toEqual([
@@ -182,6 +190,77 @@ describe('the board', () => {
         const room = BOARD_FIXTURE.list.fields.find((f) => f.field === 'room')!;
         expect(columnValue(null, room)).toBeNull();
         expect(columnValue('opt_b', room)).toBe('opt_b');
+    });
+
+    it('takes a live board’s columns as the server sent them, folded past the first 20, each with its cursor', () => {
+        const live = {
+            ...BOARD_FIXTURE.page,
+            groups: [
+                { key: 'opt_c', label: 'Roof', count: 60, next: 'c.roof.50', folded: false },
+                { key: null, label: 'No Room', count: 1, next: null, folded: false },
+                // Hidden by the view.
+                { key: 'opt_a', label: 'Room A', count: 1, next: 'c.opt_a.0', folded: true },
+                // Past `VIEW_READ_LIMITS.boardColumns`: folded, not hidden.
+                { key: 'opt_z', label: 'Annex', count: 3, next: 'c.opt_z.0', folded: true },
+            ],
+        };
+        const board = boardView(live, opened, format, undefined);
+        expect(board.columns.map((c) => [c.key, c.label, c.count, c.hidden, c.folded, c.next])).toEqual([
+            ['opt_c', 'Roof', 60, false, false, 'c.roof.50'],
+            [null, 'No Room', 1, false, false, null],
+            ['opt_a', 'Room A', 1, true, true, null],
+            ['opt_z', 'Annex', 3, false, true, null],
+        ]);
+        expect(board.swipeable.map((c) => c.key)).toEqual(['opt_c', null, 'opt_z']);
+        expect(board.cards.map((c) => c.key)).toEqual(['"b5"']);
+        // The focused column's next cards come by its own cursor.
+        expect(board.more).toBe('c.roof.50');
+        const b5 = BOARD_FIXTURE.page.rows.find((row) => row.key === '"b5"')!;
+        const b9 = { ...b5, key: '"b9"' };
+        const later = boardView(live, opened, format, 'opt_c', { key: 'opt_c', rows: [b5, b9], next: null });
+        expect(later.cards.map((c) => c.key)).toEqual(['"b5"', '"b9"']);
+        expect(later.more).toBeNull();
+        // A folded column has no cards until its own first read, and no cursor before it.
+        const annex = boardView(live, opened, format, 'opt_z');
+        expect(annex.cards).toEqual([]);
+        expect(annex.more).toBeNull();
+        // Rows read for another column are never this one's.
+        const other = boardView(live, opened, format, 'opt_z', { key: 'opt_c', rows: [b9], next: 'c.roof.100' });
+        expect(other.cards).toEqual([]);
+        expect(other.more).toBeNull();
+        const read = boardView(live, opened, format, 'opt_z', { key: 'opt_z', rows: [b9], next: 'c.opt_z.50' });
+        expect(read.cards.map((c) => c.key)).toEqual(['"b9"']);
+        expect(read.more).toBe('c.opt_z.50');
+        // Move to lists every column, the card's own checked (the sheet leaves it out).
+        expect(
+            moveTargets(board, 'opt_c')
+                .filter((t) => !t.checked)
+                .map((t) => t.label),
+        ).toEqual(['No Room', 'Room A', 'Annex']);
+    });
+
+    it('says a column read short with no cursor to go on, on the first page and on a column’s own reads', () => {
+        const b5 = BOARD_FIXTURE.page.rows.find((row) => row.key === '"b5"')!;
+        const page = (truncated: boolean, next: string | null) => ({
+            ...BOARD_FIXTURE.page,
+            truncated,
+            groups: [{ key: 'opt_c', label: 'Roof', count: 60, next, folded: false }],
+        });
+        // The first page: the server stopped short and sent no cursor for the column, 1 card of 60.
+        expect(boardView(page(true, null), opened, format, 'opt_c').incomplete).toBe(true);
+        expect(boardView(page(false, null), opened, format, 'opt_c').incomplete).toBe(false);
+        expect(boardView(page(true, 'c.roof.50'), opened, format, 'opt_c').incomplete).toBe(false);
+        // A column's own read (a folded one's first, or a later one): its last answer's `truncated`.
+        const read = (truncated: boolean, next: string | null) =>
+            boardView(page(false, 'c.roof.50'), opened, format, 'opt_c', {
+                key: 'opt_c',
+                rows: [b5],
+                next,
+                truncated,
+            }).incomplete;
+        expect(read(true, null)).toBe(true);
+        expect(read(false, null)).toBe(false);
+        expect(read(true, 'c.roof.100')).toBe(false);
     });
 
     it('shows a hidden column again as a draft that lists every column', () => {
@@ -355,5 +434,49 @@ describe('the sheets’ drafts', () => {
         });
         expect(paletteTone('blue')).toBe('sky');
         expect(paletteTone('glitter')).toBe('slate');
+    });
+});
+
+describe('the record sheet’s row', () => {
+    const card = (key: string, title: string): ViewRow => ({ key, stamp: 'g1.1', values: { title } });
+
+    it('keeps a board column’s later card the view read again no longer holds, as last written', () => {
+        const rows = [card('"a"', 'A')];
+        const written = card('"z"', 'Z, renamed');
+        expect(recordRowOf('"a"', rows, null)).toBe(rows[0]);
+        // Card 51, edited: the first page read again holds 50 cards, and the sheet stays on it.
+        expect(recordRowOf('"z"', rows, written)).toBe(written);
+        // As the pages hold it once they do, and never another row's held copy.
+        const again = [...rows, card('"z"', 'Z, theirs')];
+        expect(recordRowOf('"z"', again, written)).toBe(again[1]);
+        expect(recordRowOf('"b"', rows, written)).toBeUndefined();
+        expect(recordRowOf(null, rows, written)).toBeUndefined();
+    });
+});
+
+describe('a column’s own read state', () => {
+    it('is the focused column’s alone: another column’s failure or loading leaves it idle', () => {
+        const failedWest = { key: 'West', state: 'failed' } as const;
+        expect(columnMoreOf(failedWest, 'West')).toBe('failed');
+        // Switched to North, read to its end: no "Couldn’t load more cards." and no dead Try again.
+        expect(columnMoreOf(failedWest, 'North')).toBe('idle');
+        expect(columnMoreOf({ key: null, state: 'loading' }, null)).toBe('loading');
+        expect(columnMoreOf({ key: null, state: 'loading' }, undefined)).toBe('idle');
+        expect(columnMoreOf(null, 'North')).toBe('idle');
+    });
+});
+
+describe('a folded column’s own first read', () => {
+    const west = { key: 'West', folded: true };
+    it('waits while the view is read, and comes once that read ends, a failed refresh included', () => {
+        // A refresh shows the stored page and drops the column's cards while it reads: no read yet.
+        expect(foldedToRead(west, null, true)).toBeNull();
+        // The refresh fails: only `opening` changes, and the column is read then.
+        expect(foldedToRead(west, null, false)).toEqual({ key: 'West' });
+        expect(foldedToRead(west, { key: 'West' }, false)).toBeNull();
+        expect(foldedToRead(west, { key: 'North' }, false)).toEqual({ key: 'West' });
+        expect(foldedToRead({ key: 'North', folded: false }, null, false)).toBeNull();
+        expect(foldedToRead({ key: null, folded: true }, null, false)).toEqual({ key: null });
+        expect(foldedToRead(undefined, null, false)).toBeNull();
     });
 });

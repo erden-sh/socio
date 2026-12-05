@@ -44,7 +44,6 @@ import type { ToneName } from '../theme/theme';
 
 export const UNTITLED_ROW = 'Untitled';
 export const MORE_FIELDS = 'More fields';
-export const HIDDEN_COLUMNS = 'Hidden columns';
 
 /** How the phone formats a page's cells: the viewer's zone, the page's people and files. */
 export interface CellFormat {
@@ -190,11 +189,8 @@ export function firstRequest(
     if (layout === 'table' || layout === 'gallery') {
         return { schema: 1, limit: rowsLimit(layout) };
     }
-    if (layout === 'list') {
-        const first = (view.query.sort as Array<{ field: string; dir?: string }> | undefined)?.[0];
-        const dated = first !== undefined && (first.dir ?? 'asc') === 'asc' && /(_at|date|day)$/.test(first.field);
-        return dated ? { schema: 1, around: 'today' } : { schema: 1 };
-    }
+    // A list reads from its top, never `around: 'today'` (the web's opening of a dated list): that page
+    // leaves out the rows before today, and the phone has no "earlier" read (`opensAt`) to reach them.
     return { schema: 1 };
 }
 
@@ -284,15 +280,19 @@ export function tableView(page: ViewRowsPage, opened: OpenedView, format: CellFo
 
 // ----- Board (one column in focus, swipes, the column chips) -----
 
-/** What a board column with no cards says. */
-export const emptyColumn = (label: string) => `Nothing in ${label}.`;
-
 export interface BoardColumnView {
     /** The group key on the wire: an option or person id, `true`/`false`, or null for "No <field>". */
     readonly key: string | null;
     readonly label: string;
     readonly count: number;
     readonly hidden: boolean;
+    /**
+     * Folded on the first page (hidden by the view, or past `VIEW_READ_LIMITS.boardColumns`): the
+     * page holds none of its cards, so focusing it reads its own first page (`group`).
+     */
+    readonly folded: boolean;
+    /** The cursor of the column's next page, as the first page sent it; null at its end or folded. */
+    readonly next: string | null;
     /** The column's sum, when the view sums a field. */
     readonly total: string | null;
 }
@@ -304,32 +304,96 @@ export interface BoardView {
     readonly swipeable: readonly BoardColumnView[];
     readonly focus: number;
     readonly cards: readonly RowCard[];
+    /** The cursor of the focused column's next page, null at its end (or before a folded one is read). */
+    readonly more: string | null;
+    /**
+     * The focused column's read stopped short with no cursor to go on (`truncated` with no `next`,
+     * such as a cursor past the server's size): cards it holds aren't shown, and no Load more reads them.
+     */
+    readonly incomplete: boolean;
+}
+
+/**
+ * The row a record sheet shows: as the pages read hold it, else the last one it showed or wrote. A
+ * board column's later card leaves the board when the view is read again after its edit (its column
+ * reads it again only near the column's end), and the sheet stays on it.
+ */
+export function recordRowOf(key: string | null, rows: readonly ViewRow[], held: ViewRow | null): ViewRow | undefined {
+    if (key === null) {
+        return undefined;
+    }
+    return rows.find((row) => row.key === key) ?? (held?.key === key ? held : undefined);
+}
+
+/**
+ * The focused column's own read state (Load more, its failure): another column's read in flight or
+ * refused isn't this one's, so a column switched to after another's failure is idle.
+ */
+export function columnMoreOf(
+    read: { readonly key: string | null; readonly state: 'loading' | 'failed' } | null,
+    focused: string | null | undefined,
+): 'idle' | 'loading' | 'failed' {
+    return read !== null && focused !== undefined && read.key === focused ? read.state : 'idle';
+}
+
+/**
+ * The folded column whose own first page to read: the focused one, while its cards aren't held and
+ * the view isn't being read (the reader takes no column read then). A refresh that shows the stored
+ * page while it reads, then fails, ends its read with the column still to read: it is read then.
+ */
+export function foldedToRead(
+    focused: Pick<BoardColumnView, 'key' | 'folded'> | undefined,
+    held: { readonly key: string | null } | null,
+    opening: boolean,
+): { readonly key: string | null } | null {
+    if (focused === undefined || !focused.folded || opening || held?.key === focused.key) {
+        return null;
+    }
+    return { key: focused.key };
+}
+
+/** Cards a column read apart from the first page: a folded column's, or a column's later pages. */
+export interface ColumnRows {
+    /** The column they are of: used only while it is the one in focus. */
+    readonly key: string | null;
+    readonly rows: readonly ViewRow[];
+    /** The column's next cursor after them; null at its end. */
+    readonly next: string | null;
+    /** The last read stopped short with no cursor to go on (the server's `truncated`). */
+    readonly truncated?: boolean;
 }
 
 const columnKey = (value: string | boolean | null) => (value === null ? null : String(value));
 
 /**
- * The board's columns from the page's groups in `options.columns` order (the server sends every
- * column's group on the first page), each with its count; the one in focus is the device's view
- * state, the first visible column by default. A hidden column is listed under "Hidden columns" and
- * may be focused like any other.
+ * The board's columns. A page with groups (the server sends every column's group on the first
+ * page, in `options.columns` order, labeled, folded past the first 20 visible ones) gives them as
+ * they came; without, they come from `boardColumns` and the group field. Each has its count and
+ * its own cursor; the one in focus is the device's view state, the first visible column with cards
+ * by default. A hidden column is listed under "Hidden columns" and may be focused like any other.
+ * A folded column's cards, and any column's later pages, are `column`'s, read by the screen.
  */
 export function boardView(
     page: ViewRowsPage,
     opened: OpenedView,
     format: CellFormat,
     focusKey: string | null | undefined,
-    columnRows?: readonly ViewRow[],
+    column?: ColumnRows,
 ): BoardView {
-    const groupField = opened.fields.get(opened.reading.view.options.groupField ?? '');
-    const order = groupField === undefined ? [] : boardColumns(opened.reading.view, groupField);
+    const view = opened.reading.view;
+    const groupField = opened.fields.get(view.options.groupField ?? '');
     const groups = new Map((page.groups ?? []).map((g) => [g.key, g]));
-    const sumField = Object.entries(opened.reading.view.totals ?? {}).find(([, op]) => op === 'sum')?.[0];
-    const columns: BoardColumnView[] = (
-        order.length > 0
-            ? order.map((c) => ({ key: columnKey(c.value), hidden: c.hidden }))
-            : (page.groups ?? []).map((g) => ({ key: g.key, hidden: g.folded }))
-    ).map(({ key, hidden }) => {
+    const listed = new Map((view.options.columns ?? []).map((c) => [columnKey(c.value), c.hidden === true]));
+    const sumField = Object.entries(view.totals ?? {}).find(([, op]) => op === 'sum')?.[0];
+    const order: { key: string | null; hidden: boolean; folded: boolean }[] =
+        page.groups !== undefined && page.groups.length > 0
+            ? page.groups.map((g) => ({ key: g.key, hidden: listed.get(g.key) ?? false, folded: g.folded }))
+            : (groupField === undefined ? [] : boardColumns(view, groupField)).map((c) => ({
+                  key: columnKey(c.value),
+                  hidden: c.hidden,
+                  folded: c.hidden,
+              }));
+    const columns: BoardColumnView[] = order.map(({ key, hidden, folded }) => {
         const group = groups.get(key);
         const label =
             group?.label ??
@@ -343,6 +407,8 @@ export function boardView(
             label,
             count: group?.count ?? 0,
             hidden,
+            folded,
+            next: folded ? null : (group?.next ?? null),
             total:
                 field === undefined || sum === undefined || sum === null ? null : totalText('sum', sum, field, format),
         };
@@ -357,8 +423,28 @@ export function boardView(
         0,
         swipeable.findIndex((c) => c.key === focused?.key),
     );
-    const rows = columnRows ?? page.rows.filter((row) => (row.group ?? null) === (focused?.key ?? null));
-    return { columns, swipeable, focus, cards: rows.map((row) => rowCard(row, opened, page, format)) };
+    // The first page's cards in the column, then the ones read apart, each card once.
+    const read = column !== undefined && focused !== undefined && column.key === focused.key ? column : undefined;
+    const seen = new Set<string>();
+    const rows = [
+        ...page.rows.filter((row) => (row.group ?? null) === (focused?.key ?? null)),
+        ...(read?.rows ?? []),
+    ].filter((row) => !seen.has(row.key) && seen.add(row.key) !== undefined);
+    return {
+        columns,
+        swipeable,
+        focus,
+        cards: rows.map((row) => rowCard(row, opened, page, format)),
+        more: read !== undefined ? read.next : (focused?.next ?? null),
+        incomplete:
+            read !== undefined
+                ? read.next === null && read.truncated === true
+                : focused !== undefined &&
+                  !focused.folded &&
+                  focused.next === null &&
+                  page.truncated &&
+                  rows.length < focused.count,
+    };
 }
 
 /** The column picker's two lists: the visible columns, then "Hidden columns". */

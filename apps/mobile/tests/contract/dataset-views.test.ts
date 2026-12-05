@@ -11,7 +11,7 @@ import type { FetchFunction } from '../../src/net/fetch-function';
 import { readJson } from '../../src/net/read-body';
 import { SIGN_IN_PATH } from '../../src/net/sign-in';
 import { readErrorCopy } from '../../src/shell/dataset-reads';
-import { firstRequest } from '../../src/shell/dataset-view';
+import { boardView, firstRequest, openView } from '../../src/shell/dataset-view';
 import { newRowRefusalCopy, REFUSAL_COPY, refusalCopy } from '../../src/shell/dataset-writes';
 import { createViewPages } from '../../src/sync/view-pages';
 import { createViewReader } from '../../src/sync/view-reader';
@@ -34,7 +34,16 @@ interface Credentials {
     servers: { origin: string }[];
     datasets?: Record<
         string,
-        { datasetId: string; viewId: string; boardViewId?: string; table: string; rows: number; control: number }
+        {
+            datasetId: string;
+            viewId: string;
+            boardViewId?: string;
+            listViewId?: string;
+            galleryViewId?: string;
+            table: string;
+            rows: number;
+            control: number;
+        }
     >;
 }
 
@@ -112,22 +121,131 @@ describe.skipIf(seeded === undefined)('dataset views against a local server', ()
         expect(amounts).toEqual([...amounts].sort((a, b) => b - a));
     });
 
-    it('sends the layouts it serves and the first page’s total; the phone opens a board on the web', async () => {
+    it('sends the layouts it serves and the first page’s total; the phone opens a gallery on the web', async () => {
         const { source, ref, reader } = await setup();
         const list = await source.list(ref);
-        expect(list.layouts).toEqual(expect.arrayContaining(['table']));
+        expect(list.layouts).toEqual(expect.arrayContaining(['table', 'list', 'board']));
         const first = await source.rows(ref, seeded!.viewId, { schema: 1, limit: 100 });
         expect(first.total).toBe(seeded!.rows);
         const second = await source.rows(ref, seeded!.viewId, { schema: 1, cursor: first.next!, limit: 100 });
         expect(second.total).toBeUndefined();
-        if (seeded!.boardViewId !== undefined) {
-            expect(list.views.find((v) => v.id === seeded!.boardViewId)?.layout).toBe('board');
-            const board = reader(seeded!.boardViewId);
-            await board.open();
-            expect(board.state()).toMatchObject({ unavailable: 'layout', page: null, error: null, opening: false });
-            expect(board.state().definition?.view.layout).toBe('board');
+        if (seeded!.galleryViewId !== undefined) {
+            expect(list.views.find((v) => v.id === seeded!.galleryViewId)?.layout).toBe('gallery');
+            const gallery = reader(seeded!.galleryViewId);
+            await gallery.open();
+            expect(gallery.state()).toMatchObject({ unavailable: 'layout', page: null, error: null, opening: false });
+            expect(gallery.state().definition?.view.layout).toBe('gallery');
         }
     });
+
+    it.skipIf(seeded?.listViewId === undefined)(
+        'reads a list view page by page, and reconciles it on reopen',
+        async () => {
+            const { pages, reader } = await setup();
+            const made = reader(seeded!.listViewId);
+            await made.open();
+            expect(made.state()).toMatchObject({ from: 'live', error: null, unavailable: null });
+            expect(made.state().definition?.view.layout).toBe('list');
+            expect(made.state().page?.rows).toHaveLength(100);
+            while (made.state().page?.next !== null) {
+                await made.more();
+                expect(made.state().error).toBeNull();
+            }
+            const titles = made.state().page!.rows.map((row) => String(row.values.title));
+            expect(titles).toHaveLength(seeded!.rows);
+            expect(titles).toEqual([...titles].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
+            await pages.flush();
+            made.close();
+            const again = reader(seeded!.listViewId);
+            await again.open();
+            expect(again.state()).toMatchObject({ from: 'live', error: null });
+            expect(again.state().reconciled).toEqual({ kept: seeded!.rows, fetched: 0, dropped: 0 });
+        },
+    );
+
+    it.skipIf(seeded?.boardViewId === undefined)(
+        'reads a board: every column’s group, 50 cards a visible column, each column paged by its own cursor',
+        async () => {
+            const { source, ref, pages, reader } = await setup();
+            const made = reader(seeded!.boardViewId);
+            await made.open();
+            const { list, definition, page } = made.state();
+            expect(made.state()).toMatchObject({ from: 'live', error: null, unavailable: null });
+            expect(page?.next).toBeNull();
+            // West is hidden: folded, its cards not on the first page; the other rooms 60 cards each, 50 sent.
+            expect(page?.groups?.map((g) => [g.key, g.count, g.folded])).toEqual([
+                ['West', 60, true],
+                ['North', 60, false],
+                ['South', 60, false],
+                ['East', 60, false],
+                // "No Room": empty, but there to move a card into.
+                [null, 0, false],
+            ]);
+            expect(page?.rows).toHaveLength(150);
+            const opened = openView(list!, definition!.view, page);
+            const board = boardView(page!, opened, { timeZone: 'America/Chicago' }, undefined);
+            expect(board.columns.map((c) => [c.key, c.hidden, c.folded])).toEqual([
+                ['West', true, true],
+                ['North', false, false],
+                ['South', false, false],
+                ['East', false, false],
+                [null, false, false],
+            ]);
+            expect(board.swipeable[board.focus]?.key).toBe('North');
+            expect(board.cards).toHaveLength(50);
+            expect(board.more).not.toBeNull();
+            // The focused column's next cards, by its cursor: the last 10, then its end.
+            const later = await source.rows(ref, seeded!.boardViewId!, {
+                schema: 1,
+                group: 'North',
+                cursor: board.more!,
+            });
+            expect(later.rows).toHaveLength(10);
+            expect(later.next).toBeNull();
+            const whole = boardView(page!, opened, { timeZone: 'America/Chicago' }, 'North', {
+                key: 'North',
+                rows: later.rows,
+                next: later.next,
+            });
+            expect(new Set(whole.cards.map((c) => c.key)).size).toBe(60);
+            expect(whole.more).toBeNull();
+            // A folded column reads its own first page.
+            const west = await source.rows(ref, seeded!.boardViewId!, { schema: 1, group: 'West' });
+            expect(west.rows).toHaveLength(50);
+            expect(west.rows.every((row) => row.values.room === 'West')).toBe(true);
+            expect(west.next).not.toBeNull();
+            // A board isn't reconciled by the index on reopen: its first page is read again.
+            await pages.flush();
+            made.close();
+            const again = reader(seeded!.boardViewId);
+            await again.open();
+            expect(again.state()).toMatchObject({ from: 'live', error: null, reconciled: null });
+            expect(again.state().page?.rows).toHaveLength(150);
+        },
+    );
+
+    it.skipIf(seeded?.boardViewId === undefined)(
+        'moves a card as a cell edit of the room, and answers a move from a stale room cell_conflict',
+        async () => {
+            const { source, ref } = await setup();
+            const first = await source.rows(ref, seeded!.boardViewId!, { schema: 1, group: 'South', limit: 1 });
+            const card = first.rows[0]!;
+            const moved = await source.editCell(ref, card.key, { field: 'room', from: 'South', to: 'East' });
+            expect(moved.outcome).toBe('saved');
+            cleanups.push(
+                async () => void (await source.editCell(ref, card.key, { field: 'room', from: 'East', to: 'South' })),
+            );
+            if (moved.outcome === 'saved') {
+                expect(moved.written.row.values.room).toBe('East');
+            }
+            // A second phone still showing it in South.
+            const late = await source.editCell(ref, card.key, { field: 'room', from: 'South', to: 'North' });
+            expect(late.outcome).toBe('conflict');
+            if (late.outcome === 'conflict') {
+                expect(late.conflict).toMatchObject({ field: 'room', current: 'East', row: { key: card.key } });
+            }
+        },
+    );
 
     it('takes a cursor the server didn’t answer as stale, worded as the phone’s, not the server’s', async () => {
         const { source, ref } = await setup();

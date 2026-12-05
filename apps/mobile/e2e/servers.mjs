@@ -41,9 +41,10 @@
 // reports with Ingenio" on; the control port's `/web/reports` turns it off and on,
 // holds the collector or takes reports again, and says what it took.
 // With --datasets (CB-469 step 8) every workspace has the dataset views' flags on, and A a
-// made-up dataset of bookings in Ada's Space with a shared view (datasets.mjs); the control
-// port's `/web/dataset-view` saves that view as Ada on the web, `/web/dataset-rows` changes rows,
-// `/web/dataset-delete` deletes the dataset.
+// made-up dataset of bookings in Ada's Space with a shared table view, a list, a board and a
+// gallery (datasets.mjs); the control port's `/web/dataset-view` saves that view as Ada on the web,
+// `/web/dataset-rows` changes rows, `/web/dataset-board-move` moves the board's top North card to
+// East, `/web/dataset-delete` deletes the dataset.
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -1485,12 +1486,14 @@ async function main() {
         ...(datasets.size > 0
             ? {
                   datasets: Object.fromEntries(
-                      [...datasets].map(([letter, { datasetId, viewId, boardViewId }]) => [
+                      [...datasets].map(([letter, { datasetId, viewId, boardViewId, listViewId, galleryViewId }]) => [
                           letter,
                           {
                               datasetId,
                               viewId,
                               boardViewId,
+                              listViewId,
+                              galleryViewId,
                               table: BOOKINGS_TABLE,
                               rows: BOOKING_ROWS,
                               control: options.control,
@@ -1686,8 +1689,8 @@ async function socialCodeOffered(/** @type {{ port: number }} */ server) {
  * `POST /web/reports?sharing=off|on` Ada's "Share AI reply reports with Ingenio" (--reports),
  * `POST /web/reports?collector=hold|take` the fake collector holding reports unsent or taking them,
  * `GET /web/reports` the admins' view and how many reports the collector took;
- * `POST /web/dataset-view`, `POST /web/dataset-rows?count=`, `POST /web/dataset-delete` and `GET /web/dataset`
- * (--datasets, datasets.mjs).
+ * `POST /web/dataset-view`, `POST /web/dataset-rows?count=`, `POST /web/dataset-board-move`,
+ * `POST /web/dataset-delete` and `GET /web/dataset` (--datasets, datasets.mjs).
  * @param {ReturnType<typeof seedPlan>} servers
  * @param {Array<{ sink: { mail: any[] }, telegram: { calls: any[] } }>} channelSet
  * @param {string} password

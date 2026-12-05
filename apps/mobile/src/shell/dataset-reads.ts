@@ -1,5 +1,6 @@
 import { VIEW_READ_CODES, type ViewReadCode, type ViewSummary } from '@socio/shared/dataset-views/contract';
 
+import { datasets, type Words } from '../i18n/words';
 import {
     LIVE_LAYOUTS,
     readsLayout,
@@ -83,39 +84,29 @@ export function readErrorCopy(error: Pick<ViewSourceError, 'kind' | 'code'> | nu
     }
 }
 
-const LAYOUT_NAMES: Readonly<Record<string, string>> = {
-    board: 'board',
-    calendar: 'calendar',
-    gallery: 'gallery',
-    list: 'list',
-};
-
 /** The button a view the phone doesn't show offers: the dataset on the web. */
-export const OPEN_ON_WEB = 'Open on the web';
+export const OPEN_ON_WEB: Words = datasets('web.open');
 
 /** The web's page of a dataset, where its views open (the web has no path per view). */
 export const datasetWebPath = (datasetId: string) => `/data/datasets/${encodeURIComponent(datasetId)}`;
 
+/** The layouts the phone doesn't draw yet with a line of their own; any other says "this kind of view". */
+const LAYOUT_LINES: Readonly<Record<string, string>> = { calendar: 'web.calendar', gallery: 'web.gallery' };
+
 /**
  * A view the phone opens without its rows, with the web's button under it: an analytical table,
- * or a layout the phone doesn't draw yet (list, board, calendar, gallery) or the server doesn't
- * read. Not an error: the view is there, on the web.
+ * a layout the phone doesn't draw yet (calendar, gallery, one from a later release) or one the
+ * server doesn't read. Not an error: the view is there, on the web, which the headline and the
+ * button already say, so the line says only why.
  */
-export function unavailableCopy(kind: ViewUnavailable, layout: string): { headline: string; line: string } {
+export function unavailableCopy(kind: ViewUnavailable, layout: string): { headline: Words; line: Words } {
+    const headline = datasets('web.headline');
     if (kind === 'analytical') {
-        return {
-            headline: 'Open this view on the web',
-            line: 'Analytical tables open on the web for now.',
-        };
+        return { headline, line: datasets('web.analytical') };
     }
-    const name = LAYOUT_NAMES[layout];
     return {
-        headline: 'Open this view on the web',
-        line: LIVE_LAYOUTS.includes(layout)
-            ? 'This server doesn’t send this view to the phone yet. It opens on the web.'
-            : name === undefined
-              ? 'The phone doesn’t show this kind of view yet. It opens on the web.'
-              : `The phone doesn’t show ${name} views yet. It opens on the web.`,
+        headline,
+        line: datasets(LIVE_LAYOUTS.includes(layout) ? 'web.server' : (LAYOUT_LINES[layout] ?? 'web.other')),
     };
 }
 
