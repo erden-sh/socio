@@ -67,8 +67,8 @@ export function chat(key: string, values?: Words['values']): Words {
 }
 
 /**
- * The app's dataset views' namespace: a view's list and board layouts, the board's Move to sheet and
- * a view that opens on the web.
+ * The app's dataset views' namespace: a view's list, board, calendar and gallery layouts, the board's
+ * Move to sheet, the calendar's ranges and arrows, and a view that opens on the web.
  */
 export const DATASETS = 'app.datasets';
 

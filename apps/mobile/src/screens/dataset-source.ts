@@ -60,20 +60,19 @@ const NOTHING: ViewReadState = {
 };
 
 /**
- * One view's reader while the screen shows it: made again for another view or another first read
- * (`readKey`, the calendar's range), opened at once, closed as it goes. The live workspace's
- * pages are stored; the preview's aren't.
+ * One view's reader while the screen shows it: made again for another view, opened at once, closed
+ * as it goes. Another first read of the same view (a calendar's range) is the reader's `reload`,
+ * so what shows stays up while it reads. The live workspace's pages are stored; the preview's aren't.
  */
 export function useViewReader(options: {
     source: ViewSource;
     /** The table; its stored pages are its dataset's, whichever route opened it. */
     ref: TableRef;
     viewId: string | null;
-    readKey: string;
     request: (view: ViewDefinition, layout: ViewLayout) => ViewRowsRequest;
 }): { reader: ViewReader | null; state: ViewReadState } {
     const scope = useWorkspaceScope();
-    const { source, ref, viewId, readKey } = options;
+    const { source, ref, viewId } = options;
     const { datasetId, table } = ref;
     const [reader, setReader] = useState<ViewReader | null>(null);
     // The request builder reads the screen's latest state (the calendar's mode and day).
@@ -94,7 +93,7 @@ export function useViewReader(options: {
         setReader(made);
         void made.open();
         return () => made.close();
-    }, [source, scope, datasetId, table, viewId, readKey, request]);
+    }, [source, scope, datasetId, table, viewId, request]);
     const state = useSyncExternalStore(
         (listener) => (reader === null ? () => {} : reader.subscribe(listener)),
         () => reader?.state() ?? NOTHING,

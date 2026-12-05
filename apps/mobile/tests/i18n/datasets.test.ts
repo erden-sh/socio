@@ -11,7 +11,7 @@ import { datasets, DATASETS, say, type Translate, type Words } from '../../src/i
 import { OPEN_ON_WEB, unavailableCopy } from '../../src/shell/dataset-reads';
 
 // A dataset view's list and board layouts, the board's Move to sheet and a view that opens on the web
-// (CB-469 wave B) say every line through `app.datasets`. As in the other waves the tests run under
+// (CB-469 wave B), and its calendar and gallery (wave C), say every line through `app.datasets`. As in the other waves the tests run under
 // Node: the lines are said through the app's own i18next instance, and the screens' source for those
 // parts is read for English left in it. The rest of the dataset screens are a later i18n wave.
 
@@ -45,6 +45,7 @@ const PLURALS = new Set(['zero', 'one', 'two', 'few', 'many', 'other']);
 const VALUES: Record<string, string | number> = {
     column: 'In progress',
     card: 'Ada’s booking 12',
+    day: 'Wednesday, Nov 25',
     shown: 50,
     count: 2,
 };
@@ -112,6 +113,19 @@ describe('the dataset views in another language', () => {
         expect(say(en, datasets('board.move-title'))).toBe('Move to');
         expect(say(en, datasets('rows.empty'))).toBe('No rows match this view.');
     });
+
+    it('says the calendar’s lines with their days and counts', () => {
+        expect(say(en, datasets('calendar.day-entries', { day: 'Wednesday, Nov 25', count: 1 }))).toBe(
+            'Wednesday, Nov 25, 1 entry',
+        );
+        expect(say(en, datasets('calendar.day-entries', { day: 'Wednesday, Nov 25', count: 9 }))).toBe(
+            'Wednesday, Nov 25, 9 entries',
+        );
+        expect(say(en, datasets('calendar.more', { count: 1200 }))).toBe('+1,200');
+        expect(say(en, datasets('calendar.previous-month'))).toBe('Previous month');
+        expect(say(en, datasets('calendar.next-agenda'))).toBe('Next 30 days');
+        expect(say(en, datasets('calendar.today'))).toBe('Today');
+    });
 });
 
 /** A sparse es-419, as an exported translation might be, built here: the repository has none yet. */
@@ -129,10 +143,19 @@ describe('a key a language lacks', () => {
     });
 });
 
-/** The parts of the dataset screens this namespace covers: the list and board layouts, Move to, open on the web. */
+/**
+ * The parts of the dataset screens this namespace covers: the list, board, calendar and gallery layouts,
+ * Move to, open on the web.
+ */
 const PARTS: readonly { file: string; from: string; to: string }[] = [
-    { file: 'screens/dataset-layouts.tsx', from: 'export function RowCardView(', to: 'export function CoverTile(' },
+    { file: 'screens/dataset-layouts.tsx', from: 'export function RowCardView(', to: '// ----- Table -----' },
     { file: 'screens/dataset-layouts.tsx', from: '/** The column chips:', to: '// ----- Calendar -----' },
+    {
+        file: 'screens/dataset-layouts.tsx',
+        from: '// ----- Calendar -----',
+        to: 'testID={`dataset-calendar-agenda-${d}`}',
+    },
+    { file: 'screens/dataset-view.tsx', from: "case 'calendar': {", to: '        default:' },
     { file: 'screens/dataset-view.tsx', from: 'function MoveColumns(', to: '/** Under the rows:' },
     {
         file: 'screens/dataset-view.tsx',
@@ -144,7 +167,7 @@ const PARTS: readonly { file: string; from: string; to: string }[] = [
 const withoutComments = (code: string) => code.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
 
 describe('the dataset views’ source', () => {
-    it('keeps no English of its own in the list, the board, Move to and open on the web', () => {
+    it('keeps no English of its own in the list, the board, the calendar, the gallery, Move to and open on the web', () => {
         const offenders: string[] = [];
         for (const part of PARTS) {
             const whole = readFileSync(join(src, part.file), 'utf8');
@@ -193,7 +216,7 @@ describe('the dataset views’ source', () => {
             // A key chosen by a ternary, datasets(x === 'y' ? 'a' : 'b'), or from a table: in a file that
             // says this namespace, every literal shaped as one of its keys.
             if (/\bdatasets\b/.test(code)) {
-                for (const match of code.matchAll(/'((?:web|rows|board)\.[a-z-]+)'/g)) {
+                for (const match of code.matchAll(/'((?:web|rows|board|calendar)\.[a-z-]+)'/g)) {
                     named.add(match[1]!);
                 }
             }

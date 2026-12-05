@@ -94,15 +94,12 @@ describe('a read in words', () => {
             headline: 'Open this view on the web',
             line: 'Analytical tables open on the web for now.',
         });
-        for (const layout of ['calendar', 'gallery']) {
-            expect(words(unavailableCopy('layout', layout))).toEqual({
-                headline: 'Open this view on the web',
-                line: `The phone doesn’t show ${layout} views yet.`,
-            });
-        }
-        expect(en(unavailableCopy('layout', 'timeline').line)).toBe('The phone doesn’t show this kind of view yet.');
+        expect(words(unavailableCopy('layout', 'timeline'))).toEqual({
+            headline: 'Open this view on the web',
+            line: 'The phone doesn’t show this kind of view yet.',
+        });
         // A layout the phone draws that the server's `layouts` leaves out.
-        for (const layout of ['table', 'list', 'board']) {
+        for (const layout of ['table', 'list', 'board', 'calendar', 'gallery']) {
             expect(en(unavailableCopy('layout', layout).line), layout).toBe(
                 'This server doesn’t send this view to the phone yet.',
             );
@@ -115,20 +112,20 @@ describe('a read in words', () => {
         expect(datasetWebPath('ds 1')).toBe('/data/datasets/ds%201');
     });
 
-    it('reads the table, list and board layouts, and only ones the server’s `layouts` names', () => {
-        expect(LIVE_LAYOUTS).toEqual(['table', 'list', 'board']);
+    it('reads the table, list, board, calendar and gallery layouts, and only ones the server’s `layouts` names', () => {
+        expect(LIVE_LAYOUTS).toEqual(['table', 'list', 'board', 'calendar', 'gallery']);
         expect(readsLayout('table', undefined)).toBe(true);
         expect(readsLayout('table', ['table', 'board'])).toBe(true);
         expect(readsLayout('table', ['board'])).toBe(false);
-        for (const layout of ['list', 'board']) {
+        for (const layout of ['list', 'board', 'calendar', 'gallery']) {
             expect(readsLayout(layout, ['table', 'list', 'board', 'calendar', 'gallery']), layout).toBe(true);
-            expect(readsLayout(layout, ['table']), layout).toBe(false);
+            const others = ['table', 'list', 'board', 'calendar', 'gallery'].filter((other) => other !== layout);
+            expect(readsLayout(layout, others), layout).toBe(false);
             // A server before `layouts` reads only tables.
             expect(readsLayout(layout, undefined), layout).toBe(false);
         }
-        for (const layout of ['calendar', 'gallery']) {
-            expect(readsLayout(layout, ['table', 'list', 'board', 'calendar', 'gallery']), layout).toBe(false);
-        }
+        // A layout from a later release, whatever the server serves.
+        expect(readsLayout('timeline', ['table', 'timeline'])).toBe(false);
     });
 
     it('marks a view in the dataset’s list that opens on the web', () => {
@@ -137,10 +134,10 @@ describe('a read in words', () => {
         expect(viewRowSubtitle({ ...view, visibility: 'personal', hasDraft: true }, ['table'])).toBe(
             'Only you · Changed for you',
         );
-        for (const layout of ['calendar', 'gallery']) {
-            expect(viewRowSubtitle({ ...view, layout }, ['table', layout])).toBe('Shared · Opens on the web');
-        }
-        for (const layout of ['board', 'list']) {
+        expect(viewRowSubtitle({ ...view, layout: 'timeline' }, ['table', 'timeline'])).toBe(
+            'Shared · Opens on the web',
+        );
+        for (const layout of ['board', 'list', 'calendar', 'gallery']) {
             expect(viewRowSubtitle({ ...view, layout }, ['table', layout])).toBe('Shared');
             expect(viewRowSubtitle({ ...view, layout }, ['table'])).toBe('Shared · Opens on the web');
         }

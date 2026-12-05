@@ -33,22 +33,25 @@ import { type TableRef, type ViewSource, ViewSourceError, viewUrls } from './vie
 // - **Paging** follows the signed keyset cursor (`next`) a page at a time,
 //   appending; a cursor the view outlived (`409 cursor_stale`) reopens the
 //   view and its rows together, from the top.
-// - The phone draws the table, list and board layouts (`LIVE_LAYOUTS`), and
-//   reads rows of no analytical table, nor of a layout the server's list
-//   doesn't name in `layouts`: those (and calendar and gallery) open with their
-//   definition and "Open this view on the web", rather than ask for rows the
-//   server refuses. A rows read the server answers `400
+// - The phone draws the table, list, board, calendar and gallery layouts
+//   (`LIVE_LAYOUTS`), and reads rows of no analytical table, nor of a layout
+//   the server's list doesn't name in `layouts` (or one from a later release):
+//   those open with their definition and "Open this view on the web", rather
+//   than ask for rows the server refuses. A rows read the server answers `400
 //   dataspace.view_layout_unsupported` opens the same way.
+// - A calendar reads the days it shows (`range`, from the screen's mode and
+//   day): its stored copy shows only for the same days, so a copy of another
+//   week or month never shows under this one's heading, offline either.
 // - A board is never reconciled by the index: the server's index reads one
 //   column at a time (`group`), and the first page's columns carry counts the
 //   index can't see, so a board's reopen reads its first page again.
 // No React Native: tests/sync runs it under Node.
 
 /**
- * The layouts the phone draws from a workspace's rows (the table, the list and the board, CB-469
- * waves A and B; calendar and gallery are later waves). The fixtures read every one.
+ * The layouts the phone draws from a workspace's rows: the table (CB-469 wave A), the list and the
+ * board (wave B), the calendar and the gallery (wave C). The fixtures read every one.
  */
-export const LIVE_LAYOUTS: readonly string[] = ['table', 'list', 'board'];
+export const LIVE_LAYOUTS: readonly string[] = ['table', 'list', 'board', 'calendar', 'gallery'];
 
 /** What a server that sends no `layouts` (one before #164) reads rows of: the table alone. */
 const SERVED_BEFORE_LAYOUTS: readonly string[] = ['table'];
@@ -794,6 +797,17 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
     }
     const unwatch = pages?.watch(ref, dropped) ?? (() => {});
 
+    /**
+     * Whether a stored copy was read for the days this reader asks for: a calendar's copy of another
+     * range (the person moved to another week, then closed the view) isn't shown under this one.
+     * Every other layout reads no range, so its copy always matches.
+     */
+    function sameSpan(copy: StoredViewPages): boolean {
+        const effective = effectiveOf(copy.definition);
+        const wanted = options.request(effective, readViewDefinition(effective, 'phone').layout);
+        return sameJson(copy.request.range ?? null, wanted.range ?? null);
+    }
+
     const reader: ViewReader = {
         state: () => state,
         subscribe(listener) {
@@ -816,7 +830,7 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
                     if (mine !== run) {
                         return;
                     }
-                    if (copy !== null && viewId !== null && copy.timeZone === timeZone) {
+                    if (copy !== null && viewId !== null && copy.timeZone === timeZone && sameSpan(copy)) {
                         stored = copy;
                         seed(copy, viewId);
                         listTag = copy.listTag;

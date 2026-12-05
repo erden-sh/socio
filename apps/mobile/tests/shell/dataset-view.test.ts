@@ -16,6 +16,8 @@ import { sameText } from '@socio/shared/dataset-views/format';
 import {
     boardView,
     calendarEntries,
+    calendarHolds,
+    calendarShows,
     calendarRange,
     calendarTitle,
     columnPicker,
@@ -24,6 +26,11 @@ import {
     editText,
     fieldEditor,
     firstRequest,
+    galleryColumns,
+    galleryCover,
+    galleryNear,
+    galleryRowBounds,
+    hourName,
     filterDraft,
     filterNode,
     moveTargets,
@@ -38,8 +45,12 @@ import {
     recordRowOf,
     recordView,
     rowCard,
+    type CalendarEntry,
     stepCalendar,
     tableView,
+    timedBox,
+    timedLanes,
+    weekdayName,
     toggledOption,
     withColumnHidden,
     withFieldHidden,
@@ -98,9 +109,12 @@ describe('every contract fixture on the phone', () => {
         expect(LIST_FIXTURE.request).toEqual({ schema: 1, around: 'today' });
         expect(firstRequest(LIST_FIXTURE.definition.view, 'list', null)).toEqual({ schema: 1 });
         expect(firstRequest(BOARD_FIXTURE.definition.view, 'board', null)).toEqual(BOARD_FIXTURE.request);
-        expect(firstRequest(CALENDAR_FIXTURE.definition.view, 'calendar', CALENDAR_FIXTURE.request.range!)).toEqual(
-            CALENDAR_FIXTURE.request,
-        );
+        // A calendar reads its range with as many entries a page as a read takes (the web's: every
+        // entry of the days it shows).
+        expect(firstRequest(CALENDAR_FIXTURE.definition.view, 'calendar', CALENDAR_FIXTURE.request.range!)).toEqual({
+            ...CALENDAR_FIXTURE.request,
+            limit: 500,
+        });
     });
 
     for (const fixture of [TABLE_FIXTURE, LIST_FIXTURE, BOARD_FIXTURE, CALENDAR_FIXTURE, GALLERY_FIXTURE]) {
@@ -285,6 +299,33 @@ describe('the calendar', () => {
         expect(stepCalendar('month', '2026-11-25', 1)).toBe('2026-12-01');
         expect(stepCalendar('week', '2026-11-25', -1)).toBe('2026-11-18');
         expect(calendarTitle('week', '2026-11-25')).toBe('Nov 22 – Nov 28');
+        expect(calendarTitle('month', '2026-11-25')).toBe('November 2026');
+        expect(calendarTitle('day', '2026-11-25')).toBe('Wednesday, Nov 25');
+        // In the app's language: a day is a calendar date, never moved by a zone.
+        expect(calendarTitle('month', '2026-11-01', 'es-419')).toBe('noviembre de 2026');
+        expect(weekdayName('2026-11-25', 'short')).toBe('Wed');
+        expect(hourName(13)).toBe('1 PM');
+    });
+
+    it('says whether a page holds the days shown, by the range the server read', () => {
+        const week = calendarRange('week', '2026-11-25');
+        const read = (from: string, to: string, next: string | null = null, truncated = false) => ({
+            range: { from, to, dateField: 'starts_at', timeZone: 'UTC' },
+            next,
+            truncated,
+        });
+        expect(calendarHolds(read(week.from, week.to), week)).toBe(true);
+        expect(calendarHolds(read('2026-11-01', '2026-12-12'), week)).toBe(true);
+        // These very days, read short: they're these days' read, paging on.
+        expect(calendarHolds(read(week.from, week.to, 'c_2'), week)).toBe(true);
+        // A month read short (over 500 entries) may hold none of a later week's: not these days'.
+        expect(calendarHolds(read('2026-11-01', '2026-12-12', 'c_2'), week)).toBe(false);
+        expect(calendarHolds(read('2026-11-01', '2026-12-12', null, true), week)).toBe(false);
+        // The week before, read last: this week's days aren't in it.
+        expect(calendarHolds(read('2026-11-15', '2026-11-21'), week)).toBe(false);
+        expect(calendarHolds(read('2026-11-23', '2026-11-29'), week)).toBe(false);
+        // No range (a server before it): taken as read.
+        expect(calendarHolds({ next: null, truncated: false }, week)).toBe(true);
     });
 
     it('places entries by the answer’s date and end fields, in the viewer’s zone', async () => {
@@ -303,6 +344,200 @@ describe('the calendar', () => {
             multiDay: false,
         });
         expect(entries.map((e) => e.card.key).sort()).toEqual(['"b1"', '"b2"', '"b5"']);
+    });
+});
+
+describe('a day’s timed entries side by side (timedLanes)', () => {
+    const at = (key: string, startMinute: number, endMinute: number) =>
+        ({
+            card: { key },
+            startDay: '2026-11-03',
+            endDay: '2026-11-03',
+            startMinute,
+            endMinute,
+        }) as unknown as CalendarEntry;
+    const lanes = (entries: CalendarEntry[], min = 0) => Object.fromEntries(timedLanes(entries, min));
+
+    it('gives two entries at the same time a lane each, so neither covers the other', () => {
+        expect(lanes([at('a', 600, 660), at('b', 600, 660)])).toEqual({
+            a: { lane: 0, lanes: 2 },
+            b: { lane: 1, lanes: 2 },
+        });
+    });
+
+    it('keeps entries that only touch, or come apart, at the full width', () => {
+        expect(lanes([at('a', 600, 660), at('b', 660, 720), at('c', 800, 830)])).toEqual({
+            a: { lane: 0, lanes: 1 },
+            b: { lane: 0, lanes: 1 },
+            c: { lane: 0, lanes: 1 },
+        });
+    });
+
+    it('shares lanes across a chain of overlaps and reuses a lane once it is free', () => {
+        // a 9–11, b 9:30–10, c 10:15–12: b's lane is free again for c, a run of two lanes.
+        expect(lanes([at('c', 615, 720), at('a', 540, 660), at('b', 570, 600)])).toEqual({
+            a: { lane: 0, lanes: 2 },
+            b: { lane: 1, lanes: 2 },
+            c: { lane: 1, lanes: 2 },
+        });
+    });
+
+    it('counts the least drawn height: short entries close together still sit side by side', () => {
+        expect(lanes([at('a', 600, 605), at('b', 610, 615)])).toEqual({
+            a: { lane: 0, lanes: 1 },
+            b: { lane: 0, lanes: 1 },
+        });
+        expect(lanes([at('a', 600, 605), at('b', 610, 615)], 27.5)).toEqual({
+            a: { lane: 0, lanes: 2 },
+            b: { lane: 1, lanes: 2 },
+        });
+    });
+
+    it('draws a late entry by its lifted place, so lanes follow what shows', () => {
+        // By their minutes 23:40 and 23:55 never meet; drawn 30 minutes tall on a grid ending at
+        // midnight, both are lifted to 23:30, so they sit side by side.
+        expect(lanes([at('a', 1435, 1440), at('b', 1420, 1425)], 0)).toEqual({
+            a: { lane: 0, lanes: 1 },
+            b: { lane: 0, lanes: 1 },
+        });
+        expect(Object.fromEntries(timedLanes([at('a', 1435, 1440), at('b', 1420, 1425)], 30, 1440))).toEqual({
+            a: { lane: 0, lanes: 2 },
+            b: { lane: 1, lanes: 2 },
+        });
+    });
+});
+
+describe('where a timed entry is drawn (timedBox)', () => {
+    const grid = { firstHour: 22, hours: 2, hourHeight: 48, minHeight: 22 };
+
+    it('places an entry by its minutes from the grid’s first hour', () => {
+        expect(timedBox({ startMinute: 22 * 60 + 30, endMinute: 23 * 60 + 30 }, grid)).toEqual({ top: 24, height: 48 });
+    });
+
+    it('lifts an entry near midnight so it ends with the grid, whole and tappable', () => {
+        // 23:55–24:00: 4 points of minutes, drawn 22 tall, ending at the grid's bottom (96).
+        expect(timedBox({ startMinute: 23 * 60 + 55, endMinute: 24 * 60 }, grid)).toEqual({ top: 74, height: 22 });
+    });
+
+    it('never draws above the grid or taller than it', () => {
+        expect(timedBox({ startMinute: 22 * 60, endMinute: 22 * 60 + 1 }, grid)).toEqual({ top: 0, height: 22 });
+        expect(timedBox({ startMinute: 21 * 60, endMinute: 24 * 60 }, grid)).toEqual({ top: 0, height: 96 });
+    });
+});
+
+describe('what a calendar shows for its days (calendarShows)', () => {
+    const november = { from: '2026-11-01', to: '2026-12-12' };
+    const readFor = (from: string, to: string, next: string | null = null) => ({
+        range: { from, to, dateField: 'day', timeZone: 'UTC' },
+        next,
+        truncated: false,
+    });
+
+    it('shows the days a page was read for, and every day for a page with no range', () => {
+        expect(calendarShows(readFor('2026-11-01', '2026-12-12'), november, { opening: false, failed: false })).toBe(
+            'days',
+        );
+        expect(calendarShows({ next: null, truncated: false }, november, { opening: false, failed: true })).toBe(
+            'days',
+        );
+    });
+
+    it('says the days are being read while their read is on its way or about to start', () => {
+        const before = readFor('2026-10-01', '2026-10-31');
+        expect(calendarShows(before, november, { opening: true, failed: false })).toBe('reading');
+        expect(calendarShows(before, november, { opening: false, failed: false })).toBe('reading');
+        // An error from before the move, its read under way: still reading.
+        expect(calendarShows(before, november, { opening: true, failed: true })).toBe('reading');
+    });
+
+    it('after a month read short, a failed read of one of its days shows the failure, not an empty day', () => {
+        const month = readFor('2026-11-01', '2026-12-12', 'c_2');
+        const day = { from: '2026-11-28', to: '2026-11-28' };
+        expect(calendarShows(month, day, { opening: false, failed: true })).toBe('unread');
+        expect(calendarShows(month, day, { opening: true, failed: false })).toBe('reading');
+        // Read whole, the month holds the day: shown from it even when the day's own read failed.
+        expect(calendarShows(readFor('2026-11-01', '2026-12-12'), day, { opening: false, failed: true })).toBe('days');
+    });
+
+    it('shows only the failure once the move’s read failed, never the other days’ rows as empty days', () => {
+        expect(calendarShows(readFor('2026-10-01', '2026-10-31'), november, { opening: false, failed: true })).toBe(
+            'unread',
+        );
+    });
+});
+
+describe('the gallery', () => {
+    it('reads covers only for the rows near the screen: one screen above, two below', () => {
+        // Rows of unequal heights, as laid out: the first 500 tall, the rest 400, 12 apart.
+        const measured = new Map<number, { y: number; height: number }>();
+        let y = 0;
+        for (let row = 0; row < 60; row += 1) {
+            const height = row === 0 ? 500 : 400;
+            measured.set(row, { y, height });
+            y += height + 12;
+        }
+        const near = (row: number, scrollY: number) =>
+            galleryNear(galleryRowBounds(row, measured, 300, 12), scrollY, 800);
+        // Row 40 is 16,580 to 16,980 (512 + 39 × 412): shown at 16,100, near from two screens before
+        // it (14,980) to a screen after it (17,780), where a first row's height for all would miss it.
+        expect(near(40, 16_100)).toBe(true);
+        expect(near(40, 15_000)).toBe(true);
+        expect(near(40, 14_900)).toBe(false);
+        expect(near(40, 17_700)).toBe(true);
+        expect(near(40, 17_800)).toBe(false);
+        // From the top: rows down to two screens (1,600) below.
+        expect([0, 3, 4].map((row) => near(row, 0))).toEqual([true, true, false]);
+    });
+
+    it('places a row not laid out yet after the nearest one that was, the rest estimated', () => {
+        const measured = new Map([
+            [0, { y: 0, height: 500 }],
+            [1, { y: 512, height: 380 }],
+        ]);
+        expect(galleryRowBounds(1, measured, 300, 12)).toEqual({ y: 512, height: 380 });
+        expect(galleryRowBounds(2, measured, 300, 12)).toEqual({ y: 904, height: 300 });
+        expect(galleryRowBounds(4, measured, 300, 12)).toEqual({ y: 904 + 2 * 312, height: 300 });
+        expect(galleryRowBounds(3, new Map(), 300, 12)).toEqual({ y: 936, height: 300 });
+    });
+
+    const page = GALLERY_FIXTURE.page;
+    const row = (key: string, photo: unknown): ViewRow => ({
+        key,
+        stamp: null,
+        values: { photo } as ViewRow['values'],
+    });
+
+    it('covers a card with the cover field’s first image the page names, as the web does', () => {
+        expect(galleryCover(row('a', 'f_1'), 'photo', page.files)).toEqual({
+            state: 'image',
+            fileId: 'f_1',
+            file: page.files.f_1,
+        });
+        // A document before the image doesn't hide it.
+        expect(galleryCover(row('b', ['f_2', 'f_1']), 'photo', page.files)).toMatchObject({
+            state: 'image',
+            fileId: 'f_1',
+        });
+        expect(galleryCover(row('c', '["f_2","f_1"]'), 'photo', page.files)).toMatchObject({ fileId: 'f_1' });
+    });
+
+    it('shows the placeholder for an empty field, a document, a file gone or a type the phone can’t draw', () => {
+        const files = { ...page.files, f_svg: { name: 'plan.svg', size: 10, type: 'image/svg+xml', thumb: false } };
+        for (const photo of [null, 'f_2', 'f_gone', 'f_svg', []]) {
+            expect(galleryCover(row('a', photo), 'photo', files), JSON.stringify(photo)).toEqual({ state: 'missing' });
+        }
+        // A view without a cover field: the cards have no cover at all.
+        expect(galleryCover(row('a', 'f_1'), undefined, page.files)).toEqual({ state: 'none' });
+    });
+
+    it('covers every fixture card, and lays them two to a row on a phone', () => {
+        const states = page.rows.map((r) =>
+            galleryCover(r, GALLERY_FIXTURE.definition.view.options.cardCover, page.files),
+        );
+        expect(states.map((c) => c.state)).toEqual(
+            page.rows.map((r) => (r.values.photo === 'f_1' ? 'image' : 'missing')),
+        );
+        expect([galleryColumns(390), galleryColumns(600), galleryColumns(1024)]).toEqual([2, 3, 4]);
     });
 });
 

@@ -13,7 +13,7 @@
     },
     "app.datasets": {
         "label": "Mobile app · Dataset views",
-        "where": "The phone app's view of a dataset's table, opened from a Space: the list and board layouts with their cards, a board's columns, its Load more and the Move to sheet a long press on a card opens, and the screen for a view that opens on the web."
+        "where": "The phone app's view of a dataset's table, opened from a Space: the list, board, calendar and gallery layouts, a board's columns, Load more and Move to sheet, a calendar's ranges, arrows and days, and the screen for a view that opens on the web."
     },
     "app.getting-in": {
         "label": "Mobile app · Getting in",

@@ -20,9 +20,9 @@ import { LOCALE_FILES } from './locale-files';
  * `app.settings` Settings and its pages (Notifications, Language, Legal); `app.shell` the frame every
  * screen shares (the tab bar's labels, the workspace drawer); `app.spaces` the Spaces list, a Space and
  * New Space; `app.chat` the Chats list, a chat, its composer, message menus, attachments and traces;
- * `app.datasets` a dataset view's list and board layouts, Move to and a view that opens on the web.
- * `app.inbox` what needs the person at the top of Chats and Spaces and Home's room invites; `modules` the
- * features' names, the web's, which More's rows say.
+ * `app.datasets` a dataset view's list, board, calendar and gallery layouts, Move to and a view that
+ * opens on the web. `app.inbox` what needs the person at the top of Chats and Spaces and Home's room
+ * invites; `modules` the features' names, the web's, which More's rows say.
  */
 export const APP_NAMESPACES = [
     'common',

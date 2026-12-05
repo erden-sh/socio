@@ -1,10 +1,10 @@
 import { File } from 'expo-file-system';
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import { setFileProtection } from '../../modules/socio-device';
 import { workspaceLayout } from '../data';
 import { useWorkspaceScope } from '../live';
-import { createImageCache, type ImageCache, type ImageKind } from '../sync/image-cache';
+import { createImageCache, datasetImageId, type ImageCache, type ImageKind, pictureStep } from '../sync/image-cache';
 import type { WorkspaceScope } from '../sync/scope';
 
 import { storeFiles, storeRoot } from './active-scope';
@@ -81,38 +81,67 @@ export function useEmbedPicture(id: string): Picture {
     return usePicture(id, null, 'embed');
 }
 
+/**
+ * A gallery card's cover: a dataset's file, by its dataset's id and its own, read through the
+ * dataset-files GET into the same cache. Read only while `load` (the card near the screen, on the
+ * workspace's files: the dev preview's fixtures have none); otherwise only a file already held
+ * shows, else `failed`.
+ */
+export function useDatasetPicture(datasetId: string, fileId: string, load = true): Picture {
+    return usePicture(datasetImageId(datasetId, fileId), null, 'dataset', 0, load);
+}
+
 /** A picture of the person's Media library (CB-558), by its item's id and `updatedAt` (a file can be replaced). */
 export function useMediaPicture(id: string, updatedAt: number): Picture {
     return usePicture(id, null, 'media', updatedAt);
 }
 
-function usePicture(id: string, local: string | null, kind: ImageKind, version = 0): Picture {
+function usePicture(id: string, local: string | null, kind: ImageKind, version = 0, load = true): Picture {
     const scope = useWorkspaceScope();
     const cache = cacheOf(scope);
     const path = useSyncExternalStore(cache.subscribe, () => (local === null ? cache.path(id, version, kind) : null));
     const [outcome, setOutcome] = useState<{ id: string; state: 'gone' | 'failed' } | null>(null);
+    // The picture this stint showed (`pictureStep`): once the cache drops it, it isn't loaded again
+    // until the next stint, so pictures past the cache's bound never evict and load one another.
+    const shown = useRef<string | null>(null);
     useEffect(() => {
-        if (local !== null || path !== null) {
+        const key = `${kind}:${id}:${version}`;
+        const step = pictureStep({ local: local !== null, path, load, key, shown: shown.current });
+        if (step === 'show') {
+            shown.current = key;
+            return undefined;
+        }
+        if (step === 'wait') {
+            shown.current = null;
+            return undefined;
+        }
+        if (step === 'evicted') {
+            setOutcome({ id, state: 'failed' });
             return undefined;
         }
         let live = true;
         cache
             .load(id, version, kind)
-            .then((load) => {
-                if (live && load.state !== 'ready') {
-                    setOutcome({ id, state: load.state });
+            .then((loaded) => {
+                if (loaded.state === 'ready') {
+                    shown.current = key;
+                } else if (live) {
+                    setOutcome({ id, state: loaded.state });
                 }
             })
             .catch(() => live && setOutcome({ id, state: 'failed' }));
         return () => {
             live = false;
         };
-    }, [cache, id, local, path, kind, version]);
+    }, [cache, id, local, path, kind, version, load]);
     if (local !== null) {
         return { state: 'ready', uri: local };
     }
     if (path !== null) {
         return { state: 'ready', uri: fileUri(path) };
+    }
+    if (!load) {
+        return { state: 'failed' };
     }
     return outcome?.id === id ? { state: outcome.state } : { state: 'loading' };
 }

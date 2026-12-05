@@ -11,7 +11,13 @@ import { coverUrl } from '@socio/shared/pages/page-library';
 import { workspaceLayout } from '../../src/data';
 import type { AuthedFetch } from '../../src/net/authed-fetch';
 import { NetworkError } from '../../src/net/errors';
-import { createImageCache, type ImageCacheFiles } from '../../src/sync/image-cache';
+import {
+    createImageCache,
+    datasetImageId,
+    type ImageCache,
+    type ImageCacheFiles,
+    pictureStep,
+} from '../../src/sync/image-cache';
 
 // The app's image cache (src/sync/image-cache.ts) on a
 // real directory: downloaded once through authedFetch into images/ (given its
@@ -119,6 +125,32 @@ describe('the image cache', () => {
         // A text file the server serves is never kept as a picture.
         s.answers.set('/api/issue-attachments/t1', new Response('x', { headers: { 'content-type': 'text/plain' } }));
         expect(await cache.load('t1', 0, 'issue')).toEqual({ state: 'failed' });
+    });
+
+    it('reads a gallery cover from its dataset’s files, kept by dataset and file, apart from the other kinds', async () => {
+        const s = setup();
+        const cache = s.open();
+        const id = datasetImageId('ds_1', 'f_1');
+        const cover = await cache.load(id, 0, 'dataset');
+        expect(s.requests).toEqual(['/api/data/datasets/ds_1/files/f_1']);
+        expect(cover.state).toBe('ready');
+        expect(cache.path(id, 0, 'dataset')).toBe((cover as { path: string }).path);
+        // The same file id in another dataset is another file; the other kinds never meet it.
+        expect(cache.path(datasetImageId('ds_2', 'f_1'), 0, 'dataset')).toBeNull();
+        expect(cache.path('f_1')).toBeNull();
+        expect(await s.open().load(id, 0, 'dataset')).toEqual(cover);
+        expect(s.requests).toHaveLength(1);
+        // A PDF the dataset serves, and a file gone, are no pictures: the card's placeholder.
+        s.answers.set(
+            '/api/data/datasets/ds_1/files/f_pdf',
+            new Response('%PDF', { headers: { 'content-type': 'application/pdf' } }),
+        );
+        s.answers.set('/api/data/datasets/ds_1/files/f_gone', new Response('{}', { status: 404 }));
+        expect(await cache.load(datasetImageId('ds_1', 'f_pdf'), 0, 'dataset')).toEqual({ state: 'failed' });
+        expect(await cache.load(datasetImageId('ds_1', 'f_gone'), 0, 'dataset')).toEqual({ state: 'gone' });
+        // Ids are encoded into the path.
+        await cache.load(datasetImageId('ds 3', 'f/2'), 0, 'dataset');
+        expect(s.requests.at(-1)).toBe('/api/data/datasets/ds%203/files/f%2F2');
     });
 
     it('says gone for a 404, and keeps nothing for no answer, a refusal or a body that isn’t a picture', async () => {
@@ -230,5 +262,68 @@ describe('the image cache', () => {
         expect(await cache.load(att(1))).toEqual({ state: 'failed' });
         expect(readdirSync(s.layout.images)).toEqual([]);
         expect(cache.path(att(1))).toBeNull();
+    });
+});
+
+describe('pictures shown together past the cache’s bound (pictureStep)', () => {
+    const key = 'dataset:ds_1/f_1:0';
+    const step = (over: Partial<Parameters<typeof pictureStep>[0]>) =>
+        pictureStep({ local: false, path: null, load: true, key, shown: null, ...over });
+
+    it('shows a held file, waits off screen, loads once, and never again by itself after an eviction', () => {
+        expect(step({ path: '/images/x' })).toBe('show');
+        expect(step({ local: true })).toBe('show');
+        expect(step({ load: false })).toBe('wait');
+        expect(step({})).toBe('load');
+        expect(step({ shown: key })).toBe('evicted');
+        // Another picture in the same place loads.
+        expect(step({ shown: 'dataset:ds_1/f_0:0' })).toBe('load');
+    });
+
+    /**
+     * Mounted pictures as the hook drives them: each round, every one takes its step against the
+     * cache's paths and loads when told; until a round changes nothing.
+     */
+    async function settle(cache: ImageCache, ids: string[], rule: boolean) {
+        const shown = new Map<string, string | null>(ids.map((id) => [id, null]));
+        for (let round = 0; round < 20; round += 1) {
+            let loads = 0;
+            for (const id of ids) {
+                const key = `dataset:${id}:0`;
+                const next = pictureStep({
+                    local: false,
+                    path: cache.path(id, 0, 'dataset'),
+                    load: true,
+                    key,
+                    shown: rule ? shown.get(id)! : null,
+                });
+                if (next === 'show') {
+                    shown.set(id, key);
+                } else if (next === 'load') {
+                    loads += 1;
+                    if ((await cache.load(id, 0, 'dataset')).state === 'ready') {
+                        shown.set(id, key);
+                    }
+                }
+            }
+            if (loads === 0) {
+                return round;
+            }
+        }
+        return Infinity;
+    }
+
+    it('reads each of three covers once when only two fit, where reloading what was evicted never ends', async () => {
+        const ids = [1, 2, 3].map((n) => datasetImageId('ds_1', `f_${n}`));
+        const bounded = setup({ maxBytes: PNG.byteLength * 2 });
+        const cache = bounded.open();
+        expect(await settle(cache, ids, true)).toBeLessThan(20);
+        expect(bounded.requests).toHaveLength(3);
+        expect(new Set(bounded.requests).size).toBe(3);
+        // Without the rule, the three evict and read one another for as long as they show.
+        const thrash = setup({ maxBytes: PNG.byteLength * 2 });
+        const again = thrash.open();
+        expect(await settle(again, ids, false)).toBe(Infinity);
+        expect(thrash.requests.length).toBeGreaterThan(20);
     });
 });

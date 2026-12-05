@@ -542,8 +542,6 @@ export interface EnglishResources {
             open: 'Open on the web';
             analytical: 'Analytical tables open on the web for now.';
             server: 'This server doesn’t send this view to the phone yet.';
-            calendar: 'The phone doesn’t show calendar views yet.';
-            gallery: 'The phone doesn’t show gallery views yet.';
             other: 'The phone doesn’t show this kind of view yet.';
         };
         rows: {
@@ -571,6 +569,28 @@ export interface EnglishResources {
             'move-title': 'Move to';
             'move-card': 'Move {{card}} to another column';
             'move-none': 'This board has no other column to move it to.';
+        };
+        calendar: {
+            range: 'Calendar range';
+            day: 'Day';
+            week: 'Week';
+            month: 'Month';
+            agenda: 'Agenda';
+            'previous-day': 'Previous day';
+            'previous-week': 'Previous week';
+            'previous-month': 'Previous month';
+            'previous-agenda': 'Previous 30 days';
+            'next-day': 'Next day';
+            'next-week': 'Next week';
+            'next-month': 'Next month';
+            'next-agenda': 'Next 30 days';
+            today: 'Today';
+            'agenda-empty': 'Nothing in the next 30 days.';
+            'day-entries_one': '{{day}}, {{count, number}} entry';
+            'day-entries_other': '{{day}}, {{count, number}} entries';
+            more: '+{{count, number}}';
+            unread: 'Couldn’t read these days. Pull to try again.';
+            reading: 'Reading these days…';
         };
     };
     'app.getting-in': {

@@ -1,3 +1,4 @@
+import { viewRoutes } from '@socio/shared/dataset-views/contract';
 import { attachmentContentUrl, mediaContentUrl } from '@socio/shared/media-types';
 import { coverUrl } from '@socio/shared/pages/page-library';
 
@@ -12,7 +13,8 @@ import type { AuthedFetch } from '../net/authed-fetch';
 // the workspace's `images/` (iOS `complete`), and shown from there as
 // `file://` with expo-image's `cachePolicy: 'memory'`. expo-image's own disk
 // cache never holds them. Keyed by the attachment's id plus its version (an
-// attachment's bytes never change: version 0), bounded at 500 MB with the
+// attachment's bytes never change: version 0; nor do a dataset file's, a
+// gallery card's cover, whose id names new bytes each upload), bounded at 500 MB with the
 // oldest dropped first. Clear cache and the sign-out wipe delete the folder.
 // No React Native: src/platform/image-cache.ts binds the file operations, and
 // tests/sync runs this under Node.
@@ -52,19 +54,25 @@ export interface ImageCacheOptions {
 /**
  * What a picture is: an attachment (a chat's, by `cbatt_` id), a media embed
  * (a page's cover, `/api/media/embeds/<id>/content`), an issue's
- * attachment (`/api/issue-attachments/<id>`), or a file of the person's Media
- * library (`/api/media/items/<id>/content`, CB-558). The first three are
- * immutable by id, so version 0; a library file can be replaced under its id,
- * so its version is its `updatedAt`. Each kind has its own path on the workspace.
+ * attachment (`/api/issue-attachments/<id>`), a file of the person's Media
+ * library (`/api/media/items/<id>/content`, CB-558), or a dataset's file (a
+ * gallery card's cover, `/api/data/datasets/<dataset>/files/<file>`, by
+ * `datasetImageId`). All but a library file are immutable by id, so version 0;
+ * a library file can be replaced under its id, so its version is its
+ * `updatedAt`. Each kind has its own path on the workspace.
  */
-export type ImageKind = 'attachment' | 'embed' | 'issue' | 'media';
+export type ImageKind = 'attachment' | 'embed' | 'issue' | 'media' | 'dataset';
 
 const KEY_PREFIX: Readonly<Record<ImageKind, string>> = {
     attachment: '',
     embed: 'embed-',
     issue: 'issue-',
     media: 'media-',
+    dataset: 'dataset-',
 };
+
+/** A dataset file's id in the cache: its dataset's and its own (a file id is only its dataset's). */
+export const datasetImageId = (datasetId: string, fileId: string) => `${datasetId}/${fileId}`;
 
 /** What a picture's load came to: its file, gone from the server, or not now (offline, refused). */
 export type ImageLoad =
@@ -94,7 +102,13 @@ interface Entry {
  * an attachment's.
  */
 const keyOf = (id: string, version: number, kind: ImageKind = 'attachment') =>
-    `${KEY_PREFIX[kind]}${id.replace(/[^A-Za-z0-9_-]/g, '')}.${Math.max(0, Math.floor(version))}`;
+    `${KEY_PREFIX[kind]}${id.replace('/', '--').replace(/[^A-Za-z0-9_-]/g, '')}.${Math.max(0, Math.floor(version))}`;
+
+/** A `datasetImageId` back to the dataset file's path on the workspace (the dataset-files GET). */
+function datasetFileUrl(id: string) {
+    const at = id.indexOf('/');
+    return viewRoutes(id.slice(0, at), '_').file(id.slice(at + 1));
+}
 
 /** The picture's path on the workspace: the cache reads nothing else. */
 const urlOf = (id: string, kind: ImageKind) =>
@@ -104,7 +118,9 @@ const urlOf = (id: string, kind: ImageKind) =>
           ? `/api/issue-attachments/${encodeURIComponent(id)}`
           : kind === 'media'
             ? mediaContentUrl(id)
-            : attachmentContentUrl(id);
+            : kind === 'dataset'
+              ? datasetFileUrl(id)
+              : attachmentContentUrl(id);
 
 /** `<key>.<stamp>`: the stamp (base 36) orders the eviction across launches. */
 const NAME = /^([A-Za-z0-9_-]+\.\d+)\.([0-9a-z]+)$/;
@@ -279,4 +295,28 @@ export function createImageCache(options: ImageCacheOptions): ImageCache {
             return () => listeners.delete(listener);
         },
     };
+}
+
+/**
+ * What a shown picture does next (the hooks' rule, `usePicture`): show its file (a local copy, or
+ * the cache's); wait while it isn't to be loaded (`load` false: off screen, or never); load it;
+ * or, when this stint already had it and the cache has since dropped it (`shown` is its key: the
+ * folder's bound evicted it for another picture), nothing: never loaded again by itself, or a page
+ * of pictures larger than the bound would evict and load one another forever. A new stint (`load`
+ * false then true again, or a new mount) may load it once more.
+ */
+export function pictureStep(state: {
+    readonly local: boolean;
+    readonly path: string | null;
+    readonly load: boolean;
+    readonly key: string;
+    readonly shown: string | null;
+}): 'show' | 'wait' | 'load' | 'evicted' {
+    if (state.local || state.path !== null) {
+        return 'show';
+    }
+    if (!state.load) {
+        return 'wait';
+    }
+    return state.shown === state.key ? 'evicted' : 'load';
 }

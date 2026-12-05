@@ -1,5 +1,14 @@
+import { Image } from 'expo-image';
 import { type ReactElement, type ReactNode, useEffect, useRef, useState } from 'react';
-import { Platform, Pressable, ScrollView, type ScrollViewInstance, useWindowDimensions, View } from 'react-native';
+import {
+    Platform,
+    Pressable,
+    ScrollView,
+    type ScrollViewInstance,
+    StyleSheet,
+    useWindowDimensions,
+    View,
+} from 'react-native';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue } from 'react-native-reanimated';
 
@@ -7,11 +16,11 @@ import type { CalendarMode } from '@socio/shared/dataset-views/definition';
 
 import { useSay } from '../i18n/use-t';
 import { datasets } from '../i18n/words';
+import { useDatasetPicture } from '../platform/image-cache';
 import { ACTIVE_OFFSET, FAIL_OFFSET, pageShift } from '../shell/board-swipe';
 import {
     addDays,
     type BoardView,
-    CALENDAR_LABELS,
     type CalendarEntry,
     calendarRange,
     calendarTitle,
@@ -19,10 +28,19 @@ import {
     daysOf,
     entriesOn,
     type FieldValue,
+    type GalleryCover,
+    galleryColumns,
+    galleryNear,
+    galleryRowBounds,
+    hourName,
     paletteTone,
     PHONE_CALENDAR_MODES,
+    type RowBounds,
     type RowCard,
     type TableView,
+    timedBox,
+    timedLanes,
+    weekdayName,
     weekStart,
 } from '../shell/dataset-view';
 import { LONG_PRESS_TO_MENU } from '../shell/native-menu';
@@ -39,9 +57,11 @@ import { type BoardSwipe, boardSwipeCallbacks } from './board-swipe-gesture';
 // column and range stays reachable:
 // - table: a sticky first column beside a sideways scroll of every other
 //   visible column (the priority fields first), the totals as its last row;
-// - list and gallery: each row's title and priority fields, a chevron that
-//   expands it in place to every visible field; gallery cards lead with their
-//   cover's file;
+// - list: each row's title and priority fields, a chevron that expands it in
+//   place to every visible field;
+// - gallery: cards two to a row on a phone, each its cover (the cover field's
+//   first image, from the dataset's files through the image cache, or a
+//   placeholder), its title and its priority fields; a tap opens the row;
 // - board: one column in focus, full width, the column chips above it (hidden
 //   columns under "Hidden columns") and the Issues Board's sideways swipe
 //   (CB-468's pan, board-swipe-gesture.ts) between the visible ones;
@@ -212,20 +232,188 @@ export function CardList(props: {
     );
 }
 
-/** A gallery card's cover: the file's name and type in the Data tone, from the dataset's own attachments only. */
-export function CoverTile({ name, image }: { name: string | null; image: boolean }) {
+// ----- Gallery -----
+
+/** A gallery card: the cover over the title and the priority fields, each label over its value. */
+export interface GalleryCard {
+    readonly card: RowCard;
+    readonly cover: GalleryCover;
+}
+
+/**
+ * A gallery: its cards in rows of two on a phone (more on a wider screen), each opening the row.
+ * A cover is the dataset's own file, read through the image cache; a card whose cover field holds
+ * no image shows the placeholder, and a view without a cover field shows none.
+ */
+export function GalleryGrid(props: {
+    cards: readonly GalleryCard[];
+    datasetId: string;
+    /** The workspace's files; the dev preview's fixtures have none to read. */
+    live: boolean;
+    /** How far the screen has scrolled: covers are read only for the rows near it (`galleryNear`). */
+    scrollY: number;
+    onOpen: (key: string) => void;
+    empty: string;
+    testID: string;
+}) {
+    const window = useWindowDimensions();
+    const columns = galleryColumns(window.width);
+    // Each row's bounds as laid out (rows differ with their titles and values); before that, a
+    // cover and a few lines.
+    const [measured, setMeasured] = useState<ReadonlyMap<number, RowBounds>>(() => new Map());
+    const estimate = (window.width / columns) * 0.75 + 160;
+    const measure = (row: number, bounds: RowBounds) =>
+        setMeasured((was) => {
+            const known = was.get(row);
+            if (known !== undefined && known.y === bounds.y && known.height === bounds.height) {
+                return was;
+            }
+            return new Map(was).set(row, bounds);
+        });
+    if (props.cards.length === 0) {
+        return (
+            <Text variant="subheadline" tone="muted" className="py-8 text-center" testID={`${props.testID}-empty`}>
+                {props.empty}
+            </Text>
+        );
+    }
+    const rows = Array.from({ length: Math.ceil(props.cards.length / columns) }, (_, i) =>
+        props.cards.slice(i * columns, i * columns + columns),
+    );
+    return (
+        <View className="gap-3" testID={props.testID}>
+            {rows.map((row, index) => (
+                <View
+                    key={row[0]!.card.key}
+                    className="flex-row gap-3"
+                    onLayout={(event: { nativeEvent: { layout: RowBounds } }) =>
+                        measure(index, event.nativeEvent.layout)
+                    }
+                >
+                    {row.map((entry) => (
+                        <GalleryCardView
+                            key={entry.card.key}
+                            entry={entry}
+                            datasetId={props.datasetId}
+                            live={props.live}
+                            near={galleryNear(
+                                galleryRowBounds(index, measured, estimate, GALLERY_GAP),
+                                props.scrollY,
+                                window.height,
+                            )}
+                            onOpen={() => props.onOpen(entry.card.key)}
+                            testID={`${props.testID}-row-${entry.card.key}`}
+                        />
+                    ))}
+                    {Array.from({ length: columns - row.length }, (_, i) => (
+                        <View key={`gap-${i}`} className="flex-1" />
+                    ))}
+                </View>
+            ))}
+        </View>
+    );
+}
+
+/** The gallery's gap between rows (`gap-3`). */
+const GALLERY_GAP = 12;
+
+function GalleryCardView(props: {
+    entry: GalleryCard;
+    datasetId: string;
+    live: boolean;
+    /** The card is near the screen: its cover may be read. */
+    near: boolean;
+    onOpen: () => void;
+    testID: string;
+}) {
+    const { card, cover } = props.entry;
+    const say = useSay();
+    return (
+        <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={card.accessibilityLabel}
+            accessibilityHint={say(datasets('rows.opens'))}
+            onPress={props.onOpen}
+            className="min-w-0 flex-1 overflow-hidden rounded-xl border border-border bg-card active:bg-accent"
+            testID={props.testID}
+        >
+            {cover.state === 'none' ? null : cover.state === 'image' ? (
+                <CoverImage
+                    datasetId={props.datasetId}
+                    fileId={cover.fileId}
+                    live={props.live}
+                    near={props.near}
+                    testID={`${props.testID}-cover`}
+                />
+            ) : (
+                <CoverPlaceholder testID={`${props.testID}-cover`} />
+            )}
+            <View className="gap-1.5 p-2.5">
+                <Text variant="subheadline" weight="semibold" numberOfLines={2}>
+                    {card.title}
+                </Text>
+                {card.lead.map((value) => (
+                    <View key={value.field} className="gap-0.5">
+                        <Text variant="footnote" tone="muted" numberOfLines={1}>
+                            {value.label}
+                        </Text>
+                        <Value value={value} />
+                    </View>
+                ))}
+            </View>
+        </Pressable>
+    );
+}
+
+/** A cover's frame: the Data tone's tint, 4:3, what a picture fills or the placeholder sits in. */
+function CoverFrame({ children, testID }: { children?: ReactNode; testID: string }) {
     const tone = theme[useScheme()].tones.emerald;
     return (
-        <View className="h-28 items-center justify-center gap-1" style={{ backgroundColor: tone.tint }}>
-            <AppSymbol
-                name={name === null ? 'image-off' : image ? 'image' : 'file'}
-                size={28}
-                color={{ value: tone.foreground }}
-            />
-            <Text variant="footnote" numberOfLines={1} style={{ color: tone.foreground }}>
-                {name ?? 'No cover'}
-            </Text>
+        <View
+            className="w-full items-center justify-center overflow-hidden"
+            style={{ aspectRatio: 4 / 3, backgroundColor: tone.tint }}
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+            testID={testID}
+        >
+            {children}
         </View>
+    );
+}
+
+/** No picture to show: an empty field, a document, or a file gone or of a type the phone can't draw. */
+function CoverPlaceholder({ testID }: { testID: string }) {
+    const tone = theme[useScheme()].tones.emerald;
+    return (
+        <CoverFrame testID={`${testID}-placeholder`}>
+            <AppSymbol name="image-off" size={24} color={{ value: tone.foreground }} />
+        </CoverFrame>
+    );
+}
+
+/** The cover's picture from the image cache: the tint while it loads, the placeholder when it can't. */
+function CoverImage(props: { datasetId: string; fileId: string; live: boolean; near: boolean; testID: string }) {
+    const picture = useDatasetPicture(props.datasetId, props.fileId, props.live && props.near);
+    if (props.live && !props.near && picture.state !== 'ready') {
+        // Far from the screen and not held: the tint until the card comes near and its cover is read.
+        return <CoverFrame testID={props.testID} />;
+    }
+    if (picture.state === 'gone' || picture.state === 'failed') {
+        return <CoverPlaceholder testID={props.testID} />;
+    }
+    return (
+        <CoverFrame testID={props.testID}>
+            {picture.state === 'ready' ? (
+                <Image
+                    source={{ uri: picture.uri }}
+                    cachePolicy="memory"
+                    contentFit="cover"
+                    style={StyleSheet.absoluteFill}
+                    accessible={false}
+                    testID={`${props.testID}-image`}
+                />
+            ) : null}
+        </CoverFrame>
     );
 }
 
@@ -569,9 +757,17 @@ function ColumnFooter(props: {
 // ----- Calendar -----
 
 const HOUR = 48;
-const weekday = (day: string, style: 'narrow' | 'short') =>
-    new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: style }).format(new Date(`${day}T00:00:00Z`));
+/** The least height a timed entry is drawn at. */
+const MIN_ENTRY = 22;
 const dateNumber = (day: string) => String(Number(day.slice(8, 10)));
+
+/** Each range's words: its switch's label, and its arrows' (`app.datasets`). */
+const RANGE_WORDS: Readonly<Record<CalendarMode, { name: string; previous: string; next: string }>> = {
+    day: { name: 'calendar.day', previous: 'calendar.previous-day', next: 'calendar.next-day' },
+    week: { name: 'calendar.week', previous: 'calendar.previous-week', next: 'calendar.next-week' },
+    month: { name: 'calendar.month', previous: 'calendar.previous-month', next: 'calendar.next-month' },
+    agenda: { name: 'calendar.agenda', previous: 'calendar.previous-agenda', next: 'calendar.next-agenda' },
+};
 
 export function CalendarHead(props: {
     mode: CalendarMode;
@@ -583,22 +779,23 @@ export function CalendarHead(props: {
     onDay: (day: string) => void;
 }) {
     const { mode, day } = props;
+    const say = useSay();
     return (
         <View className="gap-3">
             <SegmentedControl
                 options={PHONE_CALENDAR_MODES.map((m) => ({
                     value: m,
-                    label: CALENDAR_LABELS[m],
+                    label: say(datasets(RANGE_WORDS[m].name)),
                     testID: `dataset-calendar-${m}`,
                 }))}
                 selected={mode}
                 onSelect={props.onMode}
-                accessibilityLabel="Calendar range"
+                accessibilityLabel={say(datasets('calendar.range'))}
                 testID="dataset-calendar-mode"
             />
             <View className="flex-row items-center gap-2">
                 <Button
-                    label="Previous"
+                    label={say(datasets(RANGE_WORDS[mode].previous))}
                     icon="chevron-left"
                     iconOnly
                     variant="ghost"
@@ -614,7 +811,7 @@ export function CalendarHead(props: {
                     {calendarTitle(mode, day)}
                 </Text>
                 <Button
-                    label="Next"
+                    label={say(datasets(RANGE_WORDS[mode].next))}
                     icon="chevron-right"
                     iconOnly
                     variant="ghost"
@@ -622,7 +819,7 @@ export function CalendarHead(props: {
                     testID="dataset-calendar-next"
                 />
                 <Button
-                    label="Today"
+                    label={say(datasets('calendar.today'))}
                     variant="tinted"
                     onPress={props.onToday}
                     disabled={day === props.today}
@@ -642,9 +839,10 @@ export function CalendarHead(props: {
                                 accessibilityLabel={calendarTitle('day', d)}
                                 onPress={() => props.onDay(d)}
                                 className="min-h-11 w-11 items-center justify-center gap-0.5 rounded-xl"
+                                testID={`dataset-calendar-strip-${d}`}
                             >
                                 <Text variant="footnote" tone="muted">
-                                    {weekday(d, 'narrow')}
+                                    {weekdayName(d, 'narrow')}
                                 </Text>
                                 <View
                                     className={cx(
@@ -671,14 +869,16 @@ export function CalendarHead(props: {
 
 function EntryBlock({ entry, onOpen, compact }: { entry: CalendarEntry; onOpen: () => void; compact: boolean }) {
     const tone = theme[useScheme()].tones.emerald;
+    const say = useSay();
     return (
         <Pressable
             onPress={onOpen}
             accessibilityRole="button"
             accessibilityLabel={[entry.card.title, entry.time].filter(Boolean).join(', ')}
-            accessibilityHint="Opens the record"
+            accessibilityHint={say(datasets('rows.opens'))}
             className="flex-1 overflow-hidden rounded-md px-1.5 py-1"
             style={{ backgroundColor: tone.tint, borderLeftWidth: 3, borderLeftColor: tone.foreground }}
+            testID={`dataset-calendar-entry-${entry.card.key}`}
         >
             <Text variant="footnote" weight="medium" numberOfLines={compact ? 1 : 2} style={{ color: tone.foreground }}>
                 {entry.card.title}
@@ -700,15 +900,25 @@ export function TimeGrid(props: {
     onOpen: (key: string) => void;
 }) {
     const { days } = props;
-    const timed = props.entries.filter((e) => e.startMinute !== null && !e.multiDay);
-    const across = props.entries.filter((e) => e.startMinute === null || e.multiDay);
+    const shown = props.entries.filter((e) => e.startDay <= days[days.length - 1]! && e.endDay >= days[0]!);
+    const timed = shown.filter((e) => e.startMinute !== null && !e.multiDay);
+    const across = shown.filter((e) => e.startMinute === null || e.multiDay);
     const minutes = timed.flatMap((e) => [e.startMinute ?? 0, e.endMinute ?? 0]);
     const first = minutes.length === 0 ? 8 : Math.max(0, Math.floor(Math.min(...minutes) / 60) - 1);
     const last = minutes.length === 0 ? 18 : Math.min(24, Math.ceil(Math.max(...minutes) / 60) + 1);
     const hours = Array.from({ length: Math.max(1, last - first) }, (_, i) => first + i);
+    // Entries at the same time sit side by side, never one over another (MIN_ENTRY: the least drawn).
+    const grid = { firstHour: first, hours: hours.length, hourHeight: HOUR, minHeight: MIN_ENTRY };
+    const timedOn = (d: string) => {
+        const on = timed.filter((entry) => entry.startDay === d);
+        const lanes = timedLanes(on, (MIN_ENTRY / HOUR) * 60, last * 60);
+        return on.map((entry) => ({
+            entry,
+            lane: lanes.get(entry.card.key) ?? { lane: 0, lanes: 1 },
+            box: timedBox(entry, grid),
+        }));
+    };
     const compact = days.length > 1;
-    const hourLabel = (h: number) =>
-        new Intl.DateTimeFormat('en-US', { hour: 'numeric', timeZone: 'UTC' }).format(Date.UTC(2026, 0, 1, h));
     return (
         <View
             className="overflow-hidden rounded-xl border border-border bg-card"
@@ -719,7 +929,7 @@ export function TimeGrid(props: {
                     {days.map((d) => (
                         <View key={d} className="flex-1 items-center py-1">
                             <Text variant="footnote" tone="muted">
-                                {weekday(d, 'narrow')}
+                                {weekdayName(d, 'narrow')}
                             </Text>
                             <Text
                                 variant="subheadline"
@@ -760,7 +970,7 @@ export function TimeGrid(props: {
                     {hours.map((h) => (
                         <View key={h} style={{ height: HOUR }} className="items-end pr-1">
                             <Text variant="footnote" tone="muted">
-                                {hourLabel(h)}
+                                {hourName(h)}
                             </Text>
                         </View>
                     ))}
@@ -770,29 +980,24 @@ export function TimeGrid(props: {
                         {hours.map((h) => (
                             <View key={h} style={{ height: HOUR }} className="border-t border-border" />
                         ))}
-                        {timed
-                            .filter((entry) => entry.startDay === d)
-                            .map((entry) => (
-                                <View
-                                    key={entry.card.key}
-                                    className="absolute flex-row px-0.5"
-                                    style={{
-                                        left: 0,
-                                        right: 0,
-                                        top: (((entry.startMinute ?? 0) - first * 60) / 60) * HOUR,
-                                        height: Math.max(
-                                            22,
-                                            (((entry.endMinute ?? 0) - (entry.startMinute ?? 0)) / 60) * HOUR,
-                                        ),
-                                    }}
-                                >
-                                    <EntryBlock
-                                        entry={entry}
-                                        compact={compact}
-                                        onOpen={() => props.onOpen(entry.card.key)}
-                                    />
-                                </View>
-                            ))}
+                        {timedOn(d).map(({ entry, lane, box }) => (
+                            <View
+                                key={entry.card.key}
+                                className="absolute flex-row px-0.5"
+                                style={{
+                                    left: `${(lane.lane / lane.lanes) * 100}%`,
+                                    width: `${100 / lane.lanes}%`,
+                                    top: box.top,
+                                    height: box.height,
+                                }}
+                            >
+                                <EntryBlock
+                                    entry={entry}
+                                    compact={compact}
+                                    onOpen={() => props.onOpen(entry.card.key)}
+                                />
+                            </View>
+                        ))}
                     </View>
                 ))}
             </View>
@@ -807,6 +1012,7 @@ export function MonthGrid(props: {
     today: string;
     onDay: (day: string) => void;
 }) {
+    const say = useSay();
     const days = daysOf(calendarRange('month', props.day));
     const month = props.day.slice(0, 7);
     const weeks = Array.from({ length: 6 }, (_, w) => days.slice(w * 7, w * 7 + 7));
@@ -816,7 +1022,7 @@ export function MonthGrid(props: {
             <View className="flex-row border-b border-border">
                 {weeks[0]!.map((d) => (
                     <Text key={d} variant="footnote" tone="muted" className="flex-1 py-1 text-center">
-                        {weekday(d, 'narrow')}
+                        {weekdayName(d, 'narrow')}
                     </Text>
                 ))}
             </View>
@@ -829,7 +1035,12 @@ export function MonthGrid(props: {
                                 key={d}
                                 onPress={() => props.onDay(d)}
                                 accessibilityRole="button"
-                                accessibilityLabel={`${calendarTitle('day', d)}, ${on.length} ${on.length === 1 ? 'entry' : 'entries'}`}
+                                accessibilityLabel={say(
+                                    datasets('calendar.day-entries', {
+                                        day: calendarTitle('day', d),
+                                        count: on.length,
+                                    }),
+                                )}
                                 className="min-h-16 flex-1 gap-0.5 border-t border-l border-border p-0.5 active:bg-accent"
                                 testID={`dataset-calendar-month-${d}`}
                             >
@@ -858,7 +1069,7 @@ export function MonthGrid(props: {
                                 ))}
                                 {on.length > 2 ? (
                                     <Text variant="footnote" tone="muted" style={{ fontSize: 10, lineHeight: 13 }}>
-                                        +{on.length - 2}
+                                        {say(datasets('calendar.more', { count: on.length - 2 }))}
                                     </Text>
                                 ) : null}
                             </Pressable>
@@ -878,6 +1089,7 @@ export function AgendaList(props: {
     onToggle: (key: string) => void;
     onOpen: (key: string) => void;
 }) {
+    const say = useSay();
     const days = daysOf(calendarRange('agenda', props.day)).filter((d) => entriesOn(props.entries, d).length > 0);
     if (days.length === 0) {
         return (
@@ -887,7 +1099,7 @@ export function AgendaList(props: {
                 className="py-8 text-center"
                 testID="dataset-calendar-agenda-empty"
             >
-                Nothing in the next 30 days.
+                {say(datasets('calendar.agenda-empty'))}
             </Text>
         );
     }

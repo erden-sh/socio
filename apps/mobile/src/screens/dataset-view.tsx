@@ -1,6 +1,6 @@
 import { type StaticScreenProps, useNavigation } from '@react-navigation/native';
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Pressable, View } from 'react-native';
+import { Alert, Pressable, useWindowDimensions, View } from 'react-native';
 
 import {
     type RowWritten,
@@ -14,7 +14,7 @@ import {
 } from '@socio/shared/dataset-views/contract';
 import type { CalendarMode, ViewDefinition, ViewLayout } from '@socio/shared/dataset-views/definition';
 import { canEditField } from '@socio/shared/dataset-views/fallback';
-import { cellItems, formatCell } from '@socio/shared/dataset-views/format';
+import { formatCell } from '@socio/shared/dataset-views/format';
 import { MODULE_IDS } from '@socio/shared/modules';
 
 import type { PickSource } from '../chat/attachment-tray';
@@ -40,11 +40,13 @@ import {
     columnMoreOf,
     foldedToRead,
     calendarEntries,
+    calendarShows,
     calendarRange,
     type CellFormat,
     columnValue,
     daysOf,
     firstRequest,
+    galleryCover,
     layoutIcon,
     moveTargets,
     openView,
@@ -81,7 +83,7 @@ import {
     CalendarHead,
     type ColumnMore,
     CardList,
-    CoverTile,
+    GalleryGrid,
     MonthGrid,
     TableLayout,
     TimeGrid,
@@ -110,7 +112,10 @@ import { StatusBanners } from './shell-parts';
 // the group field as a cell edit. A folded column (hidden, or past the first
 // page's 20) reads its own first page when focused, and any column its next
 // cards by its own cursor (`group`), kept here until the view is read again.
-// The column in focus, the calendar's range and day, the cards expanded and a
+// A calendar reads the days its range shows (Day, Week, Month or Agenda, the
+// phone's opening the day or the view's agenda), read again as the person
+// moves; a gallery draws each card's cover from the dataset's own files. The
+// column in focus, the calendar's range and day, the cards expanded and a
 // table read as a list are this screen's state, never a draft. A view the
 // phone doesn't read rows of shows "Open this view on the web" with only ⋯ in
 // the bar: Views, Filter and sort have nothing to act on there.
@@ -142,6 +147,11 @@ function DatasetView({ params }: { params: Params }) {
     const { format, today } = datasetFormat(preview);
 
     const [pickedView, setViewId] = useState<string | null>(params.viewId ?? null);
+    /** How far the screen has scrolled, by half screens, in which view: a gallery reads the covers near it. */
+    const [scrolled, setScrolled] = useState<{ view: string | null; y: number }>({ view: null, y: 0 });
+    // Another view starts at its top until its own scroll says otherwise.
+    const scrollY = scrolled.view === pickedView ? scrolled.y : 0;
+    const screenHeight = Math.max(1, useWindowDimensions().height);
     /** A board card whose Move to sheet shows. */
     const [moving, setMoving] = useState<string | null>(null);
     const say = useSay();
@@ -155,12 +165,23 @@ function DatasetView({ params }: { params: Params }) {
         source,
         ref,
         viewId: pickedView,
-        readKey: `${mode ?? ''}/${day}`,
         request: (effective, layout) => {
             const opening = mode ?? phoneCalendarOpening(effective);
             return firstRequest(effective, layout, layout === 'calendar' ? calendarRange(opening, day) : null);
         },
     });
+    // A calendar moved to another range or day reads the days it now shows, the days before
+    // staying up until they come (the reader's `reload`; the request reads the mode and day). A
+    // view picked anew opens with its own reader instead.
+    const span = `${mode ?? ''}/${day}`;
+    const spanAt = useRef({ reader, span, view: pickedView });
+    useEffect(() => {
+        const was = spanAt.current;
+        spanAt.current = { reader, span, view: pickedView };
+        if (reader !== null && was.reader === reader && was.view === pickedView && was.span !== span) {
+            void reader.reload();
+        }
+    }, [reader, span, pickedView]);
     const { list, definition, page } = read;
     /** The focused column's cards read apart from the first page (the reader's), and their read's state. */
     const { column, columnRead } = read;
@@ -739,6 +760,14 @@ function DatasetView({ params }: { params: Params }) {
             <Screen
                 edges={['right', 'bottom', 'left']}
                 refreshControl={refreshControl}
+                onScrollY={(y) => {
+                    // Kept by half screens, so a scroll re-renders the view only as a gallery's
+                    // covers near the screen change.
+                    const band = Math.max(0, Math.floor(y / (screenHeight / 2))) * (screenHeight / 2);
+                    if (band !== scrollY) {
+                        setScrolled({ view: pickedView, y: band });
+                    }
+                }}
                 onNearEnd={() => {
                     if (board !== null) {
                         // A board pages one column at a time: the one in focus, by its own cursor.
@@ -869,6 +898,11 @@ function DatasetView({ params }: { params: Params }) {
                             onMore={moreCards}
                             canMove={canMove}
                             onMoveStart={setMoving}
+                            datasetId={datasetId}
+                            live={source.live}
+                            opening={read.opening}
+                            failed={read.error !== null}
+                            scrollY={scrollY}
                             calendar={{
                                 mode: mode ?? phoneCalendarOpening(view),
                                 day,
@@ -953,6 +987,16 @@ function Layout(props: {
     canMove: boolean;
     /** A board card's long-press chose Move to…: its sheet opens. */
     onMoveStart: (key: string) => void;
+    /** The dataset a gallery's covers are files of. */
+    datasetId: string;
+    /** The workspace's rows and files, not the dev preview's fixtures. */
+    live: boolean;
+    /** The view is being read (a calendar's days after a move among them). */
+    opening: boolean;
+    /** The last read failed (offline, say). */
+    failed: boolean;
+    /** How far the screen has scrolled, by half screens (a gallery reads the covers near it). */
+    scrollY: number;
     calendar: {
         mode: CalendarMode;
         day: string;
@@ -991,6 +1035,10 @@ function Layout(props: {
             const { mode, day, today } = props.calendar;
             const entries = calendarEntries(page, opened, format);
             const range = calendarRange(mode, day);
+            // Days the page wasn't read for never show its rows (`calendarShows`): the move's reload
+            // runs after this render, so until it answers they say they're being read, and a failed
+            // read leaves only its banner.
+            const shows = calendarShows(page, range, { opening: props.opening, failed: props.failed });
             return (
                 <View className="gap-3" testID="dataset-calendar">
                     <CalendarHead
@@ -1002,7 +1050,21 @@ function Layout(props: {
                         onToday={props.calendar.onToday}
                         onDay={props.calendar.onDay}
                     />
-                    {mode === 'month' ? (
+                    {shows === 'unread' ? (
+                        <Banner tone="info" testID="dataset-calendar-unread">
+                            {say(datasets('calendar.unread'))}
+                        </Banner>
+                    ) : null}
+                    {shows === 'unread' ? null : shows === 'reading' ? (
+                        <Text
+                            variant="footnote"
+                            tone="muted"
+                            className="py-6 text-center"
+                            testID="dataset-calendar-reading"
+                        >
+                            {say(datasets('calendar.reading'))}
+                        </Text>
+                    ) : mode === 'month' ? (
                         <MonthGrid day={day} entries={entries} today={today} onDay={props.calendar.onDay} />
                     ) : mode === 'agenda' ? (
                         <AgendaList
@@ -1021,27 +1083,17 @@ function Layout(props: {
         case 'gallery': {
             const coverField = opened.reading.view.options.cardCover;
             return (
-                <CardList
-                    cards={page.rows.map((row) => rowCard(row, opened, page, format))}
-                    expanded={props.expanded}
-                    onToggle={props.onToggle}
+                <GalleryGrid
+                    cards={page.rows.map((row) => ({
+                        card: rowCard(row, opened, page, format),
+                        cover: galleryCover(row, coverField, page.files),
+                    }))}
+                    datasetId={props.datasetId}
+                    live={props.live}
+                    scrollY={props.scrollY}
                     onOpen={props.onOpen}
                     empty={empty}
                     testID="dataset-gallery"
-                    cover={(key) => {
-                        const row = page.rows.find((r) => r.key === key);
-                        const id =
-                            coverField === undefined || row === undefined
-                                ? undefined
-                                : cellItems(row.values[coverField])[0];
-                        const file = id === undefined ? undefined : page.files[String(id)];
-                        return (
-                            <CoverTile
-                                name={file?.name ?? (id === undefined ? null : 'File not available')}
-                                image={file?.type.startsWith('image/') === true}
-                            />
-                        );
-                    }}
                 />
             );
         }

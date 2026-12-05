@@ -6,10 +6,14 @@
 // needs a service plugin, so the unit tests cover those). The `dataset-views` and
 // `datasets-in-spaces` flags go on for every workspace (an internal deployment).
 // Ada also shares a list ("All bookings"), a board by room ("By room", its West
-// column hidden) and a gallery ("Gallery", which the phone opens on the web).
+// column hidden), a gallery ("Gallery", covered by the bookings' photo field:
+// four made-up pictures, a PDF and empty ones) and a calendar ("Calendar", by
+// the bookings' day, a date field; its days are in November 2026).
 // The control port then plays Ada on the web (`datasetControl`): saving the
 // shared view (so the phone's own save meets a 409 view_conflict) and changing
 // rows (so a reopen's reconcile has stamps to compare).
+
+import { crc32, deflateSync } from 'node:zlib';
 
 /** The flags the dataset views need: the routes, and datasets listed in their Space. */
 export const DATASET_FLAGS = ['datasets-in-spaces=on', 'dataset-views=on'];
@@ -24,12 +28,83 @@ export const SHARED_VIEW = 'Largest first';
 export const BOARD_VIEW = 'By room';
 /** A list of the bookings by title (CB-469 wave B). */
 export const LIST_VIEW = 'All bookings';
-/** A gallery: a layout the phone still opens on the web. */
+/** A gallery by the bookings' photo field (CB-469 wave C). */
 export const GALLERY_VIEW = 'Gallery';
+/** A calendar of the bookings by their day (CB-469 wave C). */
+export const CALENDAR_VIEW = 'Calendar';
+/** The bookings with a picture for a cover, one a room, in key order (the gallery's): bk-0001 to bk-0004. */
+export const PHOTO_ROWS = 4;
+/** The booking whose photo field holds a PDF: the gallery's placeholder, as the empty ones. */
+export const PDF_ROW = 'bk-0005';
 /** The board's hidden column. */
 export const HIDDEN_ROOM = 'West';
 
 const ROOMS = ['North', 'South', 'East', 'West'];
+/** Each room's picture's two colors, top left to bottom right. */
+const ROOM_COLORS = [
+    [
+        [37, 99, 235],
+        [125, 211, 252],
+    ],
+    [
+        [22, 163, 74],
+        [190, 242, 100],
+    ],
+    [
+        [234, 88, 12],
+        [253, 224, 71],
+    ],
+    [
+        [147, 51, 234],
+        [244, 114, 182],
+    ],
+];
+
+/**
+ * A made-up picture: a PNG of a two-color gradient, `width` by `height`, made here (no file in the
+ * repository, nothing of anyone's).
+ * @param {number[][]} colors @param {number} [width] @param {number} [height]
+ */
+export function gradientPng(colors, width = 160, height = 120) {
+    const [from, to] = colors;
+    const raw = Buffer.alloc((width * 3 + 1) * height);
+    for (let y = 0; y < height; y++) {
+        const row = y * (width * 3 + 1);
+        raw[row] = 0;
+        for (let x = 0; x < width; x++) {
+            const t = (x / width + y / height) / 2;
+            for (let c = 0; c < 3; c++) {
+                raw[row + 1 + x * 3 + c] = Math.round(from[c] + (to[c] - from[c]) * t);
+            }
+        }
+    }
+    const chunk = (/** @type {string} */ type, /** @type {Buffer} */ data) => {
+        const head = Buffer.alloc(8);
+        head.writeUInt32BE(data.length, 0);
+        head.write(type, 4, 'ascii');
+        const crc = Buffer.alloc(4);
+        crc.writeUInt32BE(crc32(Buffer.concat([head.subarray(4), data])), 0);
+        return Buffer.concat([head, data, crc]);
+    };
+    const header = Buffer.alloc(13);
+    header.writeUInt32BE(width, 0);
+    header.writeUInt32BE(height, 4);
+    header[8] = 8;
+    header[9] = 2;
+    return new Uint8Array(
+        Buffer.concat([
+            Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+            chunk('IHDR', header),
+            chunk('IDAT', deflateSync(raw)),
+            chunk('IEND', Buffer.alloc(0)),
+        ]),
+    );
+}
+
+/** A one-page PDF with no content: a file a dataset takes that is no picture. */
+const PDF = new TextEncoder().encode(
+    '%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[]/Count 0>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n',
+);
 const PEOPLE = ['Ada', 'Ben', 'Cy', 'Dee', 'Eve'];
 
 /**
@@ -122,6 +197,7 @@ export async function seedDatasets(server, ada, say) {
             { name: 'room', type: 'TEXT' },
             { name: 'amount', type: 'REAL' },
             { name: 'day', type: 'TEXT' },
+            { name: 'photo', type: 'TEXT' },
         ],
     });
     const rows = bookingRows();
@@ -201,15 +277,62 @@ export async function seedDatasets(server, ada, say) {
         }
         return saved.view.id;
     };
+    // The day becomes a date (a calendar's field) and the photo a file field (a gallery's cover).
+    for (const [name, kind] of [
+        ['day', 'date'],
+        ['photo', 'file'],
+    ]) {
+        const field = await ada('PUT', `${base}/tables/${BOOKINGS_TABLE}/fields/${name}`, {
+            schema: 1,
+            kind,
+            settings: {},
+            baseVersion: 0,
+        });
+        if (!field.ok) {
+            throw new Error(`${server.letter}: the ${name} field answered ${field.status}: ${await field.text()}`);
+        }
+    }
     const listViewId = await share(
         LIST_VIEW,
         'list',
         { titleField: 'title' },
         { sort: [{ field: 'title', dir: 'asc' }] },
     );
-    const galleryViewId = await share(GALLERY_VIEW, 'gallery', { titleField: 'title' }, {});
+    const galleryViewId = await share(GALLERY_VIEW, 'gallery', { titleField: 'title', cardCover: 'photo' }, {});
+    const calendarViewId = await share(CALENDAR_VIEW, 'calendar', { titleField: 'title', dateField: 'day' }, {});
+    // Ada adds the pictures as on the web: an upload into the dataset's files, then each booking's
+    // photo written as a cell edit (the server checks the file is the dataset's).
+    const upload = async (/** @type {Uint8Array} */ bytes, /** @type {string} */ name) => {
+        const answer = await (
+            await ada('POST', `${base}/files?schema=1`, bytes, { 'X-CB-Upload': '1', 'X-File-Name': name })
+        ).json();
+        if (typeof answer?.file?.id !== 'string') {
+            throw new Error(`${server.letter}: the upload of ${name} answered ${JSON.stringify(answer)}`);
+        }
+        return answer.file.id;
+    };
+    const photos = [];
+    for (let i = 0; i < PHOTO_ROWS; i++) {
+        photos.push(await upload(gradientPng(ROOM_COLORS[i]), `${ROOMS[i].toLowerCase()}-room.png`));
+    }
+    const pdf = await upload(PDF, 'floor-plan.pdf');
+    const covers = await (
+        await ada('POST', `${views}/${encodeURIComponent(galleryViewId)}/rows`, { schema: 1, limit: PHOTO_ROWS + 1 })
+    ).json();
+    const cards = Array.isArray(covers?.rows) ? covers.rows : [];
+    if (cards.length !== PHOTO_ROWS + 1 || cards[PHOTO_ROWS].values.id !== PDF_ROW) {
+        throw new Error(`${server.letter}: the gallery's first cards aren't the bookings expected.`);
+    }
+    for (const [i, card] of cards.entries()) {
+        await ada('PATCH', `${base}/tables/${BOOKINGS_TABLE}/rows/${encodeURIComponent(card.key)}`, {
+            schema: 1,
+            field: 'photo',
+            from: null,
+            to: [i < PHOTO_ROWS ? photos[i] : pdf],
+        });
+    }
     say(
-        `${server.letter}: dataset "${DATASET_NAME}" in "${server.space}" with ${rows.length} bookings; views "${SHARED_VIEW}" (${made.view.id}), "${BOARD_VIEW}" (${board.view.id}), "${LIST_VIEW}" (${listViewId}), "${GALLERY_VIEW}" (${galleryViewId})`,
+        `${server.letter}: dataset "${DATASET_NAME}" in "${server.space}" with ${rows.length} bookings; views "${SHARED_VIEW}" (${made.view.id}), "${BOARD_VIEW}" (${board.view.id}), "${LIST_VIEW}" (${listViewId}), "${GALLERY_VIEW}" (${galleryViewId}, ${photos.length} pictures and a PDF), "${CALENDAR_VIEW}" (${calendarViewId})`,
     );
     return {
         datasetId: dataset.id,
@@ -217,6 +340,7 @@ export async function seedDatasets(server, ada, say) {
         boardViewId: board.view.id,
         listViewId,
         galleryViewId,
+        calendarViewId,
         token,
     };
 }
@@ -231,7 +355,7 @@ export async function seedDatasets(server, ada, say) {
  * (a cell edit, so the phone's Move to of that card from North meets a 409 cell_conflict);
  * `GET /web/dataset` the dataset's ids.
  * @param {{ port: number }} server
- * @param {{ datasetId: string, viewId: string, boardViewId: string, listViewId: string, galleryViewId: string, token: string }} seeded
+ * @param {{ datasetId: string, viewId: string, boardViewId: string, listViewId: string, galleryViewId: string, calendarViewId: string, token: string }} seeded
  * @param {(method: string, path: string, body?: unknown) => Promise<{ status: number, body: any }>} web webSession's caller
  */
 export function datasetControl(server, seeded, web) {

@@ -974,7 +974,7 @@ fake server and a real `cache.db` (`node:sqlite`):
   (`view_pages_dropped`); drops are counted (`mark`, `droppedSince`), so an answer to a read that began
   before its dataset's or Space's drop is neither stored nor shown (the reader's runs, `readViewList`). The sign-out wipe and Remove from this device delete cache.db whole;
   `tests/sync/view-pages-lifecycle.test.ts` and `tests/data/wipe.test.ts`. The phone draws the table,
-  list and board layouts (`LIVE_LAYOUTS`, CB-469 waves A and B), and reads a layout's rows only when the
+  list, board, calendar and gallery layouts (`LIVE_LAYOUTS`, CB-469 waves A, B and C), and reads a layout's rows only when the
   list's `layouts` names it (no `layouts`, a server before it: the table); no analytical table either.
   A list is a card per row (its title field, then the priority fields; a tap opens the row's sheet, as
   the table's), read from its top: never `around: 'today'`, since the phone has no "earlier" read of
@@ -988,12 +988,26 @@ fake server and a real `cache.db` (`node:sqlite`):
   `next`) says so under its cards (`incomplete`), with no Load more. A board is never reconciled by the index (the
   index reads one column at a time): its reopen reads the first page again. A card's long-press offers
   Move to…, a sheet of the other columns (no dragging), which writes the group field as a cell edit
-  with its `from`, so a `cell_conflict` asks in the system's alert (Take theirs, Keep mine). Calendar,
-  gallery and every other layout, and a rows or index read answered `400
+  with its `from`, so a `cell_conflict` asks in the system's alert (Take theirs, Keep mine). A calendar
+  opens on today's Day (the view's Agenda when its mode is `agenda`, `calendarOpening`), with Week,
+  Month and Agenda one switch away, Previous, Next and Today; it reads only the days its range shows
+  (`range`, every entry a page takes: `limit` 500, as the web), in the device's zone, and a move to
+  other days is the reader's `reload` (the days shown stay up until the new ones come). Its stored copy
+  shows only for the same days (`sameSpan`), and days the last read didn't cover say so
+  (`calendarHolds`, "Couldn’t read these days"). The web has no dragging on a calendar, so neither has
+  the phone. A gallery is cards two to a row on a phone (`galleryColumns`), read 60 at a time from its
+  top, each covered by the cover field's first image (`galleryCover`, the web's choice) read through the
+  dataset-files GET into the image cache (kind `dataset`, `useDatasetPicture`), else a placeholder (an
+  empty field, a PDF, a file gone, a type the phone can't draw); a tap opens the row's sheet. Only rows
+  near the screen read their covers (`galleryNear`: a screen above, two below, by each row's own
+  bounds as laid out, `galleryRowBounds`), and a shown picture the
+  cache's bound evicts is never read again by itself until it leaves the screen and comes back
+  (`pictureStep`, every kind's), so pictures past the bound never evict and read one another. Every
+  other layout, and a rows or index read answered `400
   dataspace.view_layout_unsupported`, open with their definition and "Open this view on the web" (the
   dataset's web page through `useOpenLink`; only ⋯ in the bar), never an error; the dataset's list says
-  "Opens on the web" on their rows (`viewRowSubtitle`). The list, the board, Move to and the open-on-web
-  screen say their words through `app.datasets` (`tests/i18n/datasets.test.ts`). The first page's `total` shows in
+  "Opens on the web" on their rows (`viewRowSubtitle`). The list, the board, the calendar, the gallery,
+  Move to and the open-on-web screen say their words through `app.datasets` (`tests/i18n/datasets.test.ts`). The first page's `total` shows in
   the footer ("100 of 240 rows"); a reconcile that didn't read to the end leaves it out (`withTotal`).
   The dev preview's fixtures read every layout and store nothing. Codes are the shared contract's
   (`VIEW_READ_CODES`, `VIEW_WRITE_CODES`), never written by hand: `READ_CODE_KINDS` (view-source.ts)
@@ -1002,8 +1016,8 @@ fake server and a real `cache.db` (`node:sqlite`):
   shared adds fails the typecheck until it is placed and worded. New row sends a `createId` made once
   per form: a 200 replay is success, a replay's `row_gone` and `key_taken` have their own lines
   (`newRowRefusalCopy`). `tests/sync/view-reader.test.ts`, and `tests/contract/dataset-views.test.ts`
-  against servers.mjs `--datasets` (a list "All bookings", a board "By room" with West hidden and a
-  gallery too: Maestro's `dataset-views-board.yaml`).
+  against servers.mjs `--datasets` (a list "All bookings", a board "By room" with West hidden, a gallery
+  with pictures and a calendar too: Maestro's `dataset-views-board.yaml` and `dataset-views-layouts.yaml`).
 - **Spaces kept offline** (`kept-spaces.ts`, `keep-offline.ts`; the scope's `keptSpaces` and
   `keepOffline`). The choice is user.db's `prefs` (migration 3, `KEPT_SPACES_PREF`, a JSON list of Space
   ids), so Clear cache keeps it; a read-only user.db shows it and takes no change (`writable`). Builds from

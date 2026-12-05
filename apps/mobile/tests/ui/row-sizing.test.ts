@@ -132,17 +132,7 @@ const FIXED_HEIGHTS: Record<string, readonly string[]> = {
     // A dataset table's rows (CB-469): its sticky column and the scrolled cells share one height,
     // scaled with the text size, one line a cell; and the calendar's time grid, an hour a band, an
     // entry as tall as its time (at least a line of its title, cut short).
-    'screens/dataset-layouts.tsx': [
-        'rowHeight',
-        'rowHeight',
-        'HOUR',
-        'hours.length * HOUR',
-        'HOUR',
-        `Math.max(
-                                            22,
-                                            (((entry.endMinute ?? 0) - (entry.startMinute ?? 0)) / 60) * HOUR,
-                                        )`,
-    ],
+    'screens/dataset-layouts.tsx': ['rowHeight', 'rowHeight', 'HOUR', 'hours.length * HOUR', 'HOUR', 'box.height'],
 };
 
 /** The fixed-height class names the app may write (Tailwind's h-*), each with its reason. */
@@ -155,8 +145,6 @@ const FIXED_HEIGHT_CLASSES: Record<string, readonly string[]> = {
     'screens/new-room.tsx': ['h-16'],
     // A page's cover picture (the web's h-50).
     'screens/page.tsx': ['h-50'],
-    // A dataset gallery card's cover picture (CB-469).
-    'screens/dataset-layouts.tsx': ['h-28'],
     // The editor's hidden WebView while the source shows.
     'screens/page-editor.tsx': ['h-0'],
     // A divider in the editor's toolbar.
