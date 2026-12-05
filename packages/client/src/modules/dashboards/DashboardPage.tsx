@@ -38,7 +38,7 @@ export function DashboardPage({ id }: { id: string }) {
     const [loaded, setLoaded] = useState<DashboardResponse>();
     const [loadError, setLoadError] = useState<unknown>();
     const [chosen, setChosen] = useState<ParamValues>({});
-    const [run, setRun] = useState<DashboardRunResponse>();
+    const [lastRun, setRun] = useState<DashboardRunResponse>();
     const [runError, setRunError] = useState<unknown>();
     const [running, setRunning] = useState(false);
     const [open, setOpen] = useState<Record<string, string[]>>({});
@@ -61,6 +61,9 @@ export function DashboardPage({ id }: { id: string }) {
     useEffect(load, [load]);
 
     const def = useMemo(() => (loaded ? readDashboardDefinition(loaded.dashboard.definition) : undefined), [loaded]);
+    // Only a run of the definition on the page is drawn: after a newer one loads, the
+    // older run's figures wait for their replacement instead of sitting under new labels.
+    const run = lastRun && lastRun.version === loaded?.dashboard.version ? lastRun : undefined;
     // The link's values (in the shared link format), then this visit's choices;
     // the server fills in the remembered ones and the defaults.
     const linked = useMemo(
@@ -156,6 +159,12 @@ export function DashboardPage({ id }: { id: string }) {
             // The settings the shown totals were run with, remembered ones included.
             params: run.params,
         });
+        if (answer.version !== run.version) {
+            // Someone saved the dashboard since its totals ran: load it again (which runs it
+            // again) rather than show another version's rows under them.
+            load();
+            throw new Error(t('dashboards:page.run-error'));
+        }
         if (answer.answer.status !== 'ok') {
             throw new ApiError('', 200, answer.answer.status === 'error' ? answer.answer.code : undefined);
         }

@@ -56,12 +56,16 @@ let host: HTMLDivElement;
 let root: Root;
 let requests: Array<{ method: string; path: string; search: string; body: unknown }>;
 /** What the server answers next, by request. */
-let server: { dashboard: () => DashboardResponse; run: () => DashboardRunResponse };
+let server: {
+    dashboard: () => DashboardResponse;
+    run: () => DashboardRunResponse | Promise<DashboardRunResponse>;
+    detail: () => typeof salesDetail;
+};
 
 beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
     requests = [];
-    server = { dashboard: () => stored(3), run: () => salesRun };
+    server = { dashboard: () => stored(3), run: () => salesRun, detail: () => salesDetail };
     vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
         const url = new URL(input, 'http://app.test');
         const method = init?.method ?? 'GET';
@@ -71,9 +75,9 @@ beforeEach(() => {
             url.pathname === '/api/dashboards/db1'
                 ? server.dashboard()
                 : url.pathname.endsWith('/run')
-                  ? server.run()
+                  ? await server.run()
                   : url.pathname.endsWith('/detail')
-                    ? salesDetail
+                    ? server.detail()
                     : {};
         return Response.json(answer);
     });
@@ -140,6 +144,40 @@ it('never shows a run of another version, and stops after loading the definition
     expect(runs()).toHaveLength(2);
     expect(document.querySelector('[data-block="by_region"] tbody tr')).toBeNull();
     expect(document.querySelector('[data-block="by_region"]')!.textContent).toContain('Couldn’t run this dashboard.');
+});
+
+it('takes an older run off the page as soon as a newer definition loads', async () => {
+    render('/dashboards/db1');
+    await until(() => !!document.querySelector('[data-block="by_region"] tbody tr'), 'version 3’s figures');
+    // Someone saves version 4; Refresh runs it, and the page loads version 4 again.
+    let release: (run: DashboardRunResponse) => void = () => {};
+    const pending = new Promise<DashboardRunResponse>((resolve) => (release = resolve));
+    server.run = () => (runs().length === 2 ? { ...salesRun, version: 4 } : pending);
+    server.dashboard = () => stored(4, 'Acme sales (new)');
+    const refresh = [...document.querySelectorAll('button')].find((b) => b.textContent?.includes('Refresh'))!;
+    await act(async () => refresh.click());
+    await until(() => loads().length === 2 && runs().length === 3, 'version 4 loaded and run');
+    await until(() => title() === 'Acme sales (new)', 'the new title');
+    // Version 3's figures aren't drawn under version 4's blocks while its run is out.
+    expect(document.querySelector('[data-block="by_region"] tbody tr')).toBeNull();
+    await act(async () => release({ ...salesRun, version: 4 }));
+    await until(() => !!document.querySelector('[data-block="by_region"] tbody tr'), 'version 4’s figures');
+});
+
+it('shows no detail of another version under a row, and loads the dashboard again', async () => {
+    render('/dashboards/db1');
+    await until(() => !!document.querySelector('[data-block="by_region"] button.block-fold'), 'the table');
+    server.detail = () => ({ ...salesDetail, version: 4 });
+    server.dashboard = () => stored(4);
+    server.run = () => ({ ...salesRun, version: 4 });
+    await act(async () =>
+        document.querySelector<HTMLButtonElement>('[data-block="by_region"] button.block-fold')!.click(),
+    );
+    await until(() => loads().length === 2 && runs().length === 2, 'the dashboard loaded and run again');
+    // The first detail answered version 4 under version 3's totals: it wasn't shown.
+    const details = requests.filter((r) => r.path.endsWith('/detail'));
+    expect(details.length).toBeGreaterThanOrEqual(1);
+    expect(requests.indexOf(details[0]!)).toBeLessThan(requests.indexOf(loads()[1]!));
 });
 
 it('asks a row’s detail with the settings its totals were run with', async () => {
