@@ -55,6 +55,10 @@ export const OWNERSHIP: Record<string, Ownership> = {
     'data_views.ownerUserId': personal('their own views of a dataset (CB-451); shared views stay as they are'),
     'data_view_drafts.userId': personal('their drafts of dataset views (CB-451)'),
     'data_view_recent.userId': personal('the dataset view they last opened (CB-451)'),
+    'dashboards.ownerUserId': personal(
+        'their own dashboards and drafts (CB-452); a published Space dashboard is the Space’s and stays as it is',
+    ),
+    'dashboard_state.userId': personal('the parameters and open rows they last left on a dashboard (CB-452)'),
     'user_profiles.userId': personal('what socios know about them'),
     'user_inference_connections.userId': personal('their own subscription logins: secrets, never handed over'),
     'time_zone_notes.userId': personal('where they are'),
