@@ -78,6 +78,17 @@ export function datasets(key: string, values?: Words['values']): Words {
 }
 
 /**
+ * The app's dashboards' namespace (CB-452): the Dashboards list, a dashboard's blocks, its settings
+ * sheet, and the lines that say why a block or a dashboard shows no figures.
+ */
+export const DASHBOARDS = 'app.dashboards';
+
+/** A dashboards line: `key` in DASHBOARDS. */
+export function dashboards(key: string, values?: Words['values']): Words {
+    return values === undefined ? { key: `${DASHBOARDS}:${key}` } : { key: `${DASHBOARDS}:${key}`, values };
+}
+
+/**
  * The app's attention namespace: what needs the person, at the top of Chats (the Inbox's sections:
  * notices, room invites, rooms with unread, notifications off, See all approvals), at the top of the
  * Spaces list (the pages changed elsewhere) and the room invites over Home's Rooms.

@@ -161,13 +161,14 @@ describe('the tab table', () => {
 });
 
 describe('More', () => {
-    it('holds Approvals, Scheduled & activity, Schedules, Memories, Media, Learning, Runs and Settings, in that order', () => {
+    it('holds Approvals, Scheduled & activity, Schedules, Memories, Media, Dashboards, Learning, Runs and Settings, in that order', () => {
         expect(MORE_ITEMS).toEqual([
             MODULE_IDS.approvals,
             MODULE_IDS.activity,
             MODULE_IDS.schedules,
             MODULE_IDS.memories,
             MODULE_IDS.media,
+            MODULE_IDS.dashboards,
             MODULE_IDS.learning,
             MODULE_IDS.runs,
             MODULE_IDS.settings,
@@ -182,6 +183,19 @@ describe('More', () => {
             'Runs',
             'Settings & setup',
         ]);
+    });
+
+    it('shows Dashboards only with the workspace’s `dashboards` flag (CB-452)', () => {
+        expect(moreRows('member').some((row) => row.id === MODULE_IDS.dashboards)).toBe(false);
+        const rows = moreRows('member', { dashboards: true });
+        expect(rows.map((row) => row.id)).toContain(MODULE_IDS.dashboards);
+        const row = rows.find((entry) => entry.id === MODULE_IDS.dashboards)!;
+        expect(row).toMatchObject({ label: 'Dashboards', icon: 'LayoutDashboard', tone: 'sky' });
+        expect(row.line.key).toBe('modules:title.dashboards');
+        expect(moreItemAction(MODULE_IDS.dashboards, 'Dashboards')).toEqual({
+            type: 'NAVIGATE',
+            payload: { name: 'Dashboards' },
+        });
     });
 
     it('reads Learning as Skills for members, and for a role not known yet', () => {

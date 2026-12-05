@@ -1,0 +1,447 @@
+import { describe, expect, it, vi } from 'vitest';
+
+import {
+    DASHBOARD_ROUTE_CODES,
+    type DashboardDetailBody,
+    type DashboardListResponse,
+    type DashboardResponse,
+    type DashboardRunBody,
+    type DashboardStateBody,
+} from '@socio/shared/dashboards/api';
+import { salesDashboard, salesDetail, salesRun } from '@socio/shared/dashboards/definition-fixtures';
+
+import type { DashboardCopies, StoredDashboard, StoredDashboardList } from '../../src/sync/dashboard-copies';
+import {
+    createDashboardReader,
+    detailKey,
+    readDashboardList,
+    RUN_REUSE_MS,
+    STATE_DEBOUNCE_MS,
+} from '../../src/sync/dashboard-reader';
+import { type DashboardRead, type DashboardSource, DashboardSourceError } from '../../src/sync/dashboard-source';
+
+// One dashboard while a screen shows it (CB-452): the stored copy first, the
+// definition read with its ETag (a 304 keeps it), a run unless one with the
+// same choices ran just now, the stored run only against its version, pull
+// to refresh with `fresh`, offline with the last run, choices and open rows
+// saved after they settle and only what the person keeps, and a dashboard the
+// person can't read any more dropped.
+
+const dashboard = (version = 3, state: DashboardResponse['state'] = null): DashboardResponse =>
+    ({
+        schema: 1,
+        dashboard: {
+            id: 'db1',
+            title: 'Acme sales',
+            spaceId: 'everyday',
+            ownerUserId: 'u1',
+            status: 'published',
+            version,
+            updatedAt: 1,
+            access: { edit: false, publish: false, delete: false },
+            definition: salesDashboard,
+        },
+        state,
+    }) as unknown as DashboardResponse;
+
+function memoryCopies() {
+    const rows = new Map<string, StoredDashboard>();
+    let list: StoredDashboardList | null = null;
+    const key = (spaceId: string | null, id: string) => `${spaceId ?? '-'}/${id}`;
+    const copies: DashboardCopies = {
+        read: async (spaceId, id) => rows.get(key(spaceId, id)) ?? null,
+        put: async (spaceId, id, stored) => {
+            rows.set(key(spaceId, id), stored);
+        },
+        readList: async () => list,
+        putList: async (stored) => {
+            list = stored;
+        },
+        drop: async (spaceId, id) => {
+            rows.delete(key(spaceId, id));
+        },
+        dropSpace: async () => {},
+        heldSpaces: async () => new Set(),
+        flush: async () => {},
+        close: async () => {},
+    };
+    return { copies, rows, key };
+}
+
+function fakeSource(options: { version?: number } = {}) {
+    const calls = {
+        read: [] as (string | null)[],
+        run: [] as DashboardRunBody[],
+        detail: [] as DashboardDetailBody[],
+        state: [] as DashboardStateBody[],
+        list: 0,
+    };
+    let version = options.version ?? 3;
+    let offline = false;
+    let refuse: DashboardSourceError | null = null;
+    let runVersion: number | null = null;
+    const source: DashboardSource = {
+        async list() {
+            calls.list += 1;
+            if (offline) {
+                throw new DashboardSourceError('offline', 'no answer');
+            }
+            return { schema: 1, dashboards: [dashboard(version).dashboard] } as DashboardListResponse;
+        },
+        async read(_id, tag): Promise<DashboardRead> {
+            calls.read.push(tag);
+            if (offline) {
+                throw new DashboardSourceError('offline', 'no answer');
+            }
+            if (refuse !== null) {
+                throw refuse;
+            }
+            return tag === `W/"${version}"`
+                ? { status: 'unchanged' }
+                : { status: 'fresh', response: dashboard(version), tag: `W/"${version}"` };
+        },
+        async run(_id, body) {
+            calls.run.push(body);
+            if (offline) {
+                throw new DashboardSourceError('offline', 'no answer');
+            }
+            return {
+                ...salesRun,
+                version: runVersion ?? version,
+                params: body.params ?? {},
+                at: 5_000 + calls.run.length,
+            };
+        },
+        async detail(_id, body) {
+            calls.detail.push(body);
+            return salesDetail;
+        },
+        async saveState(_id, body) {
+            calls.state.push(body);
+        },
+    };
+    return {
+        source,
+        calls,
+        setVersion: (next: number) => {
+            version = next;
+        },
+        setRunVersion: (next: number | null) => {
+            runVersion = next;
+        },
+        offline: (on: boolean) => {
+            offline = on;
+        },
+        refuse: (error: DashboardSourceError | null) => {
+            refuse = error;
+        },
+    };
+}
+
+/** Timers the test runs by hand: the state save's debounce. */
+function manualTimers() {
+    const timers = new Set<() => void>();
+    return {
+        setTimer: (run: () => void) => {
+            timers.add(run);
+            return run;
+        },
+        clearTimer: (timer: unknown) => {
+            timers.delete(timer as () => void);
+        },
+        fire: () => {
+            const due = [...timers];
+            timers.clear();
+            for (const run of due) {
+                run();
+            }
+        },
+        size: () => timers.size,
+    };
+}
+
+const storedCopy = (over: Partial<StoredDashboard> = {}): StoredDashboard => ({
+    v: 1,
+    kind: 'dashboard',
+    dashboard: dashboard(3),
+    tag: 'W/"3"',
+    run: salesRun,
+    asked: { basis: 'cash', period: 'trailing_12_months', channel: 'online' },
+    ranAt: 0,
+    storedAt: 0,
+    ...over,
+});
+
+describe('opening a dashboard', () => {
+    it('reads the definition, runs with the parameters’ defaults, and keeps both', async () => {
+        const fake = fakeSource();
+        const { copies, rows, key } = memoryCopies();
+        const reader = createDashboardReader({
+            source: fake.source,
+            copies,
+            id: 'db1',
+            spaceId: 'everyday',
+            now: () => 10,
+        });
+        await reader.open();
+        expect(fake.calls.read).toEqual([null]);
+        expect(fake.calls.run).toEqual([
+            { params: { basis: 'cash', period: 'trailing_12_months', channel: 'online' } },
+        ]);
+        const state = reader.state();
+        expect(state).toMatchObject({ from: 'server', opening: false, running: false, error: null });
+        expect(state.run?.version).toBe(3);
+        expect(state.definition?.title).toBe('Acme sales');
+        const kept = rows.get(key('everyday', 'db1'))!;
+        expect(kept.tag).toBe('W/"3"');
+        expect(kept.run?.version).toBe(3);
+        expect(kept.ranAt).toBe(10);
+    });
+
+    it('shows the stored copy at once, a 304 keeps it, and a run of the same choices just now isn’t asked again', async () => {
+        const fake = fakeSource();
+        const { copies, rows, key } = memoryCopies();
+        rows.set(key('everyday', 'db1'), storedCopy({ ranAt: 1_000 }));
+        const seen: string[] = [];
+        const reader = createDashboardReader({
+            source: fake.source,
+            copies,
+            id: 'db1',
+            spaceId: 'everyday',
+            now: () => 1_000 + RUN_REUSE_MS - 1,
+        });
+        reader.subscribe(() => seen.push(reader.state().from));
+        await reader.open();
+        expect(seen[0]).toBe('stored');
+        expect(fake.calls.read).toEqual(['W/"3"']);
+        expect(fake.calls.run).toEqual([]);
+        expect(reader.state().run).toBe(salesRun);
+    });
+
+    it('runs again once the stored run is older than the reuse window', async () => {
+        const fake = fakeSource();
+        const { copies, rows, key } = memoryCopies();
+        rows.set(key('everyday', 'db1'), storedCopy({ ranAt: 1_000 }));
+        const reader = createDashboardReader({
+            source: fake.source,
+            copies,
+            id: 'db1',
+            spaceId: 'everyday',
+            now: () => 1_000 + RUN_REUSE_MS,
+        });
+        await reader.open();
+        expect(fake.calls.run).toHaveLength(1);
+    });
+
+    it('draws no stored run against a newer definition until it runs', async () => {
+        const fake = fakeSource({ version: 4 });
+        fake.offline(true);
+        const { copies, rows, key } = memoryCopies();
+        rows.set(key('everyday', 'db1'), storedCopy({ dashboard: dashboard(4) }));
+        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: 'everyday' });
+        await reader.open();
+        expect(reader.state().dashboard?.dashboard.version).toBe(4);
+        expect(reader.state().run).toBeNull();
+    });
+
+    it('shows the last run offline with the offline error, and runs nothing', async () => {
+        const fake = fakeSource();
+        fake.offline(true);
+        const { copies, rows, key } = memoryCopies();
+        rows.set(key('everyday', 'db1'), storedCopy());
+        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: 'everyday' });
+        await reader.open();
+        expect(reader.state()).toMatchObject({ from: 'stored', opening: false });
+        expect(reader.state().run).toBe(salesRun);
+        expect(reader.state().error?.kind).toBe('offline');
+        expect(fake.calls.run).toEqual([]);
+    });
+
+    it('finds a linked dashboard’s copy through the stored list', async () => {
+        const fake = fakeSource();
+        fake.offline(true);
+        const { copies, rows, key } = memoryCopies();
+        rows.set(key('everyday', 'db1'), storedCopy());
+        await copies.putList({
+            v: 1,
+            kind: 'list',
+            list: { schema: 1, dashboards: [dashboard(3).dashboard] },
+            storedAt: 0,
+        });
+        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: undefined });
+        await reader.open();
+        expect(reader.state().run).toBe(salesRun);
+    });
+
+    it('drops the copy and shows the refusal when the dashboard is gone or the flag is off', async () => {
+        for (const code of [DASHBOARD_ROUTE_CODES.notFound, DASHBOARD_ROUTE_CODES.flagsUnavailable]) {
+            const fake = fakeSource();
+            fake.refuse(new DashboardSourceError('refused', 'x', 404, code));
+            const { copies, rows, key } = memoryCopies();
+            rows.set(key('everyday', 'db1'), storedCopy());
+            const reader = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: 'everyday' });
+            await reader.open();
+            expect(reader.state().refused?.code).toBe(code);
+            expect(reader.state().dashboard).toBeNull();
+            expect(rows.size).toBe(0);
+        }
+    });
+
+    it('reads the definition again when a run answers another version, and shows the run once they agree', async () => {
+        const fake = fakeSource();
+        // The first read answers version 3; it was saved before the run, which ran version 4.
+        let reads = 0;
+        fake.source.read = async () => {
+            reads += 1;
+            const version = reads === 1 ? 3 : 4;
+            return { status: 'fresh', response: dashboard(version), tag: `W/"${version}"` };
+        };
+        fake.setVersion(4);
+        const reader = createDashboardReader({ source: fake.source, copies: null, id: 'db1', spaceId: null });
+        await reader.open();
+        expect(reads).toBe(2);
+        expect(reader.state().dashboard?.dashboard.version).toBe(4);
+        expect(reader.state().run?.version).toBe(4);
+    });
+
+    it('shows no run while the definition and the run still disagree', async () => {
+        const fake = fakeSource();
+        fake.setRunVersion(9);
+        const reader = createDashboardReader({ source: fake.source, copies: null, id: 'db1', spaceId: null });
+        await reader.open();
+        expect(reader.state().run).toBeNull();
+        expect(reader.state().running).toBe(false);
+    });
+});
+
+describe('refreshing and choosing', () => {
+    it('pulls to refresh with `fresh: true`', async () => {
+        const fake = fakeSource();
+        const reader = createDashboardReader({ source: fake.source, copies: null, id: 'db1', spaceId: null });
+        await reader.open();
+        await reader.refresh();
+        expect(fake.calls.run.at(-1)).toMatchObject({ fresh: true });
+        // The refresh sends the ETag it holds: an unchanged definition is a 304.
+        expect(fake.calls.read).toEqual([null, 'W/"3"']);
+    });
+
+    it('runs again on a choice, and saves only the parameters kept for the person once they settle', async () => {
+        const fake = fakeSource();
+        const timers = manualTimers();
+        const reader = createDashboardReader({
+            source: fake.source,
+            copies: null,
+            id: 'db1',
+            spaceId: null,
+            setTimer: timers.setTimer,
+            clearTimer: timers.clearTimer,
+        });
+        await reader.open();
+        reader.choose('basis', 'accrual');
+        reader.choose('period', 'ytd');
+        reader.choose('basis', 'not-a-choice');
+        reader.choose('nothing', 'x');
+        await vi.waitFor(() => expect(reader.state().running).toBe(false));
+        expect(reader.state().params).toMatchObject({ basis: 'accrual', period: 'ytd' });
+        expect(fake.calls.run.at(-1)?.params).toMatchObject({ basis: 'accrual', period: 'ytd' });
+        expect(fake.calls.state).toEqual([]);
+        expect(timers.size()).toBe(1);
+        timers.fire();
+        await vi.waitFor(() => expect(fake.calls.state).toHaveLength(1));
+        // `period` is remembered in the address (`url`), never for the person.
+        expect(fake.calls.state[0]).toEqual({ params: { basis: 'accrual', channel: 'online' } });
+        expect(STATE_DEBOUNCE_MS).toBeGreaterThan(0);
+    });
+
+    it('opens a row and reads its detail with the run’s values, and saves the open rows', async () => {
+        const fake = fakeSource();
+        const timers = manualTimers();
+        const reader = createDashboardReader({
+            source: fake.source,
+            copies: null,
+            id: 'db1',
+            spaceId: null,
+            setTimer: timers.setTimer,
+            clearTimer: timers.clearTimer,
+        });
+        await reader.open();
+        reader.toggleRow('by_region', 'West');
+        await vi.waitFor(() => expect(reader.state().details[detailKey('by_region', 'West')]?.status).toBe('ready'));
+        expect(fake.calls.detail).toEqual([
+            {
+                block: 'by_region',
+                row: 'West',
+                params: { basis: 'cash', period: 'trailing_12_months', channel: 'online' },
+            },
+        ]);
+        expect(reader.state().open).toEqual({ by_region: ['West'] });
+        timers.fire();
+        await vi.waitFor(() => expect(fake.calls.state).toEqual([{ open: { by_region: ['West'] } }]));
+        reader.toggleRow('by_region', 'West');
+        expect(reader.state().open).toEqual({ by_region: [] });
+        expect(reader.state().details).toEqual({});
+    });
+
+    it('opens the rows the person’s state keeps open, and reads their details after the run', async () => {
+        const fake = fakeSource();
+        const read = fake.source.read;
+        fake.source.read = async (id, tag) => {
+            const answer = await read(id, tag);
+            return answer.status === 'fresh'
+                ? { ...answer, response: { ...answer.response, state: { params: {}, open: { by_region: ['West'] } } } }
+                : answer;
+        };
+        const reader = createDashboardReader({ source: fake.source, copies: null, id: 'db1', spaceId: null });
+        await reader.open();
+        await vi.waitFor(() => expect(fake.calls.detail).toHaveLength(1));
+        expect(reader.state().open).toEqual({ by_region: ['West'] });
+    });
+
+    it('saves what waits as it closes, and takes no answer after', async () => {
+        const fake = fakeSource();
+        const timers = manualTimers();
+        const reader = createDashboardReader({
+            source: fake.source,
+            copies: null,
+            id: 'db1',
+            spaceId: null,
+            setTimer: timers.setTimer,
+            clearTimer: timers.clearTimer,
+        });
+        await reader.open();
+        reader.choose('channel', 'in_store');
+        reader.close();
+        await vi.waitFor(() => expect(fake.calls.state).toEqual([{ params: { basis: 'cash', channel: 'in_store' } }]));
+        expect(timers.size()).toBe(0);
+    });
+});
+
+describe('the list', () => {
+    it('shows the stored list at once, then the server’s, which it keeps', async () => {
+        const fake = fakeSource();
+        const { copies } = memoryCopies();
+        await copies.putList({ v: 1, kind: 'list', list: { schema: 1, dashboards: [] }, storedAt: 7 });
+        const states: string[] = [];
+        const last = await readDashboardList(fake.source, copies, (state) => states.push(state.from), { now: () => 9 });
+        expect(states).toEqual(['stored', 'server']);
+        expect(last.list?.dashboards.map((row) => row.id)).toEqual(['db1']);
+        expect((await copies.readList())?.storedAt).toBe(9);
+    });
+
+    it('keeps what shows offline, with its time, and drops it on a refusal', async () => {
+        const fake = fakeSource();
+        const { copies } = memoryCopies();
+        await copies.putList({ v: 1, kind: 'list', list: { schema: 1, dashboards: [] }, storedAt: 7 });
+        fake.offline(true);
+        const offline = await readDashboardList(fake.source, copies, () => {});
+        expect(offline).toMatchObject({ from: 'stored', storedAt: 7, loading: false });
+        expect(offline.error?.kind).toBe('offline');
+        fake.offline(false);
+        fake.source.list = async () => {
+            throw new DashboardSourceError('refused', 'x', 404, DASHBOARD_ROUTE_CODES.flagsUnavailable);
+        };
+        const refused = await readDashboardList(fake.source, copies, () => {}, { shown: offline });
+        expect(refused.list).toBeNull();
+        expect(refused.error?.code).toBe(DASHBOARD_ROUTE_CODES.flagsUnavailable);
+    });
+});

@@ -1,0 +1,235 @@
+import { formatFigure, type ChartModel } from '@socio/shared/dashboards/blocks';
+import { barPath, BLOCK_STEPS, niceTicks } from '@socio/shared/dashboards/scale';
+
+// A dashboard's bar or line chart on the phone (CB-452): the geometry
+// react-native-svg draws, from shared's `chartModel`, with shared's ticks
+// (`niceTicks` with the blocks' steps) and bar shape (`barPath`). Series take
+// the web's chart colors and a pattern each (`SERIES_SLOTS`), so they are
+// told apart without color; the comparison is gray (a dashed line, or a mark
+// over each bar). No React Native: tests/shell runs it under Node.
+
+export const DASHBOARD_CHART_HEIGHT = 200;
+const MARGIN = { top: 10, right: 8, bottom: 24, left: 48 };
+/** The narrowest an x label may be given before labels are skipped. */
+const LABEL_WIDTH = 44;
+
+/** Series 1 to 4 take chart colors 1 to 4; 5 and 6 reuse the first two with patterns of their own. */
+export const SERIES_SLOTS = 6;
+const COLORS = [1, 2, 3, 4, 1, 2] as const;
+export type SeriesMark = 'solid' | 'hatch' | 'dots' | 'cross' | 'back-hatch' | 'rings';
+const MARKS: readonly SeriesMark[] = ['solid', 'hatch', 'dots', 'cross', 'back-hatch', 'rings'];
+const DASHES = [undefined, '6 3', '1.5 3', '8 3 2 3', '3 3', '10 4'] as const;
+/** A comparison line's dash. */
+export const COMPARISON_DASH = '4 4';
+
+/** A slot's chart color (1 to 4), pattern and line dash, as the web's `patterns.tsx`. */
+export const seriesLook = (slot: number) => ({
+    color: COLORS[slot % SERIES_SLOTS]!,
+    mark: MARKS[slot % SERIES_SLOTS]!,
+    dash: DASHES[slot % SERIES_SLOTS],
+});
+
+/**
+ * The web's chart colors (packages/client/src/globals.css, `--chart-1` to `--chart-5`), light and
+ * dark: four series colors that stay apart for color-blind readers, and the comparison's gray.
+ * tests/shell/dashboard-chart.test.ts holds them to the web's file.
+ */
+export const CHART_COLORS = {
+    light: ['#16917b', '#d9622e', '#6b7fd7', '#723788', '#535353'],
+    dark: ['#3fb39f', '#e57a4c', '#7d8fe8', '#fec4ff', '#707076'],
+} as const;
+
+/** The web's status colors for data blocks (`--status-*`), each ink with its tint. */
+export const STATUS_COLORS = {
+    light: {
+        passed: ['#1d7a4f', '#e8f4ee'],
+        warning: ['#8a5a00', '#fbf3e2'],
+        failed: ['#b2453a', '#fbecea'],
+        info: ['#3a5bb8', '#edf1fb'],
+    },
+    dark: {
+        passed: ['#5cc98a', '#16281f'],
+        warning: ['#e0b04a', '#2a2416'],
+        failed: ['#ef7d70', '#2e1b19'],
+        info: ['#95a5e6', '#1b1f2e'],
+    },
+} as const;
+
+export interface ChartBar {
+    readonly slot: number;
+    readonly column: number;
+    readonly path: string;
+    readonly partial: boolean;
+}
+
+export interface ChartGeometry {
+    readonly width: number;
+    readonly height: number;
+    readonly left: number;
+    readonly right: number;
+    readonly top: number;
+    readonly bottom: number;
+    readonly ticks: readonly { readonly y: number; readonly label: string }[];
+    readonly zero: number;
+    readonly labels: readonly { readonly x: number; readonly text: string }[];
+    readonly bars: readonly ChartBar[];
+    readonly lines: readonly { readonly slot: number; readonly path: string }[];
+    /** Each column's comparison: a gray dashed line (line charts) or a mark over the bars. */
+    readonly comparison:
+        | { readonly kind: 'line'; readonly path: string }
+        | { readonly kind: 'marks'; readonly marks: readonly { x1: number; x2: number; y: number }[] }
+        | null;
+}
+
+/** A line through the values, broken at each missing one. */
+function linePath(values: readonly (number | null)[], x: (i: number) => number, y: (v: number) => number) {
+    let path = '';
+    let pen = false;
+    values.forEach((value, i) => {
+        if (value === null) {
+            pen = false;
+            return;
+        }
+        path += `${pen ? 'L' : 'M'}${x(i).toFixed(1)},${y(value).toFixed(1)}`;
+        pen = true;
+    });
+    return path;
+}
+
+export function chartGeometry(
+    model: Pick<ChartModel, 'labels' | 'series' | 'comparison' | 'partial' | 'column'>,
+    kind: 'bar' | 'line',
+    stacked: boolean,
+    width: number,
+    height = DASHBOARD_CHART_HEIGHT,
+): ChartGeometry {
+    const count = model.labels.length;
+    const series = model.series.map((s) => s.values);
+    const all: number[] = [];
+    for (let i = 0; i < count; i++) {
+        if (kind === 'bar' && stacked) {
+            let up = 0;
+            let down = 0;
+            for (const values of series) {
+                const v = values[i] ?? null;
+                if (v !== null) {
+                    if (v >= 0) {
+                        up += v;
+                    } else {
+                        down += v;
+                    }
+                }
+            }
+            all.push(up, down);
+        } else {
+            for (const values of series) {
+                const v = values[i];
+                if (v !== null && v !== undefined) {
+                    all.push(v);
+                }
+            }
+        }
+        const c = model.comparison?.values[i];
+        if (c !== null && c !== undefined) {
+            all.push(c);
+        }
+    }
+    const lo = Math.min(0, ...all);
+    const hi = Math.max(kind === 'bar' ? 0 : lo, ...all);
+    const ticks = niceTicks(all.length ? lo : 0, all.length ? hi : 1, 4, BLOCK_STEPS);
+    const min = ticks[0]!;
+    const max = ticks.at(-1)!;
+    const left = MARGIN.left;
+    const right = Math.max(left + 1, width - MARGIN.right);
+    const top = MARGIN.top;
+    const bottom = height - MARGIN.bottom;
+    const y = (v: number) => bottom - ((v - min) / (max - min || 1)) * (bottom - top);
+    const band = (right - left) / Math.max(1, count);
+    const center = (i: number) => left + band * (i + 0.5);
+    const every = Math.max(1, Math.ceil(LABEL_WIDTH / band));
+    const labels = model.labels.flatMap((text, i) =>
+        i % every === 0 ? [{ x: center(i), text: model.partial[i] ? `${text}*` : text }] : [],
+    );
+    const zero = y(Math.max(min, Math.min(max, 0)));
+    const bars: ChartBar[] = [];
+    const lines: { slot: number; path: string }[] = [];
+    let comparison: ChartGeometry['comparison'] = null;
+    if (kind === 'bar') {
+        const inner = band * 0.7;
+        const groups = stacked ? 1 : Math.max(1, series.length);
+        const each = inner / groups;
+        for (let i = 0; i < count; i++) {
+            let up = 0;
+            let down = 0;
+            series.forEach((values, slot) => {
+                const v = values[i];
+                if (v === null || v === undefined) {
+                    return;
+                }
+                const x0 = center(i) - inner / 2 + (stacked ? 0 : slot * each);
+                const w = Math.max(1, each - (stacked || groups === 1 ? 0 : 1));
+                let base: number;
+                let end: number;
+                if (stacked) {
+                    base = v >= 0 ? up : down;
+                    end = base + v;
+                    if (v >= 0) {
+                        up = end;
+                    } else {
+                        down = end;
+                    }
+                } else {
+                    base = 0;
+                    end = v;
+                }
+                bars.push({
+                    slot,
+                    column: i,
+                    path: barPath(x0, y(base), y(end), w),
+                    partial: model.partial[i] === true,
+                });
+            });
+        }
+        if (model.comparison) {
+            comparison = {
+                kind: 'marks',
+                marks: model.comparison.values.flatMap((v, i) =>
+                    v === null ? [] : [{ x1: center(i) - band * 0.42, x2: center(i) + band * 0.42, y: y(v) }],
+                ),
+            };
+        }
+    } else {
+        series.forEach((values, slot) => lines.push({ slot, path: linePath(values, center, y) }));
+        if (model.comparison) {
+            comparison = { kind: 'line', path: linePath(model.comparison.values, center, y) };
+        }
+    }
+    return {
+        width,
+        height,
+        left,
+        right,
+        top,
+        bottom,
+        ticks: ticks.map((tick) => ({ y: y(tick), label: formatFigure(tick, model.column, 'short') })),
+        zero,
+        labels,
+        bars,
+        lines,
+        comparison,
+    };
+}
+
+/** A tile's sparkline: one path per run of values, none across a missing bucket; its last point. */
+export function sparkGeometry(values: readonly (number | null)[], width: number, height: number) {
+    const points = values.flatMap((value, i) => (value === null ? [] : [[i, value] as const]));
+    if (points.length < 2) {
+        return null;
+    }
+    const min = Math.min(...points.map(([, v]) => v));
+    const max = Math.max(...points.map(([, v]) => v));
+    const x = (i: number) => (i / Math.max(1, values.length - 1)) * (width - 4) + 2;
+    const y = (v: number) => height - 3 - ((v - min) / (max - min || 1)) * (height - 6);
+    const [lastI, lastV] = points.at(-1)!;
+    return { path: linePath(values, x, y), last: { x: x(lastI), y: y(lastV) } };
+}

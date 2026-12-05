@@ -2,6 +2,8 @@ import { ActivityScreen, TaskScreen } from '../screens/activity';
 import { ApprovalScreen, ApprovalsScreen } from '../screens/approvals';
 import { BoardScreen } from '../screens/board';
 import { ChatScreen } from '../screens/chat';
+import { DashboardScreen } from '../screens/dashboard';
+import { DashboardsScreen } from '../screens/dashboards';
 import { DatasetScreen } from '../screens/dataset';
 import { DatasetFieldScreen, DatasetFieldsScreen } from '../screens/dataset-fields';
 import { DatasetNewRowScreen } from '../screens/dataset-new-row';
@@ -45,6 +47,8 @@ export const TAB_ROUTE_COMPONENTS = {
     Run: RunScreen,
     Media: MediaScreen,
     MediaFile: MediaFileScreen,
+    Dashboards: DashboardsScreen,
+    Dashboard: DashboardScreen,
     Space: SpaceScreen,
     SpaceMemory: SpaceMemoryScreen,
     SpaceRadar: SpaceRadarScreen,

@@ -81,14 +81,28 @@ const web = globSync('*/module.{ts,tsx}', { cwd: modules })
     .sort()
     .map((file) => readModule(file));
 
+/**
+ * Dashboards (CB-452) is in the app's table before the web's Dashboards section (12d) lands with
+ * its module file; until then the table's row is checked against the web's words alone. Once
+ * packages/client/src/modules/dashboards/module.ts exists, this set is empty and the row is held to
+ * it like every other.
+ */
+const AHEAD_OF_WEB = new Set(
+    existsSync(join(modules, 'dashboards/module.ts')) ? [] : [MODULE_IDS.dashboards as string],
+);
+
 describe('the module table', () => {
     it('has every web module and no other, with its title, member title, nav label, icon and tone', () => {
         expect(web.length).toBeGreaterThan(10);
         const fromWeb = web.map(({ file: _, ...entry }) => entry).sort((a, b) => a.id.localeCompare(b.id));
-        const ours = MODULES.map((entry) => ({ memberTitle: undefined, navLabel: undefined, ...entry })).sort((a, b) =>
-            a.id.localeCompare(b.id),
-        );
+        const ours = MODULES.filter((entry) => !AHEAD_OF_WEB.has(entry.id))
+            .map((entry) => ({ memberTitle: undefined, navLabel: undefined, ...entry }))
+            .sort((a, b) => a.id.localeCompare(b.id));
         expect(ours).toEqual(fromWeb);
+        for (const id of AHEAD_OF_WEB) {
+            const entry = MODULES.find((module) => module.id === id)!;
+            expect(english(`modules:title.${id}`), id).toBe(entry.title);
+        }
         expect(new Set(MODULES.map((entry) => entry.id)).size).toBe(MODULES.length);
     });
 

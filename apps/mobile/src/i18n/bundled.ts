@@ -21,7 +21,8 @@ import { LOCALE_FILES } from './locale-files';
  * screen shares (the tab bar's labels, the workspace drawer); `app.spaces` the Spaces list, a Space and
  * New Space; `app.chat` the Chats list, a chat, its composer, message menus, attachments and traces;
  * `app.datasets` a dataset view's list, board, calendar and gallery layouts, Move to and a view that
- * opens on the web. `app.inbox` what needs the person at the top of Chats and Spaces and Home's room
+ * opens on the web. `app.dashboards` the Dashboards list, a dashboard's blocks and its settings sheet.
+ * `app.inbox` what needs the person at the top of Chats and Spaces and Home's room
  * invites; `modules` the features' names, the web's, which More's rows say. `app.rooms` a room's bar,
  * composer, menu, Members, an invite's sheet and New room; `app.approvals` an approval request's card
  * and bar, the Approvals list and a request's page; `settings.shared` the web's socio access words (an
@@ -39,6 +40,7 @@ export const APP_NAMESPACES = [
     'app.spaces',
     'app.chat',
     'app.datasets',
+    'app.dashboards',
     'app.inbox',
     'modules',
     'app.rooms',

@@ -1,0 +1,185 @@
+import { afterEach, describe, expect, it } from 'vitest';
+
+import type { DashboardResponse, DashboardRunResponse } from '@socio/shared/dashboards/api';
+import { salesDashboard, salesRun } from '@socio/shared/dashboards/definition-fixtures';
+
+import {
+    DASHBOARD_COPIES_KIND,
+    dashboardCopyKey,
+    pairedRun,
+    spaceCopyPrefix,
+    spaceOfKey,
+    type StoredDashboard,
+} from '../../src/sync/dashboard-copies';
+import { createPagesStore, type PagesStore } from '../../src/sync/page-store';
+
+import { syncSetup } from './helpers';
+
+// Dashboards as the phone last read them (CB-452), against a real cache.db:
+// kept by their Space, read back by a new store (a cold start offline), the
+// run drawn only against the definition version it ran with, and a Space the
+// person lost drops its dashboards and their rows in the stored list, also
+// when it went while the app was killed.
+
+type Setup = Awaited<ReturnType<typeof syncSetup>>;
+const open: Setup[] = [];
+afterEach(async () => {
+    for (const s of open.splice(0)) {
+        await s.close().catch(() => {});
+    }
+});
+
+const response = (id: string, spaceId: string | null, version = 3): DashboardResponse =>
+    ({
+        schema: 1,
+        dashboard: {
+            id,
+            title: `Dashboard ${id}`,
+            spaceId,
+            ownerUserId: 'u1',
+            status: 'published',
+            version,
+            updatedAt: 1,
+            access: { edit: false, publish: false, delete: false },
+            definition: salesDashboard,
+        },
+        state: null,
+    }) as unknown as DashboardResponse;
+
+const stored = (id: string, spaceId: string | null, run: DashboardRunResponse | null = salesRun): StoredDashboard => ({
+    v: 1,
+    kind: 'dashboard',
+    dashboard: response(id, spaceId),
+    tag: 'W/"3"',
+    run,
+    asked: run?.params ?? null,
+    ranAt: 1_000,
+    storedAt: 1_000,
+});
+
+async function setup() {
+    const s = await syncSetup();
+    open.push(s);
+    const stores: PagesStore[] = [];
+    const makeStore = () => {
+        const store = createPagesStore({
+            scopeId: `test-${stores.length}`,
+            db: s.db,
+            fetch: s.authed,
+            signal: s.scope.signal,
+            cache: s.cache,
+            scheduler: () => null,
+            viewState: { get: () => null, set: () => {} },
+            outbox: () => null,
+        });
+        stores.push(store);
+        return store;
+    };
+    const close = s.close.bind(s);
+    s.close = async (options) => {
+        for (const store of stores) {
+            await store.close();
+        }
+        await close(options);
+    };
+    await s.workspace.pull('', null);
+    const onDisk = async () =>
+        (await s.db.all<{ key: string }>('SELECT key FROM rows WHERE collection = ?', [DASHBOARD_COPIES_KIND]))
+            .map((row) => row.key)
+            .sort();
+    return Object.assign(s, { makeStore, onDisk });
+}
+
+describe('dashboard copies’ keys', () => {
+    it('keys a personal dashboard alone and a Space’s under the Space, no key another’s prefix', () => {
+        expect(dashboardCopyKey(null, 'db 1')).toBe('p/db%201/');
+        expect(dashboardCopyKey('every/day', 'db1')).toBe('s/every%2Fday/db1/');
+        expect(dashboardCopyKey('everyday', 'db1').startsWith(spaceCopyPrefix('everyday'))).toBe(true);
+        expect(dashboardCopyKey('everyday2', 'db1').startsWith(spaceCopyPrefix('everyday'))).toBe(false);
+        expect(spaceOfKey('s/every%2Fday/db1/')).toBe('every/day');
+        expect(spaceOfKey('p/db1/')).toBeNull();
+        expect(spaceOfKey('list')).toBeNull();
+    });
+
+    it('draws a stored run only against the definition version it ran with', () => {
+        expect(pairedRun(salesRun, 3)).toBe(salesRun);
+        expect(pairedRun(salesRun, 4)).toBeNull();
+        expect(pairedRun(null, 3)).toBeNull();
+    });
+});
+
+describe('dashboard copies on disk', () => {
+    it('keeps a dashboard with its run and the list, and a new store reads them back', async () => {
+        const s = await setup();
+        const pages = s.makeStore();
+        await pages.dashboards.put('everyday', 'db1', stored('db1', 'everyday'));
+        await pages.dashboards.put(null, 'mine', stored('mine', null));
+        await pages.dashboards.putList({
+            v: 1,
+            kind: 'list',
+            list: { schema: 1, dashboards: [response('db1', 'everyday').dashboard, response('mine', null).dashboard] },
+            storedAt: 5,
+        });
+        await pages.flush();
+        expect(await s.onDisk()).toEqual(['list', 'p/mine/', 's/everyday/db1/']);
+
+        const cold = s.makeStore();
+        const copy = await cold.dashboards.read('everyday', 'db1');
+        expect(copy?.run?.version).toBe(3);
+        expect(copy?.tag).toBe('W/"3"');
+        expect((await cold.dashboards.readList())?.list.dashboards.map((row) => row.id)).toEqual(['db1', 'mine']);
+        expect(await cold.dashboards.read(null, 'db1')).toBeNull();
+    });
+
+    it('moves a dashboard’s copy when it is kept under another Space', async () => {
+        const s = await setup();
+        const pages = s.makeStore();
+        await pages.dashboards.put(null, 'db1', stored('db1', null));
+        await pages.dashboards.put('everyday', 'db1', stored('db1', 'everyday'));
+        await pages.flush();
+        expect(await s.onDisk()).toEqual(['s/everyday/db1/']);
+        await pages.dashboards.drop('everyday', 'db1');
+        await pages.flush();
+        expect(await s.onDisk()).toEqual([]);
+    });
+
+    it('drops a lost Space’s dashboards and its rows in the stored list', async () => {
+        const s = await setup();
+        const pages = s.makeStore();
+        await pages.dashboards.put('everyday', 'db1', stored('db1', 'everyday'));
+        await pages.dashboards.put(null, 'mine', stored('mine', null));
+        await pages.dashboards.putList({
+            v: 1,
+            kind: 'list',
+            list: { schema: 1, dashboards: [response('db1', 'everyday').dashboard, response('mine', null).dashboard] },
+            storedAt: 5,
+        });
+        await pages.flush();
+
+        s.server.change('workspace', (data) => {
+            data.spaces = [];
+        });
+        await s.workspace.pull('', s.workspace.cursor());
+        await pages.flush();
+        await expect.poll(() => s.onDisk()).toEqual(['list', 'p/mine/']);
+        await expect
+            .poll(async () => (await pages.dashboards.readList())?.list.dashboards.map((row) => row.id))
+            .toEqual(['mine']);
+    });
+
+    it('drops them as the store opens when the Space went while the app was killed', async () => {
+        const s = await setup();
+        const pages = s.makeStore();
+        await pages.dashboards.put('everyday', 'db1', stored('db1', 'everyday'));
+        await pages.close();
+        expect(await s.onDisk()).toEqual(['s/everyday/db1/']);
+
+        s.server.change('workspace', (data) => {
+            data.spaces = [];
+        });
+        await s.workspace.pull('', s.workspace.cursor());
+        const reopened = s.makeStore();
+        await reopened.flush();
+        await expect.poll(() => s.onDisk()).toEqual([]);
+    });
+});

@@ -1,0 +1,560 @@
+import {
+    DASHBOARD_ROUTE_CODES,
+    type BlockAnswer,
+    type DashboardListResponse,
+    type DashboardResponse,
+    type DashboardRunBody,
+    type DashboardRunResponse,
+} from '@socio/shared/dashboards/api';
+import { tableRowKey } from '@socio/shared/dashboards/blocks';
+import { readDashboardDefinition, type DashboardParam, type ReadDefinition } from '@socio/shared/dashboards/definition';
+import { acceptParam, rememberedParams, resolveParams } from '@socio/shared/dashboards/params';
+import type { ParamValue, ParamValues } from '@socio/shared/dashboards/resolve';
+
+import { type DashboardCopies, pairedRun, type StoredDashboard } from './dashboard-copies';
+import { type DashboardSource, DashboardSourceError } from './dashboard-source';
+
+// One dashboard while a screen shows it (CB-452), under Node:
+// - `open()` shows the stored copy at once (the definition, and the last run
+//   only when it ran with that definition's version), then reads the
+//   definition with its ETag (a 304 keeps the stored one), then runs. A run
+//   isn't asked again when the stored one ran with the same choices less than
+//   `RUN_REUSE_MS` ago: the runs share a per-person limit with the data
+//   routes, so coming back to the screen doesn't spend it.
+// - Offline (no answer), the stored copy stays, with its run's time.
+// - `refresh()` (pull to refresh) reads the definition again and runs with
+//   `fresh: true`, skipping the server's cache.
+// - `choose()` changes a parameter and runs again; the parameters kept for
+//   the person (`remember: "person"`, the default) and each table's open rows
+//   are saved with `PUT /state`, `STATE_DEBOUNCE_MS` after the last change.
+// - `toggleRow()` opens a table row and reads its detail (`POST /detail`,
+//   keyed by `tableRowKey`), in memory only; rows the person's state keeps
+//   open read theirs after each run.
+// - A run that answers another definition version than the one shown reads
+//   the definition again once; until they agree no run shows.
+// No React Native: tests/sync runs it under Node.
+
+/** A stored run with the same choices this recent is shown, not run again. */
+export const RUN_REUSE_MS = 60_000;
+/** How long the person's choices settle before they are saved. */
+export const STATE_DEBOUNCE_MS = 800;
+
+/** A table row's detail, as the screen shows it. */
+export type RowDetail =
+    | { readonly status: 'loading' }
+    | { readonly status: 'ready'; readonly answer: BlockAnswer }
+    | { readonly status: 'failed'; readonly error: DashboardSourceError };
+
+/** The key of a row's detail: its block and row key. */
+export const detailKey = (block: string, row: string) => `${block}\u0000${row}`;
+
+export interface DashboardReadState {
+    /** The dashboard's answer shown (stored or the server's); null before any. */
+    readonly dashboard: DashboardResponse | null;
+    /** Its definition, read as a client reads it; null before any, or when it can't be read. */
+    readonly definition: ReadDefinition | null;
+    /** A definition this build can't read at all (a newer schema). */
+    readonly unreadable: boolean;
+    /** The run shown, always of `dashboard`'s version; null while none is. */
+    readonly run: DashboardRunResponse | null;
+    /** The parameters' values shown: defaults, the person's state, then this visit's choices. */
+    readonly params: ParamValues;
+    /** Where what shows came from: nothing yet, the phone's copy, or the server this visit. */
+    readonly from: 'none' | 'stored' | 'server';
+    /** The definition or run is being read. */
+    readonly opening: boolean;
+    readonly running: boolean;
+    /** The last read's or run's failure; what shows is the copy from before it. */
+    readonly error: DashboardSourceError | null;
+    /** The dashboard can't be read any more (gone, refused, the flag off): nothing shows. */
+    readonly refused: DashboardSourceError | null;
+    /** Each table's open rows, by `tableRowKey`. */
+    readonly open: Readonly<Record<string, readonly string[]>>;
+    /** The open rows' details, by `detailKey`. */
+    readonly details: Readonly<Record<string, RowDetail>>;
+}
+
+export interface DashboardReader {
+    state(): DashboardReadState;
+    subscribe(listener: () => void): () => void;
+    /** Shows the stored copy, then reads and runs (once per reader). */
+    open(): Promise<void>;
+    /** Reads the definition again and runs with `fresh: true`. */
+    refresh(): Promise<void>;
+    /** Changes a parameter: runs again, and saves it when it is kept for the person. */
+    choose(name: string, value: ParamValue): void;
+    /** Opens or closes a table row, reading its detail when it opens. */
+    toggleRow(block: string, row: string): void;
+    /** Reads an open row's detail again (after a failure). */
+    retryRow(block: string, row: string): void;
+    /** Stops: saves what waits to be saved, and takes no more answers. */
+    close(): void;
+}
+
+export interface DashboardReaderOptions {
+    readonly source: DashboardSource;
+    /** Where copies are kept; null keeps nothing (the dev preview). */
+    readonly copies: DashboardCopies | null;
+    readonly id: string;
+    /** Where the person opened it from: its Space, null for a personal one; undefined when unknown (a link). */
+    readonly spaceId: string | null | undefined;
+    readonly onError?: (error: unknown) => void;
+    readonly now?: () => number;
+    readonly setTimer?: (run: () => void, ms: number) => unknown;
+    readonly clearTimer?: (timer: unknown) => void;
+}
+
+const EMPTY: DashboardReadState = {
+    dashboard: null,
+    definition: null,
+    unreadable: false,
+    run: null,
+    params: {},
+    from: 'none',
+    opening: true,
+    running: false,
+    error: null,
+    refused: null,
+    open: {},
+    details: {},
+};
+
+/** Values as a request body takes them: a parameter with no value is left out. */
+export const sentParams = (values: ParamValues): NonNullable<DashboardRunBody['params']> =>
+    Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined)) as NonNullable<
+        DashboardRunBody['params']
+    >;
+
+/** Parameter values as one text, whatever order their names come in. */
+const valuesText = (values: ParamValues) =>
+    JSON.stringify(Object.entries(values).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+
+const sameValues = (a: ParamValues | null, b: ParamValues) => a !== null && valuesText(a) === valuesText(b);
+
+const asError = (error: unknown) =>
+    error instanceof DashboardSourceError
+        ? error
+        : new DashboardSourceError('failed', error instanceof Error ? error.message : String(error));
+
+/** Whether a refusal means the dashboard isn't the person's to read now: its copy goes. */
+const lost = (error: DashboardSourceError) =>
+    error.kind === 'refused' &&
+    (error.code === DASHBOARD_ROUTE_CODES.notFound ||
+        error.code === DASHBOARD_ROUTE_CODES.forbidden ||
+        error.code === DASHBOARD_ROUTE_CODES.flagsUnavailable);
+
+export function createDashboardReader(options: DashboardReaderOptions): DashboardReader {
+    const { source, copies, id } = options;
+    const onError = options.onError ?? (() => {});
+    const now = options.now ?? Date.now;
+    const setTimer = options.setTimer ?? ((run, ms) => setTimeout(run, ms));
+    const clearTimer = options.clearTimer ?? ((timer) => clearTimeout(timer as ReturnType<typeof setTimeout>));
+    let state: DashboardReadState = EMPTY;
+    const listeners = new Set<() => void>();
+    let closed = false;
+    let opened: Promise<void> | null = null;
+    /** The stored copy as last kept, with its Space. */
+    let stored: StoredDashboard | null = null;
+    let spaceId = options.spaceId;
+    /** This visit's choices. */
+    let chosen: ParamValues = {};
+    /** The latest run asked; an answer to an older one is dropped. */
+    let runs = 0;
+    /** Each detail's latest read, by `detailKey`. */
+    const detailReads = new Map<string, number>();
+    let reads = 0;
+    /** The state save waiting: parameters, and the tables whose open rows changed. */
+    let pendingParams = false;
+    const pendingOpen = new Set<string>();
+    let saveTimer: unknown = null;
+
+    const set = (next: Partial<DashboardReadState>) => {
+        if (closed) {
+            return;
+        }
+        state = { ...state, ...next };
+        for (const listener of [...listeners]) {
+            listener();
+        }
+    };
+
+    const valuesFor = (def: ReadDefinition | null, dashboard: DashboardResponse | null) =>
+        def === null ? {} : resolveParams(def, dashboard?.state?.params, chosen);
+
+    /** Shows a dashboard's answer, with its run when it ran with that version. */
+    function show(dashboard: DashboardResponse, run: DashboardRunResponse | null, from: 'stored' | 'server') {
+        const definition = readDashboardDefinition(dashboard.dashboard.definition);
+        const kept = dashboard.state?.open ?? {};
+        set({
+            dashboard,
+            definition,
+            unreadable: definition === null,
+            run: pairedRun(run, dashboard.dashboard.version),
+            params: valuesFor(definition, dashboard),
+            from,
+            // The person's open rows as their state keeps them; this visit's toggles win.
+            open: from === 'stored' || Object.keys(state.open).length === 0 ? kept : state.open,
+        });
+    }
+
+    async function keep(next: StoredDashboard) {
+        stored = next;
+        if (copies === null || closed) {
+            return;
+        }
+        const where = next.dashboard.dashboard.spaceId;
+        try {
+            if (spaceId !== undefined && spaceId !== where) {
+                await copies.drop(spaceId, id);
+            }
+            spaceId = where;
+            await copies.put(where, id, next);
+        } catch (error) {
+            onError(error);
+        }
+    }
+
+    async function readStored(): Promise<StoredDashboard | null> {
+        if (copies === null) {
+            return null;
+        }
+        try {
+            if (spaceId === undefined) {
+                // A link names no Space: the stored list knows where it was.
+                const list = await copies.readList();
+                const row = list?.list.dashboards.find((summary) => summary.id === id);
+                spaceId = row === undefined ? null : row.spaceId;
+            }
+            return await copies.read(spaceId, id);
+        } catch (error) {
+            onError(error);
+            return null;
+        }
+    }
+
+    /** Reads the definition with the stored ETag. Returns whether it changed. */
+    async function readDefinition(): Promise<'changed' | 'unchanged' | 'failed'> {
+        try {
+            const read = await source.read(id, stored?.tag ?? null);
+            if (closed) {
+                return 'failed';
+            }
+            if (read.status === 'unchanged' && stored !== null) {
+                set({ from: 'server', error: null, refused: null });
+                return 'unchanged';
+            }
+            if (read.status === 'fresh') {
+                const run = stored?.run ?? null;
+                const next: StoredDashboard = {
+                    v: 1,
+                    kind: 'dashboard',
+                    dashboard: read.response,
+                    tag: read.tag,
+                    run,
+                    asked: stored?.asked ?? null,
+                    ranAt: stored?.ranAt ?? null,
+                    storedAt: now(),
+                };
+                show(read.response, run, 'server');
+                set({ error: null, refused: null });
+                await keep(next);
+                return 'changed';
+            }
+            return 'failed';
+        } catch (error) {
+            const failed = asError(error);
+            if (lost(failed)) {
+                stored = null;
+                if (copies !== null && spaceId !== undefined) {
+                    await copies.drop(spaceId, id).catch(onError);
+                }
+                set({ ...EMPTY, opening: false, refused: failed });
+            } else {
+                set({ error: failed });
+            }
+            return 'failed';
+        }
+    }
+
+    async function run(fresh: boolean, retried = false): Promise<void> {
+        const def = state.definition;
+        const dashboard = state.dashboard;
+        if (def === null || dashboard === null || closed) {
+            return;
+        }
+        const params = valuesFor(def, dashboard);
+        const n = ++runs;
+        set({ running: true, params });
+        try {
+            const answer = await source.run(id, { params: sentParams(params), ...(fresh ? { fresh: true } : {}) });
+            if (closed || n !== runs) {
+                return;
+            }
+            if (answer.version !== state.dashboard?.dashboard.version) {
+                // Saved since the definition was read: read it again, once, then show the run if they agree.
+                if (!retried && (await readDefinition()) === 'changed') {
+                    return run(fresh, true);
+                }
+                set({ running: false });
+                return;
+            }
+            set({ run: answer, running: false, error: null, details: {} });
+            detailReads.clear();
+            if (stored !== null) {
+                await keep({ ...stored, run: answer, asked: params, ranAt: now(), storedAt: now() });
+            }
+            loadOpenDetails();
+        } catch (error) {
+            if (n !== runs) {
+                return;
+            }
+            const failed = asError(error);
+            if (lost(failed)) {
+                await readDefinition();
+            }
+            set({ running: false, error: failed });
+        }
+    }
+
+    function loadOpenDetails() {
+        const run = state.run;
+        if (run === null || state.definition === null) {
+            return;
+        }
+        for (const [block, keys] of Object.entries(state.open)) {
+            const answer = Object.hasOwn(run.blocks, block) ? run.blocks[block] : undefined;
+            const def = state.definition.blocks[block];
+            if (answer?.status !== 'ok' || def?.type !== 'table' || !def.detail) {
+                continue;
+            }
+            const present = new Set(answer.result.rows.map((row) => tableRowKey(answer.result, row, def.label.column)));
+            for (const key of keys) {
+                if (present.has(key) && !detailReads.has(detailKey(block, key))) {
+                    void loadDetail(block, key);
+                }
+            }
+        }
+    }
+
+    async function loadDetail(block: string, row: string) {
+        const key = detailKey(block, row);
+        const n = ++reads;
+        detailReads.set(key, n);
+        set({ details: { ...state.details, [key]: { status: 'loading' } } });
+        const settle = (detail: RowDetail) => {
+            if (detailReads.get(key) === n) {
+                set({ details: { ...state.details, [key]: detail } });
+            }
+        };
+        try {
+            // The row is the shown run's: its detail runs with that run's values.
+            const answer = await source.detail(id, {
+                block,
+                row,
+                params: sentParams(state.run?.params ?? state.params),
+            });
+            settle({ status: 'ready', answer: answer.answer });
+        } catch (error) {
+            settle({ status: 'failed', error: asError(error) });
+        }
+    }
+
+    function saveSoon() {
+        if (saveTimer !== null) {
+            clearTimer(saveTimer);
+        }
+        saveTimer = setTimer(() => {
+            saveTimer = null;
+            void save();
+        }, STATE_DEBOUNCE_MS);
+    }
+
+    async function save() {
+        const def = state.definition;
+        if (def === null || (!pendingParams && pendingOpen.size === 0)) {
+            return;
+        }
+        const body: { params?: NonNullable<DashboardRunBody['params']>; open?: Record<string, string[]> } = {};
+        if (pendingParams) {
+            body.params = sentParams(rememberedParams(def, state.params));
+        }
+        if (pendingOpen.size > 0) {
+            body.open = Object.fromEntries([...pendingOpen].map((block) => [block, [...(state.open[block] ?? [])]]));
+        }
+        pendingParams = false;
+        pendingOpen.clear();
+        if (body.params !== undefined && Object.keys(body.params).length === 0 && body.open === undefined) {
+            return;
+        }
+        try {
+            // Remembering is a convenience: a failed save leaves the screen as it is.
+            await source.saveState(id, body);
+        } catch (error) {
+            onError(error);
+        }
+    }
+
+    async function openNow() {
+        const copy = await readStored();
+        if (closed) {
+            return;
+        }
+        if (copy !== null) {
+            stored = copy;
+            show(copy.dashboard, copy.run, 'stored');
+        }
+        const read = await readDefinition();
+        if (closed) {
+            return;
+        }
+        if (read === 'failed') {
+            set({ opening: false });
+            return;
+        }
+        set({ opening: false });
+        const params = valuesFor(state.definition, state.dashboard);
+        const recent =
+            stored !== null &&
+            state.run !== null &&
+            stored.ranAt !== null &&
+            now() - stored.ranAt < RUN_REUSE_MS &&
+            sameValues(stored.asked, params);
+        if (recent) {
+            loadOpenDetails();
+            return;
+        }
+        await run(false);
+    }
+
+    return {
+        state: () => state,
+        subscribe(listener) {
+            listeners.add(listener);
+            return () => {
+                listeners.delete(listener);
+            };
+        },
+        open() {
+            opened ??= openNow().catch((error: unknown) => {
+                onError(error);
+                set({ opening: false, error: asError(error) });
+            });
+            return opened;
+        },
+        async refresh() {
+            await opened;
+            const read = await readDefinition();
+            if (read !== 'failed') {
+                await run(true);
+            }
+        },
+        choose(name, value) {
+            const def = state.definition;
+            const param: DashboardParam | undefined = def?.parameters?.find((p) => p.name === name);
+            const accepted = param === undefined ? undefined : acceptParam(param, value);
+            if (param === undefined || accepted === undefined) {
+                return;
+            }
+            chosen = { ...chosen, [name]: accepted };
+            set({ params: valuesFor(def, state.dashboard) });
+            if ((param.remember ?? 'person') === 'person') {
+                pendingParams = true;
+                saveSoon();
+            }
+            void run(false);
+        },
+        toggleRow(block, row) {
+            const current = state.open[block] ?? [];
+            const opening = !current.includes(row);
+            const key = detailKey(block, row);
+            const open = { ...state.open, [block]: opening ? [...current, row] : current.filter((k) => k !== row) };
+            if (opening) {
+                set({ open });
+                void loadDetail(block, row);
+            } else {
+                detailReads.delete(key);
+                const { [key]: _closed, ...details } = state.details;
+                set({ open, details });
+            }
+            pendingOpen.add(block);
+            saveSoon();
+        },
+        retryRow(block, row) {
+            void loadDetail(block, row);
+        },
+        close() {
+            if (saveTimer !== null) {
+                clearTimer(saveTimer);
+                saveTimer = null;
+                void save();
+            }
+            closed = true;
+            listeners.clear();
+        },
+    };
+}
+
+/** The Dashboards list as a screen shows it. */
+export interface DashboardListState {
+    readonly list: DashboardListResponse | null;
+    /** When the shown list was read: the server's this visit, else the stored copy's. */
+    readonly storedAt: number | null;
+    readonly from: 'none' | 'stored' | 'server';
+    readonly loading: boolean;
+    readonly error: DashboardSourceError | null;
+}
+
+export const NO_DASHBOARD_LIST: DashboardListState = {
+    list: null,
+    storedAt: null,
+    from: 'none',
+    loading: true,
+    error: null,
+};
+
+/**
+ * Reads the Dashboards list: the stored copy at once (`onState`), then the server's, which is kept.
+ * A refusal (the flag off, say) drops what showed; no answer keeps the stored copy with its time.
+ */
+export async function readDashboardList(
+    source: Pick<DashboardSource, 'list'>,
+    copies: Pick<DashboardCopies, 'readList' | 'putList'> | null,
+    onState: (state: DashboardListState) => void,
+    options: {
+        readonly now?: () => number;
+        readonly onError?: (error: unknown) => void;
+        /** What shows now (a pull to refresh): kept when the read gets no answer, and the stored copy isn't read. */
+        readonly shown?: DashboardListState;
+    } = {},
+): Promise<DashboardListState> {
+    const now = options.now ?? Date.now;
+    const onError = options.onError ?? (() => {});
+    let state: DashboardListState = options.shown ?? NO_DASHBOARD_LIST;
+    const set = (next: DashboardListState) => {
+        state = next;
+        onState(next);
+    };
+    if (copies !== null && options.shown === undefined) {
+        const stored = await copies.readList().catch((error: unknown) => {
+            onError(error);
+            return null;
+        });
+        if (stored !== null) {
+            set({ list: stored.list, storedAt: stored.storedAt, from: 'stored', loading: true, error: null });
+        }
+    }
+    try {
+        const list = await source.list();
+        const at = now();
+        set({ list, storedAt: at, from: 'server', loading: false, error: null });
+        await copies?.putList({ v: 1, kind: 'list', list, storedAt: at }).catch(onError);
+    } catch (error) {
+        const failed = asError(error);
+        set(
+            failed.kind === 'refused'
+                ? { ...NO_DASHBOARD_LIST, loading: false, error: failed }
+                : { ...state, loading: false, error: failed },
+        );
+    }
+    return state;
+}
