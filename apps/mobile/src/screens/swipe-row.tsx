@@ -17,6 +17,7 @@ import Animated, {
     useSharedValue,
 } from 'react-native-reanimated';
 
+import { useSay } from '../i18n/use-t';
 import { useHaptics } from '../platform/device-settings';
 import {
     type SwipeActionView,
@@ -285,6 +286,7 @@ function SwipeActions(props: {
 
 function Pane({ action, width, onPress }: { action: SwipeAction; width: number | null; onPress: () => void }) {
     const colors = useColors();
+    const say = useSay();
     const tone = swipeTone(action.tone);
     const look = swipePaneLook(Platform.OS);
     return (
@@ -320,7 +322,7 @@ function Pane({ action, width, onPress }: { action: SwipeAction; width: number |
                     numberOfLines={1}
                     maxFontSizeMultiplier={look.labelMaxScale}
                 >
-                    {action.label}
+                    {say(action.label)}
                 </Text>
             </View>
         </Pressable>

@@ -463,7 +463,7 @@ describe('the page menus', () => {
             },
         ];
         const library = pagesNotSaved(unsent, pages, 'ops', () => null);
-        expect(library.map((item) => item.text.split('.')[0])).toEqual([
+        expect(library.map((item) => en(item.text).split('.')[0])).toEqual([
             'Couldn’t turn “Handbook” into a folder',
             'Couldn’t create the folder “Later”',
         ]);

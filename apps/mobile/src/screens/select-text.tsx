@@ -1,6 +1,7 @@
 import { Platform, TextInput, useWindowDimensions } from 'react-native';
 
 import { SELECT_TEXT_HINT, SELECT_TEXT_TITLE, selectableText, selectableView } from '../chat/select-text';
+import type { Words } from '../i18n/words';
 import { useColorValue } from '../theme/native-colors';
 import { Text } from '../ui';
 import { textMetrics } from '../ui/type-scale';
@@ -40,11 +41,11 @@ function SelectableWords({ text }: { text: string }) {
     );
 }
 
-/** The sheet Select text opens for a message's `text`. */
-export const selectTextSheet = (text: string): RouteSheetContent => ({
+/** The sheet Select text opens for a message's `text`, its title and hint said with the screen's `say`. */
+export const selectTextSheet = (text: string, say: (line: Words) => string): RouteSheetContent => ({
     testID: 'select-text-sheet',
-    title: SELECT_TEXT_TITLE,
-    subtitle: SELECT_TEXT_HINT,
+    title: say(SELECT_TEXT_TITLE),
+    subtitle: say(SELECT_TEXT_HINT),
     tall: true,
     body: <SelectableWords text={text} />,
 });

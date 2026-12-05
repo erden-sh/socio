@@ -14,6 +14,7 @@ import {
     reactionOf,
     notSaved,
     REACTION_NOT_SAVED,
+    saidMenu,
     withChatWrites,
 } from '../../src/chat/long-press';
 import { readNameSuggestion, settleNameSuggestion } from '../../src/chat/name-suggestion';
@@ -22,6 +23,7 @@ import type { AuthedFetch } from '../../src/net/authed-fetch';
 import { CHAT_MANAGE_VIEWS } from '../../src/sync/chat-manage';
 import type { OutboxRow } from '../../src/sync/outbox';
 import { overlaysOf } from '../../src/sync/outbox-overlay';
+import { en, enView } from '../helpers/words';
 
 // Reactions, the long-press menus and the name suggestion, under Node.
 
@@ -69,24 +71,24 @@ describe('reactions', () => {
             { shared: false, messages: { a1: { counts: { up: 2, down: 1 }, mine: [] } } },
             'a1',
         );
-        expect(buttons.map((b) => [b.kind, b.count, b.accessibilityLabel])).toEqual([
+        expect(buttons.map((b) => [b.kind, b.count, en(b.accessibilityLabel)])).toEqual([
             ['up', 2, 'Good reply, 2'],
             ['down', null, 'Bad reply'],
             ['retry', null, 'Try again'],
             ['needs-work', null, 'Needs work'],
         ]);
         expect(reactionButtons({ ...view, shared: true }, 'a1')[0]).toMatchObject({ on: true, count: 1 });
-        expect(reactionSaid('up', true)).toBe('Good reply removed');
+        expect(en(reactionSaid('up', true))).toBe('Good reply removed');
     });
 });
 
 describe('long-press menus, also accessibility actions', () => {
     it('gives a message Copy, Select text and Share, and a stored reply its reactions as toggles', () => {
-        expect(messageMenu(null).map((a) => a.label)).toEqual(['Copy', 'Select text', 'Share']);
+        expect(messageMenu(null).map((a) => en(a.label))).toEqual(['Copy', 'Select text', 'Share']);
         const menu = messageMenu(
             reactionButtons({ shared: false, messages: { a1: { counts: { up: 1 }, mine: ['up'] } } }, 'a1'),
         );
-        expect(menu.map((a) => a.label)).toEqual([
+        expect(menu.map((a) => en(a.label))).toEqual([
             'Copy',
             'Select text',
             'Share',
@@ -98,7 +100,7 @@ describe('long-press menus, also accessibility actions', () => {
         expect(reactionOf(menu[3]!.name)).toBe('up');
         expect(reactionOf('copy')).toBeNull();
         expect(reactionOf('select-text')).toBeNull();
-        expect(accessibilityActionsOf(menu)).toHaveLength(7);
+        expect(accessibilityActionsOf(saidMenu(menu, en))).toHaveLength(7);
     });
 
     it('puts the action row under every message (owner, 2026-11-18): Copy, a stored reply’s reactions, the time', () => {
@@ -138,7 +140,7 @@ describe('long-press menus, also accessibility actions', () => {
             ['delete', true],
         ]);
         expect(chatRowMenu({ room: true })).toEqual([]);
-        expect(deleteSentence('Plans')).toBe('This will delete “Plans”.');
+        expect(en(deleteSentence('Plans'))).toBe('This will delete “Plans”.');
     });
 });
 
@@ -207,8 +209,8 @@ describe('a refused write and what waits behind it', () => {
             ['c1', 'Chat c1', null],
             ['c2', 'Other', null],
         ]);
-        expect(notSaved(items, { chats })).toEqual([{ id: 'w1', text: 'Couldn’t delete “Chat c1”.' }]);
-        const words = (payload: unknown) =>
+        expect(enView(notSaved(items, { chats }))).toEqual([{ id: 'w1', text: 'Couldn’t delete “Chat c1”.' }]);
+        const said = (payload: unknown) =>
             notSaved(
                 overlaysOf({
                     rows: [],
@@ -218,6 +220,7 @@ describe('a refused write and what waits behind it', () => {
                 }),
                 { chats },
             )[0]?.text;
+        const words = (payload: unknown) => en(said(payload));
         expect(words({ threadId: 'c1', title: 'X' })).toBe('Couldn’t rename “Chat c1”.');
         expect(words({ threadId: 'c1', archived: true })).toBe('Couldn’t archive “Chat c1”.');
         expect(words({ threadId: 'c1', archived: false })).toBe('Couldn’t bring back “Chat c1”.');

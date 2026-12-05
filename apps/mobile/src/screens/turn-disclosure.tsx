@@ -4,6 +4,8 @@ import { useReducedMotion } from 'react-native-reanimated';
 
 import { runNoteText, type RunNoteRow, type TraceRow } from '../chat/transcript';
 import { type StepLine, traceLineMinHeight } from '../chat/turn-trace';
+import { useSay } from '../i18n/use-t';
+import { chat as words } from '../i18n/words';
 import { useColors } from '../theme/scheme';
 import { Button, AppSymbol, Text } from '../ui';
 import { systemSpring } from '../ui/motion';
@@ -54,8 +56,16 @@ function DisclosureChevron({ open }: { open: boolean }) {
     );
 }
 
-/** What a screen reader says for the row. */
-const rowLabel = (row: TraceRow) => (row.failed > 0 ? `${row.label}, ${row.failed} failed` : row.label);
+const FAILED = words('trace.failed');
+const STOPPED = words('trace.stopped');
+const RUNNING = words('trace.running');
+const SHOWS_STEPS = words('trace.shows-steps');
+const HIDES_STEPS = words('trace.hides-steps');
+const SHOWS_DETAIL = words('trace.shows-detail');
+const OPEN = words('trace.open');
+
+/** How many of the row's steps failed. */
+const failedCount = (row: TraceRow) => words('trace.failed-count', { count: row.failed });
 
 export function TraceDisclosure({
     row,
@@ -70,6 +80,7 @@ export function TraceDisclosure({
     onStep: (step: string) => void;
 }) {
     const colors = useColors();
+    const say = useSay();
     const opens = row.lines.length > 0 || row.reasoning !== undefined;
     const testID = `chat-${row.id.replace(':', '-')}`;
     const spin = row.turn === null && row.icon === 'loader-circle';
@@ -78,9 +89,9 @@ export function TraceDisclosure({
             <Pressable
                 testID={`${testID}-toggle`}
                 accessibilityRole={opens ? 'button' : undefined}
-                accessibilityLabel={rowLabel(row)}
+                accessibilityLabel={row.failed > 0 ? `${say(row.label)}, ${say(failedCount(row))}` : say(row.label)}
                 accessibilityState={opens ? { expanded: open } : undefined}
-                accessibilityHint={opens ? (open ? 'Hides the steps' : 'Shows the steps') : undefined}
+                accessibilityHint={opens ? say(open ? HIDES_STEPS : SHOWS_STEPS) : undefined}
                 disabled={!opens}
                 onPress={onToggle}
                 android_ripple={ios ? undefined : { color: colors.muted }}
@@ -100,11 +111,11 @@ export function TraceDisclosure({
                     <AppSymbol name={TRACE_ICONS[row.icon]} size={13} color="muted-foreground" />
                 )}
                 <Text variant="footnote" tone="muted">
-                    {row.label}
+                    {say(row.label)}
                 </Text>
                 {row.failed > 0 ? (
                     <Text variant="footnote" tone="destructive">
-                        · {row.failed} failed
+                        · {say(failedCount(row))}
                     </Text>
                 ) : null}
                 {opens ? <DisclosureChevron open={open} /> : null}
@@ -132,12 +143,19 @@ export function TraceDisclosure({
 /** One step's line: the web's StepLine, a stored one opening the sheet at it. */
 function Line({ line, onPress }: { line: StepLine; onPress: (() => void) | undefined }) {
     const colors = useColors();
+    const say = useSay();
     const failed = line.state === 'failed';
     const label = [
-        line.verb,
+        say(line.verb),
         line.detail,
-        failed ? 'Failed' : line.state === 'stopped' ? 'Stopped' : line.state === 'running' ? 'Running' : undefined,
-        line.duration,
+        failed
+            ? say(FAILED)
+            : line.state === 'stopped'
+              ? say(STOPPED)
+              : line.state === 'running'
+                ? say(RUNNING)
+                : undefined,
+        line.duration === undefined ? undefined : say(line.duration),
     ]
         .filter(Boolean)
         .join(', ');
@@ -146,7 +164,7 @@ function Line({ line, onPress }: { line: StepLine; onPress: (() => void) | undef
             testID={`trace-line-${line.id}`}
             accessibilityRole={onPress === undefined ? 'text' : 'button'}
             accessibilityLabel={label}
-            accessibilityHint={onPress === undefined ? undefined : 'Shows what it took and gave'}
+            accessibilityHint={onPress === undefined ? undefined : say(SHOWS_DETAIL)}
             disabled={onPress === undefined}
             onPress={onPress}
             android_ripple={ios || onPress === undefined ? undefined : { color: colors.muted }}
@@ -160,7 +178,7 @@ function Line({ line, onPress }: { line: StepLine; onPress: (() => void) | undef
         >
             <AppSymbol name={TRACE_ICONS[line.icon]} size={14} color={failed ? 'destructive' : 'muted-foreground'} />
             <Text variant="footnote" tone="muted" numberOfLines={1} className="min-w-0 flex-1">
-                <Text variant="footnote">{line.verb}</Text>
+                <Text variant="footnote">{say(line.verb)}</Text>
                 {line.detail ? (
                     <Text variant="footnote" tone="muted" style={line.code ? { fontFamily: MONO } : undefined}>
                         {` ${line.detail}`}
@@ -171,12 +189,12 @@ function Line({ line, onPress }: { line: StepLine; onPress: (() => void) | undef
                 <View className="flex-row items-center gap-1">
                     <AppSymbol name="circle-alert" size={13} color="destructive" />
                     <Text variant="footnote" weight="medium" tone="destructive">
-                        Failed
+                        {say(FAILED)}
                     </Text>
                 </View>
             ) : line.state === 'stopped' ? (
                 <Text variant="footnote" tone="muted">
-                    Stopped
+                    {say(STOPPED)}
                 </Text>
             ) : line.state === 'running' && line.kind === 'tool' ? (
                 <ActivityIndicator
@@ -187,7 +205,7 @@ function Line({ line, onPress }: { line: StepLine; onPress: (() => void) | undef
             ) : null}
             {line.duration === undefined ? null : (
                 <Text variant="footnote" tone="muted" style={{ fontVariant: ['tabular-nums'] }}>
-                    {line.duration}
+                    {say(line.duration)}
                 </Text>
             )}
             {onPress === undefined ? null : (
@@ -207,7 +225,8 @@ export function RunNote({
     socio: string | null;
     onOpen: (link: string) => void;
 }) {
-    const text = runNoteText(row, socio);
+    const say = useSay();
+    const text = say(runNoteText(row, socio));
     const link = row.note === 'report' ? (row.link ?? null) : null;
     return (
         <View
@@ -222,7 +241,7 @@ export function RunNote({
             <Text variant="footnote" tone="muted" className="min-w-0 flex-1" accessibilityRole="text">
                 {text}
             </Text>
-            {link === null ? null : <Button label="Open" variant="ghost" onPress={() => onOpen(link)} />}
+            {link === null ? null : <Button label={say(OPEN)} variant="ghost" onPress={() => onOpen(link)} />}
         </View>
     );
 }

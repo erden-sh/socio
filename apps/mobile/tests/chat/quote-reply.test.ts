@@ -4,7 +4,7 @@ import { parseRoomMentions } from '@socio/shared/rooms/room-mentions';
 import type { RoomView } from '@socio/shared/rooms/rooms';
 
 import { readOnlyLine } from '../../src/chat/composer';
-import { messageMenu, REPLY } from '../../src/chat/long-press';
+import { messageMenu, REPLY, saidMenu } from '../../src/chat/long-press';
 import { safeMarkdown } from '../../src/chat/markdown';
 import {
     excerptOf,
@@ -24,6 +24,7 @@ import {
 } from '../../src/chat/quote-reply';
 import { bubbleLabel, type Speaker } from '../../src/chat/transcript';
 import { MENU_SYMBOLS, nativeMenuItems } from '../../src/shell/native-menu';
+import { en } from '../helpers/words';
 
 // Quote-reply (CB-571): the excerpt, its escaping, the draft's prefix and who
 // a quote names. The draft's round trip through user.db and the sends' payloads
@@ -139,8 +140,8 @@ describe('a sent quote', () => {
         expect(spokenMessage(text)).toBe('Quoting Ben: Lunch at *noon*?. Sure');
         expect(spokenMessage('Plain')).toBe('Plain');
         // The bubble's label says it even with no speaker or time.
-        expect(bubbleLabel({ text })).toBe('Quoting Ben: Lunch at *noon*?. Sure');
-        expect(bubbleLabel({ text, speaker: { kind: 'you', name: 'You' } })).toBe(
+        expect(en(bubbleLabel({ text }))).toBe('Quoting Ben: Lunch at *noon*?. Sure');
+        expect(en(bubbleLabel({ text, speaker: { kind: 'you', name: 'You' } }))).toBe(
             'You: Quoting Ben: Lunch at *noon*?. Sure',
         );
         expect(bubbleLabel({ text: 'Plain' })).toBeUndefined();
@@ -158,15 +159,18 @@ describe('the menu and who a quote names', () => {
 
     it('offers Reply first, with its symbol on iOS, only when asked', () => {
         expect(messageMenu(null).map((action) => action.name)).toEqual(['copy', 'select-text', 'share']);
-        expect(messageMenu(null, true).map((action) => action.label)).toEqual([
+        expect(messageMenu(null, true).map((action) => en(action.label))).toEqual([
             'Reply',
             'Copy',
             'Select text',
             'Share',
         ]);
         expect(MENU_SYMBOLS[REPLY.name]).toBe('arrowshape.turn.up.left');
-        expect(nativeMenuItems([REPLY], 'ios')[0]).toMatchObject({ id: 'reply', image: 'arrowshape.turn.up.left' });
-        expect(nativeMenuItems([REPLY], 'android')[0]).toEqual({ id: 'reply', title: 'Reply' });
+        expect(nativeMenuItems(saidMenu([REPLY], en), 'ios')[0]).toMatchObject({
+            id: 'reply',
+            image: 'arrowshape.turn.up.left',
+        });
+        expect(nativeMenuItems(saidMenu([REPLY], en), 'android')[0]).toEqual({ id: 'reply', title: 'Reply' });
         expect(replyingTo('Archiver')).toBe('Replying to Archiver');
         expect(REMOVE_QUOTE).toBe('Remove quote');
     });

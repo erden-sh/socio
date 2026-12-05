@@ -2,13 +2,14 @@ import type { Message } from '@ag-ui/core';
 
 import type { HistoryRun } from '@socio/shared/chat/chat-history';
 import { contentText } from '@socio/shared/chat/content-text';
-import { spokenMessage, splitQuote } from '@socio/shared/chat/quote-reply';
+import { splitQuote } from '@socio/shared/chat/quote-reply';
 import { dateTimeFormat } from '@socio/shared/locale';
 import type { LocalId } from '@socio/shared/mascot';
 import type { LiveTurn } from '@socio/shared/rooms/live-turn';
 import { messageAt, socioField } from '@socio/shared/runs/socio-fields';
 import { type CallReceipt, SOCIO_METADATA } from '@socio/shared/types';
 
+import { chat as line, type Line, type Words } from '../i18n/words';
 import type { ToneName } from '../theme/theme';
 
 import { type MessageFile, messageFiles } from './attachment-tray';
@@ -350,14 +351,20 @@ export function runNoteRows(lifecycle: ThreadLifecycle): RunNoteRow[] {
     ];
 }
 
-/** A run note's words (CB-434): placeholders until the server's events and the copy are settled. */
-export function runNoteText(row: Pick<RunNoteRow, 'note' | 'summary'>, socio: string | null): string {
-    const who = socio ?? 'Your socio';
+/** A socio the phone doesn't know the name of yet. */
+const YOUR_SOCIO = line('header.your-socio');
+
+/**
+ * A run note's words (CB-434): placeholders until the server's events and the copy are settled. A
+ * report's summary is the socio's own words (data), shown as it is.
+ */
+export function runNoteText(row: Pick<RunNoteRow, 'note' | 'summary'>, socio: string | null): Line {
+    const who = socio ?? YOUR_SOCIO;
     return row.note === 'background'
-        ? `${who} is working on this in the background. You can keep chatting.`
+        ? line('run-note.background', { socio: who })
         : row.summary !== undefined && row.summary.trim() !== ''
           ? row.summary
-          : `${who} finished working in the background.`;
+          : line('run-note.finished', { socio: who });
 }
 
 /**
@@ -370,7 +377,8 @@ export function deliveredInTurn(turn: LiveTurn): ReadonlySet<string> {
 }
 
 /** What a screen reader hears when a reply has come: once per turn. */
-export const repliedAnnouncement = (socio: string | null) => `${socio ?? 'Your socio'} replied`;
+export const repliedAnnouncement = (socio: string | null): Words =>
+    line('message.replied', { socio: socio ?? YOUR_SOCIO });
 
 /**
  * Whether the live turn just ended with a reply (running, then not, with words
@@ -407,14 +415,20 @@ export const rowTime = (row: Pick<UserRow, 'at'>, now?: number): string | null =
  * What a screen reader says for the person's bubble: in a room who wrote it, then its words (a quote
  * as "Quoting Ben: …"), then when it was sent; undefined when that is only its words (the Text says them).
  */
-export function bubbleLabel(row: Pick<UserRow, 'text' | 'speaker' | 'at'>, now?: number): string | undefined {
+export function bubbleLabel(row: Pick<UserRow, 'text' | 'speaker' | 'at'>, now?: number): Line | undefined {
     const time = rowTime(row, now);
-    // A quote-reply (CB-571) says whom it quotes in words, never its Markdown.
-    const quoted = splitQuote(row.text).quote !== null;
-    if (row.speaker === undefined && time === null && !quoted) {
+    // A quote-reply (CB-571) says whom it quotes in words, never its Markdown: shared's spokenMessage.
+    const { quote, rest } = splitQuote(row.text);
+    if (row.speaker === undefined && time === null && quote === null) {
         return undefined;
     }
-    const text = spokenMessage(row.text);
-    const words = row.speaker === undefined ? text : `${row.speaker.name}: ${text}`;
-    return time === null ? words : `${words}, ${time}`;
+    const text: Line =
+        quote === null
+            ? row.text
+            : rest.trim() === ''
+              ? line('message.spoken-quote-only', { author: quote.author, excerpt: quote.excerpt })
+              : line('message.spoken-quote', { author: quote.author, excerpt: quote.excerpt, rest: rest.trim() });
+    const words: Line =
+        row.speaker === undefined ? text : line('message.spoken-speaker', { name: row.speaker.name, text });
+    return time === null ? words : line('message.spoken-time', { words, time });
 }

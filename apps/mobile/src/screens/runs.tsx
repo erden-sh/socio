@@ -7,6 +7,7 @@ import { MODULE_IDS } from '@socio/shared/modules';
 import { normalizeRole } from '@socio/shared/roles';
 import type { AgentRunSummary } from '@socio/shared/types';
 
+import { useSay } from '../i18n/use-t';
 import {
     useCollections,
     useHasWorkspaceScope,
@@ -303,6 +304,7 @@ function Run({ runId }: { runId: string }) {
 
 /** The trace, read as this page opens (the person's tap), and again if the run ends while it shows. */
 function RunTrace({ runId, version }: { runId: string; version: string }) {
+    const say = useSay();
     const advanced = useAdvanced();
     const item = useRunTrace(runId);
     const { runTraces } = useWorkspaceScope();
@@ -388,7 +390,12 @@ function RunTrace({ runId, version }: { runId: string; version: string }) {
             {state.kind === 'ready' && state.timeline.advanced !== null ? (
                 <Card testID="run-advanced">
                     {state.timeline.advanced.rows.map((detail) => (
-                        <DetailLine key={detail.name} name={detail.name} value={detail.value} copy={detail.copy} />
+                        <DetailLine
+                            key={detail.name.key}
+                            name={say(detail.name)}
+                            value={say(detail.value)}
+                            copy={detail.copy}
+                        />
                     ))}
                 </Card>
             ) : null}

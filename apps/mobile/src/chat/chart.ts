@@ -1,5 +1,7 @@
 import type { InlineChartData } from '@socio/shared/inline-chart';
 
+import { chat as line, type Words } from '../i18n/words';
+
 // A `socio-chart` fence's drawing: the web's
 // SeriesChart (packages/client/src/components/charts/SeriesChart.tsx and
 // scale.ts), its geometry ported for react-native-svg, without the pointer
@@ -136,16 +138,21 @@ export function chartLayout(chart: InlineChartData, width: number): ChartLayout 
     };
 }
 
-/** What a screen reader hears for the chart (the web's accessible name). */
-export function chartSummary(chart: InlineChartData): string {
+/** What a screen reader hears for the chart (the web's accessible name); its title and labels are data. */
+export function chartSummary(chart: InlineChartData): Words {
     const values = chart.points.map((point) => point.value).filter((value): value is number => value !== null);
-    const kind = chart.kind === 'bar' ? 'Bar' : 'Line';
     const range = values.length
-        ? `${chart.points.length} points, from ${Math.min(...values)} to ${Math.max(...values)}.`
-        : 'no values.';
-    return `${chart.title}. ${chart.description}: ${kind} chart of ${chart.yLabel} by ${chart.xLabel}, ${range}`;
+        ? line('chart.range', { count: chart.points.length, min: Math.min(...values), max: Math.max(...values) })
+        : line('chart.no-values');
+    return line('chart.summary', {
+        context: chart.kind === 'bar' ? 'bar' : 'line',
+        title: chart.title,
+        description: chart.description,
+        y: chart.yLabel,
+        x: chart.xLabel,
+        range,
+    });
 }
 
 /** The note under the chart, as on the web. */
-export const chartNote = (chart: InlineChartData) =>
-    `${chart.yLabel} by ${chart.xLabel}. Missing values are not plotted.`;
+export const chartNote = (chart: InlineChartData): Words => line('chart.note', { y: chart.yLabel, x: chart.xLabel });

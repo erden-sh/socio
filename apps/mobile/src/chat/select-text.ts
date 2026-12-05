@@ -11,10 +11,14 @@
 // `<Text selectable>` there offers only Copy of the whole text), on Android
 // `<Text selectable>` (a TextView with `setTextIsSelectable`, handles and
 // all; a TextInput with `editable={false}` is disabled there and selects
-// nothing). No React Native here: tests/chat runs it under Node.
+// nothing). Its title and hint are keys of `app.chat` (words.ts), which the
+// sheet says; the message's words are data. No React Native here: tests/chat
+// runs it under Node.
 
-export const SELECT_TEXT_TITLE = 'Select text';
-export const SELECT_TEXT_HINT = 'Select any part to copy or share it.';
+import { chat as line } from '../i18n/words';
+
+export const SELECT_TEXT_TITLE = line('select-text.title');
+export const SELECT_TEXT_HINT = line('select-text.hint');
 
 /** How `os` shows the words: a read-only text input (iOS) or selectable text (Android). */
 export type SelectableView = 'read-only-input' | 'selectable-text';

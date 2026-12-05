@@ -12,6 +12,7 @@ import { resultEntries, valueEntries } from '../../src/chat/trace-values';
 import { transcriptRows } from '../../src/chat/transcript';
 import { chatTurns, liveSummary, STEP_FAILED, traceSheet, traceSummary } from '../../src/chat/turn-trace';
 import type { AuthedFetch } from '../../src/net/authed-fetch';
+import { enLabel, enView } from '../helpers/words';
 
 // Turn traces over the "smoke trace" fixtures, captured from a local
 // server (apps/mobile/e2e/servers.mjs, the fake model's "smoke trace" turn:
@@ -59,7 +60,7 @@ describe('chatTurns over smoke trace', () => {
 
     it('sums up the finished turn in one row with its failure', () => {
         const summary = traceSummary(chatTurns(runs)[0]!);
-        expect(summary).toEqual({ label: 'Worked for 8.3s · 5 steps', icon: 'list-checks', failed: 1 });
+        expect(enView(summary)).toEqual({ label: 'Worked for 8.3s · 5 steps', icon: 'list-checks', failed: 1 });
     });
 
     it('says "Thought for 2s" for a turn that only reasoned, and "Thought" with no times', () => {
@@ -71,9 +72,12 @@ describe('chatTurns over smoke trace', () => {
                 { id: 'a1', role: 'assistant', content: 'Done.' } as Message,
             ],
         };
-        expect(traceSummary(chatTurns([thought])[0]!)).toMatchObject({ label: 'Thought for 2s', icon: 'brain' });
+        expect(enView(traceSummary(chatTurns([thought])[0]!))).toMatchObject({
+            label: 'Thought for 2s',
+            icon: 'brain',
+        });
         const untimed = { ...thought, times: { messages: [], tools: [], reasoning: [] } };
-        expect(traceSummary(chatTurns([untimed])[0]!)).toMatchObject({ label: 'Thought' });
+        expect(enView(traceSummary(chatTurns([untimed])[0]!))).toMatchObject({ label: 'Thought' });
     });
 
     it('leaves page reviews and approvals out of the steps: they are cards', () => {
@@ -113,7 +117,7 @@ describe('the transcript with traces', () => {
             messages: [{ id: 'u9', role: 'user', content: 'smoke trace' } as Message],
         });
         expect(thinking.map((row) => row.id)).toEqual(['u9', 'trace:live']);
-        expect(thinking[1]).toMatchObject({ label: 'Thinking', turn: null });
+        expect(enView(thinking[1])).toMatchObject({ label: 'Thinking', turn: null });
         const writing = transcriptRows([], {
             running: true,
             phase: 'working',
@@ -133,7 +137,9 @@ describe('the trace sheet with Advanced mode off', () => {
     const sheet = traceSheet(chatTurns(runs)[0]!, false);
 
     it("words each step as the web does, a failure in the tool's words", () => {
-        expect(sheet.steps.map(({ verb, detail, state, message }) => ({ verb, detail, state, message }))).toEqual([
+        expect(
+            enView(sheet.steps.map(({ verb, detail, state, message }) => ({ verb, detail, state, message }))),
+        ).toEqual([
             { verb: 'Thought for 2s', detail: undefined, state: 'done', message: undefined },
             { verb: 'Listed the Spaces', detail: undefined, state: 'done', message: undefined },
             { verb: 'Searched pages', detail: 'for “export”', state: 'done', message: undefined },
@@ -188,11 +194,14 @@ describe('tool images in the trace (CB-416, the web’s ToolImageThumb)', () => 
         );
         for (const advanced of [false, true]) {
             const steps = traceSheet(chatTurns([named])[0]!, advanced).steps;
-            expect(steps[2]!.image, String(advanced)).toEqual({ id: ID, name: 'Board page' });
+            expect(enView(steps[2]!.image), String(advanced)).toEqual({ id: ID, name: 'Board page' });
             expect(steps.filter((step) => step.image !== undefined)).toHaveLength(1);
         }
         const unnamed = withResult(JSON.stringify({ image: { id: ID, mediaType: 'image/jpeg', size: 9 } }));
-        expect(traceSheet(chatTurns([unnamed])[0]!, false).steps[2]!.image).toEqual({ id: ID, name: 'Screenshot' });
+        expect(enView(traceSheet(chatTurns([unnamed])[0]!, false).steps[2]!.image)).toEqual({
+            id: ID,
+            name: 'Screenshot',
+        });
     });
 
     it('takes no picture a result doesn’t name as the shared rules allow', () => {
@@ -209,7 +218,9 @@ describe('tool images in the trace (CB-416, the web’s ToolImageThumb)', () => 
     it('opens a pictured step to the picture through the image cache and the viewer (turn-trace.tsx)', () => {
         const sheet = readFileSync(new URL('../../src/screens/turn-trace.tsx', import.meta.url), 'utf8');
         expect(sheet).toContain('step.advanced !== undefined || step.image !== undefined');
-        expect(sheet).toContain('<CardPicture image={step.image} testID={`trace-image-${step.id}`} />');
+        expect(sheet).toMatch(
+            /<CardPicture\s+image=\{\{ id: step\.image\.id, name: say\(step\.image\.name\) \}\}\s+testID=\{`trace-image-\$\{step\.id\}`\}\s+\/>/,
+        );
     });
 });
 
@@ -219,17 +230,17 @@ describe('the trace sheet with Advanced mode on', () => {
     const query = sheet.steps[3]!;
 
     it("adds each tool step's time, call id, input, result and raw codes", () => {
-        expect(query.advanced).toMatchObject({
+        expect(enView(query.advanced)).toMatchObject({
             callId: 'call-2-data_query',
             tool: 'data_query',
             duration: '0.1s',
             codes: ['error', 'http_400'],
         });
-        expect(query.advanced!.input!.entries).toEqual([
+        expect(enView(query.advanced!.input!.entries)).toEqual([
             { kind: 'code', label: 'SQL', text: 'SELECT week, SUM(revenue)\nFROM weekly_sales\nGROUP BY week' },
         ]);
         expect(query.result).toContain('no such table');
-        expect(resultEntries(query.result!)).toEqual([
+        expect(enView(resultEntries(query.result!))).toEqual([
             { kind: 'row', name: 'Error', value: 'The query failed: no such table: weekly_sales' },
             // `code` is a code field on the web too.
             { kind: 'code', label: 'Code', text: 'http_400' },
@@ -237,7 +248,7 @@ describe('the trace sheet with Advanced mode on', () => {
         // A tool with no arguments shows no input.
         expect(sheet.steps[1]!.advanced!.input).toBeUndefined();
         // A list of found things is one line each.
-        expect(resultEntries(sheet.steps[1]!.result!)).toEqual([
+        expect(enView(resultEntries(sheet.steps[1]!.result!))).toEqual([
             {
                 kind: 'items',
                 label: 'Result',
@@ -257,7 +268,7 @@ describe('the trace sheet with Advanced mode on', () => {
         const section = sheet.advanced!.runs[0]!;
         expect(sheet.advanced!.turnId).toBe('r2-user-1');
         expect(section.state).toBe('loaded');
-        expect(section.rows).toEqual([
+        expect(enView(section.rows)).toEqual([
             { name: 'Run', value: 'r2-capture-run-1', copy: true },
             { name: 'Status', value: 'finished' },
             { name: 'Took', value: '8.3s' },
@@ -269,7 +280,7 @@ describe('the trace sheet with Advanced mode on', () => {
             { name: 'Cycle tokens', value: '34,436' },
             { name: 'Ended', value: 'Completed (completed)' },
         ]);
-        expect(section.rounds).toEqual([
+        expect(section.rounds.map((round) => enLabel(round, ' · '))).toEqual([
             'Round 1 · 2s · first output <0.1s · tool_calls',
             'Round 2 · 2s · first output 2s · tool_calls',
             'Round 3 · 2s · first output 2s · tool_calls',
@@ -286,8 +297,8 @@ describe('the trace sheet with Advanced mode on', () => {
             },
         };
         const rows = traceSheet(turn, true, [{ state: 'loaded', view: counted }]).advanced!.runs[0]!.rows;
-        expect(rows).toContainEqual({ name: 'Input tokens', value: '12,000 (25% cached)' });
-        expect(rows).toContainEqual({ name: 'Output tokens', value: '340' });
+        expect(enView(rows)).toContainEqual({ name: 'Input tokens', value: '12,000 (25% cached)' });
+        expect(enView(rows)).toContainEqual({ name: 'Output tokens', value: '340' });
     });
 
     it('says while the trace loads, when it failed, and when the server has none for this person', () => {
@@ -320,7 +331,7 @@ describe('valueEntries', () => {
             { kind: 'code', label: 'Nested', text: JSON.stringify({ a: [1, { b: 2 }] }, null, 2) },
         ]);
         expect(valueEntries('a\nb', 'Result')).toEqual([{ kind: 'code', label: 'Result', text: 'a\nb' }]);
-        expect(valueEntries({ image: 'A'.repeat(2_000) }, 'Result')).toEqual([
+        expect(enView(valueEntries({ image: 'A'.repeat(2_000) }, 'Result'))).toEqual([
             { kind: 'row', name: 'Image', value: 'Binary data, 1 KB' },
         ]);
     });

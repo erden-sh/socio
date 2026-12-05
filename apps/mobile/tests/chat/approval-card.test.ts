@@ -42,6 +42,7 @@ import {
 } from '../../src/chat/approval-card';
 import { SEE_IN_APPROVALS } from '../../src/chat/cards';
 import { OPEN_IN_APPROVALS } from '../../src/chat/chat-view';
+import { en } from '../helpers/words';
 
 // The approval card and bar in a chat, in words and roles, over the approvals'
 // views and states.
@@ -417,9 +418,9 @@ describe("where a card's link goes", () => {
         const view = cards.slice(cards.indexOf('export function CardView'), cards.indexOf('const REACTION_ICONS'));
         expect(view).toContain("card.kind === 'approval' || (card.kind === 'coding' && !card.web) ? null : webUrl");
         expect(view).toMatch(
-            /label=\{OPEN_IN_APPROVALS\}\s*variant="ghost"\s*onPress=\{\(\) => navigation\.dispatch\(approvalAction\(card\.id\)\)\}/,
+            /label=\{say\(OPEN_IN_APPROVALS_LINE\)\}\s*variant="ghost"\s*onPress=\{\(\) => navigation\.dispatch\(approvalAction\(card\.id\)\)\}/,
         );
-        expect(SEE_IN_APPROVALS).not.toContain('browser');
+        expect(en(SEE_IN_APPROVALS)).not.toContain('browser');
     });
 
     it('takes no openLink: nothing passes one any more', () => {

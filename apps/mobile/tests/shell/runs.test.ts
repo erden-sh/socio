@@ -16,6 +16,7 @@ import {
     traceable,
     traceState,
 } from '../../src/shell/runs';
+import { enView } from '../helpers/words';
 
 // Learning and Runs' view models: the web's RunsView and RunTimeline,
 // and its PublishedSkillList, under Node.
@@ -154,7 +155,7 @@ describe('a run’s trace', () => {
             callId: 'call-1',
         });
         expect(timeline.steps[3]!.outcome).toBe('error · http_500');
-        expect(timeline.advanced?.rows[0]).toEqual({ name: 'Run', value: 'r1', copy: true });
+        expect(enView(timeline.advanced?.rows[0])).toEqual({ name: 'Run', value: 'r1', copy: true });
     });
 
     it('is worked out once per answer and setting', () => {

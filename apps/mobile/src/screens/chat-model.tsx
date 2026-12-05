@@ -4,6 +4,7 @@ import { Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { MODEL_SHEET_TITLE, modelPickerView } from '../chat/model-picker';
+import { useSay } from '../i18n/use-t';
 import { useCollections, useHasWorkspaceScope, useLiveQuery, useWorkspaceScope } from '../live';
 import { randomId } from '../platform/crypto';
 import { sociosQuery } from '../shell/queries';
@@ -29,6 +30,7 @@ export function ChatModelScreen({ route }: StaticScreenProps<{ id: string }>) {
 
 function ChatModel({ id }: { id: string }) {
     const navigation = useNavigation();
+    const say = useSay();
     const insets = useSafeAreaInsets();
     const { outbox } = useWorkspaceScope();
     const collections = useCollections();
@@ -45,7 +47,7 @@ function ChatModel({ id }: { id: string }) {
             contentContainerStyle={{ padding: 20, paddingBottom: 20 + insets.bottom, gap: 8 }}
         >
             <Text accessibilityRole="header" variant="footnote" weight="medium" tone="muted">
-                {MODEL_SHEET_TITLE}
+                {say(MODEL_SHEET_TITLE)}
             </Text>
             <View className="rounded-xl border border-border bg-card" accessibilityRole="radiogroup">
                 {view.rows.map((row, index) => (
@@ -63,7 +65,7 @@ function ChatModel({ id }: { id: string }) {
                         <Pressable
                             testID={`chat-model-${row.key}`}
                             accessibilityRole="radio"
-                            accessibilityLabel={row.accessibilityLabel}
+                            accessibilityLabel={row.accessibilityLabel.map(say).join(', ')}
                             accessibilityState={{ checked: row.checked, disabled: row.disabled }}
                             disabled={row.disabled}
                             onPress={() => {
@@ -81,7 +83,7 @@ function ChatModel({ id }: { id: string }) {
                                 index > 0 && row.group === null && 'border-t border-border',
                             )}
                         >
-                            <Text className="min-w-0 flex-1">{row.label}</Text>
+                            <Text className="min-w-0 flex-1">{say(row.label)}</Text>
                             <View className="w-5">
                                 {row.checked ? <AppSymbol name="check" size={20} color="primary" /> : null}
                             </View>
@@ -91,7 +93,7 @@ function ChatModel({ id }: { id: string }) {
             </View>
             {view.note === null ? null : (
                 <Text variant="footnote" tone="muted" testID="chat-model-note">
-                    {view.note}
+                    {say(view.note)}
                 </Text>
             )}
         </ScrollView>

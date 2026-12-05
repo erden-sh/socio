@@ -22,6 +22,7 @@ import {
     TRACE_LINE_MIN_HEIGHT,
     traceLineMinHeight,
 } from '../../src/chat/turn-trace';
+import { en, enView } from '../helpers/words';
 
 // CB-434: the step disclosure on today's AG-UI events (the web's TurnTrace), and
 // the lifecycle adapter for the background runs the server will tell later.
@@ -74,7 +75,9 @@ describe('the running turn steps (live-steps.ts)', () => {
         ]);
         expect(steps[1]).toMatchObject({ result: '{"results":[]}', span: { start: 3_100, end: 3_500 } });
         expect(
-            stepLines(steps, true).map(({ verb, detail, state, duration }) => ({ verb, detail, state, duration })),
+            enView(
+                stepLines(steps, true).map(({ verb, detail, state, duration }) => ({ verb, detail, state, duration })),
+            ),
         ).toEqual([
             { verb: 'Thought for 2s', detail: undefined, state: 'done', duration: undefined },
             { verb: 'Searched pages', detail: 'for “export”', state: 'done', duration: '0.4s' },
@@ -87,19 +90,19 @@ describe('the running turn steps (live-steps.ts)', () => {
             ...EVENTS,
             ev('TOOL_CALL_RESULT', { toolCallId: 'c2', content: '{"error":"no such table"}', timestamp: 4_000 }),
         ]);
-        expect(liveTraceSummary(failed.phase, liveSteps(failed))).toEqual({
+        expect(enView(liveTraceSummary(failed.phase, liveSteps(failed)))).toEqual({
             label: 'Working · 3 steps',
             icon: 'loader-circle',
             failed: 1,
         });
         // Reasoning alone: "Thinking" while it streams, as the web's folded line.
         const thinking = run(EVENTS.slice(0, 4));
-        expect(liveTraceSummary(thinking.phase, liveSteps(thinking))).toMatchObject({
+        expect(enView(liveTraceSummary(thinking.phase, liveSteps(thinking)))).toMatchObject({
             label: 'Thinking',
             icon: 'brain',
         });
         // Nothing known yet: the phase's word.
-        expect(liveTraceSummary('working', [])).toMatchObject({ label: 'Working' });
+        expect(enView(liveTraceSummary('working', []))).toMatchObject({ label: 'Working' });
     });
 
     it('hands back a new turn when only the steps changed, except for an argument delta', () => {
@@ -129,15 +132,15 @@ describe('the running turn steps (live-steps.ts)', () => {
     it('opens the live row to its lines, folded by the screen until the person opens it', () => {
         const rows = transcriptRows([], run(EVENTS));
         const live = rows.find((row): row is TraceRow => row.kind === 'trace')!;
-        expect(live).toMatchObject({ id: 'trace:live', turn: null, label: 'Working · 3 steps' });
-        expect(live.lines.map((line) => line.verb)).toEqual(['Thought for 2s', 'Searched pages', 'Querying']);
+        expect(enView(live)).toMatchObject({ id: 'trace:live', turn: null, label: 'Working · 3 steps' });
+        expect(live.lines.map((line) => en(line.verb))).toEqual(['Thought for 2s', 'Searched pages', 'Querying']);
     });
 });
 
 describe("a stored turn's disclosure", () => {
     it('carries the lines the web shows under "Worked for …", each one the sheet opens at', () => {
         const row = transcriptRows(runs, NO_LIVE_TURN).find((found): found is TraceRow => found.kind === 'trace')!;
-        expect(row.label).toBe('Worked for 8.3s · 5 steps');
+        expect(en(row.label)).toBe('Worked for 8.3s · 5 steps');
         expect(row.lines.map((line) => line.id)).toEqual(chatTurns(runs)[0]!.steps.map((step) => step.id));
         expect(row.lines.find((line) => line.state === 'failed')).toMatchObject({ kind: 'tool' });
         expect(row.reasoning).toBeUndefined();
@@ -207,11 +210,11 @@ describe('the lifecycle adapter (run-lifecycle.ts)', () => {
             { kind: 'run-note', id: 'background:run-2', note: 'background', runId: 'run-2' },
             { kind: 'run-note', id: 'report:run-1', note: 'report', runId: 'run-1', summary: '', link: null },
         ]);
-        expect(runNoteText(rows.at(-2) as never, 'Ada')).toBe(
+        expect(en(runNoteText(rows.at(-2) as never, 'Ada'))).toBe(
             'Ada is working on this in the background. You can keep chatting.',
         );
-        expect(runNoteText(rows.at(-1) as never, null)).toBe('Your socio finished working in the background.');
-        expect(runNoteText({ note: 'report', summary: 'Found 3 exports.' }, 'Ada')).toBe('Found 3 exports.');
+        expect(en(runNoteText(rows.at(-1) as never, null))).toBe('Your socio finished working in the background.');
+        expect(en(runNoteText({ note: 'report', summary: 'Found 3 exports.' }, 'Ada'))).toBe('Found 3 exports.');
     });
 });
 

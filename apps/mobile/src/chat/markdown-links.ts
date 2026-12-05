@@ -1,6 +1,7 @@
 import { areaLabel, KIND_LABEL, PRIORITY_LABEL, STATUS_LABEL } from '@socio/shared/issues/issue-board';
 import type { IssueStatus, IssueSummary } from '@socio/shared/issues/issue-types';
 
+import { chat, type Words } from '../i18n/words';
 import { PRIORITY_TONE, STATUS_TONE } from '../shell/board';
 import type { ToneName } from '../theme/theme';
 
@@ -633,13 +634,11 @@ export function issueCardView(issue: IssueSummary): IssueCardView {
 /** The scope's `kv` key set once the person has been told about signing in on the web. */
 export const WEB_SIGN_IN_TOLD_KEY = 'web-sign-in-told';
 
-export const OPENS_IN_BROWSER = 'Opens in your browser';
-export const OPEN = 'Open';
-export const CANCEL = 'Cancel';
+// The sign-in prompt's words are keys of `app.chat` (words.ts); the workspace's name is data.
+export const OPENS_IN_BROWSER = chat('links.opens-in-browser');
+export const OPEN = chat('links.open');
 
 /** What the app says before it first opens a page of the workspace in the browser. */
-export function webSignInLine(workspace: string, ios: boolean): string {
-    return ios
-        ? `The first time, sign in to ${workspace} in the app’s browser. It stays signed in after that.`
-        : `The first time, sign in to ${workspace} in your browser. It stays signed in after that.`;
+export function webSignInLine(workspace: string, ios: boolean): Words {
+    return ios ? chat('links.sign-in-ios', { workspace }) : chat('links.sign-in', { workspace });
 }

@@ -6,8 +6,10 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { chatSource } from '../chat/chat-source';
 import { loadRunTrace } from '../chat/run-trace';
-import { prettyResult, resultEntries, type ValueEntry } from '../chat/trace-values';
-import { chatTurns, type RunDetail, type RunSection, type StepView, traceSheet } from '../chat/turn-trace';
+import { prettyResult, resultEntries, RESULT, type ValueEntry } from '../chat/trace-values';
+import { chatTurns, INPUT, type RunDetail, type RunSection, type StepView, traceSheet } from '../chat/turn-trace';
+import { useSay } from '../i18n/use-t';
+import { chat as line, type Line, type Words } from '../i18n/words';
 import { useHasWorkspaceScope, useWorkspaceScope } from '../live';
 import { useAdvanced } from '../platform/device-settings';
 import type { ChatHistory } from '../sync/history';
@@ -29,6 +31,20 @@ import { TRACE_ICONS } from './trace-icons';
 const CODE_CHARS = 2_400;
 const MONO = Platform.select({ ios: 'Menlo', default: 'monospace' });
 
+// The sheet's words are keys of `app.chat` (words.ts); a tool's verb, its fields' names and
+// values, ids and the server's codes are data, as the trace has them.
+const FAILED = line('trace.failed');
+const STOPPED = line('trace.stopped');
+const TRY_AGAIN = line('trace.try-again');
+/** The copy buttons' words, by what they copy. */
+const COPY_LABELS: Readonly<Record<string, Words>> = {
+    run: line('trace.copy.run'),
+    turn: line('trace.copy.turn'),
+    call: line('trace.copy.call'),
+    input: line('trace.copy.input'),
+    result: line('trace.copy.result'),
+};
+
 export function TurnTraceScreen({ route }: StaticScreenProps<{ chat: string; turn: string; step?: string }>) {
     return useHasWorkspaceScope() ? (
         <TurnTrace chat={route.params.chat} turn={route.params.turn} step={route.params.step} />
@@ -44,11 +60,12 @@ function TurnTrace({ chat, turn: turnId, step: opened }: { chat: string; turn: s
     const snapshot = useSyncExternalStore(source.subscribe, source.get);
     const turn = chatTurns(snapshot.runs).find((found) => found.id === turnId);
     const [details, retry] = useRunDetails(turn?.runIds ?? [], advanced);
+    const say = useSay();
     if (turn === undefined) {
         return (
             <View testID="turn-trace" className="bg-sheet p-5">
                 <Text variant="subheadline" tone="muted">
-                    This turn isn’t in the chat any more.
+                    {say(line('trace.gone'))}
                 </Text>
             </View>
         );
@@ -63,9 +80,11 @@ function TurnTrace({ chat, turn: turnId, step: opened }: { chat: string; turn: s
             <View className="flex-row items-center gap-2">
                 <AppSymbol name={TRACE_ICONS[sheet.summary.icon]} color="muted-foreground" />
                 <Text accessibilityRole="header" variant="headline" className="flex-1">
-                    {sheet.summary.label}
+                    {say(sheet.summary.label)}
                 </Text>
-                {sheet.summary.failed > 0 ? <Text tone="destructive">{sheet.summary.failed} failed</Text> : null}
+                {sheet.summary.failed > 0 ? (
+                    <Text tone="destructive">{say(line('trace.failed-count', { count: sheet.summary.failed }))}</Text>
+                ) : null}
             </View>
             <View className="gap-1">
                 {sheet.steps.map((step) => (
@@ -74,7 +93,7 @@ function TurnTrace({ chat, turn: turnId, step: opened }: { chat: string; turn: s
             </View>
             {sheet.advanced ? (
                 <View testID="turn-trace-advanced" className="gap-3">
-                    <DetailLine name="Turn" value={sheet.advanced.turnId} copy />
+                    <DetailLine name={line('trace.advanced.turn')} value={sheet.advanced.turnId} copy="turn" />
                     {sheet.advanced.runs.map((run) => (
                         <Run key={run.runId} run={run} onRetry={retry} />
                     ))}
@@ -119,7 +138,12 @@ function Step({ step, history, opened }: { step: StepView; history: ChatHistory;
     // The transcript's line the sheet came from opens as the sheet does (CB-434).
     const [open, setOpen] = useState(opened && opens);
     const failed = step.state === 'failed';
-    const label = [step.verb, step.detail, failed ? 'Failed' : step.state === 'stopped' ? 'Stopped' : undefined]
+    const say = useSay();
+    const label = [
+        say(step.verb),
+        step.detail,
+        failed ? say(FAILED) : step.state === 'stopped' ? say(STOPPED) : undefined,
+    ]
         .filter(Boolean)
         .join(', ');
     return (
@@ -134,7 +158,7 @@ function Step({ step, history, opened }: { step: StepView; history: ChatHistory;
             >
                 <AppSymbol name={TRACE_ICONS[step.icon]} color={failed ? 'destructive' : 'muted-foreground'} />
                 <Text className="flex-1" numberOfLines={open ? undefined : 2}>
-                    {step.verb}
+                    {say(step.verb)}
                     {step.detail ? (
                         <Text variant="subheadline" tone="muted" style={step.code ? { fontFamily: MONO } : undefined}>
                             {` ${step.detail}`}
@@ -143,16 +167,16 @@ function Step({ step, history, opened }: { step: StepView; history: ChatHistory;
                 </Text>
                 {failed ? (
                     <Text variant="footnote" weight="medium" tone="destructive">
-                        Failed
+                        {say(FAILED)}
                     </Text>
                 ) : step.state === 'stopped' ? (
                     <Text variant="footnote" tone="muted">
-                        Stopped
+                        {say(STOPPED)}
                     </Text>
                 ) : null}
                 {step.advanced?.duration ? (
                     <Text variant="footnote" tone="muted">
-                        {step.advanced.duration}
+                        {say(step.advanced.duration)}
                     </Text>
                 ) : null}
                 {opens ? <AppSymbol name="chevron-right" size={14} color="muted-foreground" /> : null}
@@ -167,7 +191,7 @@ function Step({ step, history, opened }: { step: StepView; history: ChatHistory;
                 >
                     <AppSymbol name="circle-alert" size={14} color={failed ? 'destructive' : 'muted-foreground'} />
                     <Text variant="footnote" tone={failed ? 'destructive' : 'muted'} className="flex-1">
-                        {step.message}
+                        {say(step.message)}
                     </Text>
                 </View>
             ) : null}
@@ -179,7 +203,10 @@ function Step({ step, history, opened }: { step: StepView; history: ChatHistory;
             {open && step.image !== undefined ? (
                 // The web's ToolImageThumb (CB-157): the picture through the image cache, opening the viewer.
                 <View className="ml-8 py-1">
-                    <CardPicture image={step.image} testID={`trace-image-${step.id}`} />
+                    <CardPicture
+                        image={{ id: step.image.id, name: say(step.image.name) }}
+                        testID={`trace-image-${step.id}`}
+                    />
                 </View>
             ) : null}
             {open && step.advanced ? <ToolDetails step={step} history={history} /> : null}
@@ -191,34 +218,41 @@ function ToolDetails({ step, history }: { step: StepView; history: ChatHistory }
     const advanced = step.advanced!;
     const full = useFullResult(history, advanced.callId, advanced.lightSize !== undefined);
     const result = full.text ?? step.result;
+    const say = useSay();
     return (
         <View testID={`trace-details-${step.id}`} className="ml-8 gap-3 py-2">
-            <DetailLine name="Tool" value={advanced.tool} />
-            <DetailLine name="Call" value={advanced.callId} copy />
-            {advanced.codes.length > 0 ? <DetailLine name="Codes" value={advanced.codes.join(' · ')} /> : null}
+            <DetailLine name={line('trace.advanced.tool')} value={advanced.tool} />
+            <DetailLine name={line('trace.advanced.call')} value={advanced.callId} copy="call" />
+            {advanced.codes.length > 0 ? (
+                <DetailLine name={line('trace.advanced.codes')} value={advanced.codes.join(' · ')} />
+            ) : null}
             {advanced.input ? (
-                <Section label="Input" copy={advanced.input.raw}>
+                <Section label={INPUT} copyLabel={COPY_LABELS.input!} copy={advanced.input.raw}>
                     <Entries entries={advanced.input.entries} />
                 </Section>
             ) : null}
             {step.state === 'running' ? (
                 <Text variant="subheadline" tone="muted">
-                    Waiting for the result…
+                    {say(line('trace.waiting-result'))}
                 </Text>
             ) : null}
             {result === undefined ? null : (
-                <Section label="Result" copy={prettyResult(result)}>
+                <Section label={RESULT} copyLabel={COPY_LABELS.result!} copy={prettyResult(result)}>
                     {full.loading ? (
                         <Text variant="footnote" tone="muted">
-                            Loading the whole result ({Math.max(1, Math.round((advanced.lightSize ?? 0) / 1024))} KB)…
+                            {say(
+                                line('trace.loading-result', {
+                                    kb: Math.max(1, Math.round((advanced.lightSize ?? 0) / 1024)),
+                                }),
+                            )}
                         </Text>
                     ) : null}
                     {full.failed ? (
                         <View className="gap-1">
                             <Text variant="footnote" tone="muted">
-                                Only part of this result is shown: the rest didn’t load.
+                                {say(line('trace.partial-result'))}
                             </Text>
-                            <Button label="Try again" variant="ghost" onPress={full.retry} />
+                            <Button label={say(TRY_AGAIN)} variant="ghost" onPress={full.retry} />
                         </View>
                     ) : null}
                     <Entries entries={resultEntries(result)} />
@@ -261,32 +295,38 @@ function useFullResult(history: ChatHistory, callId: string, light: boolean) {
 }
 
 function Run({ run, onRetry }: { run: RunSection; onRetry: () => void }) {
+    const say = useSay();
     return (
         <View testID={`trace-run-${run.runId}`} className="gap-2 rounded-xl border border-border bg-card p-3">
             {run.rows.map((row) => (
-                <DetailLine key={row.name} name={row.name} value={row.value} copy={row.copy} />
+                <DetailLine
+                    key={row.name.key}
+                    name={row.name}
+                    value={row.value}
+                    copy={row.copy === true ? 'run' : undefined}
+                />
             ))}
             {run.state === 'loading' ? (
                 <Text variant="subheadline" tone="muted">
-                    Loading the run’s trace…
+                    {say(line('trace.run.loading'))}
                 </Text>
             ) : null}
             {run.state === 'missing' ? (
                 <Text variant="subheadline" tone="muted">
-                    This run’s trace isn’t available to you.
+                    {say(line('trace.run.missing'))}
                 </Text>
             ) : null}
             {run.state === 'failed' ? (
                 <View className="gap-1">
                     <Text variant="subheadline" tone="muted">
-                        The run’s trace didn’t load.
+                        {say(line('trace.run.failed'))}
                     </Text>
-                    <Button label="Try again" variant="ghost" onPress={onRetry} />
+                    <Button label={say(TRY_AGAIN)} variant="ghost" onPress={onRetry} />
                 </View>
             ) : null}
-            {run.rounds.map((round) => (
-                <Text key={round} variant="footnote" tone="muted" style={{ fontFamily: MONO }}>
-                    {round}
+            {run.rounds.map((round, index) => (
+                <Text key={index} variant="footnote" tone="muted" style={{ fontFamily: MONO }}>
+                    {round.map(say).join(' · ')}
                 </Text>
             ))}
         </View>
@@ -297,42 +337,50 @@ function copyText(text: string) {
     Clipboard.setStringAsync(text).catch((error: unknown) => console.warn('[trace] not copied', error));
 }
 
-function DetailLine({ name, value, copy }: { name: string; value: string; copy?: boolean }) {
+/** A label and its value; `copy` names what its copy button copies (an id). */
+function DetailLine({ name, value, copy }: { name: Line; value: Line; copy?: 'run' | 'turn' | 'call' | undefined }) {
+    const say = useSay();
+    const text = say(value);
     return (
         <View className="min-h-6 flex-row items-center gap-3">
             <Text variant="footnote" tone="muted" className="w-28">
-                {name}
+                {say(name)}
             </Text>
             <Text variant="footnote" selectable className="flex-1" style={copy ? { fontFamily: MONO } : undefined}>
-                {value}
+                {text}
             </Text>
             {copy ? (
                 <Button
-                    label={`Copy ${name.toLowerCase()} id`}
+                    label={say(COPY_LABELS[copy]!)}
                     icon="copy"
                     iconOnly
                     variant="ghost"
-                    onPress={() => copyText(value)}
+                    onPress={() => copyText(text)}
                 />
             ) : null}
         </View>
     );
 }
 
-function Section({ label, copy, children }: { label: string; copy: string; children: ReactNode }) {
+function Section({
+    label,
+    copyLabel,
+    copy,
+    children,
+}: {
+    label: Words;
+    copyLabel: Words;
+    copy: string;
+    children: ReactNode;
+}) {
+    const say = useSay();
     return (
         <View className="gap-2">
             <View className="flex-row items-center justify-between">
                 <Text variant="footnote" weight="semibold">
-                    {label}
+                    {say(label)}
                 </Text>
-                <Button
-                    label={`Copy ${label.toLowerCase()}`}
-                    icon="copy"
-                    iconOnly
-                    variant="ghost"
-                    onPress={() => copyText(copy)}
-                />
+                <Button label={say(copyLabel)} icon="copy" iconOnly variant="ghost" onPress={() => copyText(copy)} />
             </View>
             {children}
         </View>
@@ -350,6 +398,7 @@ function Entries({ entries }: { entries: readonly ValueEntry[] }) {
 }
 
 function Entry({ entry }: { entry: ValueEntry }) {
+    const say = useSay();
     if (entry.kind === 'row') {
         return <DetailLine name={entry.name} value={entry.value} />;
     }
@@ -361,23 +410,23 @@ function Entry({ entry }: { entry: ValueEntry }) {
         );
     }
     if (entry.kind === 'code') {
-        return <CodeBlock label={entry.label} text={entry.text} error={entry.tone === 'error'} />;
+        return <CodeBlock label={say(entry.label)} text={entry.text} error={entry.tone === 'error'} />;
     }
     return (
         <View className="gap-1">
             <Text variant="footnote" tone="muted">
-                {entry.label} · {entry.items.length + entry.more}
+                {say(entry.label)} · {say(line('trace.number', { value: entry.items.length + entry.more }))}
             </Text>
             {entry.items.map((item, index) => (
                 <Text key={index} variant="footnote">
-                    {item.title}
+                    {say(item.title)}
                     {item.meta ? <Text variant="subheadline" tone="muted">{` · ${item.meta}`}</Text> : null}
                     {item.excerpt ? <Text variant="subheadline" tone="muted">{`\n${item.excerpt}`}</Text> : null}
                 </Text>
             ))}
             {entry.more > 0 ? (
                 <Text variant="footnote" tone="muted">
-                    and {entry.more} more (copy for all)
+                    {say(line('trace.values.more', { count: entry.more }))}
                 </Text>
             ) : null}
         </View>
@@ -385,6 +434,7 @@ function Entry({ entry }: { entry: ValueEntry }) {
 }
 
 function CodeBlock({ label, text, error }: { label: string; text: string; error: boolean }) {
+    const say = useSay();
     const [all, setAll] = useState(false);
     const cut = !all && text.length > CODE_CHARS;
     return (
@@ -396,7 +446,11 @@ function CodeBlock({ label, text, error }: { label: string; text: string; error:
                 {cut ? `${text.slice(0, CODE_CHARS)}…` : text}
             </Text>
             {cut ? (
-                <Button label={`Show all ${text.length} characters`} variant="ghost" onPress={() => setAll(true)} />
+                <Button
+                    label={say(line('trace.values.show-all', { count: text.length }))}
+                    variant="ghost"
+                    onPress={() => setAll(true)}
+                />
             ) : null}
         </View>
     );

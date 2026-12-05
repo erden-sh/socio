@@ -19,6 +19,7 @@ import {
     tappedLink,
     withIssueStatuses,
 } from '../chat/markdown-links';
+import { useSay } from '../i18n/use-t';
 import { useCollections, useLiveQuery, useSyncOnFocus, useWorkspaceScope } from '../live';
 import { STATUS_TONE } from '../shell/board';
 import { issuesQuery } from '../shell/queries';
@@ -423,6 +424,7 @@ function replyStyle(
 /** A `socio-chart` fence: the web's InlineChart, drawn with react-native-svg (a page's dataset view's chart too). */
 export function ReplyChart({ chart }: { chart: InlineChartData }) {
     const colors = colorsOf(useScheme());
+    const say = useSay();
     const { width: screen } = useWindowDimensions();
     // The transcript's 16 pt padding each side, then the card's 12.
     const width = Math.max(120, screen - 32 - 24);
@@ -433,7 +435,7 @@ export function ReplyChart({ chart }: { chart: InlineChartData }) {
             <Text variant="subheadline" tone="muted">
                 {chart.description}
             </Text>
-            <View accessible accessibilityRole="image" accessibilityLabel={chartSummary(chart)}>
+            <View accessible accessibilityRole="image" accessibilityLabel={say(chartSummary(chart))}>
                 <Svg width={width} height={layout.height}>
                     {layout.ticks.map((tick) => (
                         <Line
@@ -507,7 +509,7 @@ export function ReplyChart({ chart }: { chart: InlineChartData }) {
                 </Svg>
             </View>
             <Text variant="footnote" tone="muted">
-                {chartNote(chart)}
+                {say(chartNote(chart))}
             </Text>
         </View>
     );

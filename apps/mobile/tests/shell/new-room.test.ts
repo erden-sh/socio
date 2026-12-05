@@ -30,6 +30,7 @@ import {
     toggleChoice,
 } from '../../src/shell/new-room';
 import { NEW_ROOM, NEW_ROOM_HINT } from '../../src/shell/room-invites';
+import { en } from '../helpers/words';
 
 // New room (CB-470): the web's create dialog on a phone, reached from the Chats
 // tab's compose menu and Home's Rooms. The screens draw on React Native, so
@@ -56,8 +57,8 @@ describe('where New room is', () => {
         expect(composeMenu({ canChat: true, state: OFF })).toEqual([NEW_CHAT_ITEM]);
         expect(composeMenu({ canChat: false, state: ON })).toEqual([NEW_ROOM_ITEM]);
         expect(composeMenu({ canChat: false, state: null })).toEqual([]);
-        expect(NEW_CHAT_ITEM.label).toBe(NEW_CHAT);
-        expect(NEW_ROOM_ITEM.label).toBe(NEW_ROOM);
+        expect(en(NEW_CHAT_ITEM.label)).toBe(NEW_CHAT);
+        expect(en(NEW_ROOM_ITEM.label)).toBe(NEW_ROOM);
         const chats = app('screens/chats.tsx');
         // The bar's Compose: a native menu (a UIMenu on iOS, Material's popup on Android) once it holds both.
         expect(chats).toContain(

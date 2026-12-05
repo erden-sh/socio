@@ -15,6 +15,7 @@ import {
     rowTime,
     transcriptRows,
 } from '../../src/chat/transcript';
+import { en } from '../helpers/words';
 
 // The chat screen's transcript: stored runs, then the follow stream's
 // live turn, as the person's bubbles and the socio's prose.
@@ -131,8 +132,8 @@ describe('"<socio> replied"', () => {
     });
 
     it("names the socio, or says 'Your socio'", () => {
-        expect(repliedAnnouncement('Sebas')).toBe('Sebas replied');
-        expect(repliedAnnouncement(null)).toBe('Your socio replied');
+        expect(en(repliedAnnouncement('Sebas'))).toBe('Sebas replied');
+        expect(en(repliedAnnouncement(null))).toBe('Your socio replied');
     });
 });
 
@@ -194,10 +195,12 @@ describe('message times', () => {
     });
 
     it('say a bubble’s time to screen readers, after its words', () => {
-        expect(bubbleLabel({ text: 'Hi', at }, now)).toBe('Hi, 10:01 AM');
+        expect(en(bubbleLabel({ text: 'Hi', at }, now))).toBe('Hi, 10:01 AM');
         expect(bubbleLabel({ text: 'Hi' }, now)).toBeUndefined();
-        expect(bubbleLabel({ text: 'Hi', speaker: { kind: 'you', name: 'You' } }, now)).toBe('You: Hi');
-        expect(bubbleLabel({ text: 'Hi', speaker: { kind: 'you', name: 'You' }, at }, now)).toBe('You: Hi, 10:01 AM');
+        expect(en(bubbleLabel({ text: 'Hi', speaker: { kind: 'you', name: 'You' } }, now))).toBe('You: Hi');
+        expect(en(bubbleLabel({ text: 'Hi', speaker: { kind: 'you', name: 'You' }, at }, now))).toBe(
+            'You: Hi, 10:01 AM',
+        );
     });
 });
 

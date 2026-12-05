@@ -8,6 +8,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MODULE_IDS } from '@socio/shared/modules';
 
 import { trayItems } from '../chat/attachment-tray';
+import { useSay } from '../i18n/use-t';
 import {
     useCollections,
     useHasWorkspaceScope,
@@ -107,6 +108,7 @@ function NewIssue({ runId }: { runId: string | null }) {
     const draft = useDraft(ISSUE_DRAFT);
     const tray = useTray(ISSUE_DRAFT);
     const menu = useActionMenu();
+    const say = useSay();
     const [busy, setBusy] = useState(false);
     const [notice, setNotice] = useState<string | null>(null);
     const fields = issueFormFields(draft.text);
@@ -181,7 +183,7 @@ function NewIssue({ runId }: { runId: string | null }) {
             busy={busy}
             onFile={file}
             onCancel={() => navigation.goBack()}
-            notice={notice ?? tray.notice}
+            notice={notice ?? (tray.notice === null ? null : say(tray.notice))}
             fields={fields}
             titleHint={view.titleHint}
             editable={view.editable}
@@ -207,6 +209,7 @@ function EditIssue({ id, onDone }: { id: string; onDone: () => void }) {
     const [busy, setBusy] = useState(false);
     const [notice, setNotice] = useState<string | null>(fields === null ? EDIT_GONE : null);
     const tray = useHeldTray(id);
+    const say = useSay();
     const shown = fields ?? issueFormFields('');
     const view = fileIssueView({
         fields: shown,
@@ -255,7 +258,7 @@ function EditIssue({ id, onDone }: { id: string; onDone: () => void }) {
             busy={busy}
             onFile={send}
             onCancel={onDone}
-            notice={notice ?? tray.notice}
+            notice={notice ?? (tray.notice === null ? null : say(tray.notice))}
             fields={shown}
             titleHint={view.titleHint}
             editable={view.editable}

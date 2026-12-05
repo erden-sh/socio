@@ -5,11 +5,13 @@ import { Pressable, View } from 'react-native';
 import type { ReactionKind } from '@socio/shared/chat/reactions';
 
 import type { Card } from '../chat/cards';
-import { OPEN_IN_APPROVALS, OPEN_IN_BROWSER } from '../chat/chat-view';
+import { OPEN_IN_APPROVALS_LINE, OPEN_IN_BROWSER_LINE } from '../chat/chat-view';
 import { accessibilityActionsOf, COPIED, COPIED_MS, COPY, type MenuAction } from '../chat/long-press';
 import { ACCEPT, CUSTOMIZE, NOT_NOW, SUGGESTED_NAME } from '../chat/name-suggestion';
 import type { ReviewCardView } from '../chat/page-review';
 import type { ReactionButton } from '../chat/reactions';
+import { useSay } from '../i18n/use-t';
+import { chat as line } from '../i18n/words';
 import { approvalAction } from '../navigation/tabs';
 import { Button, AppSymbol, Text } from '../ui';
 import { cx } from '../ui/cx';
@@ -43,18 +45,19 @@ export function CardView({
     openLink: (href: string) => void;
 }) {
     const navigation = useNavigation();
+    const say = useSay();
     if (card.kind === 'receipt') {
         return (
             <View
                 testID={testID}
                 accessible
-                accessibilityLabel={card.error === null ? card.label : `${card.label}. ${card.error}`}
+                accessibilityLabel={card.error === null ? say(card.label) : `${say(card.label)}. ${card.error}`}
                 className="max-w-[85%] gap-1 self-end rounded-2xl rounded-br-sm bg-muted p-3"
             >
                 <View className="flex-row items-center gap-2">
                     <AppSymbol name="phone-off" size={14} color="muted-foreground" />
                     <Text variant="footnote" tone="muted">
-                        {card.label}
+                        {say(card.label)}
                     </Text>
                 </View>
                 {card.error === null ? null : (
@@ -81,7 +84,7 @@ export function CardView({
                     color={card.kind === 'approval' && card.state === 'pending' ? 'primary' : 'muted-foreground'}
                 />
                 <Text weight="medium" accessibilityRole="header" className="flex-1">
-                    {card.title}
+                    {say(card.title)}
                 </Text>
             </View>
             {card.kind === 'approval' ? (
@@ -89,7 +92,7 @@ export function CardView({
                     {card.summary === '' ? null : <Text>{card.summary}</Text>}
                     {card.note === null ? null : (
                         <Text variant="footnote" tone="muted">
-                            {card.note}
+                            {say(card.note)}
                         </Text>
                     )}
                 </>
@@ -100,10 +103,10 @@ export function CardView({
                             {card.repository}
                         </Text>
                     )}
-                    <Text>{card.status}</Text>
+                    <Text>{say(card.status)}</Text>
                     {card.pullRequest === null ? null : (
                         <Button
-                            label={card.pullRequest.label}
+                            label={say(card.pullRequest.label)}
                             variant="secondary"
                             icon="git-pull-request"
                             onPress={() => openLink(card.pullRequest!.url)}
@@ -118,24 +121,29 @@ export function CardView({
                             {card.page}
                         </Text>
                     )}
-                    {card.image === null ? null : <CardPicture image={card.image} testID={`${testID}-picture`} />}
+                    {card.image === null ? null : (
+                        <CardPicture
+                            image={{ id: card.image.id, name: say(card.image.name) }}
+                            testID={`${testID}-picture`}
+                        />
+                    )}
                     {card.note === '' ? null : (
                         <Text variant="footnote" tone="muted">
-                            {card.note}
+                            {say(card.note)}
                         </Text>
                     )}
                 </>
             )}
             {card.kind === 'approval' ? (
                 <Button
-                    label={OPEN_IN_APPROVALS}
+                    label={say(OPEN_IN_APPROVALS_LINE)}
                     variant="ghost"
                     onPress={() => navigation.dispatch(approvalAction(card.id))}
                     testID={`${testID}-open`}
                 />
             ) : href === null ? null : (
                 <Button
-                    label={OPEN_IN_BROWSER}
+                    label={say(OPEN_IN_BROWSER_LINE)}
                     variant="secondary"
                     icon="external-link"
                     onPress={() => openLink(href)}
@@ -183,6 +191,7 @@ export function MessageActionRow({
     align?: 'start' | 'end';
     testID: string;
 }) {
+    const say = useSay();
     const [copied, setCopied] = useState(false);
     useEffect(() => {
         if (!copied) {
@@ -196,7 +205,7 @@ export function MessageActionRow({
             <Pressable
                 testID={`${testID}-copy`}
                 accessibilityRole="button"
-                accessibilityLabel={copied ? COPIED : COPY.label}
+                accessibilityLabel={say(copied ? COPIED : COPY.label)}
                 accessibilityActions={accessibilityActionsOf(actions)}
                 onAccessibilityAction={(event) => onAction(event.nativeEvent.actionName)}
                 onPress={() => {
@@ -212,7 +221,7 @@ export function MessageActionRow({
                     key={button.kind}
                     testID={`${testID}-${button.kind}`}
                     accessibilityRole="button"
-                    accessibilityLabel={button.accessibilityLabel}
+                    accessibilityLabel={say(button.accessibilityLabel)}
                     accessibilityState={{ selected: button.on }}
                     onPress={() => onToggle(button)}
                     className={
@@ -257,12 +266,13 @@ export function NameSuggestionCard(props: {
     onReject: () => void;
     onCustomize: () => void;
 }) {
+    const say = useSay();
     return (
         <View testID="chat-name-suggestion" className="gap-3 rounded-xl border border-border bg-card p-3">
             <View className="flex-row items-center gap-2">
                 <AppSymbol name="sparkles" size={16} color="muted-foreground" />
                 <Text variant="footnote" tone="muted" className="flex-1">
-                    {SUGGESTED_NAME}
+                    {say(SUGGESTED_NAME)}
                 </Text>
             </View>
             <Text weight="medium">{props.name}</Text>
@@ -273,21 +283,21 @@ export function NameSuggestionCard(props: {
             )}
             <View className="flex-row flex-wrap gap-2">
                 <Button
-                    label={ACCEPT}
+                    label={say(ACCEPT)}
                     onPress={props.onAccept}
                     busy={props.busy}
                     testID="chat-name-suggestion-accept"
                 />
-                <Button label={NOT_NOW} variant="ghost" onPress={props.onReject} disabled={props.busy} />
-                <Button label={CUSTOMIZE} variant="ghost" onPress={props.onCustomize} disabled={props.busy} />
+                <Button label={say(NOT_NOW)} variant="ghost" onPress={props.onReject} disabled={props.busy} />
+                <Button label={say(CUSTOMIZE)} variant="ghost" onPress={props.onCustomize} disabled={props.busy} />
             </View>
         </View>
     );
 }
 
 /** "Review", on a page review's card: opens its sheet. */
-export const REVIEW_BUTTON = 'Review';
-export const OPEN_PAGE = 'Open page';
+export const REVIEW_BUTTON = line('cards.review.open');
+export const OPEN_PAGE = line('cards.review.open-page');
 
 /**
  * A page review's card (src/chat/page-review.ts says what): the draft's
@@ -308,6 +318,7 @@ export function ReviewCard({
     openLink: (href: string) => void;
 }) {
     const { action } = view;
+    const say = useSay();
     return (
         <View testID={testID} className="gap-3 self-stretch rounded-xl border border-border bg-card p-3">
             <View className="flex-row items-center gap-2">
@@ -324,14 +335,14 @@ export function ReviewCard({
             )}
             {action === null ? null : action.kind === 'review' ? (
                 <Button
-                    label={REVIEW_BUTTON}
+                    label={say(REVIEW_BUTTON)}
                     variant={view.waiting ? 'primary' : 'secondary'}
                     onPress={onReview}
                     testID={`${testID}-review`}
                 />
             ) : (
                 <Button
-                    label={OPEN_PAGE}
+                    label={say(OPEN_PAGE)}
                     variant="secondary"
                     icon="external-link"
                     onPress={() => openLink(action.href)}

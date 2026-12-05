@@ -3,12 +3,13 @@ import { initials, toneIndex } from '@socio/shared/rooms/room-speakers';
 import { roomEligibleSocio, type RoomPerson } from '@socio/shared/rooms/rooms';
 import { type Dot, MAX_CHAT_TITLE, type State } from '@socio/shared/types';
 
-import type { MenuAction } from '../chat/long-press';
+import type { LineAction } from '../chat/long-press';
 import { type PersonMark, PERSON_TONES } from '../chat/room-people';
+import { chat } from '../i18n/words';
 import type { RoomCreateBlock, RoomCreateOutcome, RoomPeopleOutcome } from '../sync/room-create';
 
 import { roomsOn } from './chat-list';
-import { defaultSocioId, NEW_CHAT } from './first-run';
+import { defaultSocioId } from './first-run';
 
 // New room (CB-470): the web's create dialog (packages/client's
 // CreateRoomDialog) on a phone, the `NewRoom` page sheet from the Chats tab's
@@ -41,12 +42,20 @@ export const NO_COMPANY_SOCIO = 'There is no company socio yet: ask an admin to 
 export const PEOPLE_HINT = 'You are a member and admin already. People you add get an invite to accept.';
 export const LEAD = 'lead';
 
-/** The Chats tab's compose menu (CB-470): New chat with the default socio, and New room while rooms are on. */
-export const NEW_CHAT_ITEM: MenuAction = { name: 'new-chat', label: NEW_CHAT, icon: 'square.and.pencil' };
-export const NEW_ROOM_ITEM: MenuAction = { name: 'new-room', label: NEW_ROOM_TITLE, icon: 'person.3' };
-export const COMPOSE_LABEL = 'Compose';
+/**
+ * The Chats tab's compose menu (CB-470): New chat with the default socio, and New room while rooms are on.
+ * Its words are the Chats list's, keys of `app.chat` (words.ts); the rest of New room is English until
+ * the Rooms wave.
+ */
+export const NEW_CHAT_ITEM: LineAction = {
+    name: 'new-chat',
+    label: chat('compose.new-chat'),
+    icon: 'square.and.pencil',
+};
+export const NEW_ROOM_ITEM: LineAction = { name: 'new-room', label: chat('compose.new-room'), icon: 'person.3' };
+export const COMPOSE_LABEL = chat('compose.label');
 
-export function composeMenu(input: { canChat: boolean; state: Pick<State, 'settings'> | null }): MenuAction[] {
+export function composeMenu(input: { canChat: boolean; state: Pick<State, 'settings'> | null }): LineAction[] {
     return [...(input.canChat ? [NEW_CHAT_ITEM] : []), ...(roomsOn(input.state) ? [NEW_ROOM_ITEM] : [])];
 }
 

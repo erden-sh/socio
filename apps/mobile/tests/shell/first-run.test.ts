@@ -25,6 +25,7 @@ import { chatsQuery, shellQuery, shellRows, sociosQuery } from '../../src/shell/
 import { DraftError, newChatDraft } from '../../src/sync/chat-drafts';
 import { cleanupScopeCollections, createScopeCollections, type ScopeCollections } from '../../src/sync/collections';
 import type { ShellWorkspace } from '../../src/sync/shell';
+import { en } from '../helpers/words';
 import { conversation, syncSetup, type WorkspaceData } from '../sync/helpers';
 
 // The first run on a scope's collections, seeded through the
@@ -114,7 +115,7 @@ describe('the first run', () => {
             personal: false,
         });
         expect(view!.socios[1]).toMatchObject({ name: 'Pip', personal: true, blurb: NO_INSTRUCTIONS });
-        expect(view!.composerLabel).toBe('Message Sebas');
+        expect(en(view!.composerLabel)).toBe('Message Sebas');
         expect(view!.privacy).toBe(PRIVACY_LINE);
         expect(view!.privacy).toBe(
             'A personal socio and its chats belong to you. A workspace socio is shared, and so are pages in Spaces.',
@@ -126,7 +127,7 @@ describe('the first run', () => {
     it('takes the socio picked while it is there, and the default again once it is gone', async () => {
         const rows = await seeded();
         expect(firstRun({ ...rows, picked: 'mine' })?.chosen.id).toBe('mine');
-        expect(firstRun({ ...rows, picked: 'mine' })?.composerLabel).toBe('Message Pip');
+        expect(en(firstRun({ ...rows, picked: 'mine' })?.composerLabel)).toBe('Message Pip');
         // Archived or no longer listed: back to the default.
         expect(firstRun({ ...rows, picked: 'old' })?.chosen.id).toBe('sebas');
         expect(firstRun({ ...rows, picked: 'gone' })?.chosen.id).toBe('sebas');
@@ -247,7 +248,7 @@ describe('New chat at any time (Home, a socio row, the Chats tab)', () => {
         const view = newChatView({ dots: DOTS, state: STATE, workspace: WORKSPACE, picked: 'mine' });
         expect(view?.chosen.id).toBe('mine');
         expect(view?.socios.map((socio) => socio.id)).toEqual(['sebas', 'mine']);
-        expect(view?.composerPlaceholder).toBe('Message Pip…');
+        expect(en(view?.composerPlaceholder)).toBe('Message Pip…');
         // The first run stays Home's only while there are no chats; New chat isn't bound by that.
         const chats = [conversation('c1', 'Plans')] as never;
         expect(firstRun({ chats, dots: DOTS, state: STATE, workspace: WORKSPACE })).toBeNull();
@@ -442,6 +443,6 @@ describe('the model picker on New chat', () => {
             dotDefault: null,
             models: { options: [], automatic: 'Self-hosted · fake-model' },
         });
-        expect(view.label).toBe('Automatic: Self-hosted · fake-model');
+        expect(en(view.label)).toBe('Automatic: Self-hosted · fake-model');
     });
 });

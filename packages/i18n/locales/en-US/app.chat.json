@@ -1,0 +1,461 @@
+{
+    "list": {
+        "all-chats": "All chats",
+        "empty": "No chats yet.",
+        "untitled": "New chat",
+        "room": "Room",
+        "room-admin": "Admin",
+        "room-label": "room",
+        "with-socio": "with {{socio}}",
+        "unread": "{{unread}} unread",
+        "needs-approval": "Needs your approval",
+        "needs-approval-requests": "Needs your approval, {{count, number}} requests",
+        "working": "Working"
+    },
+    "time": {
+        "now": "Now",
+        "just-now": "Just now",
+        "minutes": "{{count, number}}m",
+        "hours": "{{count, number}}h",
+        "ago_minute": "{{when, relativetime(range: minute; numeric: always)}}",
+        "ago_hour": "{{when, relativetime(range: hour; numeric: always)}}",
+        "yesterday": "Yesterday",
+        "weekday": "{{date, datetime(weekday: short)}}",
+        "weekday-long": "{{date, datetime(weekday: long)}}",
+        "date": "{{date, datetime(month: short; day: numeric)}}",
+        "date-long": "{{date, datetime(month: long; day: numeric)}}",
+        "date-year": "{{date, datetime(month: short; day: numeric; year: numeric)}}",
+        "date-year-long": "{{date, datetime(month: long; day: numeric; year: numeric)}}"
+    },
+    "swipe": {
+        "archive": "Archive",
+        "delete": "Delete",
+        "read": "Mark read"
+    },
+    "compose": {
+        "label": "Compose",
+        "new-chat": "New chat",
+        "new-room": "New room"
+    },
+    "manage": {
+        "rename": "Rename",
+        "archive": "Archive",
+        "delete": "Delete",
+        "archived": "Chat archived",
+        "rename-title": "Rename chat",
+        "rename-label": "Chat title",
+        "title-limit": "A title has 1 to {{max, number}} characters.",
+        "delete-title": "Delete chat?",
+        "delete-sentence": "This will delete “{{title}}”.",
+        "this-chat": "this chat",
+        "not-saved": {
+            "delete": "Couldn’t delete “{{title}}”.",
+            "model": "Couldn’t change the model of “{{title}}”.",
+            "change": "Couldn’t change “{{title}}”.",
+            "rename": "Couldn’t rename “{{title}}”.",
+            "unarchive": "Couldn’t bring back “{{title}}”.",
+            "archive": "Couldn’t archive “{{title}}”.",
+            "reaction": "Couldn’t save your reaction."
+        }
+    },
+    "message": {
+        "reply": "Reply",
+        "copy": "Copy",
+        "copied": "Copied",
+        "select-text": "Select text",
+        "share": "Share",
+        "more": "More",
+        "remove-reaction": "Remove “{{reaction}}”",
+        "hint": "Long-press for Copy, Share and more",
+        "replied": "{{socio}} replied",
+        "spoken-quote": "Quoting {{author}}: {{excerpt}}. {{rest}}",
+        "spoken-quote-only": "Quoting {{author}}: {{excerpt}}",
+        "spoken-speaker": "{{name}}: {{text}}",
+        "spoken-time": "{{words}}, {{time}}"
+    },
+    "select-text": {
+        "title": "Select text",
+        "hint": "Select any part to copy or share it."
+    },
+    "reactions": {
+        "up": "Good reply",
+        "down": "Bad reply",
+        "retry": "Try again",
+        "needs-work": "Needs work",
+        "counted": "{{reaction}}, {{count, number}}",
+        "added": "{{reaction}} added",
+        "removed": "{{reaction}} removed"
+    },
+    "chat": {
+        "opening": "Opening the chat",
+        "loading": "Loading the chat",
+        "loading-earlier": "Loading earlier messages",
+        "offline": "This chat shows once you’re online.",
+        "empty": "No messages yet.",
+        "empty-room": "No messages yet. Everyone in the room reads what is written here.",
+        "open-in-browser": "Open in your browser",
+        "open-in-approvals": "Open in Approvals",
+        "missing": {
+            "title": "This chat isn’t here",
+            "headline": "Conversation not found",
+            "caption": "It was deleted, or you no longer have access to it."
+        },
+        "room-gone": {
+            "headline": "Room not available",
+            "caption": "You are no longer in this room, so you can’t read it here."
+        }
+    },
+    "header": {
+        "here": "Here with you",
+        "paused": "Paused",
+        "your-socio": "Your socio",
+        "socio-line": "{{socio}}, {{status}}",
+        "menu": "Chat actions",
+        "save-page": "Save as page",
+        "save-page-running": "Save as a page once the reply is done",
+        "schedule": "Schedule a task (opens in your browser)",
+        "page-title": "Page title",
+        "save-page-outcome": {
+            "offline": "Needs a connection to save the chat as a page.",
+            "no-answer": "No answer came. Check the Space’s pages before you save it again.",
+            "invalid": "Enter a title of 1 to {{max, number}} characters.",
+            "refused": "This chat can’t be saved as a page.",
+            "failed": "Couldn’t save the chat as a page. Try again in a moment."
+        }
+    },
+    "model": {
+        "label": "Model for this chat",
+        "title": "Model",
+        "gone": "No longer available",
+        "offline": "Connect to see every model you can choose.",
+        "chosen": "chosen",
+        "none": "no model available",
+        "automatic": "Automatic",
+        "automatic-named": "Automatic: {{model}}",
+        "default": "Socio default",
+        "default-named": "Socio default: {{model}}",
+        "default-gone": "Socio default unavailable; automatic: {{automatic}}",
+        "default-offline": "Socio default {{model}} needs a connection; automatic: {{automatic}}",
+        "chosen-model": "Chosen model",
+        "not-connected": "{{model}} (not connected)",
+        "trigger-label": "Model for this chat: {{model}}",
+        "hint": "Chooses the model this chat runs on",
+        "hint-running": "You can change the model once the reply is done"
+    },
+    "name-suggestion": {
+        "title": "Suggested name for this chat",
+        "accept": "Accept",
+        "not-now": "Not now",
+        "customize": "Customize",
+        "failed": "Couldn’t save that. Check your connection and try again.",
+        "prompt-title": "Name this chat"
+    },
+    "composer": {
+        "placeholder": "Message",
+        "placeholder-named": "Message {{socio}}…",
+        "input-label": "Message {{socio}}",
+        "attach": "Attach files",
+        "send": "Send",
+        "stop": "Stop",
+        "telegram": "This chat is in Telegram. Reply there to continue it.",
+        "team": "Reply in the Telegram topic to continue this conversation.",
+        "held": "Sign in again to send. Your messages wait on this phone.",
+        "update": "Update Socio to send these",
+        "not-sent": "Not sent",
+        "unconfirmed": "Couldn’t confirm this was sent",
+        "no-access": "You no longer have access",
+        "stop-failed": "Couldn’t stop. Check your connection and try again.",
+        "send-failed": "Your message wasn’t saved. Try again.",
+        "jump": "Jump to latest",
+        "uploading": "Uploading files…",
+        "file-failed": "Not sent · A file didn’t upload",
+        "file-expired": "Not sent · A file expired. Attach it again.",
+        "waiting": "Waiting to send",
+        "sending": "Sending…",
+        "review-hold": "Your message will send after you decide",
+        "your-socio": "your socio",
+        "wait": {
+            "turn": "Sends when {{socio}} finishes",
+            "queue": "Waiting for {{socio}} to read your earlier messages"
+        },
+        "written-now": "written just now",
+        "written-minutes": "written {{count, number}} min ago",
+        "written-hours": "written {{count, number}} h ago",
+        "written-days": "written {{count, number}} d ago",
+        "queued": "Queued · {{age}}",
+        "possible-copy": "Possible copy of your message",
+        "possible-copy-of": "Possible copy {{position, number}} of {{total, number}}"
+    },
+    "bubble": {
+        "retry": "Retry",
+        "edit": "Edit",
+        "view": "View",
+        "send-now": "Send now",
+        "send-again": "Send again",
+        "delete": "Delete"
+    },
+    "quote": {
+        "replying-to": "Replying to {{author}}",
+        "remove": "Remove quote",
+        "command-note": "Commands don’t run in a reply. Remove the quote to run it."
+    },
+    "attach": {
+        "add": "Add attachment",
+        "photos": "Photos",
+        "camera": "Camera",
+        "files": "Files",
+        "camera-denied": "Socio can’t use the camera. Allow it in Settings to take a photo.",
+        "open-settings": "Open Settings",
+        "pick-failed": "That didn’t open. Try again.",
+        "paste-failed": "That image didn’t paste. Try again.",
+        "failure": {
+            "too-large": "Too large to attach",
+            "type": "Socio can’t take this kind of file",
+            "refused": "Didn’t upload",
+            "missing": "The file is gone from this phone"
+        },
+        "tile": "{{name}}, {{size}}",
+        "tile-uploading": "{{name}}, {{size}}, uploading",
+        "tile-failed": "{{name}}, {{size}}, {{problem}}",
+        "retry": "Retry",
+        "retry-label": "Retry uploading {{name}}",
+        "remove": "Remove",
+        "remove-label": "Remove {{name}}",
+        "remove-problem": "Remove {{name}}. {{problem}}",
+        "problem": {
+            "and-more_one": "{{name}} (and {{count, number}} more)",
+            "and-more_other": "{{name}} (and {{count, number}} more)",
+            "too-large": "{{name}} is over {{size}}, too large to attach.",
+            "too-many": "A message takes at most {{count, number}} files.",
+            "empty": "{{name}} is empty.",
+            "read-only": "Update Socio to attach files.",
+            "failed": "{{name}} couldn’t be attached. Try again."
+        },
+        "uploading": "Uploading",
+        "attachments": "Attachments",
+        "file-badge": "FILE",
+        "view": "View {{name}}",
+        "chip": {
+            "file": "File",
+            "removed": "Removed",
+            "removed-label": "{{name}}, removed",
+            "open": "Open {{name}}",
+            "open-size": "Open {{name}}, {{size}}"
+        },
+        "opens-in-media": "Opens the file in Media",
+        "attachment": "Attachment"
+    },
+    "viewer": {
+        "next": "Next picture",
+        "previous": "Previous picture",
+        "position": "{{position, number}} of {{total, number}}",
+        "close": "Close",
+        "loading": "Loading the picture",
+        "removed": "This picture was removed.",
+        "offline": "This picture shows once you’re online."
+    },
+    "cards": {
+        "approval-requested": "Approval requested",
+        "see-in-approvals": "Open it in Approvals to see where it stands.",
+        "approved-automatically": "Approved automatically",
+        "denied-automatically": "Denied automatically",
+        "coding": {
+            "title": "Coding session",
+            "working": "Working on the coding session…",
+            "private": "A coding session’s result, private to the person it works for.",
+            "refused": "Refused",
+            "pull-request": "Pull request",
+            "pull-request-number": "Pull request #{{number}}",
+            "state": {
+                "starting": "Starting",
+                "ready": "Ready",
+                "working": "Working",
+                "done": "Done",
+                "opened": "Pull request opened",
+                "failed": "Failed",
+                "lost": "Lost",
+                "stopped": "Stopped",
+                "ended": "Ended"
+            },
+            "end": {
+                "stopped": "Stopped",
+                "idle": "Ended after 30 minutes without a prompt",
+                "expired": "Reached its time limit",
+                "budget": "Used its token budget",
+                "revoked": "Access was ended",
+                "setup-failed": "Couldn’t set up the workspace",
+                "branch-exists": "Its branch already exists on GitHub",
+                "sandbox-lost": "Its sandbox lost its network",
+                "start-failed": "Couldn’t start",
+                "orphaned": "Ended while Socio was away",
+                "admin-stopped": "Stopped by an admin"
+            }
+        },
+        "screenshot": {
+            "title": "Your socio’s computer",
+            "title-named": "{{socio}}’s computer",
+            "on-web": "The screenshot shows in your browser.",
+            "name": "Screenshot"
+        },
+        "call": {
+            "failed": "Call failed",
+            "in-progress": "Call in progress",
+            "ended": "{{seconds, number}}s · Call ended"
+        },
+        "review": {
+            "open": "Review",
+            "open-page": "Open page"
+        }
+    },
+    "trace": {
+        "steps_one": "{{count, number}} step",
+        "steps_other": "{{count, number}} steps",
+        "thought": "Thought",
+        "thought-for": "Thought for {{time}}",
+        "thinking": "Thinking",
+        "working": "Working",
+        "writing": "Writing",
+        "working-steps": "Working · {{steps}}",
+        "worked-through": "Worked through {{steps}}",
+        "worked-for": "Worked for {{time}} · {{steps}}",
+        "failed": "Failed",
+        "stopped": "Stopped",
+        "running": "Running",
+        "failed-count": "{{count, number}} failed",
+        "shows-steps": "Shows the steps",
+        "hides-steps": "Hides the steps",
+        "shows-detail": "Shows what it took and gave",
+        "open": "Open",
+        "step-failed": "This step failed.",
+        "step-stopped": "It stopped before it finished.",
+        "gone": "This turn isn’t in the chat any more.",
+        "number": "{{value, number}}",
+        "try-again": "Try again",
+        "waiting-result": "Waiting for the result…",
+        "loading-result": "Loading the whole result ({{kb, number}} KB)…",
+        "partial-result": "Only part of this result is shown: the rest didn’t load.",
+        "run": {
+            "loading": "Loading the run’s trace…",
+            "missing": "This run’s trace isn’t available to you.",
+            "failed": "The run’s trace didn’t load."
+        },
+        "copy": {
+            "run": "Copy run id",
+            "turn": "Copy turn id",
+            "call": "Copy call id",
+            "input": "Copy input",
+            "result": "Copy result"
+        },
+        "advanced": {
+            "run": "Run",
+            "turn": "Turn",
+            "tool": "Tool",
+            "call": "Call",
+            "codes": "Codes",
+            "status": "Status",
+            "took": "Took",
+            "waited": "Waited to start",
+            "model": "Model",
+            "source": "Source",
+            "rounds": "Rounds",
+            "input-tokens": "Input tokens",
+            "output-tokens": "Output tokens",
+            "reasoning-tokens": "Reasoning tokens",
+            "reasoning": "Reasoning",
+            "cycle-tokens": "Cycle tokens",
+            "ended": "Ended",
+            "dropped": "Entries left out",
+            "trace": "Trace",
+            "input": "Input",
+            "cached": "{{tokens}} ({{percent, number}}% cached)",
+            "end": "{{end}} ({{code}})",
+            "end-inferred": "{{end}} ({{code}}, inferred)",
+            "not-recorded": "Not recorded for this turn"
+        },
+        "round": {
+            "plain": "Round {{round, number}}",
+            "retry": "Round {{round, number}}, retry {{retry, number}}",
+            "notes": "Notes for round {{round, number}}",
+            "first-output": "first output {{time}}",
+            "in": "{{tokens}} in",
+            "out": "{{tokens}} out"
+        },
+        "values": {
+            "binary": "Binary data, {{kb, number}} KB",
+            "item": "Item {{number, number}}",
+            "result": "Result",
+            "more": "and {{count, number}} more (copy for all)",
+            "show-all": "Show all {{count, number}} characters"
+        }
+    },
+    "run-note": {
+        "background": "{{socio}} is working on this in the background. You can keep chatting.",
+        "finished": "{{socio}} finished working in the background."
+    },
+    "links": {
+        "opens-in-browser": "Opens in your browser",
+        "open": "Open",
+        "sign-in": "The first time, sign in to {{workspace}} in your browser. It stays signed in after that.",
+        "sign-in-ios": "The first time, sign in to {{workspace}} in the app’s browser. It stays signed in after that."
+    },
+    "chart": {
+        "summary_bar": "{{title}}. {{description}}: Bar chart of {{y}} by {{x}}, {{range}}",
+        "summary_line": "{{title}}. {{description}}: Line chart of {{y}} by {{x}}, {{range}}",
+        "range_one": "{{count, number}} point, from {{min}} to {{max}}.",
+        "range_other": "{{count, number}} points, from {{min}} to {{max}}.",
+        "no-values": "no values.",
+        "note": "{{y}} by {{x}}. Missing values are not plotted."
+    },
+    "failures": {
+        "you": {
+            "model-rejected": "The model could not process this request. If you attached a photo or file, try again without it, or start a new conversation.",
+            "model-unavailable": "Socio could not reach its model. Please try again shortly.",
+            "model-config": "Socio’s model is not set up correctly. Ask an admin to check the model settings.",
+            "no-inference": "No model is available. Connect your own subscription in Account → Inference.",
+            "no-inference-operator": "No model is available. Ask an operator to set one up.",
+            "no-inference-choice": "This chat is set to a model you can’t use right now. Connect it in Account → Inference, or pick another model for this chat.",
+            "time-limit": "This turn reached the time limit and was stopped. Try a smaller request.",
+            "tool-call": "The model twice sent a tool request Socio could not read, so this turn was stopped. Please try again.",
+            "output-limit": "The model’s replies kept hitting its length limit, so this turn was stopped. Ask for less at a time, for example one file or section per message.",
+            "skill-context": "These skill instructions are too large for this model. Choose a larger-context model or a shorter skill; no instructions were truncated.",
+            "stopped": "This turn was stopped because Socio was paused or this socio’s settings changed.",
+            "failed": "Socio could not complete this request. Please try again shortly.",
+            "cycle-tokens": "This message used the most model tokens one message may use, so the socio stopped. Send a new message to carry on, or ask for less at a time.",
+            "cycle-spend": "This message reached the most one message may spend on the model, so the socio stopped. Send a new message to carry on, or ask an admin about the limit.",
+            "cycle-handoffs": "This message was handed between socios as often as one message may be, so the work stopped. Send a new message to carry on.",
+            "cycle-rate": "This chat got too many messages in the last minute. Wait a moment, then send yours again.",
+            "cycle-ended": "The work this belonged to has already ended, so the socio did not carry on. Send a new message to start again.",
+            "room-access": "You can’t start work in this room now. Ask a room admin for access.",
+            "person-inactive": "The person this socio acts for is deactivated, so it does nothing for them.",
+            "unknown": "The socio couldn’t finish this turn. Send the message again to retry.",
+            "time-limit-named_minutes": "This turn reached the {{count}} minute time limit and was stopped. Try a smaller request.",
+            "time-limit-named_seconds": "This turn reached the {{count}} second time limit and was stopped. Try a smaller request."
+        },
+        "room": {
+            "model-rejected": "The model couldn’t process it.",
+            "model-unavailable": "Socio couldn’t reach its model.",
+            "model-config": "Socio’s model isn’t set up correctly.",
+            "no-inference": "{{who}} has no model available right now.",
+            "no-inference-operator": "No model is set up for this workspace yet.",
+            "no-inference-choice": "This chat is set to a model {{who}} can’t use right now.",
+            "time-limit": "The turn reached its time limit and was stopped.",
+            "tool-call": "The model twice sent a tool request Socio couldn’t read, so the turn was stopped.",
+            "output-limit": "The model’s replies kept hitting its length limit, so the turn was stopped.",
+            "skill-context": "The socio’s skill instructions are too large for its model.",
+            "stopped": "The turn was stopped because Socio was paused or the socio’s settings changed.",
+            "failed": "Socio couldn’t complete it.",
+            "cycle-tokens": "It used the most model tokens one message may use, so the socio stopped.",
+            "cycle-spend": "It reached the most one message may spend on the model, so the socio stopped.",
+            "cycle-handoffs": "It was handed between socios as often as one message may be, so the work stopped.",
+            "cycle-rate": "The room got too many messages in a minute.",
+            "cycle-ended": "The work it belonged to had already ended, so the socio didn’t carry on.",
+            "room-access": "{{who}} can’t start work in this room right now.",
+            "person-inactive": "{{who}} is deactivated, so the socio does nothing for them.",
+            "unknown": "The socio couldn’t finish this turn."
+        },
+        "yours": "Your message wasn’t answered. Socio said: “{{said}}”",
+        "theirs": "{{name}}’s message wasn’t answered: {{why}}",
+        "a-message": "A message wasn’t answered: {{why}}",
+        "its-sender": "Its sender"
+    }
+}

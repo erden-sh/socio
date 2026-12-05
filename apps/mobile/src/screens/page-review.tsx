@@ -21,6 +21,7 @@ import {
     reviewSheetView,
     skipConfirm,
 } from '../chat/page-review';
+import { useSay } from '../i18n/use-t';
 import { useHasWorkspaceScope, useWorkspaceScope } from '../live';
 import { randomId } from '../platform/crypto';
 import { SAVED_AS_NEW } from '../shell/page-conflict';
@@ -66,6 +67,7 @@ function PageReview({ chat, call, dot }: { chat: string; call: string; dot: stri
     const navigation = useNavigation();
     const insets = useSafeAreaInsets();
     const openLink = useOpenLink();
+    const say = useSay();
     const [source] = useState(() => chatSource(scope.histories.history(chat), scope.follows.follow(chat)));
     useEffect(() => source.history.use(), [source]);
     const snapshot = useSyncExternalStore(source.subscribe, source.get);
@@ -226,7 +228,7 @@ function PageReview({ chat, call, dot }: { chat: string; call: string; dot: stri
                     ) : null}
                     {page === null ? null : (
                         <Button
-                            label={OPEN_PAGE}
+                            label={say(OPEN_PAGE)}
                             variant="ghost"
                             icon="external-link"
                             onPress={() => openLink(page)}

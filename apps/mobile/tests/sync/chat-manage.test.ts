@@ -42,6 +42,7 @@ import type { ReactionReport } from '../../src/sync/reactions';
 import type { ConfirmedChange } from '../../src/sync/snapshot-cache';
 import { createSteeringStore, queuedBubbles, type SteeringStore } from '../../src/sync/steering';
 import { createNodeSqliteDriver } from '../helpers/node-sqlite-driver';
+import { en } from '../helpers/words';
 
 import { CACHE_KEY } from './helpers';
 import { turns, userDb } from './outbox-fakes';
@@ -460,7 +461,7 @@ describe("the chat's model (the header's picker)", () => {
             kinds: phone.kinds,
             scope: phone.outbox,
         });
-        expect(notSaved(refused, { chats: [{ id: THREAD, title: 'First' } as Conversation] })[0]!.text).toBe(
+        expect(en(notSaved(refused, { chats: [{ id: THREAD, title: 'First' } as Conversation] })[0]!.text)).toBe(
             'Couldn’t change the model of “First”.',
         );
     });

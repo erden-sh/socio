@@ -1,11 +1,13 @@
 import type { Message, ToolCall } from '@ag-ui/core';
 
 import { type ApprovalStatus, approvalCardId, isApprovalNote, pendingApproval } from '@socio/shared/approvals';
-import { CODING_CARD_TOOLS, CODING_END_WORDS, CODING_PRIVATE_LINE } from '@socio/shared/coding/coding-sessions';
+import { CODING_CARD_TOOLS } from '@socio/shared/coding/coding-sessions';
 import { pageReviewTool } from '@socio/shared/pages/page-review';
 import { toolImageOf } from '@socio/shared/tool-images';
 import type { CallReceipt } from '@socio/shared/types';
 import { voiceReceiptMessagePrefix } from '@socio/shared/voice/voice-receipt';
+
+import { chat as line, type Line, type Words } from '../i18n/words';
 
 // The cards of a chat's transcript: what the web's renderers show for a
 // socio's tool calls, matched the same way.
@@ -32,15 +34,23 @@ import { voiceReceiptMessagePrefix } from '@socio/shared/voice/voice-receipt';
 // an approval starts with) are never the person's bubbles (`isInternalNote`).
 // No React Native here: tests/chat runs it under Node.
 
+// The cards' own words are keys of `app.chat` (words.ts), said by chat-cards.tsx; a
+// request's summary, a coding session's repository and refusal, and a page's address are
+// data, shown as the result has them.
+
 /** A request whose current status isn't known yet (offline, or not read yet): true whatever came of it. */
-export const APPROVAL_REQUESTED = 'Approval requested';
+export const APPROVAL_REQUESTED = line('cards.approval-requested');
 /** Under a request's card before the phone has read it: its page in the app says where it stands. */
-export const SEE_IN_APPROVALS = 'Open it in Approvals to see where it stands.';
-export const APPROVED_AUTOMATICALLY = 'Approved automatically';
-export const DENIED_AUTOMATICALLY = 'Denied automatically';
-export const CODING_TITLE = 'Coding session';
-export const CODING_WORKING = 'Working on the coding session…';
-export const SCREENSHOT_ON_WEB = 'The screenshot shows in your browser.';
+export const SEE_IN_APPROVALS = line('cards.see-in-approvals');
+export const APPROVED_AUTOMATICALLY = line('cards.approved-automatically');
+export const DENIED_AUTOMATICALLY = line('cards.denied-automatically');
+export const CODING_TITLE = line('cards.coding.title');
+export const CODING_WORKING = line('cards.coding.working');
+/** Shared's `CODING_PRIVATE_LINE`, as a key. */
+export const CODING_PRIVATE = line('cards.coding.private');
+export const SCREENSHOT_ON_WEB = line('cards.screenshot.on-web');
+/** A picture a tool returned, by default (the web's). */
+export const SCREENSHOT_NAME = line('cards.screenshot.name');
 
 /** The computer tool whose result names a stored screenshot. */
 export const SCREENSHOT_TOOL = 'computer_screenshot';
@@ -52,35 +62,35 @@ export type Card =
           readonly id: string;
           /** `requested`: it asked the person, and where it stands now isn't known. */
           readonly state: 'requested' | ApprovalStatus;
-          readonly title: string;
-          /** The request's summary, or what the decided action came to. */
+          readonly title: Words;
+          /** The request's summary, or what the decided action came to: data, as the result has it. */
           readonly summary: string;
           /** The muted line under it, or null. */
-          readonly note: string | null;
+          readonly note: Words | null;
           /** The request's page on the web: a workspace path. */
           readonly href: string;
       }
     | {
           readonly kind: 'coding';
-          readonly title: string;
+          readonly title: Words;
           /** `owner/name · branch`, when the result names its session. */
           readonly repository: string | null;
-          /** Its state in words ("Ready", "Reached its time limit"), or the refusal, or the private line. */
-          readonly status: string;
+          /** Its state in words ("Ready", "Reached its time limit"), or the refusal (data), or the private line. */
+          readonly status: Line;
           /** The session's pull request on GitHub: its number and address. */
-          readonly pullRequest: { readonly label: string; readonly url: string } | null;
+          readonly pullRequest: { readonly label: Words; readonly url: string } | null;
           /** Whether the web has more to show (not for the private line). */
           readonly web: boolean;
       }
     | {
           readonly kind: 'screenshot';
-          readonly title: string;
+          readonly title: Words;
           /** The page it showed, as text (never a link: the computer's page is anyone's). */
           readonly page: string | null;
-          /** Why there is no picture, in the server's words, or where it shows. */
-          readonly note: string;
+          /** Why there is no picture, in the server's words, or where it shows; '' for none. */
+          readonly note: Line;
           /** The picture the result names, or null. */
-          readonly image: { readonly id: string; readonly name: string } | null;
+          readonly image: { readonly id: string; readonly name: Words } | null;
       }
     | {
           readonly kind: 'page-review';
@@ -98,7 +108,7 @@ export type Card =
     | {
           readonly kind: 'receipt';
           /** "12s · Call ended", "Call in progress", "Call failed". */
-          readonly label: string;
+          readonly label: Words;
           readonly error: string | null;
       };
 
@@ -180,22 +190,37 @@ export function approvalCard(result: unknown): Card | null {
 export const approvalCardIds = (rows: readonly { readonly kind: string; readonly card?: Card }[]): string[] =>
     rows.flatMap((row) => (row.kind === 'card' && row.card?.kind === 'approval' ? [row.card.id] : []));
 
-const STATE_WORDS: Record<string, string> = {
-    starting: 'Starting',
-    ready: 'Ready',
-    working: 'Working',
-    running: 'Working',
-    done: 'Done',
-    opened: 'Pull request opened',
-    failed: 'Failed',
-    lost: 'Lost',
-    stopped: 'Stopped',
-    ended: 'Ended',
+const STATE_WORDS: Readonly<Record<string, Words>> = {
+    starting: line('cards.coding.state.starting'),
+    ready: line('cards.coding.state.ready'),
+    working: line('cards.coding.state.working'),
+    running: line('cards.coding.state.working'),
+    done: line('cards.coding.state.done'),
+    opened: line('cards.coding.state.opened'),
+    failed: line('cards.coding.state.failed'),
+    lost: line('cards.coding.state.lost'),
+    stopped: line('cards.coding.state.stopped'),
+    ended: line('cards.coding.state.ended'),
+};
+
+/** Why a coding session ended, by its `endReason`: shared's `CODING_END_WORDS`, as keys. */
+export const CODING_END: Readonly<Record<string, Words>> = {
+    stopped: line('cards.coding.end.stopped'),
+    idle: line('cards.coding.end.idle'),
+    expired: line('cards.coding.end.expired'),
+    budget: line('cards.coding.end.budget'),
+    revoked: line('cards.coding.end.revoked'),
+    setup_failed: line('cards.coding.end.setup-failed'),
+    branch_exists: line('cards.coding.end.branch-exists'),
+    sandbox_lost: line('cards.coding.end.sandbox-lost'),
+    start_failed: line('cards.coding.end.start-failed'),
+    orphaned: line('cards.coding.end.orphaned'),
+    admin_stopped: line('cards.coding.end.admin-stopped'),
 };
 
 /** A coding tool's card: `result` is undefined while the call runs. */
 export function codingCard(result: unknown): Card {
-    const card = (status: string, extra: Partial<Extract<Card, { kind: 'coding' }>> = {}): Card => ({
+    const card = (status: Line, extra: Partial<Extract<Card, { kind: 'coding' }>> = {}): Card => ({
         kind: 'coding',
         title: CODING_TITLE,
         repository: null,
@@ -212,10 +237,10 @@ export function codingCard(result: unknown): Card {
         return card(STATE_WORDS.ended!);
     }
     if (value.withheld === true) {
-        return card(CODING_PRIVATE_LINE, { web: false });
+        return card(CODING_PRIVATE, { web: false });
     }
     if (value.status === 'refused') {
-        return card(text(value.error) ?? 'Refused');
+        return card(text(value.error) ?? line('cards.coding.refused'));
     }
     // A long result comes as a preview (the history's `lightToolResult`): its short fields only.
     const session = objectOf(value.session);
@@ -225,7 +250,7 @@ export function codingCard(result: unknown): Card {
     const endReason = text(session?.endReason);
     const status =
         state === 'ended' && endReason !== null
-            ? (CODING_END_WORDS[endReason] ?? STATE_WORDS.ended!)
+            ? (CODING_END[endReason] ?? STATE_WORDS.ended!)
             : (STATE_WORDS[state ?? ''] ?? STATE_WORDS.ended!);
     const pull = objectOf(value.pullRequest);
     const pullUrl = text(pull?.url) ?? text(session?.pullRequest);
@@ -234,7 +259,12 @@ export function codingCard(result: unknown): Card {
         repository: repository === null ? null : branch === null ? repository : `${repository} · ${branch}`,
         pullRequest:
             pullUrl !== null && /^https:\/\//i.test(pullUrl)
-                ? { label: Number.isFinite(number) ? `Pull request #${number}` : 'Pull request', url: pullUrl }
+                ? {
+                      label: Number.isFinite(number)
+                          ? line('cards.coding.pull-request-number', { number })
+                          : line('cards.coding.pull-request'),
+                      url: pullUrl,
+                  }
                 : null,
     });
 }
@@ -245,10 +275,10 @@ export function screenshotCard(result: unknown, socio: string | null): Card {
     const image = toolImageOf(value);
     return {
         kind: 'screenshot',
-        title: `${socio ?? 'Your socio'}’s computer`,
+        title: socio === null ? line('cards.screenshot.title') : line('cards.screenshot.title-named', { socio }),
         page: text(value.url),
         note: text(value.error) ?? (image === undefined ? SCREENSHOT_ON_WEB : ''),
-        image: image === undefined ? null : { id: image.id, name: 'Screenshot' },
+        image: image === undefined ? null : { id: image.id, name: SCREENSHOT_NAME },
     };
 }
 
@@ -327,13 +357,13 @@ export function cardsOf(
 }
 
 /** A voice call's line, as the web's Receipt says it. */
-export function receiptLabel(call: Pick<CallReceipt, 'status' | 'startedAt' | 'endedAt'>): string {
+export function receiptLabel(call: Pick<CallReceipt, 'status' | 'startedAt' | 'endedAt'>): Words {
     if (call.status === 'failed') {
-        return 'Call failed';
+        return line('cards.call.failed');
     }
     return call.endedAt !== null && call.endedAt !== undefined
-        ? `${Math.round((call.endedAt - call.startedAt) / 1000)}s · Call ended`
-        : 'Call in progress';
+        ? line('cards.call.ended', { seconds: Math.round((call.endedAt - call.startedAt) / 1000) })
+        : line('cards.call.in-progress');
 }
 
 export function receiptRow(call: CallReceipt): CardRow {

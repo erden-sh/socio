@@ -5,7 +5,7 @@ import type { OthersQueuedMessage } from '@socio/shared/chat/steering';
 import { characterFor, characterOf } from '@socio/shared/mascot';
 import type { LiveTurn, RoomMessage } from '@socio/shared/rooms/live-turn';
 import { handoffLine, handoffOf, type TranscriptHandoff } from '@socio/shared/rooms/room-handoffs';
-import { answeringSocios, problemText, replySocio, runningNote } from '@socio/shared/rooms/room-view';
+import { answeringSocios, replySocio, runningNote } from '@socio/shared/rooms/room-view';
 import type { RoomView } from '@socio/shared/rooms/rooms';
 import { type TurnFailure, turnFailureKind } from '@socio/shared/turn-failures';
 import {
@@ -16,12 +16,14 @@ import {
     SOCIO_METADATA,
 } from '@socio/shared/types';
 
+import type { Line } from '../i18n/words';
 import type { AuthedFetch } from '../net/authed-fetch';
 import { readJson } from '../net/read-body';
 
 import { type BubbleAction, type PendingBubble, writtenAgo } from './composer';
 import { roomPeople } from './room-people';
 import { messageText, type Speaker, type TranscriptExtras, type TranscriptRow, transcriptRows } from './transcript';
+import { problemLine } from './turn-failure-copy';
 
 // A room's transcript as the chat screen draws it: the private
 // chat's rows (transcript.ts: the stored runs from `/history`, then
@@ -53,7 +55,8 @@ export interface RoomNoteRow {
     /** `handoff:<message id>` or `problem:<run id>`. */
     readonly id: string;
     readonly note: 'handoff' | 'problem';
-    readonly text: string;
+    /** A problem's line (`problemLine`, keys of `app.chat`), or a handoff's (shared's, English until the Rooms wave). */
+    readonly text: Line;
 }
 
 export type RoomRow = TranscriptRow | RoomNoteRow;
@@ -223,7 +226,7 @@ export function roomRows(
         const after = run.messages.findLast((message) => shown.has(message.id))?.id ?? '';
         // The code `/history` carries (CB-406), else the one this device saw.
         const code = run.failure ?? context.failure(run.runId);
-        const text = problemText({
+        const text = problemLine({
             runId: run.runId,
             status: run.status,
             ...(author === undefined ? {} : { author: { ...author, name: people.name(author.id, author.name) } }),

@@ -2,18 +2,20 @@ import { useNavigation } from '@react-navigation/native';
 import * as WebBrowser from 'expo-web-browser';
 import { Alert, Linking, Platform } from 'react-native';
 
+import { ACTIONS } from '../chat/long-press';
 import {
     appPathOf,
-    CANCEL,
     linkTarget,
     OPEN,
     OPENS_IN_BROWSER,
     WEB_SIGN_IN_TOLD_KEY,
     webSignInLine,
 } from '../chat/markdown-links';
+import { chat } from '../i18n/words';
 import { useLiveQuery, useViewState, useWorkspaceScope, useCollections } from '../live';
 import { openInApp } from '../navigation/in-app';
 import { issueAction } from '../navigation/tabs';
+import { sayNow } from '../platform/locale';
 import { workspaceName } from '../shell/account';
 import { issueOfParam } from '../shell/last-screen';
 import { shellQuery, shellRows } from '../shell/queries';
@@ -30,7 +32,7 @@ import { shellQuery, shellRows } from '../shell/queries';
 // does; buttons that say "Open in your browser" leave `app` off.
 
 /** An issue's attachment named by a link alone: the viewer says this over it. */
-const ATTACHMENT_NAME = 'Attachment';
+const ATTACHMENT_NAME = chat('attach.attachment');
 
 export interface OpenHow {
     /** The browser, even for an issue or a picture the app shows. */
@@ -58,7 +60,7 @@ export function useOpenLink(): (href: string, how?: OpenHow) => void {
         }
         if (target.kind === 'issue-attachment' && how.web !== true) {
             navigation.navigate('AttachmentViewer', {
-                images: [{ id: target.id, name: ATTACHMENT_NAME, local: null, kind: 'issue' }],
+                images: [{ id: target.id, name: sayNow(ATTACHMENT_NAME), local: null, kind: 'issue' }],
                 index: 0,
             });
             return;
@@ -81,9 +83,9 @@ export function useOpenLink(): (href: string, how?: OpenHow) => void {
             open();
             return;
         }
-        Alert.alert(OPENS_IN_BROWSER, webSignInLine(name, Platform.OS === 'ios'), [
-            { text: CANCEL, style: 'cancel' },
-            { text: OPEN, onPress: open },
+        Alert.alert(sayNow(OPENS_IN_BROWSER), sayNow(webSignInLine(name, Platform.OS === 'ios')), [
+            { text: sayNow(ACTIONS.cancel), style: 'cancel' },
+            { text: sayNow(OPEN), onPress: open },
         ]);
     };
 }

@@ -19,9 +19,16 @@ import { LOCALE_FILES } from './locale-files';
  * web (`@socio/shared`'s, such as DEACTIVATED_KEY); `app.getting-in` the screens before a workspace;
  * `app.settings` Settings and its pages (Notifications, Language, Legal); `app.shell` the frame every
  * screen shares (the tab bar's labels, the workspace drawer); `app.spaces` the Spaces list, a Space and
- * New Space.
+ * New Space; `app.chat` the Chats list, a chat, its composer, message menus, attachments and traces.
  */
-export const APP_NAMESPACES = ['common', 'app.getting-in', 'app.settings', 'app.shell', 'app.spaces'] as const;
+export const APP_NAMESPACES = [
+    'common',
+    'app.getting-in',
+    'app.settings',
+    'app.shell',
+    'app.spaces',
+    'app.chat',
+] as const;
 
 export type AppNamespace = (typeof APP_NAMESPACES)[number];
 

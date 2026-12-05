@@ -4,6 +4,7 @@ import { View } from 'react-native';
 import { MODULE_IDS } from '@socio/shared/modules';
 import type { Conversation } from '@socio/shared/types';
 
+import { useSay } from '../i18n/use-t';
 import { useCollections, useLiveQuery } from '../live';
 import type { ChatRow } from '../shell/chat-list';
 import { type ChatListItem, chatListItem, chatMarks } from '../shell/chat-marks';
@@ -21,7 +22,8 @@ import { CountBadge, ListRow, SocioAvatar, SocioStateLabel } from './shell-parts
 // approval" on the Approvals module's amber tile as the Inbox draws it and
 // "Working" with the socio state's dot, and a room drawn as a room, the web's
 // speech bubbles on the Chat module's tone, in place of a socio's mascot. One
-// element for screen readers, its label saying every mark and the time.
+// element for screen readers, its label saying every mark and the time. Every
+// line is said in the app's language (`useSay`); titles and names are data.
 
 /** What the rows' marks read: the `runs` and `approvals` kinds, which a screen showing them keeps pulled. */
 export const CHAT_MARK_KINDS = ['runs', 'approvals'] as const;
@@ -90,11 +92,12 @@ export function ChatListRow(props: {
 }) {
     const { item } = props;
     const { row } = item;
+    const say = useSay();
     const marks =
         item.approval === null && item.working === null ? undefined : (
             <View className="shrink-0 flex-row items-center gap-2">
-                {item.working === null ? null : <SocioStateLabel state="working" label={item.working} />}
-                {item.approval === null ? null : <ApprovalMark label={item.approval} />}
+                {item.working === null ? null : <SocioStateLabel state="working" label={say(item.working)} />}
+                {item.approval === null ? null : <ApprovalMark label={say(item.approval)} />}
             </View>
         );
     return (
@@ -102,19 +105,19 @@ export function ChatListRow(props: {
             first={props.first}
             testID={props.testID}
             leading={row.room ? <RoomTile /> : <SocioAvatar character={row.character} />}
-            title={row.title}
+            title={say(row.titleLine)}
             titleVariant="chat-title"
             titleTrailing={
                 item.time === null ? undefined : (
                     <Text variant="footnote" tone="muted" className="shrink-0" testID={`${props.testID}-time`}>
-                        {item.time.short}
+                        {say(item.time.short)}
                     </Text>
                 )
             }
-            subtitle={item.subtitle}
+            subtitle={item.subtitle === null ? null : item.subtitle.map(say).join(' · ')}
             subtitleTrailing={marks}
             trailing={row.unreadLabel === null ? null : <CountBadge label={row.unreadLabel} />}
-            accessibilityLabel={item.accessibilityLabel}
+            accessibilityLabel={item.label.map(say).join(', ')}
             onPress={props.onPress}
             {...(props.onLongPress === undefined ? {} : { onLongPress: props.onLongPress })}
             {...(props.accessibilityActions === undefined ? {} : { accessibilityActions: props.accessibilityActions })}

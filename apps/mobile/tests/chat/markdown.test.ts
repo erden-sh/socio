@@ -22,6 +22,7 @@ import {
     tappedLink,
     webSignInLine,
 } from '../../src/chat/markdown-links';
+import { en } from '../helpers/words';
 
 // A socio's reply before the native renderer sees it: images become
 // links, raw HTML blocks show as text, `socio-chart` fences become charts, and
@@ -271,7 +272,7 @@ describe('socio-chart fences', () => {
         const line = chartLayout({ ...CHART, kind: 'line' }, 300);
         expect(line.line.match(/M/g)).toHaveLength(2);
         expect(line.dots).toHaveLength(2);
-        expect(chartSummary(CHART)).toBe(
+        expect(en(chartSummary(CHART))).toBe(
             'Sales. Monthly totals: Bar chart of Total by Month, 3 points, from 120 to 340.',
         );
     });
@@ -368,9 +369,9 @@ describe('link rules', () => {
     });
 
     it('says the person signs in once in that browser, the workspace by name', () => {
-        expect(webSignInLine('Acme', true)).toContain('app’s browser');
-        expect(webSignInLine('Acme', false)).toContain('sign in to Acme in your browser');
-        expect(webSignInLine('Acme', false)).not.toMatch(/\bDot\b/);
+        expect(en(webSignInLine('Acme', true))).toContain('app’s browser');
+        expect(en(webSignInLine('Acme', false))).toContain('sign in to Acme in your browser');
+        expect(en(webSignInLine('Acme', false))).not.toMatch(/\bDot\b/);
     });
 });
 

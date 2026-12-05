@@ -1,12 +1,12 @@
 import {
     type MessageReactions,
     OPPOSITE,
-    REACTION_LABELS,
     REACTIONS,
     type ReactionKind,
     type ReactionsView,
 } from '@socio/shared/chat/reactions';
 
+import { chat as line, type Words } from '../i18n/words';
 import type { OverlayItem } from '../sync/outbox-overlay';
 
 import { effectiveOverlays } from './long-press';
@@ -16,8 +16,10 @@ import { effectiveOverlays } from './long-press';
 // (src/sync/reactions.ts) with the outbox's reaction rows not yet answered
 // laid over in order, so a tap shows at once, offline too, and a refused one
 // goes back. Up and down exclude each other. A count shows beside a reaction
-// when others see the chat or more than one person gave it. No React Native
-// here: tests/chat runs it under Node.
+// when others see the chat or more than one person gave it. A reaction's
+// name is a key of `app.chat` by its kind (`REACTION_WORDS`, shared's
+// REACTION_LABELS in en-US), never sent anywhere. No React Native here:
+// tests/chat runs it under Node.
 
 const NONE: MessageReactions = { counts: {}, mine: [] };
 
@@ -76,15 +78,23 @@ export function reactionsShown(view: ReactionsView, overlays: readonly OverlayIt
     return shown;
 }
 
+/** Each reaction's name, by kind: shared's `REACTION_LABELS`, as keys. */
+export const REACTION_WORDS: Readonly<Record<ReactionKind, Words>> = {
+    up: line('reactions.up'),
+    down: line('reactions.down'),
+    retry: line('reactions.retry'),
+    'needs-work': line('reactions.needs-work'),
+};
+
 export interface ReactionButton {
     readonly kind: ReactionKind;
-    readonly label: string;
+    readonly label: Words;
     /** The reader gave it. */
     readonly on: boolean;
     /** The count beside it, or null when it isn't shown. */
     readonly count: number | null;
     /** What a screen reader says: "Good reply, 2". */
-    readonly accessibilityLabel: string;
+    readonly accessibilityLabel: Words;
 }
 
 /** A reply's four reaction buttons, in the web's order. */
@@ -93,13 +103,13 @@ export function reactionButtons(view: ReactionsView, messageId: string): Reactio
     return REACTIONS.map((kind) => {
         const count = current.counts[kind] ?? 0;
         const shown = count > 0 && (view.shared || count > 1);
-        const label = REACTION_LABELS[kind];
+        const label = REACTION_WORDS[kind];
         return {
             kind,
             label,
             on: current.mine.includes(kind),
             count: shown ? count : null,
-            accessibilityLabel: shown ? `${label}, ${count}` : label,
+            accessibilityLabel: shown ? line('reactions.counted', { reaction: label, count }) : label,
         };
     });
 }
@@ -108,4 +118,5 @@ export function reactionButtons(view: ReactionsView, messageId: string): Reactio
 export const hasReactions = (view: ReactionsView, messageId: string) => view.messages[messageId] !== undefined;
 
 /** What a screen reader hears after a toggle. */
-export const reactionSaid = (kind: ReactionKind, on: boolean) => `${REACTION_LABELS[kind]} ${on ? 'removed' : 'added'}`;
+export const reactionSaid = (kind: ReactionKind, on: boolean): Words =>
+    line(on ? 'reactions.removed' : 'reactions.added', { reaction: REACTION_WORDS[kind] });

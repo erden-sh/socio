@@ -55,6 +55,17 @@ export function shell(key: string, values?: Words['values']): Words {
     return values === undefined ? { key: `${SHELL}:${key}` } : { key: `${SHELL}:${key}`, values };
 }
 
+/**
+ * The app's Chat surface's namespace: the Chats list, a chat's screen, its composer, message menus,
+ * attachments, turn traces and their failure lines.
+ */
+export const CHAT = 'app.chat';
+
+/** A Chat line: `key` in CHAT. */
+export function chat(key: string, values?: Words['values']): Words {
+    return values === undefined ? { key: `${CHAT}:${key}` } : { key: `${CHAT}:${key}`, values };
+}
+
 /** A `t`, as the hook gives it (or an instance's, in tests). */
 export type Translate = (key: string, options?: Record<string, unknown>) => string;
 

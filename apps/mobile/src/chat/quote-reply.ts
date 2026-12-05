@@ -37,7 +37,7 @@ export {
 export function replyBox(composer: {
     readonly sendTo: string | null;
     readonly roomId: string | null;
-    readonly readOnly: string | null;
+    readonly readOnly: unknown;
 }): string | null {
     if (composer.readOnly !== null) {
         return null;

@@ -1,12 +1,16 @@
 import { type ModelChoice, modelChoiceKey, type ModelOption, type ModelOptions } from '@socio/shared/inference';
 
+import { chat as line, type Line, type Words } from '../i18n/words';
+
 // A chat's model picker (the web's ModelPicker in modules/chat/ModelSelect.tsx;
 // ChatGPT's model picker at the top of a chat): what the chat runs on, and
 // the choices. The choices are the person's
 // (`GET /api/me/inference/options`), read online and kept in the scope's view
 // state so the picker reads offline too; a pick is the chat's `inference`
 // through chat-manage.ts's `setChatModel` (`PATCH /api/conversations/:id`,
-// the web's write). No React Native: tests/chat runs it under Node.
+// the web's write). Its words are keys of `app.chat` (words.ts), said by the
+// screen; models' and groups' names are data. No React Native: tests/chat runs
+// it under Node.
 
 /** Where the person's model choices come from. */
 export const MODEL_OPTIONS_PATH = '/api/me/inference/options';
@@ -14,30 +18,36 @@ export const MODEL_OPTIONS_PATH = '/api/me/inference/options';
 export const MODEL_OPTIONS_KEY = 'chat.model-options';
 /** The value of the inherited choice (the web's INHERIT_MODEL): a model key always holds a colon. */
 export const INHERIT_MODEL = 'inherit';
-export const MODEL_PICKER_LABEL = 'Model for this chat';
-export const MODEL_SHEET_TITLE = 'Model';
-export const NO_LONGER_AVAILABLE = 'No longer available';
-export const MODELS_OFFLINE = 'Connect to see every model you can choose.';
+export const MODEL_PICKER_LABEL = line('model.label');
+export const MODEL_SHEET_TITLE = line('model.title');
+export const NO_LONGER_AVAILABLE = line('model.gone');
+export const MODELS_OFFLINE = line('model.offline');
+/** What a screen reader adds after the choice in use. */
+export const CHOSEN = line('model.chosen');
 
 /** What a chat with no model of its own runs on (the web's inheritedModelLabel). */
-export function inheritedModelLabel(dotDefault: ModelChoice | null | undefined, models: ModelOptions | null): string {
-    const automatic = models?.automatic ?? 'no model available';
+export function inheritedModelLabel(dotDefault: ModelChoice | null | undefined, models: ModelOptions | null): Words {
+    const automatic: Line = models?.automatic ?? line('model.none');
     if (!dotDefault) {
-        return models === null ? 'Automatic' : `Automatic: ${automatic}`;
+        return models === null ? line('model.automatic') : line('model.automatic-named', { model: automatic });
     }
     const key = modelChoiceKey(dotDefault);
     const option = models?.options.find((entry) => entry.key === key);
     if (!option) {
-        return models === null ? 'Socio default' : `Socio default unavailable; automatic: ${automatic}`;
+        return models === null ? line('model.default') : line('model.default-gone', { automatic });
     }
     const label = `${option.group} · ${option.label}`;
     return option.available
-        ? `Socio default: ${label}`
-        : `Socio default ${label} needs a connection; automatic: ${automatic}`;
+        ? line('model.default-named', { model: label })
+        : line('model.default-offline', { model: label, automatic });
 }
 
 /** What the picker shows: the chosen model, else what it inherits (the web's modelChoiceLabel). */
-export function modelChoiceLabel(value: ModelChoice | null | undefined, models: ModelOptions | null, inherit: string) {
+export function modelChoiceLabel(
+    value: ModelChoice | null | undefined,
+    models: ModelOptions | null,
+    inherit: Words,
+): Line {
     if (!value) {
         return inherit;
     }
@@ -48,7 +58,7 @@ export function modelChoiceLabel(value: ModelChoice | null | undefined, models: 
     }
     // Choices not read yet (offline, first time): the model's own name when the choice says it.
     if (models === null) {
-        return value.source === 'byo' ? (value.model ?? value.kind) : 'Chosen model';
+        return value.source === 'byo' ? (value.model ?? value.kind) : line('model.chosen-model');
     }
     return NO_LONGER_AVAILABLE;
 }
@@ -56,24 +66,26 @@ export function modelChoiceLabel(value: ModelChoice | null | undefined, models: 
 export interface ModelRow {
     /** INHERIT_MODEL or the option's key. */
     readonly key: string;
-    readonly label: string;
+    /** Its words: the inherited choice's line, an option's name (with "(not connected)"), a gone one's. */
+    readonly label: Line;
     /** The group it sits under ("ChatGPT", a backend's name); null for the inherited row. */
     readonly group: string | null;
     readonly checked: boolean;
     /** The person can't run on it now (the web's requireAvailable: "not connected"). */
     readonly disabled: boolean;
-    readonly accessibilityLabel: string;
+    /** What a screen reader says: its group, its words and "chosen" when it is, joined by ", ". */
+    readonly accessibilityLabel: readonly Line[];
     /** What a pick sets: null for the inherited choice. */
     readonly choice: ModelChoice | null;
 }
 
 export interface ModelPickerView {
     /** The trigger's words. */
-    readonly label: string;
-    readonly accessibilityLabel: string;
+    readonly label: Line;
+    readonly accessibilityLabel: Words;
     readonly rows: readonly ModelRow[];
     /** Shown when the choices aren't known yet. */
-    readonly note: string | null;
+    readonly note: Words | null;
 }
 
 /** The picker over a chat's choice, its socio's default and the person's choices (null: not read yet). */
@@ -94,7 +106,7 @@ export function modelPickerView(input: {
             group: null,
             checked: current === INHERIT_MODEL,
             disabled: false,
-            accessibilityLabel: `${inherit}${current === INHERIT_MODEL ? ', chosen' : ''}`,
+            accessibilityLabel: [inherit, ...(current === INHERIT_MODEL ? [CHOSEN] : [])],
             choice: null,
         },
     ];
@@ -105,26 +117,26 @@ export function modelPickerView(input: {
             group: null,
             checked: true,
             disabled: true,
-            accessibilityLabel: `${modelChoiceLabel(value, models, inherit)}, chosen`,
+            accessibilityLabel: [modelChoiceLabel(value, models, inherit), CHOSEN],
             choice: value,
         });
     }
     for (const option of options) {
         const off = !option.available;
-        const words = `${option.label}${off ? ' (not connected)' : ''}`;
+        const words: Line = off ? line('model.not-connected', { model: option.label }) : option.label;
         rows.push({
             key: option.key,
             label: words,
             group: option.group,
             checked: option.key === current,
             disabled: off,
-            accessibilityLabel: `${option.group}, ${words}${option.key === current ? ', chosen' : ''}`,
+            accessibilityLabel: [option.group, words, ...(option.key === current ? [CHOSEN] : [])],
             choice: option.choice,
         });
     }
     return {
         label,
-        accessibilityLabel: `${MODEL_PICKER_LABEL}: ${label}`,
+        accessibilityLabel: line('model.trigger-label', { model: label }),
         rows,
         note: models === null ? MODELS_OFFLINE : null,
     };
@@ -166,16 +178,16 @@ export function keptModelOptions(text: string | null): ModelOptions | null {
 }
 
 /** The trigger's hint while it can open the sheet. */
-export const MODEL_PICKER_HINT = 'Chooses the model this chat runs on';
+export const MODEL_PICKER_HINT = line('model.hint');
 /** Its hint while a reply is still being written (the web disables the picker then). */
-export const MODEL_PICKER_RUNNING_HINT = 'You can change the model once the reply is done';
+export const MODEL_PICKER_RUNNING_HINT = line('model.hint-running');
 
 export interface ModelTrigger {
     /** Can't open the sheet: a new chat not created yet, or a reply still being written. */
     readonly disabled: boolean;
     /** The chevron that says it opens: not on a new chat, which never can. */
     readonly chevron: boolean;
-    readonly hint: string | undefined;
+    readonly hint: Words | undefined;
 }
 
 /**

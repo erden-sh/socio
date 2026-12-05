@@ -11,18 +11,21 @@ import {
     CAMERA_DENIED,
     failedTileAction,
     type MessageFile,
-    PICK_CAMERA,
+    OPEN_SETTINGS,
     PICK_FAILED,
-    PICK_FILES,
-    PICK_PHOTOS,
+    PICK_LINES,
     PICK_TONES,
     type PickSource,
     pasteImages,
+    removeLabel,
     TRAY_TILE,
     type TrayItem,
     trayItems,
     viewerImages,
 } from '../chat/attachment-tray';
+import { ACTIONS } from '../chat/long-press';
+import { useSay } from '../i18n/use-t';
+import { chat as line, type Words } from '../i18n/words';
 import { useWorkspaceScope } from '../live';
 import { mediaFileAction } from '../navigation/tabs';
 import { useAttachmentPicture } from '../platform/image-cache';
@@ -49,11 +52,14 @@ import { Squircle } from '../ui/squircle';
 //   download the file in the browser, as the web's do (CB-413).
 
 const PICK_ICONS = { photos: 'image', camera: 'camera', files: 'paperclip' } as const;
-const PICK_LABELS: Readonly<Record<PickSource, string>> = {
-    photos: PICK_PHOTOS,
-    camera: PICK_CAMERA,
-    files: PICK_FILES,
-};
+const PICK_LABELS = PICK_LINES;
+const UPLOADING = line('attach.uploading');
+const ATTACHMENTS = line('attach.attachments');
+const OPENS_IN_MEDIA = line('attach.opens-in-media');
+/** A tile's badge for a file with no extension. */
+const FILE_BADGE = line('attach.file-badge');
+/** "View photo.jpg": a picture that opens the viewer. */
+export const viewLabel = (name: string) => line('attach.view', { name });
 const PICK_ORDER: readonly PickSource[] = ['photos', 'camera', 'files'];
 
 const EMPTY: readonly Attachment[] = [];
@@ -61,7 +67,7 @@ const EMPTY: readonly Attachment[] = [];
 export interface Tray {
     readonly items: readonly TrayItem[];
     /** The line over the box: what a pick couldn't attach, or why the picker didn't open. */
-    readonly notice: string | null;
+    readonly notice: Words | null;
     readonly busy: boolean;
     add(source: PickSource): void;
     /** Images pasted into the box: expo-paste-input's files (CB-358). */
@@ -85,7 +91,8 @@ export function useTray(
     const [store] = useState(() => trayStore(attachments));
     const files = useSyncExternalStore(store.subscribe, () => store.get(scope));
     const items = trayItems(files);
-    const [notice, setNotice] = useState<string | null>(null);
+    const say = useSay();
+    const [notice, setNotice] = useState<Words | null>(null);
     const [busy, setBusy] = useState(false);
     const add = (source: PickSource) => {
         if (scope === null || busy) {
@@ -102,9 +109,9 @@ export function useTray(
             }
             const picked = await pick(source, room);
             if (picked.kind === 'denied') {
-                Alert.alert(CAMERA_DENIED, undefined, [
-                    { text: 'Cancel', style: 'cancel' },
-                    { text: 'Open Settings', onPress: () => void Linking.openSettings() },
+                Alert.alert(say(CAMERA_DENIED), undefined, [
+                    { text: say(ACTIONS.cancel), style: 'cancel' },
+                    { text: say(OPEN_SETTINGS), onPress: () => void Linking.openSettings() },
                 ]);
                 return;
             }
@@ -210,11 +217,12 @@ function trayStore(attachments: Pick<Attachments, 'list' | 'subscribe'>) {
 
 /** The composer's "+": opens and closes the attach menu. */
 export function AttachButton({ open, onPress, disabled }: { open: boolean; onPress: () => void; disabled: boolean }) {
+    const say = useSay();
     return (
         <Pressable
             testID="composer-attach"
             accessibilityRole="button"
-            accessibilityLabel={ATTACH_LABEL}
+            accessibilityLabel={say(ATTACH_LABEL)}
             accessibilityState={{ expanded: open, disabled }}
             disabled={disabled}
             onPress={onPress}
@@ -236,6 +244,7 @@ export function AttachMenu({
     testID?: string;
 }) {
     const tones = theme[useScheme()].tones;
+    const say = useSay();
     return (
         <View className="flex-row gap-2" testID={`${testID}-menu`}>
             {PICK_ORDER.map((source) => {
@@ -245,7 +254,7 @@ export function AttachMenu({
                         key={source}
                         testID={`${testID}-${source}`}
                         accessibilityRole="button"
-                        accessibilityLabel={PICK_LABELS[source]}
+                        accessibilityLabel={say(PICK_LABELS[source])}
                         onPress={() => onPick(source)}
                         className="min-h-11 flex-1 flex-row items-center justify-center gap-2 rounded-xl px-3 py-2 active:opacity-70"
                         style={{ backgroundColor: tone.tint }}
@@ -257,7 +266,7 @@ export function AttachMenu({
                             color={{ value: tone.foreground }}
                         />
                         <Text weight="medium" style={{ color: tone.foreground }}>
-                            {PICK_LABELS[source]}
+                            {say(PICK_LABELS[source])}
                         </Text>
                     </Pressable>
                 );
@@ -305,11 +314,12 @@ function TrayTile(props: { item: TrayItem; onRemove: () => void; onRetry: () => 
     const { item } = props;
     const tone = theme[useScheme()].tones[item.tone];
     const failed = failedTileAction(item);
+    const say = useSay();
     return (
         <View style={{ width: TRAY_TILE, height: TRAY_TILE }} testID={`composer-tray-${item.id}`}>
             <Pressable
                 accessibilityRole={item.picture === null ? 'text' : 'imagebutton'}
-                accessibilityLabel={item.label}
+                accessibilityLabel={say(item.label)}
                 disabled={item.picture === null}
                 onPress={props.onOpen}
                 className="flex-1 overflow-hidden rounded-2xl"
@@ -319,7 +329,7 @@ function TrayTile(props: { item: TrayItem; onRemove: () => void; onRetry: () => 
                     <View className="flex-1 items-center justify-center gap-1 p-2">
                         <TileGlyph text={item.kind === 'text'} size={22} color={tone.foreground} />
                         <Text variant="footnote" weight="medium" numberOfLines={1} style={{ color: tone.foreground }}>
-                            {item.extension || 'FILE'}
+                            {item.extension || say(FILE_BADGE)}
                         </Text>
                     </View>
                 ) : (
@@ -336,13 +346,13 @@ function TrayTile(props: { item: TrayItem; onRemove: () => void; onRetry: () => 
                     <Pressable
                         testID={`composer-tray-${item.id}-${failed.action}`}
                         accessibilityRole="button"
-                        accessibilityLabel={failed.accessibilityLabel}
+                        accessibilityLabel={say(failed.accessibilityLabel)}
                         onPress={failed.action === 'retry' ? props.onRetry : props.onRemove}
                         className="absolute inset-0 items-center justify-center gap-1 bg-black/55 p-1"
                     >
                         {failed.action === 'retry' ? <AppSymbol name="rotate-cw" size={16} color="white" /> : null}
                         <Text variant="footnote" weight="medium" numberOfLines={2} className="text-center text-white">
-                            {failed.label}
+                            {say(failed.label)}
                         </Text>
                     </Pressable>
                 )}
@@ -350,7 +360,7 @@ function TrayTile(props: { item: TrayItem; onRemove: () => void; onRetry: () => 
             <Pressable
                 testID={`composer-tray-${item.id}-remove`}
                 accessibilityRole="button"
-                accessibilityLabel={`Remove ${item.name}`}
+                accessibilityLabel={say(removeLabel(item.name))}
                 onPress={props.onRemove}
                 hitSlop={8}
                 className="absolute -top-1.5 -right-1.5 size-6 items-center justify-center rounded-full border-2 border-card bg-foreground"
@@ -364,6 +374,7 @@ function TrayTile(props: { item: TrayItem; onRemove: () => void; onRetry: () => 
 /** A thin bar sliding along a tile's bottom while it uploads; still under Reduce Motion. */
 function IndeterminateBar() {
     const reduceMotion = useReducedMotion();
+    const say = useSay();
     const [offset] = useState(() => new Animated.Value(0));
     useEffect(() => {
         if (reduceMotion) {
@@ -378,7 +389,7 @@ function IndeterminateBar() {
     const width = TRAY_TILE * 0.4;
     return (
         <View
-            accessibilityLabel="Uploading"
+            accessibilityLabel={say(UPLOADING)}
             className="absolute right-2 bottom-2 left-2 h-1 overflow-hidden rounded-full bg-black/25"
         >
             <Animated.View
@@ -405,6 +416,7 @@ const BUBBLE_PICTURE = 148;
 /** A message's files in its bubble: pictures that open the viewer, then chips. */
 export function MessageAttachments({ files, testID }: { files: readonly MessageFile[]; testID: string }) {
     const navigation = useNavigation();
+    const say = useSay();
     if (files.length === 0) {
         return null;
     }
@@ -413,7 +425,7 @@ export function MessageAttachments({ files, testID }: { files: readonly MessageF
         <View
             className="flex-row flex-wrap items-end justify-end gap-2"
             testID={testID}
-            accessibilityLabel="Attachments"
+            accessibilityLabel={say(ATTACHMENTS)}
         >
             {files.map((file) =>
                 file.picture ? (
@@ -441,6 +453,7 @@ export function MessageAttachments({ files, testID }: { files: readonly MessageF
 function BubblePicture({ file, onOpen }: { file: MessageFile; onOpen: () => void }) {
     const picture = useAttachmentPicture(file.id, file.local);
     const muted = theme[useScheme()].tones.slate;
+    const say = useSay();
     if (picture.state === 'gone') {
         return <FileChip file={file} removed />;
     }
@@ -448,7 +461,7 @@ function BubblePicture({ file, onOpen }: { file: MessageFile; onOpen: () => void
         <Pressable
             testID={`chat-picture-${file.id}`}
             accessibilityRole="imagebutton"
-            accessibilityLabel={`View ${file.name}`}
+            accessibilityLabel={say(viewLabel(file.name))}
             onPress={onOpen}
             disabled={picture.state !== 'ready'}
             className="overflow-hidden rounded-2xl"
@@ -480,13 +493,14 @@ function FileChip({ file, removed = false }: { file: MessageFile; removed?: bool
     const info = useAttachmentInfo(removed || file.local !== null ? null : file.id);
     const view = fileChipView(file, info, removed);
     const navigation = useNavigation();
+    const say = useSay();
     const opens = view.opens;
     return (
         <Pressable
             testID={`chat-file-${file.id}`}
             accessibilityRole={opens === null ? 'text' : 'button'}
-            accessibilityLabel={view.accessibilityLabel}
-            accessibilityHint={opens === null ? undefined : 'Opens the file in Media'}
+            accessibilityLabel={say(view.accessibilityLabel)}
+            accessibilityHint={opens === null ? undefined : say(OPENS_IN_MEDIA)}
             disabled={opens === null}
             onPress={() => {
                 // The file's page in Media, in this tab, over the chat: Back returns to it (CB-558).
@@ -508,7 +522,7 @@ function FileChip({ file, removed = false }: { file: MessageFile; removed?: bool
                     {file.name}
                 </Text>
                 <Text variant="footnote" tone="muted">
-                    {view.note}
+                    {say(view.note)}
                 </Text>
             </View>
             {opens === null ? null : <AppSymbol name="chevron-right" size={14} color="muted-foreground" />}
@@ -566,6 +580,7 @@ export function CardPicture({ image, testID }: { image: { id: string; name: stri
     const navigation = useNavigation();
     const picture = useAttachmentPicture(image.id);
     const muted = theme[useScheme()].tones.slate;
+    const say = useSay();
     if (picture.state === 'gone') {
         return null;
     }
@@ -573,7 +588,7 @@ export function CardPicture({ image, testID }: { image: { id: string; name: stri
         <Pressable
             testID={testID}
             accessibilityRole="imagebutton"
-            accessibilityLabel={`View ${image.name}`}
+            accessibilityLabel={say(viewLabel(image.name))}
             disabled={picture.state !== 'ready'}
             onPress={() => navigation.navigate('AttachmentViewer', { images: [{ ...image, local: null }], index: 0 })}
             className="aspect-video items-center justify-center self-stretch overflow-hidden rounded-lg"

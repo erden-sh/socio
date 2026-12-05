@@ -4,6 +4,7 @@ import type { AttachmentKind } from '@socio/shared/media-types';
 import { attachmentRefs } from '@socio/shared/media/refs';
 import { formatSize } from '@socio/shared/text/format-size';
 
+import { chat as line, type Line, type Words } from '../i18n/words';
 import type { AddProblem, Attachment, AttachmentFailure, MediaLimits, PickedFile } from '../sync/attachments';
 import type { ToneName } from '../theme/theme';
 
@@ -22,6 +23,8 @@ import type { ToneName } from '../theme/theme';
 // - **A message's files** in the transcript: its AG-UI `binary` parts (by
 //   the server's id), pictures as thumbnails through the image cache, the
 //   rest as chips. A pending bubble shows its row's files from their copies.
+// - **Words** are keys of `app.chat` (words.ts), sizes through Intl
+//   (`{{size, bytes}}`); a file's name is data.
 
 /** The model's image types (the server's MODEL_IMAGE_TYPES): only these show as pictures. */
 export const PICTURE_TYPES: ReadonlySet<string> = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
@@ -29,14 +32,24 @@ export const PICTURE_TYPES: ReadonlySet<string> = new Set(['image/png', 'image/j
 /** A tile's side in the tray, in points (T3 Code's 72). */
 export const TRAY_TILE = 72;
 
-export const ATTACH_LABEL = 'Add attachment';
+export const ATTACH_LABEL = line('attach.add');
+/** The pickers' names in English for a dataset's import (dataset-pickers.tsx) until its wave; the attach menu says `PICK_LINES`. */
+// TODO(i18n wave datasets): drop PICK_PHOTOS, PICK_CAMERA and PICK_FILES once dataset-pickers.tsx says PICK_LINES.
 export const PICK_PHOTOS = 'Photos';
 export const PICK_CAMERA = 'Camera';
 export const PICK_FILES = 'Files';
-export const CAMERA_DENIED = 'Socio can’t use the camera. Allow it in Settings to take a photo.';
-export const PICK_FAILED = 'That didn’t open. Try again.';
+export const CAMERA_DENIED = line('attach.camera-denied');
+export const OPEN_SETTINGS = line('attach.open-settings');
+export const PICK_FAILED = line('attach.pick-failed');
 
 export type PickSource = 'photos' | 'camera' | 'files';
+
+/** The attach menu's choices. */
+export const PICK_LINES: Readonly<Record<PickSource, Words>> = {
+    photos: line('attach.photos'),
+    camera: line('attach.camera'),
+    files: line('attach.files'),
+};
 
 /** Each picker's tone in the attach menu: the owner likes color (sky, violet, amber). */
 export const PICK_TONES: Readonly<Record<PickSource, ToneName>> = { photos: 'sky', camera: 'violet', files: 'amber' };
@@ -56,11 +69,11 @@ export interface TrayItem {
     readonly uploading: boolean;
     readonly failed: boolean;
     /** Why it failed, in plain words, or null. */
-    readonly problem: string | null;
+    readonly problem: Words | null;
     /** Retry: a failed upload whose copy is still there. */
     readonly retry: boolean;
     /** What a screen reader says for the tile. */
-    readonly label: string;
+    readonly label: Words;
 }
 
 /** A path or URI as `file://`. */
@@ -72,15 +85,16 @@ export function extensionLabel(name: string): string {
     return match ? match[1]!.toUpperCase() : '';
 }
 
-const FAILURE_COPY: Readonly<Record<AttachmentFailure, string>> = {
-    'too-large': 'Too large to attach',
-    type: 'Socio can’t take this kind of file',
-    refused: 'Didn’t upload',
-    'bad-answer': 'Didn’t upload',
-    missing: 'The file is gone from this phone',
+/** Why an upload failed, by its code: never the server's words. */
+export const FAILURE_COPY: Readonly<Record<AttachmentFailure, Words>> = {
+    'too-large': line('attach.failure.too-large'),
+    type: line('attach.failure.type'),
+    refused: line('attach.failure.refused'),
+    'bad-answer': line('attach.failure.refused'),
+    missing: line('attach.failure.missing'),
 };
 
-export function failureCopy(error: AttachmentFailure | null): string {
+export function failureCopy(error: AttachmentFailure | null): Words {
     return error === null ? FAILURE_COPY.refused : (FAILURE_COPY[error] ?? FAILURE_COPY.refused);
 }
 
@@ -100,7 +114,11 @@ export function trayItems(files: readonly Attachment[]): TrayItem[] {
             failed,
             problem,
             retry: failed && file.error !== 'missing',
-            label: `${file.name}, ${formatSize(file.bytes)}${uploading ? ', uploading' : failed ? `, ${problem}` : ''}`,
+            label: uploading
+                ? line('attach.tile-uploading', { name: file.name, size: formatSize(file.bytes) })
+                : problem !== null
+                  ? line('attach.tile-failed', { name: file.name, size: formatSize(file.bytes), problem })
+                  : line('attach.tile', { name: file.name, size: formatSize(file.bytes) }),
         };
     });
 }
@@ -111,40 +129,52 @@ export function trayItems(files: readonly Attachment[]): TrayItem[] {
  */
 export function failedTileAction(
     item: Pick<TrayItem, 'failed' | 'retry' | 'name' | 'problem'>,
-): { readonly action: 'retry' | 'remove'; readonly label: string; readonly accessibilityLabel: string } | null {
+): { readonly action: 'retry' | 'remove'; readonly label: Words; readonly accessibilityLabel: Words } | null {
     if (!item.failed) {
         return null;
     }
     return item.retry
-        ? { action: 'retry', label: 'Retry', accessibilityLabel: `Retry uploading ${item.name}` }
+        ? { action: 'retry', label: RETRY, accessibilityLabel: line('attach.retry-label', { name: item.name }) }
         : {
               action: 'remove',
-              label: 'Remove',
-              accessibilityLabel: `Remove ${item.name}${item.problem === null ? '' : `. ${item.problem}`}`,
+              label: REMOVE,
+              accessibilityLabel:
+                  item.problem === null
+                      ? removeLabel(item.name)
+                      : line('attach.remove-problem', { name: item.name, problem: item.problem }),
           };
 }
+
+export const RETRY = line('attach.retry');
+export const REMOVE = line('attach.remove');
+/** "Remove report.pdf". */
+export const removeLabel = (name: string) => line('attach.remove-label', { name });
 
 /** The line over the box for files the tray didn't take, or null. */
 export function addProblemsLine(
     problems: readonly AddProblem[],
     limits: Pick<MediaLimits, 'fileMaxBytes' | 'perMessage'>,
-): string | null {
+): Words | null {
     if (problems.length === 0) {
         return null;
     }
     const first = problems[0]!;
-    const more = problems.length > 1 ? ` (and ${problems.length - 1} more)` : '';
+    // "report.pdf", or "report.pdf (and 2 more)".
+    const name: Line =
+        problems.length > 1
+            ? line('attach.problem.and-more', { name: first.name, count: problems.length - 1 })
+            : first.name;
     switch (first.reason) {
         case 'too-large':
-            return `${first.name}${more} is over ${formatSize(limits.fileMaxBytes)}, too large to attach.`;
+            return line('attach.problem.too-large', { name, size: formatSize(limits.fileMaxBytes) });
         case 'too-many':
-            return `A message takes at most ${limits.perMessage} files.`;
+            return line('attach.problem.too-many', { count: limits.perMessage });
         case 'empty':
-            return `${first.name}${more} is empty.`;
+            return line('attach.problem.empty', { name });
         case 'read-only':
-            return 'Update Socio to attach files.';
+            return line('attach.problem.read-only');
         default:
-            return `${first.name}${more} couldn’t be attached. Try again.`;
+            return line('attach.problem.failed', { name });
     }
 }
 
@@ -231,7 +261,7 @@ export async function pickedImages(
     return picked;
 }
 
-export const PASTE_FAILED = 'That image didn’t paste. Try again.';
+export const PASTE_FAILED = line('attach.paste-failed');
 
 /** What `pasteImages` needs of the tray and the phone (bound in screens/attachments.tsx). */
 export interface PasteTarget {
@@ -256,7 +286,7 @@ export interface PasteTarget {
  * and `clearPickerCache` doesn't reach the module's folders. Returns the line
  * over the box, or null.
  */
-export async function pasteImages(uris: readonly string[], target: PasteTarget, now: Date): Promise<string | null> {
+export async function pasteImages(uris: readonly string[], target: PasteTarget, now: Date): Promise<Words | null> {
     try {
         const limits = await target.limits();
         const room = limits.perMessage - target.count();

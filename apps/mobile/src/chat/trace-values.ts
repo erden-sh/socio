@@ -1,18 +1,21 @@
-import { formatNumber } from '@socio/shared/locale';
+import { chat as line, type Line } from '../i18n/words';
 
 // What a tool took and gave, readable (Advanced mode): the web's
 // StepDetails rules (CB-72) as entries a screen draws, never a wall of JSON.
 // Short fields are name and value rows; code, long text and nested objects
-// are blocks; lists of found things are one line each. No React Native here.
+// are blocks; lists of found things are one line each. A field's name comes from
+// the tool's own key ("Exit code" from `exitCode`) and stays as the tool has it;
+// the app's own words ("Item 3", "Binary data, 2 kB", "Result") are keys of
+// `app.chat` (words.ts). No React Native here.
 
 export type ValueEntry =
-    | { readonly kind: 'row'; readonly name: string; readonly value: string }
+    | { readonly kind: 'row'; readonly name: string; readonly value: Line }
     | { readonly kind: 'text'; readonly text: string }
-    | { readonly kind: 'code'; readonly label: string; readonly text: string; readonly tone?: 'error' }
+    | { readonly kind: 'code'; readonly label: Line; readonly text: string; readonly tone?: 'error' }
     | {
           readonly kind: 'items';
-          readonly label: string;
-          readonly items: readonly { readonly title: string; readonly meta: string; readonly excerpt?: string }[];
+          readonly label: Line;
+          readonly items: readonly { readonly title: Line; readonly meta: string; readonly excerpt?: string }[];
           /** Items past the first `LIST_ITEMS`. */
           readonly more: number;
       };
@@ -53,12 +56,16 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const isBlock = (text: string) => text.includes('\n') || text.length > 160;
 /** Base64 or similar: a screenshot, a file's bytes. */
 const isBinary = (text: string) => text.length > 1_000 && /^[A-Za-z0-9+/=\s]+$/.test(text.slice(0, 2_000));
-const kilobytes = (text: string) => `${formatNumber(Math.max(1, Math.round((text.length * 3) / 4 / 1024)))} KB`;
+/** Base64's bytes, about three for every four characters, in whole KB as the web's trace counts them. */
+const binaryLine = (text: string) =>
+    line('trace.values.binary', { kb: Math.max(1, Math.round((text.length * 3) / 4 / 1024)) });
+/** A result's block, when it stands alone. */
+export const RESULT = line('trace.values.result');
 const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 /** Search excerpts mark matches in Markdown bold. */
 const plain = (text: string) => text.replace(/\*\*/g, '');
 
-function items(label: string, list: readonly Record<string, unknown>[]): ValueEntry {
+function items(label: Line, list: readonly Record<string, unknown>[]): ValueEntry {
     return {
         kind: 'items',
         label,
@@ -85,7 +92,7 @@ function items(label: string, list: readonly Record<string, unknown>[]): ValueEn
                 .filter((part) => part !== undefined && part !== '')
                 .join(' ');
             return {
-                title: clip(title || `Item ${index + 1}`, 120),
+                title: title === '' ? line('trace.values.item', { number: index + 1 }) : clip(title, 120),
                 meta,
                 ...(excerptKey ? { excerpt: clip(plain(String(item[excerptKey])), 200) } : {}),
             };
@@ -104,7 +111,7 @@ function fields(record: Record<string, unknown>): ValueEntry[] {
         const name = fieldName(key);
         if (typeof value === 'string') {
             if (isBinary(value)) {
-                rows.push({ kind: 'row', name, value: `Binary data, ${kilobytes(value)}` });
+                rows.push({ kind: 'row', name, value: binaryLine(value) });
             } else if (CODE_FIELDS.has(key) || isBlock(value)) {
                 blocks.push({ kind: 'code', label: name, text: value, ...(key === 'stderr' ? { tone: 'error' } : {}) });
             } else {
@@ -129,7 +136,7 @@ function fields(record: Record<string, unknown>): ValueEntry[] {
 }
 
 /** Any value a tool took or gave, as entries; `label` names a block that stands alone. */
-export function valueEntries(value: unknown, label: string): ValueEntry[] {
+export function valueEntries(value: unknown, label: Line): ValueEntry[] {
     if (typeof value === 'string') {
         return isBlock(value) ? [{ kind: 'code', label, text: value }] : [{ kind: 'text', text: value }];
     }
@@ -150,7 +157,7 @@ export function resultEntries(text: string): ValueEntry[] {
     } catch {
         // Plain text.
     }
-    return valueEntries(value, 'Result');
+    return valueEntries(value, RESULT);
 }
 
 /** A result's text to copy: pretty JSON when it is JSON. */

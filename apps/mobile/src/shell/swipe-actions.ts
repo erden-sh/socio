@@ -1,3 +1,4 @@
+import { chat as line, type Words } from '../i18n/words';
 import type { ColorToken } from '../theme/theme';
 
 // Swipe actions on rows, under Node: which actions a row has, their
@@ -10,7 +11,8 @@ import type { ColorToken } from '../theme/theme';
 //   the room screen's own read mark;
 // - nothing on the Board's rows: a status change has six targets and is an
 //   admin's alone, so no one swipe means it (the issue's fields set it).
-// No pin: the app has none.
+// No pin: the app has none. Each action's word is a key of `app.chat`
+// (words.ts), said by the row's pane and its accessibility action.
 
 export type SwipeEdge = 'trailing' | 'leading';
 export type SwipeTone = 'primary' | 'destructive' | 'neutral';
@@ -18,14 +20,14 @@ export type SwipeTone = 'primary' | 'destructive' | 'neutral';
 export interface SwipeActionView {
     /** Its accessibility action's name, the long-press menu's (`archive`, `delete`, `read`). */
     readonly name: string;
-    readonly label: string;
+    readonly label: Words;
     readonly tone: SwipeTone;
     readonly testID?: string;
 }
 
-export const SWIPE_ARCHIVE: SwipeActionView = { name: 'archive', label: 'Archive', tone: 'primary' };
-export const SWIPE_DELETE: SwipeActionView = { name: 'delete', label: 'Delete', tone: 'destructive' };
-export const SWIPE_READ: SwipeActionView = { name: 'read', label: 'Mark read', tone: 'primary' };
+export const SWIPE_ARCHIVE: SwipeActionView = { name: 'archive', label: line('swipe.archive'), tone: 'primary' };
+export const SWIPE_DELETE: SwipeActionView = { name: 'delete', label: line('swipe.delete'), tone: 'destructive' };
+export const SWIPE_READ: SwipeActionView = { name: 'read', label: line('swipe.read'), tone: 'primary' };
 
 /** A row's actions toward each edge: the primary nearest the edge (last of `trailing`, first of `leading`). */
 export function chatSwipeActions(row: { readonly room: boolean; readonly unread: number | null }): {

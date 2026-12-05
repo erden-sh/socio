@@ -21,6 +21,7 @@ import {
     tooLong,
 } from '../chat/room-composer';
 import type { RoomContext } from '../chat/room-transcript';
+import type { Line } from '../i18n/words';
 import { useSyncStatus, useWorkspaceScope } from '../live';
 import { createRunClient } from '../net/run-client';
 import { randomId } from '../platform/crypto';
@@ -63,7 +64,7 @@ export function RoomComposer(props: {
     const quoted = useQuotedDraft(draft);
     const tray = useTray(box);
     const [busy, setBusy] = useState(false);
-    const [notice, setNotice] = useState<string | null>(null);
+    const [notice, setNotice] = useState<Line | null>(null);
     const [caret, setCaret] = useState<number | null>(null);
     const [selection, setSelection] = useState<{ start: number; end: number } | null>(null);
     const [dismissed, setDismissed] = useState<number | null>(null);
