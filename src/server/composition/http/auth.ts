@@ -10,6 +10,7 @@ import { transaction } from '@socio/data/open';
 import type { AppEnv } from '@socio/foundation/http/app-env';
 import { reportFailure, safeFailure } from '@socio/foundation/observability/failures';
 import { brandingInForce } from '@socio/foundation/settings/branding';
+import { scopeFlagOn } from '@socio/shared/agents/scopes';
 import {
     appPolicyFromEnv,
     appPolicyInForce,
@@ -31,6 +32,7 @@ import { ownerNotice } from '../../auth/owner-notice.js';
 import { requestUserResolver } from '../../auth/request-user.js';
 import { backupDirFromEnv } from '../../backup/backup-service.js';
 import { SocialVerification } from '../../cloud/contract.js';
+import { Flags } from '../../flags/contract.js';
 import { telegramThreadOwnership } from '../../integrations/infra/sqlite/ownership.js';
 import { evidenceOwnership } from '../../learning/infra/sqlite/ownership.js';
 import type { AppEdge } from '../../main.js';
@@ -89,6 +91,9 @@ export function wireAccounts(auth: AuthSetup, edge: AppEdge) {
             data: Context.get(services, LegacyData),
         }),
     );
+    // A connected agent's scope behind a flag is granted only while the flag is on for the person (CB-452).
+    const flags = Context.get(services, Flags);
+    auth.provider.useScopeGate?.((scope, userId) => scopeFlagOn(scope, (flag) => flags.enabled(flag, userId)));
     // Data API tokens check their maker against the people who may sign in
     // now, with their effective role, not the workspace's last record of it.
     Context.get(services, LegacyData).useActiveUsers(() => auth.provider.users());

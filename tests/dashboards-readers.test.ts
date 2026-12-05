@@ -83,10 +83,7 @@ async function fixture() {
             socioReads: (threadId, spaceId, dotId) =>
                 reads.space && threadId === 't1' && spaceId === dot.spaceId && dotId === dot.id,
         },
-        specs: {
-            validate: (reader, body) => specs.validate(reader, body),
-            run: async (reader, body, surface, at, exact) => specs.run(reader, body, surface, at, exact),
-        },
+        specs,
         workspaceTimeZone: () => 'UTC',
     });
     return { service, data, dot, socio, granted, ungranted, reads, spaceId: dot.spaceId! };

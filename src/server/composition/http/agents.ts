@@ -8,10 +8,12 @@ import type { AppEnv } from '@socio/foundation/http/app-env';
 import { AgentTokens } from '../../agents/contract.js';
 import { type AgentMcpSources, mcpRoutes } from '../../agents/mcp.js';
 import { agentGrantRoutes } from '../../agents/routes.js';
+import { dashboardDataReads } from '../../dashboards/module.js';
+import { Flags } from '../../flags/contract.js';
 import { SqliteBoardService } from '../../issues/layer.js';
 import type { AppEdge } from '../../main.js';
 import { LegacyAgentGrants } from '../agents.js';
-import { LegacyWorkspace } from '../base.js';
+import { LegacyModuleContext, LegacyWorkspace } from '../base.js';
 import { LegacyPlugins } from '../plugins.js';
 import { Ports } from '../ports.js';
 import { LegacyServiceAccounts } from '../service-accounts.js';
@@ -27,11 +29,15 @@ import { LegacyServiceAccounts } from '../service-accounts.js';
 export function mountAgentMcp(app: Hono<AppEnv>, edge: AppEdge, origin: string | string[] | undefined) {
     const { services } = edge;
     const ports = Context.get(services, Ports);
+    const context = Context.get(services, LegacyModuleContext);
     const sources: AgentMcpSources = {
         workspace: Context.get(services, LegacyWorkspace),
         board: Context.get(services, SqliteBoardService),
         plugins: Context.get(services, LegacyPlugins),
         serviceAccounts: Context.get(services, LegacyServiceAccounts),
+        flags: Context.get(services, Flags),
+        // The read-only data tools (`data:read`, CB-452): datasets and dashboards as the person.
+        data: dashboardDataReads(context),
         get agentTokens() {
             return Context.get(services, AgentTokens);
         },
