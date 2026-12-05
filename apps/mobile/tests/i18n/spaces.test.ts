@@ -157,6 +157,7 @@ const VALUES: Record<string, string | number> = {
     socio: 'Mingo',
     chat: 'Planning',
     max: 80,
+    version: '0.2.9',
     count: 2,
 };
 

@@ -1,6 +1,7 @@
 import { leaseWipeAt } from '../data/lease';
 import type { StagedLogo } from '../data/logo';
 import type { WorkspaceRow } from '../data/registry';
+import { shell } from '../i18n/words';
 
 // The session states' words and the sign-in they lead to. No React Native, so
 // tests/shell runs it under Node:
@@ -14,9 +15,14 @@ import type { WorkspaceRow } from '../data/registry';
 //   and unlocks; the logo stays the one on the phone, and the sign-in methods
 //   aren't known offline, so "Forgot password?" doesn't show.
 
-export const EXPIRED_BANNER = 'Sign in again to send and get new messages.';
-export const UPDATE_BANNER =
-    'This workspace needs a server update before you can send from the app. You can still read everything.';
+/** The Expired banner (StatusBanners), as an `app.shell` key, and its button. */
+export const EXPIRED_LINE = shell('banners.expired');
+export const SIGN_IN_LINE = shell('banners.sign-in');
+/** The update banner while the minimum-version gate is closed. */
+export const UPDATE_NEEDED_LINE = shell('banners.update-needed');
+/** The banner while the server is away (the scheduler's status). */
+export const RECONNECTING_LINE = shell('banners.reconnecting');
+// TODO(i18n wave lock): drop this English twin once the lock screen says SIGN_IN_LINE.
 export const SIGN_IN_AGAIN = 'Sign in';
 
 type Row = Pick<WorkspaceRow, 'origin' | 'name'>;

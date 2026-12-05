@@ -1,5 +1,6 @@
 import { MODULE_IDS, type ModuleId } from '@socio/shared/modules';
 
+import { moduleName, type Words } from '../i18n/words';
 import type { ToneName } from '../theme/theme';
 
 // The web's modules as the app names and draws them: each client module's
@@ -10,6 +11,12 @@ import type { ToneName } from '../theme/theme';
 // when this table drifts from them, or names an icon lucide-react-native
 // doesn't have. The icons' components are in src/screens/module-icons.ts; no
 // React Native here.
+//
+// The table's English is the web's own words, which the screens still say where no wave has moved
+// them to keys yet. TODO(i18n wave module pages): drop `title`, `memberTitle` and `navLabel` as
+// words once every screen says `moduleLine` (the activity, approvals, memories, media, learning,
+// runs and schedules pages still say `title`). The keys are the web's `modules` namespace, so a
+// feature is called the same on the web and on the phone.
 
 /** A lucide icon, by its export's name (`ListTodo`). */
 export type ModuleIconName =
@@ -91,3 +98,14 @@ export const moduleTitle = (entry: ModuleEntry, admin: boolean) =>
 
 /** Its label in the navigation. */
 export const moduleNavLabel = (entry: ModuleEntry, admin: boolean) => entry.navLabel ?? moduleTitle(entry, admin);
+
+/** Its title, as a line: the web's `modules` namespace keys a module by its id (`modules:title.<id>`). */
+export const moduleTitleLine = (entry: ModuleEntry): Words => moduleName(`title.${entry.id}`);
+
+/** What a person sees it called, as a line: its member title for members (`modules:member-title.<id>`), else its title. */
+export const moduleLine = (entry: ModuleEntry, admin: boolean): Words =>
+    !admin && entry.memberTitle !== undefined ? moduleName(`member-title.${entry.id}`) : moduleTitleLine(entry);
+
+/** Its label in the navigation, as a line (`modules:nav.<id>` where it has one). */
+export const moduleNavLine = (entry: ModuleEntry, admin: boolean): Words =>
+    entry.navLabel === undefined ? moduleLine(entry, admin) : moduleName(`nav.${entry.id}`);

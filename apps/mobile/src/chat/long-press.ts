@@ -74,6 +74,7 @@ export const ACTIONS = {
     discard: shell('actions.discard'),
     copy: shell('actions.copy'),
     ok: shell('actions.ok'),
+    notNow: shell('actions.not-now'),
 } as const;
 
 /** A reply's button that opens its menu (its links stay reachable one by one). */

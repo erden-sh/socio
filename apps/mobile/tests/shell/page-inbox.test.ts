@@ -21,7 +21,7 @@ import {
     pageConflictLane,
     pageLane,
 } from '../../src/sync/page-save';
-import { en, enLabel } from '../helpers/words';
+import { en, enLabel, enView } from '../helpers/words';
 
 // Page conflicts in the Inbox, the library's badges and the Unsent list's
 // words for page writes, under Node.
@@ -59,7 +59,7 @@ describe('page conflicts in the Inbox', () => {
             ],
             spaceName,
         );
-        expect(rows).toEqual([
+        expect(enView(rows)).toEqual([
             {
                 id: 'p1',
                 spaceId: 's1',
@@ -76,7 +76,7 @@ describe('page conflicts in the Inbox', () => {
                 accessibilityLabel: 'Untitled page, changed elsewhere, in Engineering',
             },
         ]);
-        expect(pageConflictRows([conflict('c1', 'p1')], () => null)[0]?.subtitle).toBe('A Space');
+        expect(en(pageConflictRows([conflict('c1', 'p1')], () => null)[0]?.subtitle)).toBe('A Space');
     });
 
     it('shows them at the top of the Spaces list, never in Chats’ attention (the owner, 2026-11-20)', () => {
@@ -97,7 +97,7 @@ describe('page conflicts in the Inbox', () => {
                 id: 'r1',
                 title: 'Launch',
                 subtitle: null,
-                accessibilityLabel: 'Launch',
+                accessibilityLabel: { key: 'app.inbox:invites.label' },
             },
         ];
         const notice: InAppNotice = {

@@ -206,6 +206,7 @@ const VALUES: Record<string, string | number> = {
     range: '3 points, from 1 to 3.',
     min: '1',
     max: 80,
+    version: '0.2.9',
     date: NOV_8,
     when: -3,
     position: 2,

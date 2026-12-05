@@ -2,10 +2,11 @@ import { ROOM_NOTIFY_CHOICES, type RoomNotifyLevel } from '@socio/shared/rooms/r
 import type { RoomInvite } from '@socio/shared/rooms/rooms';
 import type { State } from '@socio/shared/types';
 
+import { inbox, type Words } from '../i18n/words';
 import type { RoomActionBlock, RoomActionOutcome, RoomActions } from '../sync/room-actions';
 
 import { roomsOn } from './chat-list';
-import type { InviteRow } from './inbox';
+import { type InviteRow, SECTION_TITLES } from './inbox';
 
 // Room invites and the room's menu, the web's InvitesDialog and room menu on
 // a phone. No React Native, so tests/shell runs it under Node.
@@ -18,8 +19,15 @@ import type { InviteRow } from './inbox';
 // - "New room" (Home's Rooms) opens the app's own New room (CB-470, the owner's
 //   reversal of the earlier plan for making a room: src/shell/new-room.ts).
 // Every outcome is worded here by its kind and code, never the server's text.
+// The invite rows (the Inbox's and Home's) and the sheet's line say `app.inbox`
+// keys; the sheet's buttons and outcomes and the room's menu are the Rooms
+// wave's. TODO(i18n wave Rooms): say JOIN, DECLINE, JOIN_HINT, the outcomes'
+// copy and the room menu's words as keys.
 
-export const INVITES_TITLE = 'Invites';
+/** The invites' heading, in the Inbox and over Home's Rooms. */
+export const INVITES_TITLE = SECTION_TITLES.invites;
+/** What a screen reader adds to an invite's row: tapping it shows the invite's sheet. */
+export const SHOWS_INVITE = inbox('invites.opens');
 export const JOIN = 'Join';
 export const DECLINE = 'Decline';
 export const NEW_ROOM = 'New room';
@@ -47,36 +55,39 @@ export function inviteRows(
                 id: invite.roomId,
                 title: invite.title,
                 subtitle,
-                accessibilityLabel: `Invite to ${invite.title}, ${subtitle}`,
+                accessibilityLabel: inbox('invites.label', { title: invite.title, line: subtitle }),
             };
         });
 }
 
-/** "Ana invited you as an admin · 3 people in it", the web's line without its date. */
-export function invitedLine(invite: Pick<RoomInvite, 'invitedByName' | 'role' | 'memberCount'>): string {
-    const who = invite.invitedByName?.trim() ? `${invite.invitedByName.trim()} invited you` : 'You were invited';
-    const people = invite.memberCount === 1 ? 'person' : 'people';
-    return `${who}${invite.role === 'admin' ? ' as an admin' : ''} · ${invite.memberCount} ${people} in it`;
+/**
+ * "Ana invited you as an admin · 3 people in it", the web's line without its date: who asked (or
+ * "You were invited"), the `admin` context for an admin's invite, and the people as a plural.
+ */
+export function invitedLine(invite: Pick<RoomInvite, 'invitedByName' | 'role' | 'memberCount'>): Words {
+    const name = invite.invitedByName?.trim() ?? '';
+    const values = {
+        count: invite.memberCount,
+        ...(invite.role === 'admin' ? { context: 'admin' } : {}),
+    };
+    return name === '' ? inbox('invites.line-anonymous', values) : inbox('invites.line', { name, ...values });
 }
 
 export interface InviteDetail {
     readonly title: string;
-    /** Who asked, the role, how many are in it and, when it runs out, until when. */
-    readonly line: string;
+    /** Who asked, the role, how many are in it and, when it runs out, until when (a date through Intl). */
+    readonly line: Words;
     /** What joining shares: the server's disclosure, shown before Join. */
     readonly disclosure: string;
     readonly disclosureVersion: number;
 }
 
 /** An invite's sheet. */
-export function inviteDetail(invite: RoomInvite, timeZone?: string): InviteDetail {
-    const until =
-        invite.inviteExpiresAt === null
-            ? ''
-            : ` · until ${new Date(invite.inviteExpiresAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone })}`;
+export function inviteDetail(invite: RoomInvite): InviteDetail {
+    const line = invitedLine(invite);
     return {
         title: invite.title,
-        line: `${invitedLine(invite)}${until}`,
+        line: invite.inviteExpiresAt === null ? line : inbox('invites.until', { line, date: invite.inviteExpiresAt }),
         disclosure: invite.disclosure.text,
         disclosureVersion: invite.disclosure.version,
     };

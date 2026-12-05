@@ -62,8 +62,11 @@ describe('the menu paths the pages give', () => {
             ['apps/mobile/src/navigation/tabs.ts', "label: shell('tabs.more')"],
             ['packages/i18n/locales/en-US/app.shell.json', '"more": "More",'],
         ],
+        // The app's More: its Account row (its en-US words, `more.account`).
         Account: [
-            ['apps/mobile/src/screens/more.tsx', 'title="Account"'],
+            ['apps/mobile/src/screens/more.tsx', 'title={say(ACCOUNT_LINE)}'],
+            ['apps/mobile/src/shell/more.ts', "export const ACCOUNT_LINE = shell('more.account');"],
+            ['packages/i18n/locales/en-US/app.shell.json', '"account": "Account",'],
             // The web: the settings nav's second group (its en-US words).
             ['packages/i18n/locales/en-US/settings.json', '"title": "Account",'],
         ],
@@ -72,7 +75,11 @@ describe('the menu paths the pages give', () => {
             // The web's user menu (its en-US words).
             ['packages/i18n/locales/en-US/shell.help.json', '"sign-out": "Sign out",'],
         ],
-        'Settings & setup': [['apps/mobile/src/shell/modules.ts', "navLabel: 'Settings & setup'"]],
+        // The app's More row: the web's feature name (`modules:nav.settings`), which the module table holds too.
+        'Settings & setup': [
+            ['apps/mobile/src/shell/modules.ts', "navLabel: 'Settings & setup'"],
+            ['packages/i18n/locales/en-US/modules.json', '"settings": "Settings & setup"'],
+        ],
         // The app's Settings section (its en-US words, `notifications.title`).
         Notifications: [
             ['apps/mobile/src/screens/settings.tsx', '<Section title={say(NOTIFICATIONS_TITLE)}'],

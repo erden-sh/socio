@@ -3,8 +3,10 @@ import { View } from 'react-native';
 
 import type { Role } from '@socio/shared/types';
 
+import { useSay } from '../i18n/use-t';
 import { useCollections, useHasWorkspaceScope, useLiveQuery, useUnsent } from '../live';
 import { moreItemAction, moreRows } from '../navigation/tabs';
+import { ACCOUNT_LINE, accountLabel, WORKSPACE_LINE } from '../shell/more';
 import { shellQuery, shellRows } from '../shell/queries';
 import { unsentBadge } from '../shell/unsent';
 import { useScheme } from '../theme/scheme';
@@ -27,19 +29,27 @@ function More() {
     const collections = useCollections();
     useRememberScreen('More');
     const { data: shell } = useLiveQuery({ query: shellQuery(collections) });
-    const unsent = unsentBadge(useUnsent().writes.length);
-    return <MorePage role={shellRows(shell).workspace?.user.role ?? null} account unsent={unsent} />;
+    const count = useUnsent().writes.length;
+    return (
+        <MorePage
+            role={shellRows(shell).workspace?.user.role ?? null}
+            account
+            unsent={unsentBadge(count)}
+            unsentCount={count}
+        />
+    );
 }
 
-/** `unsent` is the Account row's badge: the Unsent list's count, or null. */
-function MorePage(props: { role: Role | null; account: boolean; unsent?: string | null }) {
+/** `unsent` is the Account row's badge: the Unsent list's count, or null; `unsentCount` the count itself. */
+function MorePage(props: { role: Role | null; account: boolean; unsent?: string | null; unsentCount?: number }) {
     const navigation = useNavigation();
+    const say = useSay();
     const rows = moreRows(props.role);
     const colors = colorsOf(useScheme());
     return (
         <Screen testID="more-screen" edges={TAB_STACK_EDGES} keyboardAware={TAB_ROOT_KEYBOARD}>
             {props.account ? (
-                <Section title="Account">
+                <Section title={say(ACCOUNT_LINE)}>
                     <ListRow
                         first
                         testID="more-account"
@@ -50,19 +60,19 @@ function MorePage(props: { role: Role | null; account: boolean; unsent?: string 
                                 <AppSymbol name="circle-user-round" size={22} color="muted-foreground" />
                             </Squircle>
                         }
-                        title="Account"
+                        title={say(ACCOUNT_LINE)}
                         trailing={
                             <View className="flex-row items-center gap-2">
                                 {props.unsent ? <CountBadge label={props.unsent} /> : null}
                                 <AppSymbol name="chevron-right" color="muted-foreground" />
                             </View>
                         }
-                        accessibilityLabel={props.unsent ? `Account, ${props.unsent} unsent` : 'Account'}
+                        accessibilityLabel={say(accountLabel(props.unsentCount ?? 0))}
                         onPress={() => navigation.navigate('Account')}
                     />
                 </Section>
             ) : null}
-            <Section title="Workspace" testID="more-items">
+            <Section title={say(WORKSPACE_LINE)} testID="more-items">
                 {rows.map((row, index) => (
                     <ListRow
                         key={row.id}
@@ -70,10 +80,10 @@ function MorePage(props: { role: Role | null; account: boolean; unsent?: string 
                         testID={`more-${row.id}`}
                         leadingSize={44}
                         leading={<ToneTile tone={row.tone} icon={MODULE_ICONS[row.icon]} surface="card" />}
-                        title={row.label}
+                        title={say(row.line)}
                         trailing={<AppSymbol name="chevron-right" color="muted-foreground" />}
-                        accessibilityLabel={row.label}
-                        onPress={() => navigation.dispatch(moreItemAction(row.id, row.label))}
+                        accessibilityLabel={say(row.line)}
+                        onPress={() => navigation.dispatch(moreItemAction(row.id, say(row.line)))}
                     />
                 ))}
             </Section>

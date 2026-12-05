@@ -183,8 +183,8 @@ describe('what needs attention, at the top of Chats (the Inbox until CB-455)', (
         const view = inboxView([], notices, chats, dots, shell.state);
         expect(view.sections).toEqual(['notices', 'rooms']);
         expect(view.notices.map((row) => row.id)).toEqual(['n2', 'n1']);
-        expect(view.notices[0]).toMatchObject({ title: 'Newer', body: null, accessibilityLabel: 'Newer' });
-        expect(view.notices[1]).toMatchObject({ body: 'Sebas finished', accessibilityLabel: 'Older, Sebas finished' });
+        expect(enView(view.notices[0])).toMatchObject({ title: 'Newer', body: null, label: 'Newer' });
+        expect(enView(view.notices[1])).toMatchObject({ body: 'Sebas finished', label: 'Older, Sebas finished' });
         // r2 has no unread; private chats never show here.
         expect(view.rooms.map((row) => row.id)).toEqual(['r1', 'r3']);
         expect(view.rooms[0]).toMatchObject({ unreadLabel: '99+' });
@@ -200,7 +200,12 @@ describe('what needs attention, at the top of Chats (the Inbox until CB-455)', (
     it('puts the approvals waiting first, then notices, invites, rooms and the notifications row', async () => {
         const { chats, dots, shell, notices } = await seeded({ notices: [notice('n1', 'Mentioned you', 10)] });
         const approvals = [approval('w1'), approval('done', 'approved')] as unknown as ApprovalView[];
-        const invite = { id: 'i1', title: 'Plans', subtitle: null, accessibilityLabel: 'Plans' };
+        const invite = {
+            id: 'i1',
+            title: 'Plans',
+            subtitle: null,
+            accessibilityLabel: { key: 'app.inbox:invites.label' },
+        };
         const view = inboxView(approvals, notices, chats, dots, shell.state, {
             invites: [invite],
             notificationsDenied: true,
@@ -227,7 +232,12 @@ describe('what needs attention, at the top of Chats (the Inbox until CB-455)', (
     it('badges Chats with each approval waiting, invite and room with unread, not notices nor pages (CB-455)', async () => {
         const { chats, dots, shell, notices } = await seeded({ notices: [notice('n1', 'Mentioned you', 10)] });
         const approvals = [approval('w1'), approval('w2'), approval('done', 'approved')] as unknown as ApprovalView[];
-        const invite = { id: 'i1', title: 'Plans', subtitle: null, accessibilityLabel: 'Plans' };
+        const invite = {
+            id: 'i1',
+            title: 'Plans',
+            subtitle: null,
+            accessibilityLabel: { key: 'app.inbox:invites.label' },
+        };
         const view = inboxView(approvals, notices, chats, dots, shell.state, {
             invites: [invite],
             notificationsDenied: true,

@@ -23,6 +23,7 @@ import { SnapshotShapeError } from '../../src/sync/errors';
 import { ROOM_INVITES_KIND } from '../../src/sync/kinds';
 import { createRoomActions, type RoomActionsOptions } from '../../src/sync/room-actions';
 import { ROOM_INVITES, ROOM_INVITES_SNAPSHOT } from '../../src/sync/room-invites';
+import { en, enView } from '../helpers/words';
 
 import { fakeNetwork, OFFLINE, WIFI } from './fakes';
 
@@ -286,20 +287,21 @@ describe('the invite rows and sheet', () => {
     it('shows the invites newest first only while rooms are on, in the Inbox’s invites part', () => {
         const invites = [invite(), invite({ roomId: 'room-2', title: 'Ops', invitedAt: 2_000, role: 'admin' })];
         const rows = inviteRows(invites, ROOMS_ON);
-        expect(rows.map((row) => [row.id, row.subtitle])).toEqual([
+        expect(rows.map((row) => [row.id, en(row.subtitle)])).toEqual([
             ['room-2', 'Ana invited you as an admin · 3 people in it'],
             ['room-1', 'Ana invited you · 3 people in it'],
         ]);
-        expect(rows[0]!.accessibilityLabel).toBe('Invite to Ops, Ana invited you as an admin · 3 people in it');
+        expect(en(rows[0]!.accessibilityLabel)).toBe('Invite to Ops, Ana invited you as an admin · 3 people in it');
         expect(inviteRows(invites, ROOMS_OFF)).toEqual([]);
         expect(inboxView([], [], [], [], ROOMS_ON, { invites: rows }).sections).toEqual(['invites']);
-        expect(invitedLine({ invitedByName: null, role: 'member', memberCount: 1 })).toBe(
+        expect(en(invitedLine({ invitedByName: null, role: 'member', memberCount: 1 }))).toBe(
             'You were invited · 1 person in it',
         );
     });
 
     it('shows the disclosure before Join, with its version', () => {
-        const detail = inviteDetail(invite({ inviteExpiresAt: Date.UTC(2026, 10, 12, 12) }), 'UTC');
+        // Noon on the phone's own clock, so the date is the same in every time zone the tests run in.
+        const detail = enView(inviteDetail(invite({ inviteExpiresAt: new Date(2026, 10, 12, 12).getTime() })));
         expect(detail).toEqual({
             title: 'Launch',
             line: 'Ana invited you · 3 people in it · until Nov 12',

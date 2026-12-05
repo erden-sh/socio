@@ -1,3 +1,4 @@
+import { shell, type Words } from '../i18n/words';
 import type { ClientCompatState } from '../sync/client-compat';
 
 // The Update Socio gate and banner's words (CB-553), under Node. A workspace
@@ -23,7 +24,8 @@ export const UPDATE_TITLE = 'Update Socio';
 export const UPDATE_OPEN_LABEL = 'Open TestFlight';
 export const UPDATE_CHECK_LABEL = 'Check again';
 export const UPDATE_KEPT = 'Everything on this phone is kept: what you wrote waits and sends once Socio is up to date.';
-export const UPDATE_DISMISS_LABEL = 'Not now';
+/** The newer-app banner's button: the shared Not now (`app.shell`'s actions). */
+export const UPDATE_DISMISS_LINE = shell('actions.not-now');
 
 export interface UpdateGateCopy {
     readonly title: string;
@@ -57,6 +59,6 @@ export function updateGateCopy(
 }
 
 /** The banner's line while this version is between the server's minimum and the version it recommends. */
-export function updateBannerCopy(recommended: string): string {
-    return `Socio ${recommended} is ready. Update when you can.`;
+export function updateBannerCopy(recommended: string): Words {
+    return shell('banners.update-ready', { version: recommended });
 }

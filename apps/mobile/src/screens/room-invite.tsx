@@ -3,11 +3,21 @@ import { useState, useSyncExternalStore } from 'react';
 import { AccessibilityInfo, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { useSay } from '../i18n/use-t';
 import { useCollections, useHasWorkspaceScope, useLiveQuery, useWorkspaceScope } from '../live';
 import { chatAction } from '../navigation/tabs';
 import { askForNotifications } from '../platform/notification-ask';
 import type { InviteRow } from '../shell/inbox';
-import { BLOCK_COPY, DECLINE, INVITE_GONE, inviteDetail, JOIN, JOIN_HINT, roomActionCopy } from '../shell/room-invites';
+import {
+    BLOCK_COPY,
+    DECLINE,
+    INVITE_GONE,
+    inviteDetail,
+    JOIN,
+    JOIN_HINT,
+    roomActionCopy,
+    SHOWS_INVITE,
+} from '../shell/room-invites';
 import { Button, AppSymbol, Text, ToneTile } from '../ui';
 
 import { ListRow } from './shell-parts';
@@ -44,6 +54,7 @@ function RoomInvite({ roomId }: { roomId: string }) {
     const { actions, blocked, busy } = useRoomActions(roomId);
     const [notice, setNotice] = useState<string | null>(null);
     const [working, setWorking] = useState<'join' | 'decline' | null>(null);
+    const line = useSay();
     const say = (words: string | null) => {
         setNotice(words);
         if (words !== null) {
@@ -108,7 +119,7 @@ function RoomInvite({ roomId }: { roomId: string }) {
                     {detail.title}
                 </Text>
                 <Text variant="subheadline" tone="muted">
-                    {detail.line}
+                    {line(detail.line)}
                 </Text>
             </View>
             <View className="rounded-xl bg-muted p-4" testID="room-invite-disclosure">
@@ -149,6 +160,7 @@ function RoomInvite({ roomId }: { roomId: string }) {
 /** The invites as rows of a card, each opening its sheet. */
 export function InviteRows({ rows, testID }: { rows: readonly InviteRow[]; testID: string }) {
     const navigation = useNavigation();
+    const say = useSay();
     return rows.map((invite, index) => (
         <ListRow
             key={invite.id}
@@ -157,11 +169,11 @@ export function InviteRows({ rows, testID }: { rows: readonly InviteRow[]; testI
             leadingSize={44}
             leading={<ToneTile tone="mint" icon="mail" surface="card" />}
             title={invite.title}
-            subtitle={invite.subtitle}
+            subtitle={invite.subtitle === null ? null : say(invite.subtitle)}
             subtitleLines={2}
             trailing={<AppSymbol name="chevron-right" color="muted-foreground" />}
-            accessibilityLabel={invite.accessibilityLabel}
-            accessibilityHint="Shows the invite"
+            accessibilityLabel={say(invite.accessibilityLabel)}
+            accessibilityHint={say(SHOWS_INVITE)}
             onPress={() => navigation.navigate('RoomInvite', { roomId: invite.id })}
         />
     ));

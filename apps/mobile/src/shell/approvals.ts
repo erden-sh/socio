@@ -2,6 +2,7 @@ import type { ApprovalView } from '@socio/shared/approvals';
 import { inertText } from '@socio/shared/text/inert-text';
 
 import { asksTo, NEEDS_YOUR_APPROVAL } from '../chat/approval-card';
+import { inbox, type Words } from '../i18n/words';
 
 // The approvals list and the Inbox's approval rows, under Node. The rows are
 // the scope's `approvals` collection: the person's own requests, waiting and
@@ -25,7 +26,10 @@ export const WAITING_TITLE = 'Waiting for you';
 export const RECENT_TITLE = 'Recent decisions';
 export const NOTHING_WAITING = 'Nothing is waiting.';
 export const NO_DECISIONS = 'None yet.';
-export const SEE_ALL = 'See all approvals';
+/** The Inbox's row under its approvals, which opens the list (`app.inbox`). */
+export const SEE_ALL = inbox('approvals.see-all');
+/** What a screen reader adds to an Inbox approval row: tapping it opens the request. */
+export const OPENS_REQUEST = inbox('approvals.opens');
 export const REQUEST_TITLE = 'Approval request';
 export const READING_REQUEST = 'Reading the request…';
 export const READ_WHEN_ONLINE = 'This request is read once you’re online.';
@@ -54,7 +58,11 @@ export function approvalsList(views: readonly ApprovalView[]): ApprovalsListView
     return { waiting, recent, waitingLabel: waiting.length === 0 ? null : `${waiting.length} waiting` };
 }
 
-/** One waiting request as an Inbox row. */
+/**
+ * One waiting request as an Inbox row. Its words are the approval card's (chat/approval-card.ts,
+ * which the chat's card, its bar and the Approvals page share), so they move to keys with it.
+ * TODO(i18n wave Approvals): say `title` and `accessibilityLabel` as keys once approval-card.ts does.
+ */
 export interface ApprovalRow {
     readonly id: string;
     /** "Ada asks to create datasets". */
@@ -70,7 +78,7 @@ export interface InboxApprovals {
     /** How many wait in all. */
     readonly waiting: number;
     /** "See all approvals" with the count, for a screen reader. */
-    readonly seeAllLabel: string;
+    readonly seeAllLabel: Words;
 }
 
 export function inboxApprovals(views: readonly ApprovalView[]): InboxApprovals {
@@ -88,6 +96,6 @@ export function inboxApprovals(views: readonly ApprovalView[]): InboxApprovals {
     return {
         rows,
         waiting: waiting.length,
-        seeAllLabel: `${SEE_ALL}, ${waiting.length} waiting`,
+        seeAllLabel: inbox('approvals.see-all-label', { count: waiting.length }),
     };
 }

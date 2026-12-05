@@ -77,6 +77,29 @@ export function datasets(key: string, values?: Words['values']): Words {
     return values === undefined ? { key: `${DATASETS}:${key}` } : { key: `${DATASETS}:${key}`, values };
 }
 
+/**
+ * The app's attention namespace: what needs the person, at the top of Chats (the Inbox's sections:
+ * notices, room invites, rooms with unread, notifications off, See all approvals), at the top of the
+ * Spaces list (the pages changed elsewhere) and the room invites over Home's Rooms.
+ */
+export const INBOX = 'app.inbox';
+
+/** An attention line: `key` in INBOX. */
+export function inbox(key: string, values?: Words['values']): Words {
+    return values === undefined ? { key: `${INBOX}:${key}` } : { key: `${INBOX}:${key}`, values };
+}
+
+/**
+ * The web's names of the features (`modules`: Approvals, Scheduled & activity, Settings & setup...),
+ * shared with the web's sidebar so a feature is called one thing on both.
+ */
+export const MODULE_NAMES = 'modules';
+
+/** A feature's name: `key` in MODULE_NAMES (`title.approvals`, `nav.activity`, `member-title.learning`). */
+export function moduleName(key: string): Words {
+    return { key: `${MODULE_NAMES}:${key}` };
+}
+
 /** A `t`, as the hook gives it (or an instance's, in tests). */
 export type Translate = (key: string, options?: Record<string, unknown>) => string;
 

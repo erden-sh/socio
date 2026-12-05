@@ -11,6 +11,7 @@ import {
     RECENT_SHOWN,
     SEE_ALL,
 } from '../../src/shell/approvals';
+import { en } from '../helpers/words';
 import { approval } from '../sync/helpers';
 
 // The approvals list and the Inbox's approval rows, under Node.
@@ -67,7 +68,8 @@ describe('the Inbox’s approvals', () => {
             summary: 'Create dataset “w4”',
             accessibilityLabel: `${asksTo(first)}. ${NEEDS_YOUR_APPROVAL}. Create dataset “w4”`,
         });
-        expect(inbox.seeAllLabel).toBe(`${SEE_ALL}, 5 waiting`);
+        expect(en(inbox.seeAllLabel)).toBe(`${en(SEE_ALL)}, 5 waiting`);
+        expect(en(inboxApprovals([views[4] as ApprovalView]).seeAllLabel)).toBe('See all approvals, 1 waiting');
     });
 
     it('shows a request with no summary by what it asks alone', () => {
