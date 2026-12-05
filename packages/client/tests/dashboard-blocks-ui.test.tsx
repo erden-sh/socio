@@ -831,6 +831,30 @@ describe('tables', () => {
         expect(rows.map((row) => row.hasAttribute('data-detail-last'))).toEqual([false, false, true]);
     });
 
+    it('labels detail rows by the detail’s own first column, even when it repeats the parent’s', async () => {
+        const detail = {
+            ...westByCategory,
+            columns: [
+                { name: 'category', kind: 'select', role: 'group' },
+                { name: 'region', kind: 'select', role: 'group' },
+                ...westByCategory.columns.filter((column) => column.role === 'measure'),
+            ] as typeof westByCategory.columns,
+            rows: westByCategory.rows.slice(0, 1).map((row) => ({ values: { ...row.values, region: 'West' } })),
+        };
+        const view = render(
+            <DataTable
+                title="Regions"
+                result={salesByRegion}
+                label={{ column: 'region', label: 'Region' }}
+                columns={regionColumns.slice(0, 2)}
+                loadDetail={() => Promise.resolve(detail)}
+                expanded={['West']}
+            />,
+        );
+        await act(async () => undefined);
+        expect(view.querySelector('tr[data-detail] th')!.textContent).toBe('Furniture');
+    });
+
     it('asks again for a row the host closed and opened', async () => {
         const load = vi.fn(() => Promise.resolve(westByCategory));
         const table = (expanded: string[]) => (
@@ -929,6 +953,9 @@ describe('text', () => {
         ]);
         render(<TextBlock text="A {{ missing }} value." />);
         expect(host.querySelector('strong.bound')!.textContent).toBe('—');
+        // Names an object has from its prototype are no bindings.
+        render(<TextBlock text="{{ constructor }} and {{ toString }}" bindings={{ net: '$5' }} />);
+        expect([...host.querySelectorAll('strong.bound')].map((b) => b.textContent)).toEqual(['—', '—']);
     });
 
     it('starts a callout with a word for its icon and a bold first sentence, and folds the notes', () => {

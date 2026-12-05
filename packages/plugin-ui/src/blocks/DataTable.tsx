@@ -257,7 +257,8 @@ export function DataTable(props: DataTableProps) {
                                                 id={detailId}
                                                 detail={detail}
                                                 columns={columns}
-                                                label={props.detailLabel ?? label}
+                                                label={props.detailLabel}
+                                                parentLabel={label}
                                                 cell={cell}
                                                 span={columns.length + 1}
                                                 onRetry={() => load(row, key)}
@@ -310,6 +311,7 @@ function DetailRows({
     detail,
     columns,
     label,
+    parentLabel,
     cell,
     span,
     onRetry,
@@ -317,7 +319,8 @@ function DetailRows({
     id: string;
     detail: Detail;
     columns: TableColumn[];
-    label: TableColumn & { bucket?: Bucket };
+    label: (TableColumn & { bucket?: Bucket }) | undefined;
+    parentLabel: TableColumn & { bucket?: Bucket };
     cell: (source: TableResult, row: Pick<SpecRow, 'values'>, column: TableColumn) => ReactNode;
     span: number;
     onRetry: () => void;
@@ -343,9 +346,10 @@ function DetailRows({
     }
     const { rows, truncated } = detail.result;
     // Without a label of its own, the detail is labeled by its first column that isn't a figure.
-    const named = detail.result.columns.some((column) => column.name === label.column)
-        ? label
-        : { ...label, column: detail.result.columns.find((column) => column.role !== 'measure')?.name ?? label.column };
+    const named: TableColumn & { bucket?: Bucket } = label ?? {
+        ...parentLabel,
+        column: detail.result.columns.find((column) => column.role !== 'measure')?.name ?? parentLabel.column,
+    };
     return (
         <>
             {rows.map((row, index) => (

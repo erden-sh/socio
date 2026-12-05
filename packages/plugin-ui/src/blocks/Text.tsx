@@ -44,7 +44,13 @@ function bindFigures(bindings: Bindings) {
                     type: 'element',
                     tagName: 'strong',
                     properties: { className: ['bound'] },
-                    children: [{ type: 'text', value: bindings[match[1]!] ?? '—' }],
+                    children: [
+                        {
+                            type: 'text',
+                            // Only the bindings given: never `constructor` or `toString` from the prototype.
+                            value: Object.hasOwn(bindings, match[1]!) ? (bindings[match[1]!] ?? '—') : '—',
+                        },
+                    ],
                 });
                 last = match.index + match[0].length;
             }
