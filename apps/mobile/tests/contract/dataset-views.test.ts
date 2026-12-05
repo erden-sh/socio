@@ -172,12 +172,14 @@ describe.skipIf(seeded === undefined)('dataset views against a local server', ()
             const { list, definition, page } = made.state();
             expect(made.state()).toMatchObject({ from: 'live', error: null, unavailable: null });
             expect(page?.next).toBeNull();
-            // West is hidden: folded, its cards not on the first page; the other rooms 60 cards each.
+            // West is hidden: folded, its cards not on the first page; the other rooms 60 cards each, 50 sent.
             expect(page?.groups?.map((g) => [g.key, g.count, g.folded])).toEqual([
                 ['West', 60, true],
                 ['North', 60, false],
                 ['South', 60, false],
                 ['East', 60, false],
+                // "No Room": empty, but there to move a card into.
+                [null, 0, false],
             ]);
             expect(page?.rows).toHaveLength(150);
             const opened = openView(list!, definition!.view, page);
@@ -187,6 +189,7 @@ describe.skipIf(seeded === undefined)('dataset views against a local server', ()
                 ['North', false, false],
                 ['South', false, false],
                 ['East', false, false],
+                [null, false, false],
             ]);
             expect(board.swipeable[board.focus]?.key).toBe('North');
             expect(board.cards).toHaveLength(50);
