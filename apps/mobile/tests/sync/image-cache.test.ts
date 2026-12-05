@@ -11,7 +11,7 @@ import { coverUrl } from '@socio/shared/pages/page-library';
 import { workspaceLayout } from '../../src/data';
 import type { AuthedFetch } from '../../src/net/authed-fetch';
 import { NetworkError } from '../../src/net/errors';
-import { createImageCache, type ImageCacheFiles } from '../../src/sync/image-cache';
+import { createImageCache, datasetImageId, type ImageCacheFiles } from '../../src/sync/image-cache';
 
 // The app's image cache (src/sync/image-cache.ts) on a
 // real directory: downloaded once through authedFetch into images/ (given its
@@ -119,6 +119,32 @@ describe('the image cache', () => {
         // A text file the server serves is never kept as a picture.
         s.answers.set('/api/issue-attachments/t1', new Response('x', { headers: { 'content-type': 'text/plain' } }));
         expect(await cache.load('t1', 0, 'issue')).toEqual({ state: 'failed' });
+    });
+
+    it('reads a gallery cover from its dataset’s files, kept by dataset and file, apart from the other kinds', async () => {
+        const s = setup();
+        const cache = s.open();
+        const id = datasetImageId('ds_1', 'f_1');
+        const cover = await cache.load(id, 0, 'dataset');
+        expect(s.requests).toEqual(['/api/data/datasets/ds_1/files/f_1']);
+        expect(cover.state).toBe('ready');
+        expect(cache.path(id, 0, 'dataset')).toBe((cover as { path: string }).path);
+        // The same file id in another dataset is another file; the other kinds never meet it.
+        expect(cache.path(datasetImageId('ds_2', 'f_1'), 0, 'dataset')).toBeNull();
+        expect(cache.path('f_1')).toBeNull();
+        expect(await s.open().load(id, 0, 'dataset')).toEqual(cover);
+        expect(s.requests).toHaveLength(1);
+        // A PDF the dataset serves, and a file gone, are no pictures: the card's placeholder.
+        s.answers.set(
+            '/api/data/datasets/ds_1/files/f_pdf',
+            new Response('%PDF', { headers: { 'content-type': 'application/pdf' } }),
+        );
+        s.answers.set('/api/data/datasets/ds_1/files/f_gone', new Response('{}', { status: 404 }));
+        expect(await cache.load(datasetImageId('ds_1', 'f_pdf'), 0, 'dataset')).toEqual({ state: 'failed' });
+        expect(await cache.load(datasetImageId('ds_1', 'f_gone'), 0, 'dataset')).toEqual({ state: 'gone' });
+        // Ids are encoded into the path.
+        await cache.load(datasetImageId('ds 3', 'f/2'), 0, 'dataset');
+        expect(s.requests.at(-1)).toBe('/api/data/datasets/ds%203/files/f%2F2');
     });
 
     it('says gone for a 404, and keeps nothing for no answer, a refusal or a body that isn’t a picture', async () => {

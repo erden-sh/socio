@@ -155,8 +155,6 @@ const FIXED_HEIGHT_CLASSES: Record<string, readonly string[]> = {
     'screens/new-room.tsx': ['h-16'],
     // A page's cover picture (the web's h-50).
     'screens/page.tsx': ['h-50'],
-    // A dataset gallery card's cover picture (CB-469).
-    'screens/dataset-layouts.tsx': ['h-28'],
     // The editor's hidden WebView while the source shows.
     'screens/page-editor.tsx': ['h-0'],
     // A divider in the editor's toolbar.

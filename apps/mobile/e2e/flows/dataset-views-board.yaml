@@ -1,6 +1,5 @@
 # After dataset-views.yaml, workspace A still up (CB-469 waves A and B): the
-# phone draws Ada's list "All bookings" and board "By room", and opens her
-# gallery on the web.
+# phone draws Ada's list "All bookings" and board "By room".
 # - The list: a line per booking with its title and fields; a tap opens the
 #   row's sheet, as the table's does.
 # - The board: the room chips (West hidden, under "Hidden columns"), North's
@@ -10,8 +9,6 @@
 #   takes the card. Ada then moves North's top card to East on the web
 #   (`/web/dataset-board-move`), so the phone's Move to of it from North meets
 #   the cell conflict, asked in the system's alert: Take theirs.
-# - The gallery opens on the web: the headline, one line and the button, with
-#   no Views and no Filter and sort in the bar.
 # Back on the list, the shared table view opens as before, where
 # dataset-views-revoked.yaml goes on.
 appId: ${APP_ID}
@@ -22,8 +19,8 @@ name: dataset-views-board
     visible:
       text: '.*All bookings.*'
     timeout: 30000
-# The gallery's row says it opens on the web; the list's and the board's don't (`viewRowSubtitle`'s tests).
-- assertVisible:
+# No view of the dataset opens on the web: the phone draws every layout (`viewRowSubtitle`'s tests).
+- assertNotVisible:
     text: '.*Opens on the web.*'
 - takeScreenshot: dataset-views-board-views
 # The list.
@@ -206,41 +203,6 @@ name: dataset-views-board
       text: 'East, 61 cards'
     timeout: 15000
 - assertVisible: 'North, 58 cards'
-- runFlow: common/back.yaml
-# The gallery opens on the web.
-- extendedWaitUntil:
-    visible:
-      text: '.*Gallery.*'
-    timeout: 30000
-- tapOn:
-    text: '.*Gallery.*'
-- extendedWaitUntil:
-    visible:
-      id: dataset-view-unavailable
-    timeout: 30000
-- assertVisible: 'Open this view on the web'
-- assertVisible: 'The phone doesn’t show gallery views yet.'
-- assertNotVisible:
-    text: '.*It opens on the web.*'
-- assertVisible:
-    id: dataset-view-open-web
-- assertNotVisible:
-    id: dataset-view-error
-- runFlow:
-    when:
-      platform: Android
-    commands:
-      - assertNotVisible:
-          id: dataset-options
-      - assertNotVisible:
-          id: dataset-views
-- runFlow:
-    when:
-      platform: iOS
-    commands:
-      - assertNotVisible: 'Filter and sort'
-      - assertNotVisible: 'Views'
-- takeScreenshot: dataset-views-gallery-web
 - runFlow: common/back.yaml
 - extendedWaitUntil:
     visible:

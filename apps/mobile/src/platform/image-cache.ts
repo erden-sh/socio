@@ -4,7 +4,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { setFileProtection } from '../../modules/socio-device';
 import { workspaceLayout } from '../data';
 import { useWorkspaceScope } from '../live';
-import { createImageCache, type ImageCache, type ImageKind } from '../sync/image-cache';
+import { createImageCache, datasetImageId, type ImageCache, type ImageKind } from '../sync/image-cache';
 import type { WorkspaceScope } from '../sync/scope';
 
 import { storeFiles, storeRoot } from './active-scope';
@@ -81,18 +81,27 @@ export function useEmbedPicture(id: string): Picture {
     return usePicture(id, null, 'embed');
 }
 
+/**
+ * A gallery card's cover: a dataset's file, by its dataset's id and its own, read through the
+ * dataset-files GET into the same cache. Never read (`failed`, the placeholder) when `live` is
+ * false: the dev preview's fixtures have no files on the workspace.
+ */
+export function useDatasetPicture(datasetId: string, fileId: string, live = true): Picture {
+    return usePicture(datasetImageId(datasetId, fileId), null, 'dataset', 0, live);
+}
+
 /** A picture of the person's Media library (CB-558), by its item's id and `updatedAt` (a file can be replaced). */
 export function useMediaPicture(id: string, updatedAt: number): Picture {
     return usePicture(id, null, 'media', updatedAt);
 }
 
-function usePicture(id: string, local: string | null, kind: ImageKind, version = 0): Picture {
+function usePicture(id: string, local: string | null, kind: ImageKind, version = 0, load = true): Picture {
     const scope = useWorkspaceScope();
     const cache = cacheOf(scope);
     const path = useSyncExternalStore(cache.subscribe, () => (local === null ? cache.path(id, version, kind) : null));
     const [outcome, setOutcome] = useState<{ id: string; state: 'gone' | 'failed' } | null>(null);
     useEffect(() => {
-        if (local !== null || path !== null) {
+        if (local !== null || path !== null || !load) {
             return undefined;
         }
         let live = true;
@@ -107,12 +116,15 @@ function usePicture(id: string, local: string | null, kind: ImageKind, version =
         return () => {
             live = false;
         };
-    }, [cache, id, local, path, kind, version]);
+    }, [cache, id, local, path, kind, version, load]);
     if (local !== null) {
         return { state: 'ready', uri: local };
     }
     if (path !== null) {
         return { state: 'ready', uri: fileUri(path) };
+    }
+    if (!load) {
+        return { state: 'failed' };
     }
     return outcome?.id === id ? { state: outcome.state } : { state: 'loading' };
 }

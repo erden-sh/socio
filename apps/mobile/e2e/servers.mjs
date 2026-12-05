@@ -41,8 +41,8 @@
 // reports with Ingenio" on; the control port's `/web/reports` turns it off and on,
 // holds the collector or takes reports again, and says what it took.
 // With --datasets (CB-469 step 8) every workspace has the dataset views' flags on, and A a
-// made-up dataset of bookings in Ada's Space with a shared table view, a list, a board and a
-// gallery (datasets.mjs); the control port's `/web/dataset-view` saves that view as Ada on the web,
+// made-up dataset of bookings in Ada's Space with a shared table view, a list, a board, a
+// gallery with pictures and a calendar (datasets.mjs); the control port's `/web/dataset-view` saves that view as Ada on the web,
 // `/web/dataset-rows` changes rows, `/web/dataset-board-move` moves the board's top North card to
 // East, `/web/dataset-delete` deletes the dataset.
 import { spawn, spawnSync } from 'node:child_process';
@@ -818,20 +818,26 @@ export function accountCommands(passwordFile) {
 export async function signedIn(server, email, password) {
     const base = `http://127.0.0.1:${server.port}`;
     let cookie = '';
+    // A Uint8Array body goes as it is, an upload's bytes (`application/octet-stream`), with `headers`.
     const call = async (
         /** @type {string} */ method,
         /** @type {string} */ path,
         /** @type {unknown} */ body = undefined,
+        /** @type {Record<string, string>} */ headers = {},
     ) => {
+        const raw = body instanceof Uint8Array;
         const response = await fetch(base + path, {
             method,
             redirect: 'manual',
             headers: {
                 Origin: server.origin,
-                ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+                ...(body === undefined
+                    ? {}
+                    : { 'Content-Type': raw ? 'application/octet-stream' : 'application/json' }),
                 ...(cookie ? { Cookie: cookie } : {}),
+                ...headers,
             },
-            ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+            ...(body === undefined ? {} : { body: raw ? body : JSON.stringify(body) }),
         });
         if (!response.ok) {
             throw new Error(
@@ -1486,19 +1492,22 @@ async function main() {
         ...(datasets.size > 0
             ? {
                   datasets: Object.fromEntries(
-                      [...datasets].map(([letter, { datasetId, viewId, boardViewId, listViewId, galleryViewId }]) => [
-                          letter,
-                          {
-                              datasetId,
-                              viewId,
-                              boardViewId,
-                              listViewId,
-                              galleryViewId,
-                              table: BOOKINGS_TABLE,
-                              rows: BOOKING_ROWS,
-                              control: options.control,
-                          },
-                      ]),
+                      [...datasets].map(
+                          ([letter, { datasetId, viewId, boardViewId, listViewId, galleryViewId, calendarViewId }]) => [
+                              letter,
+                              {
+                                  datasetId,
+                                  viewId,
+                                  boardViewId,
+                                  listViewId,
+                                  galleryViewId,
+                                  calendarViewId,
+                                  table: BOOKINGS_TABLE,
+                                  rows: BOOKING_ROWS,
+                                  control: options.control,
+                              },
+                          ],
+                      ),
                   ),
               }
             : {}),

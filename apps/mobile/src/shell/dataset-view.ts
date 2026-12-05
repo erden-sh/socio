@@ -9,7 +9,7 @@ import type {
     ViewRowsPage,
     ViewRowsRequest,
 } from '@socio/shared/dataset-views/contract';
-import { rowsLimit } from '@socio/shared/dataset-views/contract';
+import { rowsLimit, VIEW_READ_LIMITS, type ViewFile } from '@socio/shared/dataset-views/contract';
 import {
     CALENDAR_MODES,
     type CalendarMode,
@@ -25,6 +25,7 @@ import {
     resolveTitleField,
     visibleFields,
 } from '@socio/shared/dataset-views/presentation';
+import { dateTimeFormat } from '@socio/shared/locale';
 
 import type { ToneName } from '../theme/theme';
 
@@ -177,20 +178,24 @@ export function rowCard(
 
 // ----- The first read -----
 
-/** The first page's read for a layout: a calendar's range, a table's and gallery's page size, a date-ordered list at today. */
+/**
+ * The first page's read for a layout: a calendar's range, as many entries a page as a read takes
+ * (the web's: a calendar shows every entry of its days); a table's and gallery's page size.
+ */
 export function firstRequest(
     view: ViewDefinition,
     layout: ViewLayout,
     range: { from: string; to: string } | null,
 ): ViewRowsRequest {
     if (layout === 'calendar') {
-        return range === null ? { schema: 1 } : { schema: 1, range };
+        return range === null ? { schema: 1 } : { schema: 1, range, limit: VIEW_READ_LIMITS.maxRows };
     }
     if (layout === 'table' || layout === 'gallery') {
         return { schema: 1, limit: rowsLimit(layout) };
     }
-    // A list reads from its top, never `around: 'today'` (the web's opening of a dated list): that page
-    // leaves out the rows before today, and the phone has no "earlier" read (`opensAt`) to reach them.
+    // A list (and a gallery) reads from its top, never `around: 'today'` (the web's opening of a dated
+    // list or gallery): that page leaves out the rows before today, and the phone has no "earlier" read
+    // (`opensAt`) to reach them.
     return { schema: 1 };
 }
 
@@ -466,6 +471,43 @@ export function columnValue(key: string | null, field: FieldDisplay): Cell {
     return field.kind === 'checkbox' ? key === 'true' : key;
 }
 
+// ----- Gallery (a card per row, its cover over its title and fields) -----
+
+/** The picture types the phone shows a cover of: what the image cache keeps. */
+const COVER_TYPES = /^image\/(png|jpeg|gif|webp)\b/i;
+
+/**
+ * A gallery card's cover, the web's choice: the cover field's first image (a document before it
+ * doesn't hide it), read from the dataset's own files by its id, never an address in the data.
+ * `none` is a view without a cover field (the card has no cover); `missing`, a card whose field
+ * holds no image the page names (empty, a PDF, a file gone or of a type the phone can't draw):
+ * a placeholder.
+ */
+export type GalleryCover =
+    | { readonly state: 'none' }
+    | { readonly state: 'missing' }
+    | { readonly state: 'image'; readonly fileId: string; readonly file: ViewFile };
+
+export function galleryCover(
+    row: ViewRow,
+    coverField: string | undefined,
+    files: Readonly<Record<string, ViewFile>>,
+): GalleryCover {
+    if (coverField === undefined) {
+        return { state: 'none' };
+    }
+    for (const item of cellItems(row.values[coverField])) {
+        const file = files[String(item)];
+        if (file !== undefined && COVER_TYPES.test(file.type)) {
+            return { state: 'image', fileId: String(item), file };
+        }
+    }
+    return { state: 'missing' };
+}
+
+/** How many cards a gallery's row holds: two on a phone, more on a wider screen. */
+export const galleryColumns = (width: number) => (width >= 900 ? 4 : width >= 600 ? 3 : 2);
+
 // ----- Calendar (opens on the day, switches to week, month and agenda) -----
 
 export const CALENDAR_LABELS: Readonly<Record<CalendarMode, string>> = {
@@ -556,11 +598,7 @@ export function calendarEntries(page: ViewRowsPage, opened: OpenedView, format: 
         return [];
     }
     const timed = dateField.kind === 'datetime';
-    const time = new Intl.DateTimeFormat(format.locale ?? 'en-US', {
-        timeZone: format.timeZone,
-        hour: 'numeric',
-        minute: '2-digit',
-    });
+    const time = dateTimeFormat({ timeZone: format.timeZone, hour: 'numeric', minute: '2-digit' }, format.locale);
     return page.rows.flatMap((row): CalendarEntry[] => {
         const start = row.values[dateField.field];
         const end = endName === undefined ? undefined : row.values[endName];
@@ -599,6 +637,16 @@ export function calendarEntries(page: ViewRowsPage, opened: OpenedView, format: 
     });
 }
 
+/**
+ * Whether a page holds the days a calendar shows: the server says which it read (`range`). A read
+ * of other days (the person moved on, and the read of these failed) holds none of these days'
+ * entries, so they show as unread rather than as days with nothing. A page without a `range` (the
+ * fixtures, a server before it) is taken as read for them.
+ */
+export function calendarHolds(page: Pick<ViewRowsPage, 'range'>, range: { from: string; to: string }): boolean {
+    return page.range === undefined || (page.range.from <= range.from && page.range.to >= range.to);
+}
+
 /** The entries on `day`. */
 export const entriesOn = (entries: readonly CalendarEntry[], day: string) =>
     entries.filter((entry) => entry.startDay <= day && entry.endDay >= day);
@@ -612,11 +660,14 @@ export function daysOf(range: { from: string; to: string }): string[] {
     return days;
 }
 
-/** "Mon 23", "November 2026", "Nov 22 – 28": the calendar's heading for a mode. */
-export function calendarTitle(mode: CalendarMode, day: string): string {
+/**
+ * "Wednesday, Nov 25", "November 2026", "Nov 22 – Nov 28": the calendar's heading for a mode, in
+ * the app's language (a day is a calendar date, so it is formatted in UTC, never shifted by a zone).
+ */
+export function calendarTitle(mode: CalendarMode, day: string, locale?: string): string {
     const date = utc(day);
-    const f = (options: Intl.DateTimeFormatOptions) =>
-        new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', ...options }).format(date);
+    const f = (options: Intl.DateTimeFormatOptions, at = date) =>
+        dateTimeFormat({ timeZone: 'UTC', ...options }, locale).format(at);
     if (mode === 'month') {
         return f({ month: 'long', year: 'numeric' });
     }
@@ -624,10 +675,17 @@ export function calendarTitle(mode: CalendarMode, day: string): string {
         return f({ weekday: 'long', month: 'short', day: 'numeric' });
     }
     const range = calendarRange(mode, day);
-    const g = (d: string, options: Intl.DateTimeFormatOptions) =>
-        new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', ...options }).format(utc(d));
-    return `${g(range.from, { month: 'short', day: 'numeric' })} – ${g(range.to, { month: 'short', day: 'numeric' })}`;
+    const short = { month: 'short', day: 'numeric' } as const;
+    return `${f(short, utc(range.from))} – ${f(short, utc(range.to))}`;
 }
+
+/** A calendar date's weekday, in the app's language: "W" (narrow) or "Wed" (short). */
+export const weekdayName = (day: string, style: 'narrow' | 'short', locale?: string) =>
+    dateTimeFormat({ timeZone: 'UTC', weekday: style }, locale).format(utc(day));
+
+/** An hour of the time grid's side, in the app's language: "8 AM". */
+export const hourName = (hour: number, locale?: string) =>
+    dateTimeFormat({ hour: 'numeric', timeZone: 'UTC' }, locale).format(Date.UTC(2026, 0, 1, hour));
 
 /** Today in the viewer's zone. */
 export const todayIn = (timeZone: string, now: number = Date.now()) => zoned(now, timeZone).day;

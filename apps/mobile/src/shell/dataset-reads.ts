@@ -90,13 +90,9 @@ export const OPEN_ON_WEB: Words = datasets('web.open');
 /** The web's page of a dataset, where its views open (the web has no path per view). */
 export const datasetWebPath = (datasetId: string) => `/data/datasets/${encodeURIComponent(datasetId)}`;
 
-/** The layouts the phone doesn't draw yet with a line of their own; any other says "this kind of view". */
-const LAYOUT_LINES: Readonly<Record<string, string>> = { calendar: 'web.calendar', gallery: 'web.gallery' };
-
 /**
  * A view the phone opens without its rows, with the web's button under it: an analytical table,
- * a layout the phone doesn't draw yet (calendar, gallery, one from a later release) or one the
- * server doesn't read. Not an error: the view is there, on the web, which the headline and the
+ * a layout the phone doesn't draw (one from a later release) or one the server doesn't read. Not an error: the view is there, on the web, which the headline and the
  * button already say, so the line says only why.
  */
 export function unavailableCopy(kind: ViewUnavailable, layout: string): { headline: Words; line: Words } {
@@ -106,7 +102,7 @@ export function unavailableCopy(kind: ViewUnavailable, layout: string): { headli
     }
     return {
         headline,
-        line: datasets(LIVE_LAYOUTS.includes(layout) ? 'web.server' : (LAYOUT_LINES[layout] ?? 'web.other')),
+        line: datasets(LIVE_LAYOUTS.includes(layout) ? 'web.server' : 'web.other'),
     };
 }
 

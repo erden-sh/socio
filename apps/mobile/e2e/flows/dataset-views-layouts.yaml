@@ -1,0 +1,130 @@
+# After dataset-views-board.yaml, workspace A still up (CB-469 wave C): the
+# phone draws Ada's gallery "Gallery" and calendar "Calendar".
+# - The gallery: two cards a row, the first four bookings covered by their
+#   pictures (the dataset's own files, read through the image cache), the
+#   fifth (a PDF) and the rest by the placeholder; a tap on a card opens the
+#   row's sheet, as the table's does.
+# - The calendar: it opens on today's day. Month, then back to November 2026,
+#   where every booking is: Nov 3 shows its entries, and a tap on its day opens
+#   that Day with the entries across the top; a tap on an entry opens its row's
+#   sheet. The Agenda lists the 30 days from Nov 3, and Today goes back to
+#   today's days, which hold no booking.
+# Then the shared table view "Largest first" opens, where
+# dataset-views-revoked.yaml goes on.
+appId: ${APP_ID}
+name: dataset-views-layouts
+---
+- runFlow: common/back.yaml
+- extendedWaitUntil:
+    visible:
+      text: '.*Gallery.*'
+    timeout: 30000
+- assertNotVisible:
+    text: '.*Opens on the web.*'
+# The gallery.
+- tapOn:
+    text: '.*Gallery.*'
+- extendedWaitUntil:
+    visible:
+      id: dataset-gallery
+    timeout: 30000
+- assertNotVisible:
+    id: dataset-view-unavailable
+- extendedWaitUntil:
+    visible:
+      id: 'dataset-gallery-row-.*-cover-image'
+    timeout: 30000
+- assertVisible:
+    id: 'dataset-gallery-row-.*-cover-placeholder'
+- assertVisible: "Ada's booking 1"
+- takeScreenshot: dataset-views-gallery
+- tapOn: "Ada's booking 1"
+- extendedWaitUntil:
+    visible:
+      id: dataset-record-title-edit
+    timeout: 10000
+- takeScreenshot: dataset-views-gallery-row
+- runFlow: common/close-sheet.yaml
+- runFlow: common/back.yaml
+# The calendar: it opens on today's day.
+- extendedWaitUntil:
+    visible:
+      text: '.*Calendar.*'
+    timeout: 30000
+- tapOn:
+    text: '.*Calendar.*'
+- extendedWaitUntil:
+    visible:
+      id: dataset-calendar
+    timeout: 30000
+- assertVisible:
+    id: dataset-calendar-strip
+- assertNotVisible:
+    id: dataset-view-unavailable
+- tapOn:
+    id: dataset-calendar-month
+- repeat:
+    while:
+      notVisible: 'November 2026'
+    times: 24
+    commands:
+      - tapOn:
+          id: dataset-calendar-prev
+- extendedWaitUntil:
+    visible:
+      id: dataset-calendar-month-2026-11-03
+    timeout: 15000
+# November's entries, read for its six weeks.
+- extendedWaitUntil:
+    visible:
+      text: ".*'s booking [0-9]+"
+    timeout: 15000
+- assertNotVisible:
+    id: dataset-calendar-unread
+- takeScreenshot: dataset-views-calendar-month
+- tapOn:
+    id: dataset-calendar-month-2026-11-03
+- extendedWaitUntil:
+    visible:
+      id: dataset-calendar-allday
+    timeout: 15000
+- assertVisible:
+    id: dataset-calendar-day
+- assertVisible: 'Tuesday, Nov 3'
+- takeScreenshot: dataset-views-calendar-day
+- tapOn:
+    id: 'dataset-calendar-entry-.*'
+    index: 0
+- extendedWaitUntil:
+    visible:
+      id: dataset-record-title-edit
+    timeout: 10000
+- takeScreenshot: dataset-views-calendar-row
+- runFlow: common/close-sheet.yaml
+# The agenda: the 30 days from Nov 3.
+- tapOn:
+    id: dataset-calendar-agenda
+- extendedWaitUntil:
+    visible:
+      id: 'dataset-calendar-agenda-2026-11-03'
+    timeout: 15000
+- takeScreenshot: dataset-views-calendar-agenda
+# Today: back to today's 30 days, which hold no booking.
+- tapOn:
+    id: dataset-calendar-today
+- extendedWaitUntil:
+    visible:
+      id: dataset-calendar-agenda-empty
+    timeout: 15000
+- assertVisible: 'Nothing in the next 30 days.'
+- runFlow: common/back.yaml
+- extendedWaitUntil:
+    visible:
+      text: '.*Largest first.*'
+    timeout: 30000
+- tapOn:
+    text: '.*Largest first.*'
+- extendedWaitUntil:
+    visible:
+      id: dataset-table
+    timeout: 30000

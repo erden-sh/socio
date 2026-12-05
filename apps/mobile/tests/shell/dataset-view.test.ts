@@ -16,6 +16,7 @@ import { sameText } from '@socio/shared/dataset-views/format';
 import {
     boardView,
     calendarEntries,
+    calendarHolds,
     calendarRange,
     calendarTitle,
     columnPicker,
@@ -24,6 +25,9 @@ import {
     editText,
     fieldEditor,
     firstRequest,
+    galleryColumns,
+    galleryCover,
+    hourName,
     filterDraft,
     filterNode,
     moveTargets,
@@ -40,6 +44,7 @@ import {
     rowCard,
     stepCalendar,
     tableView,
+    weekdayName,
     toggledOption,
     withColumnHidden,
     withFieldHidden,
@@ -98,9 +103,12 @@ describe('every contract fixture on the phone', () => {
         expect(LIST_FIXTURE.request).toEqual({ schema: 1, around: 'today' });
         expect(firstRequest(LIST_FIXTURE.definition.view, 'list', null)).toEqual({ schema: 1 });
         expect(firstRequest(BOARD_FIXTURE.definition.view, 'board', null)).toEqual(BOARD_FIXTURE.request);
-        expect(firstRequest(CALENDAR_FIXTURE.definition.view, 'calendar', CALENDAR_FIXTURE.request.range!)).toEqual(
-            CALENDAR_FIXTURE.request,
-        );
+        // A calendar reads its range with as many entries a page as a read takes (the web's: every
+        // entry of the days it shows).
+        expect(firstRequest(CALENDAR_FIXTURE.definition.view, 'calendar', CALENDAR_FIXTURE.request.range!)).toEqual({
+            ...CALENDAR_FIXTURE.request,
+            limit: 500,
+        });
     });
 
     for (const fixture of [TABLE_FIXTURE, LIST_FIXTURE, BOARD_FIXTURE, CALENDAR_FIXTURE, GALLERY_FIXTURE]) {
@@ -285,6 +293,24 @@ describe('the calendar', () => {
         expect(stepCalendar('month', '2026-11-25', 1)).toBe('2026-12-01');
         expect(stepCalendar('week', '2026-11-25', -1)).toBe('2026-11-18');
         expect(calendarTitle('week', '2026-11-25')).toBe('Nov 22 – Nov 28');
+        expect(calendarTitle('month', '2026-11-25')).toBe('November 2026');
+        expect(calendarTitle('day', '2026-11-25')).toBe('Wednesday, Nov 25');
+        // In the app's language: a day is a calendar date, never moved by a zone.
+        expect(calendarTitle('month', '2026-11-01', 'es-419')).toBe('noviembre de 2026');
+        expect(weekdayName('2026-11-25', 'short')).toBe('Wed');
+        expect(hourName(13)).toBe('1 PM');
+    });
+
+    it('says whether a page holds the days shown, by the range the server read', () => {
+        const week = calendarRange('week', '2026-11-25');
+        const read = (from: string, to: string) => ({ range: { from, to, dateField: 'starts_at', timeZone: 'UTC' } });
+        expect(calendarHolds(read(week.from, week.to), week)).toBe(true);
+        expect(calendarHolds(read('2026-11-01', '2026-12-12'), week)).toBe(true);
+        // The week before, read last: this week's days aren't in it.
+        expect(calendarHolds(read('2026-11-15', '2026-11-21'), week)).toBe(false);
+        expect(calendarHolds(read('2026-11-23', '2026-11-29'), week)).toBe(false);
+        // No range (a server before it): taken as read.
+        expect(calendarHolds({}, week)).toBe(true);
     });
 
     it('places entries by the answer’s date and end fields, in the viewer’s zone', async () => {
@@ -303,6 +329,48 @@ describe('the calendar', () => {
             multiDay: false,
         });
         expect(entries.map((e) => e.card.key).sort()).toEqual(['"b1"', '"b2"', '"b5"']);
+    });
+});
+
+describe('the gallery', () => {
+    const page = GALLERY_FIXTURE.page;
+    const row = (key: string, photo: unknown): ViewRow => ({
+        key,
+        stamp: null,
+        values: { photo } as ViewRow['values'],
+    });
+
+    it('covers a card with the cover field’s first image the page names, as the web does', () => {
+        expect(galleryCover(row('a', 'f_1'), 'photo', page.files)).toEqual({
+            state: 'image',
+            fileId: 'f_1',
+            file: page.files.f_1,
+        });
+        // A document before the image doesn't hide it.
+        expect(galleryCover(row('b', ['f_2', 'f_1']), 'photo', page.files)).toMatchObject({
+            state: 'image',
+            fileId: 'f_1',
+        });
+        expect(galleryCover(row('c', '["f_2","f_1"]'), 'photo', page.files)).toMatchObject({ fileId: 'f_1' });
+    });
+
+    it('shows the placeholder for an empty field, a document, a file gone or a type the phone can’t draw', () => {
+        const files = { ...page.files, f_svg: { name: 'plan.svg', size: 10, type: 'image/svg+xml', thumb: false } };
+        for (const photo of [null, 'f_2', 'f_gone', 'f_svg', []]) {
+            expect(galleryCover(row('a', photo), 'photo', files), JSON.stringify(photo)).toEqual({ state: 'missing' });
+        }
+        // A view without a cover field: the cards have no cover at all.
+        expect(galleryCover(row('a', 'f_1'), undefined, page.files)).toEqual({ state: 'none' });
+    });
+
+    it('covers every fixture card, and lays them two to a row on a phone', () => {
+        const states = page.rows.map((r) =>
+            galleryCover(r, GALLERY_FIXTURE.definition.view.options.cardCover, page.files),
+        );
+        expect(states.map((c) => c.state)).toEqual(
+            page.rows.map((r) => (r.values.photo === 'f_1' ? 'image' : 'missing')),
+        );
+        expect([galleryColumns(390), galleryColumns(600), galleryColumns(1024)]).toEqual([2, 3, 4]);
     });
 });
 

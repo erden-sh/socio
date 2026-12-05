@@ -1023,7 +1023,7 @@ describe('what a workspace doesn’t read yet', () => {
 
     it('opens a layout the server doesn’t read rows of as unavailable, the fixtures’ every layout as usual', async () => {
         const server = pagingServer(10);
-        server.layout('calendar');
+        server.layout('timeline');
         const made = reader(server.source, null);
         await made.open();
         expect(made.state()).toMatchObject({ unavailable: 'layout' });
@@ -1049,21 +1049,18 @@ describe('what a workspace doesn’t read yet', () => {
 });
 
 describe('layouts the phone doesn’t draw, and the server’s layouts (#164, #173)', () => {
-    it.each(['calendar', 'gallery'])(
-        'opens a %s view with its definition and no rows, not as an error',
-        async (layout) => {
-            const server = pagingServer(10);
-            server.layout(layout);
-            server.served(['table', 'list', 'board', 'calendar', 'gallery']);
-            const made = reader(server.source, null);
-            await made.open();
-            expect(made.state()).toMatchObject({ unavailable: 'layout', page: null, error: null, opening: false });
-            expect(made.state().definition?.view.layout).toBe(layout);
-            expect(server.calls.map((c) => c.route)).toEqual(['list', 'definition']);
-        },
-    );
+    it('opens a view of a later release’s layout with its definition and no rows, not as an error', async () => {
+        const server = pagingServer(10);
+        server.layout('timeline');
+        server.served(['table', 'list', 'board', 'calendar', 'gallery', 'timeline']);
+        const made = reader(server.source, null);
+        await made.open();
+        expect(made.state()).toMatchObject({ unavailable: 'layout', page: null, error: null, opening: false });
+        expect(made.state().definition?.view.layout).toBe('timeline');
+        expect(server.calls.map((c) => c.route)).toEqual(['list', 'definition']);
+    });
 
-    it.each(['list', 'board'])(
+    it.each(['list', 'board', 'calendar', 'gallery'])(
         'reads a %s view’s rows when the server lists it, not from a server before `layouts`',
         async (layout) => {
             const server = pagingServer(10);
@@ -1455,5 +1452,108 @@ describe('a table’s list of views', () => {
         expect(await readViewList(gone, pages, PLACE)).toMatchObject({ list: null });
         await pages.flush();
         expect(await pages.readList(PLACE)).toBeNull();
+    });
+});
+
+describe('a calendar’s days and a gallery’s cards (CB-469 wave C)', () => {
+    const WEEK = { from: '2026-11-22', to: '2026-11-28' };
+    const NEXT_WEEK = { from: '2026-11-29', to: '2026-12-05' };
+    /** A reader whose calendar reads the days `days()` says, as the screen's mode and day do. */
+    function calendarReader(source: ViewSource, pages: ViewPages | null, days: () => { from: string; to: string }) {
+        const made = createViewReader({
+            source,
+            pages,
+            ref: REF,
+            viewId: VIEW.id,
+            timeZone: 'America/New_York',
+            request: (view, layout) => firstRequest(view, layout, layout === 'calendar' ? days() : null),
+            now: () => 1_800_000_000_000,
+        });
+        readers.push(made);
+        return made;
+    }
+
+    it('reads a calendar’s range, every entry a page takes, and reconciles its copy of the same days', async () => {
+        const pages = await storedPages();
+        const server = pagingServer(30);
+        server.layout('calendar');
+        server.served(['table', 'list', 'board', 'calendar', 'gallery']);
+        const made = calendarReader(server.source, pages, () => WEEK);
+        await made.open();
+        expect(made.state()).toMatchObject({ unavailable: null, from: 'live', error: null });
+        expect(server.calls.find((c) => c.route === 'rows')?.request).toEqual({ schema: 1, range: WEEK, limit: 500 });
+        await pages.flush();
+        made.close();
+        server.calls.splice(0);
+        const again = calendarReader(server.source, pages, () => WEEK);
+        await again.open();
+        expect(again.state().reconciled).toEqual({ kept: 30, fetched: 0, dropped: 0 });
+        // The index reads the same days as the rows.
+        expect(server.calls.find((c) => c.route === 'index')?.request).toMatchObject({ range: WEEK });
+    });
+
+    it('never shows a stored copy of other days under this range, offline either', async () => {
+        const pages = await storedPages();
+        const server = pagingServer(30);
+        server.layout('calendar');
+        server.served(['table', 'list', 'board', 'calendar', 'gallery']);
+        const first = calendarReader(server.source, pages, () => WEEK);
+        await first.open();
+        await pages.flush();
+        first.close();
+        server.down(true);
+        const shown: Array<number | undefined> = [];
+        const later = calendarReader(server.source, pages, () => NEXT_WEEK);
+        later.subscribe(() => shown.push(later.state().page?.rows.length));
+        await later.open();
+        expect(later.state()).toMatchObject({ page: null, from: 'none', error: { kind: 'offline' } });
+        expect(shown.every((rows) => rows === undefined)).toBe(true);
+        // The same days' copy still shows offline, with its time.
+        const same = calendarReader(server.source, pages, () => WEEK);
+        await same.open();
+        expect(same.state()).toMatchObject({ from: 'stored', error: { kind: 'offline' } });
+        expect(keysOf(same)).toHaveLength(30);
+    });
+
+    it('reads other days on a reload, keeping the days shown up until they come', async () => {
+        const server = pagingServer(30);
+        server.layout('calendar');
+        server.served(['table', 'list', 'board', 'calendar', 'gallery']);
+        let days = WEEK;
+        const made = calendarReader(server.source, null, () => days);
+        await made.open();
+        days = NEXT_WEEK;
+        server.calls.splice(0);
+        const going = made.reload();
+        // While the next week is read, the week read stays.
+        expect(made.state()).toMatchObject({ opening: true });
+        expect(keysOf(made)).toHaveLength(30);
+        await going;
+        expect(server.calls.find((c) => c.route === 'rows')?.request).toEqual({
+            schema: 1,
+            range: NEXT_WEEK,
+            limit: 500,
+        });
+        expect(made.state()).toMatchObject({ opening: false, from: 'live', error: null });
+    });
+
+    it('pages a gallery 60 cards at a time from its top, and reconciles it on reopen', async () => {
+        const pages = await storedPages();
+        const server = pagingServer(130);
+        server.layout('gallery');
+        server.served(['table', 'list', 'board', 'calendar', 'gallery']);
+        const made = reader(server.source, pages);
+        await made.open();
+        expect(server.calls.find((c) => c.route === 'rows')?.request).toEqual({ schema: 1, limit: 60 });
+        expect(keysOf(made)).toHaveLength(60);
+        await made.more();
+        await made.more();
+        expect(keysOf(made)).toHaveLength(130);
+        await pages.flush();
+        made.close();
+        server.calls.splice(0);
+        const again = reader(server.source, pages);
+        await again.open();
+        expect(again.state().reconciled).toEqual({ kept: 130, fetched: 0, dropped: 0 });
     });
 });

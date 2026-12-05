@@ -14,7 +14,7 @@ import {
 } from '@socio/shared/dataset-views/contract';
 import type { CalendarMode, ViewDefinition, ViewLayout } from '@socio/shared/dataset-views/definition';
 import { canEditField } from '@socio/shared/dataset-views/fallback';
-import { cellItems, formatCell } from '@socio/shared/dataset-views/format';
+import { formatCell } from '@socio/shared/dataset-views/format';
 import { MODULE_IDS } from '@socio/shared/modules';
 
 import type { PickSource } from '../chat/attachment-tray';
@@ -40,11 +40,13 @@ import {
     columnMoreOf,
     foldedToRead,
     calendarEntries,
+    calendarHolds,
     calendarRange,
     type CellFormat,
     columnValue,
     daysOf,
     firstRequest,
+    galleryCover,
     layoutIcon,
     moveTargets,
     openView,
@@ -81,7 +83,7 @@ import {
     CalendarHead,
     type ColumnMore,
     CardList,
-    CoverTile,
+    GalleryGrid,
     MonthGrid,
     TableLayout,
     TimeGrid,
@@ -110,7 +112,10 @@ import { StatusBanners } from './shell-parts';
 // the group field as a cell edit. A folded column (hidden, or past the first
 // page's 20) reads its own first page when focused, and any column its next
 // cards by its own cursor (`group`), kept here until the view is read again.
-// The column in focus, the calendar's range and day, the cards expanded and a
+// A calendar reads the days its range shows (Day, Week, Month or Agenda, the
+// phone's opening the day or the view's agenda), read again as the person
+// moves; a gallery draws each card's cover from the dataset's own files. The
+// column in focus, the calendar's range and day, the cards expanded and a
 // table read as a list are this screen's state, never a draft. A view the
 // phone doesn't read rows of shows "Open this view on the web" with only ⋯ in
 // the bar: Views, Filter and sort have nothing to act on there.
@@ -155,12 +160,23 @@ function DatasetView({ params }: { params: Params }) {
         source,
         ref,
         viewId: pickedView,
-        readKey: `${mode ?? ''}/${day}`,
         request: (effective, layout) => {
             const opening = mode ?? phoneCalendarOpening(effective);
             return firstRequest(effective, layout, layout === 'calendar' ? calendarRange(opening, day) : null);
         },
     });
+    // A calendar moved to another range or day reads the days it now shows, the days before
+    // staying up until they come (the reader's `reload`; the request reads the mode and day). A
+    // view picked anew opens with its own reader instead.
+    const span = `${mode ?? ''}/${day}`;
+    const spanAt = useRef({ reader, span, view: pickedView });
+    useEffect(() => {
+        const was = spanAt.current;
+        spanAt.current = { reader, span, view: pickedView };
+        if (reader !== null && was.reader === reader && was.view === pickedView && was.span !== span) {
+            void reader.reload();
+        }
+    }, [reader, span, pickedView]);
     const { list, definition, page } = read;
     /** The focused column's cards read apart from the first page (the reader's), and their read's state. */
     const { column, columnRead } = read;
@@ -869,6 +885,9 @@ function DatasetView({ params }: { params: Params }) {
                             onMore={moreCards}
                             canMove={canMove}
                             onMoveStart={setMoving}
+                            datasetId={datasetId}
+                            live={source.live}
+                            opening={read.opening}
                             calendar={{
                                 mode: mode ?? phoneCalendarOpening(view),
                                 day,
@@ -953,6 +972,12 @@ function Layout(props: {
     canMove: boolean;
     /** A board card's long-press chose Move to…: its sheet opens. */
     onMoveStart: (key: string) => void;
+    /** The dataset a gallery's covers are files of. */
+    datasetId: string;
+    /** The workspace's rows and files, not the dev preview's fixtures. */
+    live: boolean;
+    /** The view is being read (a calendar's days after a move among them). */
+    opening: boolean;
     calendar: {
         mode: CalendarMode;
         day: string;
@@ -991,6 +1016,7 @@ function Layout(props: {
             const { mode, day, today } = props.calendar;
             const entries = calendarEntries(page, opened, format);
             const range = calendarRange(mode, day);
+            const unread = !props.opening && !calendarHolds(page, range);
             return (
                 <View className="gap-3" testID="dataset-calendar">
                     <CalendarHead
@@ -1002,6 +1028,11 @@ function Layout(props: {
                         onToday={props.calendar.onToday}
                         onDay={props.calendar.onDay}
                     />
+                    {unread ? (
+                        <Banner tone="info" testID="dataset-calendar-unread">
+                            {say(datasets('calendar.unread'))}
+                        </Banner>
+                    ) : null}
                     {mode === 'month' ? (
                         <MonthGrid day={day} entries={entries} today={today} onDay={props.calendar.onDay} />
                     ) : mode === 'agenda' ? (
@@ -1021,27 +1052,16 @@ function Layout(props: {
         case 'gallery': {
             const coverField = opened.reading.view.options.cardCover;
             return (
-                <CardList
-                    cards={page.rows.map((row) => rowCard(row, opened, page, format))}
-                    expanded={props.expanded}
-                    onToggle={props.onToggle}
+                <GalleryGrid
+                    cards={page.rows.map((row) => ({
+                        card: rowCard(row, opened, page, format),
+                        cover: galleryCover(row, coverField, page.files),
+                    }))}
+                    datasetId={props.datasetId}
+                    live={props.live}
                     onOpen={props.onOpen}
                     empty={empty}
                     testID="dataset-gallery"
-                    cover={(key) => {
-                        const row = page.rows.find((r) => r.key === key);
-                        const id =
-                            coverField === undefined || row === undefined
-                                ? undefined
-                                : cellItems(row.values[coverField])[0];
-                        const file = id === undefined ? undefined : page.files[String(id)];
-                        return (
-                            <CoverTile
-                                name={file?.name ?? (id === undefined ? null : 'File not available')}
-                                image={file?.type.startsWith('image/') === true}
-                            />
-                        );
-                    }}
                 />
             );
         }
