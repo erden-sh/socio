@@ -1024,7 +1024,7 @@ fake server and a real `cache.db` (`node:sqlite`):
   the person's own first, drafts marked, then each Space's (`dashboardGroups`). A dashboard reads
   through a `DashboardReader`: the stored copy at once, then the definition with its ETag (a 304 keeps
   the copy), then a run, unless one ran in the last `RUN_REUSE_MS` with the same settings, so focus
-  doesn't spend the person's 120 runs a minute; pull to refresh reads and runs with `fresh: true`, keeping the settings shown (a `remember: 'url'` one too). A run
+  doesn't spend the person's 120 runs a minute; pull to refresh reads and runs with `fresh: true`, keeping the settings shown (a `remember: 'url'` one too, and over a newer definition where it takes them). A run
   is kept and drawn only with the definition version it ran with (`pairedRun`); a run of another
   version reads the definition once more. The copies are a bounded kind in the page store
   (`dashboard-copies`, 30 items, keyed `p/<id>/` or `s/<space>/<id>/`), so a lost Space drops its
@@ -1042,7 +1042,7 @@ fake server and a real `cache.db` (`node:sqlite`):
   that means the dashboard isn't the person's now (`not_found`, `forbidden`, the flag off), to a
   read, a run, a row's detail or a state save, clears the screen and drops the copy at once (a
   closed row's or a superseded run's too; a refused list drops the stored list, and with the flag off
-  every copy), and nothing begun
+  every copy, and a list read begun before it shows and keeps nothing: `listLosses`), and nothing begun
   before it applies after (`generation`); rows a stored copy keeps open read their details as it
   opens offline too, so each settles (failed, with Retry). A line chart marks a value with no
   neighbor (one bucket, or gaps on both sides) with a dot. Unverified figures are marked wherever they

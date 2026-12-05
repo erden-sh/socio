@@ -1152,4 +1152,50 @@ describe('review fixes (CB-452)', () => {
         expect(reader.state().params).toMatchObject({ period: 'ytd' });
         reader.close();
     });
+
+    it('shows and keeps nothing of a list read begun before a refusal', async () => {
+        const fake = fakeSource();
+        const { copies } = memoryCopies();
+        const list = fake.source.list;
+        let release: (() => void) | null = null;
+        fake.source.list = async () => {
+            await new Promise<void>((resolve) => {
+                release = resolve;
+            });
+            return list();
+        };
+        const shown: { list: unknown; error: DashboardSourceError | null }[] = [];
+        const first = readDashboardList(fake.source, copies, (next) => shown.push(next));
+        await vi.waitFor(() => expect(release).not.toBeNull());
+        fake.source.list = async () => {
+            throw new DashboardSourceError('refused', 'off', 404, DASHBOARD_ROUTE_CODES.flagsUnavailable);
+        };
+        const refused = await readDashboardList(fake.source, copies, (next) => shown.push(next));
+        expect(refused.list).toBeNull();
+        release!();
+        await first;
+        expect(shown.at(-1)?.list).toBeNull();
+        expect(shown.at(-1)?.error?.code).toBe(DASHBOARD_ROUTE_CODES.flagsUnavailable);
+        expect(await copies.readList()).toBeNull();
+    });
+
+    it('keeps the settings shown on a pull to refresh that reads a newer definition', async () => {
+        const fake = fakeSource();
+        const { copies, rows, key } = memoryCopies();
+        rows.set(
+            key('everyday', 'db1'),
+            storedCopy({ ranAt: -RUN_REUSE_MS, run: { ...salesRun, params: { ...salesRun.params, period: 'ytd' } } }),
+        );
+        fake.offline(true);
+        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: 'everyday' });
+        await reader.open();
+        expect(reader.state().params).toMatchObject({ period: 'ytd' });
+        fake.offline(false);
+        fake.setVersion(4);
+        await reader.refresh();
+        expect(fake.calls.run.at(-1)).toMatchObject({ params: { period: 'ytd' }, fresh: true });
+        expect(reader.state().dashboard?.dashboard.version).toBe(4);
+        expect(reader.state().params).toMatchObject({ period: 'ytd' });
+        reader.close();
+    });
 });

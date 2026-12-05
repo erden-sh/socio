@@ -141,6 +141,12 @@ const EMPTY: DashboardReadState = {
     details: {},
 };
 
+/**
+ * Each workspace's list refusals, counted (by its copies, else its source): a list read begun before
+ * one shows and keeps nothing, so an older answer never brings back a list the server refused.
+ */
+const listLosses = new WeakMap<object, number>();
+
 /** The state save last queued for each dashboard, by its workspace's owner (its copies, else its source). */
 const saveQueues = new WeakMap<object, Map<string, Promise<void>>>();
 
@@ -431,7 +437,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         }
     }
 
-    async function run(fresh: boolean, retried = false): Promise<void> {
+    async function run(fresh: boolean, retried = false, shown: ParamValues | null = null): Promise<void> {
         const def = state.definition;
         const dashboard = state.dashboard;
         if (def === null || dashboard === null || closed) {
@@ -439,9 +445,11 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         }
         // A pull to refresh keeps the settings shown (those remembered only for this visit too).
         const params =
-            fresh && state.run !== null
-                ? resolveParams(def, dashboard.state?.params, state.params, chosen)
-                : valuesFor(def, dashboard);
+            shown !== null
+                ? resolveParams(def, dashboard.state?.params, shown, chosen)
+                : fresh && state.run !== null
+                  ? resolveParams(def, dashboard.state?.params, state.params, chosen)
+                  : valuesFor(def, dashboard);
         const n = ++runs;
         const since = mark();
         const gen = generation;
@@ -458,7 +466,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             if (answer.version !== state.dashboard?.dashboard.version) {
                 // Saved since the definition was read: read it again, once, then show the run if they agree.
                 if (!retried && (await readDefinition()) === 'changed') {
-                    return run(fresh, true);
+                    return run(fresh, true, shown ?? (fresh ? params : null));
                 }
                 putBack();
                 set({ running: false, asked: null });
@@ -731,9 +739,12 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         },
         async refresh() {
             await opened;
+            // The settings shown, taken before the read: a newer definition drops the run they label,
+            // and they still hold where the new definition takes them (`resolveParams` checks each).
+            const shown = state.run !== null ? state.params : null;
             const read = await readDefinition();
             if (read !== 'failed') {
-                await run(true);
+                await run(true, false, shown);
             }
         },
         choose(name, value) {
@@ -823,7 +834,14 @@ export async function readDashboardList(
     const now = options.now ?? Date.now;
     const onError = options.onError ?? (() => {});
     let state: DashboardListState = options.shown ?? NO_DASHBOARD_LIST;
+    const owner: object = copies ?? source;
+    const losses = listLosses.get(owner) ?? 0;
+    const superseded = () => (listLosses.get(owner) ?? 0) !== losses;
     const set = (next: DashboardListState) => {
+        // Refused since this read began: what it read shows nothing.
+        if (superseded()) {
+            return;
+        }
         state = next;
         onState(next);
     };
@@ -846,14 +864,30 @@ export async function readDashboardList(
         const answer = await source.list();
         const at = now();
         const list = kept(answer);
+        if (superseded()) {
+            return state;
+        }
         set({ list, storedAt: at, from: 'server', loading: false, error: null });
         await copies?.putList({ v: 1, kind: 'list', list, storedAt: at }, since).catch(onError);
+        if (copies !== null && superseded()) {
+            // A refusal came while it was written: it goes again.
+            await copies.dropList().catch(onError);
+        }
     } catch (error) {
         const failed = asError(error);
+        if (lost(failed)) {
+            listLosses.set(owner, (listLosses.get(owner) ?? 0) + 1);
+        }
         if (copies !== null && lost(failed)) {
             // Not the person's to see now: the stored list goes too, so an offline reopen shows none
             // (and with the flag off, every dashboard's copy).
             await copies.dropList(failed.code === DASHBOARD_ROUTE_CODES.flagsUnavailable).catch(onError);
+        }
+        if (lost(failed)) {
+            // This refusal is the newest word: it shows whatever began before it.
+            state = { ...NO_DASHBOARD_LIST, loading: false, error: failed };
+            onState(state);
+            return state;
         }
         set(
             failed.kind === 'refused'
