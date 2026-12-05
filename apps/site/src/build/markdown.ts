@@ -35,6 +35,7 @@ function inline(html: string): string {
 export function pageMarkdown(html: string): string {
     let main = /<main[^>]*>([\s\S]*?)<\/main>/.exec(html)?.[1] ?? '';
     main = main
+        .replace(/<aside[^>]*data-marketing-example[^>]*>[\s\S]*?<\/aside>/g, '')
         .replace(/<form[\s\S]*?<\/form>/g, '')
         .replace(/<div class="hero-visual"[\s\S]*?<\/section>/, '</section>')
         .replace(/<div class="phones">[\s\S]*?<\/section>/, '</section>')

@@ -6,7 +6,10 @@ import type { PageKey } from './facts.ts';
 // Only that script loads these; the site never serves them.
 
 export const OG_CARDS: Record<PageKey, { kicker: string; title: string; tone: string; crew: Character[] }> = {
-    home: { kicker: 'Your team’s workspace', title: 'With AI socios.', tone: 'mint', crew: ['manny', 'sebas'] },
+    home: { kicker: 'Your team’s workspace', title: 'Less repetitive work.', tone: 'mint', crew: ['manny', 'sebas'] },
+    'sales-follow-ups': { kicker: 'Sales follow-ups', title: 'Keep deals moving.', tone: 'mint', crew: ['sebas'] },
+    'support-replies': { kicker: 'Support replies', title: 'Reply in your voice.', tone: 'sky', crew: ['flake'] },
+    'catalog-updates': { kicker: 'Catalog updates', title: 'Review what changed.', tone: 'amber', crew: ['manny'] },
     'self-host': { kicker: 'Code coming soon', title: 'Run Socio yourself.', tone: 'indigo', crew: ['rulo', 'iggy'] },
     hosted: { kicker: 'Early access', title: 'We run Socio for you.', tone: 'amber', crew: ['mingo', 'sebas'] },
     support: { kicker: 'Support', title: 'How can we help?', tone: 'sky', crew: ['manny', 'lino'] },

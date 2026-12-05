@@ -40,7 +40,7 @@ describe('robots.txt', () => {
 });
 
 describe('sitemap.xml', () => {
-    it('lists the 8 pages, each with the build date', () => {
+    it('lists all public pages, each with the build date', () => {
         const sitemap = readBuilt('sitemap.xml');
         const urls = [...sitemap.matchAll(/<url><loc>([^<]+)<\/loc><lastmod>(\d{4}-\d{2}-\d{2})<\/lastmod><\/url>/g)];
         expect(urls.map((match) => match[1])).toEqual(PAGE_KEYS.map((key) => `${ORIGIN}${PAGES[key].path}`));
