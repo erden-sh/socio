@@ -141,6 +141,45 @@ describe('dashboard definitions', () => {
         ]);
     });
 
+    it('bind only figures that exist, in a text, a callout and notes', () => {
+        expect(
+            problemsAfter((d) => {
+                d.blocks.summary.markdown =
+                    '{{ tile.kpis }} {{ tile.notes.x }} {{ check.payouts_match.rows }} {{ check.every_region.unmatched }}';
+                d.blocks.gap_note.markdown = '{{ tile.nope.net }} {{ check.payouts_match }}';
+                d.blocks.notes.markdown = '{{ check.every_region.difference }}';
+            }),
+        ).toEqual([
+            {
+                path: '$.blocks.summary.markdown',
+                message: '"{{ tile.kpis }}" names no figure: write {{ tile.kpis.<column> }}.',
+            },
+            {
+                path: '$.blocks.summary.markdown',
+                message: '"{{ tile.notes.x }}" names no block or check of this dashboard.',
+            },
+            {
+                path: '$.blocks.summary.markdown',
+                message:
+                    '"{{ check.payouts_match.rows }}" names no figure: write {{ check.payouts_match.<figure> }}, where the figure is "left", "right", "difference", or "tolerance".',
+            },
+            {
+                path: '$.blocks.gap_note.markdown',
+                message: '"{{ tile.nope.net }}" names no block or check of this dashboard.',
+            },
+            {
+                path: '$.blocks.gap_note.markdown',
+                message:
+                    '"{{ check.payouts_match }}" names no figure: write {{ check.payouts_match.<figure> }}, where the figure is "left", "right", "difference", or "tolerance".',
+            },
+            {
+                path: '$.blocks.notes.markdown',
+                message:
+                    '"{{ check.every_region.difference }}" names no figure: write {{ check.every_region.<figure> }}, where the figure is "rows" or "unmatched".',
+            },
+        ]);
+    });
+
     it('share a query only with a block that has its own', () => {
         expect(
             problemsAfter((d) => {

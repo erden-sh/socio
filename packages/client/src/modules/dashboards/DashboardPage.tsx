@@ -15,6 +15,8 @@ import { MODULE_IDS } from '@socio/shared/modules';
 import { useErrorText } from '../../i18n/error-text';
 import { api, ApiError } from '../../lib/api';
 import { LocalTime } from '../../lib/local-time';
+import { forgetOnSignOut } from '../../shell/auth-channel';
+import { useShell } from '../../shell/shell-context';
 import { WorkspacePage } from '../../views/WorkspacePage';
 
 import { DashboardBlocks } from './DashboardBlocks';
@@ -26,17 +28,39 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 
 /**
- * Each dashboard's pending state saves, in order. Kept outside the page, so a page
- * left and opened again waits for the saves the earlier one queued: an older choice
+ * Each person's pending state saves, per dashboard, in order. Kept outside the page, so a
+ * page left and opened again waits for the saves the earlier one queued: an older choice
  * never lands after a newer one.
+ *
+ * A save is the person's who made it. One still waiting when they sign out, or when the
+ * shell shows another person, is never sent (it would go with the next person's cookie),
+ * even one chained behind a save that stalled.
  */
 const saveQueues = new Map<string, Promise<unknown>>();
-function queueSave(id: string, save: () => Promise<unknown>) {
-    const next = (saveQueues.get(id) ?? Promise.resolve()).then(save);
-    saveQueues.set(id, next);
+/** The person the queue is for, and the queue's generation: dropping it starts a new one. */
+let queueFor: string | undefined;
+let generation = 0;
+function dropSaves(person: string | undefined) {
+    generation++;
+    saveQueues.clear();
+    queueFor = person;
+}
+forgetOnSignOut(() => dropSaves(undefined));
+/** The signed-in person, as the shell shows them: another person drops the queue. */
+function signedInAs(person: string) {
+    if (queueFor !== person) {
+        dropSaves(person);
+    }
+}
+function queueSave(person: string, id: string, save: () => Promise<unknown>) {
+    signedInAs(person);
+    const queuedIn = generation;
+    const key = JSON.stringify([person, id]);
+    const next = (saveQueues.get(key) ?? Promise.resolve()).then(() => (queuedIn === generation ? save() : undefined));
+    saveQueues.set(key, next);
     void next.then(() => {
-        if (saveQueues.get(id) === next) {
-            saveQueues.delete(id);
+        if (saveQueues.get(key) === next) {
+            saveQueues.delete(key);
         }
     });
 }
@@ -51,6 +75,9 @@ export function DashboardPage({ id }: { id: string }) {
     const { t } = useTranslation(['dashboards']);
     const errorText = useErrorText(['dashboards']);
     const [search, setSearch] = useSearchParams();
+    const person = useShell().workspace.user.id;
+    // Another person in the shell: saves still waiting for the one before are dropped.
+    useEffect(() => signedInAs(person), [person]);
     const [loaded, setLoaded] = useState<DashboardResponse>();
     const [loadError, setLoadError] = useState<unknown>();
     const [chosen, setChosen] = useState<ParamValues>({});
@@ -198,7 +225,9 @@ export function DashboardPage({ id }: { id: string }) {
     const saveState = (body: object) => {
         // One save at a time, in order, so the last choice is the one remembered.
         // Remembering is a convenience: a failed save leaves the page as it is.
-        queueSave(id, () => api(`/dashboards/${encodeURIComponent(id)}/state`, 'PUT', body).catch(() => undefined));
+        queueSave(person, id, () =>
+            api(`/dashboards/${encodeURIComponent(id)}/state`, 'PUT', body).catch(() => undefined),
+        );
     };
     const change = (name: string, value: ParamValue) => {
         const param = def?.parameters?.find((p) => p.name === name);

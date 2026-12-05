@@ -476,6 +476,112 @@ it('checks every column a block names against its query’s answer, for every sw
     ]);
 });
 
+it('checks the figures a condition compares and a Markdown binds against their block’s answer', async () => {
+    const f = await fixture();
+    const check = async (d: unknown) =>
+        (await json<DashboardValidation>(f.alice('/dashboards/validate', 'POST', { definition: d }))).problems;
+    const withTexts = (texts: Record<string, unknown>, warnWhen?: unknown) => {
+        const d = definitionOf(f.dataset.id, {
+            layout: { rows: [{ blocks: ['kpis', 'by_kind'] }, { blocks: Object.keys(texts) }] },
+        });
+        Object.assign(d.blocks, texts);
+        if (warnWhen) {
+            Object.assign(d.blocks.kpis.tiles[0]!, { warnWhen });
+        }
+        return d;
+    };
+    const fine = withTexts(
+        {
+            note: { type: 'text', title: 'Note', markdown: 'Total {{ tile.kpis.total }} for {{ tile.by_kind.kind }}.' },
+            alert: {
+                type: 'callout',
+                title: 'Alert',
+                tone: 'warning',
+                lead: 'Low',
+                markdown: '{{ tile.by_kind.total }}',
+                visibleWhen: { measure: 'kpis.total', lt: 10 },
+            },
+            about: { type: 'notes', title: 'About', markdown: '{{ tile.kpis.total }}' },
+        },
+        { any: [{ measure: 'by_kind.total', gt: 0 }] },
+    );
+    expect(await check(fine)).toEqual([]);
+
+    const wrong = withTexts(
+        {
+            note: { type: 'text', title: 'Note', markdown: '{{ tile.kpis.net }}' },
+            alert: {
+                type: 'callout',
+                title: 'Alert',
+                tone: 'warning',
+                lead: 'Low',
+                markdown: '{{ tile.by_kind.gone }}',
+                visibleWhen: {
+                    all: [
+                        { measure: 'kpis.total', lt: 10 },
+                        { measure: 'kpis.missing', lt: 10 },
+                    ],
+                },
+            },
+            about: { type: 'notes', title: 'About', markdown: '{{ tile.kpis.nothing }}' },
+        },
+        { measure: 'by_kind.lost', gt: 0 },
+    );
+    expect(await check(wrong)).toEqual([
+        {
+            path: '$.blocks.kpis.tiles[0].warnWhen.measure',
+            message: '"by_kind": The query doesn\'t answer a column "lost". It has "kind" and "total".',
+        },
+        {
+            path: '$.blocks.note.markdown',
+            message:
+                '"{{ tile.kpis.net }}": The query doesn\'t answer a column "net" when measure is "amount". It has "total".',
+        },
+        {
+            path: '$.blocks.alert.visibleWhen.all[1].measure',
+            message: '"kpis": The query doesn\'t answer a column "missing" when measure is "amount". It has "total".',
+        },
+        {
+            path: '$.blocks.alert.markdown',
+            message: '"{{ tile.by_kind.gone }}": The query doesn\'t answer a column "gone". It has "kind" and "total".',
+        },
+        {
+            path: '$.blocks.about.markdown',
+            message:
+                '"{{ tile.kpis.nothing }}": The query doesn\'t answer a column "nothing" when measure is "amount". It has "total".',
+        },
+    ]);
+
+    // A grouping a switch renames: the binding and the condition must hold for every value.
+    fine.blocks.by_kind.query.groupBy = [
+        { field: { $switch: 'measure', cases: { amount: 'kind', id: 'id' } } as unknown as string },
+    ];
+    fine.blocks.by_kind.label = { column: 'total', label: 'Total' };
+    (fine.blocks as unknown as Record<string, { visibleWhen?: unknown }>).alert!.visibleWhen = {
+        measure: 'by_kind.kind',
+        gt: 0,
+    };
+    expect(await check(fine)).toEqual([
+        {
+            path: '$.blocks.note.markdown',
+            message:
+                '"{{ tile.by_kind.kind }}": The query doesn\'t answer a column "kind" when measure is "id". It has "id" and "total".',
+        },
+        {
+            path: '$.blocks.alert.visibleWhen.measure',
+            message:
+                '"by_kind": The query doesn\'t answer a column "kind" when measure is "id". It has "id" and "total".',
+        },
+    ]);
+    // A save is refused the same way.
+    const refused = await json<{ code: string; problems: Array<{ path: string }> }>(
+        f.alice('/dashboards', 'POST', { definition: wrong }),
+        400,
+    );
+    expect(refused.code).toBe('dashboards.invalid');
+    expect(refused.problems.map((p) => p.path)).toContain('$.blocks.alert.visibleWhen.all[1].measure');
+});
+
 it('checks a window and its comparison windows as the two specs they run as', async () => {
     const f = await fixture();
     const withWindows = (windows: unknown[], window?: unknown) => {

@@ -8,7 +8,13 @@ import type { SpecResult } from '../dataset-query/result.js';
 import { numberFormat } from '../locale.js';
 
 import { columnOf, formatFigure, tileFigure, type CheckResult, type CheckStatus, type FigureColumn } from './blocks.js';
-import { bindingRefs, type BlockCondition, type DashboardBlock, type DashboardCheck } from './definition.js';
+import {
+    bindingRefs,
+    CHECK_FIGURES,
+    type BlockCondition,
+    type DashboardBlock,
+    type DashboardCheck,
+} from './definition.js';
 
 /** A check's result as a run answers it: the block's `CheckResult`, with what formats its figures. */
 export interface DashboardCheckResult extends CheckResult {
@@ -141,8 +147,6 @@ export function blockUnverified(
         (name) => (checkOf(answers as DashboardFigures, name)?.status ?? 'unknown') !== 'pass',
     );
 }
-
-const CHECK_FIGURES = ['left', 'right', 'difference', 'tolerance', 'rows', 'unmatched'] as const;
 
 /**
  * The figures a text block's `{{ … }}` names, formatted by their

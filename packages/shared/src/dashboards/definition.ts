@@ -31,6 +31,7 @@ import {
     specPath,
     type SpecProblem,
 } from '../dataset-query/spec.js';
+import { listFormat } from '../locale.js';
 import { ianaTimeZone } from '../time-zone.js';
 
 import { blockQueryProblems, checkQuery, sharedBlock, type SourceQuery } from './resolve.js';
@@ -594,6 +595,28 @@ export function definitionProblems(def: DashboardDefinition): SpecProblem[] {
         });
     };
 
+    /** A Markdown's `{{ … }}`: a column of a block with a query, or one of a check's figures. */
+    const bindings = (path: Array<string | number>, markdown: string | undefined) => {
+        for (const ref of bindingRefs(markdown ?? '')) {
+            const [kind, owner = ''] = ref.split('.');
+            const block = kind === 'tile' && Object.hasOwn(def.blocks, owner) ? def.blocks[owner] : undefined;
+            if (kind === 'tile' ? !block || !('query' in block) : kind !== 'check' || !checks.has(owner)) {
+                problem(path, `"{{ ${ref} }}" names no block or check of this dashboard.`);
+            } else if (
+                kind === 'tile'
+                    ? !parseBinding(ref)
+                    : !checkFigures(checks.get(owner)!).includes(ref.slice(owner.length + 7))
+            ) {
+                problem(
+                    path,
+                    kind === 'tile'
+                        ? `"{{ ${ref} }}" names no figure: write {{ tile.${owner}.<column> }}.`
+                        : `"{{ ${ref} }}" names no figure: write {{ check.${owner}.<figure> }}, where the figure is ${figureList(checkFigures(checks.get(owner)!))}.`,
+                );
+            }
+        }
+    };
+
     for (const [name, block] of Object.entries(def.blocks)) {
         const at = ['blocks', name];
         block.unverifiedWhen?.forEach((c, i) => knownCheck([...at, 'unverifiedWhen', i], c));
@@ -666,21 +689,11 @@ export function definitionProblems(def: DashboardDefinition): SpecProblem[] {
                 if (block.visibleWhen) {
                     condition([...at, 'visibleWhen'], block.visibleWhen);
                 }
+                bindings([...at, 'markdown'], block.markdown);
                 break;
             case 'text':
             case 'notes':
-                for (const ref of bindingRefs(block.markdown)) {
-                    const [kind, owner] = ref.split('.');
-                    if (
-                        kind === 'tile'
-                            ? !Object.hasOwn(def.blocks, owner!)
-                            : kind === 'check'
-                              ? !checks.has(owner!)
-                              : true
-                    ) {
-                        problem([...at, 'markdown'], `"{{ ${ref} }}" names no block or check of this dashboard.`);
-                    }
-                }
+                bindings([...at, 'markdown'], block.markdown);
                 break;
         }
     }
@@ -721,6 +734,37 @@ export function checkSides(check: DashboardCheck, i: number) {
 /** The `{{ name }}` references in a text block's Markdown. */
 export function bindingRefs(text: string): string[] {
     return [...text.matchAll(/\{\{\s*([A-Za-z0-9_.:-]{1,128})\s*\}\}/g)].map((m) => m[1]!);
+}
+
+/** The figures a check's binding can name. */
+export const CHECK_FIGURES = ['left', 'right', 'difference', 'tolerance', 'rows', 'unmatched'] as const;
+
+/** Figures for a message, in English (clients translate the codes): "left", "right" or "difference". */
+const figureList = (names: readonly string[]) =>
+    listFormat({ type: 'disjunction' }, 'en-US').format(names.map((n) => `"${n}"`));
+
+/** The figures a check answers: a comparison's sides and difference, or a count's rows. */
+export function checkFigures(check: DashboardCheck): readonly string[] {
+    return 'compare' in check ? ['left', 'right', 'difference', 'tolerance'] : ['rows', 'unmatched'];
+}
+
+/** A text's binding: `tile.<block>.<column>` or `check.<name>.<figure>`; `undefined` for any other shape. */
+export type Binding =
+    | { kind: 'tile'; block: string; column: string }
+    | { kind: 'check'; check: string; figure: (typeof CHECK_FIGURES)[number] };
+
+export function parseBinding(ref: string): Binding | undefined {
+    const [kind, owner, ...rest] = ref.split('.');
+    if (!owner || !rest.length) {
+        return undefined;
+    }
+    if (kind === 'tile') {
+        return { kind, block: owner, column: rest.join('.') };
+    }
+    const figure = rest[0] as (typeof CHECK_FIGURES)[number];
+    return kind === 'check' && rest.length === 1 && CHECK_FIGURES.includes(figure)
+        ? { kind, check: owner, figure }
+        : undefined;
 }
 
 // Reading ---------------------------------------------------------------------
