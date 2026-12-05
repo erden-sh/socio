@@ -28,6 +28,7 @@ export type ModuleIconName =
     | 'Database'
     | 'Folder'
     | 'Gauge'
+    | 'LayoutDashboard'
     | 'GraduationCap'
     | 'History'
     | 'Images'
@@ -59,6 +60,7 @@ export const MODULES: readonly ModuleEntry[] = [
     { id: MODULE_IDS.activity, title: 'Activity', navLabel: 'Scheduled & activity', icon: 'Clock3', tone: 'amber' },
     { id: MODULE_IDS.memories, title: 'Memories', icon: 'BookOpen', tone: 'violet' },
     { id: MODULE_IDS.data, title: 'Data', icon: 'Database', tone: 'emerald' },
+    { id: MODULE_IDS.dashboards, title: 'Dashboards', icon: 'LayoutDashboard', tone: 'sky' },
     { id: MODULE_IDS.approvals, title: 'Approvals', icon: 'ShieldCheck', tone: 'amber' },
     { id: MODULE_IDS.media, title: 'Media', icon: 'Images', tone: 'sky' },
     { id: MODULE_IDS.apps, title: 'Apps', icon: 'AppWindow', tone: 'violet' },

@@ -27,5 +27,6 @@
     "badge.telegram.not-configured": "Status after the Telegram item in the sidebar: no Telegram bot is set up on this server. Lowercase, a few words: the sidebar is narrow.",
     "badge.telegram.connecting": "Status after the Telegram item in the sidebar: the server's Telegram bot is connecting. Lowercase, one word if possible.",
     "badge.telegram.online": "Status after the Telegram item in the sidebar: the server's Telegram bot is connected and working. Lowercase, one word if possible.",
-    "badge.telegram.failed": "Status after the Telegram item in the sidebar: the server's Telegram bot couldn't connect. Lowercase, a few words: the sidebar is narrow."
+    "badge.telegram.failed": "Status after the Telegram item in the sidebar: the server's Telegram bot couldn't connect. Lowercase, a few words: the sidebar is narrow.",
+    "title.dashboards": "Name of the Dashboards feature: pages of figures (tiles, charts, tables and data checks) built over a workspace's datasets. Shown in the sidebar, the page header, the browser tab, Home and search."
 }

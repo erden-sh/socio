@@ -83,8 +83,13 @@ export interface TooltipWords {
  * series, each with its color and fill pattern (stacked bars always
  * patterned), a comparison window in gray, the partial period hatched,
  * a tooltip that lists every figure of the column, a live region that
- * reads it out, and a minimum width per column that scrolls sideways.
+ * reads it out, and sideways scrolling only when a column gets too narrow
+ * to read (a bar under 6px, line points under 12px apart).
  */
+/** The narrowest a block's bar is drawn, and the closest its line's points come, before it scrolls. */
+const MIN_BAR = 6;
+const MIN_POINT_GAP = 12;
+
 export function SeriesChart(props: PointsProps | ModelProps) {
     const { t } = useTranslation(['charts']);
     const worded = useInlinedOrOnDemand(['charts']);
@@ -189,8 +194,14 @@ export function SeriesChart(props: PointsProps | ModelProps) {
 
     const height = block ? 260 : 240;
     const margin = { top: 12, right: block && kind === 'line' ? 56 : 16, bottom: 30, left: 52 };
-    // A block keeps 44px per column and scrolls sideways rather than squeeze its labels.
-    const drawn = block ? Math.max(width, margin.left + margin.right + count * 44) : width;
+    const groups = stacked ? 1 : series.length;
+    const perBand = groups + (comparison ? 1 : 0);
+    // A block fits its box and thins its labels; it scrolls sideways only when a
+    // column would be too narrow to read: a line's point under 12px apart, a
+    // bar under 6px wide (bars take 72% of their column).
+    // A line's points have one gap fewer than points; bars a column each.
+    const room = kind === 'line' ? Math.max(0, count - 1) * MIN_POINT_GAP : count * ((perBand * MIN_BAR) / 0.72);
+    const drawn = block ? Math.max(width, Math.ceil(margin.left + margin.right + room)) : width;
     const inner = {
         w: Math.max(40, drawn - margin.left - margin.right),
         h: height - margin.top - margin.bottom,
@@ -204,9 +215,8 @@ export function SeriesChart(props: PointsProps | ModelProps) {
         kind === 'bar'
             ? margin.left + band * (i + 0.5)
             : margin.left + (count === 1 ? inner.w / 2 : (inner.w * i) / (count - 1));
-    const groups = stacked ? 1 : series.length;
     const barWidth = block
-        ? Math.max(2, Math.min(comparison || groups > 1 ? 18 : 26, (band * 0.72) / (groups + (comparison ? 1 : 0))))
+        ? Math.max(MIN_BAR, Math.min(comparison || groups > 1 ? 18 : 26, (band * 0.72) / perBand))
         : Math.max(1, Math.min(24, band - 2));
     // A block's labels get the room their longest needs (11px text, about 6.5px a character).
     const labelRoom = block

@@ -82,3 +82,39 @@ it('reads a datetime’s day at that day’s offset, whatever window the spec fi
     expect(ids((await day('2026-07-01')).rows)).toEqual(['a']);
     expect(ids((await day('2026-07-02')).rows)).toEqual(['b']);
 });
+
+it('narrows by an integer past 2^53 exactly in an analytical table, through a HUGEINT cast', async () => {
+    const f = await specFixture(
+        [
+            {
+                name: 'events',
+                columns: [
+                    { name: 'id', type: 'TEXT', primaryKey: true },
+                    { name: 'ref', type: 'INTEGER' },
+                ],
+                rows: [
+                    { id: 'a', ref: '9007199254740992' },
+                    { id: 'b', ref: '9007199254740993' },
+                    { id: 'c', ref: '9007199254740994' },
+                    { id: 'd', ref: 7 },
+                ],
+            },
+        ],
+        {},
+        {},
+        { engine: 'duckdb' },
+    );
+    cleanup.push(f.close);
+    const spec = { groupBy: [{ field: 'ref' }], measures: [{ name: 'n', op: 'count' }] };
+    const groups = await f.run(spec);
+    expect(groups.engine).toBe('duckdb');
+    const values = groups.rows.map((r) => r.values.ref);
+    // Past 2^53 a group answers its value as text, which a number would round.
+    expect(values).toEqual(expect.arrayContaining(['9007199254740992', '9007199254740993', '9007199254740994', 7]));
+    for (const value of values) {
+        const narrowed = await f.run(spec, { exact: [{ field: 'ref', value: value as string | number }] });
+        expect(narrowed.rows.map((r) => [r.values.ref, r.values.n])).toEqual([[value, 1]]);
+    }
+    // The rows themselves, unaggregated: only the one row of the middle value.
+    expect(ids((await f.run({}, { exact: [{ field: 'ref', value: '9007199254740993' }] })).rows)).toEqual(['b']);
+});

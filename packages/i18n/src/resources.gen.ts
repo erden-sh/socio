@@ -3197,6 +3197,97 @@ export interface EnglishResources {
         cancel: 'Cancel';
         delete: 'Delete';
     };
+    dashboards: {
+        title: 'Dashboards';
+        list: {
+            subtitle: 'Tiles, charts, tables and checks over your datasets.';
+            new: 'New dashboard';
+            empty: 'No dashboards yet.';
+            personal: 'Personal';
+            draft: 'Draft';
+            updated: 'Updated <time></time>';
+            error: 'Couldn’t load your dashboards.';
+        };
+        page: {
+            refresh: 'Refresh';
+            edit: 'Edit';
+            publish: 'Publish';
+            published: 'Published.';
+            draft: 'Draft: only you can see it until you publish it.';
+            updated: 'Updated <time></time>';
+            error: 'Couldn’t load this dashboard.';
+            retry: 'Try again';
+            'run-error': 'Couldn’t run this dashboard.';
+            unreadable: 'This dashboard was saved by a newer version of Socio and can’t open here.';
+            unsupported: 'This block needs a newer version of Socio.';
+            warning: 'Look at this';
+            parameters: 'Dashboard settings';
+            gap_one: '{{label}}: {{count, number}} row';
+            gap_other: '{{label}}: {{count, number}} rows';
+            vs: 'vs {{window}}';
+        };
+        window: {
+            ytd: 'Year to date';
+            previous_year: 'Previous year';
+            trailing_12_months: 'Trailing 12 months';
+            this_month: 'This month';
+            previous_month: 'Previous month';
+            custom: 'Custom';
+            from: 'From';
+            to: 'To';
+            dates: 'Dates';
+            last: 'Last';
+            count: 'How many';
+            'unit-label': 'Unit';
+            unit: {
+                day: 'days';
+                week: 'weeks';
+                month: 'months';
+                quarter: 'quarters';
+                year: 'years';
+            };
+        };
+        versus: {
+            ytd: 'year to date';
+            previous_year: 'previous year';
+            trailing_12_months: 'trailing 12 months';
+            this_month: 'this month';
+            previous_month: 'previous month';
+            previous_quarter: 'previous quarter';
+            previous_period: 'previous period';
+            'last-day_one': 'the last day';
+            'last-day_other': 'the last {{count, number}} days';
+            'last-week_one': 'the last week';
+            'last-week_other': 'the last {{count, number}} weeks';
+            'last-month_one': 'the last month';
+            'last-month_other': 'the last {{count, number}} months';
+            'last-quarter_one': 'the last quarter';
+            'last-quarter_other': 'the last {{count, number}} quarters';
+            'last-year_one': 'the last year';
+            'last-year_other': 'the last {{count, number}} years';
+            between: '{{from}} to {{to}}';
+        };
+        editor: {
+            'title-new': 'New dashboard';
+            title: 'Edit {{title}}';
+            subtitle: 'The definition as JSON. Every query is checked against its source when you save.';
+            json: 'Definition (JSON)';
+            where: 'Where';
+            personal: 'Personal';
+            check: 'Check';
+            save: 'Save';
+            create: 'Create';
+            saved: 'Saved.';
+            cancel: 'Back to the dashboard';
+            'not-json': 'This isn’t valid JSON: {{message}}';
+            problems_one: '{{count, number}} problem';
+            problems_other: '{{count, number}} problems';
+            'no-problems': 'No problems.';
+            conflict: 'Someone saved this dashboard since you opened it (version {{version, number}}).';
+            'take-theirs': 'Load their version';
+            'keep-mine': 'Save mine over it';
+        };
+    };
     dataspace: {
         title: 'Data';
         'crumb-dataset': 'Dataset';
@@ -6569,6 +6660,7 @@ export interface EnglishResources {
             operations: 'Operations';
             operator: 'Platform';
             ask: 'Ask a socio';
+            dashboards: 'Dashboards';
         };
         nav: {
             activity: 'Scheduled & activity';
@@ -6610,6 +6702,7 @@ export interface EnglishResources {
             operations: 'How the workspace is used, what fails and what it costs, over time.';
             operator: 'Inference backends, the subscriptions users may connect, and domains.';
             ask: 'Ask a socio about what is on your screen.';
+            dashboards: 'Tiles, charts, tables and checks over your datasets, for yourself or a Space.';
         };
         'member-description': {
             learning: 'Procedures your socios have learned, reviewed by an admin.';

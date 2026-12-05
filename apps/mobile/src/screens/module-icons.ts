@@ -14,6 +14,7 @@ export const MODULE_ICONS: Readonly<Record<ModuleIconName, SymbolName>> = {
     Database: 'database',
     Folder: 'folder',
     Gauge: 'gauge',
+    LayoutDashboard: 'layout-dashboard',
     GraduationCap: 'graduation-cap',
     History: 'history',
     Images: 'images',

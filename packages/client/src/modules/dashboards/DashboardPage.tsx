@@ -1,0 +1,368 @@
+import { Pencil, RefreshCw } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useSearchParams } from 'react-router';
+import { toast } from 'sonner';
+
+import { Trans, useTranslation } from '@socio/i18n/react';
+import { StatusPill, tableRowKey } from '@socio/plugin-ui/blocks';
+import type { DashboardDetailResponse, DashboardResponse, DashboardRunResponse } from '@socio/shared/dashboards/api';
+import { readDashboardDefinition } from '@socio/shared/dashboards/definition';
+import { paramQueryKey, paramsFromQuery, paramsToQuery } from '@socio/shared/dashboards/params';
+import type { ParamValue, ParamValues } from '@socio/shared/dashboards/resolve';
+import type { SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
+import { MODULE_IDS } from '@socio/shared/modules';
+
+import { useErrorText } from '../../i18n/error-text';
+import { api, ApiError } from '../../lib/api';
+import { LocalTime } from '../../lib/local-time';
+import { WorkspacePage } from '../../views/WorkspacePage';
+
+import { DashboardBlocks } from './DashboardBlocks';
+import { ago } from './format';
+import { ParamBar } from './ParamBar';
+import './dashboards.css';
+
+import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
+
+/**
+ * Each dashboard's pending state saves, in order. Kept outside the page, so a page
+ * left and opened again waits for the saves the earlier one queued: an older choice
+ * never lands after a newer one.
+ */
+const saveQueues = new Map<string, Promise<unknown>>();
+function queueSave(id: string, save: () => Promise<unknown>) {
+    const next = (saveQueues.get(id) ?? Promise.resolve()).then(save);
+    saveQueues.set(id, next);
+    void next.then(() => {
+        if (saveQueues.get(id) === next) {
+            saveQueues.delete(id);
+        }
+    });
+}
+
+/**
+ * A dashboard: its settings, then its blocks, run as the viewer. A
+ * setting kept for the person (`remember: "person"`, the default) is
+ * saved to their state; one kept in the link (`url`) is in the address.
+ * Open table rows are saved to their state too.
+ */
+export function DashboardPage({ id }: { id: string }) {
+    const { t } = useTranslation(['dashboards']);
+    const errorText = useErrorText(['dashboards']);
+    const [search, setSearch] = useSearchParams();
+    const [loaded, setLoaded] = useState<DashboardResponse>();
+    const [loadError, setLoadError] = useState<unknown>();
+    const [chosen, setChosen] = useState<ParamValues>({});
+    /** The latest run's answer, with the settings it was asked for (`paramsKey`). */
+    const [lastRun, setRun] = useState<{ answer: DashboardRunResponse; asked: string }>();
+    const [runError, setRunError] = useState<unknown>();
+    const [running, setRunning] = useState(false);
+    const [open, setOpen] = useState<Record<string, string[]>>({});
+    const latest = useRef(0);
+    /** The version of the definition on the page: a run of another is never shown under it. */
+    const shownVersion = useRef<number | undefined>(undefined);
+    /** The run version the definition was last loaded again for: once, never in a loop. */
+    const reloadedFor = useRef<number | undefined>(undefined);
+    /** Settings already answered by the latest run, after dropping choices it didn't take: no rerun. */
+    const answeredKey = useRef<string | undefined>(undefined);
+
+    const load = useCallback(() => {
+        api<DashboardResponse>(`/dashboards/${encodeURIComponent(id)}`).then(
+            (answer) => {
+                shownVersion.current = answer.dashboard.version;
+                setLoadError(undefined);
+                setLoaded(answer);
+                setOpen(answer.state?.open ?? {});
+            },
+            (error: unknown) => {
+                // A failed load (the network, the server) isn't an unreadable definition:
+                // the page says so where its figures go, and Refresh tries again.
+                reloadedFor.current = undefined;
+                setLoadError(error);
+                setRunError(error);
+                setRunning(false);
+            },
+        );
+    }, [id]);
+    useEffect(load, [load]);
+
+    const def = useMemo(() => (loaded ? readDashboardDefinition(loaded.dashboard.definition) : undefined), [loaded]);
+    // The link's values (in the shared link format), then this visit's choices;
+    // the server fills in the remembered ones and the defaults.
+    // A parameter kept in the link that the link leaves out is at its default (the link
+    // drops defaults): the run is asked for it, so a value remembered before the
+    // definition moved it to the link can't win.
+    const linked = useMemo(() => {
+        if (!def) {
+            return {};
+        }
+        const defaults = Object.fromEntries(
+            (def.parameters ?? []).filter((p) => p.remember === 'url').map((p) => [p.name, p.default as ParamValue]),
+        );
+        return { ...defaults, ...paramsFromQuery(def, Object.fromEntries(search.entries())) };
+    }, [def, search]);
+    // A parameter the definition keeps in the link takes no local choice, even one made
+    // before a newer definition moved it there.
+    const own = useMemo(
+        () =>
+            Object.fromEntries(
+                Object.entries(chosen).filter(
+                    ([name]) => def?.parameters?.find((p) => p.name === name)?.remember !== 'url',
+                ),
+            ),
+        [def, chosen],
+    );
+    const params = useMemo(() => ({ ...linked, ...own }), [linked, own]);
+    const latestChosen = useRef(own);
+    latestChosen.current = own;
+    const latestLinked = useRef(linked);
+    latestLinked.current = linked;
+    const paramsKey = JSON.stringify(params);
+    // Only a run of the definition and settings on the page is drawn: after a newer
+    // definition loads or a setting changes, the older figures wait for their
+    // replacement instead of sitting under other labels or settings.
+    const run =
+        lastRun && lastRun.answer.version === loaded?.dashboard.version && lastRun.asked === paramsKey
+            ? lastRun.answer
+            : undefined;
+
+    const runNow = useCallback(
+        (fresh: boolean) => {
+            const n = ++latest.current;
+            setRunning(true);
+            api<DashboardRunResponse>(`/dashboards/${encodeURIComponent(id)}/run`, 'POST', {
+                params: JSON.parse(paramsKey) as ParamValues,
+                ...(fresh ? { fresh: true } : {}),
+            }).then(
+                (answer) => {
+                    if (n !== latest.current) {
+                        return;
+                    }
+                    if (answer.version !== shownVersion.current) {
+                        if (reloadedFor.current !== answer.version) {
+                            // Someone saved the dashboard since it loaded: load it again, which runs it again.
+                            reloadedFor.current = answer.version;
+                            load();
+                        } else {
+                            // Loading it again didn't bring the version the run used: say so, never loop.
+                            setRunError(new Error(t('dashboards:page.run-error')));
+                            setRunning(false);
+                        }
+                        return;
+                    }
+                    // A choice the run didn't take (a newer definition dropped the option, and the
+                    // server fell back to its default) leaves this visit's choices, so the
+                    // settings shown are the ones the figures were run with.
+                    const refused = Object.keys(latestChosen.current).filter(
+                        (name) => JSON.stringify(answer.params[name]) !== JSON.stringify(latestChosen.current[name]),
+                    );
+                    if (refused.length) {
+                        const kept = Object.fromEntries(
+                            Object.entries(latestChosen.current).filter(([name]) => !refused.includes(name)),
+                        );
+                        // The settings once the refused choices leave: already answered by this run.
+                        const key = JSON.stringify({ ...latestLinked.current, ...kept });
+                        answeredKey.current = key;
+                        setChosen(kept);
+                        setRun({ answer, asked: key });
+                    } else {
+                        setRun({ answer, asked: paramsKey });
+                    }
+                    setRunError(undefined);
+                    setRunning(false);
+                },
+                (error: unknown) => {
+                    if (n === latest.current) {
+                        setRunError(error);
+                        setRunning(false);
+                    }
+                },
+            );
+        },
+        [id, paramsKey, load, t],
+    );
+    useEffect(() => {
+        if (!def) {
+            return;
+        }
+        if (answeredKey.current === paramsKey) {
+            // Dropping refused choices changed the settings to what the latest run answered.
+            answeredKey.current = undefined;
+            return;
+        }
+        answeredKey.current = undefined;
+        runNow(false);
+    }, [def, runNow, paramsKey]);
+
+    const saveState = (body: object) => {
+        // One save at a time, in order, so the last choice is the one remembered.
+        // Remembering is a convenience: a failed save leaves the page as it is.
+        queueSave(id, () => api(`/dashboards/${encodeURIComponent(id)}/state`, 'PUT', body).catch(() => undefined));
+    };
+    const change = (name: string, value: ParamValue) => {
+        const param = def?.parameters?.find((p) => p.name === name);
+        if (param?.remember === 'url') {
+            const linkedNow = { ...linked, [name]: value };
+            setSearch(
+                (current) => {
+                    const next = new URLSearchParams(current);
+                    for (const p of def?.parameters ?? []) {
+                        next.delete(paramQueryKey(p.name));
+                    }
+                    // A default value leaves the link: the shared encoder drops it.
+                    for (const [key, text] of Object.entries(paramsToQuery(def!, linkedNow))) {
+                        next.set(key, text);
+                    }
+                    return next;
+                },
+                { preventScrollReset: true },
+            );
+            setChosen((current) => {
+                const { [name]: _dropped, ...rest } = current;
+                return rest;
+            });
+            return;
+        }
+        setChosen((current) => ({ ...current, [name]: value }));
+        saveState({ params: { [name]: value } });
+    };
+    const openRows = (block: string, keys: string[]) => {
+        setOpen((current) => ({ ...current, [block]: keys }));
+        saveState({ open: { [block]: keys } });
+    };
+    const loadDetail = async (block: string, row: SpecRow, label: string): Promise<SpecResult> => {
+        const parent = run?.blocks[block];
+        if (!run || parent?.status !== 'ok') {
+            throw new Error(t('dashboards:page.run-error'));
+        }
+        const answer = await api<DashboardDetailResponse>(`/dashboards/${encodeURIComponent(id)}/detail`, 'POST', {
+            block,
+            row: tableRowKey(parent.result, row, label),
+            // The settings the shown totals were run with, remembered ones included.
+            params: run.params,
+        });
+        if (answer.version !== run.version) {
+            // Someone saved the dashboard since its totals ran: load it again (which runs it
+            // again) rather than show another version's rows under them.
+            load();
+            throw new Error(t('dashboards:page.run-error'));
+        }
+        if (answer.answer.status !== 'ok') {
+            throw new ApiError('', 200, answer.answer.status === 'error' ? answer.answer.code : undefined);
+        }
+        return answer.answer.result;
+    };
+    const publish = () => {
+        api(`/dashboards/${encodeURIComponent(id)}/publish`, 'POST').then(
+            () => {
+                toast.success(t('dashboards:page.published'));
+                load();
+            },
+            (error: unknown) => toast.error(errorText(error, t('dashboards:page.error'))),
+        );
+    };
+
+    if (loaded && !def) {
+        return (
+            <WorkspacePage slot="dashboard-page" module={MODULE_IDS.dashboards} title={t('dashboards:title')}>
+                <p role="alert" className="text-sm text-destructive">
+                    {t('dashboards:page.unreadable')}
+                </p>
+            </WorkspacePage>
+        );
+    }
+    if (!loaded && loadError) {
+        return (
+            <WorkspacePage slot="dashboard-page" module={MODULE_IDS.dashboards} title={t('dashboards:title')}>
+                <p role="alert" className="text-sm text-destructive">
+                    {errorText(loadError, t('dashboards:page.error'))}
+                </p>
+                <Button variant="outline" className="mt-3" onClick={load}>
+                    <RefreshCw /> {t('dashboards:page.retry')}
+                </Button>
+            </WorkspacePage>
+        );
+    }
+    if (!loaded || !def) {
+        return (
+            <WorkspacePage slot="dashboard-page" module={MODULE_IDS.dashboards} title={t('dashboards:title')}>
+                <Skeleton className="h-40" />
+            </WorkspacePage>
+        );
+    }
+    const { dashboard } = loaded;
+    // The header's pill counts the checks people act on, not the informational ones.
+    const checks = (run?.checks ?? []).filter((check) => check.severity !== 'info');
+    const checksBlock = Object.entries(def.blocks).find(([, block]) => block.type === 'checks')?.[0];
+    return (
+        <WorkspacePage
+            slot="dashboard-page"
+            module={MODULE_IDS.dashboards}
+            title={def.title}
+            description={
+                <>
+                    {def.description}{' '}
+                    {run && (
+                        <span className="text-muted-foreground">
+                            <Trans
+                                t={t}
+                                i18nKey="dashboards:page.updated"
+                                components={{ time: <LocalTime value={run.at} format={(at) => ago(at)} /> }}
+                            />
+                        </span>
+                    )}
+                </>
+            }
+            actions={
+                <>
+                    {checks.length > 0 && (
+                        <StatusPill checks={checks} {...(checksBlock ? { href: `#block-${checksBlock}` } : {})} />
+                    )}
+                    <Button
+                        variant="outline"
+                        // After a failed load, Refresh loads the definition again (which runs it).
+                        onClick={() => (loadError ? load() : runNow(true))}
+                        disabled={running}
+                    >
+                        <RefreshCw className={running ? 'animate-spin' : undefined} /> {t('dashboards:page.refresh')}
+                    </Button>
+                    {dashboard.canEdit && (
+                        <Button variant="outline" asChild>
+                            <Link to={`/dashboards/${encodeURIComponent(id)}/edit`}>
+                                <Pencil /> {t('dashboards:page.edit')}
+                            </Link>
+                        </Button>
+                    )}
+                    {dashboard.canPublish && <Button onClick={publish}>{t('dashboards:page.publish')}</Button>}
+                </>
+            }
+        >
+            {dashboard.status === 'draft' && (
+                <p data-slot="dashboard-draft" className="mb-4 rounded-md border bg-muted/50 px-3 py-2 text-sm">
+                    {t('dashboards:page.draft')}
+                </p>
+            )}
+            <ParamBar
+                parameters={def.parameters ?? []}
+                values={run ? run.params : { ...lastRun?.answer.params, ...params }}
+                onChange={change}
+            />
+            <DashboardBlocks
+                def={def}
+                {...(run ? { run } : {})}
+                {...(runError
+                    ? {
+                          failed: {
+                              message: errorText(runError, t('dashboards:page.run-error')),
+                              retry: () => runNow(false),
+                          },
+                      }
+                    : {})}
+                loadDetail={loadDetail}
+                open={open}
+                onOpen={openRows}
+            />
+        </WorkspacePage>
+    );
+}

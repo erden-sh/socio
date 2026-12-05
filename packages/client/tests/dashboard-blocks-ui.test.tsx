@@ -469,6 +469,41 @@ describe('charts', () => {
         expect(view.querySelector('.tip-versus')!.textContent).toBe('+5 pts vs Last year');
     });
 
+    it('fits a year of months in a narrow card, and scrolls only when columns get too narrow', () => {
+        // The box reports its width through ResizeObserver, as in a browser.
+        let box = 244;
+        vi.stubGlobal(
+            'ResizeObserver',
+            class {
+                constructor(private readonly report: ResizeObserverCallback) {}
+                observe() {
+                    this.report([{ contentRect: { width: box } } as ResizeObserverEntry], this as never);
+                }
+                unobserve() {}
+                disconnect() {}
+            },
+        );
+        try {
+            const drawn = (selector: string) => Number(view.querySelector(selector)!.getAttribute('width'));
+            let view = render(<LineChart title="Online" result={salesByMonth} {...months} series={[channels[0]!]} />);
+            // 12 points, 11 gaps of at least 12px: 136px of plotting room is enough.
+            expect(drawn('svg[data-chart="line"]')).toBe(244);
+            act(() => root?.unmount());
+            root = undefined;
+            // Stacked bars, one per month at 6px or wider, fit too.
+            view = render(<BarChart title="Net" result={salesByMonth} {...months} series={channels} stacked />);
+            expect(drawn('svg[data-chart="bar"]')).toBe(244);
+            act(() => root?.unmount());
+            root = undefined;
+            // Too narrow for the line's 12px gaps: it scrolls.
+            box = 200;
+            view = render(<LineChart title="Online" result={salesByMonth} {...months} series={[channels[0]!]} />);
+            expect(drawn('svg[data-chart="line"]')).toBe(52 + 56 + 11 * 12);
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+
     it('keeps the tooltip inside a narrow chart’s visible part', () => {
         // A phone: the chart scrolls sideways in 300px; the tooltip is 180px wide.
         const width = (selector: string, value: number) =>

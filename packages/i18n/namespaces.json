@@ -167,6 +167,10 @@
         "label": "Shared · Delete confirmation",
         "where": "The confirmation dialog shown before deleting something anywhere in the app (a job, a file, a device, a token…): its Cancel button, and its Delete button where the screen gives it no name of its own."
     },
+    "dashboards": {
+        "label": "Dashboards · Pages and editor",
+        "where": "The Dashboards section: the list of dashboards, a dashboard's page with its row of settings (period, basis …) above the blocks, and the editor where advanced users write a dashboard's definition as JSON."
+    },
     "dataspace": {
         "label": "Data · Shared words",
         "where": "Words both Data pages show: the page title and crumb, the badge saying where a dataset comes from, the space-used bar, Read and write choices, and the audit trail's table (on the Data page's Audit tab and a dataset's page)."

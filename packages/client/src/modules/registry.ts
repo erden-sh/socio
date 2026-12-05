@@ -4,6 +4,7 @@ import { approvalsModule } from './approvals/module';
 import { appsModule } from './apps/module';
 import { askModule } from './ask/module';
 import { chatModule } from './chat/module';
+import { dashboardsModule } from './dashboards/module';
 import { dataModule } from './dataspace/module';
 import { dotsModule } from './dots/module';
 import { helpModule } from './help/module';
@@ -38,6 +39,7 @@ export const clientModules: readonly ClientModule[] = [
     activityModule,
     memoriesModule,
     dataModule,
+    dashboardsModule,
     mediaModule,
     approvalsModule,
     appsModule,

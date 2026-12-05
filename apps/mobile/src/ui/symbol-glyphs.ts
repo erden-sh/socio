@@ -83,6 +83,7 @@ import Italic from 'lucide-react-native/icons/italic';
 import Kanban from 'lucide-react-native/icons/kanban';
 import KeyRound from 'lucide-react-native/icons/key-round';
 import Keyboard from 'lucide-react-native/icons/keyboard';
+import LayoutDashboard from 'lucide-react-native/icons/layout-dashboard';
 import LayoutGrid from 'lucide-react-native/icons/layout-grid';
 import Library from 'lucide-react-native/icons/library';
 import Lightbulb from 'lucide-react-native/icons/lightbulb';
@@ -206,6 +207,7 @@ export const GLYPHS: Readonly<Record<SymbolName, LucideIcon>> = {
     'rows-3': Rows3,
     'arrow-up-down': ArrowUpDown,
     'list-filter': ListFilter,
+    'layout-dashboard': LayoutDashboard,
     'layout-grid': LayoutGrid,
     kanban: Kanban,
     calendar: Calendar,
