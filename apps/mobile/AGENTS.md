@@ -1049,9 +1049,11 @@ fake server and a real `cache.db` (`node:sqlite`):
   are, not only where a check names them: a table or detail row with `unverified` says
   "Unverified", and a chart marks each bucket holding them under its axis with a note naming them
   (`unverifiedNote`; `tests/shell/dashboard-blocks-render.test.ts` renders them). A row's detail of another version than the shown run's is dropped,
-  and the definition is read and run again, once per version. Settings (choice, window,
+  and the definition is read and run again, once per version, with the settings shown. Settings (choice, window,
   date range) run again at once and, with open table rows, are saved by a debounced `PUT …/state`
-  (`STATE_DEBOUNCE_MS`), only for `remember: 'person'`. Blocks stack in layout row order (`widths`
+  (`STATE_DEBOUNCE_MS`), only for `remember: 'person'`. A table's columns are
+  each at least usable (`tableLayout`), figures never cut, and past the card the table scrolls
+  sideways with its details and total. Blocks stack in layout row order (`widths`
   ignored); every view model is `src/shell/dashboards.ts`'s, the charts' geometry and the web's chart
   colors and patterns `dashboard-chart.ts`'s, drawn with react-native-svg. Answers: `ok` draws,
   `no_access` says the source can't be read, `error` and route refusals are worded by `RUN_COPY` and

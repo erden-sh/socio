@@ -1,12 +1,22 @@
-import type { ReactNode } from 'react';
-import { ActivityIndicator, Pressable, View } from 'react-native';
+import { type ReactNode, useState } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, View } from 'react-native';
 
 import type { CheckStatus } from '@socio/shared/dashboards/blocks';
 
 import { useSay } from '../i18n/use-t';
 import { dashboards } from '../i18n/words';
 import { CHART_COLORS, STATUS_COLORS } from '../shell/dashboard-chart';
-import type { BlockState, BlockView, CellView, ChangeView, DetailView, TableView, TileView } from '../shell/dashboards';
+import {
+    type BlockState,
+    type BlockView,
+    type CellView,
+    type ChangeView,
+    type DetailView,
+    type TableLayout,
+    tableLayout,
+    type TableView,
+    type TileView,
+} from '../shell/dashboards';
 import { useColors, useScheme } from '../theme/scheme';
 import { AppSymbol, Button, Text } from '../ui';
 import { cx } from '../ui/cx';
@@ -198,13 +208,14 @@ function UnverifiedTag({ testID }: { testID: string }) {
     return <Tag label={say(dashboards('block.unverified'))} color={ink} testID={testID} />;
 }
 
-function Cell({ cell, first }: { cell: CellView; first?: boolean }) {
+/** A figure: its column's width, never cut (a long one wraps), so every value reads whole. */
+function Cell({ cell, width }: { cell: CellView; width: number }) {
     const say = useSay();
     const color = useChangeColor(cell.tone ?? 'flat');
     const scheme = useScheme();
     return (
-        <View className={cx('min-w-0 flex-1 gap-0.5', first === true ? 'items-start' : 'items-end')}>
-            <Text variant="subheadline" style={cell.tone === undefined ? undefined : { color }} numberOfLines={1}>
+        <View className="items-end gap-0.5" style={{ width }}>
+            <Text variant="subheadline" className="text-right" style={cell.tone === undefined ? undefined : { color }}>
                 {say(cell.text)}
             </Text>
             {cell.share === undefined ? null : (
@@ -219,7 +230,10 @@ function Cell({ cell, first }: { cell: CellView; first?: boolean }) {
     );
 }
 
-function Detail(props: { detail: DetailView; name: string; row: string; actions: BlockActions }) {
+/** A detail's box sits in from the row (`ml-5`) with its padding (`p-2`): its label column gives that up. */
+const DETAIL_INSET = 20 + 16;
+
+function Detail(props: { detail: DetailView; name: string; row: string; actions: BlockActions; layout: TableLayout }) {
     const say = useSay();
     const { detail } = props;
     if (detail.kind === 'loading') {
@@ -250,8 +264,8 @@ function Detail(props: { detail: DetailView; name: string; row: string; actions:
         <View className="gap-1.5" testID={`dashboard-detail-${props.name}`}>
             {detail.rows.map((row) => (
                 <View key={row.key} className="flex-row gap-2">
-                    <View className="min-w-0 flex-1 flex-row items-center gap-1">
-                        <Text variant="footnote" className="min-w-0 shrink" numberOfLines={1}>
+                    <View className="flex-row items-center gap-1" style={{ width: props.layout.label - DETAIL_INSET }}>
+                        <Text variant="footnote" className="min-w-0 shrink" numberOfLines={2}>
                             {row.label}
                         </Text>
                         {row.unverified ? (
@@ -259,7 +273,7 @@ function Detail(props: { detail: DetailView; name: string; row: string; actions:
                         ) : null}
                     </View>
                     {row.cells.map((cell, i) => (
-                        <Cell key={i} cell={cell} />
+                        <Cell key={i} cell={cell} width={props.layout.figure} />
                     ))}
                 </View>
             ))}
@@ -272,15 +286,17 @@ function Detail(props: { detail: DetailView; name: string; row: string; actions:
     );
 }
 
-/** A table's label column: wider than a figure's, so a name like "Northeast" isn't cut beside four figures. */
-const LABEL_COLUMN = { flex: 1.6 } as const;
-
 function Table({ table, name, actions }: { table: TableView; name: string; actions: BlockActions }) {
     const say = useSay();
-    return (
-        <View className="gap-1" testID={`dashboard-table-${name}`}>
+    // Every column at least usable (`tableLayout`); past the card's width the table scrolls sideways,
+    // its details, unverified row and total with it.
+    const [available, setAvailable] = useState(0);
+    const layout = tableLayout(available, table.columns.length);
+    const labelColumn = { width: layout.label };
+    const grid = (
+        <View className="gap-1" style={{ width: layout.width }}>
             <View className="flex-row gap-2 border-b border-border pb-1.5">
-                <Text variant="caption1" weight="medium" tone="muted" className="min-w-0" style={LABEL_COLUMN}>
+                <Text variant="caption1" weight="medium" tone="muted" className="min-w-0" style={labelColumn}>
                     {table.label}
                 </Text>
                 {table.columns.map((column) => (
@@ -289,7 +305,8 @@ function Table({ table, name, actions }: { table: TableView; name: string; actio
                         variant="caption1"
                         weight="medium"
                         tone="muted"
-                        className="min-w-0 flex-1 text-right"
+                        className="text-right"
+                        style={{ width: layout.figure }}
                     >
                         {column}
                     </Text>
@@ -298,7 +315,7 @@ function Table({ table, name, actions }: { table: TableView; name: string; actio
             {table.rows.map((row) => {
                 const body = (
                     <View className="flex-row items-center gap-2 py-1.5">
-                        <View className="min-w-0 flex-row items-center gap-1" style={LABEL_COLUMN}>
+                        <View className="min-w-0 flex-row items-center gap-1" style={labelColumn}>
                             {table.opens ? (
                                 <AppSymbol
                                     name={row.open ? 'chevron-down' : 'chevron-right'}
@@ -314,7 +331,7 @@ function Table({ table, name, actions }: { table: TableView; name: string; actio
                             ) : null}
                         </View>
                         {row.cells.map((cell, i) => (
-                            <Cell key={i} cell={cell} />
+                            <Cell key={i} cell={cell} width={layout.figure} />
                         ))}
                     </View>
                 );
@@ -336,7 +353,13 @@ function Table({ table, name, actions }: { table: TableView; name: string; actio
                         )}
                         {row.detail === null ? null : (
                             <View className="mb-2 ml-5 rounded-lg bg-muted/50 p-2">
-                                <Detail detail={row.detail} name={name} row={row.key} actions={actions} />
+                                <Detail
+                                    detail={row.detail}
+                                    name={name}
+                                    row={row.key}
+                                    actions={actions}
+                                    layout={layout}
+                                />
                             </View>
                         )}
                     </View>
@@ -344,23 +367,38 @@ function Table({ table, name, actions }: { table: TableView; name: string; actio
             })}
             {table.excluded === null ? null : (
                 <View className="flex-row gap-2 py-1.5" testID={`dashboard-table-${name}-excluded`}>
-                    <Text variant="footnote" tone="muted" className="min-w-0" style={LABEL_COLUMN}>
+                    <Text variant="footnote" tone="muted" className="min-w-0" style={labelColumn}>
                         {say(dashboards('table.excluded'))}
                     </Text>
                     {table.excluded.map((cell, i) => (
-                        <Cell key={i} cell={cell} />
+                        <Cell key={i} cell={cell} width={layout.figure} />
                     ))}
                 </View>
             )}
             {table.total === null ? null : (
                 <View className="flex-row gap-2 pt-1.5" testID={`dashboard-table-${name}-total`}>
-                    <Text variant="subheadline" weight="semibold" className="min-w-0" style={LABEL_COLUMN}>
+                    <Text variant="subheadline" weight="semibold" className="min-w-0" style={labelColumn}>
                         {say(dashboards('table.total'))}
                     </Text>
                     {table.total.map((cell, i) => (
-                        <Cell key={i} cell={cell} />
+                        <Cell key={i} cell={cell} width={layout.figure} />
                     ))}
                 </View>
+            )}
+        </View>
+    );
+    return (
+        <View
+            className="gap-1"
+            testID={`dashboard-table-${name}`}
+            onLayout={(event) => setAvailable(Math.floor(event.nativeEvent.layout.width))}
+        >
+            {layout.scrolls ? (
+                <ScrollView horizontal testID={`dashboard-table-${name}-scroll`} showsHorizontalScrollIndicator>
+                    {grid}
+                </ScrollView>
+            ) : (
+                grid
             )}
             {table.truncated === null ? null : (
                 <Text variant="caption1" tone="muted">

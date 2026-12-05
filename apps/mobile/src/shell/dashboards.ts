@@ -386,6 +386,44 @@ export interface TableView {
     readonly opens: boolean;
 }
 
+/** A table's column widths on the phone: each at least usable, scrolled sideways past the screen. */
+export interface TableLayout {
+    /** The label column's width. */
+    readonly label: number;
+    /** Each figure column's width. */
+    readonly figure: number;
+    /** The whole table's width: the space it has, or more when it scrolls. */
+    readonly width: number;
+    /** Whether the columns need more than the space: the table scrolls sideways. */
+    readonly scrolls: boolean;
+}
+
+/** The narrowest label column: a name like "Northeast" beside its chevron and an Unverified tag. */
+export const TABLE_LABEL_MIN = 132;
+/** The narrowest figure column: a figure like "$1,234,567" or "+12.4 pts" at the body size. */
+export const TABLE_FIGURE_MIN = 96;
+/** The gap before each figure column (the rows' `gap-2`). */
+export const TABLE_GAP = 8;
+
+/**
+ * The widths of a table of `columns` figure columns in `available` points: every column at least its
+ * minimum; the space left over shared out (the label's share 1.6 a figure's); past the screen, the
+ * minimums and a sideways scroll (CB-452: up to 20 columns). Before the space is known (0), it scrolls.
+ */
+export function tableLayout(available: number, columns: number): TableLayout {
+    const need = TABLE_LABEL_MIN + columns * (TABLE_FIGURE_MIN + TABLE_GAP);
+    if (available < need) {
+        return { label: TABLE_LABEL_MIN, figure: TABLE_FIGURE_MIN, width: need, scrolls: true };
+    }
+    const share = (available - need) / (columns + 1.6);
+    return {
+        label: TABLE_LABEL_MIN + share * 1.6,
+        figure: TABLE_FIGURE_MIN + share,
+        width: available,
+        scrolls: false,
+    };
+}
+
 export interface CheckView {
     readonly name: string;
     readonly label: string;

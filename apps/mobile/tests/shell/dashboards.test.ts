@@ -34,6 +34,10 @@ import {
     runCodeLine,
     runLine,
     sourceErrorLine,
+    TABLE_FIGURE_MIN,
+    TABLE_GAP,
+    TABLE_LABEL_MIN,
+    tableLayout,
     tileChange,
     type BlockView,
     windowLine,
@@ -517,5 +521,24 @@ describe('settings', () => {
         expect(en(windowLine({ last_n: { count: 3, unit: 'month' } }))).toBe('Last 3 months');
         expect(en(windowLine({ last_n: { count: 1, unit: 'day' } }))).toBe('Last 1 day');
         expect(en(windowLine('ytd'))).toBe('Year to date');
+    });
+});
+
+describe('a table’s columns on a phone (CB-452)', () => {
+    it('shares out the space when every column fits, with no scroll', () => {
+        const layout = tableLayout(400, 2);
+        expect(layout.scrolls).toBe(false);
+        expect(layout.width).toBe(400);
+        expect(layout.label).toBeGreaterThanOrEqual(TABLE_LABEL_MIN);
+        expect(layout.figure).toBeGreaterThanOrEqual(TABLE_FIGURE_MIN);
+        expect(layout.label + 2 * (layout.figure + TABLE_GAP)).toBeCloseTo(400);
+    });
+
+    it('keeps every column usable past the screen, and scrolls sideways', () => {
+        for (const columns of [6, 20]) {
+            const layout = tableLayout(360, columns);
+            expect(layout).toMatchObject({ label: TABLE_LABEL_MIN, figure: TABLE_FIGURE_MIN, scrolls: true });
+            expect(layout.width).toBe(TABLE_LABEL_MIN + columns * (TABLE_FIGURE_MIN + TABLE_GAP));
+        }
     });
 });

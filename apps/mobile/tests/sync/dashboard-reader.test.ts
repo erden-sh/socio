@@ -1227,4 +1227,27 @@ describe('review fixes (CB-452)', () => {
         expect(reader.state().run).toBeNull();
         reader.close();
     });
+
+    it('keeps the settings shown when a row’s detail of a newer version runs the dashboard again', async () => {
+        const fake = fakeSource();
+        const { copies, rows, key } = memoryCopies();
+        rows.set(
+            key('everyday', 'db1'),
+            storedCopy({ ranAt: -RUN_REUSE_MS, run: { ...salesRun, params: { ...salesRun.params, period: 'ytd' } } }),
+        );
+        fake.offline(true);
+        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: 'everyday' });
+        await reader.open();
+        expect(reader.state().params).toMatchObject({ period: 'ytd' });
+        fake.offline(false);
+        fake.setDetailVersion(4);
+        fake.setVersion(4);
+        const runs = fake.calls.run.length;
+        reader.toggleRow('by_region', 'West');
+        await vi.waitFor(() => expect(fake.calls.run.length).toBeGreaterThan(runs));
+        await vi.waitFor(() => expect(reader.state().running).toBe(false));
+        expect(fake.calls.run.at(-1)?.params).toMatchObject({ period: 'ytd' });
+        expect(reader.state().params).toMatchObject({ period: 'ytd' });
+        reader.close();
+    });
 });

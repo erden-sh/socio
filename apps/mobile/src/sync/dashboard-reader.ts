@@ -614,8 +614,10 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                 }
                 refreshedFor.add(answer.version);
                 set({ details });
+                // The settings shown, taken before the read: the run again keeps them, as a refresh does.
+                const shown = state.run !== null ? state.params : null;
                 if ((await readDefinition()) !== 'failed') {
-                    await run(false);
+                    await run(false, false, shown);
                 }
                 return;
             }

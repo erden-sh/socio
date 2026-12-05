@@ -22,7 +22,12 @@ vi.mock('react-native', () => {
         (name: string) =>
         (props: Record<string, unknown>): ReactNode =>
             h(name, props);
-    return { View: host('View'), Pressable: host('Pressable'), ActivityIndicator: host('ActivityIndicator') };
+    return {
+        View: host('View'),
+        Pressable: host('Pressable'),
+        ActivityIndicator: host('ActivityIndicator'),
+        ScrollView: host('ScrollView'),
+    };
 });
 
 vi.mock('react-native-svg', () => {
@@ -178,5 +183,25 @@ describe('unverified figures, rendered', () => {
         const box = renderer.root.find((node) => node.props.testID === 'dashboard-chart-by_month');
         act(() => box.props.onLayout({ nativeEvent: { layout: { width: 360 } } }));
         expect(ids(renderer).filter((id) => id.includes('unverified'))).toEqual([]);
+    });
+
+    it('scrolls a table sideways past the card’s width, every figure whole', () => {
+        const views = dashboardBlocks({ definition, run, failed: null, open: {}, details: {}, now: Date.now() });
+        const table = views.find((view) => view.name === 'by_region')!;
+        const renderer = render(table);
+        const box = renderer.root.find((node) => node.props.testID === 'dashboard-table-by_region');
+        // Wide enough: no scroll.
+        act(() => box.props.onLayout({ nativeEvent: { layout: { width: 2000 } } }));
+        expect(ids(renderer)).not.toContain('dashboard-table-by_region-scroll');
+        // Narrower than its columns: a sideways scroll.
+        act(() => box.props.onLayout({ nativeEvent: { layout: { width: 120 } } }));
+        expect(ids(renderer)).toContain('dashboard-table-by_region-scroll');
+        const cut = renderer.root.findAll(
+            (node) =>
+                String(node.type) === 'Text' &&
+                typeof node.props.numberOfLines === 'number' &&
+                node.props.className === 'text-right',
+        );
+        expect(cut).toEqual([]);
     });
 });
