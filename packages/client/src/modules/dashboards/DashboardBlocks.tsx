@@ -17,6 +17,7 @@ import {
     type TileProps,
 } from '@socio/plugin-ui/blocks';
 import type { BlockAnswer, DashboardRunResponse } from '@socio/shared/dashboards/api';
+import { chartX } from '@socio/shared/dashboards/blocks';
 import type { DashboardBlock, ReadDefinition, UnsupportedBlock } from '@socio/shared/dashboards/definition';
 import {
     bindingsFor,
@@ -98,16 +99,22 @@ const shown = (
 ) => block.type !== 'callout' || (!!run && (!block.visibleWhen || conditionHolds(block.visibleWhen, figures)));
 
 /**
- * The x column a chart reads: the one it names, or, when the result has
- * no such column, its time column. A time axis's column is named after
- * the time field the query read, which a `$switch` on that field
- * changes with a parameter.
+ * The x column a chart reads: the one it names, or its answer's time column
+ * outside any comparison window (`chartX`) when it names none. A definition
+ * stored before its x was checked against the query may name one the answer
+ * doesn't have: the time column stands in for it too.
  */
-export function xOf(result: SpecResult | undefined, x: string, bucket: string | undefined) {
-    if (!result || !bucket || result.columns.some((column) => column.name === x)) {
-        return x;
+export function xOf(result: SpecResult | undefined, x: string | undefined): string {
+    if (result) {
+        if (x !== undefined && result.columns.some((column) => column.name === x)) {
+            return x;
+        }
+        const time = chartX(result, undefined);
+        if (time) {
+            return time;
+        }
     }
-    return result.columns.find((column) => column.role === 'time')?.name ?? x;
+    return x ?? '';
 }
 
 /**
@@ -227,7 +234,7 @@ function OneBlock({
                         title={block.title}
                         {...(block.description ? { description: block.description } : {})}
                         result={shown}
-                        x={xOf(result, block.x, block.bucket)}
+                        x={xOf(result, block.x)}
                         xLabel={block.xLabel}
                         {...(block.bucket ? { bucket: block.bucket } : {})}
                         series={block.series}

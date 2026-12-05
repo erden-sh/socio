@@ -219,10 +219,13 @@ it('reads a time axis from the result’s time column when the named one isn’t
         ...salesByMonth,
         columns: salesByMonth.columns.map((c) => (c.name === 'month' ? { ...c, name: 'paid_on' } : c)),
     };
-    expect(xOf(salesByMonth, 'month', 'month')).toBe('month');
-    expect(xOf(renamed, 'month', 'month')).toBe('paid_on');
-    // A group axis names its column: no fallback.
-    expect(xOf(renamed, 'region', undefined)).toBe('region');
+    expect(xOf(salesByMonth, 'month')).toBe('month');
+    // No x: the time column (the shared chartX rule).
+    expect(xOf(renamed, undefined)).toBe('paid_on');
+    // An x stored before validation checked it, which the answer lacks: the time column too.
+    expect(xOf(renamed, 'month')).toBe('paid_on');
+    // A group axis without a time column keeps the name it gives.
+    expect(xOf(westByCategory, 'region')).toBe('region');
 });
 
 it('words every comparison window after "vs", custom ones included', () => {
