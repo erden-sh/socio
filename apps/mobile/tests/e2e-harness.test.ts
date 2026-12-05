@@ -26,6 +26,8 @@ import { BOOKING_ROWS, bookingRows, DATASET_FLAGS, withDatasetFlags } from '../e
 import {
     appSnapshots,
     checkNoWorkspaceLeft,
+    rootListing,
+    runAsRefused,
     httpCacheEntries,
     webViewStorage,
     credentialEnv,
@@ -856,6 +858,34 @@ describe('run.mjs', () => {
         expect(checkNoWorkspaceLeft(`${clean}\n./files/socio/${'ab'.repeat(32)}/cache.db`, [0])).toEqual([
             expect.stringMatching(/left/),
         ]);
+    });
+
+    it('lists a release build as root, where run-as refuses it, and checks that listing as it checks run-as', () => {
+        const appId = 'com.ingenioventures.socio.dev';
+        expect(runAsRefused(1, `run-as: package not debuggable: ${appId}\n`)).toBe(true);
+        // Any other failure of run-as is the listing's own failure, not a release build.
+        expect(runAsRefused(1, `run-as: package not an application: ${appId}\n`)).toBe(false);
+        expect(runAsRefused(0, './files/socio/registry.db\n')).toBe(false);
+        expect(rootListing(appId)).toEqual({
+            probe: ['shell', 'su', '0', 'id', '-u'],
+            list: ['shell', 'su', '0', 'find', `/data/user/0/${appId}`],
+        });
+        // su's find prints absolute paths: the same checks hold.
+        const root = `/data/user/0/${appId}`;
+        const clean = [root, `${root}/files/socio`, `${root}/files/socio/registry.db`].join('\n');
+        expect(checkNoWorkspaceLeft(clean, [0])).toEqual([]);
+        const id = 'cd'.repeat(32);
+        expect(
+            checkNoWorkspaceLeft(
+                [clean, `${root}/files/socio/${id}/cache.db`, `${root}/cache/http-cache/${'0'.repeat(32)}.1`].join(
+                    '\n',
+                ),
+                [0],
+            ),
+        ).toEqual([expect.stringMatching(/left/), expect.stringMatching(/HTTP cache holds 1 entry/)]);
+        expect(
+            checkNoWorkspaceLeft(`${clean}\n${root}/app_webview/Default/Local Storage/leveldb/000005.ldb`, [0]),
+        ).toEqual([expect.stringMatching(/a WebView kept data/)]);
     });
 
     it("fails --no-workspace-left on a WebView's stored data, not on Chromium's empty bookkeeping", () => {

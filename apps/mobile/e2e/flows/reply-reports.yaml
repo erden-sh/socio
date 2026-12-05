@@ -1,5 +1,6 @@
 # AI reply reports (CB-382), with workspace A up under `servers.mjs --reports` (run.mjs --credentials):
-# Ada opens A's marker chat from Chats, long-presses the socio's reply and picks Bad reply: the
+# Ada opens A's marker chat from Chats, long-presses the socio's reply and picks Bad reply (scrolling
+# the menu to it when it opens near the bottom, under Reply, Copy, Select text and Share): the
 # report sheet asks first (the shared confirmation, the reasons, the note and its counter). Report is
 # off until a reason is picked; she picks Offensive, types a note and reports. The reply's Bad reply
 # is on, and the sheet is gone. Once the fake collector has taken it (the server sends every minute)
@@ -39,6 +40,21 @@ name: reply-reports
     timeout: 30000
 - longPressOn:
     text: '(?s).*That is the end of the long answer.*'
+# The menu opens at the press, near the bottom: Reply, Copy, Select text and Share come first, so
+# the reactions can be below its fold. The menu scrolls; a swipe from inside it (Select text) moves
+# it, where one outside would close it.
+- extendedWaitUntil:
+    visible: 'Select text'
+    timeout: 10000
+- repeat:
+    times: 3
+    while:
+      notVisible: 'Bad reply'
+    commands:
+      - swipe:
+          from: 'Select text|Share'
+          direction: UP
+- takeScreenshot: reply-reports-menu
 - tapOn: 'Bad reply'
 - extendedWaitUntil:
     visible:

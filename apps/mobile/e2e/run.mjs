@@ -24,7 +24,11 @@
 // Library/Caches/<app id>/Cache.db rows for a --credentials origin, read with
 // sqlite3), a WebView's stored data or an iOS app-switcher snapshot, or when
 // the listing itself failed (a command's error, or no
-// socio/registry.db).
+// socio/registry.db). On Android the private files are listed with `run-as`,
+// which only a debuggable build allows; a release build's are listed as root
+// (`su 0 find`, an emulator's google_apis image) where the device has su, and
+// otherwise the check is skipped: run.mjs says so for the flow and exits 2
+// when nothing failed, never 0.
 // A flow in NO_ROOMS_FLOWS (chat-tour.yaml) runs only against servers.mjs
 // --no-rooms: it archives every chat, and a room has no Archive.
 // With --servers-down nothing runs while an origin from --credentials answers,
@@ -82,6 +86,7 @@ const USAGE = `Usage: node apps/mobile/e2e/run.mjs [options] [flow.yaml ...]
   --out <dir>                Maestro's output and the listings (default: a new temporary directory)
   --credentials <file>       servers.mjs's credentials file: PASSWORD and each workspace's ORIGIN_, HOST_, WORKSPACE_, CHAT_, SPACE_, PAGE_, SUBPAGE_
   --no-workspace-left        fail a flow whose container listing still holds a workspace's folder, an HTTP cache entry, a WebView's stored data or an iOS app-switcher snapshot, or failed
+                             (a release build on Android is listed as root with su; without su the check is skipped and the run exits 2)
   --servers-down             run nothing while a --credentials origin answers or an adb reverse rule carries its port
   --proxy-control <port>     chaos-proxy.mjs's control port, PROXY_CONTROL in flows (default 4459)
   --servers-control <port>   servers.mjs's control port, SERVERS_CONTROL in flows (default 4549)
@@ -255,6 +260,31 @@ export function checkNoWorkspaceLeft(listing, statuses, workspaceUrls = []) {
         problems.push(`the app switcher's snapshots are left: ${snapshots.join(', ')}`);
     }
     return problems;
+}
+
+/**
+ * Whether `adb shell run-as` refused to list the app's files because the build
+ * isn't debuggable (a release build), as against any other failure.
+ * @param {number | null} status
+ * @param {string} output its stdout and stderr
+ */
+export function runAsRefused(status, output) {
+    return status !== 0 && /run-as: package not debuggable/.test(output);
+}
+
+/**
+ * How a release build's private files are listed on Android, where run-as
+ * refuses: as root, which an emulator's google_apis image (and any device
+ * with su) allows. `probe` must print 0 first; without it the check is
+ * skipped. The listing's paths are absolute (`/data/user/0/<id>/files/...`),
+ * which the listing's checks read as they read run-as's `./files/...`.
+ * @param {string} appId
+ */
+export function rootListing(appId) {
+    return {
+        probe: ['shell', 'su', '0', 'id', '-u'],
+        list: ['shell', 'su', '0', 'find', `/data/user/0/${appId}`],
+    };
 }
 
 /**
@@ -532,6 +562,8 @@ async function main() {
     }
 
     let failed = 0;
+    /** @type {string[]} the flows whose --no-workspace-left check couldn't run */
+    const unchecked = [];
     for (const flow of options.flows) {
         const name = basename(flow, '.yaml');
         // The flows read English: the app's own language goes to en-US first (a flow's clearState may drop
@@ -574,22 +606,38 @@ async function main() {
             break;
         }
 
-        // The app's whole container, from the host (run-as needs a debuggable build).
+        // The app's whole container, from the host (run-as needs a debuggable build; a release build's
+        // private files are listed as root where the device has su, else not at all).
         let listing;
         /** @type {(number | null)[]} */
         let statuses;
         /** @type {string[]} */
         let cacheUrls = [];
+        /** @type {string | null} why the private files couldn't be listed (the check is then skipped) */
+        let unlisted = null;
         if (options.platform === 'android') {
-            const found = [
-                ['shell', 'run-as', options.appId, 'find', '.'],
-                ['shell', 'find', `/sdcard/Android/data/${options.appId}`],
-            ].map((command) => ({ command, result: adb(command) }));
-            listing = found.map(
-                ({ command, result }) => `# adb ${command.join(' ')}\n${result.stdout ?? ''}${result.stderr ?? ''}`,
-            );
+            const run = (/** @type {string[]} */ command) => {
+                const result = adb(command);
+                return { command, result, output: `${result.stdout ?? ''}${result.stderr ?? ''}` };
+            };
+            const runAs = run(['shell', 'run-as', options.appId, 'find', '.']);
+            const found = [runAs];
+            let own = runAs;
+            if (runAsRefused(runAs.result.status, runAs.output)) {
+                const root = rootListing(options.appId);
+                const probe = run(root.probe);
+                found.push(probe);
+                if (probe.result.status === 0 && probe.output.trim() === '0') {
+                    own = run(root.list);
+                    found.push(own);
+                } else {
+                    unlisted = `run-as refuses a release build, and su doesn't run on the device: ${probe.output.trim() || `exit ${probe.result.status}`}`;
+                }
+            }
+            found.push(run(['shell', 'find', `/sdcard/Android/data/${options.appId}`]));
+            listing = found.map(({ command, output }) => `# adb ${command.join(' ')}\n${output}`);
             // The external folder may never have been made; the private one must list.
-            statuses = [found[0].result.status];
+            statuses = [own.result.status];
         } else {
             const where = spawnSync(
                 'xcrun',
@@ -617,8 +665,16 @@ async function main() {
         writeFileSync(file, `${listing.join('\n')}\n`);
         say(`container listing in ${file}`);
         const left = workspaceFolders(listing.join('\n'));
-        say(`${name}: ${left.length} workspace folder(s) in the container`);
-        if (options.noWorkspaceLeft) {
+        say(
+            unlisted
+                ? `${name}: the app's private files weren't listed: ${unlisted}`
+                : `${name}: ${left.length} workspace folder(s) in the container`,
+        );
+        if (options.noWorkspaceLeft && unlisted) {
+            // Neither a pass nor a failure: the flow's own result stands, and the run exits 2 if nothing failed.
+            say(`${name}: skipped the --no-workspace-left check, ${unlisted}`);
+            unchecked.push(name);
+        } else if (options.noWorkspaceLeft) {
             const origins = (credentials?.servers ?? []).map(
                 (/** @type {{ origin: string }} */ server) => server.origin,
             );
@@ -630,7 +686,10 @@ async function main() {
         }
     }
     say(`output in ${out}`);
-    return failed;
+    if (unchecked.length > 0) {
+        say(`the --no-workspace-left check didn't run for ${unchecked.join(', ')}`);
+    }
+    return failed || (unchecked.length > 0 ? 2 : 0);
 }
 
 if (import.meta.main) {
