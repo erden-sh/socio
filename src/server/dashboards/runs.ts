@@ -33,6 +33,7 @@ import {
 import { bucketsOf } from '@socio/shared/dataset-query/dates';
 import type { SpecCell, SpecColumn, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import type { DateBucket } from '@socio/shared/dataset-query/spec';
+import { ianaTimeZone } from '@socio/shared/time-zone';
 
 import type { DataSpecsShape } from '../dataspace/contract.js';
 
@@ -282,7 +283,12 @@ export class DashboardRuns {
         values: ParamValues,
         ctx: ResolveContext,
         how: RunHow,
-        exact?: RowGroup[],
+        scope: {
+            /** Only the rows of one group: a table row's detail. */
+            exact?: RowGroup[];
+            /** One figure over the whole window: a check's side, whatever bucket it names. */
+            whole?: boolean;
+        } = {},
     ): Promise<Answer> {
         const source = Object.hasOwn(def.sources, query.source) ? def.sources[query.source] : undefined;
         if (!source || typeof source !== 'object' || !('dataset' in source)) {
@@ -296,7 +302,9 @@ export class DashboardRuns {
         if (!resolved.ok) {
             return { status: 'error', code: DASHBOARD_RUN_CODES.specProblems, message: resolved.problems[0]?.message };
         }
-        const spec = resolved.spec;
+        const time = resolved.spec.time;
+        // A check compares the window's one figure: a bucket would answer its first bucket's only.
+        const spec = scope.whole && time?.bucket ? { ...resolved.spec, time: { field: time.field } } : resolved.spec;
         const results: SpecResult[] = [];
         for (const one of runSpecs(spec)) {
             try {
@@ -305,7 +313,7 @@ export class DashboardRuns {
                     { spec: one, fresh: how.fresh },
                     'dashboard',
                     how.at,
-                    exact,
+                    scope.exact,
                 );
                 if ('ok' in answer) {
                     return {
@@ -366,7 +374,7 @@ export class DashboardRuns {
             ...sides.map(
                 ({ check, side }) =>
                     () =>
-                        this.query(userId, def, checkQuery(check, side), values, ctx, options),
+                        this.query(userId, def, checkQuery(check, side), values, ctx, options, { whole: true }),
             ),
         ];
         const answers = await pooled(jobs, (job) => job());
@@ -458,6 +466,13 @@ export class DashboardRuns {
         if (!conditions) {
             return 'no_detail';
         }
-        return this.query(userId, def, block.detail, values, ctx, how, conditions);
+        // A day group is a day in the table's zone: a detail reading days in another can't be narrowed to it.
+        const detail = resolveBlockQuery(def as DashboardDefinition, block.detail, values, ctx);
+        const zone = detail.ok ? (detail.spec.timeZone && ianaTimeZone(detail.spec.timeZone)) || 'UTC' : undefined;
+        const days = parent.result.columns.some((c) => c.role === 'group' && c.kind === 'date');
+        if (days && zone !== undefined && zone !== parent.result.timeZone) {
+            return 'no_detail';
+        }
+        return this.query(userId, def, block.detail, values, ctx, how, { exact: conditions });
     }
 }

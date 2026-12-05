@@ -760,3 +760,79 @@ it('narrows a detail to exactly its row’s group: case apart, numbers and empty
     expect(await detail('by_amount', '[10]')).toEqual(['a1', 'a2']);
     expect(await detail('by_amount', '[2.5]')).toEqual(['a3', 'a4']);
 });
+
+it('checks a side over its whole window, whatever bucket it names', async () => {
+    const f = await fixture();
+    await f.seed([
+        { id: 'b1', amount: 1, kind: 'card', paid_on: `${YEAR}-01-10` },
+        { id: 'b2', amount: 2, kind: null, paid_on: `${YEAR}-02-10` },
+    ]);
+    const d = runnable(f.dataset.id);
+    const window = { $param: 'span' };
+    (d.parameters as unknown[]).push({
+        name: 'span',
+        label: 'Span',
+        kind: 'date_range',
+        default: [`${YEAR}-01-01`, `${YEAR}-02-28`],
+    });
+    Object.assign(d, {
+        checks: [
+            {
+                name: 'every_kind',
+                label: 'Every payment has a kind',
+                count: {
+                    source: 'payments',
+                    where: { field: 'kind', op: 'is_empty' },
+                    time: { field: 'paid_on', bucket: 'month' },
+                    window,
+                    expect: 'zero',
+                },
+            },
+            {
+                name: 'sums_match',
+                label: 'Sums match',
+                compare: {
+                    left: {
+                        source: 'payments',
+                        measure: { op: 'sum', field: 'amount' },
+                        time: { field: 'paid_on', bucket: 'month' },
+                        window,
+                    },
+                    right: {
+                        source: 'payments',
+                        measure: { op: 'sum', field: 'amount' },
+                        filter: { field: 'amount', op: 'lt', value: 2 },
+                    },
+                },
+            },
+        ],
+    });
+    const made = await json<DashboardResponse>(f.alice('/dashboards', 'POST', { definition: d }), 201);
+    const run = await json<Run>(f.alice(`/dashboards/${made.dashboard.id}/run`, 'POST', { blocks: ['status'] }));
+    // February's row without a kind counts, not only January's bucket.
+    expect(run.checks.find((c) => c.name === 'every_kind')).toMatchObject({ status: 'fail', rows: 2, unmatched: 1 });
+});
+
+it('has no detail for a day group when the detail reads days in another zone', async () => {
+    const f = await fixture();
+    await f.seed(PAYMENTS);
+    const d = runnable(f.dataset.id);
+    Object.assign(d.blocks.by_kind.query, { groupBy: [{ field: 'paid_on' }], timeZone: 'America/New_York' });
+    d.blocks.by_kind.label = { column: 'paid_on', label: 'Day' };
+    const made = await json<DashboardResponse>(f.alice('/dashboards', 'POST', { definition: d }), 201);
+    const id = made.dashboard.id;
+    const refused = await json<{ code: string }>(
+        f.alice(`/dashboards/${id}/detail`, 'POST', { block: 'by_kind', row: `["${YEAR}-01-10"]` }),
+        400,
+    );
+    expect(refused.code).toBe('dashboards.no_detail');
+    // In the same zone it narrows to that day.
+    Object.assign(d.blocks.by_kind.detail.query, { timeZone: 'America/New_York' });
+    const same = await json<DashboardResponse>(f.alice(`/dashboards/${id}`, 'PUT', { baseVersion: 1, definition: d }));
+    expect(same.dashboard.version).toBe(2);
+    const detail = await json<Detail>(
+        f.alice(`/dashboards/${id}/detail`, 'POST', { block: 'by_kind', row: `["${YEAR}-01-10"]` }),
+    );
+    // p2 (midnight UTC on the 11th) is the 10th in New York; p1 is the 9th there.
+    expect(valuesOf(detail.answer)).toEqual([{ id: 'p2', total: 20 }]);
+});
