@@ -199,8 +199,9 @@ export function SeriesChart(props: PointsProps | ModelProps) {
     // A block fits its box and thins its labels; it scrolls sideways only when a
     // column would be too narrow to read: a line's point under 12px apart, a
     // bar under 6px wide (bars take 72% of their column).
-    const column = kind === 'line' ? MIN_POINT_GAP : (perBand * MIN_BAR) / 0.72;
-    const drawn = block ? Math.max(width, Math.ceil(margin.left + margin.right + count * column)) : width;
+    // A line's points have one gap fewer than points; bars a column each.
+    const room = kind === 'line' ? Math.max(0, count - 1) * MIN_POINT_GAP : count * ((perBand * MIN_BAR) / 0.72);
+    const drawn = block ? Math.max(width, Math.ceil(margin.left + margin.right + room)) : width;
     const inner = {
         w: Math.max(40, drawn - margin.left - margin.right),
         h: height - margin.top - margin.bottom,
