@@ -57,28 +57,32 @@ let root: Root;
 let requests: Array<{ method: string; path: string; search: string; body: unknown }>;
 /** What the server answers next, by request. */
 let server: {
-    dashboard: () => DashboardResponse;
-    run: () => DashboardRunResponse | Promise<DashboardRunResponse>;
+    dashboard: () => DashboardResponse | Response;
+    state: () => Promise<unknown> | unknown;
+    run: (body: { params: Record<string, unknown> }) => DashboardRunResponse | Promise<DashboardRunResponse>;
     detail: () => typeof salesDetail;
 };
 
 beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
     requests = [];
-    server = { dashboard: () => stored(3), run: () => salesRun, detail: () => salesDetail };
+    server = { dashboard: () => stored(3), run: () => salesRun, detail: () => salesDetail, state: () => ({}) };
     vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
         const url = new URL(input, 'http://app.test');
         const method = init?.method ?? 'GET';
         const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : undefined;
         requests.push({ method, path: url.pathname, search: url.search, body });
-        const answer =
-            url.pathname === '/api/dashboards/db1'
-                ? server.dashboard()
-                : url.pathname.endsWith('/run')
-                  ? await server.run()
-                  : url.pathname.endsWith('/detail')
-                    ? server.detail()
-                    : {};
+        if (url.pathname === '/api/dashboards/db1') {
+            const stored = server.dashboard();
+            return stored instanceof Response ? stored : Response.json(stored);
+        }
+        const answer = url.pathname.endsWith('/state')
+            ? await server.state()
+            : url.pathname.endsWith('/run')
+              ? await server.run(body as { params: Record<string, unknown> })
+              : url.pathname.endsWith('/detail')
+                ? server.detail()
+                : {};
         return Response.json(answer);
     });
     host = document.createElement('div');
@@ -244,4 +248,78 @@ it('drops a choice the run didn’t take, shows the setting it ran with, and doe
     await press('basis', 'Accrual');
     await until(() => runs().length === 3, 'the next run');
     expect(runs()[2]!.body).toEqual({ params: { basis: 'accrual' } });
+});
+
+it('saves remembered settings one at a time, so the last choice is the one kept', async () => {
+    render('/dashboards/db1');
+    await until(() => !!document.querySelector('[data-block="by_region"] tbody tr'), 'the figures');
+    let release: () => void = () => {};
+    server.state = () => new Promise<unknown>((resolve) => (release = () => resolve({})));
+    const saves = () => requests.filter((r) => r.path.endsWith('/state'));
+    await press('basis', 'Accrual');
+    await press('basis', 'Cash');
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    // The second waits for the first, so a slow first can't land after it.
+    expect(saves().map((r) => r.body)).toEqual([{ params: { basis: 'accrual' } }]);
+    server.state = () => ({});
+    await act(async () => release());
+    await until(() => saves().length === 2, 'the second save');
+    expect(saves()[1]!.body).toEqual({ params: { basis: 'cash' } });
+});
+
+it('lets the link decide a setting a newer definition keeps there, over an earlier choice', async () => {
+    render('/dashboards/db1');
+    await until(() => !!document.querySelector('[data-block="by_region"] tbody tr'), 'the figures');
+    // The server runs what it's asked.
+    const echo = (version: number) => (body: { params: Record<string, unknown> }) => ({
+        ...salesRun,
+        version,
+        params: { ...salesRun.params, ...body.params } as DashboardRunResponse['params'],
+    });
+    server.run = echo(3);
+    await press('basis', 'Accrual');
+    await until(() => runs().length === 2, 'the accrual run');
+    // Version 4 keeps basis in the link.
+    const linked = stored(4);
+    const parameters = (linked.dashboard.definition as typeof salesDashboard).parameters.map((p) =>
+        p.name === 'basis' ? { ...p, remember: 'url' as const } : p,
+    );
+    linked.dashboard.definition = { ...(linked.dashboard.definition as typeof salesDashboard), parameters };
+    server.dashboard = () => linked;
+    server.run = echo(4);
+    const refresh = [...document.querySelectorAll('button')].find((b) => b.textContent?.includes('Refresh'))!;
+    await act(async () => refresh.click());
+    await until(() => loads().length === 2, 'version 4');
+    await until(() => !!document.querySelector('[data-block="by_region"] tbody tr'), 'version 4’s figures');
+    const before = runs().length;
+    // The link has no basis: the earlier local choice doesn't count, and Cash is what runs.
+    expect((runs()[before - 1]!.body as { params: Record<string, unknown> }).params.basis).toBeUndefined();
+    expect(pressed('basis')).toBe('Cash');
+    await press('basis', 'Accrual');
+    await until(() => runs().length > before, 'the linked run');
+    expect((runs().at(-1)!.body as { params: Record<string, unknown> }).params.basis).toBe('accrual');
+    // Back to Cash, the default: the link drops it, and no earlier choice brings Accrual back.
+    await press('basis', 'Cash');
+    await until(() => runs().length > before + 1, 'the cash run');
+    expect((runs().at(-1)!.body as { params: Record<string, unknown> }).params.basis).toBeUndefined();
+    await until(() => pressed('basis') === 'Cash', 'Cash shown');
+});
+
+it('tells a failed reload from an unreadable definition, and tries again from Refresh', async () => {
+    render('/dashboards/db1');
+    await until(() => !!document.querySelector('[data-block="by_region"] tbody tr'), 'the figures');
+    // Someone saved version 4; loading it fails once.
+    server.run = () => ({ ...salesRun, version: 4 });
+    server.dashboard = () => Response.json({ error: 'Unavailable' }, { status: 503 });
+    const refresh = () => [...document.querySelectorAll('button')].find((b) => b.textContent?.includes('Refresh'))!;
+    await act(async () => refresh().click());
+    await until(() => loads().length === 2, 'the failed reload');
+    await until(() => !refresh().disabled, 'Refresh again');
+    expect(document.body.textContent).not.toContain('newer version of Socio');
+    expect(document.querySelector('[data-block="by_region"] tbody tr')).toBeNull();
+    server.dashboard = () => stored(4, 'Acme sales (new)');
+    await act(async () => refresh().click());
+    await until(() => !!document.querySelector('[data-block="by_region"] tbody tr'), 'version 4’s figures');
+    expect(title()).toBe('Acme sales (new)');
+    expect(document.querySelector('[role="alert"]')).toBeNull();
 });

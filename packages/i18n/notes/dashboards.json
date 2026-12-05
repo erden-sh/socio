@@ -14,6 +14,7 @@
     "page.draft": "Banner over a draft dashboard.",
     "page.updated": "When the figures were computed; <time></time> becomes a relative time. Keep the tag.",
     "page.error": "The dashboard failed to load.",
+    "page.retry": "Button under the message that a dashboard couldn’t load: load it again.",
     "page.run-error": "The dashboard's figures failed to load.",
     "page.unreadable": "The stored dashboard is from a newer server and this page can't read it.",
     "page.unsupported": "Shown in place of a block type this version doesn't know.",

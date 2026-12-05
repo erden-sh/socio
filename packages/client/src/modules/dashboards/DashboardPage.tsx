@@ -44,6 +44,7 @@ export function DashboardPage({ id }: { id: string }) {
     const [running, setRunning] = useState(false);
     const [open, setOpen] = useState<Record<string, string[]>>({});
     const latest = useRef(0);
+    const saving = useRef<Promise<unknown>>(Promise.resolve());
     /** The version of the definition on the page: a run of another is never shown under it. */
     const shownVersion = useRef<number | undefined>(undefined);
     /** The run version the definition was last loaded again for: once, never in a loop. */
@@ -55,10 +56,18 @@ export function DashboardPage({ id }: { id: string }) {
         api<DashboardResponse>(`/dashboards/${encodeURIComponent(id)}`).then(
             (answer) => {
                 shownVersion.current = answer.dashboard.version;
+                setLoadError(undefined);
                 setLoaded(answer);
                 setOpen(answer.state?.open ?? {});
             },
-            (error: unknown) => setLoadError(error),
+            (error: unknown) => {
+                // A failed load (the network, the server) isn't an unreadable definition:
+                // the page says so where its figures go, and Refresh tries again.
+                reloadedFor.current = undefined;
+                setLoadError(error);
+                setRunError(error);
+                setRunning(false);
+            },
         );
     }, [id]);
     useEffect(load, [load]);
@@ -70,9 +79,20 @@ export function DashboardPage({ id }: { id: string }) {
         () => (def ? paramsFromQuery(def, Object.fromEntries(search.entries())) : {}),
         [def, search],
     );
-    const params = useMemo(() => ({ ...linked, ...chosen }), [linked, chosen]);
-    const latestChosen = useRef(chosen);
-    latestChosen.current = chosen;
+    // A parameter the definition keeps in the link takes no local choice, even one made
+    // before a newer definition moved it there.
+    const own = useMemo(
+        () =>
+            Object.fromEntries(
+                Object.entries(chosen).filter(
+                    ([name]) => def?.parameters?.find((p) => p.name === name)?.remember !== 'url',
+                ),
+            ),
+        [def, chosen],
+    );
+    const params = useMemo(() => ({ ...linked, ...own }), [linked, own]);
+    const latestChosen = useRef(own);
+    latestChosen.current = own;
     const latestLinked = useRef(linked);
     latestLinked.current = linked;
     const paramsKey = JSON.stringify(params);
@@ -153,8 +173,11 @@ export function DashboardPage({ id }: { id: string }) {
     }, [def, runNow, paramsKey]);
 
     const saveState = (body: object) => {
+        // One save at a time, in order, so the last choice is the one remembered.
         // Remembering is a convenience: a failed save leaves the page as it is.
-        api(`/dashboards/${encodeURIComponent(id)}/state`, 'PUT', body).catch(() => undefined);
+        saving.current = saving.current.then(() =>
+            api(`/dashboards/${encodeURIComponent(id)}/state`, 'PUT', body).catch(() => undefined),
+        );
     };
     const change = (name: string, value: ParamValue) => {
         const param = def?.parameters?.find((p) => p.name === name);
@@ -174,6 +197,10 @@ export function DashboardPage({ id }: { id: string }) {
                 },
                 { preventScrollReset: true },
             );
+            setChosen((current) => {
+                const { [name]: _dropped, ...rest } = current;
+                return rest;
+            });
             return;
         }
         setChosen((current) => ({ ...current, [name]: value }));
@@ -215,12 +242,24 @@ export function DashboardPage({ id }: { id: string }) {
         );
     };
 
-    if (loadError || (loaded && !def)) {
+    if (loaded && !def) {
         return (
             <WorkspacePage slot="dashboard-page" module={MODULE_IDS.dashboards} title={t('dashboards:title')}>
                 <p role="alert" className="text-sm text-destructive">
-                    {loaded ? t('dashboards:page.unreadable') : errorText(loadError, t('dashboards:page.error'))}
+                    {t('dashboards:page.unreadable')}
                 </p>
+            </WorkspacePage>
+        );
+    }
+    if (!loaded && loadError) {
+        return (
+            <WorkspacePage slot="dashboard-page" module={MODULE_IDS.dashboards} title={t('dashboards:title')}>
+                <p role="alert" className="text-sm text-destructive">
+                    {errorText(loadError, t('dashboards:page.error'))}
+                </p>
+                <Button variant="outline" className="mt-3" onClick={load}>
+                    <RefreshCw /> {t('dashboards:page.retry')}
+                </Button>
             </WorkspacePage>
         );
     }
@@ -259,7 +298,12 @@ export function DashboardPage({ id }: { id: string }) {
                     {checks.length > 0 && (
                         <StatusPill checks={checks} {...(checksBlock ? { href: `#block-${checksBlock}` } : {})} />
                     )}
-                    <Button variant="outline" onClick={() => runNow(true)} disabled={running}>
+                    <Button
+                        variant="outline"
+                        // After a failed load, Refresh loads the definition again (which runs it).
+                        onClick={() => (loadError ? load() : runNow(true))}
+                        disabled={running}
+                    >
                         <RefreshCw className={running ? 'animate-spin' : undefined} /> {t('dashboards:page.refresh')}
                     </Button>
                     {dashboard.canEdit && (

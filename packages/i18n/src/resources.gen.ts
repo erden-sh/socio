@@ -3216,6 +3216,7 @@ export interface EnglishResources {
             draft: 'Draft: only you can see it until you publish it.';
             updated: 'Updated <time></time>';
             error: 'Couldn’t load this dashboard.';
+            retry: 'Try again';
             'run-error': 'Couldn’t run this dashboard.';
             unreadable: 'This dashboard was saved by a newer version of Socio and can’t open here.';
             unsupported: 'This block needs a newer version of Socio.';
