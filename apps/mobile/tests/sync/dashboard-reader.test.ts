@@ -724,4 +724,64 @@ describe('review fixes (CB-452)', () => {
         expect(state.list?.dashboards).toEqual([]);
         expect((await copies.readList())?.list.dashboards).toEqual([]);
     });
+
+    it('changes one setting from the ones shown, never resetting another to its default', async () => {
+        const fake = fakeSource();
+        fake.offline(true);
+        const { copies, rows, key } = memoryCopies();
+        const ytd = { ...salesRun, params: { ...salesRun.params, period: 'ytd' } };
+        rows.set(key('everyday', 'db1'), storedCopy({ run: ytd, asked: ytd.params }));
+        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: 'everyday' });
+        await reader.open();
+        expect(reader.state().params).toMatchObject({ period: 'ytd' });
+        fake.offline(false);
+        reader.choose('basis', 'accrual');
+        await vi.waitFor(() => expect(reader.state().running).toBe(false));
+        expect(fake.calls.run.at(-1)?.params).toMatchObject({ basis: 'accrual', period: 'ytd' });
+        expect(reader.state().params).toMatchObject({ basis: 'accrual', period: 'ytd' });
+        reader.close();
+    });
+
+    it('puts back every setting as shown when a choice’s run fails', async () => {
+        const fake = fakeSource();
+        fake.offline(true);
+        const { copies, rows, key } = memoryCopies();
+        const ytd = { ...salesRun, params: { ...salesRun.params, period: 'ytd' } };
+        rows.set(key('everyday', 'db1'), storedCopy({ run: ytd, asked: ytd.params }));
+        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: 'everyday' });
+        await reader.open();
+        reader.choose('basis', 'accrual');
+        await vi.waitFor(() => expect(reader.state().running).toBe(false));
+        expect(reader.state().params).toMatchObject({ basis: 'cash', period: 'ytd' });
+        fake.offline(false);
+        await reader.refresh();
+        expect(fake.calls.run.at(-1)?.params).toMatchObject({ basis: 'cash', period: 'ytd' });
+        reader.close();
+    });
+
+    it('takes the server’s open rows over the copy’s, except for tables toggled this visit', async () => {
+        const fake = fakeSource();
+        const read = fake.source.read;
+        fake.source.read = async (id, tag) => {
+            const answer = await read(id, tag);
+            return answer.status === 'fresh'
+                ? { ...answer, response: { ...answer.response, state: { params: {}, open: {} } } }
+                : answer;
+        };
+        const { copies, rows, key } = memoryCopies();
+        rows.set(
+            key('everyday', 'db1'),
+            storedCopy({ tag: 'W/"old"', dashboard: dashboard(3, { params: {}, open: { by_region: ['West'] } }) }),
+        );
+        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: 'everyday' });
+        await reader.open();
+        // Collapsed on the web: the server's empty list wins over the copy's.
+        expect(reader.state().open.by_region ?? []).toEqual([]);
+        reader.toggleRow('by_region', 'East');
+        fake.setVersion(4);
+        await reader.refresh();
+        // Toggled this visit: the person's rows stay.
+        expect(reader.state().open.by_region).toEqual(['East']);
+        reader.close();
+    });
 });

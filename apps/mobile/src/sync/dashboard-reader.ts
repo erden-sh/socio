@@ -187,10 +187,10 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
     /** The stored copy as last kept, with its Space. */
     let stored: StoredDashboard | null = null;
     let spaceId = options.spaceId;
-    /** This visit's choices. */
+    /** This visit's choices: once the person chooses, every setting as the sheet showed it, with the change. */
     let chosen: ParamValues = {};
-    /** The choices the shown run was asked with: a failed run puts `chosen` back to them. */
-    let chosenRan: ParamValues = {};
+    /** The tables whose open rows the person changed this visit: the server's state rules the rest. */
+    const toggled = new Set<string>();
     /** The latest run asked; an answer to an older one is dropped. */
     let runs = 0;
     /** Each detail's latest read, by `detailKey`. */
@@ -258,8 +258,14 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                     ? valuesFor(definition, dashboard)
                     : resolveParams(definition, paired.params),
             from,
-            // The person's open rows as their state keeps them; this visit's toggles win.
-            open: from === 'stored' || Object.keys(state.open).length === 0 ? kept : state.open,
+            // The person's open rows as their state keeps them; only the tables toggled this visit keep theirs.
+            open:
+                from === 'stored'
+                    ? kept
+                    : {
+                          ...kept,
+                          ...Object.fromEntries([...toggled].map((block) => [block, state.open[block] ?? []])),
+                      },
         });
     }
 
@@ -363,7 +369,6 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             return;
         }
         const params = valuesFor(def, dashboard);
-        const choice = chosen;
         const n = ++runs;
         const since = mark();
         set({ running: true, asked: sameValues(state.params, params) ? null : params });
@@ -394,7 +399,6 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                 details: {},
             });
             detailReads.clear();
-            chosenRan = choice;
             if (stored !== null) {
                 // The run's choices go into the copy's remembered state too (the save sends them),
                 // so a reopen offline shows these figures with these settings.
@@ -431,10 +435,12 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
      * agrees with what showed.
      */
     function putBack() {
-        if (chosen === chosenRan) {
+        const def = state.definition;
+        if (def === null || sameValues(valuesFor(def, state.dashboard), state.params)) {
             return;
         }
-        chosen = chosenRan;
+        // Every setting as shown, so nothing comes back from a default or the stored state.
+        chosen = { ...state.params };
         pendingParams = true;
         saveSoon();
     }
@@ -613,7 +619,8 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             if (param === undefined || accepted === undefined) {
                 return;
             }
-            chosen = { ...chosen, [name]: accepted };
+            // From every setting the sheet shows, so changing one never resets another to its default.
+            chosen = { ...(state.asked ?? state.params), [name]: accepted };
             if ((param.remember ?? 'person') === 'person') {
                 pendingParams = true;
                 saveSoon();
@@ -621,6 +628,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             void run(false);
         },
         toggleRow(block, row) {
+            toggled.add(block);
             const current = state.open[block] ?? [];
             const opening = !current.includes(row);
             const key = detailKey(block, row);

@@ -1033,7 +1033,9 @@ fake server and a real `cache.db` (`node:sqlite`):
   Offline the last run shows with its time, and with the settings it ran with: a run's choices go
   into the copy's remembered state. The settings chips label the figures shown (`params`, the shown
   run's); a choice whose run is out is `asked`, which the settings sheet shows, and a run that fails
-  puts the choice back and saves the person's state again. A line chart marks a value with no
+  puts the choice back and saves the person's state again. A choice starts from every setting the
+  sheet shows, so changing one never resets another to its default; the server's open rows rule
+  every table the person hasn't toggled this visit. A line chart marks a value with no
   neighbor (one bucket, or gaps on both sides) with a dot. Unverified figures are marked wherever they
   are, not only where a check names them: a table or detail row with `unverified` says
   "Unverified", and a chart marks each bucket holding them under its axis with a note naming them
