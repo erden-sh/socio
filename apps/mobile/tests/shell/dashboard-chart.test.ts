@@ -1,0 +1,178 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { describe, expect, it } from 'vitest';
+
+import { chartModel } from '@socio/shared/dashboards/blocks';
+import { salesByMonth } from '@socio/shared/dashboards/fixtures';
+
+import {
+    CHART_COLORS,
+    chartGeometry,
+    COMPARISON_DASH,
+    DASHBOARD_CHART_HEIGHT,
+    seriesLook,
+    sparkGeometry,
+    STATUS_COLORS,
+} from '../../src/shell/dashboard-chart';
+
+// A dashboard chart's geometry (CB-452) and its colors: the web's new chart
+// and status colors, held to the web's stylesheet, each series with the
+// web's pattern and dash, the bars stacked or side by side, the comparison.
+
+const css = readFileSync(join(import.meta.dirname, '../../../../packages/client/src/globals.css'), 'utf8');
+
+/** A variable's value in the first block of `selector` that sets it. */
+function cssVar(name: string, dark: boolean): string {
+    const blocks = [...css.matchAll(/(:root[^{]*)\{([^}]*)\}/g)];
+    for (const [, selector, body] of blocks) {
+        if (selector!.includes('.dark') !== dark) {
+            continue;
+        }
+        const match = new RegExp(`--${name}:\\s*([^;]+);`).exec(body!);
+        if (match) {
+            return match[1]!.trim();
+        }
+    }
+    throw new Error(`no --${name}`);
+}
+
+const model = chartModel(salesByMonth, {
+    x: 'month',
+    bucket: 'month',
+    series: [
+        { column: 'online', label: 'Online' },
+        { column: 'in_store', label: 'In store' },
+    ],
+    comparison: { column: 'net:previous_year', label: 'Last year' },
+});
+
+describe('the chart’s colors', () => {
+    it('are the web’s chart colors, light and dark', () => {
+        for (const scheme of ['light', 'dark'] as const) {
+            expect(CHART_COLORS[scheme]).toEqual([1, 2, 3, 4, 5].map((n) => cssVar(`chart-${n}`, scheme === 'dark')));
+        }
+    });
+
+    it('are the web’s status colors, each with its tint', () => {
+        for (const scheme of ['light', 'dark'] as const) {
+            for (const status of ['passed', 'warning', 'failed', 'info'] as const) {
+                expect(STATUS_COLORS[scheme][status]).toEqual([
+                    cssVar(`status-${status}`, scheme === 'dark'),
+                    cssVar(`status-${status}-tint`, scheme === 'dark'),
+                ]);
+            }
+        }
+    });
+
+    it('gives six series the web’s slots: colors 1 to 4 then 1 and 2, each its own pattern and dash', () => {
+        const looks = [0, 1, 2, 3, 4, 5].map(seriesLook);
+        expect(looks.map((look) => look.color)).toEqual([1, 2, 3, 4, 1, 2]);
+        expect(new Set(looks.map((look) => look.mark)).size).toBe(6);
+        expect(looks.map((look) => look.dash)).toEqual([undefined, '6 3', '1.5 3', '8 3 2 3', '3 3', '10 4']);
+        expect(COMPARISON_DASH).toBe('4 4');
+    });
+});
+
+describe('the chart’s geometry', () => {
+    it('stacks bars in one column a month, the comparison a mark over each', () => {
+        const geometry = chartGeometry(model, 'bar', true, 360);
+        expect(geometry.height).toBe(DASHBOARD_CHART_HEIGHT);
+        expect(geometry.bars).toHaveLength(24);
+        expect(geometry.comparison?.kind).toBe('marks');
+        expect(geometry.comparison?.kind === 'marks' && geometry.comparison.marks).toHaveLength(12);
+        // December is partial.
+        expect(geometry.bars.filter((bar) => bar.partial).map((bar) => bar.column)).toEqual([11, 11]);
+        expect(
+            geometry.labels.at(-1)?.text.endsWith('*') || geometry.labels.every((label) => !label.text.endsWith('*')),
+        ).toBe(true);
+        // The ticks run from 0 past the tallest stack or comparison.
+        const values = geometry.ticks.map((tick) => tick.y);
+        expect(Math.max(...values)).toBeCloseTo(geometry.zero);
+        expect(Math.min(...values)).toBeGreaterThanOrEqual(geometry.top - 0.01);
+    });
+
+    it('puts side-by-side bars next to each other, and draws a line chart’s series and comparison as paths', () => {
+        const side = chartGeometry(model, 'bar', false, 360);
+        const january = side.bars.filter((bar) => bar.column === 0);
+        expect(january).toHaveLength(2);
+        expect(january[0]!.path).not.toBe(january[1]!.path);
+        const line = chartGeometry(model, 'line', false, 360);
+        expect(line.bars).toEqual([]);
+        expect(line.lines).toHaveLength(2);
+        expect(line.lines[0]!.path.startsWith('M')).toBe(true);
+        expect(line.comparison?.kind).toBe('line');
+    });
+
+    it('skips x labels that would crowd a narrow chart', () => {
+        expect(chartGeometry(model, 'bar', true, 600).labels.length).toBeGreaterThan(
+            chartGeometry(model, 'bar', true, 200).labels.length,
+        );
+    });
+
+    it('breaks a line at a missing value, and needs two points for a sparkline', () => {
+        const geometry = chartGeometry(
+            {
+                ...model,
+                comparison: undefined,
+                series: [{ ...model.series[0]!, values: [1, null, 3] }],
+                labels: ['a', 'b', 'c'],
+                partial: [false, false, false],
+            },
+            'line',
+            false,
+            300,
+        );
+        expect(geometry.lines[0]!.path.match(/M/g)).toHaveLength(2);
+        expect(sparkGeometry([1], 96, 28)).toBeNull();
+        const spark = sparkGeometry([1, 2, null, 4], 96, 28)!;
+        expect(spark.path.match(/M/g)).toHaveLength(2);
+        expect(spark.last.x).toBeCloseTo(94);
+    });
+
+    it('marks a value with no neighbor with a dot: one bucket, or a gap on both sides, the comparison too', () => {
+        const sparse = chartGeometry(
+            {
+                ...model,
+                series: [{ ...model.series[0]!, values: [1, null, 3, 4] }],
+                comparison: { ...model.comparison!, values: [null, 2, null, null] },
+                labels: ['a', 'b', 'c', 'd'],
+                partial: [false, false, false, false],
+            },
+            'line',
+            false,
+            300,
+        );
+        // 1 stands alone; 3 and 4 make a line.
+        expect(sparse.lines[0]!.dots).toHaveLength(1);
+        expect(sparse.comparison?.kind === 'line' && sparse.comparison.dots).toHaveLength(1);
+        const single = chartGeometry(
+            {
+                ...model,
+                series: model.series.map((series) => ({ ...series, values: [5] })),
+                comparison: { ...model.comparison!, values: [4] },
+                labels: ['Jan'],
+                partial: [false],
+            },
+            'line',
+            false,
+            300,
+        );
+        expect(single.lines.map((line) => line.dots.length)).toEqual([1, 1]);
+        expect(single.comparison?.kind === 'line' && single.comparison.dots).toHaveLength(1);
+        // A full line needs none.
+        expect(chartGeometry(model, 'line', false, 360).lines.every((line) => line.dots.length === 0)).toBe(true);
+    });
+
+    it('marks each column holding unverified figures under the axis', () => {
+        const geometry = chartGeometry(
+            { ...model, unverified: model.labels.map((_, i) => i === 1 || i === 5) },
+            'bar',
+            true,
+            360,
+        );
+        expect(geometry.unverified).toHaveLength(2);
+        expect(geometry.unverified[0]).toBeLessThan(geometry.unverified[1]!);
+        expect(chartGeometry({ ...model, unverified: [] }, 'bar', true, 360).unverified).toEqual([]);
+    });
+});

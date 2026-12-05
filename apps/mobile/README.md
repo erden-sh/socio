@@ -461,6 +461,8 @@ debuggable"): run.mjs then lists `/data/user/0/<id>` as root (`adb shell su 0 fi
 | `dataset-views-layouts.yaml`     | 1       | After `dataset-views-board.yaml`: the gallery "Gallery" (cards covered by their pictures or the placeholder, a card opens its sheet) and the calendar "Calendar" (Month back to November 2026, a day opens its Day, an entry its sheet, Agenda, then Today with nothing in the next 30 days).                                                                                                                                                      |
 | `dataset-views-offline.yaml`     | stopped | After `dataset-views.yaml`: a cold relaunch opens the dataset's views and the shared view from the stored pages, every page read, with their time.                                                                                                                                                                                                                                                                                                 |
 | `dataset-views-revoked.yaml`     | 1       | After `dataset-views.yaml`: Ada deletes the dataset on the web; a pull to refresh drops every stored view of it and says she no longer has access. Run it last.                                                                                                                                                                                                                                                                                    |
+| `dashboards.yaml`                | 1       | On servers.mjs `--dashboards`: More's Dashboards lists Ada's own (the draft marked) then the Space's; "Acme sales" shows its tiles, the chart and the table; a region's row opens to its categories; the settings sheet's Basis to Accrual runs it again; "Team sales" shows its Payouts block as one Ada can't read.                                                                                                                              |
+| `dashboards-offline.yaml`        | stopped | After `dashboards.yaml`: a cold relaunch opens More's Dashboards from the stored list and "Acme sales" from its stored definition and last run, labeled with the time it ran.                                                                                                                                                                                                                                                                      |
 | `space-menus.yaml`               | 1       | After a seeded photo (attach-photo.yaml's header): New page shows "Field notes" at once; the subpage's cover set from the photo picker, removed and put back with Undo; Move's picker; the new page deleted after the web's confirm.                                                                                                                                                                                                               |
 | `board-open.yaml`                | 1       | Ada opens the Board from Home's tile ("6 open"): Triage holds Ben's filing, Open the voted issue; High priority narrows it and is kept, won't fix shows on request.                                                                                                                                                                                                                                                                                |
 | `board-open-offline.yaml`        | stopped | After `board-open.yaml`: a cold relaunch opens on the Board from the phone's copy, on its kept column and filter; Clear, then a search over what it holds; Back leads to Home.                                                                                                                                                                                                                                                                     |
@@ -630,6 +632,22 @@ reads (`SOCIO_CONTRACT_CREDENTIALS`).
 ```sh
 node apps/mobile/e2e/servers.mjs --datasets --device emulator-5554
 curl -s -X POST 'http://127.0.0.1:4549/web/dataset-view'
+```
+
+**Dashboards** (CB-452 wave 1): `servers.mjs --dashboards` turns the `dashboards` and
+`datasets-in-spaces` flags on for every workspace and gives workspace A, through the routes
+(`e2e/dashboards.mjs`): "Acme orders", two years of made-up orders in Ada's Space, and "Ada's payouts"
+(both through a data API token of Ada's); Ada's personal dashboard "Acme sales" (tiles with a
+sparkline, the status pill, a stacked bar chart, a line chart, a table by region whose rows open to
+their categories, checks with a known gap, text, a callout and notes; the settings Basis, Period and
+Channel) and her draft "Ideas"; and "Team sales", Ben's in Ada's Space (Ada makes him its editor),
+published, whose "Payouts" block reads Ben's own scratch dataset (a table his own socio makes in a
+"smoke data" chat), so Ada's run answers it `no_access`. The script checks that before it reports
+ready. The credentials file names the ids under `dashboards`, which `tests/contract/dashboards.test.ts`
+reads.
+
+```sh
+node apps/mobile/e2e/servers.mjs --dashboards --device emulator-5554
 ```
 
 **AI reply reports** (CB-382): `servers.mjs --reports` starts the same fake cloud (with `--social` too,

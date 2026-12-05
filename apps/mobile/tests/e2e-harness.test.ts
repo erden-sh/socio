@@ -22,6 +22,7 @@ import {
     parseActAsArgs,
 } from '../e2e/act-as.mjs';
 import { dateAhead } from '../e2e/clock-ahead.mjs';
+import { DASHBOARD_FLAGS, orderRows, withDashboardFlags } from '../e2e/dashboards.mjs';
 import { BOOKING_ROWS, bookingRows, DATASET_FLAGS, withDatasetFlags } from '../e2e/datasets.mjs';
 import {
     appSnapshots,
@@ -92,6 +93,18 @@ describe('servers.mjs', () => {
             'web-reads=off,dataset-views=off,datasets-in-spaces=on',
         );
         expect(withDatasetFlags(undefined)).toBe('datasets-in-spaces=on,dataset-views=on');
+        // --dashboards (CB-452): the dashboards' flags on, beside --datasets' and any --feature-flags.
+        expect(parseServerArgs([]).dashboards).toBe(false);
+        expect(parseServerArgs(['--dashboards']).featureFlags).toBe(DASHBOARD_FLAGS.join(','));
+        expect(parseServerArgs(['--dashboards', '--datasets']).featureFlags).toBe(
+            'datasets-in-spaces=on,dataset-views=on,dashboards=on',
+        );
+        expect(withDashboardFlags('dashboards=off')).toBe('dashboards=off,datasets-in-spaces=on');
+        const orders = orderRows(Date.UTC(2026, 11, 5));
+        expect(orders).toHaveLength(730);
+        expect(new Set(orders.map((row) => row.id)).size).toBe(730);
+        expect(orders.some((row) => row.region === null)).toBe(true);
+        expect(orders.some((row) => row.status === 'pending')).toBe(true);
         const bookings = bookingRows();
         expect(bookings).toHaveLength(BOOKING_ROWS);
         expect(BOOKING_ROWS).toBeGreaterThan(200);

@@ -1018,6 +1018,55 @@ fake server and a real `cache.db` (`node:sqlite`):
   (`newRowRefusalCopy`). `tests/sync/view-reader.test.ts`, and `tests/contract/dataset-views.test.ts`
   against servers.mjs `--datasets` (a list "All bookings", a board "By room" with West hidden, a gallery
   with pictures and a calendar too: Maestro's `dataset-views-board.yaml` and `dataset-views-layouts.yaml`).
+- **Dashboards** (CB-452 wave 1, viewing only; `dashboard-source.ts`, `dashboard-reader.ts`,
+  `dashboard-copies.ts`). Behind the workspace's `dashboards` flag (`dashboardsOn`): off, More has no
+  Dashboards row and every route answers 404 `flags.unavailable`. The list (`GET /api/dashboards`) groups
+  the person's own first, drafts marked, then each Space's (`dashboardGroups`). A dashboard reads
+  through a `DashboardReader`: the stored copy at once, then the definition with its ETag (a 304 keeps
+  the copy), then a run, unless one ran in the last `RUN_REUSE_MS` with the same settings, so focus
+  doesn't spend the person's 120 runs a minute; pull to refresh reads and runs with `fresh: true`, keeping the settings shown (a `remember: 'url'` one too, and over a newer definition where it takes them). A run
+  is kept and drawn only with the definition version it ran with (`pairedRun`); a run of another
+  version reads the definition once more. The copies are a bounded kind in the page store
+  (`dashboard-copies`, 30 items, keyed `p/<id>/` or `s/<space>/<id>/`; a link that names no Space finds
+  its copy by the stored list, else by the keys: `locate`), so a lost Space drops its
+  dashboards with its pages; drops are counted (`mark`, `droppedSince`), so an answer to a read begun
+  before its Space's drop is neither kept nor shown, and an open reader clears at once (`onDropSpace`).
+  Offline the last run shows with its time, and with the settings it ran with: a run's choices go
+  into the copy's remembered state. The settings chips label the figures shown (`params`, the shown
+  run's); a choice whose run is out is `asked`, which the settings sheet shows, and a run that fails
+  puts the choice back and saves the person's state again. A choice starts from every setting the
+  sheet shows, so changing one never resets another to its default; the server's open rows rule
+  every table the person hasn't toggled this visit. State saves go one at a time per dashboard, in a
+  queue per workspace that outlives a screen (a reopen while one is out waits for it, and reads the
+  definition only once it lands, the stored copy showing meanwhile), so they land
+  in order; open and closed rows go into the copy too (a fresh read keeps this visit's toggles), so a reopen
+  offline shows them as left; a closed reader takes no late answer, failures included. A refusal
+  that means the dashboard isn't the person's now (`not_found`, `forbidden`, the flag off), to a
+  read, a run, a row's detail or a state save, clears the screen and drops the copy at once, counted
+  and told to every reader of it (`lose`, which finds every copy by its id in the keys; `onLose`: another tab clears too and keeps nothing begun before; a refusal that
+  comes after its screen closed, a save flushed on leaving, still drops the copy and tells the rest) (a
+  closed row's or a superseded run's too; a refused list drops the stored list, and with the flag off
+  every copy, counted as a drop of every dashboard that open readers hear (`onDropSpace(null)`), and a list read begun before it shows and keeps nothing: `listLosses`), and nothing begun
+  before it applies after (`generation`); rows a stored copy keeps open read their details as it
+  opens offline too, so each settles (failed, with Retry). A line chart marks a value with no
+  neighbor (one bucket, or gaps on both sides) with a dot. Unverified figures are marked wherever they
+  are, not only where a check names them: a table or detail row with `unverified` says
+  "Unverified", and a chart marks each bucket holding them under its axis with a note naming them
+  (`unverifiedNote`; `tests/shell/dashboard-blocks-render.test.ts` renders them). A row's detail of another version than the shown run's is dropped,
+  and the definition is read and run again, once per version, with the settings shown; when that
+  read fails, the row settles failed, with Retry. Settings (choice, window,
+  date range) run again at once and, with open table rows, are saved by a debounced `PUT …/state`
+  (`STATE_DEBOUNCE_MS`), only for `remember: 'person'`. A table's columns are
+  each at least usable (`tableLayout`), figures never cut, and past the card the table scrolls
+  sideways with its details and total. Blocks stack in layout row order (`widths`
+  ignored); every view model is `src/shell/dashboards.ts`'s, the charts' geometry and the web's chart
+  colors and patterns `dashboard-chart.ts`'s, drawn with react-native-svg. A chart that names no `x` reads the result's time column (shared's `chartX`) with no
+  fallback note; one whose `x` the result lacks falls back to the time column (`columnOrTime`). Answers: `ok` draws,
+  `no_access` says the source can't be read, `error` and route refusals are worded by `RUN_COPY` and
+  `ROUTE_COPY`, each a `Record` over shared's codes, never the server's `message`; an unknown block type
+  shows its title and Open on the web. Words are `app.dashboards` (`tests/i18n/dashboards.test.ts`).
+  `tests/sync/dashboard-reader.test.ts`, `tests/contract/dashboards.test.ts` against servers.mjs
+  `--dashboards`, Maestro's `dashboards.yaml`.
 - **Spaces kept offline** (`kept-spaces.ts`, `keep-offline.ts`; the scope's `keptSpaces` and
   `keepOffline`). The choice is user.db's `prefs` (migration 3, `KEPT_SPACES_PREF`, a JSON list of Space
   ids), so Clear cache keeps it; a read-only user.db shows it and takes no change (`writable`). Builds from

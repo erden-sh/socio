@@ -12,7 +12,8 @@
 // screens join as their routes land (`Memories`, `Activity` and `Schedules`,
 // `Learning` and `Runs`; a run's page never: reopening it would read a trace
 // no one tapped; `Media`, its root folder: a file's page never, so a relaunch
-// downloads nothing no one tapped).
+// downloads nothing no one tapped; `Dashboards`, the list: a dashboard's page never, so a relaunch
+// runs no dashboard no one opened).
 
 import { issueNumber } from '@socio/shared/issues/issue-board';
 
@@ -31,6 +32,7 @@ export const SHELL_SCREENS = [
     'Learning',
     'Runs',
     'Media',
+    'Dashboards',
     'More',
 ] as const;
 export type ShellScreen = (typeof SHELL_SCREENS)[number];

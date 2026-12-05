@@ -1,0 +1,990 @@
+import {
+    blockErrorCode,
+    DASHBOARD_ROUTE_CODES,
+    DASHBOARD_RUN_CODES,
+    type BlockAnswer,
+    type DashboardRouteCode,
+    type DashboardRunCode,
+    type DashboardRunResponse,
+    type DashboardSummary,
+} from '@socio/shared/dashboards/api';
+import {
+    bucketLabel,
+    change,
+    chartModel,
+    chartX,
+    columnOf,
+    figure,
+    formatFigure,
+    formatRatio,
+    rowPartial,
+    tableRowKey,
+    tileFigure,
+    worstStatus,
+    type Better,
+    type Bucket,
+    type ChartModel,
+    type CheckStatus,
+    type FigureColumn,
+} from '@socio/shared/dashboards/blocks';
+import type {
+    DashboardBlock,
+    DashboardParam,
+    ReadDefinition,
+    UnsupportedBlock,
+} from '@socio/shared/dashboards/definition';
+import {
+    bindingsFor,
+    blockUnverified,
+    conditionHolds,
+    type DashboardCheckResult,
+    type DashboardFigures,
+} from '@socio/shared/dashboards/evaluate';
+import type { ParamValue, ParamValues } from '@socio/shared/dashboards/resolve';
+import type { SpecCell, SpecColumn, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
+import { NAMED_WINDOWS, type QueryWindow } from '@socio/shared/dataset-query/spec';
+import { dateTimeFormat, numberFormat } from '@socio/shared/locale';
+
+import { dashboards, type Line, type Words } from '../i18n/words';
+import type { RowDetail } from '../sync/dashboard-reader';
+import { detailKey } from '../sync/dashboard-reader';
+import type { DashboardSourceError } from '../sync/dashboard-source';
+import type { ShellWorkspace } from '../sync/shell';
+
+// Dashboards on the phone (CB-452), viewing only, under Node: whether the
+// workspace has them, the list's groups, every block's view model from a
+// definition and its run, the settings sheet's rows, and every line in words
+// (`app.dashboards`). The figures and rules are shared's
+// (`@socio/shared/dashboards`): the change, the chart's series, the checks'
+// worst state, a row's key, the conditions and the bound figures. A refusal
+// and a block's error are worded by `code` alone, never the server's text:
+// `ROUTE_COPY` and `RUN_COPY` are each a `Record` over shared's closed lists,
+// so a code shared adds fails the typecheck until it is worded here.
+
+/** The web's flag, as the server evaluated it for the person (packages/shared/src/flags.ts). */
+export const DASHBOARDS_FLAG = 'dashboards';
+
+/** Whether the person has dashboards: the More row shows only then. */
+export const dashboardsOn = (workspace: Pick<ShellWorkspace, 'flags'> | null | undefined): boolean =>
+    workspace?.flags?.on.includes(DASHBOARDS_FLAG) === true;
+
+// ----- Words for codes -----
+
+/** Every route refusal in words. */
+export const ROUTE_COPY: Readonly<Record<DashboardRouteCode, Words>> = {
+    [DASHBOARD_ROUTE_CODES.flagsUnavailable]: dashboards('route.flags-unavailable'),
+    [DASHBOARD_ROUTE_CODES.notFound]: dashboards('route.not-found'),
+    [DASHBOARD_ROUTE_CODES.forbidden]: dashboards('route.forbidden'),
+    [DASHBOARD_ROUTE_CODES.badRequest]: dashboards('route.bad-request'),
+    [DASHBOARD_ROUTE_CODES.invalid]: dashboards('route.invalid'),
+    [DASHBOARD_ROUTE_CODES.conflict]: dashboards('route.conflict'),
+    [DASHBOARD_ROUTE_CODES.tooLarge]: dashboards('route.too-large'),
+    [DASHBOARD_ROUTE_CODES.unknownBlock]: dashboards('route.unknown-block'),
+    [DASHBOARD_ROUTE_CODES.noDetail]: dashboards('route.no-detail'),
+    [DASHBOARD_ROUTE_CODES.rowNotFound]: dashboards('route.row-not-found'),
+};
+
+/** Every block error in words. */
+export const RUN_COPY: Readonly<Record<DashboardRunCode, Words>> = {
+    [DASHBOARD_RUN_CODES.sourceUnavailable]: dashboards('run.source-unavailable'),
+    [DASHBOARD_RUN_CODES.queryFailed]: dashboards('run.query-failed'),
+    [DASHBOARD_RUN_CODES.specProblems]: dashboards('run.spec-problems'),
+    [DASHBOARD_RUN_CODES.tableMissing]: dashboards('run.table-missing'),
+    [DASHBOARD_RUN_CODES.queryTimeout]: dashboards('run.timeout'),
+    [DASHBOARD_RUN_CODES.analyticsTimeout]: dashboards('run.timeout'),
+    [DASHBOARD_RUN_CODES.analyticsBusy]: dashboards('run.busy'),
+    [DASHBOARD_RUN_CODES.analyticsOff]: dashboards('run.analytics-off'),
+    [DASHBOARD_RUN_CODES.rateLimited]: dashboards('run.rate-limited'),
+    [DASHBOARD_RUN_CODES.tooManyBuckets]: dashboards('run.too-many-buckets'),
+};
+
+/** A block error's line, by its code; a code the list doesn't have reads as `query_failed`. */
+export const runCodeLine = (code: unknown): Words => RUN_COPY[blockErrorCode(code)];
+
+/** Why a read or a run failed: the route's code, no answer, or anything else. */
+export function sourceErrorLine(error: Pick<DashboardSourceError, 'kind' | 'code' | 'status'> | null): Words {
+    if (error?.kind === 'refused' && error.code !== null) {
+        return ROUTE_COPY[error.code];
+    }
+    if (error === null || error.kind === 'offline') {
+        return dashboards('page.unreachable');
+    }
+    return error.status === 429 ? RUN_COPY[DASHBOARD_RUN_CODES.rateLimited] : dashboards('page.failed');
+}
+
+// ----- The list -----
+
+export interface DashboardRow {
+    readonly id: string;
+    readonly title: string;
+    readonly spaceId: string | null;
+    readonly draft: boolean;
+    /** "Draft" for a draft; none otherwise. */
+    readonly subtitle: Words | null;
+}
+
+export interface DashboardGroup {
+    /** `personal`, or the Space's id. */
+    readonly key: string;
+    readonly title: Line;
+    readonly rows: readonly DashboardRow[];
+}
+
+const rowOf = (summary: DashboardSummary): DashboardRow => ({
+    id: summary.id,
+    title: summary.title,
+    spaceId: summary.spaceId,
+    draft: summary.status === 'draft',
+    subtitle: summary.status === 'draft' ? dashboards('list.draft') : null,
+});
+
+/**
+ * The list's groups: the person's own dashboards first, then one group per Space they read, in the
+ * Spaces list's order, each in the server's order (by title). A dashboard of a Space the phone doesn't
+ * list (lost since) isn't shown; an empty group isn't either.
+ */
+export function dashboardGroups(
+    list: readonly DashboardSummary[],
+    spaces: readonly { readonly id: string; readonly name: string }[],
+): DashboardGroup[] {
+    const groups: DashboardGroup[] = [];
+    const personal = list.filter((summary) => summary.spaceId === null).map(rowOf);
+    if (personal.length > 0) {
+        groups.push({ key: 'personal', title: dashboards('list.personal'), rows: personal });
+    }
+    for (const space of spaces) {
+        const rows = list.filter((summary) => summary.spaceId === space.id).map(rowOf);
+        if (rows.length > 0) {
+            groups.push({ key: space.id, title: space.name, rows });
+        }
+    }
+    return groups;
+}
+
+// ----- A dashboard's lines -----
+
+/** The line under the title: when the run shown ran, and whether it is an offline copy. */
+export function runLine(state: {
+    readonly run: Pick<DashboardRunResponse, 'at'> | null;
+    readonly error: Pick<DashboardSourceError, 'kind' | 'code' | 'status'> | null;
+    readonly running: boolean;
+}): Words | null {
+    const { run, error } = state;
+    if (run === null) {
+        return null;
+    }
+    if (error !== null && !state.running) {
+        return error.kind === 'offline'
+            ? dashboards('page.offline', { time: run.at })
+            : dashboards('page.stale', { time: run.at });
+    }
+    return dashboards('page.updated', { time: run.at });
+}
+
+/** The list's offline line: the stored list and when it was read. */
+export const listOfflineLine = (storedAt: number): Words => dashboards('list.offline', { time: storedAt });
+
+// ----- Blocks -----
+
+/** Why a block has no figures to draw. */
+export type BlockState =
+    | { readonly kind: 'loading' }
+    | { readonly kind: 'no-access'; readonly line: Words }
+    | { readonly kind: 'error'; readonly line: Words }
+    | { readonly kind: 'empty'; readonly line: Words };
+
+const LOADING: BlockState = { kind: 'loading' };
+
+/** A block's state from its answer: none when it has figures. */
+export function answerState(answer: BlockAnswer | undefined, ran: boolean): BlockState | null {
+    if (answer === undefined) {
+        return ran ? { kind: 'error', line: RUN_COPY[DASHBOARD_RUN_CODES.queryFailed] } : LOADING;
+    }
+    switch (answer.status) {
+        case 'ok':
+            return null;
+        case 'no_access':
+            return { kind: 'no-access', line: dashboards('block.no-access', { source: answer.source }) };
+        case 'error':
+            return { kind: 'error', line: runCodeLine(answer.code) };
+    }
+}
+
+/** The figure a tile, cell or axis shows; empty for none. */
+export const figureText = (value: number | null, column: FigureColumn | undefined) => formatFigure(value, column);
+
+/**
+ * The column a block reads, or, when the result has no such column, its time column: a time axis's
+ * column is named after the time field the query read, which a parameter's `$switch` changes (the
+ * definition says `month`, the result `paid_on`). The web reads it the same way. A chart that names
+ * no x reads the time column by design (shared's `chartX`): that isn't a fallback.
+ */
+export function columnOrTime(
+    result: Pick<SpecResult, 'columns'>,
+    name: string | undefined,
+): { name: string; fellBack: boolean } {
+    if (name === undefined) {
+        return { name: chartX(result, undefined) ?? '', fellBack: false };
+    }
+    if (result.columns.some((column) => column.name === name)) {
+        return { name, fellBack: false };
+    }
+    const time = result.columns.find((column) => column.role === 'time');
+    return time === undefined ? { name, fellBack: false } : { name: time.name, fellBack: true };
+}
+
+/** A label cell's words: a bucket's start, a datetime in the run's zone, else the value as text. */
+export function labelText(
+    value: SpecCell | undefined,
+    column: SpecColumn | undefined,
+    bucket: Bucket | undefined,
+    timeZone: string,
+): string {
+    if (value === null || value === undefined) {
+        return '—';
+    }
+    if (bucket !== undefined) {
+        return bucketLabel(value, bucket, 'full');
+    }
+    if (typeof value === 'string' && column?.kind === 'datetime' && !Number.isNaN(Date.parse(value))) {
+        return dateTimeFormat({ timeZone, dateStyle: 'medium', timeStyle: 'short' }).format(Date.parse(value));
+    }
+    if (typeof value === 'string' && column?.kind === 'date' && /^\d{4}-\d{2}-\d{2}/.test(value)) {
+        return bucketLabel(value, 'day', 'full');
+    }
+    return typeof value === 'number' ? formatFigure(value, column) : String(value);
+}
+
+/** The windows a comparison column may name, said after "vs". */
+const VERSUS = [
+    'previous_year',
+    'previous_period',
+    'previous_month',
+    'previous_quarter',
+    'ytd',
+    'trailing_12_months',
+    'this_month',
+] as const;
+
+/** "vs previous year" for a comparison column (`net:previous_year`), from its window; none for another. */
+export function versusLine(result: Pick<SpecResult, 'columns'> | undefined, column: string | undefined): Words | null {
+    if (column === undefined) {
+        return null;
+    }
+    const window =
+        (result && columnOf(result, column)?.window) ??
+        (column.includes(':') ? column.slice(column.indexOf(':') + 1) : '');
+    return (VERSUS as readonly string[]).includes(window)
+        ? dashboards('tile.versus', { window: dashboards(`versus.${window}`) })
+        : null;
+}
+
+/** How a figure moved, in words: a percent's change in points, else as a share of the previous figure. */
+export interface ChangeView {
+    readonly direction: 'up' | 'down' | 'flat';
+    readonly tone: 'good' | 'bad' | 'flat';
+    readonly text: Line;
+}
+
+/**
+ * A tile's change: a percent moves in points ("4.2 pts"), never a percent of a percent; anything else
+ * as a share of the previous figure ("6.3%"), or the difference when the previous figure was 0.
+ */
+export function tileChange(
+    value: number | null,
+    previous: number | null,
+    column: FigureColumn | undefined,
+    better: Better | undefined,
+): ChangeView | null {
+    const moved = change(value, previous, better);
+    if (moved === null) {
+        return null;
+    }
+    const text: Line =
+        column?.kind === 'percent'
+            ? dashboards('tile.points', { value: Math.abs(moved.difference) * 100 })
+            : moved.ratio === null
+              ? formatFigure(Math.abs(moved.difference), column)
+              : formatRatio(Math.abs(moved.ratio)).replace(/^\+/, '');
+    return { direction: moved.direction, tone: moved.tone, text };
+}
+
+/** A table's change cell: signed; a percent in points; none when the previous figure was 0. */
+export function cellChange(
+    value: number | null,
+    previous: number | null,
+    column: FigureColumn | undefined,
+    better: Better | undefined,
+): ChangeView | null {
+    const moved = change(value, previous, better);
+    const points = column?.kind === 'percent';
+    if (moved === null || (!points && moved.ratio === null)) {
+        return null;
+    }
+    const sign = moved.difference > 0 ? '+' : moved.difference < 0 ? '−' : '';
+    return {
+        direction: moved.direction,
+        tone: moved.tone,
+        text: points
+            ? dashboards('change.points', { sign, value: Math.abs(moved.difference) * 100 })
+            : formatRatio(moved.ratio!),
+    };
+}
+
+export interface TileView {
+    readonly label: string;
+    readonly value: string;
+    /** No figure in the period. */
+    readonly empty: boolean;
+    readonly change: ChangeView | null;
+    readonly versus: Line | null;
+    /** The previous figure, after the change ("($1,305,910)"). */
+    readonly previous: Words | null;
+    readonly partial: boolean;
+    readonly warning: boolean;
+    readonly unverified: boolean;
+    readonly highlight: boolean;
+    /** This period's line, from another block; null without one. */
+    readonly spark: readonly (number | null)[] | null;
+}
+
+export interface ChartView {
+    readonly model: ChartModel;
+    readonly stacked: boolean;
+    /** The series' and comparison's legend, in order. */
+    readonly legend: readonly { readonly label: string; readonly slot: number | 'comparison' }[];
+    /** "* Dec is partial" when a column's period contains today. */
+    readonly partialNote: Words | null;
+    /** The buckets holding figures not checked yet (`model.unverified`), each marked under the chart; null with none. */
+    readonly unverifiedNote: Words | null;
+    /** What a screen reader says for the chart. */
+    readonly summary: Words;
+}
+
+export interface CellView {
+    readonly text: Line;
+    readonly tone?: ChangeView['tone'];
+    /** A share's part of the whole, 0 to 1, for its bar. */
+    readonly share?: number;
+}
+
+export interface TableRowView {
+    readonly key: string;
+    readonly label: string;
+    readonly partial: boolean;
+    readonly unverified: boolean;
+    readonly cells: readonly CellView[];
+}
+
+export type DetailView =
+    | { readonly kind: 'loading' }
+    | { readonly kind: 'failed'; readonly line: Words }
+    | { readonly kind: 'empty' }
+    | { readonly kind: 'rows'; readonly rows: readonly TableRowView[]; readonly truncated: Words | null };
+
+export interface TableView {
+    readonly label: string;
+    readonly columns: readonly string[];
+    readonly rows: readonly (TableRowView & { readonly open: boolean; readonly detail: DetailView | null })[];
+    readonly total: readonly CellView[] | null;
+    /** Unverified figures left out of the total, as their own row (`showExcluded`). */
+    readonly excluded: readonly CellView[] | null;
+    readonly truncated: Words | null;
+    /** Rows open to their detail. */
+    readonly opens: boolean;
+}
+
+/** A table's column widths on the phone: each at least usable, scrolled sideways past the screen. */
+export interface TableLayout {
+    /** The label column's width. */
+    readonly label: number;
+    /** Each figure column's width. */
+    readonly figure: number;
+    /** The whole table's width: the space it has, or more when it scrolls. */
+    readonly width: number;
+    /** Whether the columns need more than the space: the table scrolls sideways. */
+    readonly scrolls: boolean;
+}
+
+/** The narrowest label column: a name like "Northeast" beside its chevron and an Unverified tag. */
+export const TABLE_LABEL_MIN = 132;
+/** The narrowest figure column: a figure like "$1,234,567" or "+12.4 pts" at the body size. */
+export const TABLE_FIGURE_MIN = 96;
+/** The gap before each figure column (the rows' `gap-2`). */
+export const TABLE_GAP = 8;
+
+/**
+ * The widths of a table of `columns` figure columns in `available` points: every column at least its
+ * minimum; the space left over shared out (the label's share 1.6 a figure's); past the screen, the
+ * minimums and a sideways scroll (CB-452: up to 20 columns). Before the space is known (0), it scrolls.
+ */
+export function tableLayout(available: number, columns: number): TableLayout {
+    const need = TABLE_LABEL_MIN + columns * (TABLE_FIGURE_MIN + TABLE_GAP);
+    if (available < need) {
+        return { label: TABLE_LABEL_MIN, figure: TABLE_FIGURE_MIN, width: need, scrolls: true };
+    }
+    const share = (available - need) / (columns + 1.6);
+    return {
+        label: TABLE_LABEL_MIN + share * 1.6,
+        figure: TABLE_FIGURE_MIN + share,
+        width: available,
+        scrolls: false,
+    };
+}
+
+export interface CheckView {
+    readonly name: string;
+    readonly label: string;
+    readonly status: CheckStatus;
+    readonly line: Words;
+}
+
+interface Base {
+    readonly name: string;
+    readonly title: string;
+    readonly description: string | null;
+}
+
+export type BlockView =
+    | (Base & {
+          readonly kind: 'tiles';
+          readonly state: BlockState | null;
+          readonly tiles: readonly TileView[];
+      })
+    | (Base & {
+          readonly kind: 'chart';
+          readonly type: 'bar' | 'line';
+          readonly state: BlockState | null;
+          readonly chart: ChartView | null;
+          readonly unverified: boolean;
+      })
+    | (Base & {
+          readonly kind: 'table';
+          readonly state: BlockState | null;
+          readonly table: TableView | null;
+          readonly unverified: boolean;
+      })
+    | (Base & {
+          readonly kind: 'checks';
+          readonly state: BlockState | null;
+          readonly checked: Words | null;
+          readonly checks: readonly CheckView[];
+          readonly gaps: readonly Words[];
+      })
+    | (Base & {
+          readonly kind: 'status';
+          readonly state: BlockState | null;
+          readonly status: CheckStatus | null;
+          readonly pill: Words;
+      })
+    | (Base & { readonly kind: 'text' | 'notes'; readonly markdown: string })
+    | (Base & {
+          readonly kind: 'callout';
+          readonly tone: 'info' | 'warning' | 'success';
+          readonly lead: string;
+          readonly markdown: string | null;
+      })
+    | (Base & { readonly kind: 'unsupported' });
+
+/** The run's answers as shared's conditions read them. */
+export function figuresOf(run: DashboardRunResponse | null): DashboardFigures {
+    return {
+        results: Object.fromEntries(
+            Object.entries(run?.blocks ?? {}).flatMap(([name, answer]) =>
+                answer.status === 'ok' ? [[name, answer.result]] : [],
+            ),
+        ),
+        checks: run?.checks ?? [],
+    };
+}
+
+const BINDING = /\{\{\s*([A-Za-z0-9_.:-]{1,128})\s*\}\}/g;
+/** Every ASCII punctuation character, which CommonMark lets a backslash escape. */
+const PUNCTUATION = /[!-/:-@[-`{-~]/g;
+
+/**
+ * A text's Markdown with each `{{ name }}` put in as a bold figure, escaped so a value is never
+ * Markdown; a name with no value shows a dash. As the web's `bindFigures`, before parsing here, so
+ * the escape is what keeps a value plain.
+ */
+export function boundMarkdown(markdown: string, bindings: Readonly<Record<string, string>>): string {
+    return markdown.replace(BINDING, (_, name: string) => {
+        const value = Object.hasOwn(bindings, name) ? bindings[name]! : '—';
+        return `**${value.replace(PUNCTUATION, (c) => `\\${c}`)}**`;
+    });
+}
+
+/** How long ago `at` was, for "Checked 12 minutes ago". */
+export function checkedLine(at: number, now: number): Words {
+    const minutes = Math.max(0, Math.round((now - at) / 60_000));
+    if (minutes < 1) {
+        return dashboards('checks.checked', { context: 'now' });
+    }
+    if (minutes < 60) {
+        return dashboards('checks.checked', { context: 'minutes', count: minutes });
+    }
+    const hours = Math.round(minutes / 60);
+    return hours < 48
+        ? dashboards('checks.checked', { context: 'hours', count: hours })
+        : dashboards('checks.checked', { context: 'days', count: Math.round(hours / 24) });
+}
+
+const checksOf = (names: readonly string[], checks: readonly DashboardCheckResult[]) =>
+    names.flatMap((name) => checks.filter((check) => check.name === name));
+
+/** A check's line: its figures compared, its counts, or that it couldn't run (never the server's reason). */
+export function checkLine(check: DashboardCheckResult): Words {
+    if (check.status === 'unknown') {
+        return dashboards('checks.cant-run');
+    }
+    const show = (value: number | null | undefined) => (value == null ? '—' : formatFigure(value, check.format));
+    if (check.left !== undefined && check.right !== undefined) {
+        return dashboards('checks.compare', {
+            ...(check.tolerance === undefined ? {} : { context: check.status === 'pass' ? 'within' : 'over' }),
+            left: show(check.left),
+            right: show(check.right),
+            difference: show(check.difference),
+            tolerance: show(check.tolerance),
+        });
+    }
+    return dashboards('checks.count', { count: check.rows ?? 0, unmatched: check.unmatched ?? 0 });
+}
+
+/** The pill's words: the worst state and how many are in it, or none yet. */
+export function pillLine(checks: readonly Pick<DashboardCheckResult, 'status'>[]): {
+    status: CheckStatus | null;
+    pill: Words;
+} {
+    const status = worstStatus(checks);
+    if (status === null) {
+        return { status, pill: dashboards('checks.none') };
+    }
+    const count = checks.filter((check) => check.status === status).length;
+    return { status, pill: dashboards('pill.status', { context: status, count }) };
+}
+
+function tilesView(
+    block: Extract<DashboardBlock, { type: 'tiles' }>,
+    result: SpecResult | undefined,
+    figures: DashboardFigures,
+    ran: boolean,
+): TileView[] {
+    const unverified = blockUnverified(block, figures);
+    return block.tiles.map((tile) => {
+        const column = result ? columnOf(result, tile.measure) : undefined;
+        const value = result ? tileFigure(result, tile.measure) : null;
+        const previous = result && tile.comparison ? tileFigure(result, tile.comparison) : null;
+        const sparkResult =
+            tile.spark && Object.hasOwn(figures.results, tile.spark.block)
+                ? figures.results[tile.spark.block]
+                : undefined;
+        return {
+            label: tile.label,
+            value: figureText(value, column),
+            empty: value === null,
+            change: tileChange(value, previous, column, tile.better),
+            versus: tile.comparisonLabel ?? versusLine(result, tile.comparison),
+            previous:
+                tile.showPrevious === true && previous !== null
+                    ? dashboards('tile.previous', { value: formatFigure(previous, column) })
+                    : null,
+            partial: !!(column?.partial ?? (result as Pick<SpecResult, 'window'> | undefined)?.window?.partial),
+            warning: ran && tile.warnWhen !== undefined && conditionHolds(tile.warnWhen, figures),
+            unverified,
+            highlight: tile.highlight === true,
+            spark:
+                sparkResult && tile.spark
+                    ? sparkResult.rows.map((row) => figure(row.values[tile.spark!.measure]))
+                    : null,
+        };
+    });
+}
+
+function chartView(block: Extract<DashboardBlock, { type: 'bar' | 'line' }>, result: SpecResult): ChartView {
+    const x = columnOrTime(result, block.x).name;
+    const model = chartModel(result, {
+        x,
+        ...(block.bucket ? { bucket: block.bucket } : {}),
+        series: block.series,
+        ...(block.comparison ? { comparison: block.comparison } : {}),
+    });
+    const partialAt = model.partial.lastIndexOf(true);
+    const unverified = model.titles.filter((_, i) => model.unverified[i] === true);
+    return {
+        model,
+        stacked: block.type === 'bar' && block.stacked === true,
+        legend: [
+            ...block.series.map((series, slot) => ({ label: series.label, slot })),
+            ...(block.comparison ? [{ label: block.comparison.label, slot: 'comparison' as const }] : []),
+        ],
+        partialNote: partialAt < 0 ? null : dashboards('chart.partial', { label: model.titles[partialAt] ?? '' }),
+        unverifiedNote: unverified.length === 0 ? null : dashboards('chart.unverified', { labels: unverified }),
+        summary: dashboards('chart.summary', {
+            title: block.title,
+            series: block.series.map((series) => series.label),
+            x: block.xLabel,
+            count: model.labels.length,
+        }),
+    };
+}
+
+type TableBlock = Extract<DashboardBlock, { type: 'table' }>;
+
+function cellsOf(
+    source: Pick<SpecResult, 'columns' | 'totals'>,
+    values: SpecRow['values'],
+    columns: TableBlock['columns'],
+    total: boolean,
+): CellView[] {
+    return columns.map((column) => {
+        const spec = columnOf(source, column.column);
+        const value = figure(values[column.column]);
+        if (column.show === 'change') {
+            const moved = cellChange(value, figure(values[column.comparison ?? '']), spec, column.better);
+            return moved === null ? { text: '—' } : { text: moved.text, tone: moved.tone };
+        }
+        if (column.show === 'share') {
+            const whole = figure(source.totals?.[column.column]);
+            if (total || value === null || !whole) {
+                return { text: total ? '' : '—' };
+            }
+            const share = value / whole;
+            return {
+                text: numberFormat({ style: 'percent', maximumFractionDigits: 1, minimumFractionDigits: 1 }).format(
+                    share,
+                ),
+                share: Math.min(1, Math.abs(share)),
+            };
+        }
+        const raw = values[column.column];
+        return {
+            text: value !== null ? formatFigure(value, spec) : raw === null || raw === undefined ? '—' : String(raw),
+        };
+    });
+}
+
+const truncatedLine = (result: Pick<SpecResult, 'truncated' | 'rows'>) =>
+    result.truncated ? dashboards('table.truncated', { count: result.rows.length }) : null;
+
+function rowsOf(
+    result: SpecResult,
+    block: TableBlock,
+    label: { column: string; bucket: Bucket | undefined },
+    timeZone: string,
+): TableRowView[] {
+    const labelColumn = columnOf(result, label.column);
+    return result.rows.map((row) => ({
+        key: tableRowKey(result, row, block.label.column),
+        label: labelText(row.values[label.column], labelColumn, label.bucket, timeZone),
+        partial: rowPartial(row, undefined),
+        unverified: row.unverified === true,
+        cells: cellsOf(result, row.values, block.columns, false),
+    }));
+}
+
+function detailView(block: TableBlock, detail: RowDetail | undefined, timeZone: string): DetailView {
+    if (detail === undefined || detail.status === 'loading') {
+        return { kind: 'loading' };
+    }
+    if (detail.status === 'failed') {
+        return { kind: 'failed', line: sourceErrorLine(detail.error) };
+    }
+    const { answer } = detail;
+    if (answer.status !== 'ok') {
+        return {
+            kind: 'failed',
+            line:
+                answer.status === 'no_access'
+                    ? dashboards('block.no-access', { source: answer.source })
+                    : runCodeLine(answer.code),
+        };
+    }
+    const result = answer.result;
+    if (result.rows.length === 0) {
+        return { kind: 'empty' };
+    }
+    // Labeled by the detail's own label, else its first column that isn't a figure.
+    const named =
+        block.detail?.label?.column ??
+        result.columns.find((column) => column.role !== 'measure')?.name ??
+        block.label.column;
+    const column = columnOrTime(result, named);
+    return {
+        kind: 'rows',
+        rows: rowsOf(result, block, { column: column.name, bucket: column.fellBack ? 'day' : undefined }, timeZone),
+        truncated: truncatedLine(result),
+    };
+}
+
+function tableView(
+    block: TableBlock,
+    result: SpecResult,
+    timeZone: string,
+    open: readonly string[],
+    details: Readonly<Record<string, RowDetail>>,
+    name: string,
+): TableView {
+    const label = columnOrTime(result, block.label.column);
+    const bucket = block.label.bucket ?? (label.fellBack ? 'day' : undefined);
+    const opens = block.detail !== undefined;
+    const excluded =
+        block.showExcluded === true && result.excluded && result.excluded.rows > 0
+            ? block.columns.map((column): CellView => {
+                  const value =
+                      column.show === 'change' || column.show === 'share'
+                          ? null
+                          : (result.excluded!.value[column.column] ?? null);
+                  return { text: value === null ? '—' : formatFigure(value, columnOf(result, column.column)) };
+              })
+            : null;
+    return {
+        label: block.label.label,
+        columns: block.columns.map((column) => column.label),
+        rows: rowsOf(result, block, { column: label.name, bucket }, timeZone).map((row) => {
+            const isOpen = opens && open.includes(row.key);
+            return {
+                ...row,
+                open: isOpen,
+                detail: isOpen ? detailView(block, details[detailKey(name, row.key)], timeZone) : null,
+            };
+        }),
+        total: result.totals ? cellsOf(result, result.totals, block.columns, true) : null,
+        excluded,
+        truncated: truncatedLine(result),
+        opens,
+    };
+}
+
+/** Whether a block takes its place: a callout only once the run says its condition holds. */
+function shown(block: DashboardBlock | UnsupportedBlock, run: DashboardRunResponse | null, figures: DashboardFigures) {
+    return (
+        block.type !== 'callout' || (run !== null && (!block.visibleWhen || conditionHolds(block.visibleWhen, figures)))
+    );
+}
+
+export interface BlocksInput {
+    readonly definition: ReadDefinition;
+    readonly run: DashboardRunResponse | null;
+    /** The run failed as a whole and none shows: every block says so. */
+    readonly failed: Words | null;
+    readonly open: Readonly<Record<string, readonly string[]>>;
+    readonly details: Readonly<Record<string, RowDetail>>;
+    /** The device's clock, for "Checked 3 minutes ago". */
+    readonly now: number;
+}
+
+/**
+ * Every block, stacked in the layout's row order (a phone ignores `widths`), each with what it draws:
+ * its figures, or why it has none (loading, the person can't read its source, its error's line).
+ */
+export function dashboardBlocks(input: BlocksInput): BlockView[] {
+    const { definition, run } = input;
+    const figures = figuresOf(run);
+    const ran = run !== null;
+    const views: BlockView[] = [];
+    for (const row of definition.layout.rows) {
+        for (const name of row.blocks) {
+            if (!Object.hasOwn(definition.blocks, name)) {
+                continue;
+            }
+            const block = definition.blocks[name]!;
+            if (!shown(block, run, figures)) {
+                continue;
+            }
+            const view = blockView(name, block, input, figures, ran);
+            if (view !== null) {
+                views.push(view);
+            }
+        }
+    }
+    return views;
+}
+
+function blockView(
+    name: string,
+    block: DashboardBlock | UnsupportedBlock,
+    input: BlocksInput,
+    figures: DashboardFigures,
+    ran: boolean,
+): BlockView | null {
+    const { run } = input;
+    const base = {
+        name,
+        title: block.title,
+        description: 'description' in block && typeof block.description === 'string' ? block.description : null,
+    };
+    const answer = run !== null && Object.hasOwn(run.blocks, name) ? run.blocks[name] : undefined;
+    const failed: BlockState | null = input.failed !== null && !ran ? { kind: 'error', line: input.failed } : null;
+    const state = failed ?? answerState(answer, ran);
+    const result = answer?.status === 'ok' ? answer.result : undefined;
+    const timeZone = run?.timeZone ?? 'UTC';
+    switch (block.type) {
+        case 'tiles':
+            return { ...base, kind: 'tiles', state, tiles: tilesView(block, result, figures, ran) };
+        case 'bar':
+        case 'line':
+            return {
+                ...base,
+                kind: 'chart',
+                type: block.type,
+                state:
+                    state ??
+                    (result && result.rows.length === 0 ? { kind: 'empty', line: dashboards('block.empty') } : null),
+                chart: result && result.rows.length > 0 ? chartView(block, result) : null,
+                unverified: blockUnverified(block, figures),
+            };
+        case 'table':
+            return {
+                ...base,
+                kind: 'table',
+                state:
+                    state ??
+                    (result && result.rows.length === 0 ? { kind: 'empty', line: dashboards('block.empty') } : null),
+                table:
+                    result && result.rows.length > 0
+                        ? tableView(block, result, timeZone, input.open[name] ?? [], input.details, name)
+                        : null,
+                unverified: blockUnverified(block, figures),
+            };
+        case 'checks': {
+            const checks = checksOf(block.checks, figures.checks);
+            const gaps = checksOf(block.gaps ?? [], figures.checks).flatMap((check) =>
+                typeof check.unmatched === 'number'
+                    ? [dashboards('checks.gap', { label: check.label, count: check.unmatched })]
+                    : [],
+            );
+            const at = checks.length > 0 ? Math.min(...checks.map((check) => check.at)) : null;
+            return {
+                ...base,
+                kind: 'checks',
+                state: failed ?? (ran ? null : LOADING),
+                checked: at === null ? null : checkedLine(at, input.now),
+                checks: checks.map((check) => ({
+                    name: check.name,
+                    label: check.label,
+                    status: check.status,
+                    line: checkLine(check),
+                })),
+                gaps,
+            };
+        }
+        case 'status': {
+            const { status, pill } = pillLine(checksOf(block.checks, figures.checks));
+            return { ...base, kind: 'status', state: failed ?? (ran ? null : LOADING), status, pill };
+        }
+        case 'text':
+        case 'notes':
+            return {
+                ...base,
+                kind: block.type,
+                markdown: boundMarkdown(block.markdown, bindingsFor(block.markdown, figures)),
+            };
+        case 'callout':
+            return {
+                ...base,
+                kind: 'callout',
+                tone: block.tone,
+                lead: block.lead,
+                markdown:
+                    block.markdown === undefined
+                        ? null
+                        : boundMarkdown(block.markdown, bindingsFor(block.markdown, figures)),
+            };
+        default:
+            return { ...base, kind: 'unsupported' };
+    }
+}
+
+// ----- Settings -----
+
+export interface ParamOption {
+    readonly value: string;
+    readonly label: Line;
+    readonly help: string | null;
+    readonly checked: boolean;
+}
+
+export type ParamRow =
+    | {
+          readonly kind: 'choice' | 'window';
+          readonly name: string;
+          readonly label: string;
+          /** The value chosen, in words. */
+          readonly value: Line;
+          readonly help: string | null;
+          readonly options: readonly ParamOption[];
+      }
+    | {
+          readonly kind: 'date_range';
+          readonly name: string;
+          readonly label: string;
+          readonly value: Words;
+          readonly from: string;
+          readonly to: string;
+      };
+
+/** A window in words: a named one by its name, a last-n one or a range of dates. */
+export function windowLine(window: QueryWindow | ParamValue | undefined): Line {
+    if (typeof window === 'string') {
+        return (NAMED_WINDOWS as readonly string[]).includes(window) ? dashboards(`window.${window}`) : window;
+    }
+    if (window !== null && typeof window === 'object' && !Array.isArray(window)) {
+        if ('last_n' in window) {
+            return dashboards('window.last', { context: window.last_n.unit, count: window.last_n.count });
+        }
+        if ('between' in window) {
+            return dashboards('window.between', { from: dayValue(window.between[0]), to: dayValue(window.between[1]) });
+        }
+    }
+    return dashboards('window.custom');
+}
+
+/** A calendar date as the datetime formatter takes it: its midnight in UTC, said in UTC. */
+const dayValue = (iso: string) => Date.parse(`${iso}T12:00:00Z`);
+
+/** The settings sheet's rows, one per parameter, with each value as it shows. */
+export function paramRows(parameters: readonly DashboardParam[], values: ParamValues): ParamRow[] {
+    return parameters.map((param): ParamRow => {
+        const value = Object.hasOwn(values, param.name) ? values[param.name] : param.default;
+        if (param.kind === 'date_range') {
+            const [from, to] = Array.isArray(value) ? (value as [string, string]) : param.default;
+            return {
+                kind: 'date_range',
+                name: param.name,
+                label: param.label,
+                value: dashboards('window.between', { from: dayValue(from), to: dayValue(to) }),
+                from,
+                to,
+            };
+        }
+        if (param.kind === 'choice') {
+            const current = param.choices.find((choice) => choice.value === value);
+            return {
+                kind: 'choice',
+                name: param.name,
+                label: param.label,
+                value: current?.label ?? String(value ?? ''),
+                help: current?.help ?? null,
+                options: param.choices.map((choice) => ({
+                    value: choice.value,
+                    label: choice.label,
+                    help: choice.help ?? null,
+                    checked: choice.value === value,
+                })),
+            };
+        }
+        return {
+            kind: 'window',
+            name: param.name,
+            label: param.label,
+            value: windowLine(value),
+            help: null,
+            options: (param.choices ?? NAMED_WINDOWS).map((name) => ({
+                value: name,
+                label: dashboards(`window.${name}`),
+                help: null,
+                checked: value === name,
+            })),
+        };
+    });
+}

@@ -9,6 +9,7 @@ import { keptPage, keptSpace, LAST_SCREEN_KEY, pageScreen } from '../shell/last-
 
 import { type BoundedItem, type BoundedStore, createBoundedStore } from './bounded-kind';
 import { mirrorCollection } from './collections';
+import { createDashboardCopies, type DashboardCopies } from './dashboard-copies';
 import { createDatasetViews, type DatasetViews } from './dataset-views';
 import { HttpError, httpError } from './errors';
 import { type Outbox, UNSENT_GONE } from './outbox';
@@ -105,6 +106,8 @@ export interface PagesStore {
     readonly views: DatasetViews;
     /** Datasets' table views as last read, every page of each (CB-469 step 8), for offline and reconcile. */
     readonly tableViews: ViewPages;
+    /** Dashboards as last read, with their last runs (CB-452), dropped with their Space. */
+    readonly dashboards: DashboardCopies;
     /** Each Space's radar and memory, read as their tab opens, dropped with the Space. */
     readonly sections: SpaceSections;
     /** Each Space's items (pages and datasets, CB-469) and the Private group, dropped with the Space. */
@@ -243,6 +246,7 @@ export function createPagesStore(options: PagesStoreOptions): PagesStore {
 
     const views = createDatasetViews({ db, fetch, signal, now, onError });
     const tableViews = createViewPages({ db, fetch, signal, now, onError });
+    const dashboards = createDashboardCopies({ db, fetch, signal, now, onError });
     const sections = createSpaceSections({ db, fetch, signal, now, onError });
     const items = createSpaceItems({ scopeId, cache, fetch, signal, scheduler, onError });
 
@@ -400,6 +404,7 @@ export function createPagesStore(options: PagesStoreOptions): PagesStore {
         await entry?.dispose().catch(onError);
         // Its datasets' table views and lists, open readers told at once (they show the loss).
         await tableViews.dropSpace(spaceId).catch(onError);
+        await dashboards.dropSpace(spaceId).catch(onError);
         await items.dropSpace(spaceId);
         // Summaries, bodies, dataset views' results, its radar and memory in one transaction.
         try {
@@ -450,6 +455,10 @@ export function createPagesStore(options: PagesStoreOptions): PagesStore {
         }
         // The Spaces its datasets' table views were opened in.
         for (const spaceId of await tableViews.heldSpaces()) {
+            held.add(spaceId);
+        }
+        // The Spaces of the dashboards kept.
+        for (const spaceId of await dashboards.heldSpaces()) {
             held.add(spaceId);
         }
         return held;
@@ -503,6 +512,7 @@ export function createPagesStore(options: PagesStoreOptions): PagesStore {
         bodies,
         views,
         tableViews,
+        dashboards,
         sections,
         items,
         body: (spaceId, pageId) => bodies.item(pageBodyKey(spaceId, pageId)),
@@ -538,7 +548,13 @@ export function createPagesStore(options: PagesStoreOptions): PagesStore {
         dropSpace,
         async flush() {
             await opening;
-            await Promise.all([bodies.flush(), views.flush(), tableViews.flush(), sections.flush()]);
+            await Promise.all([
+                bodies.flush(),
+                views.flush(),
+                tableViews.flush(),
+                dashboards.flush(),
+                sections.flush(),
+            ]);
         },
         async close() {
             if (closed) {
@@ -551,7 +567,14 @@ export function createPagesStore(options: PagesStoreOptions): PagesStore {
             spaces.clear();
             await Promise.allSettled(entries.map((entry) => entry.dispose()));
             await opening;
-            await Promise.all([bodies.close(), views.close(), tableViews.close(), sections.close(), items.close()]);
+            await Promise.all([
+                bodies.close(),
+                views.close(),
+                tableViews.close(),
+                dashboards.close(),
+                sections.close(),
+                items.close(),
+            ]);
         },
     };
 }

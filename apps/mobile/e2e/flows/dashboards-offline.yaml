@@ -1,0 +1,49 @@
+# After dashboards.yaml, with every workspace server stopped (Ctrl-C
+# servers.mjs; run.mjs --servers-down): a cold relaunch, More's Dashboards
+# from the phone's stored list, and "Acme sales" drawn from its stored
+# definition and last run, labeled with the time it ran.
+appId: ${APP_ID}
+name: dashboards-offline
+---
+- runFlow: common/open.yaml
+# The relaunch opens on the workspace's last screen: the dashboard, the list, or a tab.
+- extendedWaitUntil:
+    visible:
+      id: '(dashboard-screen|dashboards-screen|more-screen|home-tile-spaces)'
+    timeout: 180000
+- runFlow:
+    when:
+      visible:
+        id: dashboard-screen
+    commands:
+      - runFlow: common/back.yaml
+- runFlow:
+    when:
+      notVisible:
+        id: dashboards-screen
+    commands:
+      - runFlow:
+          file: common/tab.yaml
+          env:
+            TAB: More
+      - extendedWaitUntil:
+          visible:
+            id: more-dashboards
+          timeout: 30000
+      - tapOn:
+          id: more-dashboards
+- extendedWaitUntil:
+    visible:
+      text: '.*Acme sales.*'
+    timeout: 30000
+- assertVisible:
+    id: dashboards-offline
+- tapOn:
+    text: '.*Acme sales.*'
+- extendedWaitUntil:
+    visible:
+      id: dashboard-offline
+    timeout: 30000
+- assertVisible:
+    id: dashboard-tile-kpis-0-value
+- takeScreenshot: dashboards-offline

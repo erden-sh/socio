@@ -147,8 +147,9 @@ export const TAB_LUCIDE_ICONS = TAB_NAMES.map((name) => TABS[name].lucide);
 
 /**
  * What More holds, in order: Approvals, Scheduled & activity and
- * Schedules (both, as the web shows them), Memories, Media (CB-558), Learning
- * (Skills for members), Runs and Settings.
+ * Schedules (both, as the web shows them), Memories, Media (CB-558), Dashboards (CB-452, only
+ * with the workspace's `dashboards` flag: `moreRows`), Learning (Skills for members), Runs and
+ * Settings.
  */
 export const MORE_ITEMS = [
     MODULE_IDS.approvals,
@@ -156,6 +157,7 @@ export const MORE_ITEMS = [
     MODULE_IDS.schedules,
     MODULE_IDS.memories,
     MODULE_IDS.media,
+    MODULE_IDS.dashboards,
     MODULE_IDS.learning,
     MODULE_IDS.runs,
     MODULE_IDS.settings,
@@ -168,12 +170,14 @@ export const isMoreItem = (value: unknown): value is MoreItem =>
 
 /**
  * A More row: its module's navigation label for the person's role (`line`, a key of the web's
- * `modules` namespace, which More says), icon and tone.
+ * `modules` namespace, which More says), icon and tone. Dashboards shows only with `dashboards`
+ * (the workspace's flag, `dashboardsOn`).
  */
-export function moreRows(role: Role | null | undefined) {
+export function moreRows(role: Role | null | undefined, options: { readonly dashboards?: boolean } = {}) {
     // An older server may still send the retired `operator` role (CB-390).
     const admin = normalizeRole(role) === 'admin';
-    return MORE_ITEMS.map((id) => {
+    const items = MORE_ITEMS.filter((id) => id !== MODULE_IDS.dashboards || options.dashboards === true);
+    return items.map((id) => {
         const entry = moduleEntry(id);
         return {
             id,
@@ -260,7 +264,16 @@ export function staticTabs<
 }
 
 /** The pages Home's tiles push (routes.ts), and the Spaces tab, which its tile switches to (CB-459). */
-export type ShellPage = 'Spaces' | 'Board' | 'Memories' | 'Activity' | 'Schedules' | 'Learning' | 'Runs' | 'Media';
+export type ShellPage =
+    | 'Spaces'
+    | 'Board'
+    | 'Memories'
+    | 'Activity'
+    | 'Schedules'
+    | 'Learning'
+    | 'Runs'
+    | 'Media'
+    | 'Dashboards';
 
 /**
  * The action that goes to a tab or a shell page from inside the tabs. The
@@ -293,7 +306,18 @@ const MORE_PAGES: Partial<Record<MoreItem, 'Settings' | 'Approvals' | ShellPage>
     [MODULE_IDS.learning]: 'Learning',
     [MODULE_IDS.runs]: 'Runs',
     [MODULE_IDS.media]: 'Media',
+    [MODULE_IDS.dashboards]: 'Dashboards',
 };
+
+/**
+ * A dashboard (CB-452), pushed from the Dashboards list: `spaceId` is the Space it is in, none for a
+ * personal one, so its stored copy is found before any read.
+ */
+export const dashboardAction = (id: string, spaceId: string | null) =>
+    ({
+        type: 'PUSH',
+        payload: { name: 'Dashboard', params: spaceId === null ? { id, personal: true } : { id, spaceId } },
+    }) as const;
 
 /** A Media folder (CB-558), pushed over the one it is in, so Back is the way up. */
 export const mediaFolderAction = (folder: string) =>

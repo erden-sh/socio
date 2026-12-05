@@ -1,0 +1,149 @@
+{
+    "list": {
+        "personal": "Personal",
+        "draft": "Draft",
+        "empty": "No dashboards yet. Dashboards are made on the web.",
+        "loading": "Loading dashboards…",
+        "offline": "Offline. Showing your dashboards as of {{time, datetime(month: short; day: numeric; hour: numeric; minute: 2-digit)}}."
+    },
+    "page": {
+        "loading": "Opening the dashboard…",
+        "updated": "Updated {{time, datetime(month: short; day: numeric; hour: numeric; minute: 2-digit)}}",
+        "offline": "Offline. Showing the last run, from {{time, datetime(month: short; day: numeric; hour: numeric; minute: 2-digit)}}.",
+        "stale": "Couldn’t refresh. Showing the last run, from {{time, datetime(month: short; day: numeric; hour: numeric; minute: 2-digit)}}.",
+        "unreachable": "Couldn’t reach the server. Pull to try again.",
+        "failed": "Couldn’t load this dashboard. Pull to try again.",
+        "draft": "Draft: only you can see it until you publish it on the web.",
+        "unreadable": "This dashboard was saved by a newer version of Socio and can’t open here.",
+        "open-web": "Open on the web",
+        "settings": "Settings",
+        "settings-title": "Dashboard settings",
+        "done": "Done"
+    },
+    "route": {
+        "flags-unavailable": "Dashboards aren’t turned on in this workspace.",
+        "not-found": "This dashboard was deleted, or you can’t see it anymore.",
+        "forbidden": "You can’t do that on this dashboard.",
+        "bad-request": "This app sent something the server didn’t take. Update Socio and try again.",
+        "invalid": "This dashboard has problems. Open it on the web to fix them.",
+        "conflict": "Someone changed this dashboard. Pull to read it again.",
+        "too-large": "This dashboard is too large to open here.",
+        "unknown-block": "This dashboard changed. Pull to read it again.",
+        "no-detail": "This row has no detail to show.",
+        "row-not-found": "This row isn’t in the latest figures. Pull to read them again."
+    },
+    "run": {
+        "source-unavailable": "This block reads data the server can’t read yet.",
+        "query-failed": "Couldn’t read this block’s figures.",
+        "spec-problems": "This block’s query no longer fits its data. Open the dashboard on the web to fix it.",
+        "table-missing": "The table this block reads is gone.",
+        "timeout": "This block took too long to read. Pull to try again.",
+        "busy": "The data is busy right now. Pull to try again in a moment.",
+        "analytics-off": "The data this block reads is turned off right now.",
+        "rate-limited": "Too many figures asked for at once. Wait a minute, then pull to try again.",
+        "too-many-buckets": "This period holds more points than a chart can draw. Choose a shorter one."
+    },
+    "block": {
+        "loading": "Loading…",
+        "no-access": "You can’t read {{source}}, so this block shows nothing.",
+        "empty": "Nothing to show for this period.",
+        "unsupported": "This kind of block shows only on the web for now.",
+        "unverified": "Unverified",
+        "unverified-line": "Includes figures that aren’t checked yet.",
+        "partial": "Partial",
+        "warning": "Look at this"
+    },
+    "tile": {
+        "empty": "No figures in this period",
+        "versus": "vs {{window}}",
+        "points": "{{value, number(maximumFractionDigits: 1)}} pts",
+        "previous": "({{value}})",
+        "direction_up": "Up",
+        "direction_down": "Down",
+        "direction_flat": "No change"
+    },
+    "versus": {
+        "previous_year": "previous year",
+        "previous_period": "previous period",
+        "previous_month": "previous month",
+        "previous_quarter": "previous quarter",
+        "ytd": "year to date",
+        "trailing_12_months": "trailing 12 months",
+        "this_month": "this month"
+    },
+    "change": {
+        "points": "{{sign}}{{value, number(maximumFractionDigits: 1)}} pts"
+    },
+    "chart": {
+        "partial": "* {{label}} is still in progress",
+        "unverified": "{{labels, list}}: includes figures that aren’t checked yet",
+        "summary_one": "{{title}}: {{series, list}} by {{x}}, {{count, number}} point",
+        "summary_other": "{{title}}: {{series, list}} by {{x}}, {{count, number}} points"
+    },
+    "table": {
+        "total": "Total",
+        "excluded": "Unverified, not in total",
+        "truncated_one": "Showing the first {{count, number}} row. Totals count every row.",
+        "truncated_other": "Showing the first {{count, number}} rows. Totals count every row.",
+        "open": "Shows this row’s detail",
+        "close": "Hides this row’s detail",
+        "detail-empty": "No detail for this row.",
+        "retry": "Try again"
+    },
+    "checks": {
+        "checked_now": "Checked just now",
+        "checked_minutes_one": "Checked {{count, number}} minute ago",
+        "checked_minutes_other": "Checked {{count, number}} minutes ago",
+        "checked_hours_one": "Checked {{count, number}} hour ago",
+        "checked_hours_other": "Checked {{count, number}} hours ago",
+        "checked_days_one": "Checked {{count, number}} day ago",
+        "checked_days_other": "Checked {{count, number}} days ago",
+        "cant-run": "This check couldn’t run.",
+        "compare": "{{left}} and {{right}}. Difference {{difference}}.",
+        "compare_within": "{{left}} and {{right}}. Difference {{difference}}, within the {{tolerance}} allowed.",
+        "compare_over": "{{left}} and {{right}}. Difference {{difference}}, over the {{tolerance}} allowed.",
+        "count_one": "{{count, number}} row checked, {{unmatched, number}} unmatched.",
+        "count_other": "{{count, number}} rows checked, {{unmatched, number}} unmatched.",
+        "gaps": "Known gaps",
+        "gap_one": "{{label}}: {{count, number}} row",
+        "gap_other": "{{label}}: {{count, number}} rows",
+        "none": "No checks yet",
+        "status_pass": "Passed",
+        "status_fail": "Failed",
+        "status_unknown": "Can’t run"
+    },
+    "pill": {
+        "status_pass_one": "All checks pass",
+        "status_pass_other": "All checks pass",
+        "status_fail_one": "{{count, number}} check failing",
+        "status_fail_other": "{{count, number}} checks failing",
+        "status_unknown_one": "{{count, number}} check can’t run",
+        "status_unknown_other": "{{count, number}} checks can’t run"
+    },
+    "callout": {
+        "tone_info": "Note",
+        "tone_warning": "Warning",
+        "tone_success": "Done"
+    },
+    "window": {
+        "ytd": "Year to date",
+        "previous_year": "Previous year",
+        "trailing_12_months": "Trailing 12 months",
+        "this_month": "This month",
+        "previous_month": "Previous month",
+        "custom": "Custom",
+        "from": "From",
+        "to": "To",
+        "between": "{{from, datetime(month: short; day: numeric; year: numeric; timeZone: UTC)}} to {{to, datetime(month: short; day: numeric; year: numeric; timeZone: UTC)}}",
+        "last_day_one": "Last {{count, number}} day",
+        "last_day_other": "Last {{count, number}} days",
+        "last_week_one": "Last {{count, number}} week",
+        "last_week_other": "Last {{count, number}} weeks",
+        "last_month_one": "Last {{count, number}} month",
+        "last_month_other": "Last {{count, number}} months",
+        "last_quarter_one": "Last {{count, number}} quarter",
+        "last_quarter_other": "Last {{count, number}} quarters",
+        "last_year_one": "Last {{count, number}} year",
+        "last_year_other": "Last {{count, number}} years"
+    }
+}

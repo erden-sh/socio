@@ -1,0 +1,566 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+    DASHBOARD_ROUTE_CODES,
+    DASHBOARD_RUN_CODES,
+    type DashboardRunResponse,
+    type DashboardSummary,
+} from '@socio/shared/dashboards/api';
+import { readDashboardDefinition, type ReadDefinition } from '@socio/shared/dashboards/definition';
+import {
+    futureBlockDashboard,
+    salesDashboard,
+    salesDetail,
+    salesRun,
+} from '@socio/shared/dashboards/definition-fixtures';
+import { result, salesByMonth } from '@socio/shared/dashboards/fixtures';
+
+import { BUNDLED } from '../../src/i18n/bundled';
+import { createAppI18n } from '../../src/i18n/instance';
+import { say, type Line, type Translate } from '../../src/i18n/words';
+import {
+    answerState,
+    boundMarkdown,
+    cellChange,
+    checkedLine,
+    columnOrTime,
+    dashboardBlocks,
+    dashboardGroups,
+    dashboardsOn,
+    paramRows,
+    pillLine,
+    ROUTE_COPY,
+    RUN_COPY,
+    runCodeLine,
+    runLine,
+    sourceErrorLine,
+    TABLE_FIGURE_MIN,
+    TABLE_GAP,
+    TABLE_LABEL_MIN,
+    tableLayout,
+    tileChange,
+    type BlockView,
+    windowLine,
+} from '../../src/shell/dashboards';
+import { detailKey } from '../../src/sync/dashboard-reader';
+import { DashboardSourceError } from '../../src/sync/dashboard-source';
+
+// Every dashboard block's view model (CB-452) from shared's sales fixtures:
+// the layout's order, each block kind's lines, the conditions, the time
+// axis's fallback, a percent's change in points, and every code worded.
+
+const { i18n } = createAppI18n('en-US', BUNDLED);
+const t: Translate = (key, options) => i18n.t(key, options as never) as unknown as string;
+const en = (line: Line) => (typeof line === 'string' ? line : say(t, line));
+
+const definition = readDashboardDefinition(salesDashboard) as ReadDefinition;
+const NOW = salesRun.at + 12 * 60_000;
+
+const blocks = (run: DashboardRunResponse | null, extra: Partial<Parameters<typeof dashboardBlocks>[0]> = {}) =>
+    dashboardBlocks({ definition, run, failed: null, open: {}, details: {}, now: NOW, ...extra });
+
+const byName = (views: BlockView[], name: string) => views.find((view) => view.name === name)!;
+
+describe('dashboards’ flag', () => {
+    it('shows only with the workspace’s `dashboards` flag on', () => {
+        expect(dashboardsOn({ flags: { on: ['dashboards'] } } as never)).toBe(true);
+        expect(dashboardsOn({ flags: { on: ['datasets'] } } as never)).toBe(false);
+        expect(dashboardsOn(null)).toBe(false);
+        expect(dashboardsOn({} as never)).toBe(false);
+    });
+});
+
+describe('the list', () => {
+    const summary = (id: string, spaceId: string | null, status: 'draft' | 'published' = 'published') =>
+        ({ id, title: id.toUpperCase(), spaceId, status }) as DashboardSummary;
+
+    it('puts personal dashboards first, then each Space in the Spaces list’s order, a draft marked', () => {
+        const groups = dashboardGroups(
+            [summary('s2', 'beta'), summary('p1', null, 'draft'), summary('s1', 'alpha'), summary('lost', 'gone')],
+            [
+                { id: 'alpha', name: 'Alpha' },
+                { id: 'beta', name: 'Beta' },
+                { id: 'empty', name: 'Empty' },
+            ],
+        );
+        expect(groups.map((group) => [group.key, en(group.title), group.rows.map((row) => row.id)])).toEqual([
+            ['personal', 'Personal', ['p1']],
+            ['alpha', 'Alpha', ['s1']],
+            ['beta', 'Beta', ['s2']],
+        ]);
+        expect(groups[0]!.rows[0]!.draft).toBe(true);
+        expect(en(groups[0]!.rows[0]!.subtitle!)).toBe('Draft');
+        expect(groups[1]!.rows[0]!.subtitle).toBeNull();
+    });
+});
+
+describe('the blocks', () => {
+    it('stacks them in the layout’s row order, a callout only once its condition holds', () => {
+        expect(blocks(salesRun).map((view) => view.name)).toEqual([
+            'kpis',
+            'health',
+            'by_month',
+            'by_region',
+            'trend',
+            'checks',
+            'summary',
+            'notes',
+        ]);
+        // No run yet: the callout waits for one.
+        expect(blocks(null).some((view) => view.name === 'gap_note')).toBe(false);
+        const failing: DashboardRunResponse = {
+            ...salesRun,
+            checks: salesRun.checks.map((check) =>
+                check.name === 'payouts_match'
+                    ? { ...check, status: 'fail', left: 10, right: 400, difference: 390 }
+                    : check,
+            ),
+        };
+        const callout = byName(blocks(failing), 'gap_note');
+        expect(callout).toMatchObject({ kind: 'callout', tone: 'warning', lead: "Payouts don't match orders yet." });
+    });
+
+    it('draws the tiles: figure in its currency, change, comparison, highlight, sparkline and warnings', () => {
+        const kpis = byName(blocks(salesRun), 'kpis');
+        expect(kpis.kind).toBe('tiles');
+        if (kpis.kind !== 'tiles') {
+            return;
+        }
+        const [net, orders, average] = kpis.tiles;
+        expect(net!.value).toBe('$1,418,240');
+        expect(net!.highlight).toBe(true);
+        expect(net!.change).toMatchObject({ direction: 'up', tone: 'good' });
+        expect(en(net!.change!.text)).toBe('8.6%');
+        expect(en(net!.versus!)).toBe('vs previous year');
+        expect(net!.spark).toHaveLength(12);
+        // The sparkline reads the block and measure its tile names (`net` of by_month since #198's fixture).
+        const byMonth = salesRun.blocks.by_month;
+        const months = byMonth?.status === 'ok' ? byMonth.result.rows : [];
+        expect(net!.spark).toEqual(months.map((row) => (typeof row.values.net === 'number' ? row.values.net : null)));
+        expect(orders!.value).toBe('18,204');
+        expect(average!.warning).toBe(false);
+        // The tiles say they include figures not yet checked while `payouts_match` can't run.
+        expect(net!.unverified).toBe(true);
+    });
+
+    it('warns when `warnWhen` holds', () => {
+        const cheap: DashboardRunResponse = {
+            ...salesRun,
+            blocks: {
+                ...salesRun.blocks,
+                kpis: {
+                    status: 'ok',
+                    result: {
+                        ...(salesRun.blocks.kpis as { result: ReturnType<typeof result> }).result,
+                        totals: {
+                            net: 100,
+                            'net:previous_year': 120,
+                            orders: 4,
+                            average: 25,
+                            'average:previous_year': 30,
+                        },
+                    },
+                },
+            },
+        };
+        const view = byName(blocks(cheap), 'kpis');
+        expect(view.kind === 'tiles' && view.tiles[2]!.warning).toBe(true);
+        expect(view.kind === 'tiles' && view.tiles[0]!.change?.tone).toBe('bad');
+    });
+
+    it('draws a stacked bar chart and a line chart from shared’s chart model, December partial', () => {
+        const bar = byName(blocks(salesRun), 'by_month');
+        expect(bar.kind).toBe('chart');
+        if (bar.kind !== 'chart' || bar.chart === null) {
+            throw new Error('no chart');
+        }
+        expect(bar.type).toBe('bar');
+        expect(bar.chart.stacked).toBe(true);
+        expect(bar.chart.model.series.map((series) => series.label)).toEqual(['Online', 'In store']);
+        expect(bar.chart.model.labels).toHaveLength(12);
+        expect(bar.chart.legend.map((entry) => entry.slot)).toEqual([0, 1]);
+        expect(en(bar.chart.partialNote!)).toMatch(/^\* .+ is still in progress$/);
+        // No bucket holds unverified figures here.
+        expect(bar.chart.unverifiedNote).toBeNull();
+        expect(en(bar.chart.summary)).toBe('Net sales by month: Online and In store by Month, 12 points');
+        const line = byName(blocks(salesRun), 'trend');
+        expect(line.kind === 'chart' && line.type).toBe('line');
+        expect(line.kind === 'chart' && line.chart?.stacked).toBe(false);
+    });
+
+    it('draws a chart that names no x on the result’s time column, as designed (#200)', () => {
+        const block = salesDashboard.blocks.by_month as { x?: string };
+        expect(block.x).toBeUndefined();
+        const views = dashboardBlocks({
+            definition: readDashboardDefinition(salesDashboard)!,
+            run: salesRun,
+            failed: null,
+            open: {},
+            details: {},
+            now: Date.now(),
+        });
+        const chart = views.find((view) => view.name === 'by_month');
+        expect(chart?.kind === 'chart' && chart.chart?.model.labels.length).toBeGreaterThan(0);
+        expect(chart?.kind === 'chart' && chart.state).toBeNull();
+    });
+
+    it('falls back to the result’s time column when the block names a column the result lacks', () => {
+        const renamed = result(
+            [{ name: 'paid_on', kind: 'date', role: 'time' }, ...salesByMonth.columns.slice(1)],
+            salesByMonth.rows.map((row) => {
+                const { month, ...rest } = row.values;
+                return { ...row, values: { paid_on: month!, ...rest } };
+            }),
+        );
+        expect(columnOrTime(renamed, 'month')).toEqual({ name: 'paid_on', fellBack: true });
+        expect(columnOrTime(renamed, 'online')).toEqual({ name: 'online', fellBack: false });
+        expect(columnOrTime({ columns: [] }, 'month')).toEqual({ name: 'month', fellBack: false });
+        // A chart that names no x reads the time column by design: no fallback (CB-452, #200).
+        expect(columnOrTime(renamed, undefined)).toEqual({ name: 'paid_on', fellBack: false });
+        expect(columnOrTime({ columns: [] }, undefined)).toEqual({ name: '', fellBack: false });
+        const run = {
+            ...salesRun,
+            blocks: { ...salesRun.blocks, by_month: { status: 'ok' as const, result: renamed } },
+        };
+        const bar = byName(blocks(run), 'by_month');
+        expect(bar.kind === 'chart' && bar.chart?.model.labels).toEqual(
+            byName(blocks(salesRun), 'by_month').kind === 'chart'
+                ? (byName(blocks(salesRun), 'by_month') as Extract<BlockView, { kind: 'chart' }>).chart!.model.labels
+                : null,
+        );
+    });
+
+    it('marks the chart buckets and table rows that hold unverified figures, without a check naming them', () => {
+        type Ok = { result: ReturnType<typeof result> };
+        const months = (salesRun.blocks.by_month as Ok).result;
+        const regions = (salesRun.blocks.by_region as Ok).result;
+        const run: DashboardRunResponse = {
+            ...salesRun,
+            blocks: {
+                ...salesRun.blocks,
+                by_month: {
+                    status: 'ok',
+                    result: {
+                        ...months,
+                        rows: months.rows.map((row, i) => (i === 2 || i === 3 ? { ...row, unverified: true } : row)),
+                    },
+                },
+                by_region: {
+                    status: 'ok',
+                    result: {
+                        ...regions,
+                        rows: regions.rows.map((row, i) => (i === 0 ? { ...row, unverified: true } : row)),
+                    },
+                },
+            },
+        };
+        const chart = byName(blocks(run), 'by_month');
+        if (chart.kind !== 'chart' || chart.chart === null) {
+            throw new Error('no chart');
+        }
+        const titles = chart.chart.model.titles;
+        expect(en(chart.chart.unverifiedNote!)).toBe(
+            `${titles[2]} and ${titles[3]}: includes figures that aren’t checked yet`,
+        );
+        const table = byName(blocks(run), 'by_region');
+        expect(table.kind === 'table' && table.table?.rows.map((row) => row.unverified)).toEqual(
+            regions.rows.map((_, i) => i === 0),
+        );
+    });
+
+    it('draws the table: value, change and total columns, the excluded row, and rows that open', () => {
+        const runWithExcluded: DashboardRunResponse = {
+            ...salesRun,
+            blocks: {
+                ...salesRun.blocks,
+                by_region: {
+                    status: 'ok',
+                    result: {
+                        ...(salesRun.blocks.by_region as { result: ReturnType<typeof result> }).result,
+                        excluded: { rows: 2, value: { orders: 3, net: 410 } },
+                    },
+                },
+            },
+        };
+        const table = byName(
+            blocks(runWithExcluded, {
+                open: { by_region: ['West'] },
+                details: { [detailKey('by_region', 'West')]: { status: 'ready', answer: salesDetail.answer } },
+            }),
+            'by_region',
+        );
+        if (table.kind !== 'table' || table.table === null) {
+            throw new Error('no table');
+        }
+        expect(table.table.columns).toEqual(['Orders', 'Net', 'Change']);
+        const northeast = table.table.rows[0]!;
+        expect(northeast.label).toBe('Northeast');
+        expect(northeast.cells.map((cell) => en(cell.text))).toEqual(['5,412', '$431,060', '+11.2%']);
+        expect(northeast.cells[2]!.tone).toBe('good');
+        expect(table.table.rows.find((row) => row.label === 'Midwest')!.cells[2]!.tone).toBe('bad');
+        expect(table.table.total!.map((cell) => en(cell.text))).toEqual(['18,204', '$1,418,240', '+7.8%']);
+        expect(table.table.excluded!.map((cell) => en(cell.text))).toEqual(['3', '$410', '—']);
+        expect(table.table.opens).toBe(true);
+        const west = table.table.rows.find((row) => row.key === 'West')!;
+        expect(west.open).toBe(true);
+        expect(west.detail).toMatchObject({ kind: 'rows' });
+        expect(west.detail?.kind === 'rows' && west.detail.rows.map((row) => row.label)).toEqual([
+            'Furniture',
+            'Lighting',
+            'Textiles',
+        ]);
+        expect(table.table.rows.find((row) => row.key === 'Northeast')!.detail).toBeNull();
+    });
+
+    it('leaves the excluded row out unless the block asks for it (`showExcluded`)', () => {
+        const hidden = readDashboardDefinition({
+            ...salesDashboard,
+            blocks: {
+                ...salesDashboard.blocks,
+                by_region: { ...salesDashboard.blocks.by_region, showExcluded: false },
+            },
+        }) as ReadDefinition;
+        const run: DashboardRunResponse = {
+            ...salesRun,
+            blocks: {
+                ...salesRun.blocks,
+                by_region: {
+                    status: 'ok',
+                    result: {
+                        ...(salesRun.blocks.by_region as { result: ReturnType<typeof result> }).result,
+                        excluded: { rows: 2, value: { orders: 3, net: 410 } },
+                    },
+                },
+            },
+        };
+        const table = byName(
+            dashboardBlocks({ definition: hidden, run, failed: null, open: {}, details: {}, now: NOW }),
+            'by_region',
+        );
+        expect(table.kind === 'table' && table.table?.excluded).toBeNull();
+    });
+
+    it('says a detail that is loading, failed or refused by its code', () => {
+        const view = (detail: Parameters<typeof dashboardBlocks>[0]['details'][string]) => {
+            const table = byName(
+                blocks(salesRun, {
+                    open: { by_region: ['West'] },
+                    details: { [detailKey('by_region', 'West')]: detail },
+                }),
+                'by_region',
+            );
+            return table.kind === 'table' ? table.table!.rows.find((row) => row.key === 'West')!.detail : null;
+        };
+        expect(view({ status: 'loading' })).toEqual({ kind: 'loading' });
+        const refused = view({
+            status: 'failed',
+            error: new DashboardSourceError('refused', 'x', 404, DASHBOARD_ROUTE_CODES.rowNotFound),
+        });
+        expect(refused?.kind === 'failed' && en(refused.line)).toBe(
+            'This row isn’t in the latest figures. Pull to read them again.',
+        );
+        const noAccess = view({ status: 'ready', answer: { status: 'no_access', source: 'orders' } });
+        expect(noAccess?.kind === 'failed' && en(noAccess.line)).toBe(
+            'You can’t read orders, so this block shows nothing.',
+        );
+    });
+
+    it('draws the checks with Known gaps, and the status pill by the worst check', () => {
+        const views = blocks(salesRun);
+        const checks = byName(views, 'checks');
+        if (checks.kind !== 'checks') {
+            throw new Error('no checks');
+        }
+        expect(en(checks.checked!)).toBe('Checked 12 minutes ago');
+        expect(checks.checks.map((check) => [check.name, check.status, en(check.line)])).toEqual([
+            ['payouts_match', 'unknown', 'This check couldn’t run.'],
+            ['every_region', 'pass', '18,204 rows checked, 0 unmatched.'],
+        ]);
+        expect(checks.gaps.map(en)).toEqual(['Orders without a paid date: 12 rows']);
+        const health = byName(views, 'health');
+        expect(health.kind === 'status' && health.status).toBe('unknown');
+        expect(health.kind === 'status' && en(health.pill)).toBe('1 check can’t run');
+    });
+
+    it('binds figures into text as bold, escaped, a dash for one it lacks', () => {
+        const summary = byName(blocks(salesRun), 'summary');
+        expect(summary.kind === 'text' && summary.markdown).toBe(
+            'Net sales were ****\\$1\\,418\\,240****; payouts differ by **—**.',
+        );
+        expect(boundMarkdown('{{ a }} and {{b}}', { a: '*x* [y](z)' })).toBe('**\\*x\\* \\[y\\]\\(z\\)** and **—**');
+        const notes = byName(blocks(salesRun), 'notes');
+        expect(notes.kind === 'notes' && notes.markdown).toBe('Net is the order total less refunds.');
+    });
+
+    it('shows a block of a kind this build doesn’t know by its title, to open on the web', () => {
+        const future = readDashboardDefinition(futureBlockDashboard) as ReadDefinition;
+        const views = dashboardBlocks({
+            definition: future,
+            run: salesRun,
+            failed: null,
+            open: {},
+            details: {},
+            now: NOW,
+        });
+        expect(byName(views, 'map')).toEqual({
+            name: 'map',
+            title: 'Orders on a map',
+            description: null,
+            kind: 'unsupported',
+        });
+    });
+
+    it('says a block the person can’t read, one that failed by its code, and one with no answer', () => {
+        const run: DashboardRunResponse = {
+            ...salesRun,
+            blocks: {
+                ...salesRun.blocks,
+                by_month: { status: 'no_access', source: 'payouts' },
+                by_region: { status: 'error', code: DASHBOARD_RUN_CODES.queryTimeout, message: 'internal words' },
+            },
+        };
+        const views = blocks(run);
+        const bar = byName(views, 'by_month');
+        expect(bar.kind === 'chart' && bar.state?.kind).toBe('no-access');
+        expect(bar.kind === 'chart' && bar.state?.kind === 'no-access' && en(bar.state.line)).toBe(
+            'You can’t read payouts, so this block shows nothing.',
+        );
+        const table = byName(views, 'by_region');
+        expect(table.kind === 'table' && table.state?.kind === 'error' && en(table.state.line)).toBe(
+            'This block took too long to read. Pull to try again.',
+        );
+        expect(answerState(undefined, false)).toEqual({ kind: 'loading' });
+        expect(answerState(undefined, true)?.kind).toBe('error');
+        // No run and a failure: every data block says it.
+        const failed = blocks(null, { failed: sourceErrorLine(null) });
+        const kpis = byName(failed, 'kpis');
+        expect(kpis.kind === 'tiles' && kpis.state?.kind === 'error' && en(kpis.state.line)).toBe(
+            'Couldn’t reach the server. Pull to try again.',
+        );
+    });
+});
+
+describe('changes', () => {
+    it('moves a percent in points, never a percent of a percent', () => {
+        const percent = { kind: 'percent' as const };
+        expect(en(tileChange(0.42, 0.38, percent, 'up')!.text)).toBe('4 pts');
+        expect(en(tileChange(0.381, 0.42, percent, 'up')!.text)).toBe('3.9 pts');
+        expect(en(cellChange(0.42, 0.38, percent, 'up')!.text)).toBe('+4 pts');
+        expect(en(cellChange(0.38, 0.42, percent, 'down')!.text)).toBe('−4 pts');
+        expect(cellChange(0.38, 0.42, percent, 'down')!.tone).toBe('good');
+    });
+
+    it('moves anything else as a share of the previous figure, and shows the difference over 0', () => {
+        const usd = { kind: 'currency' as const, currency: 'USD' };
+        expect(en(tileChange(110, 100, usd, 'up')!.text)).toBe('10.0%');
+        expect(en(tileChange(50, 0, usd, 'up')!.text)).toBe('$50');
+        expect(cellChange(50, 0, usd, 'up')).toBeNull();
+        expect(tileChange(null, 100, usd, 'up')).toBeNull();
+    });
+});
+
+describe('words for codes', () => {
+    it('words every route code and every run code (a Record over each list), never the server’s text', () => {
+        for (const code of Object.values(DASHBOARD_ROUTE_CODES)) {
+            expect(en(ROUTE_COPY[code]), code).not.toMatch(/^app\.dashboards:/);
+        }
+        for (const code of Object.values(DASHBOARD_RUN_CODES)) {
+            expect(en(RUN_COPY[code]), code).not.toMatch(/^app\.dashboards:/);
+        }
+        expect(Object.keys(ROUTE_COPY).sort()).toEqual(Object.values(DASHBOARD_ROUTE_CODES).sort());
+        expect(Object.keys(RUN_COPY).sort()).toEqual(Object.values(DASHBOARD_RUN_CODES).sort());
+        // A code the list doesn't have reads as query_failed.
+        expect(runCodeLine('something.new')).toEqual(RUN_COPY[DASHBOARD_RUN_CODES.queryFailed]);
+    });
+
+    it('says why a read failed: the route’s code, no answer, the rate limit, anything else', () => {
+        const refused = new DashboardSourceError('refused', 'x', 404, DASHBOARD_ROUTE_CODES.notFound);
+        expect(sourceErrorLine(refused)).toEqual(ROUTE_COPY[DASHBOARD_ROUTE_CODES.notFound]);
+        expect(en(sourceErrorLine(new DashboardSourceError('offline', 'x')))).toBe(
+            'Couldn’t reach the server. Pull to try again.',
+        );
+        expect(sourceErrorLine(new DashboardSourceError('failed', 'x', 429))).toEqual(
+            RUN_COPY[DASHBOARD_RUN_CODES.rateLimited],
+        );
+        expect(en(sourceErrorLine(new DashboardSourceError('failed', 'x', 500)))).toBe(
+            'Couldn’t load this dashboard. Pull to try again.',
+        );
+    });
+});
+
+describe('the run’s line', () => {
+    it('says when the run shown ran, and that it is the last one offline', () => {
+        expect(runLine({ run: null, error: null, running: false })).toBeNull();
+        expect(runLine({ run: { at: 1 }, error: null, running: false })?.key).toBe('app.dashboards:page.updated');
+        expect(runLine({ run: { at: 1 }, error: new DashboardSourceError('offline', 'x'), running: false })?.key).toBe(
+            'app.dashboards:page.offline',
+        );
+        expect(
+            runLine({ run: { at: 1 }, error: new DashboardSourceError('failed', 'x', 500), running: false })?.key,
+        ).toBe('app.dashboards:page.stale');
+    });
+
+    it('says how long ago checks ran', () => {
+        expect(en(checkedLine(0, 10_000))).toBe('Checked just now');
+        expect(en(checkedLine(0, 60_000))).toBe('Checked 1 minute ago');
+        expect(en(checkedLine(0, 3 * 3_600_000))).toBe('Checked 3 hours ago');
+        expect(en(checkedLine(0, 3 * 86_400_000))).toBe('Checked 3 days ago');
+        expect(pillLine([]).status).toBeNull();
+        expect(en(pillLine([{ status: 'pass' }, { status: 'fail' }, { status: 'fail' }]).pill)).toBe(
+            '2 checks failing',
+        );
+    });
+});
+
+describe('settings', () => {
+    it('lists each parameter with its choices, the one that holds checked', () => {
+        const rows = paramRows(definition.parameters ?? [], { basis: 'accrual', period: 'ytd', channel: 'online' });
+        expect(rows.map((row) => [row.name, row.kind, en(row.value)])).toEqual([
+            ['basis', 'choice', 'Accrual'],
+            ['period', 'window', 'Year to date'],
+            ['channel', 'choice', 'Online'],
+        ]);
+        const period = rows[1]!;
+        expect(
+            period.kind === 'window' &&
+                period.options.map((option) => [option.value, en(option.label), option.checked]),
+        ).toEqual([
+            ['trailing_12_months', 'Trailing 12 months', false],
+            ['ytd', 'Year to date', true],
+            ['previous_year', 'Previous year', false],
+        ]);
+        const basis = rows[0]!;
+        expect(basis.kind === 'choice' && basis.help).toBe('Counts orders in the month they were placed.');
+    });
+
+    it('says a date range and a last-n window', () => {
+        const rows = paramRows(
+            [{ name: 'range', label: 'Range', kind: 'date_range', default: ['2026-01-01', '2026-03-31'] }],
+            {},
+        );
+        expect(rows[0]).toMatchObject({ kind: 'date_range', from: '2026-01-01', to: '2026-03-31' });
+        expect(en(rows[0]!.value)).toBe('Jan 1, 2026 to Mar 31, 2026');
+        expect(en(windowLine({ last_n: { count: 3, unit: 'month' } }))).toBe('Last 3 months');
+        expect(en(windowLine({ last_n: { count: 1, unit: 'day' } }))).toBe('Last 1 day');
+        expect(en(windowLine('ytd'))).toBe('Year to date');
+    });
+});
+
+describe('a table’s columns on a phone (CB-452)', () => {
+    it('shares out the space when every column fits, with no scroll', () => {
+        const layout = tableLayout(400, 2);
+        expect(layout.scrolls).toBe(false);
+        expect(layout.width).toBe(400);
+        expect(layout.label).toBeGreaterThanOrEqual(TABLE_LABEL_MIN);
+        expect(layout.figure).toBeGreaterThanOrEqual(TABLE_FIGURE_MIN);
+        expect(layout.label + 2 * (layout.figure + TABLE_GAP)).toBeCloseTo(400);
+    });
+
+    it('keeps every column usable past the screen, and scrolls sideways', () => {
+        for (const columns of [6, 20]) {
+            const layout = tableLayout(360, columns);
+            expect(layout).toMatchObject({ label: TABLE_LABEL_MIN, figure: TABLE_FIGURE_MIN, scrolls: true });
+            expect(layout.width).toBe(TABLE_LABEL_MIN + columns * (TABLE_FIGURE_MIN + TABLE_GAP));
+        }
+    });
+});

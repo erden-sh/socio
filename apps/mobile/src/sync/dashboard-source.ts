@@ -1,0 +1,193 @@
+import {
+    DASHBOARD_ROUTE_CODES,
+    type DashboardDetailBody,
+    type DashboardDetailResponse,
+    type DashboardListResponse,
+    type DashboardResponse,
+    type DashboardRouteCode,
+    type DashboardRunBody,
+    type DashboardRunResponse,
+    type DashboardStateBody,
+} from '@socio/shared/dashboards/api';
+import { DASHBOARDS_SCHEMA } from '@socio/shared/dashboards/definition';
+
+import type { AuthedFetch } from '../net/authed-fetch';
+import { readJson } from '../net/read-body';
+
+import { HttpError, httpError } from './errors';
+
+// The dashboards routes (CB-452) as the phone reads them: the list, one
+// dashboard with its ETag, a run, a row's detail and the person's state.
+// Viewing only: the phone never creates, saves or publishes one. A refused
+// request is a `DashboardSourceError` worded by its status and `code` alone,
+// never the server's text: the code is one of shared's `DASHBOARD_ROUTE_CODES`
+// or none; a 404 with no code of the dashboards' (an older server, the API's
+// own `api.not_found`) counts as `flags.unavailable`, a server that doesn't
+// serve dashboards. No answer at all is `offline`.
+// No React Native: tests/sync runs it under Node.
+
+/** The routes, under the workspace's origin. */
+export const DASHBOARD_PATHS = {
+    list: '/api/dashboards',
+    one: (id: string) => `/api/dashboards/${encodeURIComponent(id)}`,
+    run: (id: string) => `/api/dashboards/${encodeURIComponent(id)}/run`,
+    detail: (id: string) => `/api/dashboards/${encodeURIComponent(id)}/detail`,
+    state: (id: string) => `/api/dashboards/${encodeURIComponent(id)}/state`,
+} as const;
+
+/** Whether a code is one of shared's route codes. */
+export const isRouteCode = (code: unknown): code is DashboardRouteCode =>
+    typeof code === 'string' && (Object.values(DASHBOARD_ROUTE_CODES) as string[]).includes(code);
+
+/**
+ * Why a request failed: `refused` with the server's route code (a 404 the routes didn't code is
+ * `flags.unavailable`), `offline` with no answer, `failed` for any other answer (a 5xx, a 429, a
+ * body that isn't the route's).
+ */
+export type DashboardSourceErrorKind = 'refused' | 'offline' | 'failed';
+
+export class DashboardSourceError extends Error {
+    override name = 'DashboardSourceError';
+    constructor(
+        readonly kind: DashboardSourceErrorKind,
+        message: string,
+        readonly status: number | null = null,
+        /** The route code, for `refused`. */
+        readonly code: DashboardRouteCode | null = null,
+    ) {
+        super(message);
+    }
+}
+
+/** A refused answer as the phone words it: its route code; an uncoded 404 is a server without dashboards. */
+export function sourceErrorOf(error: HttpError): DashboardSourceError {
+    const { status } = error;
+    if (isRouteCode(error.code)) {
+        return new DashboardSourceError('refused', error.message, status, error.code);
+    }
+    if (status === 404) {
+        return new DashboardSourceError('refused', error.message, status, DASHBOARD_ROUTE_CODES.flagsUnavailable);
+    }
+    return new DashboardSourceError('failed', error.message, status);
+}
+
+async function failure(error: unknown): Promise<never> {
+    if (error instanceof DashboardSourceError) {
+        throw error;
+    }
+    if (error instanceof HttpError) {
+        throw sourceErrorOf(error);
+    }
+    throw new DashboardSourceError('offline', error instanceof Error ? error.message : String(error));
+}
+
+/** An answer that isn't the route's shape: a failure, never drawn. */
+const unreadable = (path: string) => new DashboardSourceError('failed', `${path} answered something else.`);
+
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
+
+function checkList(path: string, body: unknown): DashboardListResponse {
+    if (!isObject(body) || body.schema !== DASHBOARDS_SCHEMA || !Array.isArray(body.dashboards)) {
+        throw unreadable(path);
+    }
+    return body as unknown as DashboardListResponse;
+}
+
+function checkOne(path: string, body: unknown): DashboardResponse {
+    const dashboard = isObject(body) ? body.dashboard : null;
+    if (
+        !isObject(body) ||
+        body.schema !== DASHBOARDS_SCHEMA ||
+        !isObject(dashboard) ||
+        typeof dashboard.id !== 'string' ||
+        typeof dashboard.version !== 'number'
+    ) {
+        throw unreadable(path);
+    }
+    return body as unknown as DashboardResponse;
+}
+
+function checkRun(path: string, body: unknown): DashboardRunResponse {
+    if (
+        !isObject(body) ||
+        body.schema !== DASHBOARDS_SCHEMA ||
+        typeof body.version !== 'number' ||
+        typeof body.at !== 'number' ||
+        !isObject(body.blocks) ||
+        !Array.isArray(body.checks)
+    ) {
+        throw unreadable(path);
+    }
+    return body as unknown as DashboardRunResponse;
+}
+
+function checkDetail(path: string, body: unknown): DashboardDetailResponse {
+    if (!isObject(body) || typeof body.version !== 'number' || !isObject(body.answer)) {
+        throw unreadable(path);
+    }
+    return body as unknown as DashboardDetailResponse;
+}
+
+/** One dashboard's read: a new copy with its ETag, or `unchanged` (a 304 to the tag sent). */
+export type DashboardRead =
+    | { readonly status: 'fresh'; readonly response: DashboardResponse; readonly tag: string | null }
+    | { readonly status: 'unchanged' };
+
+export interface DashboardSource {
+    list(): Promise<DashboardListResponse>;
+    /** One dashboard; with `tag`, its If-None-Match. */
+    read(id: string, tag: string | null): Promise<DashboardRead>;
+    run(id: string, body: DashboardRunBody): Promise<DashboardRunResponse>;
+    detail(id: string, body: DashboardDetailBody): Promise<DashboardDetailResponse>;
+    /** Saves the person's remembered parameters and open rows; resolves once the server took them. */
+    saveState(id: string, body: DashboardStateBody): Promise<void>;
+}
+
+export interface LiveDashboardSourceOptions {
+    readonly fetch: AuthedFetch;
+    readonly signal?: AbortSignal;
+}
+
+/** The dashboards routes on the workspace. */
+export function createLiveDashboardSource({ fetch, signal }: LiveDashboardSourceOptions): DashboardSource {
+    async function request(path: string, init?: Parameters<AuthedFetch>[1]): Promise<unknown> {
+        try {
+            const response = await fetch(path, init);
+            if (!response.ok) {
+                throw await httpError(response, signal);
+            }
+            return await readJson(response, signal);
+        } catch (error) {
+            return failure(error);
+        }
+    }
+    return {
+        list: async () => checkList(DASHBOARD_PATHS.list, await request(DASHBOARD_PATHS.list)),
+        async read(id, tag) {
+            const path = DASHBOARD_PATHS.one(id);
+            try {
+                const response = await fetch(path, tag === null ? undefined : { headers: { 'if-none-match': tag } });
+                if (response.status === 304 && tag !== null) {
+                    return { status: 'unchanged' };
+                }
+                if (!response.ok) {
+                    throw await httpError(response, signal);
+                }
+                const body = checkOne(path, await readJson(response, signal));
+                return { status: 'fresh', response: body, tag: response.headers.get('etag') };
+            } catch (error) {
+                return failure(error);
+            }
+        },
+        run: async (id, body) =>
+            checkRun(DASHBOARD_PATHS.run(id), await request(DASHBOARD_PATHS.run(id), { method: 'POST', json: body })),
+        detail: async (id, body) =>
+            checkDetail(
+                DASHBOARD_PATHS.detail(id),
+                await request(DASHBOARD_PATHS.detail(id), { method: 'POST', json: body }),
+            ),
+        async saveState(id, body) {
+            await request(DASHBOARD_PATHS.state(id), { method: 'PUT', json: body });
+        },
+    };
+}

@@ -175,7 +175,12 @@ describe('the Search tab’s view', () => {
         expect(keys(view, 'actions')).toEqual(['new-chat', 'add-memory', 'file-issue']);
         expect(keys(view, 'recent')).toHaveLength(RECENT_LIMIT + 1);
         expect(keys(view, 'recent').at(-1)).toBe('all-chats');
-        expect(keys(view, 'modules')).toEqual(['spaces', 'board', ...MORE_ITEMS]);
+        // Dashboards are More's alone for now, with the workspace's flag (CB-452).
+        expect(keys(view, 'modules')).toEqual([
+            'spaces',
+            'board',
+            ...MORE_ITEMS.filter((id) => id !== MODULE_IDS.dashboards),
+        ]);
         expect(searchView(BASE).sections.map((s) => s.id)).toEqual(['actions', 'modules']);
         // No socio to start with, no New chat.
         expect(keys(searchView(input), 'actions')).toEqual(['add-memory', 'file-issue']);

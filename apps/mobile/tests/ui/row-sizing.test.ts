@@ -129,6 +129,8 @@ const FIXED_HEIGHTS: Record<string, readonly string[]> = {
     // at the font scale (codeBoxMetrics, never under the Field's 44 pt), the hidden field over it,
     // and the separator's 2 pt minus stroke.
     'ui/code-boxes.tsx': ['height', 'metrics.height', '2', 'metrics.height'],
+    // A dashboard's chart (CB-452): its SVG is drawn at one height, the width the row gives it.
+    'screens/dashboard-chart.tsx': ['DASHBOARD_CHART_HEIGHT'],
     // A dataset table's rows (CB-469): its sticky column and the scrolled cells share one height,
     // scaled with the text size, one line a cell; and the calendar's time grid, an hour a band, an
     // entry as tall as its time (at least a line of its title, cut short).
@@ -157,6 +159,8 @@ const FIXED_HEIGHT_CLASSES: Record<string, readonly string[]> = {
     'screens/add-device.tsx': ['h-1.5', 'h-full'],
     // An empty spacer between the transcript's rows.
     'screens/chat.tsx': ['h-4'],
+    // A dashboard table's share bar and its fill (CB-452).
+    'screens/dashboard-blocks.tsx': ['h-1', 'h-1'],
 };
 
 const isFixedHeightClass = (name: string) => /^h-(\d|\[|px$|full$|screen$)/.test(name.replace(/^.*:/, ''));

@@ -1,0 +1,148 @@
+# Dashboards, live (CB-452 wave 1), with workspace A up (servers.mjs
+# --dashboards; run.mjs --credentials): Ada signs in, opens More's
+# Dashboards: her own "Acme sales" and the draft "Ideas", then the Space's
+# "Team sales". "Acme sales" shows its tiles, the stacked bar chart, the
+# table by region; a region's row opens to its categories (POST detail).
+# The settings sheet changes Basis to Accrual and the dashboard runs again
+# with it. "Team sales" shows its Payouts block as one Ada can't read
+# (no_access) beside the orders' blocks. dashboards-offline.yaml goes on
+# from here with the servers stopped.
+appId: ${APP_ID}
+name: dashboards
+---
+- runFlow: launch.yaml
+- runFlow:
+    file: common/add-workspace.yaml
+    env:
+      ORIGIN: ${ORIGIN_A}
+- runFlow:
+    file: common/sign-in.yaml
+    env:
+      EMAIL: ada@example.test
+      SECRET: ${PASSWORD}
+- extendedWaitUntil:
+    visible:
+      id: home-tile-spaces
+    timeout: 30000
+- runFlow:
+    file: common/tab.yaml
+    env:
+      TAB: More
+- extendedWaitUntil:
+    visible:
+      id: more-dashboards
+    timeout: 30000
+- tapOn:
+    id: more-dashboards
+# The list: personal first (the draft marked), then the Space's.
+- extendedWaitUntil:
+    visible:
+      text: '.*Acme sales.*'
+    timeout: 30000
+- assertVisible:
+    id: dashboards-group-personal
+- assertVisible:
+    text: '.*Ideas.*'
+- assertVisible:
+    id: dashboards-group-space
+- assertVisible:
+    text: '.*Team sales.*'
+- takeScreenshot: dashboards-list
+- tapOn:
+    text: '.*Acme sales.*'
+- extendedWaitUntil:
+    visible:
+      id: dashboard-tile-kpis-0-value
+    timeout: 60000
+- assertVisible:
+    id: dashboard-params
+- assertVisible:
+    id: dashboard-pill-health
+- takeScreenshot: dashboards-top
+# The chart.
+- scrollUntilVisible:
+    element:
+      id: dashboard-chart-by_month
+    direction: DOWN
+    centerElement: true
+    timeout: 30000
+- takeScreenshot: dashboards-chart
+# The table, and a region's detail (POST detail).
+- scrollUntilVisible:
+    element:
+      id: 'dashboard-row-by_region-.*Northeast.*'
+    direction: DOWN
+    centerElement: true
+    timeout: 30000
+# Open rows are remembered for the person (PUT …/state): a rerun on the same servers finds it open.
+- runFlow:
+    when:
+      notVisible:
+        id: dashboard-detail-by_region
+    commands:
+      - tapOn:
+          id: 'dashboard-row-by_region-.*Northeast.*'
+- extendedWaitUntil:
+    visible:
+      id: dashboard-detail-by_region
+    timeout: 30000
+- assertVisible:
+    text: '.*Furniture.*'
+- takeScreenshot: dashboards-detail
+- scrollUntilVisible:
+    element:
+      id: dashboard-block-notes
+    direction: DOWN
+    centerElement: true
+    timeout: 30000
+- takeScreenshot: dashboards-bottom
+# The settings: Basis to Accrual, and the run follows it.
+- scrollUntilVisible:
+    element:
+      id: dashboard-params
+    direction: UP
+    centerElement: true
+    timeout: 30000
+- tapOn:
+    id: dashboard-params
+- extendedWaitUntil:
+    visible:
+      id: dashboard-param-basis-accrual
+    timeout: 10000
+- takeScreenshot: dashboards-settings
+# Basis is remembered too: Cash first, so Accrual is a change on a rerun as well.
+- tapOn:
+    id: dashboard-param-basis-cash
+- tapOn:
+    id: dashboard-param-basis-accrual
+- runFlow: common/close-sheet.yaml
+- extendedWaitUntil:
+    visible:
+      text: '.*Basis: Accrual.*'
+    timeout: 30000
+- extendedWaitUntil:
+    visible:
+      id: dashboard-tile-kpis-0-value
+    timeout: 30000
+- takeScreenshot: dashboards-accrual
+# The Space's dashboard: its payouts block is Ben's, which Ada can't read.
+- runFlow: common/back.yaml
+- extendedWaitUntil:
+    visible:
+      text: '.*Team sales.*'
+    timeout: 30000
+- tapOn:
+    text: '.*Team sales.*'
+- extendedWaitUntil:
+    visible:
+      id: dashboard-tile-kpis-0-value
+    timeout: 60000
+- scrollUntilVisible:
+    element:
+      id: dashboard-block-payouts-no-access
+    direction: DOWN
+    centerElement: true
+    timeout: 30000
+- assertVisible:
+    text: '.*can’t read payouts.*'
+- takeScreenshot: dashboards-no-access

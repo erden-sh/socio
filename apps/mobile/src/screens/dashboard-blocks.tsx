@@ -1,0 +1,576 @@
+import { type ReactNode, useState } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, View } from 'react-native';
+
+import type { CheckStatus } from '@socio/shared/dashboards/blocks';
+
+import { useSay } from '../i18n/use-t';
+import { dashboards } from '../i18n/words';
+import { CHART_COLORS, STATUS_COLORS } from '../shell/dashboard-chart';
+import {
+    type BlockState,
+    type BlockView,
+    type CellView,
+    type ChangeView,
+    type DetailView,
+    type TableLayout,
+    tableLayout,
+    type TableView,
+    type TileView,
+} from '../shell/dashboards';
+import { useColors, useScheme } from '../theme/scheme';
+import { AppSymbol, Button, Text } from '../ui';
+import { cx } from '../ui/cx';
+
+import { MarkdownBlock } from './chat-markdown';
+import { DashboardChart, Sparkline } from './dashboard-chart';
+
+// A dashboard's blocks (CB-452), one card each, stacked: tiles, a chart, a
+// table with its rows' details, the checks and the status pill, text, a
+// callout and notes, and a block this build can't draw (its title and "Open
+// on the web"). Every line is the view model's (src/shell/dashboards.ts);
+// this file only draws.
+
+export interface BlockActions {
+    readonly toggleRow: (block: string, row: string) => void;
+    readonly retryRow: (block: string, row: string) => void;
+    readonly openWeb: () => void;
+}
+
+/** A status's ink and tint, the web's `--status-*`. */
+function useStatusColors(status: CheckStatus | 'info') {
+    const scheme = useScheme();
+    const key = status === 'pass' ? 'passed' : status === 'fail' ? 'failed' : status === 'unknown' ? 'warning' : 'info';
+    const [ink, tint] = STATUS_COLORS[scheme][key];
+    return { ink, tint };
+}
+
+function Card(props: {
+    name: string;
+    title: string;
+    description: string | null;
+    badge?: string | null;
+    children: ReactNode;
+}) {
+    return (
+        <View testID={`dashboard-block-${props.name}`} className="gap-3 rounded-xl border border-border bg-card p-4">
+            <View className="gap-0.5">
+                <View className="flex-row items-center gap-2">
+                    <Text accessibilityRole="header" variant="headline" className="min-w-0 flex-1">
+                        {props.title}
+                    </Text>
+                    {props.badge ? (
+                        <Text
+                            variant="caption1"
+                            weight="medium"
+                            tone="muted"
+                            testID={`dashboard-block-${props.name}-badge`}
+                        >
+                            {props.badge}
+                        </Text>
+                    ) : null}
+                </View>
+                {props.description === null ? null : (
+                    <Text variant="footnote" tone="muted">
+                        {props.description}
+                    </Text>
+                )}
+            </View>
+            {props.children}
+        </View>
+    );
+}
+
+function StateLine({ state, name }: { state: BlockState; name: string }) {
+    const say = useSay();
+    if (state.kind === 'loading') {
+        return (
+            <View className="flex-row items-center gap-2" testID={`dashboard-block-${name}-loading`}>
+                <ActivityIndicator size="small" />
+                <Text tone="muted">{say(dashboards('block.loading'))}</Text>
+            </View>
+        );
+    }
+    return (
+        <View className="flex-row items-start gap-2" testID={`dashboard-block-${name}-${state.kind}`}>
+            <AppSymbol
+                name={state.kind === 'no-access' ? 'lock' : state.kind === 'error' ? 'circle-alert' : 'info'}
+                size={16}
+                color="muted-foreground"
+            />
+            <Text tone="muted" className="min-w-0 flex-1">
+                {say(state.line)}
+            </Text>
+        </View>
+    );
+}
+
+function useChangeColor(tone: ChangeView['tone']) {
+    const good = useStatusColors('pass').ink;
+    const bad = useStatusColors('fail').ink;
+    const colors = useColors();
+    return tone === 'good' ? good : tone === 'bad' ? bad : colors['muted-foreground'];
+}
+
+function Change({ change }: { change: ChangeView }) {
+    const say = useSay();
+    const color = useChangeColor(change.tone);
+    return (
+        <View
+            className="flex-row items-center gap-0.5"
+            accessible
+            accessibilityLabel={`${say(dashboards('tile.direction', { context: change.direction }))} ${say(change.text)}`}
+        >
+            <AppSymbol
+                name={
+                    change.direction === 'up'
+                        ? 'arrow-up'
+                        : change.direction === 'down'
+                          ? 'arrow-down'
+                          : 'arrow-left-right'
+                }
+                size={12}
+                color={{ value: color }}
+            />
+            <Text variant="footnote" weight="medium" style={{ color }}>
+                {say(change.text)}
+            </Text>
+        </View>
+    );
+}
+
+function Tile({ tile, name, index }: { tile: TileView; name: string; index: number }) {
+    const say = useSay();
+    const scheme = useScheme();
+    const warn = useStatusColors('unknown');
+    return (
+        <View
+            testID={`dashboard-tile-${name}-${index}`}
+            className={cx(
+                'min-w-36 flex-1 gap-1 rounded-lg border p-3',
+                tile.highlight ? 'border-primary' : 'border-border',
+            )}
+            style={tile.warning ? { borderColor: warn.ink, backgroundColor: warn.tint } : undefined}
+        >
+            <Text variant="footnote" tone="muted" numberOfLines={2}>
+                {tile.label}
+            </Text>
+            <Text variant="title2" weight="bold" testID={`dashboard-tile-${name}-${index}-value`}>
+                {tile.empty ? '—' : tile.value}
+            </Text>
+            {tile.empty ? (
+                <Text variant="caption1" tone="muted">
+                    {say(dashboards('tile.empty'))}
+                </Text>
+            ) : null}
+            {tile.change === null ? null : (
+                <View className="flex-row flex-wrap items-center gap-x-1.5">
+                    <Change change={tile.change} />
+                    {tile.previous === null ? null : (
+                        <Text variant="caption1" tone="muted">
+                            {say(tile.previous)}
+                        </Text>
+                    )}
+                </View>
+            )}
+            {tile.versus === null ? null : (
+                <Text variant="caption1" tone="muted">
+                    {say(tile.versus)}
+                </Text>
+            )}
+            {tile.spark === null ? null : <Sparkline values={tile.spark} color={CHART_COLORS[scheme][0]} />}
+            <View className="flex-row flex-wrap gap-1.5">
+                {tile.partial ? <Tag label={say(dashboards('block.partial'))} /> : null}
+                {tile.unverified ? <Tag label={say(dashboards('block.unverified'))} /> : null}
+                {tile.warning ? <Tag label={say(dashboards('block.warning'))} color={warn.ink} /> : null}
+            </View>
+        </View>
+    );
+}
+
+function Tag({ label, color, testID }: { label: string; color?: string; testID?: string }) {
+    return (
+        <Text
+            variant="caption2"
+            weight="medium"
+            tone="muted"
+            style={color === undefined ? undefined : { color }}
+            testID={testID}
+        >
+            {label}
+        </Text>
+    );
+}
+
+/** A table or detail row's "Unverified": the web's warning mark, for a row holding figures not checked yet. */
+function UnverifiedTag({ testID }: { testID: string }) {
+    const say = useSay();
+    const { ink } = useStatusColors('unknown');
+    return <Tag label={say(dashboards('block.unverified'))} color={ink} testID={testID} />;
+}
+
+/** A figure: its column's width, never cut (a long one wraps), so every value reads whole. */
+function Cell({ cell, width }: { cell: CellView; width: number }) {
+    const say = useSay();
+    const color = useChangeColor(cell.tone ?? 'flat');
+    const scheme = useScheme();
+    return (
+        <View className="items-end gap-0.5" style={{ width }}>
+            <Text variant="subheadline" className="text-right" style={cell.tone === undefined ? undefined : { color }}>
+                {say(cell.text)}
+            </Text>
+            {cell.share === undefined ? null : (
+                <View className="h-1 w-full overflow-hidden rounded-full bg-muted">
+                    <View
+                        className="h-1 rounded-full"
+                        style={{ width: `${Math.round(cell.share * 100)}%`, backgroundColor: CHART_COLORS[scheme][0] }}
+                    />
+                </View>
+            )}
+        </View>
+    );
+}
+
+/** A detail's box sits in from the row (`ml-5`) with its padding (`p-2`): its label column gives that up. */
+const DETAIL_INSET = 20 + 16;
+
+function Detail(props: { detail: DetailView; name: string; row: string; actions: BlockActions; layout: TableLayout }) {
+    const say = useSay();
+    const { detail } = props;
+    if (detail.kind === 'loading') {
+        return <ActivityIndicator size="small" />;
+    }
+    if (detail.kind === 'empty') {
+        return (
+            <Text variant="footnote" tone="muted">
+                {say(dashboards('table.detail-empty'))}
+            </Text>
+        );
+    }
+    if (detail.kind === 'failed') {
+        return (
+            <View className="gap-2">
+                <Text variant="footnote" tone="muted">
+                    {say(detail.line)}
+                </Text>
+                <Button
+                    variant="secondary"
+                    label={say(dashboards('table.retry'))}
+                    onPress={() => props.actions.retryRow(props.name, props.row)}
+                />
+            </View>
+        );
+    }
+    return (
+        <View className="gap-1.5" testID={`dashboard-detail-${props.name}`}>
+            {detail.rows.map((row) => (
+                <View key={row.key} className="flex-row gap-2">
+                    <View className="flex-row items-center gap-1" style={{ width: props.layout.label - DETAIL_INSET }}>
+                        <Text variant="footnote" className="min-w-0 shrink" numberOfLines={2}>
+                            {row.label}
+                        </Text>
+                        {row.unverified ? (
+                            <UnverifiedTag testID={`dashboard-detail-${props.name}-${row.key}-unverified`} />
+                        ) : null}
+                    </View>
+                    {row.cells.map((cell, i) => (
+                        <Cell key={i} cell={cell} width={props.layout.figure} />
+                    ))}
+                </View>
+            ))}
+            {detail.truncated === null ? null : (
+                <Text variant="caption1" tone="muted">
+                    {say(detail.truncated)}
+                </Text>
+            )}
+        </View>
+    );
+}
+
+function Table({ table, name, actions }: { table: TableView; name: string; actions: BlockActions }) {
+    const say = useSay();
+    // Every column at least usable (`tableLayout`); past the card's width the table scrolls sideways,
+    // its details, unverified row and total with it.
+    const [available, setAvailable] = useState(0);
+    const layout = tableLayout(available, table.columns.length);
+    const labelColumn = { width: layout.label };
+    const grid = (
+        <View className="gap-1" style={{ width: layout.width }}>
+            <View className="flex-row gap-2 border-b border-border pb-1.5">
+                <Text variant="caption1" weight="medium" tone="muted" className="min-w-0" style={labelColumn}>
+                    {table.label}
+                </Text>
+                {table.columns.map((column) => (
+                    <Text
+                        key={column}
+                        variant="caption1"
+                        weight="medium"
+                        tone="muted"
+                        className="text-right"
+                        style={{ width: layout.figure }}
+                    >
+                        {column}
+                    </Text>
+                ))}
+            </View>
+            {table.rows.map((row) => {
+                const body = (
+                    <View className="flex-row items-center gap-2 py-1.5">
+                        <View className="min-w-0 flex-row items-center gap-1" style={labelColumn}>
+                            {table.opens ? (
+                                <AppSymbol
+                                    name={row.open ? 'chevron-down' : 'chevron-right'}
+                                    size={14}
+                                    color="muted-foreground"
+                                />
+                            ) : null}
+                            <Text variant="subheadline" numberOfLines={2} className="min-w-0 shrink">
+                                {row.partial ? `${row.label}*` : row.label}
+                            </Text>
+                            {row.unverified ? (
+                                <UnverifiedTag testID={`dashboard-row-${name}-${row.key}-unverified`} />
+                            ) : null}
+                        </View>
+                        {row.cells.map((cell, i) => (
+                            <Cell key={i} cell={cell} width={layout.figure} />
+                        ))}
+                    </View>
+                );
+                return (
+                    <View key={row.key} className="border-b border-border">
+                        {table.opens ? (
+                            <Pressable
+                                testID={`dashboard-row-${name}-${row.key}`}
+                                accessibilityRole="button"
+                                accessibilityState={{ expanded: row.open }}
+                                accessibilityHint={say(dashboards(row.open ? 'table.close' : 'table.open'))}
+                                onPress={() => actions.toggleRow(name, row.key)}
+                                className="active:bg-accent"
+                            >
+                                {body}
+                            </Pressable>
+                        ) : (
+                            body
+                        )}
+                        {row.detail === null ? null : (
+                            <View className="mb-2 ml-5 rounded-lg bg-muted/50 p-2">
+                                <Detail
+                                    detail={row.detail}
+                                    name={name}
+                                    row={row.key}
+                                    actions={actions}
+                                    layout={layout}
+                                />
+                            </View>
+                        )}
+                    </View>
+                );
+            })}
+            {table.excluded === null ? null : (
+                <View className="flex-row gap-2 py-1.5" testID={`dashboard-table-${name}-excluded`}>
+                    <Text variant="footnote" tone="muted" className="min-w-0" style={labelColumn}>
+                        {say(dashboards('table.excluded'))}
+                    </Text>
+                    {table.excluded.map((cell, i) => (
+                        <Cell key={i} cell={cell} width={layout.figure} />
+                    ))}
+                </View>
+            )}
+            {table.total === null ? null : (
+                <View className="flex-row gap-2 pt-1.5" testID={`dashboard-table-${name}-total`}>
+                    <Text variant="subheadline" weight="semibold" className="min-w-0" style={labelColumn}>
+                        {say(dashboards('table.total'))}
+                    </Text>
+                    {table.total.map((cell, i) => (
+                        <Cell key={i} cell={cell} width={layout.figure} />
+                    ))}
+                </View>
+            )}
+        </View>
+    );
+    return (
+        <View
+            className="gap-1"
+            testID={`dashboard-table-${name}`}
+            onLayout={(event) => setAvailable(Math.floor(event.nativeEvent.layout.width))}
+        >
+            {layout.scrolls ? (
+                <ScrollView horizontal testID={`dashboard-table-${name}-scroll`} showsHorizontalScrollIndicator>
+                    {grid}
+                </ScrollView>
+            ) : (
+                grid
+            )}
+            {table.truncated === null ? null : (
+                <Text variant="caption1" tone="muted">
+                    {say(table.truncated)}
+                </Text>
+            )}
+        </View>
+    );
+}
+
+function StatusPill({ status, label, name }: { status: CheckStatus | null; label: string; name: string }) {
+    const look = useStatusColors(status ?? 'info');
+    return (
+        <View
+            testID={`dashboard-pill-${name}`}
+            className="flex-row items-center gap-1.5 self-start rounded-full px-3 py-1"
+            style={{ backgroundColor: look.tint }}
+        >
+            <AppSymbol
+                name={status === 'pass' ? 'circle-check' : status === 'fail' ? 'circle-alert' : 'circle-help'}
+                size={14}
+                color={{ value: look.ink }}
+            />
+            <Text variant="footnote" weight="medium" style={{ color: look.ink }}>
+                {label}
+            </Text>
+        </View>
+    );
+}
+
+function CheckRow({ status, label, line }: { status: CheckStatus; label: string; line: string }) {
+    const say = useSay();
+    const look = useStatusColors(status);
+    return (
+        <View className="flex-row items-start gap-2" accessible>
+            <AppSymbol
+                name={status === 'pass' ? 'circle-check' : status === 'fail' ? 'circle-alert' : 'circle-help'}
+                size={16}
+                color={{ value: look.ink }}
+            />
+            <View className="min-w-0 flex-1 gap-0.5">
+                <Text variant="subheadline" weight="medium">
+                    {label}
+                </Text>
+                <Text variant="footnote" tone="muted">
+                    {`${say(dashboards('checks.status', { context: status }))}. ${line}`}
+                </Text>
+            </View>
+        </View>
+    );
+}
+
+export function DashboardBlock({ view, actions }: { view: BlockView; actions: BlockActions }) {
+    const say = useSay();
+    const scheme = useScheme();
+    switch (view.kind) {
+        case 'tiles':
+            return (
+                <Card name={view.name} title={view.title} description={view.description}>
+                    {view.state !== null && view.state.kind !== 'empty' ? (
+                        <StateLine state={view.state} name={view.name} />
+                    ) : (
+                        <View className="flex-row flex-wrap gap-2">
+                            {view.tiles.map((tile, index) => (
+                                <Tile key={index} tile={tile} name={view.name} index={index} />
+                            ))}
+                        </View>
+                    )}
+                </Card>
+            );
+        case 'chart':
+            return (
+                <Card
+                    name={view.name}
+                    title={view.title}
+                    description={view.description}
+                    badge={view.unverified ? say(dashboards('block.unverified')) : null}
+                >
+                    {view.state !== null ? <StateLine state={view.state} name={view.name} /> : null}
+                    {view.chart === null ? null : (
+                        <DashboardChart name={view.name} type={view.type} chart={view.chart} />
+                    )}
+                    {view.unverified && view.chart !== null ? (
+                        <Text variant="footnote" tone="muted">
+                            {say(dashboards('block.unverified-line'))}
+                        </Text>
+                    ) : null}
+                </Card>
+            );
+        case 'table':
+            return (
+                <Card
+                    name={view.name}
+                    title={view.title}
+                    description={view.description}
+                    badge={view.unverified ? say(dashboards('block.unverified')) : null}
+                >
+                    {view.state !== null ? <StateLine state={view.state} name={view.name} /> : null}
+                    {view.table === null ? null : <Table table={view.table} name={view.name} actions={actions} />}
+                </Card>
+            );
+        case 'checks':
+            return (
+                <Card name={view.name} title={view.title} description={view.description}>
+                    {view.state !== null ? <StateLine state={view.state} name={view.name} /> : null}
+                    {view.checked === null ? null : (
+                        <Text variant="footnote" tone="muted">
+                            {say(view.checked)}
+                        </Text>
+                    )}
+                    {view.checks.map((check) => (
+                        <CheckRow key={check.name} status={check.status} label={check.label} line={say(check.line)} />
+                    ))}
+                    {view.gaps.length === 0 ? null : (
+                        <View className="gap-1" testID={`dashboard-gaps-${view.name}`}>
+                            <Text accessibilityRole="header" variant="footnote" weight="semibold">
+                                {say(dashboards('checks.gaps'))}
+                            </Text>
+                            {view.gaps.map((gap, i) => (
+                                <Text key={i} variant="footnote" tone="muted">
+                                    {say(gap)}
+                                </Text>
+                            ))}
+                        </View>
+                    )}
+                </Card>
+            );
+        case 'status':
+            return (
+                <Card name={view.name} title={view.title} description={view.description}>
+                    {view.state !== null ? (
+                        <StateLine state={view.state} name={view.name} />
+                    ) : (
+                        <StatusPill status={view.status} label={say(view.pill)} name={view.name} />
+                    )}
+                </Card>
+            );
+        case 'text':
+        case 'notes':
+            return (
+                <Card name={view.name} title={view.title} description={view.description}>
+                    <MarkdownBlock markdown={view.markdown} prose="page" />
+                </Card>
+            );
+        case 'callout': {
+            const look = STATUS_COLORS[scheme][view.tone === 'success' ? 'passed' : view.tone];
+            return (
+                <View
+                    testID={`dashboard-block-${view.name}`}
+                    accessible
+                    className="gap-1 rounded-xl p-4"
+                    style={{ backgroundColor: look[1], borderLeftWidth: 3, borderLeftColor: look[0] }}
+                >
+                    <Text variant="subheadline" weight="semibold" style={{ color: look[0] }}>
+                        {`${say(dashboards('callout.tone', { context: view.tone }))}: ${view.lead}`}
+                    </Text>
+                    {view.markdown === null ? null : <MarkdownBlock markdown={view.markdown} prose="page" />}
+                </View>
+            );
+        }
+        case 'unsupported':
+            return (
+                <Card name={view.name} title={view.title} description={view.description}>
+                    <Text tone="muted">{say(dashboards('block.unsupported'))}</Text>
+                    <Button
+                        variant="secondary"
+                        icon="external-link"
+                        label={say(dashboards('page.open-web'))}
+                        onPress={actions.openWeb}
+                        testID={`dashboard-block-${view.name}-web`}
+                    />
+                </Card>
+            );
+    }
+}

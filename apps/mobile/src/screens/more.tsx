@@ -6,6 +6,7 @@ import type { Role } from '@socio/shared/types';
 import { useSay } from '../i18n/use-t';
 import { useCollections, useHasWorkspaceScope, useLiveQuery, useUnsent } from '../live';
 import { moreItemAction, moreRows } from '../navigation/tabs';
+import { dashboardsOn } from '../shell/dashboards';
 import { ACCOUNT_LINE, accountLabel, WORKSPACE_LINE } from '../shell/more';
 import { shellQuery, shellRows } from '../shell/queries';
 import { unsentBadge } from '../shell/unsent';
@@ -19,7 +20,8 @@ import { TAB_ROOT_KEYBOARD, TAB_STACK_EDGES } from './tab-edges';
 
 // The More tab: the account sheet, and the modules with no tab of
 // their own (tabs.ts, MORE_ITEMS), each pushed as a page that shows where it
-// lives until its screens come. Learning reads Skills for members.
+// lives until its screens come. Learning reads Skills for members; Dashboards
+// shows only with the workspace's `dashboards` flag (CB-452).
 
 export function MoreScreen() {
     return useHasWorkspaceScope() ? <More /> : <MorePage role={null} account={false} />;
@@ -30,9 +32,11 @@ function More() {
     useRememberScreen('More');
     const { data: shell } = useLiveQuery({ query: shellQuery(collections) });
     const count = useUnsent().writes.length;
+    const workspace = shellRows(shell).workspace;
     return (
         <MorePage
-            role={shellRows(shell).workspace?.user.role ?? null}
+            role={workspace?.user.role ?? null}
+            dashboards={dashboardsOn(workspace)}
             account
             unsent={unsentBadge(count)}
             unsentCount={count}
@@ -41,10 +45,17 @@ function More() {
 }
 
 /** `unsent` is the Account row's badge: the Unsent list's count, or null; `unsentCount` the count itself. */
-function MorePage(props: { role: Role | null; account: boolean; unsent?: string | null; unsentCount?: number }) {
+function MorePage(props: {
+    role: Role | null;
+    account: boolean;
+    /** The workspace has dashboards (its `dashboards` flag): their row shows. */
+    dashboards?: boolean;
+    unsent?: string | null;
+    unsentCount?: number;
+}) {
     const navigation = useNavigation();
     const say = useSay();
-    const rows = moreRows(props.role);
+    const rows = moreRows(props.role, { dashboards: props.dashboards === true });
     const colors = colorsOf(useScheme());
     return (
         <Screen testID="more-screen" edges={TAB_STACK_EDGES} keyboardAware={TAB_ROOT_KEYBOARD}>

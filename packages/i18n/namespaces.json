@@ -15,6 +15,10 @@
         "label": "Mobile app · Chats",
         "where": "The phone app's Chats tab and a chat: the list of chats and rooms with its menus and swipes, the conversation with its message box, attachments, the long-press menu of a message (Copy, Select text, Share), the cards socios (AI agents) post, the steps of a reply and why a reply failed."
     },
+    "app.dashboards": {
+        "label": "Mobile app · Dashboards",
+        "where": "The phone app's Dashboards, from the More tab: the list of dashboards by Space, a dashboard's figures, charts, tables and checks, its settings sheet (period and filters), and why a part couldn't show."
+    },
     "app.datasets": {
         "label": "Mobile app · Dataset views",
         "where": "The phone app's view of a dataset's table, opened from a Space: the list, board, calendar and gallery layouts, a board's columns, Load more and Move to sheet, a calendar's ranges, arrows and days, and the screen for a view that opens on the web."

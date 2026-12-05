@@ -58,6 +58,9 @@ const TAB_PATHS = {
             screens: {
                 Approvals: { path: 'approvals' },
                 Media: { path: 'media' },
+                // CB-452: the Dashboards list and one dashboard, at the web's paths.
+                Dashboards: { path: 'dashboards' },
+                Dashboard: { path: 'dashboards/:id' },
                 Approval: { path: 'approvals/:id' },
                 Settings: { path: 'settings' },
                 Notifications: { path: 'settings/notifications' },
@@ -236,11 +239,17 @@ describe('the route table as React Navigation reads it', () => {
             ['/learning', 'Learning'],
             ['/runs', 'Runs'],
             ['/media', 'Media'],
+            ['/dashboards', 'Dashboards'],
             ['/settings', 'Settings'],
         ] as const) {
             const state = getStateFromPath(path, pathConfig);
             // In its own tab's stack, over the tab's root.
-            const tab = page === 'Settings' || page === 'Media' ? 'More' : page === 'Spaces' ? 'Spaces' : 'Home';
+            const tab =
+                page === 'Settings' || page === 'Media' || page === 'Dashboards'
+                    ? 'More'
+                    : page === 'Spaces'
+                      ? 'Spaces'
+                      : 'Home';
             // The Spaces list is the Spaces tab's root (CB-459).
             expect(chain(state), path).toEqual(
                 page === 'Spaces' ? ['Tabs', 'Spaces', 'SpacesRoot'] : ['Tabs', tab, `${tab}Root+${page}`],
@@ -250,6 +259,11 @@ describe('the route table as React Navigation reads it', () => {
         for (const path of ['/inbox', '/Inbox', '/more', '/More', '/chats', '/search', '/Search']) {
             expect(getStateFromPath(path, pathConfig), path).toBeUndefined();
         }
+    });
+
+    it("opens a dashboard at the web's path, /dashboards/:id, in More (CB-452)", () => {
+        const state = getStateFromPath('/dashboards/db_1', pathConfig);
+        expect(chain(state)).toEqual(['Tabs', 'More', 'MoreRoot+Dashboard']);
     });
 
     it("opens an issue at the web's path, /issues/CB-12", () => {
