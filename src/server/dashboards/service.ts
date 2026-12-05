@@ -378,7 +378,8 @@ export class Dashboards {
     /**
      * `PUT /dashboards/:id/state`: the person's remembered parameters
      * (those the definition keeps for the person, at values it takes) and
-     * each table block's open rows. What the body leaves out stays.
+     * each table block's open rows. What the body leaves out stays: a
+     * table it doesn't name keeps its rows, and an empty list closes them.
      */
     async saveState(userId: string, id: string, body: DashboardStateBody): Promise<DashboardState> {
         const d = await this.visible(userId, id);
@@ -391,13 +392,21 @@ export class Dashboards {
                 .filter(([, block]) => block.type === 'table' && block.detail)
                 .map(([name]) => name),
         );
-        const open =
-            body.open &&
-            Object.fromEntries(
-                Object.entries(body.open)
-                    .filter(([name]) => tables.has(name))
-                    .map(([name, keys]) => [name, [...new Set(keys)].slice(0, OPEN_ROWS)]),
-            );
+        const changed = Object.entries(body.open ?? {})
+            .filter(([name]) => tables.has(name))
+            .map(([name, keys]) => [name, [...new Set(keys)].slice(0, OPEN_ROWS)] as const);
+        /** The rows open before, per table the dashboard still has, with the body's tables replaced. */
+        const openAfter = (before: Record<string, string[]>) => {
+            const open = new Map(Object.entries(before).filter(([name]) => tables.has(name)));
+            for (const [name, keys] of changed) {
+                if (keys.length) {
+                    open.set(name, keys);
+                } else {
+                    open.delete(name);
+                }
+            }
+            return Object.fromEntries(open);
+        };
         // Merged with the state before inside the write, so a person's
         // concurrent saves (open rows here, a parameter there) don't undo each other.
         return this.ports.repo.updateState(
@@ -407,7 +416,7 @@ export class Dashboards {
                 params: body.params
                     ? rememberedParams(def, resolveParams(def, before?.params, body.params))
                     : (before?.params ?? {}),
-                open: open ?? before?.open ?? {},
+                open: openAfter(before?.open ?? {}),
             }),
             this.now(),
         );

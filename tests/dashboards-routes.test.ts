@@ -461,3 +461,20 @@ it('remembers each person’s parameters and open rows, keeping only what the da
     ).toEqual(state);
     expect((await json<DashboardResponse>(f.alice(`/dashboards/${id}`))).state).toEqual(state);
 });
+
+it('keeps the open rows of the tables a state save doesn’t name, and closes them on an empty list', async () => {
+    const f = await fixture();
+    const d = definitionOf(f.dataset.id);
+    const second = { ...d.blocks.by_kind, title: 'By kind, again' };
+    const definition = {
+        ...d,
+        layout: { rows: [{ blocks: ['kpis', 'by_kind', 'again'] }] },
+        blocks: { ...d.blocks, again: second },
+    };
+    const id = (await json<DashboardResponse>(f.alice('/dashboards', 'POST', { definition }), 201)).dashboard.id;
+    const put = (open: Record<string, string[]>) =>
+        json<DashboardState>(f.alice(`/dashboards/${id}/state`, 'PUT', { open }));
+    await put({ by_kind: ['["a"]'] });
+    expect((await put({ again: ['["b"]'] })).open).toEqual({ by_kind: ['["a"]'], again: ['["b"]'] });
+    expect((await put({ by_kind: [] })).open).toEqual({ again: ['["b"]'] });
+});
