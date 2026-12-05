@@ -341,7 +341,8 @@ function socioSpeaker(socioId: string | undefined, context: RoomContext, lead: P
     const dot = id === undefined ? undefined : context.dots.find((known) => known.id === id);
     return {
         kind: 'socio',
-        name: found.dot?.name ?? (found.name || undefined) ?? A_SOCIO,
+        // An unknown lead's name is '' (leadOf): it is missing, as no name is.
+        name: found.dot?.name || found.name || A_SOCIO,
         character: dot !== undefined ? characterOf(dot) : characterFor(id ?? context.leadId),
     };
 }

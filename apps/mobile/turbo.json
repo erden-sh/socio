@@ -30,7 +30,7 @@
             "outputs": []
         },
         "test": {
-            "description": "The app's Vitest projects. They may import packages/shared source. Its checks also read what the app takes from the web client: its theme (Erden UI, globals.css and shell/tones.ts) and its modules (modules/*/module.ts*, modules/types.ts). Those are listed in one go, before the checks land, since each change to this file reruns every task. The editor tests build the page editor's bundle from the web's page editor (modules/pages/editor) and check it against the web's. The type tests read the web's type roles (Home, dot-state, WorkspacePage, ChatTranscript, editor.css, PageDocument, IssueMarkdown, IssueBoard, SpaceLibrary).",
+            "description": "The app's Vitest projects. They may import packages/shared source. Its checks also read what the app takes from the web client: its theme (Erden UI, globals.css and shell/tones.ts) and its modules (modules/*/module.ts*, modules/types.ts). Those are listed in one go, before the checks land, since each change to this file reruns every task. The editor tests build the page editor's bundle from the web's page editor (modules/pages/editor) and check it against the web's. The type tests read the web's type roles (Home, dot-state, WorkspacePage, ChatTranscript, editor.css, PageDocument, IssueMarkdown, IssueBoard, SpaceLibrary). The i18n tests read the web's cards and room presence for the keys they share (SocioAccessCard, CodingSessionCard, ApprovalBar, RoomPresence).",
             "inputs": [
                 "$TURBO_DEFAULT$",
                 "$TURBO_ROOT$/packages/shared/src/**",
@@ -67,6 +67,10 @@
                 "$TURBO_ROOT$/packages/client/src/modules/issues/IssueMarkdown.tsx",
                 "$TURBO_ROOT$/packages/client/src/modules/issues/IssueBoard.tsx",
                 "$TURBO_ROOT$/packages/client/src/modules/spaces/SpaceLibrary.tsx",
+                "$TURBO_ROOT$/packages/client/src/modules/settings/SocioAccessCard.tsx",
+                "$TURBO_ROOT$/packages/client/src/modules/coding/CodingSessionCard.tsx",
+                "$TURBO_ROOT$/packages/client/src/modules/approvals/ApprovalBar.tsx",
+                "$TURBO_ROOT$/packages/client/src/modules/rooms/RoomPresence.tsx",
                 "!dist/**",
                 "!android/**",
                 "!ios/**",

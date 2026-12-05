@@ -82,6 +82,7 @@ import {
     MENTIONS_YOU,
     othersBubbles,
     type RoomContext,
+    roomRows,
     roomRunningNote,
     SOCIO_BADGE,
     TEAM_MEMBER,
@@ -779,6 +780,26 @@ describe('the English the screens said before', () => {
         expect(say(en, NEW_ROOM_REFUSAL_COPY.invalid!)).toBe('Choose a socio and name the room in 1 to 80 characters.');
         expect(say(en, joinedLine('Launch'))).toBe('You joined Launch.');
         expect(say(en, declinedLine('Launch'))).toBe('Declined Launch.');
+    });
+
+    it('names a reply whose socio nobody knows "A socio", never a blank', () => {
+        const runs = [
+            {
+                runId: 'run',
+                status: 'completed',
+                light: {},
+                times: { messages: [], tools: [], reasoning: [] },
+                messages: [{ id: 'reply', role: 'assistant', content: 'Hello' }],
+            },
+        ];
+        const rows = roomRows(runs as never, NO_LIVE_TURN, {
+            ...context(null),
+            leadId: 'unknown-socio',
+            dots: [],
+        });
+        const speakers = rows.flatMap((row) => (row.kind === 'reply' ? [row.speaker] : []));
+        expect(speakers.map((speaker) => speaker?.name)).toEqual([A_SOCIO]);
+        expect(say(en, A_SOCIO)).toBe('A socio');
     });
 
     it('says the approval card as before, in en-US', () => {
