@@ -1041,7 +1041,8 @@ fake server and a real `cache.db` (`node:sqlite`):
   offline shows them as left; a closed reader takes no late answer, failures included. A refusal
   that means the dashboard isn't the person's now (`not_found`, `forbidden`, the flag off), to a
   read, a run, a row's detail or a state save, clears the screen and drops the copy at once, counted
-  and told to every reader of it (`lose`, `onLose`: another tab clears too and keeps nothing begun before) (a
+  and told to every reader of it (`lose`, `onLose`: another tab clears too and keeps nothing begun before; a refusal that
+  comes after its screen closed, a save flushed on leaving, still drops the copy and tells the rest) (a
   closed row's or a superseded run's too; a refused list drops the stored list, and with the flag off
   every copy, counted as a drop of every dashboard that open readers hear (`onDropSpace(null)`), and a list read begun before it shows and keeps nothing: `listLosses`), and nothing begun
   before it applies after (`generation`); rows a stored copy keeps open read their details as it
@@ -1050,7 +1051,8 @@ fake server and a real `cache.db` (`node:sqlite`):
   are, not only where a check names them: a table or detail row with `unverified` says
   "Unverified", and a chart marks each bucket holding them under its axis with a note naming them
   (`unverifiedNote`; `tests/shell/dashboard-blocks-render.test.ts` renders them). A row's detail of another version than the shown run's is dropped,
-  and the definition is read and run again, once per version, with the settings shown. Settings (choice, window,
+  and the definition is read and run again, once per version, with the settings shown; when that
+  read fails, the row settles failed, with Retry. Settings (choice, window,
   date range) run again at once and, with open table rows, are saved by a debounced `PUT …/state`
   (`STATE_DEBOUNCE_MS`), only for `remember: 'person'`. A table's columns are
   each at least usable (`tableLayout`), figures never cut, and past the card the table scrolls

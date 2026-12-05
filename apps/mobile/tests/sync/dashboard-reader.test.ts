@@ -1305,4 +1305,50 @@ describe('review fixes (CB-452)', () => {
         first.close();
         second.close();
     });
+
+    it('takes a state save’s refusal after the screen closed: the copy and every other reader of it go', async () => {
+        const fake = fakeSource();
+        const timers = manualTimers();
+        const { copies, rows, key } = memoryCopies();
+        const options = {
+            source: fake.source,
+            copies,
+            id: 'db1',
+            spaceId: 'everyday',
+            setTimer: timers.setTimer,
+            clearTimer: timers.clearTimer,
+        };
+        const leaving = createDashboardReader(options);
+        await leaving.open();
+        const other = createDashboardReader({ ...options, now: () => Date.now() + 10 * RUN_REUSE_MS });
+        await other.open();
+        let refuse: (() => void) | null = null;
+        fake.source.saveState = () =>
+            new Promise((_, reject) => {
+                refuse = () => reject(new DashboardSourceError('refused', 'no', 403, DASHBOARD_ROUTE_CODES.forbidden));
+            });
+        leaving.toggleRow('by_region', 'West');
+        // Leaving flushes the save; its refusal comes after.
+        leaving.close();
+        await vi.waitFor(() => expect(refuse).not.toBeNull());
+        refuse!();
+        await vi.waitFor(() => expect(other.state().refused?.code).toBe(DASHBOARD_ROUTE_CODES.forbidden));
+        expect(other.state().dashboard).toBeNull();
+        expect(rows.has(key('everyday', 'db1'))).toBe(false);
+        other.close();
+    });
+
+    it('settles a row with Retry when the read again a newer detail asks for fails', async () => {
+        const fake = fakeSource();
+        const reader = createDashboardReader({ source: fake.source, copies: null, id: 'db1', spaceId: null });
+        await reader.open();
+        fake.setDetailVersion(4);
+        // The detail answers; the definition's read again gets no answer.
+        fake.source.read = async () => {
+            throw new DashboardSourceError('offline', 'no answer');
+        };
+        reader.toggleRow('by_region', 'West');
+        await vi.waitFor(() => expect(reader.state().details[detailKey('by_region', 'West')]?.status).toBe('failed'));
+        reader.close();
+    });
 });

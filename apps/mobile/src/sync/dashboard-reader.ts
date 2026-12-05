@@ -285,6 +285,23 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         await copies?.lose(spaceId, id, refused).catch(onError);
     }
 
+    /**
+     * A refusal meaning the dashboard isn't the person's now, to a request begun at `gen`: it goes, even
+     * after this reader closed (its copy and every other reader of it; this screen only while open).
+     * False for any other failure, or one begun before an earlier loss.
+     */
+    async function refused(failed: DashboardSourceError, gen: number) {
+        if (!lost(failed) || gen !== generation) {
+            return false;
+        }
+        if (closed) {
+            await copies?.lose(spaceId, id, failed).catch(onError);
+        } else {
+            await lose(failed);
+        }
+        return true;
+    }
+
     /** The server's answer with this visit's toggled tables' open rows, as the screen shows them. */
     const withToggled = (response: DashboardResponse): DashboardResponse =>
         toggled.size === 0
@@ -445,14 +462,10 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             return 'failed';
         } catch (error) {
             const failed = asError(error);
-            if (closed || gen !== generation) {
+            if ((await refused(failed, gen)) || closed || gen !== generation) {
                 return 'failed';
             }
-            if (lost(failed)) {
-                await lose(failed);
-            } else {
-                set({ error: failed });
-            }
+            set({ error: failed });
             return 'failed';
         }
     }
@@ -523,18 +536,14 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             }
             loadOpenDetails();
         } catch (error) {
-            // A closed reader's run takes no failure either: its rollback would save over a newer screen's.
-            if (closed) {
-                return;
-            }
             const failed = asError(error);
             // Refused for the dashboard: nothing of it shows or stays on the phone, with no read first,
-            // even from a run a newer one superseded (the refusal is the dashboard's, not the run's).
-            if (lost(failed) && gen === generation) {
-                await lose(failed);
+            // even from a run a newer one superseded or a closed reader's (the refusal is the dashboard's).
+            if (await refused(failed, gen)) {
                 return;
             }
-            if (n !== runs) {
+            // A closed reader's run takes no other failure: its rollback would save over a newer screen's.
+            if (closed || n !== runs) {
                 return;
             }
             putBack();
@@ -625,6 +634,23 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                 const shown = state.run !== null ? state.params : null;
                 if ((await readDefinition()) !== 'failed') {
                     await run(false, false, shown);
+                } else if (
+                    !closed &&
+                    gen === generation &&
+                    detailReads.get(key) === undefined &&
+                    state.details[key] === undefined &&
+                    (state.open[block] ?? []).includes(row)
+                ) {
+                    // The read again failed (offline): the row settles with Retry, never loading forever.
+                    set({
+                        details: {
+                            ...state.details,
+                            [key]: {
+                                status: 'failed',
+                                error: state.error ?? new DashboardSourceError('offline', 'No answer.'),
+                            },
+                        },
+                    });
                 }
                 return;
             }
@@ -632,8 +658,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         } catch (error) {
             const failed = asError(error);
             // Refused for the dashboard: it goes even when the row was closed or read again meanwhile.
-            if (!closed && gen === generation && lost(failed)) {
-                await lose(failed);
+            if (await refused(failed, gen)) {
                 return;
             }
             settle({ status: 'failed', error: failed });
@@ -677,9 +702,9 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                 await source.saveState(id, body);
             } catch (error) {
                 const failed = asError(error);
-                // unless it says the dashboard isn't the person's now: then it goes, as on any refusal.
-                if (!closed && gen === generation && lost(failed)) {
-                    await lose(failed);
+                // unless it says the dashboard isn't the person's now: then it goes, as on any refusal,
+                // even once the screen closed (a save flushed on leaving).
+                if (await refused(failed, gen)) {
                     return;
                 }
                 onError(error);
