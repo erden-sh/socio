@@ -195,14 +195,21 @@ function Sparkline({ values }: { values: (number | null)[] }) {
     const max = Math.max(...points.map(([, v]) => v));
     const x = (i: number) => (i / Math.max(1, values.length - 1)) * (w - 4) + 2;
     const y = (v: number) => h - 3 - ((v - min) / (max - min || 1)) * (h - 6);
-    const line = points.map(([i, v], n) => `${n ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join('');
+    // One line and wash for each run of values: none across a missing bucket.
+    const runs: (readonly [number, number])[][] = [[]];
+    values.forEach((value, i) => (value === null ? runs.push([]) : runs.at(-1)!.push([i, value])));
+    const drawn = runs.filter((run) => run.length > 0);
+    const path = (run: (readonly [number, number])[]) =>
+        run.map(([i, v], n) => `${n ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join('');
+    const line = drawn.map(path).join('');
+    const wash = drawn
+        .filter((run) => run.length > 1)
+        .map((run) => `${path(run)}L${x(run.at(-1)![0]).toFixed(1)},${h}L${x(run[0]![0]).toFixed(1)},${h}Z`)
+        .join('');
     const [lastI, lastV] = points.at(-1)!;
     return (
         <svg className="tile-spark" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" aria-hidden="true">
-            <path
-                className="spark-wash"
-                d={`${line}L${x(lastI).toFixed(1)},${h}L${x(points[0]![0]).toFixed(1)},${h}Z`}
-            />
+            <path className="spark-wash" d={wash} />
             <path className="spark-line" d={line} vectorEffect="non-scaling-stroke" />
             <circle cx={x(lastI)} cy={y(lastV)} r={2.5} />
         </svg>

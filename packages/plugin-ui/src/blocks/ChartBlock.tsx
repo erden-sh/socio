@@ -68,13 +68,24 @@ function ChartBlock({ kind, ...props }: ChartBlockProps & { kind: 'bar' | 'line'
         total: t('blocks:chart.total'),
         partial: t('blocks:mark.partial'),
         unverified: t('blocks:mark.unverified'),
-        versus: (current, previous) =>
-            previous === 0 || !props.comparison
+        versus: (current, previous) => {
+            if (!props.comparison) {
+                return null;
+            }
+            const difference = current - previous;
+            // A percent moves in points ("+10 pts"), as on tiles and in tables.
+            if (model?.column?.kind === 'percent') {
+                const sign = difference > 0 ? '+' : difference < 0 ? '−' : '';
+                const change = `${sign}${t('blocks:tile.points', { value: Math.abs(difference) * 100 })}`;
+                return t('blocks:chart.versus', { change, label: props.comparison.label });
+            }
+            return previous === 0
                 ? null
                 : t('blocks:chart.versus', {
-                      change: formatRatio((current - previous) / Math.abs(previous)),
+                      change: formatRatio(difference / Math.abs(previous)),
                       label: props.comparison.label,
-                  }),
+                  });
+        },
     };
     const lastPartial = model ? model.partial.lastIndexOf(true) : -1;
     const days =

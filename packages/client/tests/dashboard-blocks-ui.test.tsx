@@ -433,6 +433,42 @@ describe('charts', () => {
         expect(view.querySelector('[aria-live]')!.textContent).toBe('');
     });
 
+    it('says a percent’s change against the comparison in points, in the tooltip and out loud', () => {
+        const rates = {
+            ...salesByMonth,
+            columns: [
+                { name: 'month', kind: 'date', role: 'time' },
+                { name: 'rate', measure: 'rate', kind: 'percent', role: 'measure' },
+                {
+                    name: 'rate:previous_year',
+                    measure: 'rate',
+                    window: 'previous_year',
+                    kind: 'percent',
+                    role: 'measure',
+                },
+            ] as typeof salesByMonth.columns,
+            rows: [
+                { values: { month: '2026-01-01', rate: 0.6, 'rate:previous_year': 0.5 } },
+                { values: { month: '2026-02-01', rate: 0.05, 'rate:previous_year': 0 } },
+            ],
+        };
+        const view = render(
+            <LineChart
+                title="Refund rate"
+                result={rates}
+                {...months}
+                series={[{ column: 'rate', label: 'Refund rate' }]}
+                comparison={{ column: 'rate:previous_year', label: 'Last year' }}
+            />,
+        );
+        const svg = view.querySelector('svg[data-chart="line"]')!;
+        key(svg, 'Home');
+        expect(view.querySelector('.tip-versus')!.textContent).toBe('+10 pts vs Last year');
+        expect(view.querySelector('[aria-live]')!.textContent).toContain('+10 pts vs Last year');
+        key(svg, 'End');
+        expect(view.querySelector('.tip-versus')!.textContent).toBe('+5 pts vs Last year');
+    });
+
     it('keeps the tooltip inside a narrow chart’s visible part', () => {
         // A phone: the chart scrolls sideways in 300px; the tooltip is 180px wide.
         const width = (selector: string, value: number) =>
@@ -602,6 +638,23 @@ describe('charts', () => {
 });
 
 describe('tiles', () => {
+    it('breaks a sparkline at a missing bucket', () => {
+        const view = render(
+            <StatTile
+                label="Net sales"
+                result={salesTiles}
+                measure="net"
+                spark={{
+                    result: { ...salesSpark, rows: [10, null, 40, 50].map((net) => ({ values: { net } })) },
+                    measure: 'net',
+                }}
+            />,
+        );
+        // 10 alone, then 40 to 50: two pieces of line, one wash under the pair.
+        expect(view.querySelector('.spark-line')!.getAttribute('d')!.match(/M/g)).toHaveLength(2);
+        expect(view.querySelector('.spark-wash')!.getAttribute('d')!.match(/M/g)).toHaveLength(1);
+    });
+
     it('says the change with an arrow, a word and the comparison, colored by whether it is good', () => {
         const view = render(
             <StatTile
