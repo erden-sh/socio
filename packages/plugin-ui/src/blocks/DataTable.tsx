@@ -10,6 +10,7 @@ import {
     formatFigure,
     formatRatio,
     rowPartial,
+    tableRowKey,
     type Better,
     type Bucket,
 } from '@socio/shared/dashboards/blocks';
@@ -50,20 +51,6 @@ export interface DataTableProps {
     onExpandedChange?: (keys: string[]) => void;
     state?: BlockStatus;
     id?: string;
-}
-
-/**
- * A row's key, as `expanded` holds it: the row's own key, else every value that isn't a figure, as JSON
- * (`["West"]`, `["West","Chairs"]`), so `null` and `""` and repeated labels stay apart.
- */
-export function tableRowKey(result: Pick<TableResult, 'columns'>, row: SpecRow, label: string): string {
-    if (row.key !== undefined) {
-        return row.key;
-    }
-    // Every column that isn't a figure: groups, time buckets, segments, periods and fields.
-    const groups = result.columns.filter((column) => column.role !== 'measure');
-    const names = groups.length ? groups.map((column) => column.name) : [label];
-    return JSON.stringify(names.map((name) => row.values[name] ?? null));
 }
 
 type Detail = { status: 'loading' } | { status: 'ready'; result: TableResult } | { status: 'error' };

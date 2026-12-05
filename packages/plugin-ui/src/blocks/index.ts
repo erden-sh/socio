@@ -7,7 +7,8 @@
 export { BlockCard, BlockState, Mark, BLOCK_NAMESPACES, type BlockStatus, type MarkTone } from './Block';
 export { BarChart, LineChart, type ChartBlockProps } from './ChartBlock';
 export { ChecksCard, StatusPill } from './Checks';
-export { DataTable, tableRowKey, type DataTableProps, type TableColumn } from './DataTable';
+export { DataTable, type DataTableProps, type TableColumn } from './DataTable';
+export { tableRowKey } from '@socio/shared/dashboards/blocks';
 export { DatasetViewChart, chartNumber } from './DatasetViewChart';
 export { SeriesSwatch } from './patterns';
 export { SeriesChart, type ChartPoint, type TooltipWords } from './SeriesChart';

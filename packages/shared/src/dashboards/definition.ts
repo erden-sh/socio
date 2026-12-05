@@ -1,0 +1,794 @@
+/**
+ * A dashboard's definition (CB-452): its sources, parameters, layout,
+ * blocks and checks, as versioned JSON. The server, the web client,
+ * Socio Mobile, the agent tools and `@socio/plugin-ui` share this one
+ * schema. A definition never holds rows or SQL: each block's query is a
+ * query spec (`../dataset-query/spec.ts`) that names one of the
+ * dashboard's sources and may leave typed slots for the viewer's
+ * parameters (`./resolve.ts`).
+ *
+ * Two schemas, for the two directions, as views have:
+ *
+ * - `dashboardDefinition` is what a save must be: strict, every enum
+ *   closed. `checkDashboardDefinition` adds the rules between parts and
+ *   checks each block's query, for every value its switches can take, as
+ *   a query spec, listing every problem at once with its JSON path. The
+ *   server then checks the specs against the sources' live fields.
+ * - `readDashboardDefinition` is what a client reads: a block of a type
+ *   this client doesn't know, or one a newer schema shaped differently,
+ *   is kept as `unsupported` with its title, never dropped.
+ */
+import { z } from 'zod';
+
+import {
+    DATE_BUCKETS,
+    filterNode,
+    ISO_DATE,
+    isCalendarDate,
+    NAMED_WINDOWS,
+    queryWindow,
+    SPEC_NAME,
+    specPath,
+    type SpecProblem,
+} from '../dataset-query/spec.js';
+import { ianaTimeZone } from '../time-zone.js';
+
+import { blockQueryProblems, checkQuery, sharedBlock, type SourceQuery } from './resolve.js';
+
+/**
+ * The definition's schema version. Additive changes (a new optional
+ * field, block type or parameter kind) keep the number; clients meet
+ * them as unknowns (`readDashboardDefinition`). A removed field or a
+ * changed meaning bumps it.
+ */
+export const DASHBOARDS_SCHEMA = 1;
+
+/** The bounds of one definition. */
+export const DASHBOARD_LIMITS = {
+    blocks: 40,
+    sources: 10,
+    parameters: 10,
+    checks: 40,
+    /** The definition as JSON, in bytes. */
+    bytes: 256 * 1024,
+    title: 160,
+    description: 1_000,
+    markdown: 20_000,
+    rows: 40,
+    blocksPerRow: 4,
+    tiles: 8,
+    series: 6,
+    tableColumns: 20,
+    choices: 8,
+    /** A block query's switch combinations checked at save. */
+    switchCombinations: 64,
+} as const;
+
+/** A name in a definition (a block, source, parameter or check): letters, digits and `_`. */
+export const dashboardName = z
+    .string()
+    .regex(SPEC_NAME, 'Use letters, digits and _ (up to 63, starting with a letter or _).')
+    // A name a plain object already answers (`__proto__`, `constructor`, `toString`) would be
+    // dropped or misread by the records that carry values by name, from request bodies on.
+    .refine((name) => !(name in Object.prototype), 'This name is reserved: choose another.');
+const title = z.string().trim().min(1).max(DASHBOARD_LIMITS.title);
+const description = z.string().max(DASHBOARD_LIMITS.description);
+const markdown = z.string().max(DASHBOARD_LIMITS.markdown);
+/** A result column a block reads: a measure, a grouping, `<measure>:<window>`. */
+const column = z.string().min(1).max(128);
+const isoDate = z.string().regex(ISO_DATE).refine(isCalendarDate, 'Use a real date, YYYY-MM-DD.');
+
+// Sources ---------------------------------------------------------------------
+
+/** A dataset table, or a plugin's declared source; blocks name it by its key. */
+export const dashboardSource = z.union([
+    z
+        .object({
+            dataset: z.string().min(1).max(64),
+            table: z.string().min(1).max(128),
+            verified: filterNode.optional(),
+        })
+        .strict(),
+    z
+        .object({
+            plugin: z.string().min(1).max(64),
+            source: z.string().min(1).max(128),
+            verified: filterNode.optional(),
+        })
+        .strict(),
+]);
+export type DashboardSource = z.infer<typeof dashboardSource>;
+
+// Parameters ------------------------------------------------------------------
+
+/** A choice's value: what a switch maps and a filter compares. */
+export const choiceValue = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/, 'Use letters, digits, _ and - (up to 64).');
+export const dateRange = z.tuple([isoDate, isoDate]);
+export type DateRangeValue = z.infer<typeof dateRange>;
+
+const paramBase = {
+    name: dashboardName,
+    label: title,
+    /** Kept for the person on any device (`person`, the default), or in the link only (`url`). */
+    remember: z.enum(['person', 'url']).optional(),
+};
+export const choiceParam = z
+    .object({
+        ...paramBase,
+        kind: z.literal('choice'),
+        choices: z
+            .array(z.object({ value: choiceValue, label: title, help: description.optional() }).strict())
+            .min(2)
+            .max(DASHBOARD_LIMITS.choices),
+        default: choiceValue,
+    })
+    .strict();
+export const windowParam = z
+    .object({
+        ...paramBase,
+        kind: z.literal('window'),
+        default: queryWindow,
+        /** The windows offered, as a switch; any window when absent. */
+        choices: z.array(z.enum(NAMED_WINDOWS)).min(2).max(DASHBOARD_LIMITS.choices).optional(),
+    })
+    .strict();
+export const dateRangeParam = z.object({ ...paramBase, kind: z.literal('date_range'), default: dateRange }).strict();
+export const dashboardParam = z.discriminatedUnion('kind', [choiceParam, windowParam, dateRangeParam]);
+export type DashboardParam = z.infer<typeof dashboardParam>;
+
+// Conditions ------------------------------------------------------------------
+
+const comparison = {
+    lt: z.number().optional(),
+    lte: z.number().optional(),
+    gt: z.number().optional(),
+    gte: z.number().optional(),
+    eq: z.number().optional(),
+};
+const conditionLeaf = z.union([
+    z.object({ check: dashboardName, is: z.enum(['pass', 'fail', 'unknown']) }).strict(),
+    /** A figure, `<block>.<column>` (`kpis.net`), against numbers. */
+    z
+        .object({ measure: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,62}\.[^.\s]{1,128}$/), ...comparison })
+        .strict()
+        .refine((c) => ['lt', 'lte', 'gt', 'gte', 'eq'].some((k) => k in c), 'Compare with lt, lte, gt, gte or eq.'),
+]);
+/** When a callout shows or a tile warns: one condition, or all or any of several. */
+export const blockCondition = z.union([
+    conditionLeaf,
+    z.object({ all: z.array(conditionLeaf).min(1).max(10) }).strict(),
+    z.object({ any: z.array(conditionLeaf).min(1).max(10) }).strict(),
+]);
+export type BlockCondition = z.infer<typeof blockCondition>;
+
+// Blocks ----------------------------------------------------------------------
+
+/**
+ * A block's query: a query spec whose `source` is one of the
+ * dashboard's sources by name, with parameter slots (`./resolve.ts`);
+ * or `{ block }`, another block's query, run once for both.
+ */
+export const blockQuery = z.union([
+    z.object({ block: dashboardName }).strict(),
+    z.object({ source: dashboardName }).catchall(z.unknown()),
+]);
+export type BlockQuery = z.infer<typeof blockQuery>;
+
+const blockBase = {
+    title,
+    description: description.optional(),
+    /** Checks that, when not passing, mark the block's figures unverified. */
+    unverifiedWhen: z.array(dashboardName).min(1).max(10).optional(),
+};
+const series = z.object({ column, label: title }).strict();
+const better = z.enum(['up', 'down', 'none']);
+const tableColumn = z
+    .object({
+        column,
+        label: title,
+        show: z.enum(['value', 'change', 'share']).optional(),
+        comparison: column.optional(),
+        better: better.optional(),
+    })
+    .strict();
+
+export const tilesBlock = z
+    .object({
+        ...blockBase,
+        type: z.literal('tiles'),
+        query: blockQuery,
+        tiles: z
+            .array(
+                z
+                    .object({
+                        measure: column,
+                        label: title,
+                        comparison: column.optional(),
+                        comparisonLabel: title.optional(),
+                        showPrevious: z.boolean().optional(),
+                        better: better.optional(),
+                        highlight: z.boolean().optional(),
+                        /** A sparkline from another block's result. */
+                        spark: z.object({ block: dashboardName, measure: column }).strict().optional(),
+                        warnWhen: blockCondition.optional(),
+                    })
+                    .strict(),
+            )
+            .min(1)
+            .max(DASHBOARD_LIMITS.tiles),
+    })
+    .strict();
+
+const chartFields = {
+    ...blockBase,
+    query: blockQuery,
+    /** The x axis: the time bucket's or a grouping's column. */
+    x: column,
+    xLabel: title,
+    bucket: z.enum(DATE_BUCKETS).optional(),
+    series: z.array(series).min(1).max(DASHBOARD_LIMITS.series),
+    comparison: series.optional(),
+    /** The table block that shows the same figures, for `aria-describedby`. */
+    table: dashboardName.optional(),
+};
+export const barBlock = z.object({ ...chartFields, type: z.literal('bar'), stacked: z.boolean().optional() }).strict();
+export const lineBlock = z.object({ ...chartFields, type: z.literal('line') }).strict();
+
+export const tableBlock = z
+    .object({
+        ...blockBase,
+        type: z.literal('table'),
+        query: blockQuery,
+        label: z.object({ column, label: title, bucket: z.enum(DATE_BUCKETS).optional() }).strict(),
+        columns: z.array(tableColumn).min(1).max(DASHBOARD_LIMITS.tableColumns),
+        /** A row's nested table, loaded when opened: this query narrowed to the row's groups. */
+        detail: z
+            .object({ query: z.object({ source: dashboardName }).catchall(z.unknown()), label: tableColumn.optional() })
+            .strict()
+            .optional(),
+        /** Show the unverified figures left out of the total, as their own row. */
+        showExcluded: z.boolean().optional(),
+    })
+    .strict();
+
+export const checksBlock = z
+    .object({
+        ...blockBase,
+        type: z.literal('checks'),
+        checks: z.array(dashboardName).min(1).max(DASHBOARD_LIMITS.checks),
+        /** Informational checks listed under "Known gaps". */
+        gaps: z.array(dashboardName).max(DASHBOARD_LIMITS.checks).optional(),
+    })
+    .strict();
+export const statusBlock = z
+    .object({
+        ...blockBase,
+        type: z.literal('status'),
+        checks: z.array(dashboardName).min(1).max(DASHBOARD_LIMITS.checks),
+    })
+    .strict();
+export const textBlock = z.object({ ...blockBase, type: z.literal('text'), markdown }).strict();
+export const calloutBlock = z
+    .object({
+        ...blockBase,
+        type: z.literal('callout'),
+        tone: z.enum(['info', 'warning', 'success']),
+        lead: title,
+        markdown: markdown.optional(),
+        visibleWhen: blockCondition.optional(),
+    })
+    .strict();
+export const notesBlock = z.object({ ...blockBase, type: z.literal('notes'), markdown }).strict();
+
+export const dashboardBlock = z.discriminatedUnion('type', [
+    tilesBlock,
+    barBlock,
+    lineBlock,
+    tableBlock,
+    checksBlock,
+    statusBlock,
+    textBlock,
+    calloutBlock,
+    notesBlock,
+]);
+export type DashboardBlock = z.infer<typeof dashboardBlock>;
+export type DashboardBlockType = DashboardBlock['type'];
+export const DASHBOARD_BLOCK_TYPES = dashboardBlock.options.map((o) => o.shape.type.value);
+
+// Checks ----------------------------------------------------------------------
+
+/** One side of a comparison: an aggregate of one source. */
+export const checkSide = z
+    .object({
+        source: dashboardName,
+        measure: z
+            .object({
+                op: z.enum(['count', 'count_distinct', 'sum', 'avg', 'min', 'max']),
+                field: z.unknown().optional(),
+                where: z.unknown().optional(),
+            })
+            .strict(),
+        filter: z.unknown().optional(),
+        time: z.unknown().optional(),
+        window: z.unknown().optional(),
+    })
+    .strict();
+export type CheckSide = z.infer<typeof checkSide>;
+
+const checkBase = {
+    name: dashboardName,
+    label: title,
+    /** `info`: listed under known gaps, never failing the status. */
+    severity: z.literal('info').optional(),
+};
+export const compareCheck = z
+    .object({
+        ...checkBase,
+        compare: z
+            .object({
+                left: checkSide,
+                right: checkSide,
+                tolerance: z
+                    .object({
+                        abs: z.number().nonnegative().optional(),
+                        rel: z.number().nonnegative().max(1).optional(),
+                    })
+                    .strict()
+                    .optional(),
+            })
+            .strict(),
+    })
+    .strict();
+export const countCheck = z
+    .object({
+        ...checkBase,
+        count: z
+            .object({
+                source: dashboardName,
+                where: z.unknown(),
+                filter: z.unknown().optional(),
+                time: z.unknown().optional(),
+                window: z.unknown().optional(),
+                expect: z.union([
+                    z.enum(['zero', 'nonzero']),
+                    z.object({ lte: z.number().int().nonnegative() }).strict(),
+                ]),
+            })
+            .strict(),
+    })
+    .strict();
+export const dashboardCheck = z.union([compareCheck, countCheck]);
+export type DashboardCheck = z.infer<typeof dashboardCheck>;
+
+// The definition --------------------------------------------------------------
+
+export const dashboardLayout = z
+    .object({
+        rows: z
+            .array(
+                z
+                    .object({
+                        blocks: z.array(dashboardName).min(1).max(DASHBOARD_LIMITS.blocksPerRow),
+                        /** Relative widths, one per block; equal when absent. */
+                        widths: z.array(z.number().int().min(1).max(12)).optional(),
+                    })
+                    .strict(),
+            )
+            .min(1)
+            .max(DASHBOARD_LIMITS.rows),
+    })
+    .strict();
+
+export const dashboardDefinition = z
+    .object({
+        schema: z.literal(DASHBOARDS_SCHEMA),
+        title,
+        description: description.optional(),
+        /** The workspace's zone (the default, decision 13), or an IANA zone of the dashboard's own. */
+        timeZone: z
+            .string()
+            .refine(
+                (zone) => zone === 'workspace' || ianaTimeZone(zone) !== undefined,
+                'Use "workspace" or an IANA zone.',
+            )
+            .optional(),
+        sources: z.record(dashboardName, dashboardSource),
+        parameters: z.array(dashboardParam).max(DASHBOARD_LIMITS.parameters).optional(),
+        layout: dashboardLayout,
+        blocks: z.record(dashboardName, dashboardBlock),
+        checks: z.array(dashboardCheck).max(DASHBOARD_LIMITS.checks).optional(),
+    })
+    .strict();
+export type DashboardDefinition = z.infer<typeof dashboardDefinition>;
+
+export type DefinitionCheck =
+    | { ok: true; definition: DashboardDefinition; problems: [] }
+    | { ok: false; problems: SpecProblem[] };
+
+/** Whether `input` is a definition a save accepts, with every problem at once. */
+export function checkDashboardDefinition(input: unknown): DefinitionCheck {
+    const hostile = hostileJson(input);
+    if (hostile) {
+        return { ok: false, problems: [hostile] };
+    }
+    if (utf8Length(JSON.stringify(input ?? null)) > DASHBOARD_LIMITS.bytes) {
+        return { ok: false, problems: [{ path: '$', message: 'Keep a dashboard under 256 KB.' }] };
+    }
+    const parsed = dashboardDefinition.safeParse(input);
+    if (!parsed.success) {
+        return {
+            ok: false,
+            problems: parsed.error.issues.map((issue) => ({ path: specPath(issue.path), message: issue.message })),
+        };
+    }
+    const problems = definitionProblems(parsed.data);
+    return problems.length ? { ok: false, problems } : { ok: true, definition: parsed.data, problems: [] };
+}
+
+/** How deep a definition's JSON may nest: a filter's groups, a measure's arithmetic, with room to spare. */
+const MAX_DEPTH = 32;
+
+/**
+ * The first part of `input` that no definition has, found without
+ * recursion so a deep input can't overflow the stack: nesting deeper
+ * than `MAX_DEPTH`, or an own `__proto__` key (which parsing would drop
+ * silently while a reference to it still looks like a name).
+ */
+export function hostileJson(input: unknown): SpecProblem | null {
+    const stack: Array<{ value: unknown; path: Array<string | number> }> = [{ value: input, path: [] }];
+    while (stack.length) {
+        const { value, path } = stack.pop()!;
+        if (!value || typeof value !== 'object') {
+            continue;
+        }
+        if (path.length > MAX_DEPTH) {
+            return { path: specPath(path.slice(0, MAX_DEPTH)), message: `Nest at most ${MAX_DEPTH} levels deep.` };
+        }
+        if (Array.isArray(value)) {
+            value.forEach((item, i) => stack.push({ value: item, path: [...path, i] }));
+            continue;
+        }
+        for (const key of Object.keys(value)) {
+            if (key === '__proto__') {
+                return { path: specPath([...path, key]), message: '"__proto__" is a reserved name.' };
+            }
+            stack.push({ value: (value as Record<string, unknown>)[key], path: [...path, key] });
+        }
+    }
+    return null;
+}
+
+/** A string's length in UTF-8 bytes, as it is stored and sent. */
+export function utf8Length(text: string): number {
+    let bytes = 0;
+    for (let i = 0; i < text.length; i++) {
+        const code = text.charCodeAt(i);
+        // A surrogate pair is one 4-byte character: 2 bytes for each half.
+        bytes += code < 0x80 ? 1 : code < 0x800 || (code >= 0xd800 && code <= 0xdfff) ? 2 : 3;
+    }
+    return bytes;
+}
+
+/** The rules between a well-shaped definition's parts. */
+/** Where `node` holds a `$param` or `$switch` (an own key), depth-first. Definitions are depth-checked first. */
+function slotPaths(node: unknown, path: Array<string | number>): Array<Array<string | number>> {
+    if (Array.isArray(node)) {
+        return node.flatMap((item, i) => slotPaths(item, [...path, i]));
+    }
+    if (typeof node !== 'object' || node === null) {
+        return [];
+    }
+    if (Object.hasOwn(node, '$param') || Object.hasOwn(node, '$switch')) {
+        return [path];
+    }
+    return Object.entries(node).flatMap(([k, v]) => slotPaths(v, [...path, k]));
+}
+
+export function definitionProblems(def: DashboardDefinition): SpecProblem[] {
+    const problems: SpecProblem[] = [];
+    const problem = (path: Array<string | number>, message: string) => problems.push({ path: specPath(path), message });
+    const blocks = Object.keys(def.blocks);
+    const checks = new Map((def.checks ?? []).map((c) => [c.name, c] as const));
+    const params = def.parameters ?? [];
+
+    if (Object.keys(def.sources).length > DASHBOARD_LIMITS.sources) {
+        problem(['sources'], `Use at most ${DASHBOARD_LIMITS.sources} sources.`);
+    }
+    if (blocks.length > DASHBOARD_LIMITS.blocks) {
+        problem(['blocks'], `Use at most ${DASHBOARD_LIMITS.blocks} blocks.`);
+    }
+    // A source's verified filter is fixed: what a viewer picks goes in a block's filter.
+    for (const [name, source] of Object.entries(def.sources)) {
+        if (source.verified !== undefined) {
+            for (const at of slotPaths(source.verified, ['sources', name, 'verified'])) {
+                problem(
+                    at,
+                    'A source’s verified filter is fixed: put a parameter or switch in a block’s filter instead.',
+                );
+            }
+        }
+    }
+    const twice = (names: string[], path: string, what: string) => {
+        const seen = new Set<string>();
+        names.forEach((n, i) =>
+            seen.has(n) ? problem([path, i, 'name'], `The ${what} "${n}" is named twice.`) : seen.add(n),
+        );
+    };
+    twice(
+        params.map((p) => p.name),
+        'parameters',
+        'parameter',
+    );
+    twice(
+        (def.checks ?? []).map((c) => c.name),
+        'checks',
+        'check',
+    );
+
+    params.forEach((p, i) => {
+        if (p.kind === 'choice') {
+            const values = p.choices.map((c) => c.value);
+            if (new Set(values).size !== values.length) {
+                problem(['parameters', i, 'choices'], 'Each choice needs its own value.');
+            }
+            if (!values.includes(p.default)) {
+                problem(['parameters', i, 'default'], `"${p.default}" isn't one of the choices.`);
+            }
+        } else if (
+            p.kind === 'window' &&
+            p.choices &&
+            !(typeof p.default === 'string' && p.choices.includes(p.default))
+        ) {
+            problem(['parameters', i, 'default'], 'The default must be one of the choices.');
+        } else if (p.kind === 'date_range' && p.default[0] > p.default[1]) {
+            problem(['parameters', i, 'default'], 'A date range runs from the earlier date to the later one.');
+        }
+    });
+
+    // Layout: every block placed exactly once, every placed name a block.
+    const placed = new Map<string, number>();
+    def.layout.rows.forEach((row, r) => {
+        if (row.widths && row.widths.length !== row.blocks.length) {
+            problem(['layout', 'rows', r, 'widths'], 'Give one width per block, or none.');
+        }
+        row.blocks.forEach((name, b) => {
+            if (!Object.hasOwn(def.blocks, name)) {
+                problem(['layout', 'rows', r, 'blocks', b], `There is no block "${name}".`);
+            } else if (placed.has(name)) {
+                problem(['layout', 'rows', r, 'blocks', b], `"${name}" is already in row ${placed.get(name)! + 1}.`);
+            } else {
+                placed.set(name, r);
+            }
+        });
+    });
+    for (const name of blocks) {
+        if (!placed.has(name)) {
+            problem(['blocks', name], `"${name}" isn't in the layout.`);
+        }
+    }
+
+    const knownCheck = (path: Array<string | number>, name: string) => {
+        if (!checks.has(name)) {
+            problem(path, `There is no check "${name}".`);
+        }
+    };
+    const condition = (path: Array<string | number>, cond: BlockCondition) => {
+        const group = 'all' in cond ? 'all' : 'any' in cond ? 'any' : null;
+        const leaves = 'all' in cond ? cond.all : 'any' in cond ? cond.any : [cond];
+        leaves.forEach((leaf, i) => {
+            const at = group ? [...path, group, i] : path;
+            if ('check' in leaf) {
+                knownCheck([...at, 'check'], leaf.check);
+            } else {
+                const owner = leaf.measure.split('.')[0]!;
+                const block = Object.hasOwn(def.blocks, owner) ? def.blocks[owner] : undefined;
+                if (!block || !('query' in block)) {
+                    problem([...at, 'measure'], `"${owner}" isn't a block with a query.`);
+                }
+            }
+        });
+    };
+
+    for (const [name, block] of Object.entries(def.blocks)) {
+        const at = ['blocks', name];
+        block.unverifiedWhen?.forEach((c, i) => knownCheck([...at, 'unverifiedWhen', i], c));
+        if ('query' in block) {
+            const query = block.query;
+            const shared = sharedBlock(query);
+            if (shared !== undefined) {
+                const other = Object.hasOwn(def.blocks, shared) ? def.blocks[shared] : undefined;
+                if (!other || !('query' in other)) {
+                    problem([...at, 'query', 'block'], `"${shared}" isn't a block with a query.`);
+                } else if (sharedBlock(other.query) !== undefined) {
+                    problem(
+                        [...at, 'query', 'block'],
+                        `"${shared}" reads another block's query; name that block instead.`,
+                    );
+                }
+            } else {
+                problems.push(...blockQueryProblems(def, query as SourceQuery, [...at, 'query']));
+            }
+        }
+        switch (block.type) {
+            case 'tiles':
+                if (block.tiles.filter((t) => t.highlight).length > 1) {
+                    problem([...at, 'tiles'], 'Highlight one tile at most.');
+                }
+                block.tiles.forEach((tile, i) => {
+                    if (tile.spark) {
+                        const other = Object.hasOwn(def.blocks, tile.spark.block)
+                            ? def.blocks[tile.spark.block]
+                            : undefined;
+                        if (!other || !('query' in other)) {
+                            problem(
+                                [...at, 'tiles', i, 'spark', 'block'],
+                                `"${tile.spark.block}" isn't a block with a query.`,
+                            );
+                        }
+                    }
+                    if (tile.warnWhen) {
+                        condition([...at, 'tiles', i, 'warnWhen'], tile.warnWhen);
+                    }
+                });
+                break;
+            case 'bar':
+            case 'line':
+                if (
+                    block.table &&
+                    !(Object.hasOwn(def.blocks, block.table) && def.blocks[block.table]!.type === 'table')
+                ) {
+                    problem([...at, 'table'], `"${block.table}" isn't a table block.`);
+                }
+                break;
+            case 'table':
+                if (block.detail) {
+                    problems.push(...blockQueryProblems(def, block.detail.query, [...at, 'detail', 'query']));
+                }
+                break;
+            case 'checks':
+                block.checks.forEach((c, i) => knownCheck([...at, 'checks', i], c));
+                block.gaps?.forEach((c, i) => {
+                    knownCheck([...at, 'gaps', i], c);
+                    if (checks.get(c) && checks.get(c)!.severity !== 'info') {
+                        problem([...at, 'gaps', i], `"${c}" isn't an informational check (severity "info").`);
+                    }
+                });
+                break;
+            case 'status':
+                block.checks.forEach((c, i) => knownCheck([...at, 'checks', i], c));
+                break;
+            case 'callout':
+                if (block.visibleWhen) {
+                    condition([...at, 'visibleWhen'], block.visibleWhen);
+                }
+                break;
+            case 'text':
+            case 'notes':
+                for (const ref of bindingRefs(block.markdown)) {
+                    const [kind, owner] = ref.split('.');
+                    if (
+                        kind === 'tile'
+                            ? !Object.hasOwn(def.blocks, owner!)
+                            : kind === 'check'
+                              ? !checks.has(owner!)
+                              : true
+                    ) {
+                        problem([...at, 'markdown'], `"{{ ${ref} }}" names no block or check of this dashboard.`);
+                    }
+                }
+                break;
+        }
+    }
+
+    (def.checks ?? []).forEach((check, i) => {
+        const sides: Array<'left' | 'right' | 'count'> = 'compare' in check ? ['left', 'right'] : ['count'];
+        for (const side of sides) {
+            const at = specPath(['checks', i, ...(side === 'count' ? ['count'] : ['compare', side])]);
+            // The side's measures are made from its `measure` (or `where`): problems point there.
+            const own = (path: string) =>
+                side === 'count'
+                    ? path
+                          .replace(`${at}.measures[1].where`, `${at}.where`)
+                          .replace(`${at}.measures[1]`, `${at}.where`)
+                          .replace(/\.measures\[0\].*$/, '')
+                    : path.replace(`${at}.measures[0]`, `${at}.measure`);
+            for (const p of blockQueryProblems(def, checkQuery(check, side), [
+                'checks',
+                i,
+                ...(side === 'count' ? ['count'] : ['compare', side]),
+            ])) {
+                problems.push({ ...p, path: own(p.path) });
+            }
+        }
+    });
+
+    return problems;
+}
+
+/** The `{{ name }}` references in a text block's Markdown. */
+export function bindingRefs(text: string): string[] {
+    return [...text.matchAll(/\{\{\s*([A-Za-z0-9_.:-]{1,128})\s*\}\}/g)].map((m) => m[1]!);
+}
+
+// Reading ---------------------------------------------------------------------
+
+/** A block this client can't show: its type and title, kept so it is never silently dropped. */
+export interface UnsupportedBlock {
+    type: 'unsupported';
+    /** The type the definition gave it. */
+    was: string;
+    title: string;
+}
+
+export interface ReadDefinition extends Omit<DashboardDefinition, 'blocks' | 'sources' | 'layout' | 'timeZone'> {
+    timeZone?: string;
+    /** Sources as stored; a client doesn't read them, the server runs every query. */
+    sources: Record<string, unknown>;
+    layout: { rows: Array<{ blocks: string[]; widths?: number[] }> };
+    blocks: Record<string, DashboardBlock | UnsupportedBlock>;
+}
+
+// What a client reads: every part a later schema may add to is open.
+const wireDefinition = z
+    .object({
+        schema: z.number().int().min(1),
+        title: z.string(),
+        description: z.string().optional(),
+        timeZone: z.string().optional(),
+        sources: z.record(z.string(), z.unknown()),
+        parameters: z.array(z.unknown()).optional(),
+        layout: z
+            .object({
+                rows: z.array(
+                    z.object({ blocks: z.array(z.string()), widths: z.array(z.number()).optional() }).loose(),
+                ),
+            })
+            .loose(),
+        blocks: z.record(z.string(), z.object({ type: z.string(), title: z.string() }).loose()),
+        checks: z.array(z.unknown()).optional(),
+    })
+    .loose();
+
+/**
+ * A stored definition as a client reads it: blocks, parameters and
+ * checks it can't read are kept as `unsupported` blocks or left out
+ * (a parameter it can't show takes its default on the server), so a
+ * newer server's definition still opens. `null` when even the frame
+ * doesn't parse.
+ */
+export function readDashboardDefinition(input: unknown): ReadDefinition | null {
+    if (hostileJson(input)) {
+        return null;
+    }
+    const parsed = wireDefinition.safeParse(input);
+    if (!parsed.success) {
+        return null;
+    }
+    const wire = parsed.data;
+    const blocks: ReadDefinition['blocks'] = {};
+    for (const [name, raw] of Object.entries(wire.blocks)) {
+        const block = dashboardBlock.safeParse(raw);
+        blocks[name] = block.success ? block.data : { type: 'unsupported', was: raw.type, title: raw.title };
+    }
+    const keep = <T>(items: unknown[] | undefined, schema: z.ZodType<T>) =>
+        (items ?? []).flatMap((item) => {
+            const one = schema.safeParse(item);
+            return one.success ? [one.data] : [];
+        });
+    return {
+        schema: DASHBOARDS_SCHEMA,
+        title: wire.title,
+        ...(wire.description === undefined ? {} : { description: wire.description }),
+        ...(wire.timeZone === undefined ? {} : { timeZone: wire.timeZone }),
+        sources: wire.sources,
+        parameters: keep(wire.parameters, dashboardParam),
+        layout: {
+            rows: wire.layout.rows.map((row) => ({
+                blocks: row.blocks,
+                ...(row.widths && row.widths.length === row.blocks.length ? { widths: row.widths } : {}),
+            })),
+        },
+        blocks,
+        checks: keep(wire.checks, dashboardCheck),
+    };
+}
