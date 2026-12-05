@@ -81,7 +81,7 @@ async function fixture(flags: Record<string, boolean> = { dashboards: true }) {
                 { name: 'id', type: 'TEXT', primaryKey: true },
                 { name: 'amount', type: 'REAL' },
                 { name: 'kind', type: 'TEXT' },
-                { name: 'paid_on', type: 'TEXT' },
+                { name: 'paid_on', type: 'DATETIME' },
             ],
         }),
     });
@@ -341,6 +341,36 @@ it('checks every query against the live table, for every switch value, as the pe
         ok: true,
         problems: [],
     });
+});
+
+it('checks a window and its comparison windows as the two specs they run as', async () => {
+    const f = await fixture();
+    const withWindows = (windows: unknown[], window?: unknown) => {
+        const d = definitionOf(f.dataset.id);
+        (d.parameters as unknown[]).push({
+            name: 'period',
+            label: 'Period',
+            kind: 'window',
+            choices: ['ytd', 'previous_year'],
+            default: 'ytd',
+        });
+        Object.assign(d.blocks.by_kind.query, { time: { field: 'paid_on' }, windows, ...(window ? { window } : {}) });
+        return d;
+    };
+    expect(
+        await json<DashboardValidation>(
+            f.alice('/dashboards/validate', 'POST', {
+                definition: withWindows(['previous_year'], { $param: 'period' }),
+            }),
+        ),
+    ).toEqual({ ok: true, problems: [] });
+    // In a list, every window the parameter offers is checked: "previous_year" would be there twice.
+    const twice = await json<DashboardValidation>(
+        f.alice('/dashboards/validate', 'POST', { definition: withWindows([{ $param: 'period' }, 'previous_year']) }),
+    );
+    expect(twice.problems).toEqual([
+        { path: '$.blocks.by_kind.query.windows[1]', message: 'This window is listed twice.' },
+    ]);
 });
 
 it('answers an unchanged dashboard 304 to its ETag, and a changed one in full', async () => {
