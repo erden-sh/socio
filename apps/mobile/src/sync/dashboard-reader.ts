@@ -425,9 +425,18 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         }
     }
 
-    /** A choice whose run didn't answer goes back: the settings shown stay the shown figures'. */
+    /**
+     * A choice whose run didn't answer goes back: the settings shown stay the shown figures'. The
+     * person's state is saved again (its save may have gone before the run failed), so a reopen
+     * agrees with what showed.
+     */
     function putBack() {
+        if (chosen === chosenRan) {
+            return;
+        }
         chosen = chosenRan;
+        pendingParams = true;
+        saveSoon();
     }
 
     function loadOpenDetails() {

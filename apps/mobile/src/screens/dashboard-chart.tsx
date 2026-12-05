@@ -121,26 +121,49 @@ export function DashboardChart(props: { name: string; type: 'bar' | 'line'; char
                         {geometry.lines.map((line) => {
                             const look = seriesLook(line.slot);
                             return (
-                                <Path
-                                    key={line.slot}
-                                    d={line.path}
-                                    fill="none"
-                                    stroke={palette[look.color - 1]}
-                                    strokeWidth={2}
-                                    strokeDasharray={look.dash}
-                                    strokeLinejoin="round"
-                                    strokeLinecap="round"
-                                />
+                                <G key={line.slot}>
+                                    <Path
+                                        d={line.path}
+                                        fill="none"
+                                        stroke={palette[look.color - 1]}
+                                        strokeWidth={2}
+                                        strokeDasharray={look.dash}
+                                        strokeLinejoin="round"
+                                        strokeLinecap="round"
+                                    />
+                                    {line.dots.map((dot) => (
+                                        <Circle
+                                            key={dot.x}
+                                            cx={dot.x}
+                                            cy={dot.y}
+                                            r={3}
+                                            fill={palette[look.color - 1]}
+                                        />
+                                    ))}
+                                </G>
                             );
                         })}
                         {geometry.comparison?.kind === 'line' ? (
-                            <Path
-                                d={geometry.comparison.path}
-                                fill="none"
-                                stroke={gray}
-                                strokeWidth={1.5}
-                                strokeDasharray={COMPARISON_DASH}
-                            />
+                            <G>
+                                <Path
+                                    d={geometry.comparison.path}
+                                    fill="none"
+                                    stroke={gray}
+                                    strokeWidth={1.5}
+                                    strokeDasharray={COMPARISON_DASH}
+                                />
+                                {geometry.comparison.dots.map((dot) => (
+                                    <Circle
+                                        key={dot.x}
+                                        cx={dot.x}
+                                        cy={dot.y}
+                                        r={2.5}
+                                        fill="none"
+                                        stroke={gray}
+                                        strokeWidth={1.5}
+                                    />
+                                ))}
+                            </G>
                         ) : null}
                         {geometry.comparison?.kind === 'marks'
                             ? geometry.comparison.marks.map((mark, i) => (

@@ -129,4 +129,38 @@ describe('the chart’s geometry', () => {
         expect(spark.path.match(/M/g)).toHaveLength(2);
         expect(spark.last.x).toBeCloseTo(94);
     });
+
+    it('marks a value with no neighbor with a dot: one bucket, or a gap on both sides, the comparison too', () => {
+        const sparse = chartGeometry(
+            {
+                ...model,
+                series: [{ ...model.series[0]!, values: [1, null, 3, 4] }],
+                comparison: { ...model.comparison!, values: [null, 2, null, null] },
+                labels: ['a', 'b', 'c', 'd'],
+                partial: [false, false, false, false],
+            },
+            'line',
+            false,
+            300,
+        );
+        // 1 stands alone; 3 and 4 make a line.
+        expect(sparse.lines[0]!.dots).toHaveLength(1);
+        expect(sparse.comparison?.kind === 'line' && sparse.comparison.dots).toHaveLength(1);
+        const single = chartGeometry(
+            {
+                ...model,
+                series: model.series.map((series) => ({ ...series, values: [5] })),
+                comparison: { ...model.comparison!, values: [4] },
+                labels: ['Jan'],
+                partial: [false],
+            },
+            'line',
+            false,
+            300,
+        );
+        expect(single.lines.map((line) => line.dots.length)).toEqual([1, 1]);
+        expect(single.comparison?.kind === 'line' && single.comparison.dots).toHaveLength(1);
+        // A full line needs none.
+        expect(chartGeometry(model, 'line', false, 360).lines.every((line) => line.dots.length === 0)).toBe(true);
+    });
 });

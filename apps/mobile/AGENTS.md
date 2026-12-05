@@ -1033,7 +1033,8 @@ fake server and a real `cache.db` (`node:sqlite`):
   Offline the last run shows with its time, and with the settings it ran with: a run's choices go
   into the copy's remembered state. The settings chips label the figures shown (`params`, the shown
   run's); a choice whose run is out is `asked`, which the settings sheet shows, and a run that fails
-  puts the choice back. A row's detail of another version than the shown run's is dropped,
+  puts the choice back and saves the person's state again. A line chart marks a value with no
+  neighbor (one bucket, or gaps on both sides) with a dot. A row's detail of another version than the shown run's is dropped,
   and the definition is read and run again, once per version. Settings (choice, window,
   date range) run again at once and, with open table rows, are saved by a debounced `PUT …/state`
   (`STATE_DEBOUNCE_MS`), only for `remember: 'person'`. Blocks stack in layout row order (`widths`

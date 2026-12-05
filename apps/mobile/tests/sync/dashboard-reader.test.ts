@@ -659,4 +659,34 @@ describe('review fixes (CB-452)', () => {
         expect(fake.calls.run.at(-1)?.params).toMatchObject({ basis: 'cash' });
         reader.close();
     });
+
+    it('saves the settings shown again when a choice’s save went before its run failed', async () => {
+        const fake = fakeSource();
+        const timers = manualTimers();
+        const reader = createDashboardReader({
+            source: fake.source,
+            copies: null,
+            id: 'db1',
+            spaceId: null,
+            setTimer: timers.setTimer,
+            clearTimer: timers.clearTimer,
+        });
+        await reader.open();
+        const release = fake.holdRuns();
+        reader.choose('basis', 'accrual');
+        // The debounce fires while the run waits: the choice is saved.
+        timers.fire();
+        await vi.waitFor(() => expect(fake.calls.state).toHaveLength(1));
+        expect(fake.calls.state[0]?.params).toMatchObject({ basis: 'accrual' });
+        fake.offline(true);
+        release();
+        await vi.waitFor(() => expect(reader.state().running).toBe(false));
+        expect(reader.state().params).toMatchObject({ basis: 'cash' });
+        // The rollback is saved too.
+        expect(timers.size()).toBe(1);
+        timers.fire();
+        await vi.waitFor(() => expect(fake.calls.state).toHaveLength(2));
+        expect(fake.calls.state[1]?.params).toMatchObject({ basis: 'cash' });
+        reader.close();
+    });
 });

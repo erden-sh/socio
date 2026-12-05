@@ -73,12 +73,28 @@ export interface ChartGeometry {
     readonly zero: number;
     readonly labels: readonly { readonly x: number; readonly text: string }[];
     readonly bars: readonly ChartBar[];
-    readonly lines: readonly { readonly slot: number; readonly path: string }[];
+    /** Each series' line, and a dot at each value with no neighbor to draw a line to (`dots`). */
+    readonly lines: readonly { readonly slot: number; readonly path: string; readonly dots: readonly ChartDot[] }[];
     /** Each column's comparison: a gray dashed line (line charts) or a mark over the bars. */
     readonly comparison:
-        | { readonly kind: 'line'; readonly path: string }
+        | { readonly kind: 'line'; readonly path: string; readonly dots: readonly ChartDot[] }
         | { readonly kind: 'marks'; readonly marks: readonly { x1: number; x2: number; y: number }[] }
         | null;
+}
+
+/** A point a line chart marks: a value on its own, which a line through the values can't show. */
+export interface ChartDot {
+    readonly x: number;
+    readonly y: number;
+}
+
+/** The values with no value beside them (one bucket, or gaps on both sides): a path draws nothing for them. */
+function isolatedDots(values: readonly (number | null)[], x: (i: number) => number, y: (v: number) => number) {
+    return values.flatMap((value, i) =>
+        value !== null && (values[i - 1] ?? null) === null && (values[i + 1] ?? null) === null
+            ? [{ x: x(i), y: y(value) }]
+            : [],
+    );
 }
 
 /** A line through the values, broken at each missing one. */
@@ -152,7 +168,7 @@ export function chartGeometry(
     );
     const zero = y(Math.max(min, Math.min(max, 0)));
     const bars: ChartBar[] = [];
-    const lines: { slot: number; path: string }[] = [];
+    const lines: { slot: number; path: string; dots: ChartDot[] }[] = [];
     let comparison: ChartGeometry['comparison'] = null;
     if (kind === 'bar') {
         const inner = band * 0.7;
@@ -199,9 +215,12 @@ export function chartGeometry(
             };
         }
     } else {
-        series.forEach((values, slot) => lines.push({ slot, path: linePath(values, center, y) }));
+        series.forEach((values, slot) =>
+            lines.push({ slot, path: linePath(values, center, y), dots: isolatedDots(values, center, y) }),
+        );
         if (model.comparison) {
-            comparison = { kind: 'line', path: linePath(model.comparison.values, center, y) };
+            const values = model.comparison.values;
+            comparison = { kind: 'line', path: linePath(values, center, y), dots: isolatedDots(values, center, y) };
         }
     }
     return {
