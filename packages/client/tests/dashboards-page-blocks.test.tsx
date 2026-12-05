@@ -125,6 +125,29 @@ it('opens a table row’s detail through the page, and keeps the open rows', asy
     expect(onOpen).toHaveBeenCalledWith('by_region', [expect.any(String)]);
 });
 
+it('draws bars side by side when the definition says stacked: false, stacked otherwise', () => {
+    const bars = (stacked: boolean | undefined) => {
+        const def = readDashboardDefinition({
+            ...salesDashboard,
+            blocks: { ...salesDashboard.blocks, by_month: { ...salesDashboard.blocks.by_month, stacked } },
+        })!;
+        const view = render({ def, run: salesRun });
+        const xs = [...block(view, 'by_month')!.querySelectorAll('svg[data-chart="bar"] path[data-series]')].map((r) =>
+            // A bar's left edge: the path's first x.
+            Number(/^M\s*(-?[\d.]+)/.exec(r.getAttribute('d') ?? '')?.[1]),
+        );
+        act(() => root?.unmount());
+        root = undefined;
+        return xs;
+    };
+    // Two series: stacked, each month's two bars share an x; side by side, they don't.
+    const stacked = bars(undefined);
+    expect(stacked.length).toBeGreaterThan(0);
+    expect(new Set(stacked).size).toBe(stacked.length / 2);
+    const apart = bars(false);
+    expect(new Set(apart).size).toBe(apart.length);
+});
+
 it('reads a time axis from the result’s time column when the named one isn’t there', () => {
     const renamed = {
         ...salesByMonth,

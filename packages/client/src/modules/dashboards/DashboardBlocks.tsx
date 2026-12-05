@@ -188,7 +188,7 @@ function OneBlock({
                         {...(block.bucket ? { bucket: block.bucket } : {})}
                         series={block.series}
                         {...(block.comparison ? { comparison: block.comparison } : {})}
-                        {...(block.type === 'bar' && block.stacked ? { stacked: true } : {})}
+                        {...(block.type === 'bar' && block.stacked !== undefined ? { stacked: block.stacked } : {})}
                         {...(state ? { state } : {})}
                     />
                 </div>
