@@ -13,6 +13,7 @@ import {
     SETTINGS_PATH,
     setAllPaused,
 } from '../../src/shell/account';
+import { en } from '../helpers/words';
 
 // Parity batch C (CB-402):
 // Home's ⋯ menu, the account sheet's links to the web's person menu, the Chats
@@ -32,6 +33,11 @@ describe('Home’s ⋯ menu', () => {
         expect(names('admin', false)).toEqual([REPORT_ISSUE, PAUSE_ALL]);
         // An older server may still send the retired `operator` role (CB-390): an admin.
         expect(names('operator' as never, true)).toEqual([REPORT_ISSUE, RESUME_ALL]);
+        expect([REPORT_ISSUE, PAUSE_ALL, RESUME_ALL].map(en)).toEqual([
+            'Report issue',
+            'Pause all socios',
+            'Resume all socios',
+        ]);
     });
 
     it('words Pause and Resume as the web’s header, and asks with the web’s paused line', () => {
@@ -40,11 +46,15 @@ describe('Home’s ⋯ menu', () => {
         const shell = JSON.parse(
             readFileSync(new URL('../../../../packages/i18n/locales/en-US/shell.json', import.meta.url), 'utf8'),
         ) as { header: Record<string, string>; 'paused-banner': string };
-        expect(shell.header.resume).toBe(RESUME_ALL);
-        expect(shell.header.pause).toBe(PAUSE_ALL);
+        // The phone says the web's own keys, so they are translated once.
+        expect(RESUME_ALL).toEqual({ key: 'shell:header.resume' });
+        expect(PAUSE_ALL).toEqual({ key: 'shell:header.pause' });
+        expect(shell.header.resume).toBe(en(RESUME_ALL));
+        expect(shell.header.pause).toBe(en(PAUSE_ALL));
         expect(header).toContain("t('shell:header.resume') : t('shell:header.pause')");
         expect(header).toContain("shell.mutate('/settings', 'PATCH', { paused: !paused })");
-        expect(PAUSE_QUESTION.cancel).toBe('Cancel');
+        expect(en(PAUSE_QUESTION.cancel)).toBe('Cancel');
+        expect(en(PAUSE_QUESTION.title)).toBe('Pause all socios?');
         expect(shell['paused-banner']).toContain('Active compute stops and scheduled tasks wait.');
     });
 
@@ -76,7 +86,7 @@ describe('Home’s ⋯ menu', () => {
         const parts = read('screens/home-parts.tsx');
         const menu = parts.slice(parts.indexOf('export function useHomeMenu'));
         expect(menu).toContain("navigation.navigate('FileIssue')");
-        expect(menu).toContain('Alert.alert(PAUSE_QUESTION.title, PAUSE_QUESTION.message');
+        expect(menu).toContain('Alert.alert(say(PAUSE_QUESTION.title), say(PAUSE_QUESTION.message)');
         expect(menu).toContain('setAllPaused(scope.fetch, paused)');
         expect(menu).toContain('scope.scheduler.poke()');
         // The system's pull-down from the bar button (CB-421): a UIMenu bar item, Material's popup on Android.
