@@ -508,15 +508,45 @@ export function galleryCover(
 /** How many cards a gallery's row holds: two on a phone, more on a wider screen. */
 export const galleryColumns = (width: number) => (width >= 900 ? 4 : width >= 600 ? 3 : 2);
 
+/** A gallery row's place in the grid, as laid out: its top and its height. */
+export interface RowBounds {
+    readonly y: number;
+    readonly height: number;
+}
+
+/**
+ * Where a gallery row is: as laid out (`measured`, each row's own bounds, rows differing with their
+ * titles and values), else, before its layout, after the nearest row above that was, the rest at
+ * `estimate` each, `gap` apart.
+ */
+export function galleryRowBounds(
+    row: number,
+    measured: ReadonlyMap<number, RowBounds>,
+    estimate: number,
+    gap: number,
+): RowBounds {
+    const known = measured.get(row);
+    if (known !== undefined) {
+        return known;
+    }
+    for (let above = row - 1; above >= 0; above -= 1) {
+        const base = measured.get(above);
+        if (base !== undefined) {
+            return { y: base.y + base.height + gap + (row - above - 1) * (estimate + gap), height: estimate };
+        }
+    }
+    return { y: row * (estimate + gap), height: estimate };
+}
+
 /**
  * Whether a gallery row is near the screen, so its covers are read: within a screen above the
- * part shown and two below it (rows of `rowHeight`, the grid's top taken as the content's, which
- * the screen's margin covers). Only rows the person scrolls toward read their covers, so a long
- * gallery never reads, nor holds in the cache, every page's pictures at once.
+ * part shown and two below it. Its bounds are the grid's (`galleryRowBounds`); the grid's own top in
+ * the screen's content, under a few lines, is inside that margin. Only rows the person scrolls
+ * toward read their covers, so a long gallery never reads, nor holds in the cache, every page's
+ * pictures at once.
  */
-export function galleryNear(row: number, rowHeight: number, scrollY: number, screenHeight: number): boolean {
-    const top = row * rowHeight;
-    return top + rowHeight >= scrollY - screenHeight && top <= scrollY + 2 * screenHeight;
+export function galleryNear(bounds: RowBounds, scrollY: number, screenHeight: number): boolean {
+    return bounds.y + bounds.height >= scrollY - screenHeight && bounds.y <= scrollY + 2 * screenHeight;
 }
 
 // ----- Calendar (opens on the day, switches to week, month and agenda) -----

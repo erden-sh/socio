@@ -29,6 +29,7 @@ import {
     galleryColumns,
     galleryCover,
     galleryNear,
+    galleryRowBounds,
     hourName,
     filterDraft,
     filterNode,
@@ -443,11 +444,36 @@ describe('what a calendar shows for its days (calendarShows)', () => {
 
 describe('the gallery', () => {
     it('reads covers only for the rows near the screen: one screen above, two below', () => {
-        // Rows 300 tall on an 800 screen.
-        const near = (row: number, scrollY: number) => galleryNear(row, 300, scrollY, 800);
-        expect([0, 1, 5, 6].map((row) => near(row, 0))).toEqual([true, true, true, false]);
-        // Scrolled to 3000: rows from 2200 to 4600 are near.
-        expect([6, 7, 15, 16].map((row) => near(row, 3000))).toEqual([false, true, true, false]);
+        // Rows of unequal heights, as laid out: the first 500 tall, the rest 400, 12 apart.
+        const measured = new Map<number, { y: number; height: number }>();
+        let y = 0;
+        for (let row = 0; row < 60; row += 1) {
+            const height = row === 0 ? 500 : 400;
+            measured.set(row, { y, height });
+            y += height + 12;
+        }
+        const near = (row: number, scrollY: number) =>
+            galleryNear(galleryRowBounds(row, measured, 300, 12), scrollY, 800);
+        // Row 40 is 16,580 to 16,980 (512 + 39 × 412): shown at 16,100, near from two screens before
+        // it (14,980) to a screen after it (17,780), where a first row's height for all would miss it.
+        expect(near(40, 16_100)).toBe(true);
+        expect(near(40, 15_000)).toBe(true);
+        expect(near(40, 14_900)).toBe(false);
+        expect(near(40, 17_700)).toBe(true);
+        expect(near(40, 17_800)).toBe(false);
+        // From the top: rows down to two screens (1,600) below.
+        expect([0, 3, 4].map((row) => near(row, 0))).toEqual([true, true, false]);
+    });
+
+    it('places a row not laid out yet after the nearest one that was, the rest estimated', () => {
+        const measured = new Map([
+            [0, { y: 0, height: 500 }],
+            [1, { y: 512, height: 380 }],
+        ]);
+        expect(galleryRowBounds(1, measured, 300, 12)).toEqual({ y: 512, height: 380 });
+        expect(galleryRowBounds(2, measured, 300, 12)).toEqual({ y: 904, height: 300 });
+        expect(galleryRowBounds(4, measured, 300, 12)).toEqual({ y: 904 + 2 * 312, height: 300 });
+        expect(galleryRowBounds(3, new Map(), 300, 12)).toEqual({ y: 936, height: 300 });
     });
 
     const page = GALLERY_FIXTURE.page;

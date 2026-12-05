@@ -31,9 +31,11 @@ import {
     type GalleryCover,
     galleryColumns,
     galleryNear,
+    galleryRowBounds,
     hourName,
     paletteTone,
     PHONE_CALENDAR_MODES,
+    type RowBounds,
     type RowCard,
     type TableView,
     timedBox,
@@ -256,9 +258,18 @@ export function GalleryGrid(props: {
 }) {
     const window = useWindowDimensions();
     const columns = galleryColumns(window.width);
-    // A row's height, measured from the first (cards differ little); until then, a cover and a few lines.
-    const [rowHeight, setRowHeight] = useState<number | null>(null);
-    const estimate = rowHeight ?? (window.width / columns) * 0.75 + 160;
+    // Each row's bounds as laid out (rows differ with their titles and values); before that, a
+    // cover and a few lines.
+    const [measured, setMeasured] = useState<ReadonlyMap<number, RowBounds>>(() => new Map());
+    const estimate = (window.width / columns) * 0.75 + 160;
+    const measure = (row: number, bounds: RowBounds) =>
+        setMeasured((was) => {
+            const known = was.get(row);
+            if (known !== undefined && known.y === bounds.y && known.height === bounds.height) {
+                return was;
+            }
+            return new Map(was).set(row, bounds);
+        });
     if (props.cards.length === 0) {
         return (
             <Text variant="subheadline" tone="muted" className="py-8 text-center" testID={`${props.testID}-empty`}>
@@ -275,11 +286,8 @@ export function GalleryGrid(props: {
                 <View
                     key={row[0]!.card.key}
                     className="flex-row gap-3"
-                    onLayout={
-                        index === 0
-                            ? (event: { nativeEvent: { layout: { height: number } } }) =>
-                                  setRowHeight(event.nativeEvent.layout.height + GALLERY_GAP)
-                            : undefined
+                    onLayout={(event: { nativeEvent: { layout: RowBounds } }) =>
+                        measure(index, event.nativeEvent.layout)
                     }
                 >
                     {row.map((entry) => (
@@ -288,7 +296,11 @@ export function GalleryGrid(props: {
                             entry={entry}
                             datasetId={props.datasetId}
                             live={props.live}
-                            near={galleryNear(index, estimate, props.scrollY, window.height)}
+                            near={galleryNear(
+                                galleryRowBounds(index, measured, estimate, GALLERY_GAP),
+                                props.scrollY,
+                                window.height,
+                            )}
                             onOpen={() => props.onOpen(entry.card.key)}
                             testID={`${props.testID}-row-${entry.card.key}`}
                         />

@@ -999,7 +999,8 @@ fake server and a real `cache.db` (`node:sqlite`):
   top, each covered by the cover field's first image (`galleryCover`, the web's choice) read through the
   dataset-files GET into the image cache (kind `dataset`, `useDatasetPicture`), else a placeholder (an
   empty field, a PDF, a file gone, a type the phone can't draw); a tap opens the row's sheet. Only rows
-  near the screen read their covers (`galleryNear`: a screen above, two below), and a shown picture the
+  near the screen read their covers (`galleryNear`: a screen above, two below, by each row's own
+  bounds as laid out, `galleryRowBounds`), and a shown picture the
   cache's bound evicts is never read again by itself until it leaves the screen and comes back
   (`pictureStep`, every kind's), so pictures past the bound never evict and read one another. Every
   other layout, and a rows or index read answered `400
