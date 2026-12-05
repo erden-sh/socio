@@ -529,6 +529,10 @@ it('gives a fresh database and a release-1 database the same schema, keeping its
         ['cost_backends', 0],
         ['cost_meter_readings', 0],
         ['cost_pools', 0],
+        // CB-452: dashboards, their saved versions and each person's state (dashboards 1).
+        ['dashboard_state', 0],
+        ['dashboard_versions', 0],
+        ['dashboards', 0],
         // Admins' data API tokens (data 17).
         ['data_api_tokens', 0],
         ['data_audit', 0],

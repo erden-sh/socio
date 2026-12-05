@@ -1,0 +1,424 @@
+/**
+ * Dashboards (CB-452, build step 12b): personal and Space dashboards,
+ * drafts and publishing, saves by version, the history and each
+ * person's remembered state. Definitions are the shared contract's
+ * (`@socio/shared/dashboards/definition`); this service decides who
+ * sees and changes them and checks every save against the sources'
+ * live fields, as the person saving.
+ *
+ * Who (decisions 4 and 9):
+ * - A personal dashboard is its owner's alone.
+ * - A dashboard in a Space is seen by everyone who reads the Space and
+ *   changed by its editors.
+ * - A draft is seen and changed only by the person it is for (whom an
+ *   agent made it for, else its owner), who publishes it.
+ * Seeing a dashboard never grants its data: each block runs as the
+ * viewer (12c).
+ */
+import { createHash, randomBytes } from 'node:crypto';
+
+import { DataError } from '@socio/foundation/dataspace/data-error';
+import {
+    DASHBOARD_ROUTE_CODES,
+    type CreateDashboardBody,
+    type DashboardListResponse,
+    type DashboardResponse,
+    type DashboardRouteCode,
+    type DashboardState,
+    type DashboardStateBody,
+    type DashboardSummary,
+    type DashboardValidation,
+    type DashboardVersionsResponse,
+    type UpdateDashboardBody,
+} from '@socio/shared/dashboards/api';
+import {
+    checkDashboardDefinition,
+    DASHBOARDS_SCHEMA,
+    checkSides,
+    readDashboardDefinition,
+    type DashboardDefinition,
+} from '@socio/shared/dashboards/definition';
+import { rememberedParams, resolveParams } from '@socio/shared/dashboards/params';
+import {
+    queryCombos,
+    resolveBlockQuery,
+    runSpecs,
+    uniqueProblems,
+    type SourceQuery,
+} from '@socio/shared/dashboards/resolve';
+import { specPath, type SpecProblem } from '@socio/shared/dataset-query/spec';
+
+import type { DataSpecsShape } from '../dataspace/contract.js';
+
+import type { DashboardRepository, StoredDashboard } from './domain/repositories.js';
+
+/** A refused request, answered as `{ error, code, … }` with `status`. */
+export class DashboardError extends Error {
+    constructor(
+        message: string,
+        readonly status: 400 | 403 | 404 | 409 | 413,
+        readonly code: DashboardRouteCode,
+        readonly extra: Record<string, unknown> = {},
+    ) {
+        super(message);
+    }
+}
+
+const notFound = () => new DashboardError('There is no such dashboard.', 404, DASHBOARD_ROUTE_CODES.notFound);
+const forbidden = (message: string) => new DashboardError(message, 403, DASHBOARD_ROUTE_CODES.forbidden);
+const invalid = (problems: SpecProblem[]) =>
+    new DashboardError('This dashboard has problems.', 400, DASHBOARD_ROUTE_CODES.invalid, { problems });
+
+/** The open rows kept per table block. */
+const OPEN_ROWS = 200;
+
+export interface DashboardsPorts {
+    repo: DashboardRepository;
+    /** The workspace's Spaces and who reads and edits them (`Spaces`). */
+    spaces: {
+        spaces(): ReadonlyArray<{ id: string }>;
+        readsSpace(userId: string, spaceId: string): boolean;
+        editsSpace(userId: string, spaceId: string): boolean;
+    };
+    /** Specs checked against live tables as a person (`DataSpecs`). */
+    specs: DataSpecsShape;
+    now?: () => number;
+}
+
+/** The person a dashboard is for while it is a draft. */
+const forWhom = (d: StoredDashboard) => d.createdFor ?? d.ownerUserId;
+
+export class Dashboards {
+    private now: () => number;
+
+    constructor(private ports: DashboardsPorts) {
+        this.now = ports.now ?? (() => Date.now());
+    }
+
+    // Access -------------------------------------------------------------------
+
+    sees(userId: string, d: StoredDashboard): boolean {
+        const space = d.spaceId;
+        if (d.status === 'draft') {
+            return userId === forWhom(d) && (space === null || this.ports.spaces.readsSpace(userId, space));
+        }
+        return space === null ? d.ownerUserId === userId : this.ports.spaces.readsSpace(userId, space);
+    }
+
+    edits(userId: string, d: StoredDashboard): boolean {
+        if (!this.sees(userId, d)) {
+            return false;
+        }
+        const space = d.spaceId;
+        if (d.status === 'draft') {
+            return userId === forWhom(d) && (space === null || this.ports.spaces.editsSpace(userId, space));
+        }
+        return space === null ? d.ownerUserId === userId : this.ports.spaces.editsSpace(userId, space);
+    }
+
+    private summary(userId: string, d: StoredDashboard): DashboardSummary {
+        const canEdit = this.edits(userId, d);
+        return {
+            id: d.id,
+            title: d.title,
+            spaceId: d.spaceId,
+            ownerUserId: d.ownerUserId,
+            status: d.status,
+            ...(d.createdFor ? { createdFor: d.createdFor } : {}),
+            version: d.version,
+            updatedAt: d.updatedAt,
+            canEdit,
+            canPublish: canEdit && d.status === 'draft',
+        };
+    }
+
+    /** A dashboard the person sees, else a 404 (a dashboard they can't see is one that isn't there). */
+    private async visible(userId: string, id: string) {
+        const d = await this.ports.repo.get(id);
+        if (!d || !this.sees(userId, d)) {
+            throw notFound();
+        }
+        return d;
+    }
+
+    private async editable(userId: string, id: string) {
+        const d = await this.visible(userId, id);
+        if (!this.edits(userId, d)) {
+            throw forbidden('You can see this dashboard but not change it.');
+        }
+        return d;
+    }
+
+    // Reads --------------------------------------------------------------------
+
+    /**
+     * `GET /dashboards`: every dashboard the person sees, by title. `space`
+     * narrows it: a Space's id for that Space's, `none` for their personal ones.
+     */
+    async list(userId: string, space?: string): Promise<DashboardListResponse> {
+        const readable = this.ports.spaces
+            .spaces()
+            .map((s) => s.id)
+            .filter((id) => this.ports.spaces.readsSpace(userId, id));
+        const rows = await this.ports.repo.candidates(
+            userId,
+            space === undefined || space === 'none' ? readable : readable.filter((id) => id === space),
+        );
+        const shown = rows.filter(
+            (d) =>
+                this.sees(userId, d) &&
+                (space === undefined || (space === 'none' ? d.spaceId === null : d.spaceId === space)),
+        );
+        return { schema: DASHBOARDS_SCHEMA, dashboards: shown.map((d) => this.summary(userId, d)) };
+    }
+
+    /**
+     * `GET /dashboards/:id`, with its validator: an ETag that changes with
+     * the version, the status, what the person may do and their state, so
+     * an unchanged dashboard answers 304.
+     */
+    async read(userId: string, id: string): Promise<{ answer: DashboardResponse; etag: string }> {
+        const d = await this.visible(userId, id);
+        const state = await this.ports.repo.state(id, userId);
+        const summary = this.summary(userId, d);
+        // The state by its content, not its time: two saves in one millisecond still differ.
+        const stateTag = state
+            ? createHash('sha256')
+                  .update(JSON.stringify([state.params, state.open]))
+                  .digest('base64url')
+                  .slice(0, 16)
+            : '-';
+        const etag = `W/"${[d.id, d.version, d.status, stateTag, Number(summary.canEdit)].join('.')}"`;
+        return {
+            answer: {
+                schema: DASHBOARDS_SCHEMA,
+                dashboard: { ...summary, definition: d.definition },
+                state: state ? { params: state.params, open: state.open } : null,
+            },
+            etag,
+        };
+    }
+
+    /** `GET /dashboards/:id/versions`: the saved versions, newest first. */
+    async versions(userId: string, id: string): Promise<DashboardVersionsResponse> {
+        await this.visible(userId, id);
+        return { schema: DASHBOARDS_SCHEMA, versions: await this.ports.repo.versions(id) };
+    }
+
+    // Checks -------------------------------------------------------------------
+
+    /** `POST /dashboards/validate`: a definition's problems, shape and live fields, for the person asking. */
+    validate(userId: string, input: unknown): DashboardValidation {
+        const problems = this.problems(userId, input);
+        return { ok: !problems.length, problems };
+    }
+
+    private problems(userId: string, input: unknown): SpecProblem[] {
+        const checked = checkDashboardDefinition(input);
+        return checked.ok ? this.liveProblems(userId, checked.definition) : checked.problems;
+    }
+
+    /**
+     * Every query a definition can run (each block's, each table's detail,
+     * each check side, for every value its switches can take) checked
+     * against its source's live table as `userId`: a field that doesn't
+     * exist, an operator its kind doesn't take, a source they can't read.
+     * Plugin sources aren't checked: this server doesn't read them yet, and
+     * their blocks answer `dashboards.source_unavailable` when run.
+     */
+    private liveProblems(userId: string, def: DashboardDefinition): SpecProblem[] {
+        const queries: Array<{ query: SourceQuery; path: Array<string | number>; own?: (path: string) => string }> = [];
+        for (const [name, block] of Object.entries(def.blocks)) {
+            if ('query' in block && 'source' in block.query) {
+                queries.push({ query: block.query as SourceQuery, path: ['blocks', name, 'query'] });
+            }
+            if (block.type === 'table' && block.detail) {
+                queries.push({ query: block.detail.query as SourceQuery, path: ['blocks', name, 'detail', 'query'] });
+            }
+        }
+        (def.checks ?? []).forEach((check, i) => queries.push(...checkSides(check, i)));
+
+        const problems: SpecProblem[] = [];
+        const unreadable = new Set<string>();
+        for (const { query, path, own = (p: string) => p } of queries) {
+            const source = Object.hasOwn(def.sources, query.source) ? def.sources[query.source] : undefined;
+            if (!source || !('dataset' in source)) {
+                continue;
+            }
+            const at = specPath(path);
+            // The shape check before this one reported too many combinations.
+            for (const values of queryCombos(def, query, path).combos) {
+                const resolved = resolveBlockQuery(def, query, values, undefined, path);
+                if (!resolved.ok) {
+                    problems.push(...resolved.problems);
+                    continue;
+                }
+                try {
+                    // A window with comparison windows runs as two specs: each is checked.
+                    for (const spec of runSpecs(resolved.spec)) {
+                        for (const p of this.ports.specs.validate(userId, { spec }).problems) {
+                            problems.push({ path: own(at + p.path.slice(1)), message: p.message });
+                        }
+                    }
+                } catch (error) {
+                    if (!(error instanceof DataError && error.status === 404)) {
+                        throw error;
+                    }
+                    if (!unreadable.has(`${at}`)) {
+                        unreadable.add(`${at}`);
+                        problems.push({
+                            path: own(`${at}.source`),
+                            message: `You can’t read the source "${query.source}", so this query can’t be checked.`,
+                        });
+                    }
+                }
+            }
+        }
+        return uniqueProblems(problems);
+    }
+
+    // Writes -------------------------------------------------------------------
+
+    /**
+     * `POST /dashboards`: a new draft for the person, personal or in a
+     * Space they edit, at version 1.
+     */
+    async create(userId: string, body: CreateDashboardBody): Promise<DashboardResponse> {
+        const spaceId = body.spaceId ?? null;
+        if (spaceId !== null && !this.ports.spaces.editsSpace(userId, spaceId)) {
+            throw forbidden('You can add dashboards only to a Space you edit.');
+        }
+        const checked = checkDashboardDefinition(body.definition);
+        if (!checked.ok) {
+            throw invalid(checked.problems);
+        }
+        const live = this.liveProblems(userId, checked.definition);
+        if (live.length) {
+            throw invalid(live);
+        }
+        const at = this.now();
+        const d: StoredDashboard = {
+            id: `db_${randomBytes(12).toString('base64url')}`,
+            ownerUserId: userId,
+            spaceId,
+            createdFor: null,
+            title: checked.definition.title,
+            definition: checked.definition,
+            version: 1,
+            status: 'draft',
+            createdAt: at,
+            updatedAt: at,
+            updatedBy: userId,
+            publishedAt: null,
+        };
+        await this.ports.repo.insert(d);
+        return (await this.read(userId, d.id)).answer;
+    }
+
+    /**
+     * `PUT /dashboards/:id`: saves the definition while it is still at
+     * `baseVersion`, else `409 dashboards.conflict` with the current one
+     * (no silent merge, no last write wins: decision 3).
+     */
+    async update(userId: string, id: string, body: UpdateDashboardBody): Promise<DashboardResponse> {
+        const d = await this.editable(userId, id);
+        const conflict = async (current: StoredDashboard) =>
+            new DashboardError(
+                'Someone saved this dashboard since you opened it. Keep yours, take theirs, or save yours as a new dashboard.',
+                409,
+                DASHBOARD_ROUTE_CODES.conflict,
+                { current: (await this.read(userId, current.id)).answer.dashboard },
+            );
+        if (d.version !== body.baseVersion) {
+            throw await conflict(d);
+        }
+        const problems = this.problems(userId, body.definition);
+        if (problems.length) {
+            throw invalid(problems);
+        }
+        const definition = checkDashboardDefinition(body.definition) as { ok: true; definition: DashboardDefinition };
+        const saved = await this.ports.repo.save(
+            id,
+            {
+                title: definition.definition.title,
+                definition: definition.definition,
+                updatedBy: userId,
+                updatedAt: this.now(),
+            },
+            body.baseVersion,
+        );
+        if (!saved) {
+            const now = await this.ports.repo.get(id);
+            if (!now) {
+                throw notFound();
+            }
+            throw await conflict(now);
+        }
+        return (await this.read(userId, id)).answer;
+    }
+
+    /** `POST /dashboards/:id/publish`: the person it is for makes a draft visible to the Space. */
+    async publish(userId: string, id: string): Promise<DashboardResponse> {
+        const d = await this.editable(userId, id);
+        if (d.status === 'draft' && !(await this.ports.repo.publish(id, userId, this.now()))) {
+            throw notFound();
+        }
+        return (await this.read(userId, id)).answer;
+    }
+
+    /** `DELETE /dashboards/:id`: soft, by someone who may change it. */
+    async remove(userId: string, id: string): Promise<{ ok: true }> {
+        await this.editable(userId, id);
+        if (!(await this.ports.repo.remove(id, userId, this.now()))) {
+            throw notFound();
+        }
+        return { ok: true };
+    }
+
+    /**
+     * `PUT /dashboards/:id/state`: the person's remembered parameters
+     * (those the definition keeps for the person, at values it takes) and
+     * each table block's open rows. What the body leaves out stays: a
+     * table it doesn't name keeps its rows, and an empty list closes them.
+     */
+    async saveState(userId: string, id: string, body: DashboardStateBody): Promise<DashboardState> {
+        const d = await this.visible(userId, id);
+        const def = readDashboardDefinition(d.definition);
+        if (!def) {
+            throw notFound();
+        }
+        const tables = new Set(
+            Object.entries(def.blocks)
+                .filter(([, block]) => block.type === 'table' && block.detail)
+                .map(([name]) => name),
+        );
+        const changed = Object.entries(body.open ?? {})
+            .filter(([name]) => tables.has(name))
+            .map(([name, keys]) => [name, [...new Set(keys)].slice(0, OPEN_ROWS)] as const);
+        /** The rows open before, per table the dashboard still has, with the body's tables replaced. */
+        const openAfter = (before: Record<string, string[]>) => {
+            const open = new Map(Object.entries(before).filter(([name]) => tables.has(name)));
+            for (const [name, keys] of changed) {
+                if (keys.length) {
+                    open.set(name, keys);
+                } else {
+                    open.delete(name);
+                }
+            }
+            return Object.fromEntries(open);
+        };
+        // Merged with the state before inside the write, so a person's
+        // concurrent saves (open rows here, a parameter there) don't undo each other.
+        return this.ports.repo.updateState(
+            id,
+            userId,
+            (before) => ({
+                params: body.params
+                    ? rememberedParams(def, resolveParams(def, before?.params, body.params))
+                    : (before?.params ?? {}),
+                open: openAfter(before?.open ?? {}),
+            }),
+            this.now(),
+        );
+    }
+}

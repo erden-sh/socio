@@ -267,6 +267,10 @@
         "label": "Errors · Reactions and queued messages",
         "where": "Error messages in a chat when the person reacts to a message, pins one or queues and steers messages while a socio works."
     },
+    "errors.dashboards": {
+        "label": "Errors · Dashboards",
+        "where": "Error messages on dashboards: opening, saving, publishing and deleting them."
+    },
     "errors.dataspace": {
         "label": "Errors · Data",
         "where": "Error messages on the Data pages: datasets, tables, fields, rows, views, imports, shared areas and retention, and what socios and apps do with them."

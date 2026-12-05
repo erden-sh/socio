@@ -320,20 +320,20 @@ function windowListParams(node: unknown, out = new Set<string>()): Set<string> {
 }
 
 /**
- * A block query's problems for every value its parameters with a fixed
- * set of values (choices, windows with choices) can take (the other parameters at their defaults),
- * so a viewer's choice can never make a query the save didn't check: a
- * window picked twice in one list, for example. Only shape problems: the server
- * adds those against the sources' live fields.
+ * The parameter values that make every query a block query can run:
+ * each value of each parameter it reads that has a fixed set of values
+ * (a choice, a window with choices), the other parameters at their
+ * defaults. `tooMany` when that is more than `SWITCH_COMBINATIONS`;
+ * `problems` for a list's window parameter without choices, whose values
+ * can't all be checked.
  */
-export function blockQueryProblems(
-    def: Pick<DashboardDefinition, 'sources' | 'parameters' | 'timeZone'>,
+export function queryCombos(
+    def: Pick<DashboardDefinition, 'parameters'>,
     query: SourceQuery,
-    path: Path,
-): SpecProblem[] {
+    path: Path = [],
+): { combos: ParamValues[]; problems: SpecProblem[]; tooMany: boolean } {
     const params = new Map([...(def.parameters ?? [])].reverse().map((p) => [p.name, p]));
-    let combos: ParamValues[] = [defaultParams(def)];
-    const listProblems: SpecProblem[] = [];
+    const problems: SpecProblem[] = [];
     const varied: Array<[string, ParamValue[]]> = [];
     // Every parameter with a fixed set of values: each value a viewer may pick is checked.
     for (const name of usedParams(query)) {
@@ -348,40 +348,63 @@ export function blockQueryProblems(
         const param = params.get(name);
         if (param && param.kind !== 'choice' && !(param.kind === 'window' && param.choices)) {
             // Any window could repeat another in the list: only a fixed set can be checked.
-            listProblems.push({
+            problems.push({
                 path: specPath([...path, 'windows']),
                 message: `In a list of windows, "${name}" needs choices, so each one can be checked.`,
             });
         }
     }
+    let combos: ParamValues[] = [defaultParams(def)];
     for (const [name, choices] of varied) {
         combos = combos.flatMap((values) => choices.map((c) => ({ ...values, [name]: c })));
         if (combos.length > SWITCH_COMBINATIONS) {
-            return [
-                {
-                    path: specPath(path),
-                    message: `Its parameters make more than ${SWITCH_COMBINATIONS} queries; use fewer.`,
-                },
-            ];
+            return { combos: [], problems, tooMany: true };
         }
     }
+    return { combos, problems, tooMany: false };
+}
+
+/** Problems without repeats, in the order first met. */
+export function uniqueProblems(problems: Iterable<SpecProblem>): SpecProblem[] {
     const seen = new Set<string>();
-    const problems: SpecProblem[] = [...listProblems];
-    for (const values of combos) {
-        const resolved = resolveBlockQuery(def, query, values, undefined, path);
-        for (const p of resolved.ok ? windowRepeats(resolved.spec, path) : resolved.problems) {
-            const key = `${p.path}\n${p.message}`;
-            if (!seen.has(key)) {
-                seen.add(key);
-                problems.push(p);
-            }
-        }
+    return [...problems].filter((p) => {
+        const key = `${p.path}\n${p.message}`;
+        return seen.has(key) ? false : (seen.add(key), true);
+    });
+}
+
+/**
+ * A block query's problems for every value its parameters with a fixed
+ * set of values (choices, windows with choices) can take (`queryCombos`), so a viewer's choice can
+ * never make a query the save didn't check: a window picked twice in one
+ * list, for example. Only shape problems: the server adds those against
+ * the sources' live fields.
+ */
+export function blockQueryProblems(
+    def: Pick<DashboardDefinition, 'sources' | 'parameters' | 'timeZone'>,
+    query: SourceQuery,
+    path: Path,
+): SpecProblem[] {
+    const { combos, problems, tooMany } = queryCombos(def, query, path);
+    if (tooMany) {
+        return [
+            {
+                path: specPath(path),
+                message: `Its parameters make more than ${SWITCH_COMBINATIONS} queries; use fewer.`,
+            },
+        ];
     }
-    return problems;
+    return uniqueProblems([
+        ...problems,
+        ...combos.flatMap((values) => {
+            const resolved = resolveBlockQuery(def, query, values, undefined, path);
+            return resolved.ok ? windowRepeats(resolved.spec, path) : resolved.problems;
+        }),
+    ]);
 }
 
 /** A check's side as a block query: one measure, named `value`, or `rows` and `unmatched` for a count. */
-export function checkQuery(check: DashboardCheck, side: 'left' | 'right' | 'count'): BlockQuery & { source: string } {
+export function checkQuery(check: DashboardCheck, side: 'left' | 'right' | 'count'): SourceQuery {
     if ('compare' in check) {
         const s = check.compare[side === 'count' ? 'left' : side];
         return {

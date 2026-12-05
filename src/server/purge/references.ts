@@ -447,6 +447,15 @@ export const REFERENCES: Reference[] = [
     owns('data_view_drafts', 'userId', 'users'),
     owns('data_view_recent', 'datasetId', 'datasets'),
     owns('data_view_recent', 'userId', 'users'),
+    // Dashboards (CB-452) go with their Space; a person's own dashboards
+    // and drafts go with them; published Space dashboards stay, naming who
+    // made and last saved them. Each person's state goes with them.
+    owns('dashboards', 'spaceId', 'spaces'),
+    owns('dashboards', 'ownerUserId', 'users', "spaceId IS NULL OR status='draft'"),
+    history('dashboards', 'updatedBy', 'users'),
+    history('dashboards', 'deletedBy', 'users'),
+    history('dashboard_versions', 'savedBy', 'users'),
+    owns('dashboard_state', 'userId', 'users'),
     // A dataset's attachment namespace (CB-451) goes with its dataset; who
     // uploaded each file is history (the file itself is its owner's).
     owns('data_dataset_files', 'datasetId', 'datasets'),
@@ -561,6 +570,8 @@ export const NESTED: Nested[] = [
     { table: 'workspace_secret_flags', column: 'secretId', parent: 'workspace_secrets', key: 'id' },
     { table: 'data_view_drafts', column: 'viewId', parent: 'data_views', key: 'id' },
     { table: 'data_view_recent', column: 'viewId', parent: 'data_views', key: 'id' },
+    { table: 'dashboard_versions', column: 'dashboardId', parent: 'dashboards', key: 'id' },
+    { table: 'dashboard_state', column: 'dashboardId', parent: 'dashboards', key: 'id' },
     { table: 'coding_runs', column: 'sessionId', parent: 'coding_sessions', key: 'id' },
     { table: 'coding_denials', column: 'sessionId', parent: 'coding_sessions', key: 'id' },
     { table: 'coding_thread_events', column: 'sessionId', parent: 'coding_sessions', key: 'id' },
