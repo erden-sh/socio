@@ -96,10 +96,21 @@ async function leasePort(port: number): Promise<(() => Promise<void>) | undefine
     return ok ? () => new Promise<void>((resolve) => lease.close(() => resolve())) : undefined;
 }
 
-/** A free port in the apps' range (3000 to 3999), leased to this process until the test's cleanup. */
+/**
+ * Ports in the apps' range that fetch refuses to connect to ("bad port", the
+ * Fetch standard's blocked ports): 3659 is the only one from 3000 to 3999.
+ * The app would listen on it fine, but every `get` here would fail at once,
+ * so `up` waited its full 30 s for an app that was answering all along.
+ */
+const FETCH_BLOCKED_PORTS = new Set([3659]);
+
+/** A free port in the apps' range (3000 to 3999) that fetch can reach, leased to this process until the test's cleanup. */
 async function freePort() {
     for (let i = 0; i < 50; i++) {
         const port = 3000 + Math.floor(Math.random() * 1000);
+        if (FETCH_BLOCKED_PORTS.has(port)) {
+            continue;
+        }
         const release = await leasePort(port);
         if (!release) {
             continue;
@@ -264,14 +275,21 @@ async function fixture() {
         }
     };
     // Starting the app is real work, a new Node process: it answers within
-    // 0.1 to 0.4 s even on a busy host, but on a loaded CI runner one didn't
-    // within 15 s (#123's first CI run). So it gets the 30 s the platform
-    // gives an app itself (`upWaitMs`), well inside the tests' 45 s; a
-    // process that is gone fails at once instead of waiting. Either way the
-    // error says what its process was doing, and its log says why (EADDRINUSE, say).
-    const up = () =>
-        until(
-            () => get().catch(() => null),
+    // 0.1 to 0.4 s even on a busy host. It gets the 30 s the platform gives an
+    // app itself (`upWaitMs`), well inside the tests' 45 s; a process that is
+    // gone fails at once instead of waiting. Either way the error says what
+    // its process was doing, why its last request failed (fetch's "bad port",
+    // say), and its log says why it didn't listen (EADDRINUSE, say).
+    let refused = '';
+    const up = () => {
+        refused = '';
+        return until(
+            () =>
+                get().catch((error: Error) => {
+                    const cause = (error as { cause?: { message?: string } }).cause?.message;
+                    refused = cause ? `${error.message} (${cause})` : error.message;
+                    return null;
+                }),
             (value) => {
                 const now = pid();
                 if (!value && now && !alive(now)) {
@@ -284,8 +302,11 @@ async function fixture() {
             const output = existsSync(join(home, '.socio/apps/tracker.log')) ? log() : '(no log)';
             const now = pid();
             const holder = now ? `its process ${now} (${state(now)})` : 'no process';
-            throw new Error(`${error.message}; ${holder}; the app's log: ${output}`);
+            throw new Error(
+                `${error.message}; ${holder}; its last request: ${refused || 'none failed'}; the app's log: ${output}`,
+            );
         });
+    };
     return { platform, register, get, up, port, home, runs, notices, log, spaceId: home0 };
 }
 
