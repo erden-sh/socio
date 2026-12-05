@@ -1,0 +1,163 @@
+import {
+    CircleAlert,
+    CircleCheck,
+    CircleHelp,
+    CircleX,
+    Clock,
+    Info,
+    LockKeyhole,
+    TriangleAlert,
+    type LucideIcon,
+} from 'lucide-react';
+import { useId, type ReactNode } from 'react';
+
+import { useTranslation } from '@socio/i18n/react';
+
+import { useInlinedOrOnDemand } from '@/i18n/on-demand';
+
+import './blocks.css';
+
+/** The words every block uses: loaded on demand where a page doesn't inline them. */
+export const BLOCK_NAMESPACES = ['blocks', 'charts'] as const;
+
+/** Whether the blocks' words are in; a block renders nothing until they are. */
+export const useBlockWords = () => useInlinedOrOnDemand(BLOCK_NAMESPACES);
+
+/**
+ * A block that has no figures to show: still loading, its query failed,
+ * the viewer can't read its source, or the answer is empty.
+ */
+export type BlockStatus =
+    | { status: 'loading' }
+    | { status: 'error'; message?: string; onRetry?: () => void }
+    | { status: 'no-access'; source: string; hint?: string }
+    | { status: 'empty'; message?: string };
+
+/** A small pill with an icon and a word: a state is never color alone. */
+export type MarkTone = 'partial' | 'warning' | 'failed' | 'passed' | 'unknown';
+
+const MARK_ICONS: Record<MarkTone, LucideIcon> = {
+    partial: Clock,
+    warning: TriangleAlert,
+    failed: CircleX,
+    passed: CircleCheck,
+    unknown: CircleHelp,
+};
+
+export function Mark({ tone, children }: { tone: MarkTone; children: ReactNode }) {
+    const Icon = MARK_ICONS[tone];
+    return (
+        <span className="block-mark" data-tone={tone}>
+            <Icon aria-hidden="true" />
+            {children}
+        </span>
+    );
+}
+
+/**
+ * A block's card: its title, a one-line description, actions on the right
+ * (the Chart/Table switch), the body, and an optional footer line. While
+ * `state` is set, the body is that state instead of `children`.
+ */
+export function BlockCard({
+    title,
+    description,
+    actions,
+    state,
+    footer,
+    id,
+    children,
+}: {
+    title: string;
+    description?: string;
+    actions?: ReactNode;
+    state?: BlockStatus;
+    footer?: ReactNode;
+    id?: string;
+    children?: ReactNode;
+}) {
+    const generated = useId();
+    // From the block's id when it has one; never from its title, which needn't be unique or Latin.
+    const headingId = `${id ?? generated}-title`;
+    return (
+        <section
+            className="data-block"
+            id={id}
+            aria-labelledby={headingId}
+            aria-busy={state?.status === 'loading' || undefined}
+        >
+            <header>
+                <div>
+                    <h3 id={headingId}>{title}</h3>
+                    {description && <p className="block-description">{description}</p>}
+                </div>
+                {actions && !state && <div className="block-actions">{actions}</div>}
+            </header>
+            <div className="block-body">{state ? <BlockState state={state} /> : children}</div>
+            {footer && !state && <footer>{footer}</footer>}
+        </section>
+    );
+}
+
+/** A block's body when it has no figures: one plain sentence, and a way to try again. */
+export function BlockState({ state, compact = false }: { state: BlockStatus; compact?: boolean }) {
+    const { t } = useTranslation(['blocks']);
+    switch (state.status) {
+        case 'loading':
+            return (
+                <div className="block-loading" data-compact={compact || undefined}>
+                    <span className="sr-only">{t('blocks:state.loading')}</span>
+                    <i />
+                    <i />
+                    <i />
+                </div>
+            );
+        case 'error':
+            return (
+                <div className="block-state" data-state="error" role="alert">
+                    <p>
+                        <CircleAlert aria-hidden="true" />
+                        {t('blocks:state.error', { context: compact ? 'figure' : undefined })}
+                    </p>
+                    <p className="block-state-detail">
+                        {state.onRetry && (
+                            <button type="button" className="block-link" onClick={state.onRetry}>
+                                {t('blocks:state.retry')}
+                            </button>
+                        )}
+                        {state.onRetry && state.message ? ' · ' : ''}
+                        {state.message}
+                    </p>
+                </div>
+            );
+        case 'no-access':
+            return (
+                <div className="block-state" data-state="no-access">
+                    <p>
+                        <LockKeyhole aria-hidden="true" />
+                        {t('blocks:state.no-access', { source: state.source })}
+                    </p>
+                    {state.hint && <p className="block-state-detail">{state.hint}</p>}
+                </div>
+            );
+        case 'empty':
+            return (
+                <div className="block-state" data-state="empty">
+                    <p>
+                        <Info aria-hidden="true" />
+                        {state.message ?? t('blocks:state.empty')}
+                    </p>
+                </div>
+            );
+    }
+}
+
+/** A cut-short answer's note: totals still count every row. */
+export function TruncatedNote({ shown }: { shown: number }) {
+    const { t } = useTranslation(['blocks']);
+    return (
+        <p className="block-note" data-slot="block-truncated">
+            {t('blocks:state.truncated', { count: shown })}
+        </p>
+    );
+}

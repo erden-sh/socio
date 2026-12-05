@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 
 import { useTranslation } from '@socio/i18n/react';
+import { SeriesChart } from '@socio/plugin-ui/blocks';
 import {
     OPS_TILE_UP_IS_GOOD,
     opsSearch,
@@ -12,7 +13,6 @@ import {
     type OpsTurnRow,
 } from '@socio/shared/operations/operations';
 
-import { SeriesChart } from '../../components/charts/SeriesChart';
 import { InfiniteList } from '../../components/infinite-list/InfiniteList';
 import { useCursorList } from '../../components/infinite-list/use-cursor-list';
 

@@ -172,7 +172,7 @@ describe('socio/no-literal-text', () => {
         expect(folders).toContain('packages/client/src/modules/telegram/**');
         expect(folders).toContain('packages/client/src/modules/voice/**');
         expect(folders).toContain('packages/client/src/components/confirm-delete.tsx');
-        expect(folders).toContain('packages/client/src/components/charts/SeriesChart.tsx');
+        expect(folders).toContain('packages/plugin-ui/src/blocks/**');
         expect(folders).toContain('packages/client/src/components/infinite-list/InfiniteList.tsx');
         expect(folders).toContain('packages/client/src/modules/whats-new/**');
         expect(folders).toContain('packages/client/src/modules/dots/**');

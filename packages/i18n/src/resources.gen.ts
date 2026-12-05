@@ -1708,6 +1708,35 @@ export interface EnglishResources {
         send: 'Send to socio';
         'send-named': 'Send to {{name}}';
     };
+    blocks: {
+        state: {
+            loading: 'Loading…';
+            error: 'Couldn’t load this block';
+            error_figure: 'Couldn’t load this figure';
+            retry: 'Try again';
+            'no-access': 'You don’t have access to {{source}}';
+            empty: 'Nothing to show for this period';
+            truncated_one: 'Showing the first {{count, number}} row. Totals count every row.';
+            truncated_other: 'Showing the first {{count, number}} rows. Totals count every row.';
+        };
+        mark: {
+            partial: 'Partial';
+            unverified: 'Unverified';
+        };
+        chart: {
+            total: 'Total';
+            versus: '{{change}} vs {{label}}';
+            compared: 'Gray marks are {{label}}.';
+            'show-as': 'Show as';
+            view: 'Chart';
+            view_chart: 'Chart';
+            view_table: 'Table';
+            legend: 'Legend';
+            partial: '* {{label}} is partial';
+            'partial-days_one': '* {{label}} is partial ({{done, number}} of {{count, number}} day)';
+            'partial-days_other': '* {{label}} is partial ({{done, number}} of {{count, number}} days)';
+        };
+    };
     charts: {
         described: '{{label}}: {{summary}}';
         summary_one: 'Chart of {{y}} by {{x}}, {{count, number}} point, from {{min}} to {{max}}.';
@@ -1725,6 +1754,12 @@ export interface EnglishResources {
         bucket_week: 'week';
         bucket_month: 'month';
         'no-value': 'No value';
+        view: {
+            'no-x': 'The query has no column “{{column}}” for the chart’s x axis. It returns {{columns}}.';
+            'no-y': 'The query has no column “{{column}}” for the chart’s values. It returns {{columns}}.';
+            'no-numbers': 'The query has no column of numbers to chart. It returns {{columns}}.';
+            'not-numbers': 'Column “{{column}}” has no numbers to chart.';
+        };
     };
     chat: {
         copy: {

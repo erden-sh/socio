@@ -3,5 +3,9 @@
     "summary": "A chart's description for screen readers, after its name. {{y}} names the values (\"turns\", \"US dollars\"), {{x}} the x axis (a time unit such as \"day\", or a column's name), {{count}} how many points it has, and {{min}} and {{max}} the lowest and highest values, already formatted. The _bar and _line forms say what kind of chart it is.",
     "empty": "A chart's description for screen readers when it has no values. {{y}} names the values, {{x}} the x axis (a time unit such as \"day\", or a column's name). The _bar and _line forms say what kind of chart it is.",
     "bucket": "The x axis of a chart over time, as one time unit, lowercase, inside the chart's description (\"Bar chart of turns by day\"). The base form is used when the unit is unknown; the _hour, _day, _week and _month forms name each unit.",
-    "no-value": "In a chart's readout, when the pointer or arrow keys are on a point that has no value (a gap)."
+    "no-value": "In a chart's readout, when the pointer or arrow keys are on a point that has no value (a gap).",
+    "view.no-x": "Error in place of a page's dataset chart when the column chosen for its x axis isn't in the query's answer. {{column}} is that column's name and {{columns}} the answer's columns, comma-separated (data, not translated).",
+    "view.no-y": "Error in place of a page's dataset chart when the column chosen for its values isn't in the query's answer. {{column}} is that column's name and {{columns}} the answer's columns (data).",
+    "view.no-numbers": "Error in place of a page's dataset chart when no column of the answer holds numbers. {{columns}} lists the answer's columns (data).",
+    "view.not-numbers": "Error in place of a page's dataset chart when the column chosen for its values holds no numbers. {{column}} is its name (data)."
 }

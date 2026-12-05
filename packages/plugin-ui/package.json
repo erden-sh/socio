@@ -3,17 +3,19 @@
     "version": "0.0.0",
     "private": true,
     "type": "module",
-    "description": "Shared UI for Socio plugin apps: calendar, editor shell, preview frame, catalog cards, page shell, and the iframe bridge.",
+    "description": "Shared UI for Socio plugin apps: calendar, editor shell, preview frame, catalog cards, page shell, the iframe bridge, and data blocks (charts).",
     "scripts": {
         "typecheck": "pnpm -w exec tsc -p packages/plugin-ui/tsconfig.json --noEmit",
         "lint": "pnpm -w exec oxlint packages/plugin-ui"
     },
     "exports": {
         ".": "./src/index.ts",
+        "./blocks": "./src/blocks/index.ts",
         "./plugin.css": "./src/plugin.css",
         "./preview.css": "./src/preview.css"
     },
     "dependencies": {
+        "@socio/i18n": "workspace:*",
         "@socio/shared": "workspace:*"
     },
     "peerDependencies": {

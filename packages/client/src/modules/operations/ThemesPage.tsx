@@ -3,11 +3,11 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 
 import { Trans, useTranslation } from '@socio/i18n/react';
+import { SeriesChart } from '@socio/plugin-ui/blocks';
 import type { ClassifyUseView, SessionLabelRow } from '@socio/shared/classify';
 import { formatNumber } from '@socio/shared/locale';
 import { intentName, type OpsThemeRow, type OpsThemes } from '@socio/shared/operations/operations-themes';
 
-import { SeriesChart } from '../../components/charts/SeriesChart';
 import { InfiniteList } from '../../components/infinite-list/InfiniteList';
 import { useCursorList } from '../../components/infinite-list/use-cursor-list';
 import { api } from '../../lib/api';

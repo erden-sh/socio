@@ -1,0 +1,244 @@
+/*
+ * Dashboard blocks (CB-452): Socio cards with a 14px title and a gray
+ * description; the data is the only colorful thing. Status colors are the
+ * --status-* tokens (globals.css), apart from the series' --chart-*.
+ */
+.data-block {
+    min-width: 0;
+    border: 1px solid var(--border);
+    border-radius: calc(var(--radius) + 4px);
+    background: var(--card);
+    color: var(--card-foreground);
+    font-size: 13px;
+    line-height: 1.45;
+    font-variant-numeric: tabular-nums;
+}
+.data-block > header {
+    display: flex;
+    gap: 12px;
+    align-items: flex-start;
+    justify-content: space-between;
+    padding: 16px 20px 0;
+}
+.data-block h3 {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 600;
+}
+.data-block .block-description {
+    margin: 2px 0 0;
+    color: var(--muted-foreground);
+    font-size: 12.5px;
+}
+.data-block .block-body {
+    padding: 14px 20px 18px;
+}
+.data-block > footer {
+    padding: 10px 20px;
+    border-top: 1px solid var(--border);
+    color: var(--muted-foreground);
+    font-size: 12px;
+}
+.data-block :focus-visible,
+.data-blocks :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+}
+
+/* States: one plain sentence, an icon, never color alone. */
+.block-state p {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    margin: 0;
+    color: var(--muted-foreground);
+    font-size: 14px;
+}
+.block-state svg {
+    width: 16px;
+    height: 16px;
+    flex: none;
+}
+.block-state[data-state='error'] svg {
+    color: var(--status-failed);
+}
+.block-state .block-state-detail {
+    display: block;
+    margin-top: 4px;
+    font-size: 12.5px;
+}
+.block-link {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--foreground);
+    font: inherit;
+    text-decoration: underline;
+    cursor: pointer;
+}
+.block-loading {
+    display: grid;
+    gap: 8px;
+}
+.block-loading i {
+    display: block;
+    height: 12px;
+    border-radius: 4px;
+    background: var(--muted);
+}
+.block-loading i:nth-child(2) {
+    width: 60%;
+    height: 28px;
+}
+.block-loading i:nth-child(3) {
+    width: 80%;
+}
+@media (prefers-reduced-motion: no-preference) {
+    .block-loading i {
+        animation: block-pulse 1.4s ease-in-out infinite;
+    }
+}
+@keyframes block-pulse {
+    50% {
+        opacity: 0.5;
+    }
+}
+.block-note {
+    margin: 10px 0 0;
+    color: var(--muted-foreground);
+    font-size: 12px;
+}
+
+/* A state's pill: icon and word. */
+.block-mark {
+    display: inline-flex;
+    gap: 4px;
+    align-items: center;
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 500;
+    line-height: 1.5;
+    white-space: nowrap;
+    background: var(--muted);
+    color: var(--muted-foreground);
+}
+.block-mark svg {
+    width: 12px;
+    height: 12px;
+}
+.block-mark[data-tone='warning'] {
+    background: var(--status-warning-tint);
+    color: var(--status-warning);
+}
+.block-mark[data-tone='failed'] {
+    background: var(--status-failed-tint);
+    color: var(--status-failed);
+}
+.block-mark[data-tone='passed'] {
+    background: var(--status-passed-tint);
+    color: var(--status-passed);
+}
+
+/* Charts: legend, partial note, the Chart/Table switch */
+.block-switch {
+    display: inline-flex;
+    padding: 2px;
+    border-radius: calc(var(--radius) - 2px);
+    background: var(--muted);
+}
+.block-switch button {
+    height: 28px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--muted-foreground);
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+}
+.block-switch button[aria-pressed='true'] {
+    background: var(--card);
+    color: var(--foreground);
+    font-weight: 500;
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
+}
+.chart-tools {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 10px;
+}
+.chart-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 16px;
+    margin: 0;
+    padding: 0;
+    font-size: 12.5px;
+    list-style: none;
+}
+.chart-legend li {
+    display: inline-flex;
+    gap: 6px;
+    align-items: center;
+}
+.chart-partial-note {
+    margin: 0;
+    color: var(--muted-foreground);
+    font-size: 12px;
+}
+
+/* Tables */
+.block-scroll {
+    overflow-x: auto;
+}
+.block-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+}
+.block-table th,
+.block-table td {
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--border);
+    text-align: left;
+    white-space: nowrap;
+}
+.block-table tbody th {
+    font-weight: 400;
+}
+.block-table thead th {
+    color: var(--muted-foreground);
+    font-size: 12px;
+    font-weight: 500;
+}
+.block-table [data-numeric] {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+.block-table th:first-child,
+.block-table td:first-child {
+    position: sticky;
+    left: 0;
+    background: var(--card);
+}
+.block-table tr[data-total] > * {
+    border-top: 1px solid var(--foreground);
+    border-bottom: 0;
+    font-weight: 600;
+}
+.block-table tr[data-excluded] > * {
+    border-bottom: 0;
+    color: var(--muted-foreground);
+    font-size: 12.5px;
+    font-weight: 400;
+}
+.block-table .row-label {
+    display: inline-flex;
+    gap: 6px;
+    align-items: center;
+}

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 
 import { useTranslation } from '@socio/i18n/react';
+import { SeriesChart } from '@socio/plugin-ui/blocks';
 import type { SharedAreaView } from '@socio/shared/data-types';
 import { formatNumber } from '@socio/shared/locale';
 import { opsSearch } from '@socio/shared/operations/operations';
@@ -16,7 +17,6 @@ import {
     type OpsStorageView,
 } from '@socio/shared/operations/operations-knowledge';
 
-import { SeriesChart } from '../../components/charts/SeriesChart';
 import { InfiniteList } from '../../components/infinite-list/InfiniteList';
 import { useCursorList } from '../../components/infinite-list/use-cursor-list';
 import { onDemand } from '../../i18n/on-demand';

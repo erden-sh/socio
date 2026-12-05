@@ -3,6 +3,7 @@ import { useRef, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
 
 import { useTranslation } from '@socio/i18n/react';
+import { SeriesChart } from '@socio/plugin-ui/blocks';
 import { FAILURE_CATEGORIES, type FailureCategory } from '@socio/shared/failure-taxonomy';
 import { formatNumber, numberFormat } from '@socio/shared/locale';
 import { opsSearch } from '@socio/shared/operations/operations';
@@ -18,7 +19,6 @@ import {
     type ReliabilityDimension,
 } from '@socio/shared/operations/operations-reliability';
 
-import { SeriesChart } from '../../components/charts/SeriesChart';
 import { InfiniteList } from '../../components/infinite-list/InfiniteList';
 import { useCursorList } from '../../components/infinite-list/use-cursor-list';
 import { onDemand } from '../../i18n/on-demand';

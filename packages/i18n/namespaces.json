@@ -59,9 +59,13 @@
         "label": "Ask a socio · Panel",
         "where": "The Ask a socio button in the header on every screen and the side panel it opens: what the screen is about, which socio to ask, and the box for the first question."
     },
+    "blocks": {
+        "label": "Dashboards · Blocks",
+        "where": "The parts of a dashboard that show figures: bar and line charts with their tooltip, legend and Chart/Table switch, and what a block shows while it loads, fails, is empty or is cut short."
+    },
     "charts": {
         "label": "Charts · Descriptions",
-        "where": "The words a bar or line chart adds itself, on the Operations dashboard, a page's dataset view and a chat's charts: the description screen readers hear, the time unit of its axis, and the readout of a point with no value."
+        "where": "The words a bar or line chart adds itself, on the Operations dashboard, a page's dataset view and a chat's charts: the description screen readers hear, the time unit of its axis, the readout of a point with no value, and why a page's dataset chart can't draw."
     },
     "chat": {
         "label": "Chat · Conversation",

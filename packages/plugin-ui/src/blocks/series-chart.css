@@ -1,0 +1,185 @@
+/*
+ * The plain-SVG series chart (SeriesChart.tsx): dataset views (D5), chats,
+ * the Operations dashboard and dashboard blocks. Light and dark come from
+ * the tokens.
+ */
+.series-chart {
+    position: relative;
+}
+.series-chart svg {
+    display: block;
+    overflow: visible;
+}
+.series-chart .grid line {
+    stroke: var(--border);
+    stroke-width: 1;
+}
+.series-chart .baseline {
+    stroke: var(--muted-foreground);
+    stroke-width: 1;
+}
+.series-chart text {
+    fill: var(--muted-foreground);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+}
+.series-chart .marks path:not(.line) {
+    fill: var(--chart-1);
+}
+.series-chart .marks path[data-active] {
+    opacity: 0.8;
+}
+.series-chart .line {
+    fill: none;
+    stroke: var(--chart-1);
+    stroke-width: 2;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+}
+.series-chart circle {
+    fill: var(--chart-1);
+    stroke: var(--card);
+    stroke-width: 2;
+}
+.series-chart .crosshair {
+    stroke: var(--muted-foreground);
+    stroke-width: 1;
+}
+.series-chart-tooltip {
+    position: absolute;
+    transform: translate(-50%, calc(-100% - 10px));
+    display: grid;
+    padding: 4px 8px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--popover);
+    color: var(--popover-foreground);
+    font-size: 12px;
+    line-height: 1.4;
+    white-space: nowrap;
+    pointer-events: none;
+    box-shadow: 0 2px 8px rgb(0 0 0 / 0.08);
+}
+.series-chart-tooltip span {
+    color: var(--muted-foreground);
+}
+
+/* Dashboard blocks: hairline grid, several series, a comparison in gray. */
+.series-chart[data-variant='block'] {
+    overflow-x: auto;
+}
+.series-chart-scroll {
+    position: relative;
+    min-width: 100%;
+}
+.series-chart[data-variant='block'] .grid line {
+    stroke: color-mix(in srgb, var(--border) 70%, var(--card));
+}
+.series-chart[data-variant='block'] .hover-band {
+    fill: var(--muted);
+    opacity: 0.6;
+}
+/* The comparison recedes: an outline over a light wash of the same gray. */
+.series-chart .marks path.comparison:not(.line),
+.series-swatch .comparison {
+    fill: color-mix(in srgb, var(--chart-5) 18%, transparent);
+    stroke: var(--chart-5);
+    stroke-width: 1.5;
+}
+.series-chart .line.comparison {
+    stroke: var(--chart-5);
+}
+.series-chart .lone.comparison {
+    fill: var(--chart-5);
+}
+.series-chart .line.partial {
+    stroke-dasharray: 2 3;
+}
+.series-chart .wash {
+    opacity: 0.12;
+}
+.series-chart .end-label {
+    fill: var(--foreground);
+    font-weight: 600;
+}
+/* Inside the block's scroll box, so the ring is drawn inside the chart. */
+.series-chart[data-variant='block'] svg:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
+}
+.series-chart-tip {
+    position: absolute;
+    z-index: 3;
+    min-width: 180px;
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--popover);
+    color: var(--popover-foreground);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    box-shadow: 0 6px 20px rgb(0 0 0 / 0.12);
+    pointer-events: none;
+}
+.series-chart-tip .tip-title {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    margin-bottom: 4px;
+    font-weight: 600;
+}
+.series-chart-tip .tip-mark {
+    padding: 0 6px;
+    border-radius: 999px;
+    background: var(--muted);
+    color: var(--muted-foreground);
+    font-size: 11px;
+    font-weight: 500;
+}
+.series-chart-tip .tip-row {
+    display: grid;
+    grid-template-columns: 12px 1fr auto;
+    gap: 6px;
+    align-items: center;
+    padding: 1px 0;
+}
+.series-chart-tip .tip-row i {
+    width: 10px;
+    height: 2px;
+    border-radius: 1px;
+}
+.series-chart-tip .tip-row span {
+    color: var(--muted-foreground);
+}
+.series-chart-tip .tip-row[data-total] {
+    margin-top: 4px;
+    padding-top: 4px;
+    border-top: 1px solid var(--border);
+}
+.series-chart-tip .tip-row[data-total] span {
+    color: inherit;
+}
+.series-chart-tip .tip-row b {
+    font-weight: 600;
+    text-align: right;
+}
+.series-chart-tip .tip-versus {
+    margin-top: 2px;
+    color: var(--muted-foreground);
+}
+.series-swatch {
+    width: 14px;
+    height: 14px;
+    flex: none;
+}
+.series-swatch[data-kind='line'] {
+    width: 16px;
+    stroke-width: 2;
+}
+@media (prefers-reduced-motion: reduce) {
+    .series-chart *,
+    .data-block * {
+        transition: none !important;
+        animation: none !important;
+    }
+}

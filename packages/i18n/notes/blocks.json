@@ -1,0 +1,18 @@
+{
+    "state.loading": "Read by screen readers while a dashboard block (a chart, a table, a number tile) waits for its figures.",
+    "state.error": "A dashboard block's one-line message when its figures failed to load. The _figure form is on a single number tile.",
+    "state.retry": "Link-style button under a block that failed to load; it asks for the figures again.",
+    "state.no-access": "Shown in place of a block's figures when the viewer can't read where they come from. {{source}} is the dataset's or source's name (data, not translated).",
+    "state.empty": "Shown in place of a block's chart or table when its query returned nothing for the chosen period.",
+    "state.truncated": "Note under a chart or table whose answer was cut short. {{count}} is how many rows are shown; the totals still include every row.",
+    "mark.partial": "Small pill beside a figure, a chart column or a table row whose period includes today, so it is not complete yet.",
+    "mark.unverified": "Small pill beside a figure that includes rows not yet verified (for example, not yet matched to a payout). Such figures are left out of totals.",
+    "chart.total": "Label in a chart's tooltip and table for the sum of every series in a column (a month), and for the total row.",
+    "chart.versus": "Last line of a chart's tooltip: the column's change against the comparison period. {{change}} is a signed percent (\"+6.3%\"); {{label}} names the period (\"Last year\").",
+    "chart.compared": "Sentence added to a chart's description for screen readers when gray bars or a gray line show a comparison period. {{label}} names it (\"Last year\").",
+    "chart.show-as": "Accessible name of the two-button switch on a chart block that shows the figures as a chart or as a table.",
+    "chart.view": "The two buttons of a chart block's switch: show the chart, or the same figures as a table.",
+    "chart.legend": "Accessible name of the list of series (with their colors and patterns) above a chart.",
+    "chart.partial": "Note above a chart whose last column covers a period that hasn't ended. {{label}} is the period (\"Dec 2026\"); the asterisk matches the one on its axis label.",
+    "chart.partial-days": "Like chart.partial, with how far the period has run: {{done}} days of {{count}} (\"2 of 31 days\")."
+}

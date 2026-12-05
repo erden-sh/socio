@@ -1,6 +1,5 @@
+import { SeriesChart } from '@socio/plugin-ui/blocks';
 import type { InlineChartData } from '@socio/shared/inline-chart';
-
-import { SeriesChart } from './SeriesChart';
 
 /** Labels are React text; the existing chart draws native SVG only. */
 export function InlineChart({ chart }: { chart: InlineChartData }) {
