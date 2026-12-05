@@ -3,6 +3,7 @@
  * for the person asking, against the live table of a dataset they may
  * read, with every problem at once. No query runs.
  */
+import { DataError } from '@socio/foundation/dataspace/data-error';
 import type { DatasetDetail } from '@socio/shared/data-types';
 import type { FieldSetting } from '@socio/shared/dataset-query/kinds';
 import type { SpecValidateBody, SpecValidation } from '@socio/shared/dataset-query/spec';
@@ -52,21 +53,40 @@ export function validateSpec(sources: SpecSources, userId: string, body: SpecVal
     if (!check.ok || !check.spec) {
         return { ok: false, problems: check.problems };
     }
-    // The answer's columns, as the compiler plans them; a spec still holding
-    // parameters has none yet (a dashboard resolves them first).
-    const columns = body.params?.length
-        ? undefined
-        : planColumns(
-              compileSpec({
-                  spec: check.spec,
-                  fields: specFields(table.columns, settings),
-                  table: { name: table.name, columns: table.columns },
-                  timeZone: (check.spec.timeZone && ianaTimeZone(check.spec.timeZone)) || 'UTC',
-                  now: Date.now(),
-                  me: userId,
-                  people: [],
-                  ...(check.engine === 'duckdb' ? { dialect: DUCKDB } : {}),
-              }).plan,
-          ).map((column) => column.name);
-    return { ok: true, problems: [], engine: check.engine, ...(columns ? { columns } : {}) };
+    // A spec still holding parameters has no columns yet (a dashboard resolves them first).
+    if (body.params?.length) {
+        return { ok: true, problems: [], engine: check.engine };
+    }
+    // The answer's columns, as the compiler plans them. The compiler refuses
+    // some specs the checks pass (a filled answer past the bucket cap): those
+    // are problems with the spec, as the run would say.
+    let planned;
+    try {
+        planned = planColumns(
+            compileSpec({
+                spec: check.spec,
+                fields: specFields(table.columns, settings),
+                table: { name: table.name, columns: table.columns },
+                timeZone: (check.spec.timeZone && ianaTimeZone(check.spec.timeZone)) || 'UTC',
+                now: Date.now(),
+                me: userId,
+                people: [],
+                ...(check.engine === 'duckdb' ? { dialect: DUCKDB } : {}),
+            }).plan,
+        );
+    } catch (error) {
+        if (error instanceof DataError && error.status === 400) {
+            const path = error.code === 'dataspace.spec_too_many_buckets' ? '$.time.bucket' : '$';
+            return { ok: false, problems: [{ path, message: error.message }] };
+        }
+        throw error;
+    }
+    const timeColumn = planned.find((column) => column.role === 'time' && !column.window)?.name;
+    return {
+        ok: true,
+        problems: [],
+        engine: check.engine,
+        columns: planned.map((column) => column.name),
+        ...(timeColumn ? { timeColumn } : {}),
+    };
 }

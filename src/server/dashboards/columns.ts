@@ -5,7 +5,8 @@
  * comparison and sparkline. Each must be in the answer for every value
  * the query's parameters can take, since a `$switch` on the time field
  * renames the time column. A chart without `x` reads its query's time
- * column, so its query must have a time bucket.
+ * column, so its query must have a time bucket outside its comparison
+ * windows.
  */
 import type { DashboardDefinition } from '@socio/shared/dashboards/definition';
 import type { ParamValues } from '@socio/shared/dashboards/resolve';
@@ -20,7 +21,7 @@ const list = (items: string[]) => english.format(items);
 export interface QueryAnswer {
     values: ParamValues;
     columns: ReadonlySet<string>;
-    /** The query has a time bucket: its answer has a time column. */
+    /** The answer has a time column outside any comparison window: a chart's default x. */
     time: boolean;
 }
 
@@ -79,7 +80,7 @@ export function columnProblems(def: DashboardDefinition, answers: ReadonlyMap<st
                     if (untimed) {
                         problems.push({
                             path: specPath([...base, 'x']),
-                            message: `Name the x column: the query has no time bucket${when(untimed, own!.length)}.`,
+                            message: `Name the x column: the query has no time bucket outside its comparison windows${when(untimed, own!.length)}.`,
                         });
                     }
                 } else {

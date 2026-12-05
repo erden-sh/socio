@@ -109,7 +109,40 @@ it('validates a spec against the live table, for the person asking', async () =>
     // The answer's columns as the run will name them: the time column after its field.
     expect(good).toEqual({
         status: 200,
-        body: { ok: true, problems: [], engine: 'sqlite', columns: ['paid_on', 'gross', 'refunds', 'net'] },
+        body: {
+            ok: true,
+            problems: [],
+            engine: 'sqlite',
+            columns: ['paid_on', 'gross', 'refunds', 'net'],
+            timeColumn: 'paid_on',
+        },
+    });
+    // Comparison windows alone: every time column is a window's, so none is the default x.
+    const compared = await validate(f.alice, {
+        spec: {
+            source,
+            time: { field: 'paid_on', bucket: 'month' },
+            windows: ['ytd', 'previous_year'],
+            measures: [{ name: 'n', op: 'count' }],
+        },
+    });
+    expect(compared.body.ok).toBe(true);
+    expect(compared.body.timeColumn).toBeUndefined();
+    // The compiler's refusals the checks can't see are problems too, not errors.
+    const tooMany = await validate(f.alice, {
+        spec: {
+            source,
+            time: { field: 'paid_on', bucket: 'day' },
+            window: { between: ['2000-01-01', '2026-01-01'] },
+            measures: [{ name: 'n', op: 'count' }],
+        },
+    });
+    expect(tooMany).toEqual({
+        status: 200,
+        body: {
+            ok: false,
+            problems: [{ path: '$.time.bucket', message: expect.stringContaining('5,000 day buckets') }],
+        },
     });
 
     const bad = await validate(f.alice, {

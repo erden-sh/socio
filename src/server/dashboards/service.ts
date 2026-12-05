@@ -272,6 +272,9 @@ export class Dashboards {
                     // and the answer has the first's columns and the comparisons' added.
                     const columns = new Set<string>();
                     let answered = true;
+                    // The merged answer's columns are the first spec's, then the comparisons':
+                    // its default x is the first's time column outside a window.
+                    let time: boolean | undefined;
                     for (const spec of runSpecs(resolved.spec)) {
                         const checked = this.ports.specs.validate(userId, { spec });
                         for (const p of checked.problems) {
@@ -281,13 +284,11 @@ export class Dashboards {
                             answered = false;
                         }
                         checked.columns?.forEach((c) => columns.add(c));
+                        time ??= checked.timeColumn !== undefined;
                     }
                     if (answered) {
                         const key = path.join('.');
-                        answers.set(key, [
-                            ...(answers.get(key) ?? []),
-                            { values, columns, time: !!resolved.spec.time?.bucket },
-                        ]);
+                        answers.set(key, [...(answers.get(key) ?? []), { values, columns, time: time === true }]);
                     }
                 } catch (error) {
                     if (!(error instanceof DataError && error.status === 404)) {

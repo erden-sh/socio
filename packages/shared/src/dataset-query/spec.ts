@@ -347,6 +347,11 @@ export interface SpecValidation {
      * parameters: what a dashboard block's `x`, series and table columns may name.
      */
     columns?: string[];
+    /**
+     * The answer's time column outside any comparison window, when it has
+     * one: the x a dashboard chart without `x` reads.
+     */
+    timeColumn?: string;
 }
 
 /** The validate route's body: the spec, and the dashboard parameters it may use. */

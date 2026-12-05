@@ -410,6 +410,39 @@ it('checks every column a block names against its query’s answer, for every sw
         { name: 'total', op: 'count' },
     ];
     expect((await check(untimed)).map((p) => p.path)).toEqual(['$.blocks.by_month.x', '$.blocks.trend.x']);
+    // Comparison windows alone: every time column is a window's, so `x` must name one.
+    const compared = { windows: ['ytd', 'previous_year'], window: undefined };
+    const thisYear = [{ column: 'total:ytd', label: 'This year' }];
+    const comparedOnly = (chart: Record<string, unknown>) =>
+        withChart({ series: thisYear, ...chart }, (d) => {
+            const by = d.blocks as unknown as Record<string, { query: Record<string, unknown> }>;
+            Object.assign(by.by_month!.query, compared);
+            delete by.by_month!.query.window;
+            Object.assign((d.blocks as unknown as Record<string, object>).trend!, {
+                x: 'paid_on:ytd',
+                series: thisYear,
+            });
+        });
+    expect(await check(comparedOnly({}))).toEqual([
+        {
+            path: '$.blocks.by_month.x',
+            message: 'Name the x column: the query has no time bucket outside its comparison windows.',
+        },
+    ]);
+    expect(await check(comparedOnly({ x: 'paid_on:ytd' }))).toEqual([]);
+    // A spec the compiler refuses (past the bucket cap) is a problem at its path, not an error.
+    const capped = withChart({
+        query: {
+            source: 'payments',
+            time: { field: 'paid_on', bucket: 'day' },
+            window: { between: ['2000-01-01', '2026-01-01'] },
+            measures: [{ name: 'total', op: 'sum', field: 'amount' }],
+        },
+        bucket: 'day',
+    });
+    expect(await check(capped)).toEqual([
+        { path: '$.blocks.by_month.query.time.bucket', message: expect.stringContaining('5,000 day buckets') },
+    ]);
     // Series, comparisons, tiles, sparklines, a table's label and columns and its detail's label.
     const named = withChart({ series: [{ column: 'nope', label: 'Nope' }] }, (d) => {
         d.blocks.kpis.tiles = [
