@@ -980,8 +980,10 @@ fake server and a real `cache.db` (`node:sqlite`):
   the table's). A board shows one column at a time under its column chips (the swipe between them, the
   hidden ones under "Hidden columns"), the columns as the first page's `groups` sent them; a folded
   column (hidden, or past `VIEW_READ_LIMITS.boardColumns`) reads its own first page when focused, and a
-  column's next cards come by its own cursor (`group`, Load more or the scroll near the end), held by
-  the screen until the view is read again, never stored. A board is never reconciled by the index (the
+  column's next cards come by its own cursor (`group`, Load more or the scroll near the end): the
+  reader's `column`, with the names and files they mention, held in memory until the view is read
+  again, never stored; an answer of another version reads the view again, and a lost dataset or view
+  is the reader's, as on the first page. A board is never reconciled by the index (the
   index reads one column at a time): its reopen reads the first page again. A card's long-press offers
   Move to…, a sheet of the other columns (no dragging), which writes the group field as a cell edit
   with its `from`, so a `cell_conflict` asks in the system's alert (Take theirs, Keep mine). Calendar,
