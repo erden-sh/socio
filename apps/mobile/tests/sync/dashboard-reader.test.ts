@@ -51,6 +51,9 @@ function memoryCopies() {
     let drops = 0;
     const droppedAt = new Map<string, number>();
     const dropListeners = new Set<(spaceId: string) => void>();
+    /** Holds the next put's write until it is let go. */
+    let holdPut: Promise<void> | null = null;
+    let putStarted = 0;
     const droppedSince = (spaceId: string | null, mark: number) =>
         spaceId !== null && (droppedAt.get(spaceId) ?? 0) > mark;
     const copies: DashboardCopies = {
@@ -58,6 +61,10 @@ function memoryCopies() {
         put: async (spaceId, id, stored, since) => {
             if (since !== undefined && droppedSince(spaceId, since)) {
                 return false;
+            }
+            putStarted += 1;
+            if (holdPut !== null) {
+                await holdPut;
             }
             rows.set(key(spaceId, id), stored);
             return true;
@@ -93,7 +100,23 @@ function memoryCopies() {
         flush: async () => {},
         close: async () => {},
     };
-    return { copies, rows, key };
+    return {
+        copies,
+        rows,
+        key,
+        puts: () => putStarted,
+        /** Holds puts until the returned function is called. */
+        holdPuts: () => {
+            let release = () => {};
+            holdPut = new Promise<void>((resolve) => {
+                release = () => {
+                    holdPut = null;
+                    resolve();
+                };
+            });
+            return release;
+        },
+    };
 }
 
 function fakeSource(options: { version?: number } = {}) {
@@ -571,6 +594,69 @@ describe('review fixes (CB-452)', () => {
         reader.toggleRow('by_region', 'West');
         await vi.waitFor(() => expect(reader.state().details[detailKey('by_region', 'West')]?.status).toBe('failed'));
         expect(fake.calls.run).toHaveLength(2);
+        reader.close();
+    });
+
+    it('shows nothing of a read whose Space was dropped while its copy was being written', async () => {
+        const fake = fakeSource();
+        const { copies, holdPuts, puts } = memoryCopies();
+        const release = holdPuts();
+        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: 'everyday' });
+        const opening = reader.open();
+        await vi.waitFor(() => expect(puts()).toBe(1));
+        await copies.dropSpace('everyday');
+        fake.offline(true);
+        release();
+        await opening;
+        expect(reader.state().dashboard).toBeNull();
+        expect(reader.state().run).toBeNull();
+        expect(reader.state().refused?.code).toBe(DASHBOARD_ROUTE_CODES.forbidden);
+        reader.close();
+    });
+
+    it('keeps the shown run’s settings on its figures while a choice runs, then shows the choice with its run', async () => {
+        const fake = fakeSource();
+        const reader = createDashboardReader({ source: fake.source, copies: null, id: 'db1', spaceId: null });
+        await reader.open();
+        const release = fake.holdRuns();
+        reader.choose('basis', 'accrual');
+        expect(reader.state().running).toBe(true);
+        expect(reader.state().params).toMatchObject({ basis: 'cash' });
+        expect(reader.state().asked).toMatchObject({ basis: 'accrual' });
+        release();
+        await vi.waitFor(() => expect(reader.state().running).toBe(false));
+        expect(reader.state().params).toMatchObject({ basis: 'accrual' });
+        expect(reader.state().run?.params).toMatchObject({ basis: 'accrual' });
+        expect(reader.state().asked).toBeNull();
+        reader.close();
+    });
+
+    it('puts a choice back when its run fails, and saves the settings shown', async () => {
+        const fake = fakeSource();
+        const timers = manualTimers();
+        const reader = createDashboardReader({
+            source: fake.source,
+            copies: null,
+            id: 'db1',
+            spaceId: null,
+            setTimer: timers.setTimer,
+            clearTimer: timers.clearTimer,
+        });
+        await reader.open();
+        fake.offline(true);
+        reader.choose('basis', 'accrual');
+        await vi.waitFor(() => expect(reader.state().running).toBe(false));
+        expect(reader.state().error?.kind).toBe('offline');
+        expect(reader.state().run?.params).toMatchObject({ basis: 'cash' });
+        expect(reader.state().params).toMatchObject({ basis: 'cash' });
+        expect(reader.state().asked).toBeNull();
+        timers.fire();
+        await vi.waitFor(() => expect(fake.calls.state).toHaveLength(1));
+        expect(fake.calls.state[0]?.params).toMatchObject({ basis: 'cash' });
+        // Back online, the next run asks with the settings shown, not the choice that failed.
+        fake.offline(false);
+        await reader.refresh();
+        expect(fake.calls.run.at(-1)?.params).toMatchObject({ basis: 'cash' });
         reader.close();
     });
 });

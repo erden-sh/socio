@@ -46,6 +46,7 @@ const NOTHING: DashboardReadState = {
     unreadable: false,
     run: null,
     params: {},
+    asked: null,
     from: 'none',
     opening: true,
     running: false,
@@ -106,7 +107,9 @@ function Dashboard({ id, spaceId }: { id: string; spaceId: string | null | undef
                   ],
     });
     const refreshControl = usePullToRefresh(() => reader?.refresh() ?? Promise.resolve());
+    // The chips label the figures shown (the shown run's settings); the sheet shows a choice whose run is out.
     const rows = paramRows(parameters, state.params);
+    const choices = paramRows(parameters, state.asked ?? state.params);
     useRouteSheet(
         settings
             ? {
@@ -121,7 +124,7 @@ function Dashboard({ id, spaceId }: { id: string; spaceId: string | null | undef
                           testID="dashboard-settings-done"
                       />
                   ),
-                  body: <Settings rows={rows} choose={(name, value) => reader?.choose(name, value)} />,
+                  body: <Settings rows={choices} choose={(name, value) => reader?.choose(name, value)} />,
               }
             : null,
         () => setSettings(false),

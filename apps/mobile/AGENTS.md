@@ -1031,7 +1031,9 @@ fake server and a real `cache.db` (`node:sqlite`):
   dashboards with its pages; drops are counted (`mark`, `droppedSince`), so an answer to a read begun
   before its Space's drop is neither kept nor shown, and an open reader clears at once (`onDropSpace`).
   Offline the last run shows with its time, and with the settings it ran with: a run's choices go
-  into the copy's remembered state. A row's detail of another version than the shown run's is dropped,
+  into the copy's remembered state. The settings chips label the figures shown (`params`, the shown
+  run's); a choice whose run is out is `asked`, which the settings sheet shows, and a run that fails
+  puts the choice back. A row's detail of another version than the shown run's is dropped,
   and the definition is read and run again, once per version. Settings (choice, window,
   date range) run again at once and, with open table rows, are saved by a debounced `PUT …/state`
   (`STATE_DEBOUNCE_MS`), only for `remember: 'person'`. Blocks stack in layout row order (`widths`

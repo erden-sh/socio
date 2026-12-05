@@ -38,7 +38,9 @@ import { type DashboardSource, DashboardSourceError } from './dashboard-source';
 //   shows under another version's headings.
 // - The settings shown with a run are the ones it ran with, and a run's
 //   choices go into the copy's remembered state, so an offline reopen shows
-//   the figures with the settings that made them.
+//   the figures with the settings that made them. A choice shows in `asked`
+//   while its run is out; the run's answer makes it `params`, and a run that
+//   fails puts it back, so the settings never label figures of others.
 // - A Space the person lost (the copies' `dropSpace`) clears the screen at
 //   once, and an answer to a read begun before that drop is neither kept
 //   nor shown (`mark`, `droppedSince`).
@@ -67,8 +69,17 @@ export interface DashboardReadState {
     readonly unreadable: boolean;
     /** The run shown, always of `dashboard`'s version; null while none is. */
     readonly run: DashboardRunResponse | null;
-    /** The parameters' values shown: defaults, the person's state, then this visit's choices. */
+    /**
+     * The settings that label what shows: the shown run's (what it ran with), else the defaults,
+     * the person's state, then this visit's choices.
+     */
     readonly params: ParamValues;
+    /**
+     * The settings of a run asked for a choice and not yet answered; null otherwise. The settings
+     * sheet shows them, while `params` still labels the figures shown. A run that fails puts the
+     * choice back.
+     */
+    readonly asked: ParamValues | null;
     /** Where what shows came from: nothing yet, the phone's copy, or the server this visit. */
     readonly from: 'none' | 'stored' | 'server';
     /** The definition or run is being read. */
@@ -120,6 +131,7 @@ const EMPTY: DashboardReadState = {
     unreadable: false,
     run: null,
     params: {},
+    asked: null,
     from: 'none',
     opening: true,
     running: false,
@@ -177,6 +189,8 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
     let spaceId = options.spaceId;
     /** This visit's choices. */
     let chosen: ParamValues = {};
+    /** The choices the shown run was asked with: a failed run puts `chosen` back to them. */
+    let chosenRan: ParamValues = {};
     /** The latest run asked; an answer to an older one is dropped. */
     let runs = 0;
     /** Each detail's latest read, by `detailKey`. */
@@ -238,11 +252,11 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             definition,
             unreadable: definition === null,
             run: paired,
-            // The settings shown are the shown run's, then this visit's choices.
+            // The settings shown are the ones the shown run ran with.
             params:
                 definition === null || paired === null
                     ? valuesFor(definition, dashboard)
-                    : resolveParams(definition, dashboard.state?.params, paired.params, chosen),
+                    : resolveParams(definition, paired.params),
             from,
             // The person's open rows as their state keeps them; this visit's toggles win.
             open: from === 'stored' || Object.keys(state.open).length === 0 ? kept : state.open,
@@ -318,7 +332,8 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                     ranAt: stored?.ranAt ?? null,
                     storedAt: now(),
                 };
-                if (!(await keep(next, since))) {
+                // Checked again after the write: the Space may have gone while it was kept.
+                if (!(await keep(next, since)) || droppedSince(since, read.response.dashboard.spaceId)) {
                     forget(spaceLost());
                     return 'failed';
                 }
@@ -348,9 +363,10 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             return;
         }
         const params = valuesFor(def, dashboard);
+        const choice = chosen;
         const n = ++runs;
         const since = mark();
-        set({ running: true, params });
+        set({ running: true, asked: sameValues(state.params, params) ? null : params });
         try {
             const answer = await source.run(id, { params: sentParams(params), ...(fresh ? { fresh: true } : {}) });
             if (closed || n !== runs) {
@@ -365,11 +381,20 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                 if (!retried && (await readDefinition()) === 'changed') {
                     return run(fresh, true);
                 }
-                set({ running: false });
+                putBack();
+                set({ running: false, asked: null });
                 return;
             }
-            set({ run: answer, running: false, error: null, details: {} });
+            set({
+                run: answer,
+                params: resolveParams(def, answer.params),
+                asked: null,
+                running: false,
+                error: null,
+                details: {},
+            });
             detailReads.clear();
+            chosenRan = choice;
             if (stored !== null) {
                 // The run's choices go into the copy's remembered state too (the save sends them),
                 // so a reopen offline shows these figures with these settings.
@@ -381,7 +406,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                     ranAt: now(),
                     storedAt: now(),
                 };
-                if (!(await keep(next, since))) {
+                if (!(await keep(next, since)) || droppedSince(since)) {
                     forget(spaceLost());
                     return;
                 }
@@ -392,11 +417,17 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                 return;
             }
             const failed = asError(error);
+            putBack();
             if (lost(failed)) {
                 await readDefinition();
             }
-            set({ running: false, error: failed });
+            set({ running: false, asked: null, error: failed });
         }
+    }
+
+    /** A choice whose run didn't answer goes back: the settings shown stay the shown figures'. */
+    function putBack() {
+        chosen = chosenRan;
     }
 
     function loadOpenDetails() {
@@ -487,7 +518,8 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         }
         const body: { params?: NonNullable<DashboardRunBody['params']>; open?: Record<string, string[]> } = {};
         if (pendingParams) {
-            body.params = sentParams(rememberedParams(def, state.params));
+            // The person's choices as they stand: one whose run failed was put back (`putBack`).
+            body.params = sentParams(rememberedParams(def, valuesFor(def, state.dashboard)));
         }
         if (pendingOpen.size > 0) {
             body.open = Object.fromEntries([...pendingOpen].map((block) => [block, [...(state.open[block] ?? [])]]));
@@ -567,7 +599,6 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                 return;
             }
             chosen = { ...chosen, [name]: accepted };
-            set({ params: valuesFor(def, state.dashboard) });
             if ((param.remember ?? 'person') === 'person') {
                 pendingParams = true;
                 saveSoon();
