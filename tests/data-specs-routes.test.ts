@@ -144,6 +144,22 @@ it('validates a spec against the live table, for the person asking', async () =>
             problems: [{ path: '$.time.bucket', message: expect.stringContaining('5,000 day buckets') }],
         },
     });
+    // Parameters the dashboard declares but this spec doesn't use: it compiles all the same.
+    const unused = await validate(f.alice, {
+        spec: {
+            source,
+            time: { field: 'paid_on', bucket: 'day' },
+            window: { between: ['2000-01-01', '2026-01-01'] },
+            measures: [{ name: 'n', op: 'count' }],
+        },
+        params: ['unused'],
+    });
+    expect(unused.body).toEqual(tooMany.body);
+    const declared = await validate(f.alice, {
+        spec: { source, time: { field: 'paid_on', bucket: 'month' }, measures: [{ name: 'n', op: 'count' }] },
+        params: ['unused'],
+    });
+    expect(declared.body).toMatchObject({ ok: true, columns: ['paid_on', 'n'], timeColumn: 'paid_on' });
 
     const bad = await validate(f.alice, {
         spec: {

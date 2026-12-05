@@ -53,8 +53,9 @@ export function validateSpec(sources: SpecSources, userId: string, body: SpecVal
     if (!check.ok || !check.spec) {
         return { ok: false, problems: check.problems };
     }
-    // A spec still holding parameters has no columns yet (a dashboard resolves them first).
-    if (body.params?.length) {
+    // A spec still holding parameters has no columns yet (a dashboard resolves them first);
+    // one that names none compiles, whatever parameters its dashboard declares.
+    if (holdsParams(body.spec)) {
         return { ok: true, problems: [], engine: check.engine };
     }
     // The answer's columns, as the compiler plans them. The compiler refuses
@@ -89,4 +90,15 @@ export function validateSpec(sources: SpecSources, userId: string, body: SpecVal
         columns: planned.map((column) => column.name),
         ...(timeColumn ? { timeColumn } : {}),
     };
+}
+
+/** Whether a spec still holds a dashboard parameter (`$param`) or a switch on one (`$switch`). */
+function holdsParams(value: unknown): boolean {
+    if (Array.isArray(value)) {
+        return value.some(holdsParams);
+    }
+    if (value && typeof value === 'object') {
+        return '$param' in value || '$switch' in value || Object.values(value).some(holdsParams);
+    }
+    return false;
 }
