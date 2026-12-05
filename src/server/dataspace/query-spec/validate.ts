@@ -6,8 +6,12 @@
 import type { DatasetDetail } from '@socio/shared/data-types';
 import type { FieldSetting } from '@socio/shared/dataset-query/kinds';
 import type { SpecValidateBody, SpecValidation } from '@socio/shared/dataset-query/spec';
+import { ianaTimeZone } from '@socio/shared/time-zone';
 
-import { checkSpec, parseSpec } from './check.js';
+import { checkSpec, parseSpec, specFields } from './check.js';
+import { compileSpec } from './compile.js';
+import { DUCKDB } from './duckdb.js';
+import { planColumns } from './run.js';
 
 export interface SpecSources {
     /** The dataset and its tables, through the person's own read access (404 otherwise). */
@@ -43,10 +47,26 @@ export function validateSpec(sources: SpecSources, userId: string, body: SpecVal
             ],
         };
     }
-    const check = checkSpec(body.spec, {
-        table,
-        settings: sources.fieldSettings?.(source.dataset, source.table),
-        params: body.params,
-    });
-    return check.ok ? { ok: true, problems: [], engine: check.engine } : { ok: false, problems: check.problems };
+    const settings = sources.fieldSettings?.(source.dataset, source.table);
+    const check = checkSpec(body.spec, { table, settings, params: body.params });
+    if (!check.ok || !check.spec) {
+        return { ok: false, problems: check.problems };
+    }
+    // The answer's columns, as the compiler plans them; a spec still holding
+    // parameters has none yet (a dashboard resolves them first).
+    const columns = body.params?.length
+        ? undefined
+        : planColumns(
+              compileSpec({
+                  spec: check.spec,
+                  fields: specFields(table.columns, settings),
+                  table: { name: table.name, columns: table.columns },
+                  timeZone: (check.spec.timeZone && ianaTimeZone(check.spec.timeZone)) || 'UTC',
+                  now: Date.now(),
+                  me: userId,
+                  people: [],
+                  ...(check.engine === 'duckdb' ? { dialect: DUCKDB } : {}),
+              }).plan,
+          ).map((column) => column.name);
+    return { ok: true, problems: [], engine: check.engine, ...(columns ? { columns } : {}) };
 }

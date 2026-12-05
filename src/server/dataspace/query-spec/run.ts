@@ -374,6 +374,73 @@ function beyondInt64(text: string) {
 const scalar = (v: CellValue | undefined): SpecCell =>
     v === undefined || v === null ? null : typeof v === 'object' ? null : v;
 
+/**
+ * The columns a plan's answer has, in order, before any row is read:
+ * what `shapeResult` answers, and what a dashboard's blocks may name
+ * (`validateSpec`'s `columns`).
+ */
+export function planColumns(plan: Plan): SpecColumn[] {
+    if (plan.mode === 'rows') {
+        return [
+            ...plan.fields.map((f) => ({ name: f.name, kind: f.kind, role: 'field' as const, field: f.name })),
+            ...plan.groups
+                .filter((g) => g.name !== g.field)
+                .map((g) => ({
+                    name: g.name,
+                    kind: g.kind,
+                    role: (g.labels ? 'segment' : 'group') as SpecColumn['role'],
+                    ...(g.field ? { field: g.field } : {}),
+                })),
+        ];
+    }
+    const timeName = plan.timeName ?? 'time';
+    const labels = plan.windows.map((w) => w.label);
+    const suffix = (name: string, w: number) => (plan.comparison ? `${name}:${labels[w]}` : name);
+    const columns: SpecColumn[] = [];
+    if (plan.comparison && plan.bucket) {
+        columns.push({ name: 'period', kind: 'number', role: 'period' });
+    }
+    for (const g of plan.groups) {
+        columns.push({
+            name: g.name,
+            kind: g.kind,
+            role: g.labels ? 'segment' : 'group',
+            ...(g.field ? { field: g.field } : {}),
+        });
+    }
+    plan.windows.forEach((w, j) => {
+        if (!plan.comparison && j > 0) {
+            return;
+        }
+        const partial = plan.comparison && w.range ? { partial: containsDay(w.range, plan.today) } : {};
+        const windowed = plan.comparison ? { window: w.label } : {};
+        if (plan.bucket) {
+            columns.push({
+                name: suffix(timeName, j),
+                kind: 'date',
+                role: 'time',
+                field: timeName,
+                ...windowed,
+                ...partial,
+            });
+        }
+        for (const m of plan.measures) {
+            columns.push({
+                name: suffix(m.name, j),
+                kind: m.kind,
+                role: 'measure',
+                measure: m.name,
+                ...(m.field ? { field: m.field } : {}),
+                ...(m.currency ? { currency: m.currency } : {}),
+                ...(m.minorUnits ? { minorUnits: true } : {}),
+                ...windowed,
+                ...partial,
+            });
+        }
+    });
+    return columns;
+}
+
 /** The statement's rows as a `SpecResult`: the compiler's plan names what each column holds. */
 export function shapeResult(
     compiled: CompiledSpec,
@@ -444,18 +511,8 @@ export function shapeResult(
         }
     };
 
+    const columns = planColumns(plan);
     if (plan.mode === 'rows') {
-        const columns: SpecColumn[] = [
-            ...plan.fields.map((f) => ({ name: f.name, kind: f.kind, role: 'field' as const, field: f.name })),
-            ...plan.groups
-                .filter((g) => g.name !== g.field)
-                .map((g) => ({
-                    name: g.name,
-                    kind: g.kind,
-                    role: (g.labels ? 'segment' : 'group') as SpecColumn['role'],
-                    ...(g.field ? { field: g.field } : {}),
-                })),
-        ];
         const keyCount = Math.max(plan.keys.length, 1);
         const rows: SpecRow[] = raw.rows.map((row) => {
             const values: Record<string, SpecCell> = {};
@@ -494,48 +551,6 @@ export function shapeResult(
     const timeName = plan.timeName ?? 'time';
     const labels = plan.windows.map((w) => w.label);
     const suffix = (name: string, w: number) => (plan.comparison ? `${name}:${labels[w]}` : name);
-    const columns: SpecColumn[] = [];
-    if (plan.comparison && plan.bucket) {
-        columns.push({ name: 'period', kind: 'number', role: 'period' });
-    }
-    for (const g of plan.groups) {
-        columns.push({
-            name: g.name,
-            kind: g.kind,
-            role: g.labels ? 'segment' : 'group',
-            ...(g.field ? { field: g.field } : {}),
-        });
-    }
-    plan.windows.forEach((w, j) => {
-        if (!plan.comparison && j > 0) {
-            return;
-        }
-        const partial = plan.comparison && w.range ? { partial: containsDay(w.range, plan.today) } : {};
-        const windowed = plan.comparison ? { window: w.label } : {};
-        if (plan.bucket) {
-            columns.push({
-                name: suffix(timeName, j),
-                kind: 'date',
-                role: 'time',
-                field: timeName,
-                ...windowed,
-                ...partial,
-            });
-        }
-        for (const m of plan.measures) {
-            columns.push({
-                name: suffix(m.name, j),
-                kind: m.kind,
-                role: 'measure',
-                measure: m.name,
-                ...(m.field ? { field: m.field } : {}),
-                ...(m.currency ? { currency: m.currency } : {}),
-                ...(m.minorUnits ? { minorUnits: true } : {}),
-                ...windowed,
-                ...partial,
-            });
-        }
-    });
 
     /** Rows of one kind, merged across windows by their grouping (and bucket place, with comparison windows). */
     const pivot = (kind: number, dims: string[]): SpecRow[] => {

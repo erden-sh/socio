@@ -115,7 +115,6 @@ export const salesDashboard = {
                     },
                 ],
             },
-            x: 'month',
             xLabel: 'Month',
             bucket: 'month',
             series: [
@@ -127,7 +126,6 @@ export const salesDashboard = {
             type: 'line',
             title: 'Online by month',
             query: { block: 'by_month' },
-            x: 'month',
             xLabel: 'Month',
             bucket: 'month',
             series: [{ column: 'online', label: 'Online' }],

@@ -16,6 +16,16 @@ export const columnOf = (result: Pick<SpecResult, 'columns'>, name: string) =>
     result.columns.find((column) => column.name === name);
 
 /**
+ * The column a chart's x axis reads: the one its definition names, or,
+ * when it names none, the answer's time column (named after the time
+ * field the query read, which a `$switch` changes). Both clients read
+ * a chart's x through this.
+ */
+export function chartX(result: Pick<SpecResult, 'columns'>, x: string | undefined): string | undefined {
+    return x ?? result.columns.find((column) => column.role === 'time' && !column.window)?.name;
+}
+
+/**
  * One measure's figure for a tile: the database's total when the result
  * has one, else the first row's value (an ungrouped query has one row).
  */

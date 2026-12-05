@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+    chartX,
     bucketLabel,
     change,
     chartModel,
@@ -69,6 +70,25 @@ describe('figures', () => {
 });
 
 describe('charts', () => {
+    it('reads x from the column it names, else from the answer’s own time column', () => {
+        const renamed = {
+            columns: [
+                { name: 'period', kind: 'number' as const, role: 'period' as const },
+                { name: 'paid_on', kind: 'date' as const, role: 'time' as const },
+                {
+                    name: 'paid_on:previous_year',
+                    kind: 'date' as const,
+                    role: 'time' as const,
+                    window: 'previous_year',
+                },
+            ],
+        };
+        expect(chartX(salesByMonth, 'month')).toBe('month');
+        expect(chartX(salesByMonth, undefined)).toBe('month');
+        expect(chartX(renamed, undefined)).toBe('paid_on');
+        expect(chartX({ columns: [] }, undefined)).toBeUndefined();
+    });
+
     it('builds series, the comparison and the partial marks from a result', () => {
         const model = chartModel(salesByMonth, {
             x: 'month',

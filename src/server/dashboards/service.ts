@@ -56,6 +56,7 @@ import { specPath, type SpecProblem } from '@socio/shared/dataset-query/spec';
 
 import type { DataSpecsShape } from '../dataspace/contract.js';
 
+import { columnProblems, type QueryAnswer } from './columns.js';
 import type { DashboardRepository, StoredDashboard } from './domain/repositories.js';
 import { DashboardRuns } from './runs.js';
 
@@ -251,6 +252,8 @@ export class Dashboards {
 
         const problems: SpecProblem[] = [];
         const unreadable = new Set<string>();
+        // Each block query's answer columns, for every parameter value that changes them.
+        const answers = new Map<string, QueryAnswer[]>();
         for (const { query, path, own = (p: string) => p } of queries) {
             const source = Object.hasOwn(def.sources, query.source) ? def.sources[query.source] : undefined;
             if (!source || !('dataset' in source)) {
@@ -265,11 +268,26 @@ export class Dashboards {
                     continue;
                 }
                 try {
-                    // A window with comparison windows runs as two specs: each is checked.
+                    // A window with comparison windows runs as two specs: each is checked,
+                    // and the answer has the first's columns and the comparisons' added.
+                    const columns = new Set<string>();
+                    let answered = true;
                     for (const spec of runSpecs(resolved.spec)) {
-                        for (const p of this.ports.specs.validate(userId, { spec }).problems) {
+                        const checked = this.ports.specs.validate(userId, { spec });
+                        for (const p of checked.problems) {
                             problems.push({ path: own(at + p.path.slice(1)), message: p.message });
                         }
+                        if (!checked.ok || !checked.columns) {
+                            answered = false;
+                        }
+                        checked.columns?.forEach((c) => columns.add(c));
+                    }
+                    if (answered) {
+                        const key = path.join('.');
+                        answers.set(key, [
+                            ...(answers.get(key) ?? []),
+                            { values, columns, time: !!resolved.spec.time?.bucket },
+                        ]);
                     }
                 } catch (error) {
                     if (!(error instanceof DataError && error.status === 404)) {
@@ -285,6 +303,7 @@ export class Dashboards {
                 }
             }
         }
+        problems.push(...columnProblems(def, answers));
         return uniqueProblems(problems);
     }
 

@@ -356,6 +356,93 @@ it('checks every query against the live table, for every switch value, as the pe
     });
 });
 
+it('checks every column a block names against its query’s answer, for every switch value', async () => {
+    const f = await fixture();
+    const check = async (d: unknown) =>
+        (await json<DashboardValidation>(f.alice('/dashboards/validate', 'POST', { definition: d }))).problems;
+    const withChart = (
+        chart: Record<string, unknown>,
+        extra: (d: ReturnType<typeof definitionOf>) => void = () => {},
+    ) => {
+        const d = definitionOf(f.dataset.id, {
+            layout: { rows: [{ blocks: ['kpis', 'by_kind'] }, { blocks: ['by_month', 'trend'] }] },
+        });
+        Object.assign(d.blocks, {
+            by_month: {
+                type: 'bar',
+                title: 'By month',
+                query: {
+                    source: 'payments',
+                    time: { field: 'paid_on', bucket: 'month' },
+                    window: 'trailing_12_months',
+                    measures: [{ name: 'total', op: 'sum', field: 'amount' }],
+                },
+                xLabel: 'Month',
+                bucket: 'month',
+                series: [{ column: 'total', label: 'Total' }],
+                ...chart,
+            },
+            // A chart reading another block's answer is checked against that answer.
+            trend: {
+                type: 'line',
+                title: 'Trend',
+                query: { block: 'by_month' },
+                xLabel: 'Month',
+                bucket: 'month',
+                series: [{ column: 'total', label: 'Total' }],
+            },
+        });
+        extra(d);
+        return d;
+    };
+    // The time column is named after its field: no `x` reads it, and `x: "paid_on"` names it.
+    expect(await check(withChart({}))).toEqual([]);
+    expect(await check(withChart({ x: 'paid_on' }))).toEqual([]);
+    expect(await check(withChart({ x: 'month' }))).toEqual([
+        {
+            path: '$.blocks.by_month.x',
+            message: 'The query doesn\'t answer a column "month". It has "paid_on" and "total".',
+        },
+    ]);
+    // Without a time bucket there is no time column to default to.
+    const untimed = withChart({ query: { source: 'payments', groupBy: [{ field: 'kind' }], measures: [] } });
+    (untimed.blocks as Record<string, { query: { measures: unknown[] } }>).by_month!.query.measures = [
+        { name: 'total', op: 'count' },
+    ];
+    expect((await check(untimed)).map((p) => p.path)).toEqual(['$.blocks.by_month.x', '$.blocks.trend.x']);
+    // Series, comparisons, tiles, sparklines, a table's label and columns and its detail's label.
+    const named = withChart({ series: [{ column: 'nope', label: 'Nope' }] }, (d) => {
+        d.blocks.kpis.tiles = [
+            { measure: 'total', label: 'Total' },
+            { measure: 'gone', label: 'Gone' },
+            { measure: 'total', label: 'Spark', spark: { block: 'by_month', measure: 'missing' } },
+        ] as typeof d.blocks.kpis.tiles;
+        d.blocks.by_kind.columns = [
+            { column: 'total', label: 'Total' },
+            { column: 'total', label: 'Change', comparison: 'total:previous_year' },
+        ] as typeof d.blocks.by_kind.columns;
+        Object.assign(d.blocks.by_kind.detail, { label: { column: 'kind', label: 'Kind' } });
+    });
+    expect((await check(named)).map((p) => p.path)).toEqual([
+        '$.blocks.kpis.tiles[1].measure',
+        '$.blocks.kpis.tiles[2].spark.measure',
+        '$.blocks.by_kind.columns[1].comparison',
+        '$.blocks.by_kind.detail.label.column',
+        '$.blocks.by_month.series[0].column',
+    ]);
+    // A grouping a switch renames: every value of the switch must answer the label's column.
+    const switched = definitionOf(f.dataset.id);
+    switched.blocks.by_kind.query.groupBy = [
+        { field: { $switch: 'measure', cases: { amount: 'kind', id: 'id' } } as unknown as string },
+    ];
+    expect(await check(switched)).toEqual([
+        {
+            path: '$.blocks.by_kind.label.column',
+            message: 'The query doesn\'t answer a column "kind" when measure is "id". It has "id" and "total".',
+        },
+    ]);
+});
+
 it('checks a window and its comparison windows as the two specs they run as', async () => {
     const f = await fixture();
     const withWindows = (windows: unknown[], window?: unknown) => {
@@ -692,6 +779,8 @@ it('matches a bucketed window’s rows to its comparisons by their place in the 
         windows: ['previous_year'],
     });
     d.blocks.by_kind.label = { column: 'paid_on', label: 'Month' };
+    // The chart reading it names its new column too, or the save is refused.
+    Object.assign((d.blocks as Record<string, object>).chart!, { x: 'paid_on' });
     const made = await json<DashboardResponse>(f.alice('/dashboards', 'POST', { definition: d }), 201);
     const run = await json<Run>(f.alice(`/dashboards/${made.dashboard.id}/run`, 'POST', { blocks: ['by_kind'] }));
     const answer = run.blocks.by_kind;
@@ -819,6 +908,7 @@ it('has no detail for a day group when the detail reads days in another zone', a
     const d = runnable(f.dataset.id);
     Object.assign(d.blocks.by_kind.query, { groupBy: [{ field: 'paid_on' }], timeZone: 'America/New_York' });
     d.blocks.by_kind.label = { column: 'paid_on', label: 'Day' };
+    Object.assign((d.blocks as Record<string, object>).chart!, { x: 'paid_on' });
     const made = await json<DashboardResponse>(f.alice('/dashboards', 'POST', { definition: d }), 201);
     const id = made.dashboard.id;
     const refused = await json<{ code: string }>(
