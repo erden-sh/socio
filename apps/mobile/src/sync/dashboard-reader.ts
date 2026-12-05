@@ -200,6 +200,8 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
     let pendingParams = false;
     const pendingOpen = new Set<string>();
     let saveTimer: unknown = null;
+    /** A state save is out: the next waits for it, so saves land in the order they were made. */
+    let saving = false;
 
     const set = (next: Partial<DashboardReadState>) => {
         if (closed) {
@@ -531,6 +533,10 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         if (def === null || (!pendingParams && pendingOpen.size === 0)) {
             return;
         }
+        if (saving) {
+            // What waits stays marked: the save out sends it once it ends.
+            return;
+        }
         const body: { params?: NonNullable<DashboardRunBody['params']>; open?: Record<string, string[]> } = {};
         if (pendingParams) {
             // The person's choices as they stand: one whose run failed was put back (`putBack`).
@@ -544,11 +550,18 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         if (body.params !== undefined && Object.keys(body.params).length === 0 && body.open === undefined) {
             return;
         }
+        saving = true;
         try {
             // Remembering is a convenience: a failed save leaves the screen as it is.
             await source.saveState(id, body);
         } catch (error) {
             onError(error);
+        } finally {
+            saving = false;
+        }
+        // Changes made while it was out go next, as they stand now.
+        if (pendingParams || pendingOpen.size > 0) {
+            await save();
         }
     }
 
@@ -573,6 +586,8 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         }
         if (read === 'failed') {
             set({ opening: false });
+            // The stored run's open rows read their details too, so each settles (offline: failed, with Retry).
+            loadOpenDetails();
             return;
         }
         set({ opening: false });

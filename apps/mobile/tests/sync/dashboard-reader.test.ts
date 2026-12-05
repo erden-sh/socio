@@ -134,6 +134,8 @@ function fakeSource(options: { version?: number } = {}) {
     let detailVersion: number | null = null;
     /** Holds the next run's answer until it is let go. */
     let holdRun: Promise<void> | null = null;
+    /** Holds state saves until let go. */
+    let holdSave: Promise<void> | null = null;
     const source: DashboardSource = {
         async list() {
             calls.list += 1;
@@ -171,10 +173,16 @@ function fakeSource(options: { version?: number } = {}) {
         },
         async detail(_id, body) {
             calls.detail.push(body);
+            if (offline) {
+                throw new DashboardSourceError('offline', 'no answer');
+            }
             return { ...salesDetail, version: detailVersion ?? version };
         },
         async saveState(_id, body) {
             calls.state.push(body);
+            if (holdSave !== null) {
+                await holdSave;
+            }
         },
     };
     return {
@@ -188,6 +196,17 @@ function fakeSource(options: { version?: number } = {}) {
         },
         setDetailVersion: (next: number | null) => {
             detailVersion = next;
+        },
+        /** Holds state saves until the returned function is called. */
+        holdSaves: () => {
+            let release = () => {};
+            holdSave = new Promise<void>((resolve) => {
+                release = () => {
+                    holdSave = null;
+                    resolve();
+                };
+            });
+            return release;
         },
         /** Holds runs until the returned function is called. */
         holdRuns: () => {
@@ -782,6 +801,52 @@ describe('review fixes (CB-452)', () => {
         await reader.refresh();
         // Toggled this visit: the person's rows stay.
         expect(reader.state().open.by_region).toEqual(['East']);
+        reader.close();
+    });
+
+    it('sends one state save at a time, the changes made meanwhile after it, in order', async () => {
+        const fake = fakeSource();
+        const timers = manualTimers();
+        const reader = createDashboardReader({
+            source: fake.source,
+            copies: null,
+            id: 'db1',
+            spaceId: null,
+            setTimer: timers.setTimer,
+            clearTimer: timers.clearTimer,
+        });
+        await reader.open();
+        reader.choose('basis', 'accrual');
+        await vi.waitFor(() => expect(reader.state().running).toBe(false));
+        const release = fake.holdSaves();
+        timers.fire();
+        await vi.waitFor(() => expect(fake.calls.state).toHaveLength(1));
+        reader.choose('basis', 'cash');
+        await vi.waitFor(() => expect(reader.state().running).toBe(false));
+        timers.fire();
+        // The second waits for the first.
+        await Promise.resolve();
+        expect(fake.calls.state).toHaveLength(1);
+        release();
+        await vi.waitFor(() => expect(fake.calls.state).toHaveLength(2));
+        expect(fake.calls.state.map((body) => body.params?.basis)).toEqual(['accrual', 'cash']);
+        reader.close();
+    });
+
+    it('settles the details of the rows a stored copy keeps open when it opens offline', async () => {
+        const fake = fakeSource();
+        fake.offline(true);
+        const { copies, rows, key } = memoryCopies();
+        rows.set(
+            key('everyday', 'db1'),
+            storedCopy({ dashboard: dashboard(3, { params: {}, open: { by_region: ['West'] } }) }),
+        );
+        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: 'everyday' });
+        await reader.open();
+        expect(reader.state().open).toEqual({ by_region: ['West'] });
+        await vi.waitFor(() => expect(reader.state().details[detailKey('by_region', 'West')]?.status).toBe('failed'));
+        const detail = reader.state().details[detailKey('by_region', 'West')];
+        expect(detail?.status === 'failed' && detail.error.kind).toBe('offline');
         reader.close();
     });
 });

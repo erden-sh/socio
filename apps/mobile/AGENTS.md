@@ -1035,7 +1035,9 @@ fake server and a real `cache.db` (`node:sqlite`):
   run's); a choice whose run is out is `asked`, which the settings sheet shows, and a run that fails
   puts the choice back and saves the person's state again. A choice starts from every setting the
   sheet shows, so changing one never resets another to its default; the server's open rows rule
-  every table the person hasn't toggled this visit. A line chart marks a value with no
+  every table the person hasn't toggled this visit. State saves go one at a time, the changes made
+  meanwhile after each, so they land in order; rows a stored copy keeps open read their details as it
+  opens offline too, so each settles (failed, with Retry). A line chart marks a value with no
   neighbor (one bucket, or gaps on both sides) with a dot. Unverified figures are marked wherever they
   are, not only where a check names them: a table or detail row with `unverified` says
   "Unverified", and a chart marks each bucket holding them under its axis with a note naming them
