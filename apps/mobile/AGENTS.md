@@ -1040,7 +1040,8 @@ fake server and a real `cache.db` (`node:sqlite`):
   in order; open and closed rows go into the copy too (a fresh read keeps this visit's toggles), so a reopen
   offline shows them as left; a closed reader takes no late answer, failures included. A refusal
   that means the dashboard isn't the person's now (`not_found`, `forbidden`, the flag off), to a
-  read, a run or a row's detail, clears the screen and drops the copy at once, and nothing begun
+  read, a run, a row's detail or a state save, clears the screen and drops the copy at once (a
+  closed row's or a superseded run's too), and nothing begun
   before it applies after (`generation`); rows a stored copy keeps open read their details as it
   opens offline too, so each settles (failed, with Retry). A line chart marks a value with no
   neighbor (one bucket, or gaps on both sides) with a dot. Unverified figures are marked wherever they

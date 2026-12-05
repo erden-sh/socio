@@ -1011,4 +1011,75 @@ describe('review fixes (CB-452)', () => {
         expect(rows.has(key('everyday', 'db1'))).toBe(false);
         reader.close();
     });
+
+    it('drops the dashboard when a closed row’s detail comes back refused for it', async () => {
+        const fake = fakeSource();
+        const { copies, rows, key } = memoryCopies();
+        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: 'everyday' });
+        await reader.open();
+        let refuse = () => {};
+        fake.source.detail = () =>
+            new Promise((_, reject) => {
+                refuse = () => reject(new DashboardSourceError('refused', 'gone', 404, DASHBOARD_ROUTE_CODES.notFound));
+            });
+        reader.toggleRow('by_region', 'West');
+        reader.toggleRow('by_region', 'West');
+        refuse();
+        await vi.waitFor(() => expect(reader.state().refused?.code).toBe(DASHBOARD_ROUTE_CODES.notFound));
+        expect(reader.state().dashboard).toBeNull();
+        expect(rows.has(key('everyday', 'db1'))).toBe(false);
+        reader.close();
+    });
+
+    it('drops the dashboard when a superseded run comes back refused for it', async () => {
+        const fake = fakeSource();
+        const { copies, rows, key } = memoryCopies();
+        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: 'everyday' });
+        await reader.open();
+        const run = fake.source.run;
+        let refuse = () => {};
+        let calls = 0;
+        fake.source.run = (id, body) => {
+            calls += 1;
+            return calls === 1
+                ? new Promise((_, reject) => {
+                      refuse = () =>
+                          reject(new DashboardSourceError('refused', 'no', 403, DASHBOARD_ROUTE_CODES.forbidden));
+                  })
+                : run(id, body);
+        };
+        reader.choose('basis', 'accrual');
+        reader.choose('basis', 'cash');
+        await vi.waitFor(() => expect(reader.state().running).toBe(false));
+        expect(reader.state().dashboard).not.toBeNull();
+        refuse();
+        await vi.waitFor(() => expect(reader.state().refused?.code).toBe(DASHBOARD_ROUTE_CODES.forbidden));
+        expect(reader.state().dashboard).toBeNull();
+        expect(rows.has(key('everyday', 'db1'))).toBe(false);
+        reader.close();
+    });
+
+    it('drops the dashboard when a state save is refused for it', async () => {
+        const fake = fakeSource();
+        const timers = manualTimers();
+        const { copies, rows, key } = memoryCopies();
+        const reader = createDashboardReader({
+            source: fake.source,
+            copies,
+            id: 'db1',
+            spaceId: 'everyday',
+            setTimer: timers.setTimer,
+            clearTimer: timers.clearTimer,
+        });
+        await reader.open();
+        fake.source.saveState = async () => {
+            throw new DashboardSourceError('refused', 'no', 403, DASHBOARD_ROUTE_CODES.forbidden);
+        };
+        reader.toggleRow('by_region', 'West');
+        timers.fire();
+        await vi.waitFor(() => expect(reader.state().refused?.code).toBe(DASHBOARD_ROUTE_CODES.forbidden));
+        expect(reader.state().dashboard).toBeNull();
+        expect(rows.has(key('everyday', 'db1'))).toBe(false);
+        reader.close();
+    });
 });

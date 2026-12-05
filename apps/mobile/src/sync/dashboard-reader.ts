@@ -491,13 +491,17 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             loadOpenDetails();
         } catch (error) {
             // A closed reader's run takes no failure either: its rollback would save over a newer screen's.
-            if (closed || n !== runs) {
+            if (closed) {
                 return;
             }
             const failed = asError(error);
-            if (lost(failed)) {
-                // Refused: nothing of it shows or stays on the phone, with no read first.
+            // Refused for the dashboard: nothing of it shows or stays on the phone, with no read first,
+            // even from a run a newer one superseded (the refusal is the dashboard's, not the run's).
+            if (lost(failed) && gen === generation) {
                 await lose(failed);
+                return;
+            }
+            if (n !== runs) {
                 return;
             }
             putBack();
@@ -544,6 +548,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
     async function loadDetail(block: string, row: string) {
         const key = detailKey(block, row);
         const n = ++reads;
+        const gen = generation;
         detailReads.set(key, n);
         set({ details: { ...state.details, [key]: { status: 'loading' } } });
         const settle = (detail: RowDetail) => {
@@ -589,7 +594,8 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             settle({ status: 'ready', answer: answer.answer });
         } catch (error) {
             const failed = asError(error);
-            if (!closed && detailReads.get(key) === n && lost(failed)) {
+            // Refused for the dashboard: it goes even when the row was closed or read again meanwhile.
+            if (!closed && gen === generation && lost(failed)) {
                 await lose(failed);
                 return;
             }
@@ -627,11 +633,18 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         }
         // One save at a time per dashboard, this reader's and any other's (a reopen while one is out),
         // in the order they were made: an older save never lands last.
+        const gen = generation;
         await queueSave(saveOwner, id, async () => {
             try {
-                // Remembering is a convenience: a failed save leaves the screen as it is.
+                // Remembering is a convenience: a failed save leaves the screen as it is,
                 await source.saveState(id, body);
             } catch (error) {
+                const failed = asError(error);
+                // unless it says the dashboard isn't the person's now: then it goes, as on any refusal.
+                if (!closed && gen === generation && lost(failed)) {
+                    await lose(failed);
+                    return;
+                }
                 onError(error);
             }
         });
