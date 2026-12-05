@@ -504,6 +504,31 @@ describe('resolving a block', () => {
             { name: 'unmatched', op: 'count', where: { field: 'region', op: 'is_empty' } },
         ]);
     });
+
+    it('take a switch in a compared measure’s filter, checked for every choice', () => {
+        const switched = sales() as Json;
+        switched.checks[0].compare.left.measure.where = {
+            field: { $switch: 'basis', cases: { cash: 'paid_on', accrual: 'placed_on' } },
+            op: 'is_empty',
+        };
+        const checked = checkDashboardDefinition(switched);
+        expect(checked.ok).toBe(true);
+        const def = (checked as { definition: DashboardDefinition }).definition;
+        for (const [basis, field] of [
+            ['cash', 'paid_on'],
+            ['accrual', 'placed_on'],
+        ]) {
+            const left = checkSpec(def, def.checks![0]!, 'left', { ...defaultParams(def), basis: basis! }, ctx);
+            expect(left.ok && left.spec.measures).toEqual([
+                { name: 'value', op: 'sum', field: 'net', where: { field, op: 'is_empty' } },
+            ]);
+        }
+        // A switch missing a case is reported where it is.
+        switched.checks[0].compare.left.measure.where.field.cases = { cash: 'paid_on' };
+        expect(problemsAfter((d) => Object.assign(d, switched)).map((p) => p.path)).toEqual([
+            '$.checks[0].compare.left.measure.where.field.cases',
+        ]);
+    });
 });
 
 describe('parameter values', () => {

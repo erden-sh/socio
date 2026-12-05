@@ -305,7 +305,7 @@ export const checkSide = z
             .object({
                 op: z.enum(['count', 'count_distinct', 'sum', 'avg', 'min', 'max']),
                 field: z.unknown().optional(),
-                where: filterNode.optional(),
+                where: z.unknown().optional(),
             })
             .strict(),
         filter: z.unknown().optional(),
