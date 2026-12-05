@@ -680,12 +680,24 @@ export function calendarEntries(page: ViewRowsPage, opened: OpenedView, format: 
 
 /**
  * Whether a page holds the days a calendar shows: the server says which it read (`range`). A read
- * of other days (the person moved on, and the read of these failed) holds none of these days'
- * entries, so they show as unread rather than as days with nothing. A page without a `range` (the
- * fixtures, a server before it) is taken as read for them.
+ * of these very days holds them (its next entries come as it pages). A read of more days holds
+ * these only when it holds every entry it read for (no `next`, not `truncated`): a month read short
+ * may have none of a later day's. A read of other days (the person moved on, and the read of these
+ * failed) holds none, so they show as unread rather than as days with nothing. A page without a
+ * `range` (the fixtures, a server before it) is taken as read for them.
  */
-export function calendarHolds(page: Pick<ViewRowsPage, 'range'>, range: { from: string; to: string }): boolean {
-    return page.range === undefined || (page.range.from <= range.from && page.range.to >= range.to);
+export function calendarHolds(
+    page: Pick<ViewRowsPage, 'range' | 'next' | 'truncated'>,
+    range: { from: string; to: string },
+): boolean {
+    if (page.range === undefined) {
+        return true;
+    }
+    if (page.range.from === range.from && page.range.to === range.to) {
+        return true;
+    }
+    const covers = page.range.from <= range.from && page.range.to >= range.to;
+    return covers && page.next === null && !page.truncated;
 }
 
 /** A timed entry's place across its day's column: lane `lane` of `lanes` side by side. */
@@ -767,7 +779,7 @@ export function timedBox(
  * another range's rows as these days', which would read as days with nothing on them.
  */
 export function calendarShows(
-    page: Pick<ViewRowsPage, 'range'>,
+    page: Pick<ViewRowsPage, 'range' | 'next' | 'truncated'>,
     range: { from: string; to: string },
     read: { opening: boolean; failed: boolean },
 ): 'days' | 'reading' | 'unread' {

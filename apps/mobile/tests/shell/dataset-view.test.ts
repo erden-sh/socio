@@ -309,14 +309,23 @@ describe('the calendar', () => {
 
     it('says whether a page holds the days shown, by the range the server read', () => {
         const week = calendarRange('week', '2026-11-25');
-        const read = (from: string, to: string) => ({ range: { from, to, dateField: 'starts_at', timeZone: 'UTC' } });
+        const read = (from: string, to: string, next: string | null = null, truncated = false) => ({
+            range: { from, to, dateField: 'starts_at', timeZone: 'UTC' },
+            next,
+            truncated,
+        });
         expect(calendarHolds(read(week.from, week.to), week)).toBe(true);
         expect(calendarHolds(read('2026-11-01', '2026-12-12'), week)).toBe(true);
+        // These very days, read short: they're these days' read, paging on.
+        expect(calendarHolds(read(week.from, week.to, 'c_2'), week)).toBe(true);
+        // A month read short (over 500 entries) may hold none of a later week's: not these days'.
+        expect(calendarHolds(read('2026-11-01', '2026-12-12', 'c_2'), week)).toBe(false);
+        expect(calendarHolds(read('2026-11-01', '2026-12-12', null, true), week)).toBe(false);
         // The week before, read last: this week's days aren't in it.
         expect(calendarHolds(read('2026-11-15', '2026-11-21'), week)).toBe(false);
         expect(calendarHolds(read('2026-11-23', '2026-11-29'), week)).toBe(false);
         // No range (a server before it): taken as read.
-        expect(calendarHolds({}, week)).toBe(true);
+        expect(calendarHolds({ next: null, truncated: false }, week)).toBe(true);
     });
 
     it('places entries by the answer’s date and end fields, in the viewer’s zone', async () => {
@@ -418,13 +427,19 @@ describe('where a timed entry is drawn (timedBox)', () => {
 
 describe('what a calendar shows for its days (calendarShows)', () => {
     const november = { from: '2026-11-01', to: '2026-12-12' };
-    const readFor = (from: string, to: string) => ({ range: { from, to, dateField: 'day', timeZone: 'UTC' } });
+    const readFor = (from: string, to: string, next: string | null = null) => ({
+        range: { from, to, dateField: 'day', timeZone: 'UTC' },
+        next,
+        truncated: false,
+    });
 
     it('shows the days a page was read for, and every day for a page with no range', () => {
         expect(calendarShows(readFor('2026-11-01', '2026-12-12'), november, { opening: false, failed: false })).toBe(
             'days',
         );
-        expect(calendarShows({}, november, { opening: false, failed: true })).toBe('days');
+        expect(calendarShows({ next: null, truncated: false }, november, { opening: false, failed: true })).toBe(
+            'days',
+        );
     });
 
     it('says the days are being read while their read is on its way or about to start', () => {
@@ -433,6 +448,15 @@ describe('what a calendar shows for its days (calendarShows)', () => {
         expect(calendarShows(before, november, { opening: false, failed: false })).toBe('reading');
         // An error from before the move, its read under way: still reading.
         expect(calendarShows(before, november, { opening: true, failed: true })).toBe('reading');
+    });
+
+    it('after a month read short, a failed read of one of its days shows the failure, not an empty day', () => {
+        const month = readFor('2026-11-01', '2026-12-12', 'c_2');
+        const day = { from: '2026-11-28', to: '2026-11-28' };
+        expect(calendarShows(month, day, { opening: false, failed: true })).toBe('unread');
+        expect(calendarShows(month, day, { opening: true, failed: false })).toBe('reading');
+        // Read whole, the month holds the day: shown from it even when the day's own read failed.
+        expect(calendarShows(readFor('2026-11-01', '2026-12-12'), day, { opening: false, failed: true })).toBe('days');
     });
 
     it('shows only the failure once the move’s read failed, never the other days’ rows as empty days', () => {
