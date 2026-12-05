@@ -104,5 +104,5 @@ describe('charts', () => {
 it('sums up checks by their worst state', () => {
     expect(worstStatus([{ status: 'pass' }, { status: 'unknown' }])).toBe('unknown');
     expect(worstStatus([{ status: 'unknown' }, { status: 'fail' }])).toBe('fail');
-    expect(worstStatus([])).toBe('pass');
+    expect(worstStatus([])).toBeNull();
 });

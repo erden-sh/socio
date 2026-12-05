@@ -1,4 +1,4 @@
-import { CircleCheck, CircleHelp, CircleX } from 'lucide-react';
+import { CircleCheck, CircleDashed, CircleHelp, CircleX } from 'lucide-react';
 
 import { Trans, useTranslation } from '@socio/i18n/react';
 import {
@@ -137,10 +137,11 @@ export function StatusPill({ checks, href }: { checks: readonly Pick<CheckResult
     if (!useBlockWords()) {
         return null;
     }
-    const status: CheckStatus = worstStatus(checks);
-    const Icon = ICONS[status];
+    const status: CheckStatus | null = worstStatus(checks);
+    // No checks yet is neither passing nor failing.
+    const Icon = status ? ICONS[status] : CircleDashed;
     const count = checks.filter((check) => check.status === status).length;
-    const text = t('blocks:pill.status', { context: status, count });
+    const text = status ? t('blocks:pill.status', { context: status, count }) : t('blocks:checks.none');
     const body = (
         <>
             <Icon aria-hidden="true" />
@@ -148,11 +149,11 @@ export function StatusPill({ checks, href }: { checks: readonly Pick<CheckResult
         </>
     );
     return href ? (
-        <a className="status-pill" data-status={status} href={href}>
+        <a className="status-pill" data-status={status ?? 'none'} href={href}>
             {body}
         </a>
     ) : (
-        <span className="status-pill" data-status={status}>
+        <span className="status-pill" data-status={status ?? 'none'}>
             {body}
         </span>
     );

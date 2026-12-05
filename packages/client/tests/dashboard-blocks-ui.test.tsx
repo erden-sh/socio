@@ -855,6 +855,33 @@ describe('tables', () => {
         expect(view.querySelector('tr[data-detail] th')!.textContent).toBe('Furniture');
     });
 
+    it('says a percent’s change in points, up, down or from zero', () => {
+        const rates = [
+            ['Up', 0.6, 0.5],
+            ['Down', 0.5, 0.6],
+            ['From zero', 0.05, 0],
+        ] as const;
+        const view = render(
+            <DataTable
+                title="Rates"
+                result={{
+                    ...salesByRegion,
+                    columns: [
+                        { name: 'name', kind: 'text', role: 'group' },
+                        { name: 'rate', measure: 'rate', kind: 'percent', role: 'measure' },
+                        { name: 'rate:before', measure: 'rate', window: 'before', kind: 'percent', role: 'measure' },
+                    ],
+                    rows: rates.map(([name, rate, before]) => ({ values: { name, rate, 'rate:before': before } })),
+                    totals: null,
+                }}
+                label={{ column: 'name', label: 'Name' }}
+                columns={[{ column: 'rate', label: 'Change', show: 'change', comparison: 'rate:before' }]}
+            />,
+        );
+        const changes = [...view.querySelectorAll('tbody tr')].map((row) => row.children[1]!.textContent);
+        expect(changes).toEqual(['+10 pts', '−10 pts', '+5 pts']);
+    });
+
     it('asks again for a row the host closed and opened', async () => {
         const load = vi.fn(() => Promise.resolve(westByCategory));
         const table = (expanded: string[]) => (
@@ -930,6 +957,9 @@ describe('checks', () => {
         expect(pill([{ status: 'fail' }, { status: 'unknown' }, { status: 'fail' }])).toBe('2 checks failing');
         expect(pill([{ status: 'unknown' }, { status: 'pass' }])).toBe('1 check can’t run');
         expect(host.querySelector('a.status-pill')!.getAttribute('href')).toBe('#checks');
+        // No checks yet is neither a pass nor a failure.
+        expect(pill([])).toBe('No checks yet');
+        expect(host.querySelector('.status-pill')!.getAttribute('data-status')).toBe('none');
     });
 });
 

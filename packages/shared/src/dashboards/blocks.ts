@@ -213,8 +213,11 @@ export interface CheckResult {
     at: number;
 }
 
-/** The worst state of a set of checks: one failing beats one that can't run. */
-export function worstStatus(checks: readonly Pick<CheckResult, 'status'>[]): CheckStatus {
+/** The worst state of a set of checks: one failing beats one that can't run; null while there are none. */
+export function worstStatus(checks: readonly Pick<CheckResult, 'status'>[]): CheckStatus | null {
+    if (!checks.length) {
+        return null;
+    }
     if (checks.some((check) => check.status === 'fail')) {
         return 'fail';
     }
