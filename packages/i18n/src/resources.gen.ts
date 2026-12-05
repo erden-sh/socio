@@ -3234,6 +3234,17 @@ export interface EnglishResources {
             custom: 'Custom';
             from: 'From';
             to: 'To';
+            dates: 'Dates';
+            last: 'Last';
+            count: 'How many';
+            'unit-label': 'Unit';
+            unit: {
+                day: 'days';
+                week: 'weeks';
+                month: 'months';
+                quarter: 'quarters';
+                year: 'years';
+            };
         };
         versus: {
             ytd: 'year to date';

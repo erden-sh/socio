@@ -203,3 +203,45 @@ it('reads settings kept in the link in the shared format', async () => {
     // `param.period` is the link's; a bare `period` isn't a setting.
     expect(runs()[0]!.body).toEqual({ params: { period: 'ytd' } });
 });
+
+const pressed = (param: string) =>
+    document.querySelector(`[data-param="${param}"] button[aria-pressed="true"]`)?.textContent ?? '';
+const press = (param: string, label: string) =>
+    act(async () =>
+        [...document.querySelectorAll<HTMLButtonElement>(`[data-param="${param}"] button`)]
+            .find((b) => b.textContent === label)!
+            .click(),
+    );
+
+it('takes the figures off while a changed setting runs, and shows them with the settings they ran with', async () => {
+    render('/dashboards/db1');
+    await until(() => !!document.querySelector('[data-block="by_region"] tbody tr'), 'the cash figures');
+    let release: (run: DashboardRunResponse) => void = () => {};
+    server.run = () => new Promise<DashboardRunResponse>((resolve) => (release = resolve));
+    await press('basis', 'Accrual');
+    await until(() => runs().length === 2, 'the accrual run');
+    // The cash figures don't sit under "Accrual" while its run is out.
+    expect(pressed('basis')).toBe('Accrual');
+    expect(document.querySelector('[data-block="by_region"] tbody tr')).toBeNull();
+    await act(async () => release({ ...salesRun, params: { ...salesRun.params, basis: 'accrual' } }));
+    await until(() => !!document.querySelector('[data-block="by_region"] tbody tr'), 'the accrual figures');
+    expect(pressed('basis')).toBe('Accrual');
+});
+
+it('drops a choice the run didn’t take, shows the setting it ran with, and doesn’t run again', async () => {
+    render('/dashboards/db1');
+    await until(() => !!document.querySelector('[data-block="by_region"] tbody tr'), 'the first figures');
+    // A newer definition no longer offers "in_store": the server ran its default.
+    server.run = () => salesRun;
+    await press('channel', 'In store');
+    await until(() => runs().length === 2, 'the run');
+    await until(() => !!document.querySelector('[data-block="by_region"] tbody tr'), 'the figures');
+    expect(runs()[1]!.body).toEqual({ params: { channel: 'in_store' } });
+    expect(pressed('channel')).toBe('Online');
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(runs()).toHaveLength(2);
+    // The next choice doesn't send the refused one again.
+    await press('basis', 'Accrual');
+    await until(() => runs().length === 3, 'the next run');
+    expect(runs()[2]!.body).toEqual({ params: { basis: 'accrual' } });
+});

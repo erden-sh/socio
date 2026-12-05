@@ -1,7 +1,7 @@
 import { useTranslation } from '@socio/i18n/react';
 import type { DashboardParam } from '@socio/shared/dashboards/definition';
 import type { ParamValue, ParamValues } from '@socio/shared/dashboards/resolve';
-import { NAMED_WINDOWS } from '@socio/shared/dataset-query/spec';
+import { NAMED_WINDOWS, QUERY_SPEC_LIMITS, RELATIVE_UNITS } from '@socio/shared/dataset-query/spec';
 
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -10,6 +10,24 @@ const segment =
     'h-7 shrink-0 rounded-md px-2.5 text-xs font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-xs dark:aria-pressed:bg-input/50';
 /** A choice with this many options or fewer is a row of buttons; more is a menu. */
 const SEGMENTS = 4;
+/** The menu's entries for a window the person sets themself: two dates, or the last few units. */
+const DATES = '~dates';
+const LAST = '~last';
+type RelativeUnit = (typeof RELATIVE_UNITS)[number];
+type CustomWindow = { between: [string, string] } | { last_n: { count: number; unit: RelativeUnit } };
+
+const isoDay = (date: Date) =>
+    `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+
+/** A window value the person set themself, when it is one. */
+function customWindow(value: ParamValue | undefined): CustomWindow | undefined {
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+        if ('between' in value || 'last_n' in value) {
+            return value as CustomWindow;
+        }
+    }
+    return undefined;
+}
 
 /**
  * The row of settings above a dashboard: each parameter as buttons (a
@@ -90,7 +108,10 @@ function ParamControl({
                   label: t(`dashboards:window.${name}`),
                   help: undefined,
               }));
-    const current = typeof value === 'string' ? value : undefined;
+    // Any window (no choices): the person may also set two dates, or the last few units.
+    const anyWindow = param.kind === 'window' && !param.choices;
+    const custom = anyWindow ? customWindow(value) : undefined;
+    const current = typeof value === 'string' ? value : custom ? ('between' in custom ? DATES : LAST) : undefined;
     if (param.kind === 'choice' && options.length <= SEGMENTS) {
         const help = options.find((option) => option.value === current)?.help;
         return (
@@ -116,8 +137,20 @@ function ParamControl({
             </>
         );
     }
-    return (
-        <Select value={current ?? ''} onValueChange={(next) => onChange(param.name, next)}>
+    const pick = (next: string) => {
+        if (next === DATES) {
+            // The last 30 days, to adjust.
+            const to = new Date();
+            const from = new Date(to.getFullYear(), to.getMonth(), to.getDate() - 29);
+            onChange(param.name, { between: [isoDay(from), isoDay(to)] } as ParamValue);
+        } else if (next === LAST) {
+            onChange(param.name, { last_n: { count: 30, unit: 'day' } } as ParamValue);
+        } else {
+            onChange(param.name, next);
+        }
+    };
+    const menu = (
+        <Select value={current ?? ''} onValueChange={pick}>
             <SelectTrigger size="sm" aria-labelledby={labelId} className="w-52">
                 <SelectValue placeholder={t('dashboards:window.custom')} />
             </SelectTrigger>
@@ -127,7 +160,78 @@ function ParamControl({
                         {option.label}
                     </SelectItem>
                 ))}
+                {anyWindow && <SelectItem value={DATES}>{t('dashboards:window.dates')}</SelectItem>}
+                {anyWindow && <SelectItem value={LAST}>{t('dashboards:window.last')}</SelectItem>}
             </SelectContent>
         </Select>
     );
+    if (custom && 'between' in custom) {
+        const [from, to] = custom.between;
+        return (
+            <div className="flex flex-wrap items-center gap-2">
+                {menu}
+                <Input
+                    type="date"
+                    className="h-8 w-36"
+                    aria-label={t('dashboards:window.from')}
+                    value={from}
+                    max={to}
+                    onChange={(e) =>
+                        e.target.value && onChange(param.name, { between: [e.target.value, to] } as ParamValue)
+                    }
+                />
+                <Input
+                    type="date"
+                    className="h-8 w-36"
+                    aria-label={t('dashboards:window.to')}
+                    value={to}
+                    min={from}
+                    onChange={(e) =>
+                        e.target.value && onChange(param.name, { between: [from, e.target.value] } as ParamValue)
+                    }
+                />
+            </div>
+        );
+    }
+    if (custom && 'last_n' in custom) {
+        const { count, unit } = custom.last_n;
+        return (
+            <div className="flex flex-wrap items-center gap-2">
+                {menu}
+                <Input
+                    type="number"
+                    className="h-8 w-20"
+                    aria-label={t('dashboards:window.count')}
+                    min={1}
+                    max={QUERY_SPEC_LIMITS.relativeCount}
+                    step={1}
+                    value={count}
+                    onChange={(e) => {
+                        const next = Number(e.target.value);
+                        if (Number.isInteger(next) && next >= 1 && next <= QUERY_SPEC_LIMITS.relativeCount) {
+                            onChange(param.name, { last_n: { count: next, unit } } as ParamValue);
+                        }
+                    }}
+                />
+                <Select
+                    value={unit}
+                    onValueChange={(next) =>
+                        onChange(param.name, { last_n: { count, unit: next as RelativeUnit } } as ParamValue)
+                    }
+                >
+                    <SelectTrigger size="sm" aria-label={t('dashboards:window.unit-label')} className="w-28">
+                        <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                        {RELATIVE_UNITS.map((name) => (
+                            <SelectItem key={name} value={name}>
+                                {t(`dashboards:window.unit.${name}`)}
+                            </SelectItem>
+                        ))}
+                    </SelectContent>
+                </Select>
+            </div>
+        );
+    }
+    return menu;
 }

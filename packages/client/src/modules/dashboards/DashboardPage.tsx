@@ -38,7 +38,8 @@ export function DashboardPage({ id }: { id: string }) {
     const [loaded, setLoaded] = useState<DashboardResponse>();
     const [loadError, setLoadError] = useState<unknown>();
     const [chosen, setChosen] = useState<ParamValues>({});
-    const [lastRun, setRun] = useState<DashboardRunResponse>();
+    /** The latest run's answer, with the settings it was asked for (`paramsKey`). */
+    const [lastRun, setRun] = useState<{ answer: DashboardRunResponse; asked: string }>();
     const [runError, setRunError] = useState<unknown>();
     const [running, setRunning] = useState(false);
     const [open, setOpen] = useState<Record<string, string[]>>({});
@@ -47,6 +48,8 @@ export function DashboardPage({ id }: { id: string }) {
     const shownVersion = useRef<number | undefined>(undefined);
     /** The run version the definition was last loaded again for: once, never in a loop. */
     const reloadedFor = useRef<number | undefined>(undefined);
+    /** Settings already answered by the latest run, after dropping choices it didn't take: no rerun. */
+    const answeredKey = useRef<string | undefined>(undefined);
 
     const load = useCallback(() => {
         api<DashboardResponse>(`/dashboards/${encodeURIComponent(id)}`).then(
@@ -61,9 +64,6 @@ export function DashboardPage({ id }: { id: string }) {
     useEffect(load, [load]);
 
     const def = useMemo(() => (loaded ? readDashboardDefinition(loaded.dashboard.definition) : undefined), [loaded]);
-    // Only a run of the definition on the page is drawn: after a newer one loads, the
-    // older run's figures wait for their replacement instead of sitting under new labels.
-    const run = lastRun && lastRun.version === loaded?.dashboard.version ? lastRun : undefined;
     // The link's values (in the shared link format), then this visit's choices;
     // the server fills in the remembered ones and the defaults.
     const linked = useMemo(
@@ -71,7 +71,18 @@ export function DashboardPage({ id }: { id: string }) {
         [def, search],
     );
     const params = useMemo(() => ({ ...linked, ...chosen }), [linked, chosen]);
+    const latestChosen = useRef(chosen);
+    latestChosen.current = chosen;
+    const latestLinked = useRef(linked);
+    latestLinked.current = linked;
     const paramsKey = JSON.stringify(params);
+    // Only a run of the definition and settings on the page is drawn: after a newer
+    // definition loads or a setting changes, the older figures wait for their
+    // replacement instead of sitting under other labels or settings.
+    const run =
+        lastRun && lastRun.answer.version === loaded?.dashboard.version && lastRun.asked === paramsKey
+            ? lastRun.answer
+            : undefined;
 
     const runNow = useCallback(
         (fresh: boolean) => {
@@ -97,7 +108,24 @@ export function DashboardPage({ id }: { id: string }) {
                         }
                         return;
                     }
-                    setRun(answer);
+                    // A choice the run didn't take (a newer definition dropped the option, and the
+                    // server fell back to its default) leaves this visit's choices, so the
+                    // settings shown are the ones the figures were run with.
+                    const refused = Object.keys(latestChosen.current).filter(
+                        (name) => JSON.stringify(answer.params[name]) !== JSON.stringify(latestChosen.current[name]),
+                    );
+                    if (refused.length) {
+                        const kept = Object.fromEntries(
+                            Object.entries(latestChosen.current).filter(([name]) => !refused.includes(name)),
+                        );
+                        // The settings once the refused choices leave: already answered by this run.
+                        const key = JSON.stringify({ ...latestLinked.current, ...kept });
+                        answeredKey.current = key;
+                        setChosen(kept);
+                        setRun({ answer, asked: key });
+                    } else {
+                        setRun({ answer, asked: paramsKey });
+                    }
                     setRunError(undefined);
                     setRunning(false);
                 },
@@ -112,10 +140,17 @@ export function DashboardPage({ id }: { id: string }) {
         [id, paramsKey, load, t],
     );
     useEffect(() => {
-        if (def) {
-            runNow(false);
+        if (!def) {
+            return;
         }
-    }, [def, runNow]);
+        if (answeredKey.current === paramsKey) {
+            // Dropping refused choices changed the settings to what the latest run answered.
+            answeredKey.current = undefined;
+            return;
+        }
+        answeredKey.current = undefined;
+        runNow(false);
+    }, [def, runNow, paramsKey]);
 
     const saveState = (body: object) => {
         // Remembering is a convenience: a failed save leaves the page as it is.
@@ -243,7 +278,11 @@ export function DashboardPage({ id }: { id: string }) {
                     {t('dashboards:page.draft')}
                 </p>
             )}
-            <ParamBar parameters={def.parameters ?? []} values={{ ...run?.params, ...params }} onChange={change} />
+            <ParamBar
+                parameters={def.parameters ?? []}
+                values={run ? run.params : { ...lastRun?.answer.params, ...params }}
+                onChange={change}
+            />
             <DashboardBlocks
                 def={def}
                 {...(run ? { run } : {})}
