@@ -306,7 +306,20 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
 
     const stopDrops =
         copies?.onDropSpace((dropped) => {
-            if (spaceId === dropped && !closed) {
+            if (closed) {
+                return;
+            }
+            if (dropped === null) {
+                // Every dashboard went (the workspace turned them off): as the refusal that dropped them.
+                forget(
+                    new DashboardSourceError(
+                        'refused',
+                        'Dashboards are off.',
+                        404,
+                        DASHBOARD_ROUTE_CODES.flagsUnavailable,
+                    ),
+                );
+            } else if (spaceId === dropped) {
                 forget(spaceLost());
             }
         }) ?? (() => {});

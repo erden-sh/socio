@@ -1042,7 +1042,7 @@ fake server and a real `cache.db` (`node:sqlite`):
   that means the dashboard isn't the person's now (`not_found`, `forbidden`, the flag off), to a
   read, a run, a row's detail or a state save, clears the screen and drops the copy at once (a
   closed row's or a superseded run's too; a refused list drops the stored list, and with the flag off
-  every copy, and a list read begun before it shows and keeps nothing: `listLosses`), and nothing begun
+  every copy, counted as a drop of every dashboard that open readers hear (`onDropSpace(null)`), and a list read begun before it shows and keeps nothing: `listLosses`), and nothing begun
   before it applies after (`generation`); rows a stored copy keeps open read their details as it
   opens offline too, so each settles (failed, with Retry). A line chart marks a value with no
   neighbor (one bucket, or gaps on both sides) with a dot. Unverified figures are marked wherever they

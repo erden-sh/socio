@@ -50,12 +50,13 @@ function memoryCopies() {
     const key = (spaceId: string | null, id: string) => `${spaceId ?? '-'}/${id}`;
     let drops = 0;
     const droppedAt = new Map<string, number>();
-    const dropListeners = new Set<(spaceId: string) => void>();
+    let droppedAllAt = 0;
+    const dropListeners = new Set<(spaceId: string | null) => void>();
     /** Holds the next put's write until it is let go. */
     let holdPut: Promise<void> | null = null;
     let putStarted = 0;
     const droppedSince = (spaceId: string | null, mark: number) =>
-        spaceId !== null && (droppedAt.get(spaceId) ?? 0) > mark;
+        droppedAllAt > mark || (spaceId !== null && (droppedAt.get(spaceId) ?? 0) > mark);
     const copies: DashboardCopies = {
         read: async (spaceId, id) => rows.get(key(spaceId, id)) ?? null,
         put: async (spaceId, id, stored, since) => {
@@ -76,6 +77,11 @@ function memoryCopies() {
         dropList: async (everything) => {
             list = null;
             if (everything === true) {
+                drops += 1;
+                droppedAllAt = drops;
+                for (const listener of [...dropListeners]) {
+                    listener(null);
+                }
                 rows.clear();
             }
         },
@@ -1196,6 +1202,29 @@ describe('review fixes (CB-452)', () => {
         expect(fake.calls.run.at(-1)).toMatchObject({ params: { period: 'ytd' }, fresh: true });
         expect(reader.state().dashboard?.dashboard.version).toBe(4);
         expect(reader.state().params).toMatchObject({ period: 'ytd' });
+        reader.close();
+    });
+
+    it('clears an open dashboard and keeps none of its run when the list says dashboards are off', async () => {
+        const fake = fakeSource();
+        const { copies, rows } = memoryCopies();
+        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: null });
+        // The dashboard's first run waits while the list is refused.
+        const release = fake.holdRuns();
+        const opening = reader.open();
+        await vi.waitFor(() => expect(fake.calls.run).toHaveLength(1));
+        fake.source.list = async () => {
+            throw new DashboardSourceError('refused', 'off', 404, DASHBOARD_ROUTE_CODES.flagsUnavailable);
+        };
+        await readDashboardList(fake.source, copies, () => {});
+        expect(reader.state().refused?.code).toBe(DASHBOARD_ROUTE_CODES.flagsUnavailable);
+        expect(rows.size).toBe(0);
+        release();
+        await opening;
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(rows.size).toBe(0);
+        expect(reader.state().dashboard).toBeNull();
+        expect(reader.state().run).toBeNull();
         reader.close();
     });
 });

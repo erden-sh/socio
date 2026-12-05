@@ -167,10 +167,29 @@ describe('dashboard copies on disk', () => {
             .toEqual(['mine']);
     });
 
+    it('drops every copy with the flag off, tells readers, and keeps nothing read before it', async () => {
+        const s = await setup();
+        const pages = s.makeStore();
+        await pages.dashboards.put(null, 'mine', stored('mine', null));
+        await pages.dashboards.put('everyday', 'db1', stored('db1', 'everyday'));
+        const heard: (string | null)[] = [];
+        const stop = pages.dashboards.onDropSpace((spaceId) => heard.push(spaceId));
+        const since = pages.dashboards.mark();
+        await pages.dashboards.dropList(true);
+        expect(heard).toEqual([null]);
+        expect(await pages.dashboards.read(null, 'mine')).toBeNull();
+        expect(await pages.dashboards.read('everyday', 'db1')).toBeNull();
+        expect(pages.dashboards.droppedSince(null, since)).toBe(true);
+        expect(await pages.dashboards.put(null, 'mine', stored('mine', null), since)).toBe(false);
+        expect(await pages.dashboards.read(null, 'mine')).toBeNull();
+        expect(await pages.dashboards.put(null, 'mine', stored('mine', null), pages.dashboards.mark())).toBe(true);
+        stop();
+    });
+
     it('keeps nothing a read began before its Space was dropped, and tells readers at once', async () => {
         const s = await setup();
         const pages = s.makeStore();
-        const heard: string[] = [];
+        const heard: (string | null)[] = [];
         const stop = pages.dashboards.onDropSpace((spaceId) => heard.push(spaceId));
         const since = pages.dashboards.mark();
         await pages.dashboards.dropSpace('everyday');

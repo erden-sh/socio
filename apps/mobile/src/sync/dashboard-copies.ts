@@ -122,11 +122,12 @@ export interface DashboardCopies {
     mark(): number;
     /** Whether `spaceId`'s dashboards were dropped after `mark` (never for a personal one). */
     droppedSince(spaceId: string | null, mark: number): boolean;
-    /** Calls `listener` with each Space dropped, as the drop begins. */
-    onDropSpace(listener: (spaceId: string) => void): () => void;
+    /** Calls `listener` with each Space dropped, as the drop begins; null when every dashboard goes (`dropList(true)`). */
+    onDropSpace(listener: (spaceId: string | null) => void): () => void;
     /**
      * Drops the stored list (refused: not the person's to see now); with `everything` (the
-     * workspace's dashboards are off) every dashboard's copy too.
+     * workspace's dashboards are off) every dashboard's copy too, counted as a drop of every Space and
+     * every personal dashboard: readers hear it, and nothing read before it is kept.
      */
     dropList(everything?: boolean): Promise<void>;
     /** Drops one dashboard (gone, or no longer the person's to see). */
@@ -178,9 +179,11 @@ export function createDashboardCopies(options: DashboardCopiesOptions): Dashboar
     /** Drops counted, and the count at each Space's last drop. */
     let drops = 0;
     const droppedAt = new Map<string, number>();
-    const dropListeners = new Set<(spaceId: string) => void>();
+    /** The count at the last drop of every dashboard (the flag off). */
+    let droppedAllAt = 0;
+    const dropListeners = new Set<(spaceId: string | null) => void>();
     const droppedSince = (spaceId: string | null, mark: number) =>
-        spaceId !== null && (droppedAt.get(spaceId) ?? 0) > mark;
+        droppedAllAt > mark || (spaceId !== null && (droppedAt.get(spaceId) ?? 0) > mark);
     const value = async (key: string) => (await store.preload(key)).state.value;
     return {
         async read(spaceId, id) {
@@ -204,6 +207,9 @@ export function createDashboardCopies(options: DashboardCopiesOptions): Dashboar
             return checkList(await value(LIST_KEY));
         },
         putList(stored, since) {
+            if (since !== undefined && droppedAllAt > since) {
+                return Promise.resolve();
+            }
             const kept =
                 since === undefined
                     ? stored
@@ -226,6 +232,11 @@ export function createDashboardCopies(options: DashboardCopiesOptions): Dashboar
         },
         async dropList(everything) {
             if (everything === true) {
+                drops += 1;
+                droppedAllAt = drops;
+                for (const listener of [...dropListeners]) {
+                    listener(null);
+                }
                 placed.clear();
                 await store.dropPrefix('');
                 return;
