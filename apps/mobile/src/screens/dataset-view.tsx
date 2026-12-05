@@ -40,7 +40,6 @@ import {
     calendarEntries,
     calendarRange,
     type CellFormat,
-    type ColumnRows,
     columnValue,
     daysOf,
     firstRequest,
@@ -140,14 +139,10 @@ function DatasetView({ params }: { params: Params }) {
     const { format, today } = datasetFormat(preview);
 
     const [pickedView, setViewId] = useState<string | null>(params.viewId ?? null);
-    /** The focused column's cards read apart from the first page, and its next cards' state. */
-    const [column, setColumn] = useState<ColumnRows | null>(null);
-    const [columnMore, setColumnMore] = useState<ColumnMore>('idle');
     /** A board card whose Move to sheet shows. */
     const [moving, setMoving] = useState<string | null>(null);
     const say = useSay();
     const [sheetError, setError] = useState<string | null>(null);
-    const [reload, setReload] = useState(0);
     // View state on the device, never a draft (CB-451).
     const [focusKey, setFocusKey] = useState<string | null | undefined>(undefined);
     const [mode, setMode] = useState<CalendarMode | null>(params.mode ?? null);
@@ -164,6 +159,9 @@ function DatasetView({ params }: { params: Params }) {
         },
     });
     const { list, definition, page } = read;
+    /** The focused column's cards read apart from the first page (the reader's), and their read's state. */
+    const { column } = read;
+    const columnMore: ColumnMore = read.columnMore;
     const viewId = read.viewId ?? pickedView;
     const stored = storedLine(read, format.timeZone);
     const error = sheetError ?? (read.page === null && read.unavailable === null ? readError(read) : null);
@@ -197,7 +195,6 @@ function DatasetView({ params }: { params: Params }) {
             navigation.addListener('focus', () => {
                 if (focused.current) {
                     void reader?.open();
-                    setReload((n) => n + 1);
                 }
                 focused.current = true;
             }),
@@ -207,14 +204,17 @@ function DatasetView({ params }: { params: Params }) {
     const readAgain = () => {
         setError(null);
         void reader?.reload();
-        setReload((n) => n + 1);
     };
 
     const view = definition === null ? null : (definition.draft?.definition ?? definition.view);
     const shownPage =
         page === null
             ? null
-            : { ...page, users: { ...extra.users, ...page.users }, files: { ...extra.files, ...page.files } };
+            : {
+                  ...page,
+                  users: { ...extra.users, ...column?.users, ...page.users },
+                  files: { ...extra.files, ...column?.files, ...page.files },
+              };
     const opened =
         list === null || view === null || page === null ? null : openView(list, view, page, definition?.skipped);
     const board =
@@ -222,80 +222,24 @@ function DatasetView({ params }: { params: Params }) {
             ? boardView(shownPage, opened, format, focusKey, column ?? undefined)
             : null;
 
-    // A column's own reads (`group`): a folded one's first page, then any column's next cards by its
-    // cursor. An answer to a read begun before the view was read again, or for another column, is
-    // dropped (`columnRun`).
-    const columnRun = useRef(0);
-    const readColumn = (key: string | null, cursor: string | undefined) => {
-        if (viewId === null) {
-            return;
-        }
-        const mine = ++columnRun.current;
-        setColumnMore('loading');
-        source
-            .rows({ datasetId, table }, viewId, { schema: 1, group: key, ...(cursor === undefined ? {} : { cursor }) })
-            .then((answer) => {
-                if (mine !== columnRun.current) {
-                    return;
-                }
-                setColumn((held) => ({
-                    key,
-                    rows: cursor !== undefined && held?.key === key ? [...held.rows, ...answer.rows] : answer.rows,
-                    next: answer.next,
-                }));
-                setColumnMore('idle');
-            })
-            .catch((failure: unknown) => {
-                if (mine !== columnRun.current) {
-                    return;
-                }
-                if (failure instanceof ViewSourceError && failure.kind === 'cursor-stale') {
-                    // The view changed under the column's cursor: the view and its columns again.
-                    readAgain();
-                    return;
-                }
-                setColumnMore('failed');
-            });
-    };
     const focusedColumn = board?.swipeable[board.focus];
-    // A folded column in focus reads its own first page: the board's first one sends none of its cards.
+    // A folded column in focus reads its own first page: the board's first one sends none of its
+    // cards. Again for each first page the reader shows (a read of the view drops the columns' own).
     const focusedFolded = focusedColumn?.folded === true ? focusedColumn.key : undefined;
     const needsColumn = focusedFolded !== undefined && column?.key !== focusedFolded;
-    // The view read again (a pull, a write, a draft): the columns' own reads are stale. Before the
-    // read below, so a folded column's read after it is the one kept.
     useEffect(() => {
-        columnRun.current++;
-        setColumn(null);
-        setColumnMore('idle');
-    }, [reload, viewId]);
-    useEffect(() => {
-        if (!needsColumn || focusedFolded === undefined || viewId === null) {
-            return;
+        if (needsColumn && focusedFolded !== undefined) {
+            void reader?.column(focusedFolded);
         }
-        const mine = ++columnRun.current;
-        setColumnMore('loading');
-        source
-            .rows({ datasetId, table }, viewId, { schema: 1, group: focusedFolded })
-            .then((answer) => {
-                if (mine === columnRun.current) {
-                    setColumn({ key: focusedFolded, rows: answer.rows, next: answer.next });
-                    setColumnMore('idle');
-                }
-            })
-            .catch(() => {
-                if (mine === columnRun.current) {
-                    setColumnMore('failed');
-                }
-            });
-    }, [source, datasetId, table, viewId, needsColumn, focusedFolded, reload]);
+    }, [reader, needsColumn, focusedFolded, page]);
     const moreCards = () => {
         if (focusedColumn === undefined || board === null || columnMore === 'loading') {
             return;
         }
         if (board.more !== null) {
-            readColumn(focusedColumn.key, board.more);
+            void reader?.column(focusedColumn.key, board.more);
         } else if (focusedColumn.folded && column?.key !== focusedColumn.key) {
-            readColumn(focusedColumn.key, undefined);
+            void reader?.column(focusedColumn.key);
         }
     };
 
@@ -344,7 +288,6 @@ function DatasetView({ params }: { params: Params }) {
         row: ViewRow,
         names: { users?: Record<string, ViewUser>; files?: Record<string, ViewFile> },
     ) => {
-        setReload((n) => n + 1);
         void reader?.written(row, names);
     };
 
@@ -763,7 +706,6 @@ function DatasetView({ params }: { params: Params }) {
     // Pull to refresh reconciles what is shown (the index, then only what changed), every page read kept.
     const refreshControl = usePullToRefresh(async () => {
         setError(null);
-        setReload((n) => n + 1);
         await reader?.open();
     });
     const toggle = (key: string) => {

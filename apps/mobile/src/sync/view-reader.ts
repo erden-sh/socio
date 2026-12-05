@@ -84,6 +84,24 @@ export interface ViewReadState {
     readonly error: ViewSourceError | null;
     /** What the last reconcile did, for the screen's notes and the tests. */
     readonly reconciled: { readonly kept: number; readonly fetched: number; readonly dropped: number } | null;
+    /**
+     * A board column's own reads (`group`): a folded one's first page, or any column's next cards by
+     * its cursor. Held in memory only, never stored, and gone whenever the view is read again.
+     */
+    readonly column: ViewColumn | null;
+    /** The column's read: idle, being read, or refused (try again). */
+    readonly columnMore: 'idle' | 'loading' | 'failed';
+}
+
+/** A board column's cards read by its own cursor, with the names and files they mention. */
+export interface ViewColumn {
+    /** The group's value: the column they are of. */
+    readonly key: string | null;
+    readonly rows: readonly ViewRow[];
+    /** The column's next cursor after them; null at its end. */
+    readonly next: string | null;
+    readonly users: Readonly<Record<string, ViewUser>>;
+    readonly files: Readonly<Record<string, ViewFile>>;
 }
 
 export interface ViewReaderOptions {
@@ -111,6 +129,13 @@ export interface ViewReader {
     reload(): Promise<void>;
     /** The next page, appended; a stale cursor reopens the view from the top. */
     more(): Promise<void>;
+    /**
+     * A board column's cards (`group`): its first page with no cursor (a folded column), else the
+     * cards after `cursor`, appended to the column held. Read under the first page's definition: an
+     * answer of another version, or a stale cursor, reads the view again; a refusal that says the
+     * view or the dataset is gone is the reader's, as on the first page.
+     */
+    column(group: string | null, cursor?: string): Promise<void>;
     /** A written row in place of the one held (a cell edit, Take theirs), with its names and files. */
     patchRow(row: ViewRow, names?: { users?: Record<string, ViewUser>; files?: Record<string, ViewFile> }): void;
     /**
@@ -137,7 +162,12 @@ const INITIAL: ViewReadState = {
     unavailable: null,
     error: null,
     reconciled: null,
+    column: null,
+    columnMore: 'idle',
 };
+
+/** No column's cards held: the state's part every new read of the view starts from. */
+const NO_COLUMN = { column: null, columnMore: 'idle' } as const;
 
 const effectiveOf = (definition: ViewDefinitionResponse) => definition.draft?.definition ?? definition.view;
 
@@ -224,6 +254,21 @@ export function appendPage(held: ViewRowsPage, next: ViewRowsPage): ViewRowsPage
         files: { ...held.files, ...next.files },
         next: next.next,
         truncated: held.truncated || next.truncated,
+    };
+}
+
+/**
+ * A board column's read: its group, with the first read's size, range and draft; its cursor for
+ * the cards after those held.
+ */
+export function columnRequest(first: ViewRowsRequest, group: string | null, cursor?: string): ViewRowsRequest {
+    return {
+        schema: DATASET_VIEWS_SCHEMA,
+        group,
+        ...(cursor === undefined ? {} : { cursor }),
+        ...(first.limit === undefined ? {} : { limit: first.limit }),
+        ...(first.range === undefined ? {} : { range: first.range }),
+        ...(first.useDraft === undefined ? {} : { useDraft: first.useDraft }),
     };
 }
 
@@ -354,6 +399,8 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
     let liveAt: number | null = null;
     /** Each open and reload is a new run: an answer from an earlier one is dropped. */
     let run = 0;
+    /** Each column read: an answer to one a later read replaced is dropped. */
+    let columnRun = 0;
     let closed = false;
     const listeners = new Set<() => void>();
 
@@ -387,6 +434,7 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
     /** A new run: what an earlier one reads is dropped, and drops count from here. */
     function begin() {
         mark = pages?.mark() ?? null;
+        columnRun++;
         return ++run;
     }
 
@@ -643,16 +691,24 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
         if (lostDataset(failed)) {
             // The person no longer reads the dataset: every view of it goes, and nothing of it shows.
             pages?.dropDataset(ref.datasetId).catch(onError);
-            set({ list: null, definition: null, page: null, from: 'none', storedAt: null, reconciled: null });
+            set({
+                list: null,
+                definition: null,
+                page: null,
+                from: 'none',
+                storedAt: null,
+                reconciled: null,
+                ...NO_COLUMN,
+            });
         } else if (failed.kind === 'gone' && state.viewId !== null) {
             // This view alone was deleted.
             pages?.drop(ref, state.viewId).catch(onError);
-            set({ page: null, from: 'none', storedAt: null });
+            set({ page: null, from: 'none', storedAt: null, ...NO_COLUMN });
         }
         if (failed.kind === 'analytical' || failed.kind === 'layout') {
             // Not an error: the view opens with its definition, on the web for its rows.
             request = null;
-            set({ opening: false, unavailable: failed.kind, page: null, error: null });
+            set({ opening: false, unavailable: failed.kind, page: null, error: null, ...NO_COLUMN });
             return;
         }
         // A stored copy stays shown, with its time, whatever the read said (offline, the server away);
@@ -702,7 +758,7 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
 
     async function reload() {
         const mine = begin();
-        set({ opening: true, more: 'idle', error: null });
+        set({ opening: true, more: 'idle', error: null, ...NO_COLUMN });
         await settle(mine, () => readFresh(mine));
     }
 
@@ -716,6 +772,7 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
             return;
         }
         run++;
+        columnRun++;
         request = null;
         const shown = state.error;
         const error =
@@ -731,7 +788,7 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
             drop.why === 'view'
                 ? { page: null }
                 : { list: null, definition: null, page: null, unavailable: null, reconciled: null };
-        set({ ...cleared, from: 'none', storedAt: null, opening: false, more: 'idle', error });
+        set({ ...cleared, ...NO_COLUMN, from: 'none', storedAt: null, opening: false, more: 'idle', error });
     }
     const unwatch = pages?.watch(ref, dropped) ?? (() => {});
 
@@ -743,7 +800,7 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
         },
         async open() {
             const mine = begin();
-            set({ opening: true, more: 'idle', error: null });
+            set({ opening: true, more: 'idle', error: null, ...NO_COLUMN });
             let stored: StoredViewPages | null = null;
             try {
                 if (pages !== null) {
@@ -832,6 +889,60 @@ export function createViewReader(options: ViewReaderOptions): ViewReader {
                     return;
                 }
                 set({ more: 'failed', error: failed });
+            }
+        },
+        async column(group, cursor) {
+            const { page, viewId, definition, opening } = state;
+            // Only under a first page read for its definition: while the view opens again, that read
+            // replaces the columns too.
+            if (opening || page === null || viewId === null || definition === null || request === null) {
+                return;
+            }
+            const mine = run;
+            const asked = ++columnRun;
+            set({ columnMore: 'loading' });
+            try {
+                const answer = await source.rows(ref, viewId, columnRequest(request, group, cursor));
+                // Cards of another version than the board shown are a view the column outlived.
+                sameVersion(answer, definition.view.version);
+                if (mine !== run || asked !== columnRun) {
+                    return;
+                }
+                const held = cursor !== undefined && state.column?.key === group ? state.column : null;
+                const seen = new Set(held?.rows.map(rowId));
+                set({
+                    column: {
+                        key: group,
+                        rows: [...(held?.rows ?? []), ...answer.rows.filter((row) => !seen.has(rowId(row)))],
+                        next: answer.next,
+                        users: { ...held?.users, ...answer.users },
+                        files: { ...held?.files, ...answer.files },
+                    },
+                    columnMore: 'idle',
+                });
+            } catch (error) {
+                const failed = asError(error);
+                if (mine !== run || asked !== columnRun) {
+                    return;
+                }
+                if (isMoved(failed)) {
+                    // The view changed since its first page: its definition, rows and columns again.
+                    set(NO_COLUMN);
+                    await reload();
+                    return;
+                }
+                if (
+                    lostDataset(failed) ||
+                    failed.kind === 'gone' ||
+                    failed.kind === 'layout' ||
+                    failed.kind === 'analytical'
+                ) {
+                    // Access lost, the view deleted, or its layout refused: as on the first page.
+                    set(NO_COLUMN);
+                    await failedRun(mine, failed);
+                    return;
+                }
+                set({ columnMore: 'failed' });
             }
         },
         patchRow(row, names = {}) {

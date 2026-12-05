@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import type {
     ViewDefinitionResponse,
+    ViewFile,
     ViewIndexRequest,
     ViewListResponse,
     ViewRow,
@@ -17,6 +18,7 @@ import { firstRequest } from '../../src/shell/dataset-view';
 import { createViewPages, type StoredViewPages, type ViewPages } from '../../src/sync/view-pages';
 import {
     appendPage,
+    columnRequest,
     createViewReader,
     laterRequest,
     readViewList,
@@ -1193,6 +1195,114 @@ describe('layouts the phone doesn’t draw, and the server’s layouts (#164, #1
         // Nothing more to read: the view opens on the web.
         await made.more();
         expect(made.state().page).toBeNull();
+    });
+});
+
+describe('a board column’s own reads (`group`)', () => {
+    const ADA: ViewUser = { name: 'Ada Column', avatar: null, active: true };
+    const PLAN: ViewFile = { name: 'plan.pdf', size: 10, type: 'application/pdf', thumb: false };
+    /** A board whose column reads answer their group's cards, naming a person and a file only they hold. */
+    function boardServer(skew: { version?: boolean; refuse?: ViewSourceError } = {}) {
+        const server = pagingServer(30);
+        server.layout('board');
+        server.served(['table', 'list', 'board']);
+        const source: ViewSource = {
+            ...server.source,
+            async rows(ref: TableRef, viewId: string, request: ViewRowsRequest) {
+                const page = await server.source.rows(ref, viewId, request);
+                if (request.group === undefined) {
+                    return page;
+                }
+                if (skew.refuse !== undefined) {
+                    throw skew.refuse;
+                }
+                const from = request.cursor === undefined ? 0 : 5;
+                return {
+                    ...page,
+                    viewVersion: skew.version === true ? page.viewVersion + 1 : page.viewVersion,
+                    rows: Array.from({ length: 5 }, (_, n) => ({ ...rowAt(100 + from + n), group: request.group })),
+                    users: { u_col: ADA },
+                    files: { f_col: PLAN },
+                    next: request.cursor === undefined ? 'col:1' : null,
+                } as ViewRowsPage;
+            },
+        };
+        return { server, source };
+    }
+
+    it('sends a column read its group and cursor with the first read’s size, range and draft', () => {
+        const first: ViewRowsRequest = {
+            schema: 1,
+            limit: 50,
+            useDraft: true,
+            range: { from: 'a', to: 'b' },
+        } as ViewRowsRequest;
+        expect(columnRequest(first, 'West')).toEqual({
+            schema: 1,
+            group: 'West',
+            limit: 50,
+            useDraft: true,
+            range: { from: 'a', to: 'b' },
+        });
+        expect(columnRequest(first, null, 'c:1')).toMatchObject({ group: null, cursor: 'c:1', limit: 50 });
+    });
+
+    it('holds a column’s cards with the names and files they mention, appends its next ones, and never stores them', async () => {
+        const pages = await storedPages();
+        const { server, source } = boardServer();
+        const made = reader(source, pages);
+        await made.open();
+        await made.column('West');
+        expect(made.state().column).toMatchObject({ key: 'West', next: 'col:1', users: { u_col: ADA } });
+        expect(made.state().column?.rows).toHaveLength(5);
+        await made.column('West', 'col:1');
+        expect(made.state().column?.rows).toHaveLength(10);
+        expect(made.state()).toMatchObject({
+            columnMore: 'idle',
+            column: { next: null, files: { f_col: PLAN } },
+        });
+        expect(server.calls.filter((c) => c.route === 'rows').map((c) => (c.request as ViewRowsRequest).group)).toEqual(
+            [undefined, 'West', 'West'],
+        );
+        await pages.flush();
+        expect((await pages.read(PLACE, VIEW.id))?.page.rows).toHaveLength(30);
+        // The view read again: the column's cards go with the first page they were read under.
+        await made.reload();
+        expect(made.state()).toMatchObject({ column: null, columnMore: 'idle' });
+    });
+
+    it('reads the view again when a column’s cards come at another version than the board shown', async () => {
+        const { server, source } = boardServer({ version: true });
+        const made = reader(source, null);
+        await made.open();
+        server.calls.length = 0;
+        await made.column('West');
+        expect(server.calls.map((c) => c.route)).toEqual(['rows', 'list', 'definition', 'rows']);
+        expect(made.state()).toMatchObject({ column: null, columnMore: 'idle', from: 'live', error: null });
+    });
+
+    it('drops the dataset and clears the board when a column’s read says the person lost it', async () => {
+        const pages = await storedPages();
+        const { source } = boardServer({
+            refuse: new ViewSourceError('refused', 'server text', 403, 'dataspace.forbidden'),
+        });
+        const made = reader(source, pages);
+        await made.open();
+        await pages.flush();
+        expect(await pages.read(PLACE, VIEW.id)).not.toBeNull();
+        await made.column('West');
+        expect(made.state()).toMatchObject({ page: null, list: null, column: null, error: { kind: 'refused' } });
+        await pages.flush();
+        expect(await pages.read(PLACE, VIEW.id)).toBeNull();
+    });
+
+    it('says a column read that didn’t come, keeping the board', async () => {
+        const { source } = boardServer({ refuse: new ViewSourceError('offline', 'Network request failed') });
+        const made = reader(source, null);
+        await made.open();
+        await made.column('West');
+        expect(made.state()).toMatchObject({ columnMore: 'failed', column: null, error: null });
+        expect(keysOf(made)).toHaveLength(30);
     });
 });
 
