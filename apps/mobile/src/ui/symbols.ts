@@ -107,6 +107,7 @@ export const SYMBOLS = {
     kanban: { sf: 'rectangle.split.3x1' },
     'key-round': { sf: 'key' },
     keyboard: { sf: 'keyboard' },
+    'layout-dashboard': { sf: 'rectangle.3.group' },
     'layout-grid': { sf: 'square.grid.2x2' },
     library: { sf: 'books.vertical' },
     lightbulb: { sf: 'lightbulb' },
