@@ -247,8 +247,8 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
     /** Whether the dashboard's Space (`where`, else the one known) was dropped since `since`. */
     const droppedSince = (since: number, where?: string | null) =>
         copies !== null &&
-        ((where !== undefined && copies.droppedSince(where, since)) ||
-            (spaceId !== undefined && copies.droppedSince(spaceId, since)));
+        ((where !== undefined && copies.droppedSince(where, since, id)) ||
+            copies.droppedSince(spaceId ?? null, since, id));
     /** Changes as the dashboard is lost (`forget`): a read or write begun before it applies nothing. */
     let generation = 0;
 
@@ -281,9 +281,8 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
     /** The dashboard isn't the person's to read now (a refused read, run or detail): its copy goes too. */
     async function lose(refused: DashboardSourceError) {
         forget(refused);
-        if (copies !== null && spaceId !== undefined) {
-            await copies.drop(spaceId, id).catch(onError);
-        }
+        // Counted and told: another reader of it (another tab) clears too, and keeps nothing begun before.
+        await copies?.lose(spaceId, id, refused).catch(onError);
     }
 
     /** The server's answer with this visit's toggled tables' open rows, as the screen shows them. */
@@ -321,6 +320,14 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                 );
             } else if (spaceId === dropped) {
                 forget(spaceLost());
+            }
+        }) ?? (() => {});
+
+    // Another reader of this dashboard was refused it: so is this one.
+    const stopLosses =
+        copies?.onLose((lost, refused) => {
+            if (!closed && lost === id && state.refused === null) {
+                forget(refused);
             }
         }) ?? (() => {});
 
@@ -808,6 +815,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             // Answers still out are dropped: a run's failure would put back and save older settings.
             runs += 1;
             stopDrops();
+            stopLosses();
             listeners.clear();
         },
     };

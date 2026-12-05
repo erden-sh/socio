@@ -52,15 +52,19 @@ function memoryCopies() {
     const droppedAt = new Map<string, number>();
     let droppedAllAt = 0;
     const dropListeners = new Set<(spaceId: string | null) => void>();
+    const lostAt = new Map<string, number>();
+    const loseListeners = new Set<(id: string, refused: DashboardSourceError) => void>();
     /** Holds the next put's write until it is let go. */
     let holdPut: Promise<void> | null = null;
     let putStarted = 0;
-    const droppedSince = (spaceId: string | null, mark: number) =>
-        droppedAllAt > mark || (spaceId !== null && (droppedAt.get(spaceId) ?? 0) > mark);
+    const droppedSince = (spaceId: string | null, mark: number, id?: string) =>
+        droppedAllAt > mark ||
+        (spaceId !== null && (droppedAt.get(spaceId) ?? 0) > mark) ||
+        (id !== undefined && (lostAt.get(id) ?? 0) > mark);
     const copies: DashboardCopies = {
         read: async (spaceId, id) => rows.get(key(spaceId, id)) ?? null,
         put: async (spaceId, id, stored, since) => {
-            if (since !== undefined && droppedSince(spaceId, since)) {
+            if (since !== undefined && droppedSince(spaceId, since, id)) {
                 return false;
             }
             putStarted += 1;
@@ -87,6 +91,24 @@ function memoryCopies() {
         },
         drop: async (spaceId, id) => {
             rows.delete(key(spaceId, id));
+        },
+        lose: async (spaceId, id, refused) => {
+            drops += 1;
+            lostAt.set(id, drops);
+            for (const listener of [...loseListeners]) {
+                listener(id, refused);
+            }
+            for (const k of [...rows.keys()]) {
+                if (k.endsWith(`/${id}`) && (spaceId === undefined || k === key(spaceId, id))) {
+                    rows.delete(k);
+                }
+            }
+        },
+        onLose: (listener) => {
+            loseListeners.add(listener);
+            return () => {
+                loseListeners.delete(listener);
+            };
         },
         mark: () => drops,
         droppedSince,
@@ -1249,5 +1271,38 @@ describe('review fixes (CB-452)', () => {
         expect(fake.calls.run.at(-1)?.params).toMatchObject({ period: 'ytd' });
         expect(reader.state().params).toMatchObject({ period: 'ytd' });
         reader.close();
+    });
+
+    it('clears every reader of a dashboard one of them lost, and keeps none of their runs', async () => {
+        const fake = fakeSource();
+        const { copies, rows, key } = memoryCopies();
+        const first = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: 'everyday' });
+        await first.open();
+        // A second screen of it (another tab) runs, held, while the first is refused.
+        const release = fake.holdRuns();
+        const second = createDashboardReader({
+            source: fake.source,
+            copies,
+            id: 'db1',
+            spaceId: 'everyday',
+            // Later than the first's run is reused for: it runs again.
+            now: () => Date.now() + 10 * RUN_REUSE_MS,
+        });
+        const opening = second.open();
+        await vi.waitFor(() => expect(fake.calls.run.length).toBeGreaterThanOrEqual(2));
+        fake.source.detail = async () => {
+            throw new DashboardSourceError('refused', 'gone', 404, DASHBOARD_ROUTE_CODES.notFound);
+        };
+        first.toggleRow('by_region', 'West');
+        await vi.waitFor(() => expect(first.state().refused?.code).toBe(DASHBOARD_ROUTE_CODES.notFound));
+        expect(second.state().refused?.code).toBe(DASHBOARD_ROUTE_CODES.notFound);
+        expect(second.state().dashboard).toBeNull();
+        release();
+        await opening;
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(rows.has(key('everyday', 'db1'))).toBe(false);
+        expect(second.state().run).toBeNull();
+        first.close();
+        second.close();
     });
 });

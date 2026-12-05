@@ -5,6 +5,7 @@ import type { SqlConnection } from '../data';
 import type { AuthedFetch } from '../net/authed-fetch';
 
 import { createBoundedStore } from './bounded-kind';
+import type { DashboardSourceError } from './dashboard-source';
 
 // Dashboards as the phone last read them (CB-452), so a dashboard opens
 // offline with its last run: one bounded kind (bounded-kind.ts) whose every
@@ -120,8 +121,11 @@ export interface DashboardCopies {
     putList(stored: StoredDashboardList, since?: number): Promise<void>;
     /** The drops so far, counted: taken as a read begins. */
     mark(): number;
-    /** Whether `spaceId`'s dashboards were dropped after `mark` (never for a personal one). */
-    droppedSince(spaceId: string | null, mark: number): boolean;
+    /**
+     * Whether `spaceId`'s dashboards were dropped after `mark` (never for a personal one), every
+     * dashboard was, or (with `id`) that dashboard was lost (`lose`).
+     */
+    droppedSince(spaceId: string | null, mark: number, id?: string): boolean;
     /** Calls `listener` with each Space dropped, as the drop begins; null when every dashboard goes (`dropList(true)`). */
     onDropSpace(listener: (spaceId: string | null) => void): () => void;
     /**
@@ -130,8 +134,16 @@ export interface DashboardCopies {
      * every personal dashboard: readers hear it, and nothing read before it is kept.
      */
     dropList(everything?: boolean): Promise<void>;
-    /** Drops one dashboard (gone, or no longer the person's to see). */
+    /** Drops one dashboard's copy (a move, or a copy written after its loss). */
     drop(spaceId: string | null, id: string): Promise<void>;
+    /**
+     * A dashboard is no longer the person's (`refused`): counted as a drop of it, so nothing read
+     * before it is kept; every reader of it hears it; its copy goes (where it was kept, when
+     * `spaceId` is unknown).
+     */
+    lose(spaceId: string | null | undefined, id: string, refused: DashboardSourceError): Promise<void>;
+    /** Calls `listener` with each dashboard lost, as the loss begins. */
+    onLose(listener: (id: string, refused: DashboardSourceError) => void): () => void;
     /** Drops every dashboard of a Space the person lost, and its rows in the stored list. */
     dropSpace(spaceId: string): Promise<void>;
     /** The Spaces the phone keeps dashboards of, on disk. */
@@ -181,9 +193,14 @@ export function createDashboardCopies(options: DashboardCopiesOptions): Dashboar
     const droppedAt = new Map<string, number>();
     /** The count at the last drop of every dashboard (the flag off). */
     let droppedAllAt = 0;
+    /** The count at each dashboard's last loss. */
+    const lostAt = new Map<string, number>();
     const dropListeners = new Set<(spaceId: string | null) => void>();
-    const droppedSince = (spaceId: string | null, mark: number) =>
-        droppedAllAt > mark || (spaceId !== null && (droppedAt.get(spaceId) ?? 0) > mark);
+    const loseListeners = new Set<(id: string, refused: DashboardSourceError) => void>();
+    const droppedSince = (spaceId: string | null, mark: number, id?: string) =>
+        droppedAllAt > mark ||
+        (spaceId !== null && (droppedAt.get(spaceId) ?? 0) > mark) ||
+        (id !== undefined && (lostAt.get(id) ?? 0) > mark);
     const value = async (key: string) => (await store.preload(key)).state.value;
     return {
         async read(spaceId, id) {
@@ -191,7 +208,7 @@ export function createDashboardCopies(options: DashboardCopiesOptions): Dashboar
         },
         async put(spaceId, id, stored, since) {
             // Checked before anything waits: a drop that begins later deletes what this writes.
-            if (since !== undefined && droppedSince(spaceId, since)) {
+            if (since !== undefined && droppedSince(spaceId, since, id)) {
                 return false;
             }
             const key = dashboardCopyKey(spaceId, id);
@@ -246,6 +263,24 @@ export function createDashboardCopies(options: DashboardCopiesOptions): Dashboar
         drop(spaceId, id) {
             placed.delete(id);
             return store.dropPrefix(dashboardCopyKey(spaceId, id));
+        },
+        async lose(spaceId, id, refused) {
+            drops += 1;
+            lostAt.set(id, drops);
+            for (const listener of [...loseListeners]) {
+                listener(id, refused);
+            }
+            const key = spaceId === undefined ? placed.get(id) : dashboardCopyKey(spaceId, id);
+            placed.delete(id);
+            if (key !== undefined) {
+                await store.dropPrefix(key);
+            }
+        },
+        onLose(listener) {
+            loseListeners.add(listener);
+            return () => {
+                loseListeners.delete(listener);
+            };
         },
         async dropSpace(spaceId) {
             drops += 1;

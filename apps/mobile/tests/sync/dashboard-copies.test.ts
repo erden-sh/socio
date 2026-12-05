@@ -11,6 +11,7 @@ import {
     spaceOfKey,
     type StoredDashboard,
 } from '../../src/sync/dashboard-copies';
+import { DashboardSourceError } from '../../src/sync/dashboard-source';
 import { createPagesStore, type PagesStore } from '../../src/sync/page-store';
 
 import { syncSetup } from './helpers';
@@ -165,6 +166,23 @@ describe('dashboard copies on disk', () => {
         await expect
             .poll(async () => (await pages.dashboards.readList())?.list.dashboards.map((row) => row.id))
             .toEqual(['mine']);
+    });
+
+    it('counts a lost dashboard, tells its readers, and keeps nothing read before it', async () => {
+        const s = await setup();
+        const pages = s.makeStore();
+        await pages.dashboards.put('everyday', 'db1', stored('db1', 'everyday'));
+        const heard: string[] = [];
+        const stop = pages.dashboards.onLose((id) => heard.push(id));
+        const since = pages.dashboards.mark();
+        await pages.dashboards.lose(undefined, 'db1', new DashboardSourceError('refused', 'gone', 404));
+        expect(heard).toEqual(['db1']);
+        expect(await pages.dashboards.read('everyday', 'db1')).toBeNull();
+        expect(pages.dashboards.droppedSince('everyday', since, 'db1')).toBe(true);
+        expect(pages.dashboards.droppedSince('everyday', since, 'db2')).toBe(false);
+        expect(await pages.dashboards.put('everyday', 'db1', stored('db1', 'everyday'), since)).toBe(false);
+        expect(await pages.dashboards.read('everyday', 'db1')).toBeNull();
+        stop();
     });
 
     it('drops every copy with the flag off, tells readers, and keeps nothing read before it', async () => {
