@@ -327,8 +327,8 @@ the credentials file the script prints (mode 600). It adds `adb reverse tcp:<por
 each (`--device` or `ANDROID_SERIAL` picks the device, `--no-adb` skips it) and removes those rules at the end. `--once` seeds and stops. The children run under
 `scripts/egress-log.mjs`, and the script exits 3 if the log shows a connection off the machine.
 Loopback HTTP on `--control` (4549) restarts every workspace on its own database, a new process with the
-sessions and data kept and nothing seeded again: `POST /restart`, or `POST /restart?ahead=8` with the servers' clock eight days on
-(`e2e/clock-ahead.mjs`), past the week a session lasts, so the app's next request gets the 401 of an
+sessions and data kept and nothing seeded again: `POST /restart`, or `POST /restart?ahead=31` with the servers' clock 31 days on
+(`e2e/clock-ahead.mjs`), past the 30 days a session lasts, so the app's next request gets the 401 of an
 expired session; `?ahead=0` puts the real clock back. Flows send it through `common/servers.yaml`.
 A restart also takes the app versions the servers serve (CB-553): `?minimum=0.99.0` and `?recommended=0.99.0`
 (`APP_MINIMUM_VERSION`, `APP_RECOMMENDED_VERSION`: Update Socio, the banner) for every workspace, or `?minimum=B:0.99.0`
@@ -426,7 +426,9 @@ keeps the output in a folder of your choice. Flows reach chaos-proxy.mjs's and s
 `--proxy-control` and `--servers-control` name a second set's, started beside another run's with
 `servers.mjs --ports --model-port --control` and `chaos-proxy.mjs --port --listen --control`. After each flow it lists the app's whole container from the
 host: on Android `adb shell run-as <id> find .` (a debuggable build) and the external folder, on iOS a
-`find` of `xcrun simctl get_app_container booted <id> data`.
+`find` of `xcrun simctl get_app_container booted <id> data`. A release build refuses run-as ("package not
+debuggable"): run.mjs then lists `/data/user/0/<id>` as root (`adb shell su 0 find`), which an emulator's
+`google_apis` image allows. On a device without su it doesn't list the private files at all.
 
 ### The flows
 
@@ -512,7 +514,9 @@ answer in the system's HTTP cache (Android's `cache/http-cache/` entries; on iOS
 `Library/Caches/<app id>/Cache.db` for a credentials origin, which run.mjs reads with `sqlite3`), a
 WebView's stored data, an iOS app-switcher snapshot (any file under `Library/SplashBoard/Snapshots/` or
 `Library/Caches/Snapshots/`: on iOS the flow sends the app to the background on Home first), or if
-the listing failed (a command's error, or no `socio/registry.db` in it). Run `switch-three-offline.yaml` with
+the listing failed (a command's error, or no `socio/registry.db` in it). When a release build runs on a
+device without su, the check can't run: run.mjs says `<flow>: skipped the --no-workspace-left check` and
+exits 2 if nothing failed, neither a pass (0) nor a failure (1). Run `switch-three-offline.yaml` with
 `--servers-down`: nothing runs while an origin from the credentials answers (from the Mac, that covers the
 tunnel) or, on Android, while `adb reverse --list` still carries an origin's port.
 
