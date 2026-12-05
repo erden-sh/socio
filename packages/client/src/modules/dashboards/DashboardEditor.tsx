@@ -280,6 +280,10 @@ export function DashboardEditor({ id }: { id?: string }) {
                     <Textarea
                         data-slot="dashboard-json"
                         value={text}
+                        // Read-only while a save is out: a new dashboard opens on its own
+                        // route once created, with the text that was saved.
+                        readOnly={busy}
+                        aria-busy={busy}
                         spellCheck={false}
                         onChange={(e) => setText(e.target.value)}
                         className="min-h-[60vh] font-mono text-xs leading-5"
