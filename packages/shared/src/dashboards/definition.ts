@@ -222,8 +222,13 @@ export const tilesBlock = z
 const chartFields = {
     ...blockBase,
     query: blockQuery,
-    /** The x axis: the time bucket's or a grouping's column. */
-    x: column,
+    /**
+     * The x axis: a grouping's column, or the time bucket's. Without it, the
+     * answer's time column, which is named after the time field the query
+     * reads (and so changes with a `$switch` on it); the query must then have
+     * a time bucket.
+     */
+    x: column.optional(),
     xLabel: title,
     bucket: z.enum(DATE_BUCKETS).optional(),
     series: z.array(series).min(1).max(DASHBOARD_LIMITS.series),

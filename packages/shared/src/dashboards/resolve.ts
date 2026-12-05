@@ -287,6 +287,14 @@ function windowRepeats(spec: QuerySpec, path: Path): SpecProblem[] {
 }
 
 /**
+ * A check side's spec: one figure over the whole window. A bucket would
+ * answer its first bucket's figure only, so it is dropped, whatever it names.
+ */
+export function wholeWindow(spec: QuerySpec): QuerySpec {
+    return spec.time?.bucket ? { ...spec, time: { field: spec.time.field } } : spec;
+}
+
+/**
  * The specs a block's spec runs as. A dashboard query may have a
  * `window` and comparison `windows` together (a tile's figure and its
  * "vs last year"); the server runs those as two specs, the window's and

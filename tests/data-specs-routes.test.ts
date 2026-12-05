@@ -106,7 +106,60 @@ it('validates a spec against the live table, for the person asking', async () =>
             timeZone: 'America/New_York',
         },
     });
-    expect(good).toEqual({ status: 200, body: { ok: true, problems: [], engine: 'sqlite' } });
+    // The answer's columns as the run will name them: the time column after its field.
+    expect(good).toEqual({
+        status: 200,
+        body: {
+            ok: true,
+            problems: [],
+            engine: 'sqlite',
+            columns: ['paid_on', 'gross', 'refunds', 'net'],
+            timeColumn: 'paid_on',
+        },
+    });
+    // Comparison windows alone: every time column is a window's, so none is the default x.
+    const compared = await validate(f.alice, {
+        spec: {
+            source,
+            time: { field: 'paid_on', bucket: 'month' },
+            windows: ['ytd', 'previous_year'],
+            measures: [{ name: 'n', op: 'count' }],
+        },
+    });
+    expect(compared.body.ok).toBe(true);
+    expect(compared.body.timeColumn).toBeUndefined();
+    // The compiler's refusals the checks can't see are problems too, not errors.
+    const tooMany = await validate(f.alice, {
+        spec: {
+            source,
+            time: { field: 'paid_on', bucket: 'day' },
+            window: { between: ['2000-01-01', '2026-01-01'] },
+            measures: [{ name: 'n', op: 'count' }],
+        },
+    });
+    expect(tooMany).toEqual({
+        status: 200,
+        body: {
+            ok: false,
+            problems: [{ path: '$.time.bucket', message: expect.stringContaining('5,000 day buckets') }],
+        },
+    });
+    // Parameters the dashboard declares but this spec doesn't use: it compiles all the same.
+    const unused = await validate(f.alice, {
+        spec: {
+            source,
+            time: { field: 'paid_on', bucket: 'day' },
+            window: { between: ['2000-01-01', '2026-01-01'] },
+            measures: [{ name: 'n', op: 'count' }],
+        },
+        params: ['unused'],
+    });
+    expect(unused.body).toEqual(tooMany.body);
+    const declared = await validate(f.alice, {
+        spec: { source, time: { field: 'paid_on', bucket: 'month' }, measures: [{ name: 'n', op: 'count' }] },
+        params: ['unused'],
+    });
+    expect(declared.body).toMatchObject({ ok: true, columns: ['paid_on', 'n'], timeColumn: 'paid_on' });
 
     const bad = await validate(f.alice, {
         spec: {
@@ -131,7 +184,12 @@ it('validates a spec against the live table, for the person asking', async () =>
     // Parameters only when the dashboard declares them.
     const param = { source, filter: { field: 'amount', op: 'gte', value: { $param: 'floor' } } };
     expect((await validate(f.alice, { spec: param })).body.ok).toBe(false);
-    expect((await validate(f.alice, { spec: param, params: ['floor'] })).body.ok).toBe(true);
+    // A spec still holding parameters has no columns yet.
+    expect((await validate(f.alice, { spec: param, params: ['floor'] })).body).toEqual({
+        ok: true,
+        problems: [],
+        engine: 'sqlite',
+    });
 
     const noTable = await validate(f.alice, { spec: { source: { ...source, table: 'sqlite_master' } } });
     expect(noTable.body).toEqual({
@@ -210,6 +268,27 @@ it('runs a spec for the person asking, as one parameterized query (build step 5)
         { paid_on: '2026-02-01', gross: null, refunds: null, net: null },
     ]);
     expect(body.totals).toEqual({ gross: 100, refunds: 30, net: 70 });
+    // Validate names the same columns, before anything runs; comparisons and groups too.
+    const columnsOf = async (spec: Record<string, unknown>) => {
+        const checked = (await validate(f.alice, { spec: { source, ...spec } })).body.columns;
+        const ran = (await (await run(f.alice, { spec: { source, ...spec } })).json()) as SpecResult;
+        expect(checked).toEqual(ran.columns.map((c) => c.name));
+        return checked;
+    };
+    expect(
+        await columnsOf({
+            time: { field: 'paid_on', bucket: 'month' },
+            windows: ['ytd', 'previous_year'],
+            groupBy: [{ field: 'kind' }],
+            measures: [{ name: 'n', op: 'count' }],
+        }),
+    ).toEqual(['period', 'kind', 'paid_on:ytd', 'n:ytd', 'paid_on:previous_year', 'n:previous_year']);
+    expect(await columnsOf({ groupBy: [{ field: 'kind' }], measures: [{ name: 'n', op: 'count' }] })).toEqual([
+        'kind',
+        'n',
+    ]);
+    // Rows: the table's fields.
+    expect(await columnsOf({ sort: [{ field: 'id' }] })).toEqual(expect.arrayContaining(['id', 'amount', 'kind']));
     expect(body).toMatchObject({ engine: 'sqlite', timeZone: 'America/New_York', truncated: false, cached: false });
 
     // Every problem at once, as validate gives them.

@@ -342,6 +342,16 @@ export interface SpecValidation {
     problems: SpecProblem[];
     /** The engine the spec would run on, when it is valid: SQLite for transactional tables, DuckDB for analytical ones. */
     engine?: 'sqlite' | 'duckdb';
+    /**
+     * The answer's column names, in order, when it is valid and holds no
+     * parameters: what a dashboard block's `x`, series and table columns may name.
+     */
+    columns?: string[];
+    /**
+     * The answer's time column outside any comparison window, when it has
+     * one: the x a dashboard chart without `x` reads.
+     */
+    timeColumn?: string;
 }
 
 /** The validate route's body: the spec, and the dashboard parameters it may use. */

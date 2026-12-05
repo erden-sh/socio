@@ -26,6 +26,7 @@ import {
     checkQuery,
     resolveBlockQuery,
     runSpecs,
+    wholeWindow,
     type ParamValues,
     type ResolveContext,
     type SourceQuery,
@@ -302,9 +303,7 @@ export class DashboardRuns {
         if (!resolved.ok) {
             return { status: 'error', code: DASHBOARD_RUN_CODES.specProblems, message: resolved.problems[0]?.message };
         }
-        const time = resolved.spec.time;
-        // A check compares the window's one figure: a bucket would answer its first bucket's only.
-        const spec = scope.whole && time?.bucket ? { ...resolved.spec, time: { field: time.field } } : resolved.spec;
+        const spec = scope.whole ? wholeWindow(resolved.spec) : resolved.spec;
         const results: SpecResult[] = [];
         for (const one of runSpecs(spec)) {
             try {
