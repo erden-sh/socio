@@ -407,7 +407,8 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                 // A link names no Space: the stored list knows where it was.
                 const list = await copies.readList();
                 const row = list?.list.dashboards.find((summary) => summary.id === id);
-                spaceId = row === undefined ? null : row.spaceId;
+                // Not in it (a link's copy kept without a visit to the list): where the copy was kept.
+                spaceId = row === undefined ? ((await copies.locate(id)) ?? null) : row.spaceId;
             }
             return await copies.read(spaceId, id);
         } catch (error) {
@@ -420,6 +421,15 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
     async function readDefinition(): Promise<'changed' | 'unchanged' | 'failed'> {
         const since = mark();
         const gen = generation;
+        // A save still out (this reader's, or one a closed reader sent on leaving) lands first: read
+        // before it, the server answers the settings it replaces. The stored copy already shows.
+        await saveQueues
+            .get(saveOwner)
+            ?.get(id)
+            ?.catch(() => {});
+        if (closed || gen !== generation) {
+            return 'failed';
+        }
         try {
             const read = await source.read(id, stored?.tag ?? null);
             // Lost meanwhile (a refused run or detail): an answer to a read begun before applies nothing.

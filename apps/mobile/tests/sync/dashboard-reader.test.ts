@@ -63,6 +63,10 @@ function memoryCopies() {
         (id !== undefined && (lostAt.get(id) ?? 0) > mark);
     const copies: DashboardCopies = {
         read: async (spaceId, id) => rows.get(key(spaceId, id)) ?? null,
+        locate: async (id) => {
+            const at = [...rows.keys()].find((k) => k.endsWith(`/${id}`));
+            return at === undefined ? undefined : at.startsWith('-/') ? null : at.slice(0, at.indexOf('/'));
+        },
         put: async (spaceId, id, stored, since) => {
             if (since !== undefined && droppedSince(spaceId, since, id)) {
                 return false;
@@ -99,7 +103,8 @@ function memoryCopies() {
                 listener(id, refused);
             }
             for (const k of [...rows.keys()]) {
-                if (k.endsWith(`/${id}`) && (spaceId === undefined || k === key(spaceId, id))) {
+                // Every copy of it, wherever it was kept.
+                if (k.endsWith(`/${id}`)) {
                     rows.delete(k);
                 }
             }
@@ -907,16 +912,67 @@ describe('review fixes (CB-452)', () => {
         first.close();
 
         const again = open();
-        await again.open();
+        const opening = again.open();
+        // The stored copy shows; the read waits for the save still out.
+        await vi.waitFor(() => expect(again.state().dashboard).not.toBeNull());
         again.choose('basis', 'cash');
-        await vi.waitFor(() => expect(again.state().running).toBe(false));
         timers.fire();
         // The reopened screen's save waits for the one the closed screen left out.
         await Promise.resolve();
         expect(fake.calls.state).toHaveLength(1);
         release();
+        await opening;
+        await vi.waitFor(() => expect(again.state().running).toBe(false));
+        timers.fire();
         await vi.waitFor(() => expect(fake.calls.state).toHaveLength(2));
         expect(fake.calls.state.map((body) => body.params?.basis)).toEqual(['accrual', 'cash']);
+        again.close();
+    });
+
+    it('reads the server’s state on a reopen only once a save the closed screen left out has landed', async () => {
+        const fake = fakeSource();
+        const timers = manualTimers();
+        const { copies, rows, key } = memoryCopies();
+        // The server answers with the state last saved, under a new tag after each save.
+        fake.source.read = async () => {
+            fake.calls.read.push(null);
+            const params = fake.calls.state.at(-1)?.params;
+            const saved = fake.calls.state.length;
+            return {
+                status: 'fresh',
+                response: dashboard(3, params === undefined ? null : { params, open: {} }),
+                tag: `W/"3-${saved}"`,
+            };
+        };
+        const open = () =>
+            createDashboardReader({
+                source: fake.source,
+                copies,
+                id: 'db1',
+                spaceId: 'everyday',
+                setTimer: timers.setTimer,
+                clearTimer: timers.clearTimer,
+            });
+        const first = open();
+        await first.open();
+        first.choose('basis', 'accrual');
+        await vi.waitFor(() => expect(first.state().running).toBe(false));
+        const release = fake.holdSaves();
+        first.close();
+        await vi.waitFor(() => expect(fake.calls.state).toHaveLength(1));
+
+        const reads = fake.calls.read.length;
+        const again = open();
+        const opening = again.open();
+        await vi.waitFor(() => expect(again.state().dashboard).not.toBeNull());
+        expect(again.state().params.basis).toBe('accrual');
+        await Promise.resolve();
+        expect(fake.calls.read).toHaveLength(reads);
+        release();
+        await opening;
+        expect(fake.calls.read).toHaveLength(reads + 1);
+        expect(again.state().params.basis).toBe('accrual');
+        expect(rows.get(key('everyday', 'db1'))?.dashboard.state?.params.basis).toBe('accrual');
         again.close();
     });
 
@@ -942,6 +998,31 @@ describe('review fixes (CB-452)', () => {
         const last = await open();
         expect(last.state().open).toEqual({ by_region: [] });
         last.close();
+    });
+
+    it('finds a link’s copy kept without the list, and a refusal drops it', async () => {
+        const fake = fakeSource();
+        const { copies, rows, key } = memoryCopies();
+        const first = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: 'everyday' });
+        await first.open();
+        first.close();
+        expect(rows.has(key('everyday', 'db1'))).toBe(true);
+
+        fake.offline(true);
+        const offline = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: undefined });
+        await offline.open();
+        expect(offline.state().dashboard?.dashboard.spaceId).toBe('everyday');
+        offline.close();
+
+        fake.offline(false);
+        fake.source.read = async () => {
+            throw new DashboardSourceError('refused', 'gone', 404, DASHBOARD_ROUTE_CODES.notFound);
+        };
+        const refused = createDashboardReader({ source: fake.source, copies, id: 'db1', spaceId: undefined });
+        await refused.open();
+        expect(refused.state().refused?.code).toBe(DASHBOARD_ROUTE_CODES.notFound);
+        expect(rows.has(key('everyday', 'db1'))).toBe(false);
+        refused.close();
     });
 
     it('drops what shows and the copy when a row’s detail is refused for the dashboard', async () => {

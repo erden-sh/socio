@@ -73,6 +73,12 @@ export const spaceCopyPrefix = (spaceId: string) => `s/${part(spaceId)}/`;
 
 export const LIST_KEY = 'list';
 
+/** The dashboard id a copy's key names, or null for the list. */
+export function idOfKey(key: string): string | null {
+    const match = /^(?:p|s\/[^/]+)\/([^/]+)\//.exec(key);
+    return match === null ? null : decodeURIComponent(match[1]!);
+}
+
 /** The Space a key names, or null for a personal one or the list. */
 export function spaceOfKey(key: string): string | null {
     const match = /^s\/([^/]+)\//.exec(key);
@@ -116,6 +122,11 @@ export interface DashboardCopies {
      * read's `mark()`), a copy of a Space dropped after it is not kept: false.
      */
     put(spaceId: string | null, id: string, stored: StoredDashboard, since?: number): Promise<boolean>;
+    /**
+     * Where a copy of the dashboard is kept, on disk or in memory, read from the keys alone: its Space,
+     * null for a personal one; undefined with none. A link that names no Space finds its copy here.
+     */
+    locate(id: string): Promise<string | null | undefined>;
     readList(): Promise<StoredDashboardList | null>;
     /** Keeps the list; with `since`, without the rows of Spaces dropped after it. */
     putList(stored: StoredDashboardList, since?: number): Promise<void>;
@@ -138,8 +149,8 @@ export interface DashboardCopies {
     drop(spaceId: string | null, id: string): Promise<void>;
     /**
      * A dashboard is no longer the person's (`refused`): counted as a drop of it, so nothing read
-     * before it is kept; every reader of it hears it; its copy goes (where it was kept, when
-     * `spaceId` is unknown).
+     * before it is kept; every reader of it hears it; every copy of it goes, wherever it was kept
+     * (found by its id in the keys, so one from before a restart too).
      */
     lose(spaceId: string | null | undefined, id: string, refused: DashboardSourceError): Promise<void>;
     /** Calls `listener` with each dashboard lost, as the loss begins. */
@@ -202,6 +213,23 @@ export function createDashboardCopies(options: DashboardCopiesOptions): Dashboar
         (spaceId !== null && (droppedAt.get(spaceId) ?? 0) > mark) ||
         (id !== undefined && (lostAt.get(id) ?? 0) > mark);
     const value = async (key: string) => (await store.preload(key)).state.value;
+    /** Every key held, on disk and in memory. */
+    const keys = async () => {
+        const rows = await db.all<{ key: string }>('SELECT DISTINCT key FROM rows WHERE collection = ?', [
+            DASHBOARD_COPIES_KIND,
+        ]);
+        return new Set([...rows.map((row) => row.key), ...store.held()]);
+    };
+    /** The prefix of each copy kept of a dashboard. */
+    const copiesOf = async (id: string) => {
+        const found = new Set<string>();
+        for (const key of await keys()) {
+            if (idOfKey(key) === id) {
+                found.add(dashboardCopyKey(spaceOfKey(key), id));
+            }
+        }
+        return found;
+    };
     return {
         async read(spaceId, id) {
             return checkDashboard(await value(dashboardCopyKey(spaceId, id)));
@@ -219,6 +247,14 @@ export function createDashboardCopies(options: DashboardCopiesOptions): Dashboar
             }
             await store.put(key, stored);
             return true;
+        },
+        async locate(id) {
+            const at = placed.get(id);
+            if (at !== undefined) {
+                return spaceOfKey(at);
+            }
+            const [first] = await copiesOf(id);
+            return first === undefined ? undefined : spaceOfKey(first);
         },
         async readList() {
             return checkList(await value(LIST_KEY));
@@ -270,9 +306,16 @@ export function createDashboardCopies(options: DashboardCopiesOptions): Dashboar
             for (const listener of [...loseListeners]) {
                 listener(id, refused);
             }
-            const key = spaceId === undefined ? placed.get(id) : dashboardCopyKey(spaceId, id);
+            const gone = await copiesOf(id);
+            const at = placed.get(id);
+            if (at !== undefined) {
+                gone.add(at);
+            }
+            if (spaceId !== undefined) {
+                gone.add(dashboardCopyKey(spaceId, id));
+            }
             placed.delete(id);
-            if (key !== undefined) {
+            for (const key of gone) {
                 await store.dropPrefix(key);
             }
         },
@@ -299,16 +342,7 @@ export function createDashboardCopies(options: DashboardCopiesOptions): Dashboar
         },
         async heldSpaces() {
             const held = new Set<string>();
-            const rows = await db.all<{ key: string }>('SELECT DISTINCT key FROM rows WHERE collection = ?', [
-                DASHBOARD_COPIES_KIND,
-            ]);
-            for (const { key } of rows) {
-                const spaceId = spaceOfKey(key);
-                if (spaceId !== null) {
-                    held.add(spaceId);
-                }
-            }
-            for (const key of store.held()) {
+            for (const key of await keys()) {
                 const spaceId = spaceOfKey(key);
                 if (spaceId !== null) {
                     held.add(spaceId);

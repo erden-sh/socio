@@ -185,6 +185,25 @@ describe('dashboard copies on disk', () => {
         stop();
     });
 
+    it('finds a Space dashboard’s copy after a restart without the list, and a loss drops every copy of it', async () => {
+        const s = await setup();
+        const pages = s.makeStore();
+        await pages.dashboards.put('everyday', 'db1', stored('db1', 'everyday'));
+        await pages.dashboards.put(null, 'mine', stored('mine', null));
+        await pages.flush();
+        expect(await s.onDisk()).toEqual(['p/mine/', 's/everyday/db1/']);
+
+        const cold = s.makeStore();
+        expect(await cold.dashboards.locate('db1')).toBe('everyday');
+        expect(await cold.dashboards.locate('mine')).toBeNull();
+        expect(await cold.dashboards.locate('other')).toBeUndefined();
+        // A refusal that names no Space, or the wrong one, still drops the copy wherever it was kept.
+        await cold.dashboards.lose(null, 'db1', new DashboardSourceError('refused', 'gone', 404));
+        await cold.flush();
+        expect(await s.onDisk()).toEqual(['p/mine/']);
+        expect(await cold.dashboards.read('everyday', 'db1')).toBeNull();
+    });
+
     it('drops every copy with the flag off, tells readers, and keeps nothing read before it', async () => {
         const s = await setup();
         const pages = s.makeStore();

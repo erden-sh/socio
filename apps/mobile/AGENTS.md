@@ -1027,7 +1027,8 @@ fake server and a real `cache.db` (`node:sqlite`):
   doesn't spend the person's 120 runs a minute; pull to refresh reads and runs with `fresh: true`, keeping the settings shown (a `remember: 'url'` one too, and over a newer definition where it takes them). A run
   is kept and drawn only with the definition version it ran with (`pairedRun`); a run of another
   version reads the definition once more. The copies are a bounded kind in the page store
-  (`dashboard-copies`, 30 items, keyed `p/<id>/` or `s/<space>/<id>/`), so a lost Space drops its
+  (`dashboard-copies`, 30 items, keyed `p/<id>/` or `s/<space>/<id>/`; a link that names no Space finds
+  its copy by the stored list, else by the keys: `locate`), so a lost Space drops its
   dashboards with its pages; drops are counted (`mark`, `droppedSince`), so an answer to a read begun
   before its Space's drop is neither kept nor shown, and an open reader clears at once (`onDropSpace`).
   Offline the last run shows with its time, and with the settings it ran with: a run's choices go
@@ -1036,12 +1037,13 @@ fake server and a real `cache.db` (`node:sqlite`):
   puts the choice back and saves the person's state again. A choice starts from every setting the
   sheet shows, so changing one never resets another to its default; the server's open rows rule
   every table the person hasn't toggled this visit. State saves go one at a time per dashboard, in a
-  queue per workspace that outlives a screen (a reopen while one is out waits for it), so they land
+  queue per workspace that outlives a screen (a reopen while one is out waits for it, and reads the
+  definition only once it lands, the stored copy showing meanwhile), so they land
   in order; open and closed rows go into the copy too (a fresh read keeps this visit's toggles), so a reopen
   offline shows them as left; a closed reader takes no late answer, failures included. A refusal
   that means the dashboard isn't the person's now (`not_found`, `forbidden`, the flag off), to a
   read, a run, a row's detail or a state save, clears the screen and drops the copy at once, counted
-  and told to every reader of it (`lose`, `onLose`: another tab clears too and keeps nothing begun before; a refusal that
+  and told to every reader of it (`lose`, which finds every copy by its id in the keys; `onLose`: another tab clears too and keeps nothing begun before; a refusal that
   comes after its screen closed, a save flushed on leaving, still drops the copy and tells the rest) (a
   closed row's or a superseded run's too; a refused list drops the stored list, and with the flag off
   every copy, counted as a drop of every dashboard that open readers hear (`onDropSpace(null)`), and a list read begun before it shows and keeps nothing: `listLosses`), and nothing begun
