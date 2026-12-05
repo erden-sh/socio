@@ -325,3 +325,31 @@ it('tells a failed reload from an unreadable definition, and tries again from Re
     expect(title()).toBe('Acme sales (new)');
     expect(document.querySelector('[role="alert"]')).toBeNull();
 });
+
+it('keeps saves in order across leaving the page and coming back', async () => {
+    render('/dashboards/db1');
+    await until(() => !!document.querySelector('[data-block="by_region"] tbody tr'), 'the figures');
+    const releases: Array<() => void> = [];
+    server.state = () => new Promise<unknown>((resolve) => releases.push(() => resolve({})));
+    const saves = () => requests.filter((r) => r.path.endsWith('/state')).map((r) => r.body);
+    await press('basis', 'Accrual');
+    await press('basis', 'Cash');
+    // Leave and come back while the first save is out.
+    act(() => root.unmount());
+    root = createRoot(host);
+    render('/dashboards/db1');
+    await until(() => !!document.querySelector('[data-block="by_region"] tbody tr'), 'the figures again');
+    await press('basis', 'Accrual');
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(saves()).toEqual([{ params: { basis: 'accrual' } }]);
+    // Each save goes out after the one before it: the newest choice is the last one saved.
+    for (let n = 1; n <= 3; n++) {
+        await until(() => releases.length === n, `save ${n}`);
+        await act(async () => releases[n - 1]!());
+    }
+    expect(saves()).toEqual([
+        { params: { basis: 'accrual' } },
+        { params: { basis: 'cash' } },
+        { params: { basis: 'accrual' } },
+    ]);
+});

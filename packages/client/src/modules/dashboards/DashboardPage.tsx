@@ -26,6 +26,22 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 
 /**
+ * Each dashboard's pending state saves, in order. Kept outside the page, so a page
+ * left and opened again waits for the saves the earlier one queued: an older choice
+ * never lands after a newer one.
+ */
+const saveQueues = new Map<string, Promise<unknown>>();
+function queueSave(id: string, save: () => Promise<unknown>) {
+    const next = (saveQueues.get(id) ?? Promise.resolve()).then(save);
+    saveQueues.set(id, next);
+    void next.then(() => {
+        if (saveQueues.get(id) === next) {
+            saveQueues.delete(id);
+        }
+    });
+}
+
+/**
  * A dashboard: its settings, then its blocks, run as the viewer. A
  * setting kept for the person (`remember: "person"`, the default) is
  * saved to their state; one kept in the link (`url`) is in the address.
@@ -44,7 +60,6 @@ export function DashboardPage({ id }: { id: string }) {
     const [running, setRunning] = useState(false);
     const [open, setOpen] = useState<Record<string, string[]>>({});
     const latest = useRef(0);
-    const saving = useRef<Promise<unknown>>(Promise.resolve());
     /** The version of the definition on the page: a run of another is never shown under it. */
     const shownVersion = useRef<number | undefined>(undefined);
     /** The run version the definition was last loaded again for: once, never in a loop. */
@@ -183,9 +198,7 @@ export function DashboardPage({ id }: { id: string }) {
     const saveState = (body: object) => {
         // One save at a time, in order, so the last choice is the one remembered.
         // Remembering is a convenience: a failed save leaves the page as it is.
-        saving.current = saving.current.then(() =>
-            api(`/dashboards/${encodeURIComponent(id)}/state`, 'PUT', body).catch(() => undefined),
-        );
+        queueSave(id, () => api(`/dashboards/${encodeURIComponent(id)}/state`, 'PUT', body).catch(() => undefined));
     };
     const change = (name: string, value: ParamValue) => {
         const param = def?.parameters?.find((p) => p.name === name);
