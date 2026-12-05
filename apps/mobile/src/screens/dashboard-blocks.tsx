@@ -177,12 +177,25 @@ function Tile({ tile, name, index }: { tile: TileView; name: string; index: numb
     );
 }
 
-function Tag({ label, color }: { label: string; color?: string }) {
+function Tag({ label, color, testID }: { label: string; color?: string; testID?: string }) {
     return (
-        <Text variant="caption2" weight="medium" tone="muted" style={color === undefined ? undefined : { color }}>
+        <Text
+            variant="caption2"
+            weight="medium"
+            tone="muted"
+            style={color === undefined ? undefined : { color }}
+            testID={testID}
+        >
             {label}
         </Text>
     );
+}
+
+/** A table or detail row's "Unverified": the web's warning mark, for a row holding figures not checked yet. */
+function UnverifiedTag({ testID }: { testID: string }) {
+    const say = useSay();
+    const { ink } = useStatusColors('unknown');
+    return <Tag label={say(dashboards('block.unverified'))} color={ink} testID={testID} />;
 }
 
 function Cell({ cell, first }: { cell: CellView; first?: boolean }) {
@@ -237,9 +250,14 @@ function Detail(props: { detail: DetailView; name: string; row: string; actions:
         <View className="gap-1.5" testID={`dashboard-detail-${props.name}`}>
             {detail.rows.map((row) => (
                 <View key={row.key} className="flex-row gap-2">
-                    <Text variant="footnote" className="min-w-0 flex-1" numberOfLines={1}>
-                        {row.label}
-                    </Text>
+                    <View className="min-w-0 flex-1 flex-row items-center gap-1">
+                        <Text variant="footnote" className="min-w-0 shrink" numberOfLines={1}>
+                            {row.label}
+                        </Text>
+                        {row.unverified ? (
+                            <UnverifiedTag testID={`dashboard-detail-${props.name}-${row.key}-unverified`} />
+                        ) : null}
+                    </View>
                     {row.cells.map((cell, i) => (
                         <Cell key={i} cell={cell} />
                     ))}
@@ -291,6 +309,9 @@ function Table({ table, name, actions }: { table: TableView; name: string; actio
                             <Text variant="subheadline" numberOfLines={2} className="min-w-0 shrink">
                                 {row.partial ? `${row.label}*` : row.label}
                             </Text>
+                            {row.unverified ? (
+                                <UnverifiedTag testID={`dashboard-row-${name}-${row.key}-unverified`} />
+                            ) : null}
                         </View>
                         {row.cells.map((cell, i) => (
                             <Cell key={i} cell={cell} />

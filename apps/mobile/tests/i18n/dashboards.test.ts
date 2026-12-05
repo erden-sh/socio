@@ -51,6 +51,7 @@ const VALUES: Record<string, unknown> = {
     sign: '+',
     label: 'Dec',
     title: 'Net sales by month',
+    labels: ['Mar', 'Apr'],
     series: ['Online', 'In store'],
     x: 'Month',
     count: 3,

@@ -173,6 +173,8 @@ describe('the blocks', () => {
         expect(bar.chart.model.labels).toHaveLength(12);
         expect(bar.chart.legend.map((entry) => entry.slot)).toEqual([0, 1]);
         expect(en(bar.chart.partialNote!)).toMatch(/^\* .+ is still in progress$/);
+        // No bucket holds unverified figures here.
+        expect(bar.chart.unverifiedNote).toBeNull();
         expect(en(bar.chart.summary)).toBe('Net sales by month: Online and In store by Month, 12 points');
         const line = byName(blocks(salesRun), 'trend');
         expect(line.kind === 'chart' && line.type).toBe('line');
@@ -199,6 +201,44 @@ describe('the blocks', () => {
             byName(blocks(salesRun), 'by_month').kind === 'chart'
                 ? (byName(blocks(salesRun), 'by_month') as Extract<BlockView, { kind: 'chart' }>).chart!.model.labels
                 : null,
+        );
+    });
+
+    it('marks the chart buckets and table rows that hold unverified figures, without a check naming them', () => {
+        type Ok = { result: ReturnType<typeof result> };
+        const months = (salesRun.blocks.by_month as Ok).result;
+        const regions = (salesRun.blocks.by_region as Ok).result;
+        const run: DashboardRunResponse = {
+            ...salesRun,
+            blocks: {
+                ...salesRun.blocks,
+                by_month: {
+                    status: 'ok',
+                    result: {
+                        ...months,
+                        rows: months.rows.map((row, i) => (i === 2 || i === 3 ? { ...row, unverified: true } : row)),
+                    },
+                },
+                by_region: {
+                    status: 'ok',
+                    result: {
+                        ...regions,
+                        rows: regions.rows.map((row, i) => (i === 0 ? { ...row, unverified: true } : row)),
+                    },
+                },
+            },
+        };
+        const chart = byName(blocks(run), 'by_month');
+        if (chart.kind !== 'chart' || chart.chart === null) {
+            throw new Error('no chart');
+        }
+        const titles = chart.chart.model.titles;
+        expect(en(chart.chart.unverifiedNote!)).toBe(
+            `${titles[2]} and ${titles[3]}: includes figures that aren’t checked yet`,
+        );
+        const table = byName(blocks(run), 'by_region');
+        expect(table.kind === 'table' && table.table?.rows.map((row) => row.unverified)).toEqual(
+            regions.rows.map((_, i) => i === 0),
         );
     });
 

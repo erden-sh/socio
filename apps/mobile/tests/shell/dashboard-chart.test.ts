@@ -163,4 +163,16 @@ describe('the chart’s geometry', () => {
         // A full line needs none.
         expect(chartGeometry(model, 'line', false, 360).lines.every((line) => line.dots.length === 0)).toBe(true);
     });
+
+    it('marks each column holding unverified figures under the axis', () => {
+        const geometry = chartGeometry(
+            { ...model, unverified: model.labels.map((_, i) => i === 1 || i === 5) },
+            'bar',
+            true,
+            360,
+        );
+        expect(geometry.unverified).toHaveLength(2);
+        expect(geometry.unverified[0]).toBeLessThan(geometry.unverified[1]!);
+        expect(chartGeometry({ ...model, unverified: [] }, 'bar', true, 360).unverified).toEqual([]);
+    });
 });

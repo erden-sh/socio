@@ -709,6 +709,7 @@ export interface EnglishResources {
         };
         chart: {
             partial: '* {{label}} is still in progress';
+            unverified: '{{labels, list}}: includes figures that aren’t checked yet';
             summary_one: '{{title}}: {{series, list}} by {{x}}, {{count, number}} point';
             summary_other: '{{title}}: {{series, list}} by {{x}}, {{count, number}} points';
         };

@@ -73,6 +73,8 @@ export interface ChartGeometry {
     readonly zero: number;
     readonly labels: readonly { readonly x: number; readonly text: string }[];
     readonly bars: readonly ChartBar[];
+    /** The x of each column holding figures not checked yet (`model.unverified`), marked under the axis. */
+    readonly unverified: readonly number[];
     /** Each series' line, and a dot at each value with no neighbor to draw a line to (`dots`). */
     readonly lines: readonly { readonly slot: number; readonly path: string; readonly dots: readonly ChartDot[] }[];
     /** Each column's comparison: a gray dashed line (line charts) or a mark over the bars. */
@@ -113,7 +115,8 @@ function linePath(values: readonly (number | null)[], x: (i: number) => number, 
 }
 
 export function chartGeometry(
-    model: Pick<ChartModel, 'labels' | 'series' | 'comparison' | 'partial' | 'column'>,
+    model: Pick<ChartModel, 'labels' | 'series' | 'comparison' | 'partial' | 'column'> &
+        Partial<Pick<ChartModel, 'unverified'>>,
     kind: 'bar' | 'line',
     stacked: boolean,
     width: number,
@@ -236,6 +239,7 @@ export function chartGeometry(
         bars,
         lines,
         comparison,
+        unverified: model.labels.flatMap((_, i) => (model.unverified?.[i] === true ? [center(i)] : [])),
     };
 }
 

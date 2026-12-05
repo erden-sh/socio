@@ -57,6 +57,7 @@
     "versus.this_month": "Period named after \"vs\" under a change on a dashboard: the current month.",
     "change.points": "A change in a dashboard table's column, in percentage points; sign is + or − (or empty for no change).",
     "chart.partial": "Note under a chart on a dashboard: the column marked with * is a period that isn't over yet; label is that period (such as \"Dec\").",
+    "chart.unverified": "Note under a chart on the phone app's dashboard, next to a small warning dot, when some of its buckets (months, weeks, and so on) include figures that haven't passed the dashboard's checks yet. {{labels}} is the list of those buckets, such as \"March and April\"; the same dot marks each one under the chart.",
     "chart.summary": "What a screen reader says for a chart on a dashboard: its title, the series it draws (a list), what the horizontal axis is, and how many points.",
     "table.total": "Label of the total row at the bottom of a table on a dashboard.",
     "table.excluded": "Label of a row in a dashboard table holding figures not yet checked, which aren't counted in the total.",

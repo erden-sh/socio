@@ -347,6 +347,8 @@ export interface ChartView {
     readonly legend: readonly { readonly label: string; readonly slot: number | 'comparison' }[];
     /** "* Dec is partial" when a column's period contains today. */
     readonly partialNote: Words | null;
+    /** The buckets holding figures not checked yet (`model.unverified`), each marked under the chart; null with none. */
+    readonly unverifiedNote: Words | null;
     /** What a screen reader says for the chart. */
     readonly summary: Words;
 }
@@ -561,6 +563,7 @@ function chartView(block: Extract<DashboardBlock, { type: 'bar' | 'line' }>, res
         ...(block.comparison ? { comparison: block.comparison } : {}),
     });
     const partialAt = model.partial.lastIndexOf(true);
+    const unverified = model.titles.filter((_, i) => model.unverified[i] === true);
     return {
         model,
         stacked: block.type === 'bar' && block.stacked === true,
@@ -569,6 +572,7 @@ function chartView(block: Extract<DashboardBlock, { type: 'bar' | 'line' }>, res
             ...(block.comparison ? [{ label: block.comparison.label, slot: 'comparison' as const }] : []),
         ],
         partialNote: partialAt < 0 ? null : dashboards('chart.partial', { label: model.titles[partialAt] ?? '' }),
+        unverifiedNote: unverified.length === 0 ? null : dashboards('chart.unverified', { labels: unverified }),
         summary: dashboards('chart.summary', {
             title: block.title,
             series: block.series.map((series) => series.label),

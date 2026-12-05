@@ -1034,7 +1034,10 @@ fake server and a real `cache.db` (`node:sqlite`):
   into the copy's remembered state. The settings chips label the figures shown (`params`, the shown
   run's); a choice whose run is out is `asked`, which the settings sheet shows, and a run that fails
   puts the choice back and saves the person's state again. A line chart marks a value with no
-  neighbor (one bucket, or gaps on both sides) with a dot. A row's detail of another version than the shown run's is dropped,
+  neighbor (one bucket, or gaps on both sides) with a dot. Unverified figures are marked wherever they
+  are, not only where a check names them: a table or detail row with `unverified` says
+  "Unverified", and a chart marks each bucket holding them under its axis with a note naming them
+  (`unverifiedNote`; `tests/shell/dashboard-blocks-render.test.ts` renders them). A row's detail of another version than the shown run's is dropped,
   and the definition is read and run again, once per version. Settings (choice, window,
   date range) run again at once and, with open table rows, are saved by a debounced `PUT …/state`
   (`STATE_DEBOUNCE_MS`), only for `remember: 'person'`. Blocks stack in layout row order (`widths`

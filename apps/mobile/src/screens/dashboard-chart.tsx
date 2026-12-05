@@ -6,6 +6,7 @@ import { useSay } from '../i18n/use-t';
 import {
     CHART_COLORS,
     chartGeometry,
+    STATUS_COLORS,
     COMPARISON_DASH,
     DASHBOARD_CHART_HEIGHT,
     type SeriesMark,
@@ -46,6 +47,7 @@ export function DashboardChart(props: { name: string; type: 'bar' | 'line'; char
     const colors = useColors();
     const palette = CHART_COLORS[scheme];
     const gray = palette[4];
+    const warning = STATUS_COLORS[scheme].warning[0];
     // The page's background as the patterns' ink, so a hatch reads as gaps in the color.
     const ink = colors.card;
     const [width, setWidth] = useState(0);
@@ -179,6 +181,16 @@ export function DashboardChart(props: { name: string; type: 'bar' | 'line'; char
                                   />
                               ))
                             : null}
+                        {geometry.unverified.map((x) => (
+                            <Circle
+                                key={`unverified-${x}`}
+                                testID={`dashboard-chart-${props.name}-unverified-mark`}
+                                cx={x}
+                                cy={geometry.bottom + 5}
+                                r={2.5}
+                                fill={warning}
+                            />
+                        ))}
                         {geometry.labels.map((label) => (
                             <SvgText
                                 key={label.x}
@@ -247,6 +259,16 @@ export function DashboardChart(props: { name: string; type: 'bar' | 'line'; char
                     </View>
                 ))}
             </View>
+            {chart.unverifiedNote === null ? null : (
+                <View className="flex-row items-center gap-1.5" testID={`dashboard-chart-${props.name}-unverified`}>
+                    <Svg width={6} height={6} importantForAccessibility="no-hide-descendants">
+                        <Circle cx={3} cy={3} r={2.5} fill={warning} />
+                    </Svg>
+                    <Text variant="footnote" tone="muted" className="min-w-0 shrink">
+                        {say(chart.unverifiedNote)}
+                    </Text>
+                </View>
+            )}
             {chart.partialNote === null ? null : (
                 <Text variant="footnote" tone="muted">
                     {say(chart.partialNote)}
