@@ -3,6 +3,7 @@ import * as Clipboard from 'expo-clipboard';
 import type { ReactNode } from 'react';
 import { AccessibilityInfo, Alert, View } from 'react-native';
 
+import { useSay } from '../i18n/use-t';
 import { useCollections, useHasWorkspaceScope, useLiveQuery, useUnsent, useWorkspaceScope } from '../live';
 import { pageAction } from '../navigation/tabs';
 import { randomId } from '../platform/crypto';
@@ -47,6 +48,7 @@ interface UnsentRows {
 /** The rows, oldest first, Discard (asks first) and Save as a new page. */
 function useUnsentRows(): UnsentRows {
     const scope = useWorkspaceScope();
+    const say = useSay();
     const collections = useCollections();
     const { data: chats } = useLiveQuery({ query: chatsQuery(collections) });
     const { data: spaces } = useLiveQuery({ query: spacesQuery(collections) });
@@ -71,7 +73,7 @@ function useUnsentRows(): UnsentRows {
             saveMine({ id: row.id, mine: page.mine }, target)
                 .then((localId) => {
                     if (localId !== null) {
-                        AccessibilityInfo.announceForAccessibility(SAVED_AS_NEW);
+                        AccessibilityInfo.announceForAccessibility(say(SAVED_AS_NEW));
                     }
                 })
                 .catch((error: unknown) => {

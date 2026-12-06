@@ -158,6 +158,7 @@ const VALUES: Record<string, string | number> = {
     chat: 'Planning',
     max: 80,
     version: '0.2.9',
+    title: 'Bookings',
     count: 2,
 };
 

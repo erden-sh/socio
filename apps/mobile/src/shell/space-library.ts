@@ -23,10 +23,10 @@ import type { ServerSearchState } from '../sync/server-search';
 /** The web's line for a page with no text yet. */
 export const EMPTY_PAGE = line('library.empty-page');
 /**
- * The web's title for a page whose title is blank, in English for the screens outside the Spaces
- * surface (the page reader, the page menus, the Unsent list) until their waves; a Space's rows say
- * `UNTITLED_PAGE_LINE`.
+ * The web's title for a page whose title is blank, in English for the Unsent list until its wave
+ * (and the tree's sort); a Space's rows, the page reader and the page menus say `UNTITLED_PAGE_LINE`.
  */
+// TODO(i18n wave Unsent list): drop this English twin once unsent.ts says UNTITLED_PAGE_LINE.
 export const UNTITLED_PAGE = 'Untitled page';
 export const UNTITLED_PAGE_LINE = line('library.untitled-page');
 
@@ -103,12 +103,8 @@ export const spaceIntro = (heading: SpaceHeading | null, pages: number): readonl
 export const spaceUnavailable = (spaces: readonly Space[], spaceId: string, listed: boolean): boolean =>
     listed && spaceHeading(spaces, spaceId) === null;
 
-/**
- * What the library says of a Space the person lost: `SPACE_GONE`; `SPACE_UNAVAILABLE` is the same
- * words in English for the page reader (screens/page.tsx), until the pages' wave.
- */
+/** What the library and the page reader say of a Space the person lost. */
 export const SPACE_GONE = line('library.unavailable');
-export const SPACE_UNAVAILABLE = 'This Space isn’t available';
 
 const titleOf = (page: Pick<PageSummary, 'title'>) => page.title.trim() || UNTITLED_PAGE;
 /** A page's title as a Space's row shows it: its own, else "Untitled page". */
@@ -206,7 +202,7 @@ export function recentPages(
 /** One visible row of the tree: a page at its depth, with whether it has subpages and shows them. */
 export interface TreeRow {
     readonly id: string;
-    /** Its title, else "Untitled page" in English: the page menus' and Move's parent picker read it. */
+    /** Its title, else "Untitled page" in English, as tests read it; screens say `titleLine`. */
     readonly title: string;
     /** Its title as a Space's tree shows it: its own, else `UNTITLED_PAGE_LINE`. */
     readonly titleLine: Line;

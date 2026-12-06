@@ -368,9 +368,18 @@ function decodeCover(text: string): PageCoverPayload {
 
 const encode = (payload: object) => ({ payload: JSON.stringify(payload), payloadVersion: VERSION });
 
-/** Why a page write wasn't queued: the web's words, the draft kept. */
+/**
+ * Why a page write wasn't queued, the draft kept: `invalid` for a title or text over the web's limits,
+ * `same-space` for a move to the Space the page is in. Screens say the reason (shell/page-menus.ts's
+ * `pageWriteLine`); the message is English, for logs.
+ */
 export class PageWriteError extends Error {
     override readonly name = 'PageWriteError';
+    readonly reason: 'invalid' | 'same-space';
+    constructor(message: string, reason: 'invalid' | 'same-space') {
+        super(message);
+        this.reason = reason;
+    }
 }
 
 // ---- Writing --------------------------------------------------------------------
@@ -429,7 +438,7 @@ export function pageCreateWrite(
     const content = options.content ?? '';
     const invalid = pageDraftError({ title, content, parentId });
     if (invalid !== undefined) {
-        throw new PageWriteError(invalid);
+        throw new PageWriteError(invalid, 'invalid');
     }
     const localId = newLocalPageId(newId);
     // A subpage of a page made on the phone waits for its parent's create.
@@ -470,7 +479,7 @@ export interface MovePageOptions extends WriteOptions {
 export async function movePage(options: MovePageOptions): Promise<OutboxRow> {
     const { outbox, newId, spaceId, to } = options;
     if (to === spaceId) {
-        throw new PageWriteError('This page is already in that Space.');
+        throw new PageWriteError('This page is already in that Space.', 'same-space');
     }
     const route = pageRoute(outbox, options.pageId);
     const parentId = options.parentId ?? null;

@@ -35,6 +35,10 @@
         "label": "Mobile app · What needs you (Chats, Spaces, Home)",
         "where": "The phone app's lists of what needs you: at the top of the Chats tab (notices, room invitations, rooms with unread messages, notifications off, See all approvals), at the top of the Spaces tab (pages changed elsewhere) and the invitations on Home."
     },
+    "app.pages": {
+        "label": "Mobile app · Pages",
+        "where": "The phone app's pages: a page as you read it (its bar, blocks and subpages), a Space's page menus (New page, Move, covers, Delete), a page's conflict warning and Compare sheet, and the page review card and sheet in a chat."
+    },
     "app.rooms": {
         "label": "Mobile app · Rooms",
         "where": "The phone app's rooms (group chats of people and socios): a room's bar and who is in it, its message box and @ list, its menu, the Members sheet, an invitation's Join and Decline, and the New room form."
@@ -49,7 +53,7 @@
     },
     "app.spaces": {
         "label": "Mobile app · Spaces",
-        "where": "The phone app's Spaces tab: the list of Spaces and your private datasets, a Space's pages (Recent, All pages, search), its Memory and Radar, and the New Space form."
+        "where": "The phone app's Spaces tab: the list of Spaces and your private datasets, a Space's pages (Recent, All pages, search), its Memory and Radar, and the New Space form, and the sheet that moves a dataset."
     },
     "approvals": {
         "label": "Approvals · Approvals page",
@@ -93,7 +97,7 @@
     },
     "chat": {
         "label": "Chat · Conversation",
-        "where": "An open conversation with a socio: the chat header (status, model, voice call, save as page), the messages with their copy, quote and feedback buttons, attachments and their viewer, and messages waiting in the queue."
+        "where": "An open conversation with a socio: the chat header (status, model, voice call, save as page), the messages with their copy, quote and feedback buttons, attachments and their viewer, and messages waiting in the queue. The phone app's strip naming a chat's page says its Working on line too."
     },
     "chat.composer": {
         "label": "Chat · Message box",
@@ -653,7 +657,7 @@
     },
     "pages": {
         "label": "Pages · Page view",
-        "where": "A page open in a Space: its header with save status and menu, title and cover, the side list of the Space's pages, folder contents, the chat about the page beside it, and the message shown when a page was deleted or not found."
+        "where": "A page open in a Space: its header with save status and menu, title and cover, the side list of the Space's pages, folder contents, the chat about the page beside it, and the missing page message. The phone app's page view uses it too."
     },
     "pages.cover": {
         "label": "Pages · Cover picker",
@@ -661,15 +665,15 @@
     },
     "pages.dialogs": {
         "label": "Pages · Delete, move and new folder dialogs",
-        "where": "The dialogs opened from a Space page's menu or library: confirm deleting a page and its subpages, move a page to another Space, and name a new folder."
+        "where": "The dialogs opened from a Space page's menu or library: confirm deleting a page and its subpages, move a page to another Space, and name a new folder. The phone app's Delete, Move and New folder questions on a page say these words too."
     },
     "pages.editor": {
         "label": "Pages · Text editor",
-        "where": "The editor where you write a Space page: its formatting toolbar, the block menu that opens when you type a slash, link cards, pictures, and dataset view blocks that show a live table or chart."
+        "where": "The editor where you write a Space page: its formatting toolbar, the block menu that opens when you type a slash, link cards, pictures, and dataset view blocks that show a live table or chart. The phone app's dataset view blocks on a page say its view title too."
     },
     "pages.review": {
         "label": "Chat · Page review card",
-        "where": "The card in a conversation where you approve or decline a page a socio drafted; once approved, the draft is saved as a page in the Space."
+        "where": "The card in a conversation where you approve or decline a page a socio drafted; once approved, the draft is saved as a page in the Space. The phone app's page review card and sheet say its titles, hints and Saving… too."
     },
     "plugins": {
         "label": "Plugins · Shared words",

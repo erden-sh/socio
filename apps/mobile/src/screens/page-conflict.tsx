@@ -3,7 +3,9 @@ import { AccessibilityInfo, Alert, Pressable, View } from 'react-native';
 
 import type { Page } from '@socio/shared/pages/page-library';
 
-import { CANCEL, TOAST_MS } from '../chat/long-press';
+import { ACTIONS, TOAST_MS } from '../chat/long-press';
+import { useSay } from '../i18n/use-t';
+import type { Line, Words } from '../i18n/words';
 import { useCollections, useLiveQuery, usePageConflicts, usePageMerged, useWorkspaceScope } from '../live';
 import { randomId } from '../platform/crypto';
 import {
@@ -14,7 +16,9 @@ import {
     type DiffSheet as DiffSheetContent,
     KEEP_THEIRS,
     KEEP_THEIRS_CONFIRM,
+    diffLineLabel,
     MERGED_TOAST,
+    RESOLVE_FAILED,
     SAVE_AS_NEW,
     SAVE_AS_NEW_PICK,
     saveAsNewTargets,
@@ -51,20 +55,23 @@ export function PageConflictBanner(props: {
     /** The page as the phone holds it: Use mine re-bases on it. */
     current: Page | null;
     /** A short line for the screen's toast ("Saved your version as a new page"). */
-    onNotice: (text: string) => void;
+    onNotice: (text: Words) => void;
     /** The page is a folder (CB-426): no Compare, which would show its hidden body. */
     folder?: boolean;
 }) {
     const { spaceId, pageId, current, onNotice } = props;
+    const say = useSay();
     const scope = useWorkspaceScope();
     const banner = conflictBanner(usePageConflicts(pageId), props.folder === true);
     const { saveMine, pickSpace, element: picker } = useSaveAsNewPage();
     const [comparing, setComparing] = useState<DiffSheetContent | null>(null);
-    useRouteSheet(comparing === null ? null : diffSheet(comparing, () => setComparing(null)), () => setComparing(null));
+    useRouteSheet(comparing === null ? null : diffSheet(comparing, () => setComparing(null), say), () =>
+        setComparing(null),
+    );
     // One action at a time: a second tap while one goes does nothing (no second new page).
     const [busy, setBusy] = useState(false);
     const going = useRef(false);
-    const heading = banner?.heading;
+    const heading = banner === null ? undefined : say(banner.heading);
     useEffect(() => {
         if (heading !== undefined) {
             AccessibilityInfo.announceForAccessibility(heading);
@@ -76,7 +83,7 @@ export function PageConflictBanner(props: {
     const { conflict } = banner;
     const failed = (error: unknown) => {
         console.warn('[pages] the conflict was not resolved', error);
-        Alert.alert('That didn’t work', 'Your version is still safe on this phone. Try again.');
+        Alert.alert(say(RESOLVE_FAILED.title), say(RESOLVE_FAILED.message));
     };
     const run = (task: () => Promise<void>) => {
         if (going.current) {
@@ -92,10 +99,10 @@ export function PageConflictBanner(props: {
             });
     };
     const onUseMine = () =>
-        Alert.alert(USE_MINE_CONFIRM.title, USE_MINE_CONFIRM.message, [
-            { text: CANCEL, style: 'cancel' },
+        Alert.alert(say(USE_MINE_CONFIRM.title), say(USE_MINE_CONFIRM.message), [
+            { text: say(ACTIONS.cancel), style: 'cancel' },
             {
-                text: USE_MINE_CONFIRM.action,
+                text: say(USE_MINE_CONFIRM.action),
                 style: 'destructive',
                 onPress: () =>
                     run(() =>
@@ -109,10 +116,10 @@ export function PageConflictBanner(props: {
             },
         ]);
     const onKeepTheirs = () =>
-        Alert.alert(KEEP_THEIRS_CONFIRM.title, KEEP_THEIRS_CONFIRM.message, [
-            { text: CANCEL, style: 'cancel' },
+        Alert.alert(say(KEEP_THEIRS_CONFIRM.title), say(KEEP_THEIRS_CONFIRM.message), [
+            { text: say(ACTIONS.cancel), style: 'cancel' },
             {
-                text: KEEP_THEIRS_CONFIRM.action,
+                text: say(KEEP_THEIRS_CONFIRM.action),
                 style: 'destructive',
                 onPress: () => run(() => keepTheirs(scope.outbox, conflict).then(() => undefined)),
             },
@@ -136,36 +143,36 @@ export function PageConflictBanner(props: {
                 <AppSymbol name="triangle-alert" size={16} color="paused-banner-foreground" />
                 <View className="flex-1 gap-1">
                     <Text weight="medium" accessibilityRole="header">
-                        {banner.heading}
+                        {say(banner.heading)}
                     </Text>
-                    <Text>{banner.line}</Text>
+                    <Text>{say(banner.line)}</Text>
                 </View>
             </View>
             <View className="flex-row flex-wrap gap-2">
                 {banner.canCompare ? (
                     <Button
-                        label={COMPARE}
+                        label={say(COMPARE)}
                         variant="ghost"
                         onPress={() => setComparing(compareSheet(conflict))}
                         testID="page-conflict-compare"
                     />
                 ) : null}
                 <Button
-                    label={KEEP_THEIRS}
+                    label={say(KEEP_THEIRS)}
                     variant="secondary"
                     onPress={onKeepTheirs}
                     disabled={busy}
                     testID="page-conflict-theirs"
                 />
                 <Button
-                    label={USE_MINE}
+                    label={say(USE_MINE)}
                     variant="secondary"
                     onPress={onUseMine}
                     disabled={busy}
                     testID="page-conflict-mine"
                 />
                 <Button
-                    label={SAVE_AS_NEW}
+                    label={say(SAVE_AS_NEW)}
                     variant="secondary"
                     onPress={onSaveAsNew}
                     disabled={busy}
@@ -185,6 +192,7 @@ export function PageConflictBanner(props: {
  */
 export function useSaveAsNewPage() {
     const scope = useWorkspaceScope();
+    const say = useSay();
     const collections = useCollections();
     const { data: spaces } = useLiveQuery({ query: spacesQuery(collections) });
     const [picking, setPicking] = useState<{
@@ -197,7 +205,7 @@ export function useSaveAsNewPage() {
             ? null
             : {
                   testID: 'save-as-new-pick',
-                  title: SAVE_AS_NEW_PICK,
+                  title: say(SAVE_AS_NEW_PICK),
                   tall: true,
                   body: (
                       <View className="rounded-xl border border-border bg-card">
@@ -255,27 +263,29 @@ const LINE_LOOK = {
  * one, each said with its side: DiffSheet's, for Compare (theirs against
  * yours) and the merge toast's "See what changed" (what was sent against the merge).
  */
-function LineDiff({ rows, legend, testID }: { rows: readonly CompareLine[]; legend: string; testID: string }) {
+function LineDiff({ rows, legend, testID }: { rows: readonly CompareLine[]; legend: Words; testID: string }) {
+    const say = useSay();
     return (
         <View className="gap-1" testID={testID}>
             <Text variant="footnote" tone="muted">
-                {legend}
+                {say(legend)}
             </Text>
             <View className="overflow-hidden rounded-md border border-border bg-card py-1">
                 {rows.map((line) => {
                     const look = LINE_LOOK[line.kind];
+                    const text = say(line.text);
                     return (
                         <View
                             key={line.key}
                             className={cx('flex-row gap-2 px-3 py-0.5', look.box)}
                             accessible
-                            accessibilityLabel={line.label === null ? line.text : `${line.label}: ${line.text}`}
+                            accessibilityLabel={line.label === null ? text : say(diffLineLabel(line.label, text))}
                         >
                             <Text variant="footnote" tone="muted" className="font-mono">
                                 {look.sign}
                             </Text>
                             <Text variant="footnote" tone={look.tone} className="flex-1 font-mono">
-                                {line.text === '' ? ' ' : line.text}
+                                {text === '' ? ' ' : text}
                             </Text>
                         </View>
                     );
@@ -289,12 +299,12 @@ function LineDiff({ rows, legend, testID }: { rows: readonly CompareLine[]; lege
  * The one diff sheet (CB-421: a native sheet, medium then large): a LineDiff under its title,
  * Done in its title row.
  */
-function diffSheet(sheet: DiffSheetContent, onClose: () => void): RouteSheetContent {
+function diffSheet(sheet: DiffSheetContent, onClose: () => void, say: (line: Line) => string): RouteSheetContent {
     return {
         testID: sheet.testID,
-        title: sheet.title,
+        title: say(sheet.title),
         tall: true,
-        actions: <Button label="Done" onPress={onClose} testID={`${sheet.testID}-done`} />,
+        actions: <Button label={say(ACTIONS.done)} onPress={onClose} testID={`${sheet.testID}-done`} />,
         body: <LineDiff rows={sheet.rows} legend={sheet.legend} testID={`${sheet.testID}-lines`} />,
     };
 }
@@ -303,21 +313,22 @@ function diffSheet(sheet: DiffSheetContent, onClose: () => void): RouteSheetCont
  * The page's toast: "Merged with changes made elsewhere" for a moment after a
  * clean merge of page `pageId`, with "See what changed", else the banner's `notice`.
  */
-export function PageToasts({ pageId, notice, onHide }: { pageId: string; notice: string | null; onHide: () => void }) {
+export function PageToasts({ pageId, notice, onHide }: { pageId: string; notice: Words | null; onHide: () => void }) {
+    const say = useSay();
     const { merged, change, clear } = usePageMerged(pageId);
     const [viewing, setViewing] = useState<DiffSheetContent | null>(null);
-    useRouteSheet(viewing === null ? null : diffSheet(viewing, () => setViewing(null)), () => setViewing(null));
+    useRouteSheet(viewing === null ? null : diffSheet(viewing, () => setViewing(null), say), () => setViewing(null));
     if (merged > 0) {
         return (
             <>
                 <PageToast
-                    text={MERGED_TOAST}
+                    text={say(MERGED_TOAST)}
                     onHide={clear}
                     {...(change === null
                         ? {}
                         : {
                               action: {
-                                  label: SEE_WHAT_CHANGED,
+                                  label: say(SEE_WHAT_CHANGED),
                                   onPress: () => {
                                       setViewing(whatChangedSheet(change));
                                       clear();
@@ -328,7 +339,7 @@ export function PageToasts({ pageId, notice, onHide }: { pageId: string; notice:
             </>
         );
     }
-    return <>{notice === null ? null : <PageToast text={notice} onHide={onHide} />}</>;
+    return <>{notice === null ? null : <PageToast text={say(notice)} onHide={onHide} />}</>;
 }
 
 /** A line at the bottom of the screen for TOAST_MS, in GlassSurface, said as it shows; at most one action. */

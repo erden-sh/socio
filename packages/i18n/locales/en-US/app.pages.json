@@ -1,0 +1,172 @@
+{
+    "reader": {
+        "edit": "Edit",
+        "edit-hint": "Opens the page's editor",
+        "ask": "Ask about this page",
+        "ask-hint": "Opens your conversation about this page with a socio",
+        "add": "Add to this folder",
+        "more": "More"
+    },
+    "view": {
+        "loading": "Loading…",
+        "offline": "Open the page online to load this view",
+        "empty": "The query returned no rows.",
+        "no-access": "You don’t have access to this dataset — ask its owner to share it with this Space.",
+        "binary": "Binary data",
+        "rows-shown_one": "Showing {{shown, number}} of {{count, number}} row.",
+        "rows-shown_other": "Showing {{shown, number}} of {{count, number}} rows.",
+        "rows-capped_one": "Showing {{shown, number}} of the first {{count, number}} row: views stop at {{max, number}} rows (or 256 KB).",
+        "rows-capped_other": "Showing {{shown, number}} of the first {{count, number}} rows: views stop at {{max, number}} rows (or 256 KB).",
+        "no-x-column": "The query has no column “{{column}}” for the chart’s x axis.",
+        "no-y-column": "The query has no column “{{column}}” for the chart’s values.",
+        "no-numbers": "The query has no column of numbers to chart.",
+        "column-no-numbers": "Column “{{column}}” has no numbers to chart."
+    },
+    "picture": {
+        "label": "Picture",
+        "missing": "Picture not available here",
+        "missing-alt": "{{alt}} isn’t available here"
+    },
+    "embed": {
+        "opens": "Opens the link"
+    },
+    "chat": {
+        "no-socio-admin": "Add a socio to work with this Space.",
+        "no-socio": "Ask an admin to add a socio to this Space.",
+        "needs-connection": "Needs a connection: the workspace opens page conversations.",
+        "no-answer": "No answer from the workspace. Try again.",
+        "sign-in": "Sign in again to do this",
+        "update": "Update $t(common:product) to do this",
+        "refused": {
+            "choose-socio": "Choose a socio in this Space with access enabled.",
+            "forbidden": "You can’t open this page’s conversation.",
+            "gone": "This page isn’t here any more.",
+            "creating": "This page conversation is being created. Try again shortly.",
+            "too-many": "Too many tries. Wait a moment."
+        }
+    },
+    "menu": {
+        "move": "Move",
+        "set-cover": "Set cover",
+        "remove-cover": "Remove cover"
+    },
+    "new-page": {
+        "label": "Title"
+    },
+    "delete": {
+        "message": "{{subpages}} {{description}}"
+    },
+    "move": {
+        "under": "Put it",
+        "top": "At the top",
+        "line": "It goes to the Space you pick, at the top or under one of its pages. Its history goes with it, and links to it keep working.",
+        "line-subpages_one": "It goes to the Space you pick, at the top or under one of its pages, with its subpage. Its history goes with it, and links to it keep working.",
+        "line-subpages_other": "It goes to the Space you pick, at the top or under one of its pages, with its {{count, number}} subpages. Its history goes with it, and links to it keep working."
+    },
+    "write": {
+        "failed": "The change couldn’t be saved on this phone.",
+        "same-space": "This page is already in that Space."
+    },
+    "not-saved": {
+        "create": "Couldn’t create “{{title}}”. {{why}}.",
+        "create-folder": "Couldn’t create the folder “{{title}}”. {{why}}.",
+        "move": "Couldn’t move “{{title}}”. {{why}}.",
+        "delete": "Couldn’t delete “{{title}}”. {{why}}.",
+        "cover": "Couldn’t change the cover of “{{title}}”. {{why}}.",
+        "to-folder": "Couldn’t turn “{{title}}” into a folder. {{why}}.",
+        "to-page": "Couldn’t turn “{{title}}” into a page. {{why}}.",
+        "why": {
+            "gone": "You no longer have access",
+            "too-large": "Too long to send",
+            "invalid": "It couldn’t be sent as written",
+            "refused": "You can’t send this there",
+            "conflict": "It changed somewhere else first",
+            "page-deleted": "This page was deleted",
+            "page-refused": "You can’t edit this page",
+            "page-invalid": "It couldn’t be saved as written",
+            "no-page": "Its page was never created",
+            "page-is-folder": "This page is now a folder, so this change wasn’t saved. Turn it back into a page to save it",
+            "no-parent": "Its parent page was never created",
+            "parent-deleted": "Its parent page was deleted",
+            "move-target": "That Space or parent page is no longer there",
+            "new-subpages": "This page has new subpages",
+            "has-subpages": "This page has subpages. Delete them with it, or move them first",
+            "delete-refused": "Only an admin or the person who created a page can delete it",
+            "cover-too-large": "Images can be at most 5 MB",
+            "cover-type": "Use a PNG, JPEG or WebP image",
+            "cover-gone": "That image is no longer there",
+            "upload-failed": "The image couldn’t be uploaded",
+            "upload-missing": "The image is no longer on this phone",
+            "other": "It wasn’t sent"
+        }
+    },
+    "failed": "That didn’t work",
+    "conflict": {
+        "heading": "This page changed elsewhere",
+        "line": "Someone else saved changes while yours were waiting. Your version is safe on this phone.",
+        "line-versions_one": "Someone else saved changes while yours were waiting. {{count, number}} version of yours is safe on this phone; this is the oldest.",
+        "line-versions_other": "Someone else saved changes while yours were waiting. {{count, number}} versions of yours are safe on this phone; this is the oldest.",
+        "merged": "Merged with changes made elsewhere",
+        "compare": "Compare",
+        "keep-theirs": "Keep theirs",
+        "use-mine": "Use mine",
+        "save-as-new": "Save mine as a new page",
+        "use-mine-confirm": {
+            "title": "Replace the changes made elsewhere?",
+            "message": "Your version replaces what someone else saved on this page.",
+            "action": "Replace"
+        },
+        "keep-theirs-confirm": {
+            "title": "Discard your version?",
+            "message": "The page keeps the changes made elsewhere, and your version is removed from this phone."
+        },
+        "pick-space": "Save your version as a new page in",
+        "saved-as-new": "Saved your version as a new page",
+        "still-safe": "Your version is still safe on this phone. Try again.",
+        "compare-title": "Your version and theirs",
+        "compare-words": {
+            "legend": "− Theirs, now on the page · + Yours",
+            "removed": "Theirs",
+            "added": "Yours",
+            "removed-title": "Their title",
+            "added-title": "Your title"
+        },
+        "see-what-changed": "See what changed",
+        "what-changed-title": "Changes made elsewhere",
+        "merge-words": {
+            "legend": "− Before the merge · + Changed elsewhere",
+            "removed": "Before",
+            "added": "Changed elsewhere",
+            "removed-title": "Title before",
+            "added-title": "Title now"
+        },
+        "unchanged_one": "{{count, number}} unchanged line",
+        "unchanged_other": "{{count, number}} unchanged lines",
+        "diff-line": "{{side}}: {{text}}"
+    },
+    "review": {
+        "nothing-yet": "Nothing is saved until you choose Save.",
+        "conflict": "This review was saved with a different draft. Skip it, and ask for a new review.",
+        "edited": "You edited this draft. Save keeps your version.",
+        "edits-kept": "This review was decided elsewhere. Your edits are still on this phone: copy them, or save them as a new page.",
+        "invalid": "This draft can’t be saved as sent ({{problem}}). Skip sends it back to be fixed.",
+        "invalid-short": "This draft can’t be saved as sent.",
+        "not-sent": "Not sent. Try again, or skip it.",
+        "empty": "Add some text to save this page.",
+        "save-failed": "Couldn’t save this page",
+        "skip-failed": "Couldn’t skip this review",
+        "skipping": "Skipping…",
+        "continue": "Continue",
+        "edit": "Edit",
+        "skip": "Skip",
+        "save-as-new": "Save as a new page",
+        "discard-edits": "Discard edits",
+        "discard-confirm": {
+            "title": "Discard your edits?",
+            "message": "The review goes back to the socio’s draft."
+        },
+        "skip-confirm": "The review is skipped: no page is saved, and your version of this draft is removed from this phone.",
+        "edits-failed": "Your edits are still here. Try again.",
+        "gone": "This review isn’t in the chat any more."
+    }
+}

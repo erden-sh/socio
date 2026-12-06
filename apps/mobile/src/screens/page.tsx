@@ -7,9 +7,12 @@ import { Alert, Pressable, View } from 'react-native';
 import { MODULE_IDS } from '@socio/shared/modules';
 import type { Space } from '@socio/shared/types';
 
-import { OPEN_IN_BROWSER } from '../chat/chat-view';
+import { OPEN_IN_BROWSER_LINE } from '../chat/chat-view';
 import { outboxStateStore } from '../chat/composer';
+import { ACTIONS, saidMenu } from '../chat/long-press';
 import { pageChatScope, PageChatRequests } from '../chat/page-chat-requests';
+import { useSay } from '../i18n/use-t';
+import { type Line, pages as line, type Words } from '../i18n/words';
 import {
     useCollections,
     useHasWorkspaceScope,
@@ -40,10 +43,14 @@ import {
 } from '../shell/page-conversation';
 import { readerBar } from '../shell/page-menus';
 import {
+    CHILD_PAGES,
     FOLDER_EMPTY,
     FOLDER_KEPT_TEXT,
+    FOLDER_NEW_FOLDER,
+    FOLDER_NEW_PAGE,
     IN_THIS_FOLDER,
-    OPEN_ONLINE,
+    LOADING_PAGE,
+    OPEN_ONLINE_LINE,
     PAGE_NOT_FOUND,
     PAGE_NOT_FOUND_LINE,
     pageLink,
@@ -51,9 +58,10 @@ import {
     type PageRef,
     pageView,
     type PageView,
+    PARENT_PAGES,
 } from '../shell/page-reader';
 import { pagesQuery, shellQuery, shellRows, sociosQuery, spacesQuery } from '../shell/queries';
-import { SPACE_UNAVAILABLE, spaceHeading, spaceUnavailable } from '../shell/space-library';
+import { FOLDER, OPENS_FOLDER, OPENS_PAGE, SPACE_GONE, spaceHeading, spaceUnavailable } from '../shell/space-library';
 import { pendingFolder } from '../sync/page-manage';
 import { isLocalPage, pendingPageText } from '../sync/page-save';
 import { AppSymbol, Button, Screen, Text } from '../ui';
@@ -101,7 +109,7 @@ function PageRoute({ spaceId, pageId }: { spaceId: string; pageId: string }) {
     const listed = useWorkspaceListed();
     const { data: spaces } = useLiveQuery({ query: spacesQuery(collections) });
     if (spaceUnavailable(spaces, spaceId, listed)) {
-        return <Missing title={SPACES.title} headline={SPACE_UNAVAILABLE} line={NOT_SHARED_LINE} />;
+        return <Missing title={SPACES.title} headline={SPACE_GONE} line={NOT_SHARED_LINE} />;
     }
     return (
         <Reader
@@ -114,7 +122,8 @@ function PageRoute({ spaceId, pageId }: { spaceId: string; pageId: string }) {
 }
 
 /** A page or Space the person can't open here: said plainly (the shared empty state), nothing pulled. */
-function Missing(props: { title: string; headline: string; line: string | null }) {
+function Missing(props: { title: string; headline: Words; line: Line | null }) {
+    const say = useSay();
     const back = useWayBack('Page');
     useFirstFrameWithData('Page', true);
     useNativeBar({ title: props.title });
@@ -122,7 +131,12 @@ function Missing(props: { title: string; headline: string; line: string | null }
         <View testID="page-screen" className="flex-1 bg-screen" collapsable={false}>
             <Screen edges={['right', 'bottom', 'left']}>
                 <StatusBanners />
-                <EmptyState headline={props.headline} line={props.line} action={back} testID="page-missing" />
+                <EmptyState
+                    headline={say(props.headline)}
+                    line={props.line === null ? null : say(props.line)}
+                    action={back}
+                    testID="page-missing"
+                />
             </Screen>
         </View>
     );
@@ -140,6 +154,7 @@ function Reader({
     spaceName: string;
 }) {
     const navigation = useNavigation();
+    const say = useSay();
     const { pages: store, workspace, outbox } = useWorkspaceScope();
     const openLink = useOpenLink();
     useRememberScreen(pageScreen(spaceId, pageId));
@@ -182,7 +197,7 @@ function Reader({
     );
     const bar = readerBar(view);
     const shownPage = pages.find((page) => page.id === pageId);
-    const [notice, setNotice] = useState<string | null>(null);
+    const [notice, setNotice] = useState<Words | null>(null);
     const hideNotice = useCallback(() => setNotice(null), []);
     // Only on screen: a merge that lands under the editor is the editor's toast, not a hidden one here.
     const focused = useIsFocused();
@@ -243,8 +258,8 @@ function Reader({
     if (bar.edit) {
         right.push({
             id: 'page-edit',
-            label: 'Edit',
-            hint: "Opens the page's editor",
+            label: say(line('reader.edit')),
+            hint: say(line('reader.edit-hint')),
             symbol: 'pencil',
             icon: 'pencil',
             iconOnly: true,
@@ -255,8 +270,8 @@ function Reader({
     if (bar.ask) {
         right.push({
             id: 'page-chat',
-            label: PAGE_CHAT_LABEL,
-            hint: PAGE_CHAT_HINT,
+            label: say(PAGE_CHAT_LABEL),
+            hint: say(PAGE_CHAT_HINT),
             symbol: 'bubble.left',
             icon: 'message-circle',
             iconOnly: true,
@@ -269,28 +284,28 @@ function Reader({
     if (bar.add.length > 0) {
         right.push({
             id: 'page-folder-add',
-            label: 'Add to this folder',
+            label: say(line('reader.add')),
             symbol: 'plus',
             icon: 'plus',
             iconOnly: true,
             onPress: () => {},
-            menu: { actions: bar.add, onAction: onAdd },
+            menu: { actions: saidMenu(bar.add, say), onAction: onAdd },
         });
     }
     // Turn into folder, or into page (CB-426).
     if (bar.more.length > 0 && shownPage !== undefined) {
         right.push({
             id: 'page-more',
-            label: 'More',
+            label: say(line('reader.more')),
             symbol: 'ellipsis',
             icon: 'ellipsis',
             iconOnly: true,
             onPress: () => {},
-            menu: { actions: bar.more, onAction: onMore },
+            menu: { actions: saidMenu(bar.more, say), onAction: onMore },
         });
     }
     useNativeBar({
-        title: titleGone ? (view?.title ?? spaceName) : view === null ? spaceName : '',
+        title: titleGone ? (view === null ? spaceName : say(view.title)) : view === null ? spaceName : '',
         right,
     });
 
@@ -310,7 +325,7 @@ function Reader({
                 />
                 {view === null ? (
                     <Text variant="subheadline" tone="muted" testID="page-loading">
-                        Loading page…
+                        {say(LOADING_PAGE)}
                     </Text>
                 ) : (
                     <>
@@ -323,11 +338,11 @@ function Reader({
                                 testID="page-title"
                                 onLayout={(event) => setTitleHeight(event.nativeEvent.layout.height)}
                             >
-                                {view.title}
+                                {say(view.title)}
                             </Text>
                             {view.edited === null ? null : (
                                 <Text variant="meta" testID="page-edited">
-                                    {view.edited}
+                                    {say(view.edited)}
                                 </Text>
                             )}
                         </View>
@@ -369,6 +384,7 @@ function Reader({
  */
 function useAskAboutPage(spaceId: string, pageId: string, unsaved: boolean) {
     const navigation = useNavigation();
+    const said = useSay();
     const { pageChats, workspace } = useWorkspaceScope();
     const collections = useCollections();
     const openLink = useOpenLink();
@@ -388,7 +404,7 @@ function useAskAboutPage(spaceId: string, pageId: string, unsaved: boolean) {
             [requests],
         ),
     );
-    const say = (line: string) => Alert.alert(PAGE_CHAT_TITLE, line);
+    const say = (words: Words) => Alert.alert(said(PAGE_CHAT_TITLE), said(words));
     const open = (dotId: string) => {
         if (unsaved) {
             say(PAGE_CHAT_UNSAVED);
@@ -413,14 +429,14 @@ function useAskAboutPage(spaceId: string, pageId: string, unsaved: boolean) {
         if (entry.kind === 'setup') {
             const web = `${workspace.origin}/spaces/${encodeURIComponent(spaceId)}/pages/${encodeURIComponent(pageId)}`;
             Alert.alert(
-                PAGE_CHAT_TITLE,
-                entry.line,
+                said(PAGE_CHAT_TITLE),
+                said(entry.line),
                 entry.web
                     ? [
-                          { text: 'Cancel', style: 'cancel' },
-                          { text: OPEN_IN_BROWSER, onPress: () => openLink(web) },
+                          { text: said(ACTIONS.cancel), style: 'cancel' },
+                          { text: said(OPEN_IN_BROWSER_LINE), onPress: () => openLink(web) },
                       ]
-                    : [{ text: 'OK' }],
+                    : [{ text: said(ACTIONS.ok) }],
             );
             return;
         }
@@ -432,7 +448,7 @@ function useAskAboutPage(spaceId: string, pageId: string, unsaved: boolean) {
     const menu =
         entry.kind === 'socios' && entry.socios.length > 1
             ? {
-                  title: PAGE_CHAT_TITLE,
+                  title: said(PAGE_CHAT_TITLE),
                   actions: pageChatActions(entry.socios),
                   onAction: (name: string) => {
                       const dotId = socioOfAction(name);
@@ -463,13 +479,14 @@ function Cover({ coverId }: { coverId: string }) {
 
 /** The parents, root first, each a 44 pt link (the web's phone crumbs). */
 function Crumbs({ pages, onOpen }: { pages: readonly PageRef[]; onOpen: (id: string) => void }) {
+    const say = useSay();
     if (pages.length === 0) {
         return null;
     }
     return (
         <View
             className="flex-row flex-wrap items-center gap-x-1"
-            accessibilityLabel="Parent pages"
+            accessibilityLabel={say(PARENT_PAGES)}
             testID="page-crumbs"
         >
             {pages.map((page) => (
@@ -481,7 +498,7 @@ function Crumbs({ pages, onOpen }: { pages: readonly PageRef[]; onOpen: (id: str
                         testID={`page-crumb-${page.id}`}
                     >
                         <Text variant="footnote" tone="muted" numberOfLines={1}>
-                            {page.title}
+                            {say(page.title)}
                         </Text>
                     </Pressable>
                     <AppSymbol name="chevron-right" size={12} color="muted-foreground" />
@@ -500,6 +517,7 @@ function Body(props: {
     onLink: (url: string) => void;
 }) {
     const { view, spaceId, pageId, waiting, onLink } = props;
+    const say = useSay();
     const content = view.content;
     const parts = useMemo(() => (content === null ? [] : pageParts(content)), [content]);
     if (content === null) {
@@ -510,7 +528,7 @@ function Body(props: {
                         {view.excerpt}
                     </Text>
                 )}
-                <Text weight="medium">{waiting ? 'Loading page…' : OPEN_ONLINE}</Text>
+                <Text weight="medium">{say(waiting ? LOADING_PAGE : OPEN_ONLINE_LINE)}</Text>
             </View>
         );
     }
@@ -540,19 +558,20 @@ function Body(props: {
 function Children({
     pages,
     onOpen,
-    title = 'Child pages',
+    title = CHILD_PAGES,
     testID = 'page-children',
 }: {
     pages: readonly PageRef[];
     onOpen: (id: string) => void;
-    title?: string;
+    title?: Words;
     testID?: string;
 }) {
+    const say = useSay();
     if (pages.length === 0) {
         return null;
     }
     return (
-        <Section title={title} testID={testID}>
+        <Section title={say(title)} testID={testID}>
             {pages.map((page, index) => (
                 <ListRow
                     key={page.id}
@@ -562,9 +581,11 @@ function Children({
                     leading={
                         <AppSymbol name={page.folder === true ? 'folder' : 'file-text'} color="muted-foreground" />
                     }
-                    title={page.title}
-                    accessibilityLabel={page.folder === true ? `${page.title}, Folder` : page.title}
-                    accessibilityHint={page.folder === true ? 'Opens the folder' : 'Opens the page'}
+                    title={say(page.title)}
+                    accessibilityLabel={
+                        page.folder === true ? [say(page.title), say(FOLDER)].join(', ') : say(page.title)
+                    }
+                    accessibilityHint={say(page.folder === true ? OPENS_FOLDER : OPENS_PAGE)}
                     onPress={() => onOpen(page.id)}
                 />
             ))}
@@ -584,17 +605,23 @@ function FolderContents(props: {
     onNewFolder: () => void;
 }) {
     const { view } = props;
+    const say = useSay();
     return (
         <View className="gap-3" testID="page-folder">
             {view.children.length === 0 ? (
                 <View className="gap-3" testID="page-folder-empty">
                     <Text variant="subheadline" tone="muted">
-                        {FOLDER_EMPTY}
+                        {say(FOLDER_EMPTY)}
                     </Text>
                     <View className="flex-row flex-wrap gap-2">
-                        <Button label="New page" icon="plus" onPress={props.onNewPage} testID="page-folder-new-page" />
                         <Button
-                            label="New folder"
+                            label={say(FOLDER_NEW_PAGE)}
+                            icon="plus"
+                            onPress={props.onNewPage}
+                            testID="page-folder-new-page"
+                        />
+                        <Button
+                            label={say(FOLDER_NEW_FOLDER)}
                             icon="folder-plus"
                             variant="ghost"
                             onPress={props.onNewFolder}
@@ -612,7 +639,7 @@ function FolderContents(props: {
             )}
             {view.keptText ? (
                 <Text variant="footnote" tone="muted" testID="page-folder-kept-text">
-                    {FOLDER_KEPT_TEXT}
+                    {say(FOLDER_KEPT_TEXT)}
                 </Text>
             ) : null}
         </View>

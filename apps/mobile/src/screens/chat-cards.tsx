@@ -11,7 +11,7 @@ import { ACCEPT, CUSTOMIZE, NOT_NOW, SUGGESTED_NAME } from '../chat/name-suggest
 import type { ReviewCardView } from '../chat/page-review';
 import type { ReactionButton } from '../chat/reactions';
 import { useSay } from '../i18n/use-t';
-import { chat as line } from '../i18n/words';
+import { chat as line, type Line } from '../i18n/words';
 import { approvalAction } from '../navigation/tabs';
 import { Button, AppSymbol, Text } from '../ui';
 import { cx } from '../ui/cx';
@@ -311,7 +311,7 @@ export function ReviewCard({
     onReview,
     openLink,
 }: {
-    title: string;
+    title: Line;
     view: ReviewCardView;
     testID: string;
     onReview: () => void;
@@ -324,13 +324,13 @@ export function ReviewCard({
             <View className="flex-row items-center gap-2">
                 <AppSymbol name="file-text" size={16} color={view.waiting ? 'primary' : 'muted-foreground'} />
                 <Text weight="medium" accessibilityRole="header" className="flex-1">
-                    {view.heading}
+                    {say(view.heading)}
                 </Text>
             </View>
-            <Text numberOfLines={2}>{title}</Text>
+            <Text numberOfLines={2}>{say(title)}</Text>
             {view.note === null ? null : (
                 <Text variant="footnote" tone={view.problem ? 'destructive' : 'muted'}>
-                    {view.note}
+                    {say(view.note)}
                 </Text>
             )}
             {action === null ? null : action.kind === 'review' ? (
