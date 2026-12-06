@@ -1,11 +1,17 @@
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { createServer as createHttpsServer } from 'node:https';
 import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { pluginHealthTest, swarmServiceBody } from '@socio/shared/plugins/plugin-service';
+
+import { LOOPBACK_TLS } from './fixtures/loopback-tls.js';
 
 // The plugin healthcheck runs as `node -e <script>` in the service's
 // container. These tests run that exact script against a real listener.
@@ -15,7 +21,11 @@ import { pluginHealthTest, swarmServiceBody } from '@socio/shared/plugins/plugin
 const BLOCKED_PORT = 3659;
 
 const servers: Server[] = [];
+const dirs: string[] = [];
 afterEach(async () => {
+    for (const dir of dirs.splice(0)) {
+        rmSync(dir, { recursive: true, force: true });
+    }
     for (const server of servers.splice(0)) {
         server.closeAllConnections();
         await new Promise((resolve) => server.close(resolve));
@@ -120,6 +130,31 @@ describe('plugin healthcheck command', () => {
         // fetch follows at most 20 redirects.
         expect(await code('/hop?left=20')).toBe(0);
         expect(await code('/hop?left=21')).toBe(1);
+    });
+
+    it('follows a redirect to a trusted https endpoint, and refuses an untrusted one', async () => {
+        const tls = createHttpsServer({ key: LOOPBACK_TLS.key, cert: LOOPBACK_TLS.cert }, (req, res) => {
+            res.writeHead(req.url === '/ok' ? 200 : 500).end();
+        });
+        tls.listen(0, '127.0.0.1');
+        await once(tls, 'listening');
+        servers.push(tls);
+        const tlsPort = (tls.address() as AddressInfo).port;
+        const port = await listen(0, (req, res) => {
+            res.writeHead(302, {
+                location: `https://127.0.0.1:${tlsPort}${req.url === '/to-error' ? '/error' : '/ok'}`,
+            });
+            res.end();
+        });
+        const dir = mkdtempSync(join(tmpdir(), 'plugin-health-'));
+        dirs.push(dir);
+        const ca = join(dir, 'ca.pem');
+        writeFileSync(ca, LOOPBACK_TLS.cert);
+        const trusted = { NODE_EXTRA_CA_CERTS: ca };
+        expect(await runCheck(pluginHealthTest(port, '/to-ok'), trusted)).toEqual({ code: 0, stdout: '', stderr: '' });
+        expect((await runCheck(pluginHealthTest(port, '/to-error'), trusted)).code).toBe(1);
+        // Without the CA, the certificate is not trusted, as with fetch.
+        expect(await runCheck(pluginHealthTest(port, '/to-ok'))).toEqual({ code: 1, stdout: '', stderr: '' });
     });
 
     it('fails, with no output, when nothing listens', async () => {
