@@ -140,7 +140,7 @@ it('lists, describes and previews the person’s datasets, and never another per
     ]);
     expect(await f.call('describe_source', { source: theirs })).toMatchObject({
         error: true,
-        value: { outcome: 'not_found' },
+        value: { outcome: 'not_found', untrusted: expect.any(String) },
     });
 
     const preview = await f.call('preview_query', { spec: sum(mine) });
@@ -150,7 +150,26 @@ it('lists, describes and previews the person’s datasets, and never another per
         value: { outcome: 'not_found' },
     });
     const wrong = await f.call('preview_query', { spec: { ...sum(mine), measures: [{ name: 't', op: 'sum' }] } });
-    expect(wrong.value).toMatchObject({ ok: false, problems: [expect.objectContaining({ path: expect.any(String) })] });
+    expect(wrong.value).toMatchObject({
+        ok: false,
+        problems: [expect.objectContaining({ path: expect.any(String) })],
+        untrusted: expect.any(String),
+    });
+    // Problems repeat names the caller gave: capped in size too, saying how many were left out.
+    const missing = (i: number) => `missing_${i}_${'x'.repeat(50)}`;
+    const noisy = await f.call('preview_query', {
+        spec: {
+            source: { dataset: mine, table: 'payments' },
+            measures: Array.from({ length: 20 }, (_, i) => ({
+                name: `m${i}`,
+                expr: { add: Array.from({ length: 10 }, (_, j) => missing(i * 10 + j)) },
+            })),
+        },
+    });
+    expect(noisy.value).toMatchObject({ ok: false, problemsOmitted: expect.any(Number) });
+    expect(noisy.value.problemsOmitted).toBeGreaterThan(0);
+    expect(noisy.value.problems.length).toBeGreaterThan(0);
+    expect(Buffer.byteLength(JSON.stringify(noisy.value))).toBeLessThanOrEqual(PREVIEW_BYTES);
 });
 
 it('caps a query preview at its rows and its size, cutting long text first', async () => {
@@ -229,7 +248,11 @@ it('lists, reads, validates and previews the person’s dashboards', async () =>
         error: true,
         value: { outcome: 'not_found' },
     });
-    expect((await f.call('validate_dashboard', { definition })).value).toEqual({ ok: true, problems: [] });
+    expect((await f.call('validate_dashboard', { definition })).value).toEqual({
+        ok: true,
+        problems: [],
+        untrusted: expect.any(String),
+    });
     const broken = {
         ...definition,
         blocks: { kpis: { ...definition.blocks.kpis, tiles: [{ measure: 'gone', label: 'G' }] } },
@@ -237,6 +260,7 @@ it('lists, reads, validates and previews the person’s dashboards', async () =>
     expect((await f.call('validate_dashboard', { definition: broken })).value).toMatchObject({
         ok: false,
         problems: [{ path: '$.blocks.kpis.tiles[0].measure' }],
+        untrusted: expect.any(String),
     });
     const preview = await f.call('preview_dashboard', { id: dashboard.id });
     expect(preview.value).toMatchObject({

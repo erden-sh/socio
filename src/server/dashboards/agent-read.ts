@@ -90,23 +90,41 @@ function blockSummary(answer: BlockAnswer) {
     };
 }
 
+/**
+ * Every answer as it leaves: marked as untrusted data, and a list of
+ * problems (which can repeat names the caller or a dashboard gave) cut to
+ * fit `PREVIEW_BYTES`, saying how many it left out.
+ */
+function finished<T extends object>(answer: T): T & { untrusted: string } {
+    const out: Record<string, unknown> = { ...answer, untrusted: DATA_UNTRUSTED };
+    if (Array.isArray(out.problems)) {
+        const problems = [...(out.problems as unknown[])];
+        const total = problems.length;
+        const whole = () => ({ ...out, problems, problemsOmitted: total - problems.length });
+        if (fit(problems, whole)) {
+            return whole() as unknown as T & { untrusted: string };
+        }
+    }
+    return out as T & { untrusted: string };
+}
+
 /** A not-found or a refusal the agent can relay; anything else is the tool's generic failure. */
-async function guarded<T extends object>(work: () => T | Promise<T>): Promise<T | Refusal> {
+async function guarded<T extends object>(work: () => T | Promise<T>): Promise<(T | Refusal) & { untrusted: string }> {
     try {
-        return await work();
+        return finished<T | Refusal>(await work());
     } catch (error) {
         if ((error instanceof DataError || error instanceof DashboardError) && error.status === 404) {
-            return { outcome: 'not_found', message: error.message };
+            return finished<Refusal>({ outcome: 'not_found', message: error.message });
         }
         if (error instanceof DashboardError && error.status === 400) {
-            return {
+            return finished<Refusal>({
                 outcome: 'error',
                 message: error.message,
                 ...('problems' in error.extra ? { problems: error.extra.problems } : {}),
-            };
+            });
         }
         if (error instanceof DataError && (error.status === 400 || error.status === 403 || error.status === 429)) {
-            return { outcome: 'error', message: error.message };
+            return finished<Refusal>({ outcome: 'error', message: error.message });
         }
         throw error;
     }
