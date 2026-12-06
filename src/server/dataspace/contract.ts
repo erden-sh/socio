@@ -761,6 +761,8 @@ export interface DataSpaceShape {
     checkPluginDatasets(pluginId: string, datasets: ReadonlyArray<DeclaredNeed>, choices?: PluginBindingChoices): void;
     /** Ends every live binding of a plugin (uninstall); its datasets stay the workspace's. */
     unbindPlugin(pluginId: string, by?: string): void;
+    /** Ends every person's grant of a dataset to the plugin's pages (its uninstall, CB-452 step 15). */
+    revokePluginGrants(pluginId: string, by?: string): Promise<void>;
     /** An admin rebinds or unbinds one need of an installed plugin. */
     bindPluginNeed(
         pluginId: string,

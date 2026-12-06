@@ -1587,9 +1587,11 @@ export class DataSpace implements DataSpaceShape {
         for (const binding of this.repos.bindings.liveForPlugin(pluginId)) {
             this.endBinding(binding, by, 'uninstalled');
         }
-        // A reinstall starts with nothing shared with it (step 15).
-        this.repos.pluginGrants.revokeForPlugin(pluginId, Date.now(), by);
         this.revokePluginTokens(pluginId);
+    }
+    /** Ends every person's grant to a plugin (its uninstall, step 15): a reinstall starts with nothing shared with it. */
+    async revokePluginGrants(pluginId: string, by = 'system') {
+        await this.repos.pluginGrants.revokeForPlugin(pluginId, Date.now(), by);
     }
     /**
      * Rebinds or unbinds one need of an installed plugin, an admin's act on
@@ -4337,9 +4339,9 @@ export class DataSpace implements DataSpaceShape {
      * data space's 404 for a dataset they can't read. Whether the plugin is
      * installed and theirs to use is its feature's to check.
      */
-    grantPlugin(userId: string, pluginId: string, datasetId: string): PluginGrant {
+    async grantPlugin(userId: string, pluginId: string, datasetId: string): Promise<PluginGrant> {
         const row = this.readable(userId, datasetId);
-        const grant = this.repos.pluginGrants.grant({
+        const grant = await this.repos.pluginGrants.grant({
             id: randomUUID(),
             userId,
             pluginId,
@@ -4354,9 +4356,9 @@ export class DataSpace implements DataSpaceShape {
         return grant;
     }
     /** Ends one of the person's grants to a plugin (step 15): its pages reach the dataset no more. Whether it was live. */
-    revokePluginGrant(userId: string, grantId: string): boolean {
+    async revokePluginGrant(userId: string, grantId: string): Promise<boolean> {
         const grant = this.repos.pluginGrants.liveFor(userId).find((item) => item.id === grantId);
-        if (!grant || !this.repos.pluginGrants.revoke(userId, grantId, Date.now(), userId)) {
+        if (!grant || !(await this.repos.pluginGrants.revoke(userId, grantId, Date.now(), userId))) {
             return false;
         }
         this.audit({ kind: 'user', userId }, 'plugin_revoke', 'ok', {

@@ -1207,6 +1207,8 @@ export class PluginService implements PluginsShape, PluginHostShape {
         await this.identities.revoke(id);
         this.revokeDataTokens(id);
         this.unbindDatasets(id, by);
+        // What people shared with its pages ends too (step 15), awaited: a reinstall starts with nothing shared.
+        await this.datasets?.revokeGrants?.(id, by);
         this.refresh();
         await this.releaseNotes.forget(id);
         this.closeSockets(id);

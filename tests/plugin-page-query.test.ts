@@ -10,12 +10,15 @@
 import { Hono } from 'hono';
 import { afterEach, expect, it } from 'vitest';
 
+import { sqliteData } from '@socio/data/open';
 import type { AppEnv } from '@socio/foundation/http/app-env';
 
 import { pluginQueryRoutes } from '../src/server/dashboards/plugin-query.js';
+import { SqlitePluginGrants } from '../src/server/dataspace/infra/sqlite/plugin-grants.js';
 import { parseManifest } from '../src/server/plugins/catalog.js';
 
 import { cleanup, manifest, world } from './helpers/plugin-world.js';
+import { testDatabase } from './helpers/test-database.js';
 
 afterEach(async () => {
     for (const fn of cleanup.splice(0).reverse()) {
@@ -190,16 +193,16 @@ it('answers a dataset the plugin doesn’t reach exactly as one that doesn’t e
 
 it('reads a dataset the person shared, until they revoke it', async () => {
     const w = await chartsWorld();
-    const grant = w.data.grantPlugin('alice', 'charts', w.own);
-    expect(w.data.grantPlugin('alice', 'charts', w.own).id).toBe(grant.id);
+    const grant = await w.data.grantPlugin('alice', 'charts', w.own);
+    expect((await w.data.grantPlugin('alice', 'charts', w.own)).id).toBe(grant.id);
     expect(totalOf((await query(w.alice, spec(w.own))).body)).toBe(3);
     // Shared with charts only: another plugin's pages don't reach it.
     expect(w.data.pluginGrantsOf('alice').map((g) => g.pluginId)).toEqual(['charts']);
-    expect(w.data.revokePluginGrant('bob', grant.id)).toBe(false);
-    expect(w.data.revokePluginGrant('alice', grant.id)).toBe(true);
+    expect(await w.data.revokePluginGrant('bob', grant.id)).toBe(false);
+    expect(await w.data.revokePluginGrant('alice', grant.id)).toBe(true);
     const revoked = await query(w.alice, spec(w.own));
     expect(revoked).toEqual(await query(w.alice, spec('no-such-dataset')));
-    expect(w.data.revokePluginGrant('alice', grant.id)).toBe(false);
+    expect(await w.data.revokePluginGrant('alice', grant.id)).toBe(false);
 });
 
 it('never reads more than the person does: bound or shared, the person’s access still counts', async () => {
@@ -210,16 +213,16 @@ it('never reads more than the person does: bound or shared, the person’s acces
     expect(bound.status).toBe(404);
     expect(bound.body.code).toBe('dataspace.dataset_not_found');
     // Nor can anyone share a dataset they can't read.
-    expect(() => w.data.grantPlugin('bob', 'charts', w.own)).toThrow(/not found/);
+    await expect(w.data.grantPlugin('bob', 'charts', w.own)).rejects.toThrow(/not found/);
     // Alice's grant is hers: Bob doesn't read through it.
-    w.data.grantPlugin('alice', 'charts', w.own);
+    await w.data.grantPlugin('alice', 'charts', w.own);
     expect((await query(w.bob, spec(w.own))).status).toBe(404);
     expect((await query(w.alice, spec(w.own))).status).toBe(200);
 });
 
 it('refuses a plugin outside the person’s audience, disabled or uninstalled; uninstalling ends grants', async () => {
     const w = await chartsWorld();
-    w.data.grantPlugin('alice', 'charts', w.own);
+    await w.data.grantPlugin('alice', 'charts', w.own);
     // Bob is outside the admins-only audience.
     const outside = await query(w.bob, spec(w.bound));
     expect([outside.status, outside.body.code]).toEqual([404, 'plugins.query_unavailable']);
@@ -336,4 +339,42 @@ it('refuses a service key, a data token or a plugin’s own service even when it
         ]);
     }
     expect(ran).toEqual([]);
+});
+
+it('keeps a grant and its revocation whatever an unrelated unit of work does', async () => {
+    const db = testDatabase();
+    cleanup.push(() => db.close());
+    const data = sqliteData(db);
+    const grants = new SqlitePluginGrants(data);
+    /** Another request's unit of work, open while the grant is written, then rolled back. */
+    const unrelated = async (during: () => Promise<unknown>) => {
+        let release!: () => void;
+        const held = new Promise<void>((resolve) => (release = resolve));
+        const failing = data.uow.run(
+            async () => {
+                await held;
+                throw new Error('rolled back');
+            },
+            { label: 'unrelated' },
+        );
+        // Its transaction is open before the grant's write starts.
+        for (let hop = 0; hop < 50 && !db.isTransaction; hop++) {
+            await Promise.resolve();
+        }
+        expect(db.isTransaction).toBe(true);
+        const write = during();
+        release();
+        await expect(failing).rejects.toThrow('rolled back');
+        return write;
+    };
+    const grant = await unrelated(() =>
+        grants.grant({ id: 'g1', userId: 'alice', pluginId: 'charts', datasetId: 'd1', createdAt: 1 }),
+    );
+    expect(grant).toMatchObject({ id: 'g1', revokedAt: null });
+    expect(grants.live('alice', 'charts', 'd1')).toBe(true);
+    expect(await unrelated(() => grants.revoke('alice', 'g1', 2, 'alice'))).toBe(true);
+    expect(grants.live('alice', 'charts', 'd1')).toBe(false);
+    await grants.grant({ id: 'g2', userId: 'alice', pluginId: 'charts', datasetId: 'd1', createdAt: 3 });
+    expect(await unrelated(() => grants.revokeForPlugin('charts', 4, 'system'))).toBe(1);
+    expect(grants.liveFor('alice')).toEqual([]);
 });

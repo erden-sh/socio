@@ -492,14 +492,14 @@ export interface PluginGrant {
     revokedBy: string | null;
 }
 
-/** People's grants to plugins' pages; one live grant per person, plugin and dataset. */
+/** People's grants to plugins' pages; one live grant per person, plugin and dataset. Writes are units of work of their own. */
 export interface PluginGrantRepository {
     /** Adds a live grant, or answers the live one already there. */
-    grant(row: Omit<PluginGrant, 'revokedAt' | 'revokedBy'>): PluginGrant;
+    grant(row: Omit<PluginGrant, 'revokedAt' | 'revokedBy'>): Promise<PluginGrant>;
     /** Revokes one live grant of the person's; whether it was live. */
-    revoke(userId: string, id: string, at: number, by: string): boolean;
+    revoke(userId: string, id: string, at: number, by: string): Promise<boolean>;
     /** Revokes every live grant to the plugin (its uninstall); how many. */
-    revokeForPlugin(pluginId: string, at: number, by: string): number;
+    revokeForPlugin(pluginId: string, at: number, by: string): Promise<number>;
     /** Whether the person has a live grant of the dataset to the plugin. */
     live(userId: string, pluginId: string, datasetId: string): boolean;
     /** The person's live grants, oldest first; to one plugin when `pluginId` is given. */

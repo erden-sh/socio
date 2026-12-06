@@ -27,6 +27,7 @@ export function bindPluginDatasets(plugins: PluginService, data: DataSpaceShape)
         adopted: (pluginId, datasets) => data.adoptPluginRetention(pluginId, datasets),
         revokeTokens: (pluginId) => data.revokePluginTokens(pluginId),
         unbind: (pluginId, by) => data.unbindPlugin(pluginId, by),
+        revokeGrants: (pluginId, by) => data.revokePluginGrants(pluginId, by),
         plan: (pluginId, datasets, installed) => data.pluginBindingPlan(pluginId, datasets, installed),
         bind: (pluginId, datasets, need, choice, by) => data.bindPluginNeed(pluginId, datasets, need, choice, by),
     });

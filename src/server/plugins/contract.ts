@@ -119,6 +119,8 @@ export interface PluginDatasetsHost {
     revokeTokens(pluginId: string): void;
     /** Ends the plugin's bindings (uninstall, a failed install); the datasets stay. */
     unbind?(pluginId: string, by: string): void;
+    /** Ends every person's grant of a dataset to the plugin's pages (uninstall, CB-452 step 15). */
+    revokeGrants?(pluginId: string, by: string): Promise<void>;
     /** Each need, its binding, the previous one and the datasets it could bind to. */
     plan?(pluginId: string, datasets: ReadonlyArray<PluginDataset>, installed: boolean): PluginBindingPlan;
     /** Rebinds or unbinds one need of an installed plugin. */
