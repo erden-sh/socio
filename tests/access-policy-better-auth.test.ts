@@ -829,11 +829,13 @@ describe('sign-in links by email', () => {
         expect((await t.session(new Jar())).methods?.signInLink).toBe(true);
         await t.ask('kim@example.com');
         await t.ask('bob@example.com');
-        await vi.waitFor(() => expect(t.mails).toHaveLength(2));
+        // Each link goes out after its answer, so the two mails can arrive in either order.
+        await vi.waitFor(() =>
+            expect(t.mails.map((mail) => mail.to).sort()).toEqual(['bob@example.com', 'kim@example.com']),
+        );
         // Email first, even for bob, whom Telegram reaches.
         expect(t.telegram).not.toHaveBeenCalled();
-        const [kim] = t.mails;
-        expect(kim.to).toBe('kim@example.com');
+        const kim = t.mails.find((mail) => mail.to === 'kim@example.com')!;
         expect(kim.text).not.toContain('Kim Lee');
         expect(kim.text).toContain(`${ORIGIN}/sign-in-link?token=`);
         const jar = new Jar();
