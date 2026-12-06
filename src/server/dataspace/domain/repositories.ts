@@ -481,12 +481,38 @@ export interface DatasetFileRepository {
     within(datasetId: string, fileIds: readonly string[]): Set<string>;
 }
 
+/** A dataset a person shared with a plugin's pages (CB-452, step 15): read-only, revocable. */
+export interface PluginGrant {
+    id: string;
+    userId: string;
+    pluginId: string;
+    datasetId: string;
+    createdAt: number;
+    revokedAt: number | null;
+    revokedBy: string | null;
+}
+
+/** People's grants to plugins' pages; one live grant per person, plugin and dataset. */
+export interface PluginGrantRepository {
+    /** Adds a live grant, or answers the live one already there. */
+    grant(row: Omit<PluginGrant, 'revokedAt' | 'revokedBy'>): PluginGrant;
+    /** Revokes one live grant of the person's; whether it was live. */
+    revoke(userId: string, id: string, at: number, by: string): boolean;
+    /** Revokes every live grant to the plugin (its uninstall); how many. */
+    revokeForPlugin(pluginId: string, at: number, by: string): number;
+    /** Whether the person has a live grant of the dataset to the plugin. */
+    live(userId: string, pluginId: string, datasetId: string): boolean;
+    /** The person's live grants, oldest first; to one plugin when `pluginId` is given. */
+    liveFor(userId: string, pluginId?: string): PluginGrant[];
+}
+
 export interface DataSpaceRepositories {
     datasets: DatasetRepository;
     grants: GrantRepository;
     files: FileRepository;
     audit: DataAuditLog;
     bindings: PluginBindingRepository;
+    pluginGrants: PluginGrantRepository;
     budgets: PluginBudgetRepository;
     fields: FieldSettingRepository;
     apiTokens: DataApiTokenRepository;

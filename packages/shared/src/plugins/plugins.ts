@@ -139,6 +139,13 @@ export interface PluginBridgeSpec {
      * address is `/plugins/<id>` only, as before.
      */
     routes?: boolean;
+    /**
+     * Workspace data on its pages (CB-452, step 15): the embed may ask the
+     * host to run read-only queries for the person, on the datasets its
+     * installed manifest's bindings name and those the person shared with
+     * it, never more than the person reads. Absent or false: none.
+     */
+    query?: boolean;
 }
 
 /** One public inbound path a service plugin declares (`PluginManifest.webhooks`). */

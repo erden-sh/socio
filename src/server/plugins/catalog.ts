@@ -225,6 +225,7 @@ const bridgeSpec = (bridge: PluginBridgeSpec): PluginBridgeSpec => ({
     ...(bridge.open ? { open: [...bridge.open] } : {}),
     ...(bridge.openAnyHttps !== undefined ? { openAnyHttps: bridge.openAnyHttps } : {}),
     ...(bridge.routes !== undefined ? { routes: bridge.routes } : {}),
+    ...(bridge.query !== undefined ? { query: bridge.query } : {}),
 });
 
 function rejectUnknown(row: Record<string, unknown>, allowed: readonly string[], where: string) {
@@ -729,11 +730,12 @@ export function parseManifest(
         if (!isRecord(row.bridge)) {
             throw new Error(`${from} bridge must be an object.`);
         }
-        rejectUnknown(row.bridge, ['open', 'openAnyHttps', 'routes'], `${from} bridge`);
-        const { open, openAnyHttps, routes } = row.bridge as {
+        rejectUnknown(row.bridge, ['open', 'openAnyHttps', 'routes', 'query'], `${from} bridge`);
+        const { open, openAnyHttps, routes, query } = row.bridge as {
             open?: unknown;
             openAnyHttps?: unknown;
             routes?: unknown;
+            query?: unknown;
         };
         if (open !== undefined) {
             if (!Array.isArray(open) || open.length > 20) {
@@ -755,6 +757,12 @@ export function parseManifest(
         }
         if (routes !== undefined && typeof routes !== 'boolean') {
             throw new Error(`${from} bridge.routes must be true or false.`);
+        }
+        if (query !== undefined && typeof query !== 'boolean') {
+            throw new Error(`${from} bridge.query must be true or false.`);
+        }
+        if (query === true && row.display !== 'embed') {
+            throw new Error(`${from} bridge.query is for an embed; a tab plugin's pages aren't in the workspace.`);
         }
     }
     // Only a plugin this build ships may run inside Socio (bundled mode).

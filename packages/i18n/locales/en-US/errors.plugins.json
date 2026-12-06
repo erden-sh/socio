@@ -72,5 +72,8 @@
     "backup_not_declared": "That plugin doesn’t declare backups, or isn’t installed.",
     "backup_plugin_disabled": "The plugin is disabled: enable it to back it up.",
     "backup_requests_limited": "Too many backup requests: at most one an hour and four a day.",
-    "no_datasets_declared": "This plugin declares no datasets."
+    "no_datasets_declared": "This plugin declares no datasets.",
+    "query_unavailable": "This plugin isn’t available to you.",
+    "query_not_declared": "This plugin doesn’t ask to read workspace data.",
+    "query_session_only": "Only a signed-in person’s page can ask this."
 }

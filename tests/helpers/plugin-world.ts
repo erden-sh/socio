@@ -54,8 +54,12 @@ export const HISTORY_TABLE = {
     retainDays: 30,
 };
 
-/** `extra`: more manifests in the catalog, for a test's own plugin. */
-export async function world(limits: Record<string, number> = {}, extra: unknown[] = []) {
+/** `extra`: more manifests in the catalog, for a test's own plugin; `flags`: feature flags on for everyone. */
+export async function world(
+    limits: Record<string, number> = {},
+    extra: unknown[] = [],
+    flags: Record<string, boolean> = {},
+) {
     const dir = mkdtempSync(join(tmpdir(), 'socio-plugin-datasets-'));
     cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
     const catalog = join(dir, 'catalog.json');
@@ -115,6 +119,8 @@ export async function world(limits: Record<string, number> = {}, extra: unknown[
         config: {
             sessionSecret: SESSION,
             data: { userDataDir: dir, limits },
+            // A flag in development: only an internal deployment has it (CB-503).
+            ...(Object.keys(flags).length ? { featureFlags: flags, deploymentKind: 'internal' as const } : {}),
             apps: appsSettingsFromEnv({ APPS_HOST: 'apps.example' }, 'https://brain.example'),
             appsRuntime: { url: 'http://127.0.0.1:9', token: SECRET, ingress: { host: '127.0.0.1', port: 9 } },
             plugins: { catalogs: [{ kind: 'file', path: catalog }], runtime, serviceToken: SHARED },

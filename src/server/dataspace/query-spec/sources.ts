@@ -12,7 +12,7 @@ import type { DataReader, DataSourceDescription, DataSourceSummary } from '../co
 import { specFields } from './check.js';
 import { readerDetail, type SpecRunSources } from './run.js';
 
-export interface ReaderSources extends Pick<SpecRunSources, 'detailFor' | 'socioReach'> {
+export interface ReaderSources extends Pick<SpecRunSources, 'detailFor' | 'socioReach' | 'pluginReach'> {
     /** The datasets a person reads (`DataSpace.datasetsFor`). */
     datasetsFor(userId: string): DatasetView[];
     /** The datasets a socio reaches: its scratch dataset and its grants (`DataSpace.list`). */
@@ -52,7 +52,18 @@ export function readerSources(sources: ReaderSources, reader: DataReader): DataS
                       return [];
                   }
               })
-            : sources.datasetsFor(reader.userId);
+            : sources.datasetsFor(reader.userId).filter(({ id }) => {
+                  if (reader.plugin === undefined) {
+                      return true;
+                  }
+                  try {
+                      readerDetail(sources, reader, id);
+                      return true;
+                  } catch {
+                      // A dataset the person reads but the plugin doesn't reach.
+                      return false;
+                  }
+              });
     return datasets
         .map((dataset) => summary(dataset, reader.userId))
         .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));

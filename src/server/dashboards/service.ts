@@ -43,6 +43,7 @@ import {
     checkSides,
     readDashboardDefinition,
     type DashboardDefinition,
+    type ReadDefinition,
 } from '@socio/shared/dashboards/definition';
 import { rememberedParams, resolveParams } from '@socio/shared/dashboards/params';
 import {
@@ -53,6 +54,8 @@ import {
     runSpecs,
     wholeWindow,
     uniqueProblems,
+    type ParamValues,
+    type ResolveContext,
     type SourceQuery,
 } from '@socio/shared/dashboards/resolve';
 import { specPath, type SpecProblem } from '@socio/shared/dataset-query/spec';
@@ -589,12 +592,53 @@ export class Dashboards {
      * would be (`400 dashboards.invalid` with its problems), then run past
      * the result cache with its defaults and `params`. Saves nothing,
      * remembers no parameter values; the same caps and rate as a run.
+     * A plugin's page (step 15) passes `how`: only some blocks, and the
+     * cache unless it asks for a fresh read.
      */
     async preview(
         who: string | DataReader,
         input: unknown,
         params?: DashboardRunBody['params'],
+        how: { blocks?: readonly string[]; fresh?: boolean } = { fresh: true },
     ): Promise<Omit<DashboardRunResponse, 'version'>> {
+        const def = this.inline(who, input);
+        const unknown = (how.blocks ?? []).find((name) => !Object.hasOwn(def.blocks, name));
+        if (unknown !== undefined) {
+            throw new DashboardError(
+                `This dashboard has no block "${unknown}".`,
+                400,
+                DASHBOARD_ROUTE_CODES.unknownBlock,
+                { block: unknown },
+            );
+        }
+        const values = resolveParams(def, undefined, params);
+        const ctx = { workspaceTimeZone: this.ports.workspaceTimeZone() };
+        const at = this.now();
+        const { blocks, checks } = await this.runs.run(who, def, values, ctx, {
+            ...(how.blocks ? { only: how.blocks } : {}),
+            fresh: how.fresh ?? false,
+            at,
+        });
+        return { schema: DASHBOARDS_SCHEMA, params: values, timeZone: dashboardTimeZone(def, ctx), blocks, checks, at };
+    }
+
+    /**
+     * A table row's nested table on an unsaved definition (step 15, a
+     * plugin's page): checked as `preview` checks it, then as `detail`.
+     */
+    async previewDetail(
+        who: string | DataReader,
+        input: unknown,
+        body: DashboardDetailBody,
+    ): Promise<Omit<DashboardDetailResponse, 'version'>> {
+        const def = this.inline(who, input);
+        const values = resolveParams(def, undefined, body.params);
+        const ctx = { workspaceTimeZone: this.ports.workspaceTimeZone() };
+        return { schema: DASHBOARDS_SCHEMA, answer: await this.rowDetail(who, def, values, ctx, body) };
+    }
+
+    /** An unsaved definition checked as a save would check it, as the reader reads its sources. */
+    private inline(who: string | DataReader, input: unknown) {
         const checked = checkDashboardDefinition(input);
         if (!checked.ok) {
             throw invalid(checked.problems);
@@ -607,11 +651,7 @@ export class Dashboards {
         if (!def) {
             throw invalid([{ path: '$', message: 'This definition can’t be read.' }]);
         }
-        const values = resolveParams(def, undefined, params);
-        const ctx = { workspaceTimeZone: this.ports.workspaceTimeZone() };
-        const at = this.now();
-        const { blocks, checks } = await this.runs.run(who, def, values, ctx, { fresh: true, at });
-        return { schema: DASHBOARDS_SCHEMA, params: values, timeZone: dashboardTimeZone(def, ctx), blocks, checks, at };
+        return def;
     }
 
     /**
@@ -621,6 +661,20 @@ export class Dashboards {
      */
     async detail(who: string | DataReader, id: string, body: DashboardDetailBody): Promise<DashboardDetailResponse> {
         const { d, def, values, ctx } = await this.runnable(who, id, body.params);
+        return {
+            schema: DASHBOARDS_SCHEMA,
+            version: d.version,
+            answer: await this.rowDetail(who, def, values, ctx, body),
+        };
+    }
+
+    private async rowDetail(
+        who: string | DataReader,
+        def: ReadDefinition,
+        values: ParamValues,
+        ctx: ResolveContext,
+        body: DashboardDetailBody,
+    ) {
         const block = Object.hasOwn(def.blocks, body.block) ? def.blocks[body.block] : undefined;
         if (!block) {
             throw new DashboardError(
@@ -656,6 +710,6 @@ export class Dashboards {
         if (answer === 'no_detail') {
             throw noDetail();
         }
-        return { schema: DASHBOARDS_SCHEMA, version: d.version, answer };
+        return answer;
     }
 }

@@ -98,7 +98,8 @@ export interface DataSettings {
  * the Dot's scratch dataset plus what the user granted it.
  */
 export type DataActor =
-    | { kind: 'user'; userId: string }
+    /** `plugin`: a plugin's page asking as the person (step 15), named in the audit. */
+    | { kind: 'user'; userId: string; plugin?: string }
     | {
           kind: 'dot';
           userId: string;
@@ -139,10 +140,13 @@ export type AgentActor = Exclude<DataActor, { kind: 'user' }>;
  * connected agent acting for one (`agent`, with the person's access); or
  * one of their socios in a turn, which reads only what both the person and
  * its own grants reach (its scratch dataset and the datasets granted to
- * it), and no analytical tables yet. Query timings keep only the kind.
+ * it), and no analytical tables yet; or a plugin's page asking for the
+ * person (`plugin`, step 15), which reads only what both the person reads
+ * and the plugin reaches: a live binding its installed manifest declares,
+ * or a dataset the person shared with it. Query timings keep only the kind.
  */
 export type DataReader =
-    | { kind: 'user'; userId: string; agent?: true }
+    | { kind: 'user'; userId: string; agent?: true; plugin?: string }
     | { kind: 'dot'; userId: string; dotId: string; threadId?: string };
 
 /** A dataset a reader may query, as an agent's `list_data_sources` names it (step 13). */

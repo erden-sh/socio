@@ -72,5 +72,8 @@
     "backup_not_declared": "Settings › Plugins › a plugin's page › Backups › Back up now (or a plugin asking for a backup itself): the plugin keeps no data of its own to back up, or was uninstalled meanwhile.",
     "backup_plugin_disabled": "Settings › Plugins › a plugin's page › Backups › Back up now (or a plugin asking for a backup itself): the plugin is turned off; an admin must enable it before it can be backed up.",
     "backup_requests_limited": "A plugin asked the server for a backup of its own data too often. Seen by plugin developers rather than people.",
-    "no_datasets_declared": "Settings › Plugins › a plugin's page › Datasets: changing which dataset a plugin uses, for a plugin that uses no datasets (sets of workspace data)."
+    "no_datasets_declared": "Settings › Plugins › a plugin's page › Datasets: changing which dataset a plugin uses, for a plugin that uses no datasets (sets of workspace data).",
+    "query_unavailable": "A plugin's page asked for workspace data (charts, tables, dashboards), but the plugin isn't installed, is turned off, or isn't open to this person.",
+    "query_not_declared": "A plugin's page asked for workspace data, but the plugin didn't ask for that when it was installed. Seen by plugin developers rather than people.",
+    "query_session_only": "A program, not a person's page, asked for workspace data on a plugin's behalf. Seen by developers rather than people."
 }

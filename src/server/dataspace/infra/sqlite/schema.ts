@@ -112,6 +112,17 @@ export const dataPluginBindings = sqliteTable('data_plugin_bindings', {
     unboundAt: ms(),
 });
 
+/** Datasets a person shared with a plugin's pages, read-only (CB-452, step 15); revoked, never deleted. */
+export const dataPluginGrants = sqliteTable('data_plugin_grants', {
+    id: id().primaryKey(),
+    userId: str().notNull(),
+    pluginId: str().notNull(),
+    datasetId: str().notNull(),
+    createdAt: ms().notNull(),
+    revokedAt: ms(),
+    revokedBy: str(),
+});
+
 /** Admins' data API tokens: by hash only, revoked ones kept. */
 export const dataApiTokens = sqliteTable('data_api_tokens', {
     id: id().primaryKey(),
@@ -289,6 +300,7 @@ export const dataTables = [
     dataAudit,
     dataDatasetDays,
     dataPluginBindings,
+    dataPluginGrants,
     dataPluginBudgets,
     dataFieldSettings,
     dataApiTokens,
