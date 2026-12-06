@@ -1,7 +1,7 @@
 // The D1 write budget (src/write-budget.ts): every writing path charges its billed cost to one
 // counter per minute, shared by every location, checked before the write.
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import worker, { type Env } from '../src/index';
 import { QUOTAS } from '../src/quotas';
@@ -182,6 +182,10 @@ describe('the write budget', () => {
 });
 
 describe('REGISTRATION_WRITE_BUDGET', () => {
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
     it('takes a whole number of rows a minute, at least one create; the default otherwise', () => {
         expect(writeBudgetFrom(undefined)).toBe(50);
         expect(writeBudgetFrom('')).toBe(50);
@@ -214,10 +218,11 @@ describe('REGISTRATION_WRITE_BUDGET', () => {
                 }) as Request<unknown, IncomingRequestCfProperties>,
                 e,
             );
-        // A minute boundary between the two calls would reset the budget; start a fresh minute.
-        while (Date.now() % 60_000 > 55_000) {
-            await new Promise((resolve) => setTimeout(resolve, 250));
-        }
+        // A minute boundary between the two calls would reset the budget: the Worker's clock
+        // (Date.now) stays at the start of this minute. Waiting out the minute in real time took
+        // up to 5 s, as long as the test's timeout.
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(minuteStart());
         const tight = env(String(WRITE_COST.create));
         expect((await register(tight)).status).toBe(201);
         expect((await register(tight)).status).toBe(429);
