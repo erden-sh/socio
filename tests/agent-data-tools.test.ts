@@ -372,6 +372,17 @@ it('keeps a currency’s unit beside its figures, so cents never read as whole a
     const unit = { kind: 'currency', currency: 'USD', minorUnits: true };
     const preview = await f.call('preview_query', { spec: sum(cents) });
     expect(preview.value).toMatchObject({ columns: [{ name: 'total', ...unit }], rows: [{ total: 12345 }] });
+    // Raw rows and groupings carry it too.
+    const raw = await f.call('preview_query', { spec: { source: { dataset: cents, table: 'payments' } } });
+    expect(raw.value.columns).toContainEqual(expect.objectContaining({ name: 'amount', ...unit }));
+    const grouped = await f.call('preview_query', {
+        spec: {
+            source: { dataset: cents, table: 'payments' },
+            groupBy: [{ field: 'amount' }],
+            measures: [{ name: 'n', op: 'count' }],
+        },
+    });
+    expect(grouped.value.columns).toContainEqual(expect.objectContaining({ name: 'amount', ...unit }));
 
     const measure = { op: 'sum', field: 'amount' };
     const definition = {
@@ -399,5 +410,47 @@ it('keeps a currency’s unit beside its figures, so cents never read as whole a
     expect((await f.call('preview_dashboard', { id: dashboard.id })).value).toMatchObject({
         blocks: [{ name: 'kpis', columns: [{ name: 'total', ...unit }], sample: [{ total: 12345 }] }],
         checks: [{ name: 'same', status: 'pass', left: 12345, currency: 'USD', minorUnits: true }],
+    });
+});
+
+it('tells which preview figures aren’t verified, and what verification left out', async () => {
+    const f = await fixture();
+    const mine = await f.dataset('alice', 'Acme pending', [
+        { id: 1, amount: 100, note: 'paid' },
+        { id: 2, amount: 900, note: 'pending' },
+    ]);
+    const definition = {
+        schema: 1,
+        title: 'Verified',
+        sources: {
+            sales: { dataset: mine, table: 'payments', verified: { field: 'note', op: 'is', value: 'paid' } },
+        },
+        layout: { rows: [{ blocks: ['by_note'] }] },
+        blocks: {
+            by_note: {
+                type: 'table',
+                title: 'By note',
+                query: {
+                    source: 'sales',
+                    groupBy: [{ field: 'note' }],
+                    measures: [{ name: 'total', op: 'sum', field: 'amount' }],
+                    sort: [{ field: 'note', dir: 'asc' }],
+                    totals: true,
+                },
+                label: { column: 'note', label: 'Note' },
+                columns: [{ column: 'total', label: 'Total' }],
+            },
+        },
+    };
+    const { dashboard } = await f.dashboards.create('alice', { definition });
+    const preview = await f.call('preview_dashboard', { id: dashboard.id });
+    expect(preview.value.blocks[0]).toMatchObject({
+        status: 'ok',
+        sample: [
+            { note: 'paid', total: 100 },
+            { note: 'pending', total: 900 },
+        ],
+        unverifiedRows: [1],
+        excluded: { rows: 1, value: { total: 900 } },
     });
 });

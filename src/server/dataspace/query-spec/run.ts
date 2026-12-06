@@ -433,7 +433,14 @@ const scalar = (v: CellValue | undefined): SpecCell =>
 export function planColumns(plan: Plan): SpecColumn[] {
     if (plan.mode === 'rows') {
         return [
-            ...plan.fields.map((f) => ({ name: f.name, kind: f.kind, role: 'field' as const, field: f.name })),
+            ...plan.fields.map((f) => ({
+                name: f.name,
+                kind: f.kind,
+                role: 'field' as const,
+                field: f.name,
+                ...(f.currency ? { currency: f.currency } : {}),
+                ...(f.minorUnits ? { minorUnits: true } : {}),
+            })),
             ...plan.groups
                 .filter((g) => g.name !== g.field)
                 .map((g) => ({
@@ -441,6 +448,8 @@ export function planColumns(plan: Plan): SpecColumn[] {
                     kind: g.kind,
                     role: (g.labels ? 'segment' : 'group') as SpecColumn['role'],
                     ...(g.field ? { field: g.field } : {}),
+                    ...(g.currency ? { currency: g.currency } : {}),
+                    ...(g.minorUnits ? { minorUnits: true } : {}),
                 })),
         ];
     }
@@ -457,6 +466,8 @@ export function planColumns(plan: Plan): SpecColumn[] {
             kind: g.kind,
             role: g.labels ? 'segment' : 'group',
             ...(g.field ? { field: g.field } : {}),
+            ...(g.currency ? { currency: g.currency } : {}),
+            ...(g.minorUnits ? { minorUnits: true } : {}),
         });
     }
     plan.windows.forEach((w, j) => {

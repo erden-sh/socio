@@ -38,7 +38,16 @@ const size = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 function cell(value: unknown) {
     return typeof value === 'string' && value.length > PREVIEW_TEXT ? `${value.slice(0, PREVIEW_TEXT)}…` : value;
 }
-const rowValues = (row: SpecRow) => Object.fromEntries(Object.entries(row.values).map(([k, v]) => [k, cell(v)]));
+const rowValues = (row: Pick<SpecRow, 'values'>) =>
+    Object.fromEntries(Object.entries(row.values).map(([k, v]) => [k, cell(v)]));
+/**
+ * The positions of the shown rows whose group holds rows that aren't
+ * verified, when there are any: their figures aren't settled.
+ */
+function unverifiedOf(source: readonly SpecRow[], shown: number) {
+    const at = source.slice(0, shown).flatMap((row, i) => (row.unverified ? [i] : []));
+    return at.length ? { unverifiedRows: at } : {};
+}
 
 /** Drops items from the end of `list` until `whole()` fits in `PREVIEW_BYTES`; whether any went. */
 function fit<T>(list: T[], whole: () => unknown): boolean {
@@ -62,7 +71,8 @@ const columnOf = (c: SpecColumn) => ({
 
 /** A spec's answer as a preview: its columns, at most `PREVIEW_ROWS` rows, totals, and what was left out. */
 function previewOf(result: SpecResult) {
-    const rows = result.rows.slice(0, PREVIEW_ROWS).map(rowValues);
+    const source = result.rows.slice(0, PREVIEW_ROWS);
+    const rows = source.map(rowValues);
     const answer = () => ({
         columns: result.columns.map((c) => ({
             ...columnOf(c),
@@ -71,6 +81,7 @@ function previewOf(result: SpecResult) {
         })),
         rows,
         rowsShown: rows.length,
+        ...unverifiedOf(source, rows.length),
         totals: result.totals,
         ...(result.excluded ? { excluded: result.excluded } : {}),
         timeZone: result.timeZone,
@@ -105,13 +116,17 @@ function blockSummary(answer: BlockAnswer) {
         return answer;
     }
     const { result } = answer;
+    const sample = result.rows.slice(0, BLOCK_SAMPLE_ROWS).map(rowValues);
     return {
         status: 'ok' as const,
         rows: result.rows.length,
         truncated: result.truncated,
         columns: result.columns.map(columnOf),
         ...(result.totals ? { totals: rowValues({ values: result.totals }) } : {}),
-        sample: result.rows.slice(0, BLOCK_SAMPLE_ROWS).map(rowValues),
+        /** Rows left out of totals because they aren't verified: how many, and their sums. */
+        ...(result.excluded ? { excluded: result.excluded } : {}),
+        sample,
+        ...unverifiedOf(result.rows, sample.length),
     };
 }
 
@@ -220,6 +235,7 @@ export function dataReads({ specs, dashboards }: { specs: DataSpecsShape; dashbo
                 for (const block of blocks) {
                     if ('sample' in block && size(answer()) > PREVIEW_BYTES) {
                         block.sample = [];
+                        delete block.unverifiedRows;
                         cut = true;
                     }
                 }

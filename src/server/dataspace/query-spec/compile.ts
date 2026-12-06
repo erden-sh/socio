@@ -153,7 +153,17 @@ export function exactProblems(exact: ReadonlyArray<ExactGroup>, fields: Map<stri
 }
 
 /** A grouping of the answer, as `run.ts` shapes it. */
-export interface PlanGroup {
+/** A currency field's unit, as its column carries it: its code, and whether it is in minor units. */
+export interface ColumnUnit {
+    currency?: string;
+    minorUnits?: boolean;
+}
+const unitOf = (field: SpecField): ColumnUnit =>
+    field.kind === 'currency'
+        ? { ...(field.currency ? { currency: field.currency } : {}), ...(field.minorUnits ? { minorUnits: true } : {}) }
+        : {};
+
+export interface PlanGroup extends ColumnUnit {
     /** The column name: the field, the segment, or `<field>:<bucket>` in a view. */
     name: string;
     field?: string;
@@ -182,7 +192,7 @@ export interface Plan {
     timeZone: string;
     sourceRange: DateRange;
     /** Rows: the table fields shown, in column order. */
-    fields: Array<{ name: string; kind: FieldKind }>;
+    fields: Array<{ name: string; kind: FieldKind } & ColumnUnit>;
     /** Rows: the key columns (none: the rowid). */
     keys: string[];
     groups: PlanGroup[];
@@ -735,6 +745,7 @@ class Compiler {
             name: bucketed ? `${group.field}:${group.bucket}` : group.field,
             field: group.field,
             kind: shownKind,
+            ...(shownKind === 'currency' ? unitOf(field) : {}),
             ...(kind === 'checkbox' ? { checkbox: true } : {}),
             order,
         };
@@ -933,7 +944,7 @@ class Compiler {
                 today: this.today,
                 timeZone: this.zone,
                 sourceRange: range ?? { from: null, to: null },
-                fields: shown.map((f) => ({ name: f.name, kind: f.kind })),
+                fields: shown.map((f) => ({ name: f.name, kind: f.kind, ...unitOf(f) })),
                 keys,
                 groups: [...groups.map(({ order: _, ...g }) => g), ...segmentCols],
                 measures: [],
