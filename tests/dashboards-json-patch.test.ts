@@ -152,3 +152,16 @@ it('counts what a value takes the place of: adding over a member or copying onto
     );
     expect(() => applyJsonPatch(full, [{ op: 'copy', from: '/a', path: '/c' }], limit)).toThrow(/size limit/);
 });
+
+it('lets a replace inside an array take its element’s place, even at the size limit', () => {
+    const doc = { widths: [6, 6], text: 'x' };
+    const exact = { maxBytes: Buffer.byteLength(JSON.stringify(doc)) };
+    expect(applyJsonPatch(doc, [{ op: 'replace', path: '/widths/0', value: 7 }], exact)).toEqual({
+        widths: [7, 6],
+        text: 'x',
+    });
+    // An insertion at the same place has no room.
+    expect(() => applyJsonPatch(doc, [{ op: 'add', path: '/widths/0', value: 7 }], exact)).toThrow(/size limit/);
+    // Nor does a replacement that is larger than what it replaces.
+    expect(() => applyJsonPatch(doc, [{ op: 'replace', path: '/widths/0', value: 70 }], exact)).toThrow(/size limit/);
+});

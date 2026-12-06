@@ -180,18 +180,22 @@ export function applyJsonPatch(
     /**
      * The bytes a value written at `tokens` may take: the room left, plus
      * what it takes the place of (an object's existing member, or the
-     * whole document at ""). An array element is inserted, displacing none.
+     * whole document at ""). `add` and `copy` insert into an array,
+     * displacing no element; `replace` takes an element's place.
      */
-    const room = (tokens: readonly string[]) => {
+    const room = (tokens: readonly string[], replacing = false) => {
         if (!tokens.length) {
             return maxBytes;
         }
         const parent = get(doc, tokens.slice(0, -1), '');
         const key = tokens[tokens.length - 1]!;
-        const displaced =
-            isContainer(parent) && !Array.isArray(parent) && Object.hasOwn(parent, key)
-                ? bytesOf(JSON.stringify(parent[key]))
-                : 0;
+        const displaced = Array.isArray(parent)
+            ? replacing
+                ? bytesOf(JSON.stringify(get(parent, [key], '')))
+                : 0
+            : isContainer(parent) && Object.hasOwn(parent, key)
+              ? bytesOf(JSON.stringify(parent[key]))
+              : 0;
         return maxBytes - bytes + displaced;
     };
     /** `room` where the target may not exist yet: its parent's errors are the operation's own, later. */
@@ -214,7 +218,7 @@ export function applyJsonPatch(
                     break;
                 case 'replace': {
                     get(doc, tokens, operation.path);
-                    const value = jsonOf(operation.value, operation.path, room(tokens));
+                    const value = jsonOf(operation.value, operation.path, room(tokens, true));
                     doc = tokens.length
                         ? add(remove(doc, tokens, operation.path), tokens, value, operation.path)
                         : value;
