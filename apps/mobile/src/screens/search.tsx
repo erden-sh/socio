@@ -29,6 +29,7 @@ import { MODULE_ICONS } from './module-icons';
 import { ListRow, Section, SocioAvatar, SocioStateLabel, useOpenChat } from './shell-parts';
 import { useShownChats } from './shown-chats';
 import { TAB_STACK_EDGES } from './tab-edges';
+import { useTabWorkspaceBar } from './tab-workspace-bar';
 
 // The Search tab (src/shell/search.ts): iOS 26 draws its tab
 // as the tab bar's separate glass button. It opens as the web's ⌘K palette
@@ -70,7 +71,13 @@ function ScopedSearch() {
     useRetapFocus(field);
     // iOS: the system's search field, in the bar (at the bottom on iOS 26); Android draws its own below.
     const inBar = barSearch(Platform.OS);
-    useNativeBar({ title: 'Search', search: { placeholder: SEARCH_PLACEHOLDER, onChange: setQuery, ref: barField } });
+    // The workspace selector leads the bar, as Home's (tab-workspace.ts); the field isn't on its row.
+    const left = useTabWorkspaceBar('Search', 0);
+    useNativeBar({
+        title: 'Search',
+        left,
+        search: { placeholder: SEARCH_PLACEHOLDER, onChange: setQuery, ref: barField },
+    });
     // No results centers in what shows, between the bar and the bottom field or the keyboard (CB-552).
     const fill = useEmptyFill(true);
     // Clear search: the field emptied (the bar's, which sends no change for it), the focus kept in it.

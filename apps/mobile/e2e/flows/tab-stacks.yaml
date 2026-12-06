@@ -7,7 +7,9 @@
 # link to the room opens it in the Chats tab, over the chat list, with no tab
 # bar, whichever tab showed. Then the Spaces tab (CB-459): its
 # list, a Space and a page inside it with the tab bar under them, a re-tap back
-# to the list; and Search's field.
+# to the list; and Search's field. Each tab's root leads its bar with the
+# workspace selector, Home's button (open-workspaces-<tab>), which opens the
+# drawer from Chats; a page pushed in a tab has Back there instead.
 appId: ${APP_ID}
 name: tab-stacks
 ---
@@ -37,7 +39,22 @@ name: tab-stacks
     visible:
       text: '.*${CHAT_A}.*'
     timeout: 30000
+- assertVisible:
+    id: open-workspaces-chats
 - takeScreenshot: tab-stacks-chats
+# The selector opens the workspace drawer, as Home's does.
+- tapOn:
+    id: open-workspaces-chats
+- extendedWaitUntil:
+    visible:
+      id: close-drawer
+    timeout: 10000
+- tapOn:
+    id: close-drawer
+- extendedWaitUntil:
+    notVisible:
+      id: close-drawer
+    timeout: 10000
 # Drilled in: the chat, with no tab bar under it (CB-491).
 - tapOn:
     text: '.*${CHAT_A}.*'
@@ -130,6 +147,8 @@ name: tab-stacks
     visible:
       text: '.*${SPACE_A}.*'
     timeout: 30000
+- assertVisible:
+    id: open-workspaces-spaces
 - takeScreenshot: tab-stacks-spaces
 - tapOn:
     text: '.*${SPACE_A}.*'
@@ -144,6 +163,9 @@ name: tab-stacks
       id: page-screen
     timeout: 30000
 - runFlow: common/tab-bar-shows.yaml
+# A pushed page has Back where the selector was.
+- assertNotVisible:
+    id: open-workspaces-spaces
 - takeScreenshot: tab-stacks-page-in-tab
 # Spaces tapped again: back to the list.
 - runFlow:
@@ -154,6 +176,17 @@ name: tab-stacks
     visible:
       id: spaces-screen
     timeout: 10000
+# More (before Search, whose focused field on iOS covers the tab bar): the
+# selector leads its bar too.
+- runFlow:
+    file: common/tab.yaml
+    env:
+      TAB: More
+- extendedWaitUntil:
+    visible:
+      id: open-workspaces-more
+    timeout: 10000
+- takeScreenshot: tab-stacks-more
 # Search: the system's field (iOS: in the glass Search button's place).
 - runFlow:
     file: common/tab.yaml
@@ -163,4 +196,12 @@ name: tab-stacks
     visible:
       id: search-screen
     timeout: 10000
+# Android's bar leads with the selector; iOS's Search tab opens on its focused
+# field, which hides the bar as the system's search does.
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - assertVisible:
+          id: open-workspaces-search
 - takeScreenshot: tab-stacks-search

@@ -313,7 +313,10 @@ describe('Home (CB-431)', () => {
         expect(button).toMatch(/<Text\s+variant="headline"\s+numberOfLines=\{1\}\s+className="shrink"/);
         // It stops growing as UIKit's bar titles do, so the name isn't cut to a letter at AX5.
         expect(button).toContain('maxFontSizeMultiplier={BAR_TITLE_MAX_SCALE}');
-        expect(button).toContain('style={{ maxWidth: width - WORKSPACE_BAR_RESERVE }}');
+        // Home's: up to its two end items (tab-workspace.ts `workspaceBarReserve(2)`), with no inline title.
+        expect(button).toContain('style={{ maxWidth: workspaceSelectorMaxWidth(width, { endItems, inlineTitle }) }}');
+        expect(button).toContain('endItems = 2,');
+        expect(button).toContain('inlineTitle = false,');
         expect(button).toContain('<AppSymbol name="chevron-down"');
         expect(button).toContain('onPress={drawer?.open}');
     });

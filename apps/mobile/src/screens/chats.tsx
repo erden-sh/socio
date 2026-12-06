@@ -53,6 +53,7 @@ import { CHAT_MARK_KINDS, ChatListRow, useChatListItems } from './chat-rows';
 import { StatusBanners, useOpenChat, useRememberScreen } from './shell-parts';
 import { useChatWrites } from './shown-chats';
 import { type SwipeAction, SwipeGroupProvider, SwipeRow, useSwipeGroup } from './swipe-row';
+import { useTabWorkspaceBar } from './tab-workspace-bar';
 
 // The chat list, the Chats tab: every chat that
 // isn't archived, newest first, with its socio and a room's unread
@@ -117,7 +118,10 @@ function Chats() {
         }
     };
     const firstItem = composeItems[0];
+    // The workspace selector leads the bar, as Home's (tab-workspace.ts).
+    const left = useTabWorkspaceBar('Chats', firstItem === undefined ? 0 : 1);
     useNativeBar({
+        left,
         right:
             firstItem === undefined
                 ? []

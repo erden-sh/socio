@@ -34,6 +34,7 @@ import { MOVE_ACTION, useDatasetMove } from './dataset-move';
 import { MODULE_ICONS } from './module-icons';
 import { ListRow, PageIntro, StatusBanners, Section, useRememberScreen } from './shell-parts';
 import { TAB_ROOT_KEYBOARD, TAB_STACK_EDGES } from './tab-edges';
+import { useTabWorkspaceBar } from './tab-workspace-bar';
 
 // The Spaces: each one the person can read, in the server's order,
 // a private one marked (src/shell/spaces.ts). The Spaces tab's root (CB-459),
@@ -78,9 +79,12 @@ function Spaces() {
     const refreshControl = usePullToRefresh(() =>
         Promise.all([refreshSpaces(), datasets ? privateItems.pull() : null]).then(() => undefined),
     );
+    // The workspace selector leads the bar, as Home's (tab-workspace.ts).
+    const left = useTabWorkspaceBar('Spaces', creates ? 1 : 0);
     useNativeBar({
         title: say(TABS.Spaces.label),
         tone: SPACES.tone,
+        left,
         right: creates
             ? [
                   {
