@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import {
-    INLINE_TITLE_HALF,
+    INLINE_TITLE_ROOM,
     tabHasInlineTitle,
     tabWorkspaceSelector,
     workspaceBarReserve,
@@ -47,18 +47,16 @@ describe('the workspace selector on the tab roots', () => {
         expect(workspaceSelectorMaxWidth(393, { endItems: 2, inlineTitle: false })).toBe(393 - 150);
     });
 
-    it('stops a tab root’s selector before the collapsed title in the bar’s middle', () => {
+    it('leaves a tab root’s collapsed title its room beside the end items', () => {
         for (const width of [320, 375, 393, 430, 1024]) {
             for (const endItems of [0, 1]) {
                 const widest = workspaceSelectorMaxWidth(width, { endItems, inlineTitle: true });
-                // Never into the end items, nor past the title's room around the middle.
-                expect(widest).toBeLessThanOrEqual(width - workspaceBarReserve(endItems));
-                expect(widest).toBeLessThanOrEqual(width / 2 - INLINE_TITLE_HALF);
-                expect(widest).toBeGreaterThanOrEqual(WORKSPACE_SELECTOR_MIN);
+                expect(widest).toBe(Math.max(WORKSPACE_SELECTOR_MIN, width - workspaceBarReserve(endItems) - INLINE_TITLE_ROOM));
+                expect(widest).toBeLessThan(workspaceSelectorMaxWidth(width, { endItems, inlineTitle: false }));
             }
         }
-        // A 393 pt iPhone: the selector ends well before "Chats" centered when collapsed.
-        expect(workspaceSelectorMaxWidth(393, { endItems: 1, inlineTitle: true })).toBe(393 / 2 - INLINE_TITLE_HALF);
+        // A 393 pt iPhone with Compose: 199 points, room for "Workspace A" whole; a long name truncates.
+        expect(workspaceSelectorMaxWidth(393, { endItems: 1, inlineTitle: true })).toBe(199);
     });
 
     it('never gets narrower than its logo and chevron', () => {

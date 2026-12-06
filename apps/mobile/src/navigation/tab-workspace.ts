@@ -16,8 +16,10 @@ import type { TabName } from './tabs';
 //   bar puts the tab's title on the same row, right after it. The name stays in
 //   what screen readers say (`workspacesLabel`).
 // The name truncates before it reaches the bar's end items, and on a root whose
-// large title collapses into an inline one (centered on iOS) before it reaches
-// that title too.
+// large title collapses into an inline one it leaves that title a short title's
+// room beside them (UIKit moves a centered title aside, or truncates it, rather
+// than lay it over an item; a 393 pt iPhone still shows "Workspace A" whole).
+// iOS's Search hides the bar while its field has the focus, as the system does.
 
 export type WorkspaceSelectorForm = 'named' | 'logo';
 
@@ -35,8 +37,8 @@ const BAR_MARGINS = 46;
 /** One item at the bar's end (a 44 pt button in its glass, with the spacing between), in points. */
 const END_ITEM = 52;
 
-/** Half of the room a collapsed inline title keeps in the bar's middle, with its spacing, in points. */
-export const INLINE_TITLE_HALF = 64;
+/** The room a collapsed inline title keeps beside the end items ("Chats", "More"), with its spacing, in points. */
+export const INLINE_TITLE_ROOM = 96;
 
 /** The smallest the selector gets: its logo and chevron in a 44 pt target, in points. */
 export const WORKSPACE_SELECTOR_MIN = 64;
@@ -46,13 +48,13 @@ export const workspaceBarReserve = (endItems: number): number => BAR_MARGINS + E
 
 /**
  * The selector's widest, in a window `width` points wide: up to the bar's end items, and with an
- * inline title, up to the room that title keeps in the bar's middle. Never under its logo and chevron.
+ * inline title, up to the room that title keeps beside them. Never under its logo and chevron.
  */
 export function workspaceSelectorMaxWidth(
     width: number,
     bar: { readonly endItems: number; readonly inlineTitle: boolean },
 ): number {
     const toEnd = width - workspaceBarReserve(bar.endItems);
-    const widest = bar.inlineTitle ? Math.min(toEnd, width / 2 - INLINE_TITLE_HALF) : toEnd;
+    const widest = bar.inlineTitle ? toEnd - INLINE_TITLE_ROOM : toEnd;
     return Math.max(WORKSPACE_SELECTOR_MIN, widest);
 }
