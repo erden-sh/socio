@@ -132,7 +132,8 @@ async function platformOn(connection: DatabaseSync, dir: string) {
             // CB-239's coding tools too.
             // Its flags are in development: only an internal deployment has them (CB-503).
             deploymentKind: 'internal',
-            featureFlags: { 'socio-actor-access': true, 'coding-sessions': true },
+            // CB-452 step 14c: the socios' view tools register only with dataset views on.
+            featureFlags: { 'socio-actor-access': true, 'coding-sessions': true, 'dataset-views': true },
         },
         codeRunners: ['alice'],
     });
@@ -1540,6 +1541,16 @@ const NOT_SWEPT: Record<string, string> = {
     read_dashboard: 'read-only',
     validate_dashboard: 'read-only but for data audit rows (writeSoon)',
     preview_dashboard: 'read-only but for data audit rows and query timings (writeSoon)',
+    // CB-452 step 14c: the socios' data tools that write drafts (dashboards flag).
+    create_dashboard:
+        'one insert through the dashboards repository (sqliteData, its own transaction), as POST /api/dashboards; covered by tests/dashboards-socio-writes.test.ts',
+    update_dashboard:
+        'one compare-and-set update through the dashboards repository (sqliteData, its own transaction), as PUT /api/dashboards/:id; covered by tests/dashboards-socio-writes.test.ts',
+    list_views: 'read-only',
+    create_view:
+        'the view routes’ own repository write (ViewRepository.insertNow) and a data audit row; covered by tests/dashboards-socio-writes.test.ts',
+    update_view:
+        'the view routes’ own repository writes (saveNow, saveDraftNow) and a data audit row; covered by tests/dashboards-socio-writes.test.ts',
     files_list: 'read-only but for data audit rows (writeSoon)',
     attachments_list: 'read-only',
     attachments_view: 'read-only',
