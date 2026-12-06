@@ -9,10 +9,10 @@ import type { NotificationContentInput, RenderedNotification } from './contract.
  * private mode only "<Dot> needs you", which leaves the brain with no
  * message text and no image, encrypted or not. Private mode is the
  * person's choice for the channel, or the notice's own (`hideText`: the
- * workspace's policy). A `titleOnly` title names its sender already. Its words are the
- * recipient's (`t`: `ServerTextShape.tFor(userId, 'plain')`), as plain
- * text: every channel shows it as text (push, Telegram without a parse
- * mode), so a name like `A<b & *c_d*` arrives as it is.
+ * workspace's policy). A `titleOnly` title names its sender already. Its
+ * words are the recipient's (`t`: `ServerTextShape.tFor(userId, 'plain')`),
+ * as plain text: every channel shows it as text (push, Telegram without a
+ * parse mode), so a name like `A<b & *c_d*` arrives as it is.
  */
 export function render(
     input: NotificationContentInput,
