@@ -906,6 +906,7 @@ export class PluginService implements PluginsShape, PluginHostShape {
                             row.manifest.bridge?.openAnyHttps === true,
                         routes:
                             row.mode === 'service' && row.display === 'embed' && row.manifest.bridge?.routes === true,
+                        query: row.mode === 'service' && row.display === 'embed' && row.manifest.bridge?.query === true,
                     },
                 ];
             });

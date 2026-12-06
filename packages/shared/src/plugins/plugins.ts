@@ -318,7 +318,14 @@ export type PluginToHostMessage =
     | { v: 1; source: 'socio-plugin'; type: 'open'; url: string }
     | { v: 1; source: 'socio-plugin'; type: 'embed-refused' }
     | ({ v: 1; source: 'socio-plugin'; type: 'route' } & PluginRoute)
-    | { v: 1; source: 'socio-plugin'; type: 'navigate'; path: string; replace: boolean };
+    | { v: 1; source: 'socio-plugin'; type: 'navigate'; path: string; replace: boolean }
+    /**
+     * A read of workspace data for the person (CB-452, step 15c), with the
+     * manifest's `bridge.query`: `body` is `POST
+     * /api/dashboards/plugins/:id/query`'s, which the host sends on the
+     * person's session. `id` names it in the answer, a `result` or an `error`.
+     */
+    | { v: 1; source: 'socio-plugin'; type: 'query'; id: string; body: Record<string, unknown> };
 
 export type HostToPluginMessage =
     | {
@@ -328,7 +335,38 @@ export type HostToPluginMessage =
           theme: 'light' | 'dark';
           pluginId: string;
       }
-    | ({ v: 1; source: 'socio-host'; type: 'go-to' } & PluginRoute);
+    | ({ v: 1; source: 'socio-host'; type: 'go-to' } & PluginRoute)
+    /** A `query`'s answer: the route's body, as it answered. */
+    | { v: 1; source: 'socio-host'; type: 'result'; id: string; result: unknown }
+    /**
+     * A `query` that failed: the route's refusal (its status, code and
+     * English), or the bridge's own (`PLUGIN_QUERY_BRIDGE_CODES`, status 0
+     * for one that never reached the server).
+     */
+    | { v: 1; source: 'socio-host'; type: 'error'; id: string; status: number; code: string; error: string };
+
+/**
+ * A query's id: what the plugin names it by, unique among its own queries
+ * in flight. Letters, digits, `-` and `_`, at most 64.
+ */
+export const PLUGIN_QUERY_ID = /^[A-Za-z0-9_-]{1,64}$/;
+/** The largest `query` body the host takes, in bytes of its JSON. */
+export const PLUGIN_QUERY_MAX_BYTES = 256 * 1024;
+/** How many of a frame's queries the host runs at once; one more is refused. */
+export const PLUGIN_QUERY_MAX_IN_FLIGHT = 8;
+/** The refusals the host's bridge answers itself, never the server. */
+export const PLUGIN_QUERY_BRIDGE_CODES = {
+    /** The frame already has `PLUGIN_QUERY_MAX_IN_FLIGHT` queries running. */
+    busy: 'bridge.query_busy',
+    /** The frame has a query with this id running. */
+    duplicateId: 'bridge.query_duplicate_id',
+    /** A body over `PLUGIN_QUERY_MAX_BYTES`: `queryHost` refuses it without sending; the host drops one. */
+    tooLarge: 'bridge.query_too_large',
+    /** The request didn't reach the server, or its answer couldn't be read. */
+    failed: 'bridge.query_failed',
+    /** The plugin's own wait ran out (`queryHost`'s timeout); the host may still answer, unheard. */
+    timeout: 'bridge.query_timeout',
+} as const;
 
 export type PluginBridgeMessage = PluginToHostMessage | HostToPluginMessage;
 
@@ -339,6 +377,7 @@ const PLUGIN_TO_HOST_KEYS: Record<PluginToHostMessage['type'], readonly string[]
     'embed-refused': ['v', 'source', 'type'],
     route: ['v', 'source', 'type', 'path', 'query', 'hash'],
     navigate: ['v', 'source', 'type', 'path', 'replace'],
+    query: ['v', 'source', 'type', 'id', 'body'],
 };
 
 /** The longest app route (path, query and fragment together) the bridge carries (CB-446). */
@@ -600,6 +639,21 @@ export function parsePluginToHost(
         }
         return { v: 1, source: 'socio-plugin', type: 'navigate', path: pluginRouteString(route), replace: row.replace };
     }
+    if (type === 'query') {
+        const body = bridgeRecord(row.body);
+        if (typeof row.id !== 'string' || !PLUGIN_QUERY_ID.test(row.id) || !body) {
+            return undefined;
+        }
+        let size: number;
+        try {
+            size = new TextEncoder().encode(JSON.stringify(body)).length;
+        } catch {
+            return undefined;
+        }
+        return size > PLUGIN_QUERY_MAX_BYTES
+            ? undefined
+            : { v: 1, source: 'socio-plugin', type: 'query', id: row.id, body };
+    }
     if (type === 'resize') {
         const height = row.height;
         if (typeof height !== 'number' || !Number.isInteger(height) || height < 0 || height > 10000) {
@@ -630,6 +684,31 @@ export function parsePluginToHost(
 /** A host → plugin message, or undefined. The plugin still checks `event.origin`. */
 export function parseHostToPlugin(data: unknown): HostToPluginMessage | undefined {
     const row = bridgeRecord(data);
+    if (row?.v === PLUGIN_BRIDGE_VERSION && row.source === 'socio-host' && row.type === 'result') {
+        return exactKeys(row, ['v', 'source', 'type', 'id', 'result']) &&
+            typeof row.id === 'string' &&
+            PLUGIN_QUERY_ID.test(row.id)
+            ? { v: 1, source: 'socio-host', type: 'result', id: row.id, result: row.result }
+            : undefined;
+    }
+    if (row?.v === PLUGIN_BRIDGE_VERSION && row.source === 'socio-host' && row.type === 'error') {
+        return exactKeys(row, ['v', 'source', 'type', 'id', 'status', 'code', 'error']) &&
+            typeof row.id === 'string' &&
+            PLUGIN_QUERY_ID.test(row.id) &&
+            typeof row.status === 'number' &&
+            typeof row.code === 'string' &&
+            typeof row.error === 'string'
+            ? {
+                  v: 1,
+                  source: 'socio-host',
+                  type: 'error',
+                  id: row.id,
+                  status: row.status,
+                  code: row.code,
+                  error: row.error,
+              }
+            : undefined;
+    }
     if (row?.v === PLUGIN_BRIDGE_VERSION && row.source === 'socio-host' && row.type === 'go-to') {
         const route = exactKeys(row, ['v', 'source', 'type', 'path', 'query', 'hash'])
             ? pluginRoute(row.path, row.query, row.hash)
@@ -711,6 +790,11 @@ export interface PluginLauncherEntry {
      * and the address follows the app's `route` reports.
      */
     routes: boolean;
+    /**
+     * The embed may ask the host to read workspace data for the person
+     * (`bridge.query`, CB-452 step 15c). Absent or false for a plugin without it.
+     */
+    query?: boolean;
 }
 
 export const PLUGIN_TOOL_NAME = /^[a-z][a-z0-9_]{0,40}$/;

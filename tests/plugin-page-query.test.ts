@@ -344,6 +344,15 @@ it('refuses a plugin whose manifest doesn’t ask for bridge.query', async () =>
     expect([answer.status, answer.body.code]).toEqual([403, 'plugins.query_not_declared']);
 });
 
+it('tells the frame which embeds may query: the launcher entry’s `query` (step 15c)', async () => {
+    const launcherQuery = async (w: Awaited<ReturnType<typeof chartsWorld>>) => {
+        const plugins = (await w.alice('/workspace')).body.plugins as Array<{ id: string; query?: boolean }>;
+        return plugins.find((plugin) => plugin.id === 'charts')?.query;
+    };
+    expect(await launcherQuery(await chartsWorld())).toBe(true);
+    expect(await launcherQuery(await chartsWorld({ dashboards: true }, false))).toBe(false);
+});
+
 it('answers as absent while the dashboards flag is off', async () => {
     const w = await chartsWorld({});
     const answer = await query(w.alice, spec(w.bound));
