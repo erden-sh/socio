@@ -2,12 +2,13 @@ import { useNavigation, useNavigationState } from '@react-navigation/native';
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, View } from 'react-native';
 
+import { useSay } from '../i18n/use-t';
 import { useWorkspaceScope } from '../live';
 import { pageAction } from '../navigation/tabs';
 import {
     PAGE_CONTEXT_HINT,
-    PAGE_CONTEXT_LEAD,
-    pageContextLabel,
+    pageContextLine,
+    pageContextParts,
     pageContextTap,
     type StackRoute,
 } from '../shell/page-conversation';
@@ -19,8 +20,8 @@ import { Text } from '../ui';
 // A page chat's page (CB-499; the web's `page-chat-context` in Chat.tsx): the
 // chat screen asks the scope's `pageChats` which page the chat is about
 // (`GET …/page-context`, once while the scope is open) and shows it under the
-// bar, the web's strip in the brand's 10% tint, "Working on" and the page's
-// title, which goes back to the page (or opens it). While a page chat shows, a
+// bar, the web's strip in the brand's 10% tint, its "Working on <title>" (the web's key), the
+// title the link, which goes back to the page (or opens it). While a page chat shows, a
 // turn's end pulls the page's Space (`usePageRefreshAfterTurn`): its tree, and
 // the page's body under the chat once its revision moved (the store's rule), so
 // what the socio wrote or the subpages it made are there on the way back, as the
@@ -76,7 +77,9 @@ export function usePageRefreshAfterTurn(page: PageChatContext | null | undefined
  */
 export function PageContextBanner({ page, onLayout }: { page: PageChatContext; onLayout?: (height: number) => void }) {
     const navigation = useNavigation();
+    const say = useSay();
     const link = colorsOf(useScheme())['chat-link'];
+    const words = pageContextParts(say(pageContextLine(page.title)));
     const routes = useNavigationState((state) => state.routes as readonly StackRoute[]);
     const index = useNavigationState((state) => state.index);
     const open = () => {
@@ -94,17 +97,18 @@ export function PageContextBanner({ page, onLayout }: { page: PageChatContext; o
         >
             <Pressable
                 accessibilityRole="link"
-                accessibilityLabel={pageContextLabel(page)}
-                accessibilityHint={PAGE_CONTEXT_HINT}
+                accessibilityLabel={`${words.before}${words.title}${words.after}`}
+                accessibilityHint={say(PAGE_CONTEXT_HINT)}
                 onPress={open}
                 className="min-h-11 flex-row items-center bg-brand/10 px-5 py-2.5 active:bg-brand/20"
                 testID="chat-page-context-open"
             >
                 <Text variant="footnote" numberOfLines={1} className="flex-1">
-                    {`${PAGE_CONTEXT_LEAD} `}
+                    {words.before}
                     <Text variant="footnote" weight="medium" style={{ color: link, textDecorationLine: 'underline' }}>
-                        {page.title}
+                        {words.title}
                     </Text>
+                    {words.after}
                 </Text>
             </Pressable>
         </View>

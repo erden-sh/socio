@@ -13,7 +13,7 @@ import {
     chatWebUrl,
     isRoom,
     MISSING_CHAT_TITLE,
-    OPEN_IN_BROWSER,
+    OPEN_IN_BROWSER_LINE,
     sendableChatId,
 } from '../../src/chat/chat-view';
 import { liveLineInView, shownPill } from '../../src/chat/composer';
@@ -73,7 +73,7 @@ describe('what the chat route shows', () => {
         expect(rows.find((row) => row.id === 'r2')?.room).toBe(true);
         expect(rows.find((row) => row.id === 'r1')?.room).toBe(true);
         expect(chatList(CHATS, dots, null).some((row) => row.id === 'r2')).toBe(false);
-        expect(OPEN_IN_BROWSER).toBe('Open in your browser');
+        expect(en(OPEN_IN_BROWSER_LINE)).toBe('Open in your browser');
         expect(chatWebUrl('https://brain.example.test', 'r 1')).toBe('https://brain.example.test/chats/r%201');
     });
 

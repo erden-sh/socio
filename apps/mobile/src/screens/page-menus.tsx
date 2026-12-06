@@ -7,13 +7,16 @@ import type { PageSummary } from '@socio/shared/pages/page-library';
 import type { Space } from '@socio/shared/types';
 
 import { outboxStateStore } from '../chat/composer';
-import { accessibilityActionsOf, CANCEL, DELETE, UNDO } from '../chat/long-press';
+import { accessibilityActionsOf, ACTIONS, saidMenu } from '../chat/long-press';
+import { useSay } from '../i18n/use-t';
+import type { Line } from '../i18n/words';
 import { useCollections, useLiveQuery, useWorkspaceScope } from '../live';
 import { randomId } from '../platform/crypto';
 import { clearPickerCache, pick } from '../platform/pickers';
 import {
     AT_TOP,
     COVER_REMOVED,
+    DELETE,
     deleteButton,
     deleteMessage,
     deleteRule,
@@ -33,12 +36,15 @@ import {
     oneAtATime,
     pageMenu,
     pagesNotSaved,
+    pageWriteLine,
     parentChoices,
     type PageNotSaved,
+    saidDeleteMessage,
     type ShownPage,
     TURN_INTO_FOLDER,
     TURN_INTO_PAGE,
     withPageWrites,
+    WRITE_FAILED,
 } from '../shell/page-menus';
 import { pagesQuery, shellQuery, shellRows } from '../shell/queries';
 import { overlaysOf } from '../sync/outbox-overlay';
@@ -100,7 +106,7 @@ async function pickCover(uploads: FileUploads) {
     }
 }
 
-type Toast = { readonly text: string; readonly undo?: () => void };
+type Toast = { readonly text: Line; readonly undo?: () => void };
 
 /** New page, each row's menu and actions, the move picker, the toasts and what was refused. */
 export function usePageManage(
@@ -112,6 +118,7 @@ export function usePageManage(
     synced: readonly PageSummary[],
 ) {
     const scope = useWorkspaceScope();
+    const say = useSay();
     const { outbox, uploads } = scope;
     const collections = useCollections();
     const { data: shell } = useLiveQuery({ query: shellQuery(collections) });
@@ -127,7 +134,7 @@ export function usePageManage(
     const [toast, setToast] = useState<Toast | null>(null);
     const failed = (error: unknown) => {
         console.warn('[pages] the change was not queued', error);
-        Alert.alert(error instanceof PageWriteError ? error.message : 'The change couldn’t be saved on this phone.');
+        Alert.alert(say(error instanceof PageWriteError ? pageWriteLine(error) : WRITE_FAILED));
     };
     const write = { outbox, newId: randomId, uploads, drafts: scope.drafts };
 
@@ -136,10 +143,10 @@ export function usePageManage(
         if (!rule.allowed) {
             return;
         }
-        Alert.alert(deleteTitle(page), deleteMessage(rule.subpages), [
-            { text: CANCEL, style: 'cancel' },
+        Alert.alert(say(deleteTitle(page)), saidDeleteMessage(deleteMessage(rule.subpages), say), [
+            { text: say(ACTIONS.cancel), style: 'cancel' },
             {
-                text: deleteButton(rule.subpages.length),
+                text: say(deleteButton(rule.subpages.length)),
                 style: 'destructive',
                 onPress: () => {
                     onDelete();
@@ -208,7 +215,7 @@ export function usePageManage(
             confirmDelete(page);
         }
     };
-    const actionsOf = (page: ShownPage) => pageMenu(page, deleteRule(user, page, shown).allowed);
+    const actionsOf = (page: ShownPage) => saidMenu(pageMenu(page, deleteRule(user, page, shown).allowed), say);
 
     // Move's picker in a native sheet (CB-421), medium then large: the Spaces and a tree can be long.
     useRouteSheet(
@@ -216,7 +223,7 @@ export function usePageManage(
             ? null
             : {
                   testID: 'page-move',
-                  title: moveTitle(moving),
+                  title: say(moveTitle(moving)),
                   tall: true,
                   body: (
                       <MoveSheet
@@ -238,8 +245,8 @@ export function usePageManage(
         <>
             {creating === null ? null : (
                 <TextPrompt
-                    title={creating.folder ? NEW_FOLDER : NEW_PAGE}
-                    label={creating.folder ? NEW_FOLDER_LABEL : NEW_PAGE_LABEL}
+                    title={say(creating.folder ? NEW_FOLDER : NEW_PAGE)}
+                    label={say(creating.folder ? NEW_FOLDER_LABEL : NEW_PAGE_LABEL)}
                     initial=""
                     maxLength={PAGE_TITLE_MAX}
                     onCancel={() => setCreating(null)}
@@ -262,7 +269,7 @@ export function usePageManage(
                                 },
                                 (error: unknown) => {
                                     if (error instanceof PageWriteError) {
-                                        return error.message;
+                                        return say(pageWriteLine(error));
                                     }
                                     setCreating(null);
                                     failed(error);
@@ -307,12 +314,12 @@ export function usePageManage(
             )}
             {toast === null ? null : (
                 <UndoToast
-                    key={toast.text}
-                    text={toast.text}
+                    key={say(toast.text)}
+                    text={say(toast.text)}
                     {...(toast.undo === undefined
                         ? {}
                         : {
-                              action: UNDO,
+                              action: say(ACTIONS.undo),
                               onAction: () => {
                                   setToast(null);
                                   toast.undo?.();
@@ -357,17 +364,18 @@ function MoveSheet(props: {
     onMove: (to: string, parentId: string | null) => void;
 }) {
     const { subpages, targets } = props;
+    const say = useSay();
     const [to, setTo] = useState<string | null>(targets[0]?.id ?? null);
     const [parentId, setParentId] = useState<string | null>(null);
     return (
         <>
             <Text variant="subheadline" tone="muted">
-                {targets.length === 0 ? NO_OTHER_SPACE : moveLine(subpages)}
+                {say(targets.length === 0 ? NO_OTHER_SPACE : moveLine(subpages))}
             </Text>
             {to === null ? null : (
                 <>
                     <Choices
-                        title={MOVE_TO}
+                        title={say(MOVE_TO)}
                         choices={targets.map((space) => ({ id: space.id, label: space.name, depth: 0 }))}
                         chosen={to}
                         onChoose={(id) => {
@@ -380,9 +388,9 @@ function MoveSheet(props: {
                 </>
             )}
             <View className="flex-row justify-end gap-3">
-                <Button label={CANCEL} variant="ghost" onPress={props.onCancel} />
+                <Button label={say(ACTIONS.cancel)} variant="ghost" onPress={props.onCancel} />
                 <Button
-                    label={moveButton(subpages)}
+                    label={say(moveButton(subpages))}
                     disabled={to === null}
                     onPress={() => {
                         if (to !== null) {
@@ -407,17 +415,18 @@ function Parents({
     onChoose: (id: string | null) => void;
 }) {
     const { pages: store } = useWorkspaceScope();
+    const say = useSay();
     const space = store.space(spaceId);
     // Its pages pulled while the sheet shows it (the scheduler's `view`); keyed by Space, so one query each.
     useEffect(() => space.view(), [space]);
     const { data: pages } = useLiveQuery({ query: pagesQuery(space.collection) });
     const choices = [
-        { id: '', label: AT_TOP, depth: 0 },
-        ...parentChoices(pages, spaceId).map((row) => ({ id: row.id, label: row.title, depth: row.depth })),
+        { id: '', label: say(AT_TOP), depth: 0 },
+        ...parentChoices(pages, spaceId).map((row) => ({ id: row.id, label: say(row.titleLine), depth: row.depth })),
     ];
     return (
         <Choices
-            title={MOVE_UNDER}
+            title={say(MOVE_UNDER)}
             choices={choices}
             chosen={chosen ?? ''}
             onChoose={(id) => onChoose(id === '' ? null : id)}

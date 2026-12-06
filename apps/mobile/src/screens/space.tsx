@@ -8,6 +8,7 @@ import { MODULE_IDS } from '@socio/shared/modules';
 import type { Space } from '@socio/shared/types';
 
 import { fileUrl } from '../chat/attachment-tray';
+import { saidMenu } from '../chat/long-press';
 import { useSay } from '../i18n/use-t';
 import type { Line } from '../i18n/words';
 import {
@@ -126,9 +127,9 @@ import { MemoryTab, RadarTab, SpaceTabs } from './space-sections';
 // place of an excerpt; it opens in the page route as the list of its pages. New
 // folder sits beside New page once the server knows folders. Its words are
 // keys of `app.spaces` (words.ts), said here with `useSay`; titles, excerpts
-// and snippets are data. The page menus' own words (the long-press menu, the
-// sheets it opens) and the empty search's Clear search stay English until
-// their waves.
+// and snippets are data. The page menus' words (the long-press menu, the
+// sheets it opens) are `app.pages`' and the web's, said in page-menus.tsx; the
+// empty search's Clear search stays English until its wave.
 
 const SPACES = moduleEntry(MODULE_IDS.spaces);
 const DATA = moduleEntry(MODULE_IDS.data);
@@ -216,7 +217,7 @@ function Library(props: { spaceId: string; spaces: readonly Space[]; initialTab:
     };
     const itemMenu = (item: ItemRow) => ({
         request: item.opens ? move.menu({ id: item.id, title: say(item.title), from: spaceId }, places) : null,
-        actions: item.opens && places ? [MOVE_ACTION] : [],
+        actions: item.opens && places ? saidMenu([MOVE_ACTION], say) : [],
         act: () => move.open({ id: item.id, title: say(item.title), from: spaceId }),
     });
     // A page whose save waits as a conflict gets a badge.

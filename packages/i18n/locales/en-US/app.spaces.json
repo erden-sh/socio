@@ -157,5 +157,15 @@
         "too-many": "Too many tries. Wait a moment.",
         "discard-question": "Discard this new Space?",
         "discard": "Discard"
+    },
+    "move": {
+        "action": "Move…",
+        "button": "Move",
+        "title": "Move “{{title}}”",
+        "line-private": "Put it in a Space you edit. Everyone who reads that Space can then read it.",
+        "line-space": "Only this Space’s editors can move it. Private takes it out: the Space’s readers lose access.",
+        "nowhere": "You don’t edit any Space, so there’s nowhere to move it.",
+        "private": "Private (out of this Space)",
+        "failed": "Couldn’t move it"
     }
 }

@@ -5,14 +5,20 @@ import { Pressable, ScrollView, View } from 'react-native';
 import type { ViewSpec } from '@socio/shared/dataset-view';
 import type { EmbedCard } from '@socio/shared/embed-card';
 
+import { useSay } from '../i18n/use-t';
 import { useBoundedState, useWorkspaceScope } from '../live';
 import { useEmbedPicture } from '../platform/image-cache';
 import {
     cellText,
+    DATASET_VIEW,
+    OPENS_LINK,
     type PagePicture,
     type PageTable,
     PICTURE_LABEL,
+    pictureMissing,
     VIEW_EMPTY,
+    VIEW_LOADING,
+    VIEW_NO_ACCESS,
     VIEW_OPEN_TO_LOAD,
     VIEW_ROWS_SHOWN,
     viewChart,
@@ -33,9 +39,10 @@ import { MarkdownBlock, ReplyChart } from './chat-markdown';
 
 /** A picture (a page's ```image fence): its embed through the image cache, at its own shape. */
 export function PagePictureBlock({ picture }: { picture: PagePicture }) {
+    const say = useSay();
     const shown = useEmbedPicture(picture.id);
     const ratio = picture.width && picture.height ? picture.width / picture.height : 4 / 3;
-    const label = picture.alt ?? PICTURE_LABEL;
+    const label = picture.alt ?? say(PICTURE_LABEL);
     return (
         <View
             accessible
@@ -52,7 +59,7 @@ export function PagePictureBlock({ picture }: { picture: PagePicture }) {
                     <AppSymbol name="image" color="muted-foreground" />
                     {shown.state === 'loading' ? null : (
                         <Text variant="footnote" tone="muted">
-                            {picture.alt ? `${label} isn’t available here` : 'Picture not available here'}
+                            {say(pictureMissing(picture.alt))}
                         </Text>
                     )}
                 </View>
@@ -71,6 +78,7 @@ const hostOf = (url: string) => {
 
 /** A link card: the snapshot `/unfurl` saved, its first image from the image cache; a tap opens the link by the chat replies' rules. */
 export function EmbedCardBlock({ card, onOpen }: { card: EmbedCard; onOpen: (url: string) => void }) {
+    const say = useSay();
     const media = card.media?.find((item) => item.id !== undefined);
     const source = card.provider ?? hostOf(card.url);
     const byline = [card.author, card.handle].filter(Boolean).join(' ');
@@ -80,7 +88,7 @@ export function EmbedCardBlock({ card, onOpen }: { card: EmbedCard; onOpen: (url
             testID="page-embed"
             accessibilityRole="link"
             accessibilityLabel={[title, source, byline].filter(Boolean).join(', ')}
-            accessibilityHint="Opens the link"
+            accessibilityHint={say(OPENS_LINK)}
             onPress={() => onOpen(card.url)}
             className="overflow-hidden rounded-xl border border-border bg-card active:bg-accent"
         >
@@ -124,14 +132,15 @@ function CardMedia({ id, alt }: { id: string; alt?: string }) {
 }
 
 /** What a view shows: its kept result, a wait, or why there is none. */
-type ViewLoad = 'loading' | 'failed' | { readonly denied: string } | 'done';
+type ViewLoad = 'loading' | 'failed' | 'denied' | 'done';
 
 /**
  * A dataset view: its last result from the phone, asked again once as the page
  * opens; offline, the kept one with its time, else "Open the page online…". A
- * denial deletes the kept one and says the server's words.
+ * denial deletes the kept one and says why in the app's words (its code's; never the server's).
  */
 export function DatasetViewBlock({ spaceId, pageId, spec }: { spaceId: string; pageId: string; spec: ViewSpec }) {
+    const say = useSay();
     const { pages } = useWorkspaceScope();
     // Followed by its key, not by the item: a denial drops the kept copy, so
     // `item()` would hand out a new one on the next render, and an effect on
@@ -149,13 +158,7 @@ export function DatasetViewBlock({ spaceId, pageId, spec }: { spaceId: string; p
         ask(spaceId, pageId, spec)
             .then((outcome) => {
                 if (live) {
-                    setLoad(
-                        outcome.outcome === 'denied'
-                            ? { denied: outcome.message }
-                            : outcome.outcome === 'fresh'
-                              ? 'done'
-                              : 'failed',
-                    );
+                    setLoad(outcome.outcome === 'denied' ? 'denied' : outcome.outcome === 'fresh' ? 'done' : 'failed');
                 }
             })
             .catch(() => live && setLoad('failed'));
@@ -164,8 +167,8 @@ export function DatasetViewBlock({ spaceId, pageId, spec }: { spaceId: string; p
             release();
         };
     }, [ask, item, spaceId, pageId, spec]);
-    const result = typeof load === 'object' ? null : state.value;
-    const title = spec.title || 'Dataset view';
+    const result = load === 'denied' ? null : state.value;
+    const title = spec.title || say(DATASET_VIEW);
     return (
         <View testID="page-dataset-view" className="gap-2 rounded-xl border border-border bg-card p-3">
             <View className="flex-row items-center gap-2">
@@ -174,20 +177,20 @@ export function DatasetViewBlock({ spaceId, pageId, spec }: { spaceId: string; p
                     {title}
                 </Text>
             </View>
-            {typeof load === 'object' ? (
+            {load === 'denied' ? (
                 <Text variant="subheadline" tone="muted">
-                    {load.denied}
+                    {say(VIEW_NO_ACCESS)}
                 </Text>
             ) : result === null ? (
                 <Text variant="subheadline" tone="muted">
-                    {load === 'loading' ? 'Loading…' : VIEW_OPEN_TO_LOAD}
+                    {say(load === 'loading' ? VIEW_LOADING : VIEW_OPEN_TO_LOAD)}
                 </Text>
             ) : (
                 <ViewResult result={result} spec={spec} />
             )}
             {result === null ? null : (
                 <Text variant="footnote" tone="muted" testID="page-dataset-view-updated">
-                    {viewUpdated(result)}
+                    {say(viewUpdated(result))}
                 </Text>
             )}
         </View>
@@ -195,21 +198,28 @@ export function DatasetViewBlock({ spaceId, pageId, spec }: { spaceId: string; p
 }
 
 function ViewResult({ result, spec }: { result: DatasetViewResult; spec: ViewSpec }) {
+    const say = useSay();
     if (result.rows.length === 0) {
         return (
             <Text variant="subheadline" tone="muted">
-                {VIEW_EMPTY}
+                {say(VIEW_EMPTY)}
             </Text>
         );
     }
     if (spec.display !== 'table') {
         const chart = viewChart(result, spec, result.dataset?.name ?? '');
-        return typeof chart === 'string' ? (
+        return 'key' in chart ? (
             <Text variant="subheadline" tone="muted">
-                {chart}
+                {say(chart)}
             </Text>
         ) : (
-            <ReplyChart chart={chart} />
+            <ReplyChart
+                chart={{
+                    ...chart,
+                    title: say(chart.title),
+                    points: chart.points.map((point) => ({ ...point, label: say(point.label) })),
+                }}
+            />
         );
     }
     const note = viewRowsNote(result);
@@ -220,7 +230,7 @@ function ViewResult({ result, spec }: { result: DatasetViewResult; spec: ViewSpe
     );
     return (
         <View className="gap-2">
-            <ScrollView horizontal accessibilityLabel={spec.title || 'Dataset view'}>
+            <ScrollView horizontal accessibilityLabel={spec.title || say(DATASET_VIEW)}>
                 <View>
                     <View className="flex-row border-b border-border">
                         {result.columns.map((column, index) => (
@@ -230,7 +240,7 @@ function ViewResult({ result, spec }: { result: DatasetViewResult; spec: ViewSpe
                     {result.rows.slice(0, VIEW_ROWS_SHOWN).map((row, rowIndex) => (
                         <View key={rowIndex} className="flex-row border-b border-border">
                             {row.map((value, index) => (
-                                <Cell key={index} text={cellText(value)} numeric={numeric[index] === true} />
+                                <Cell key={index} text={say(cellText(value))} numeric={numeric[index] === true} />
                             ))}
                         </View>
                     ))}
@@ -238,7 +248,7 @@ function ViewResult({ result, spec }: { result: DatasetViewResult; spec: ViewSpe
             </ScrollView>
             {note === null ? null : (
                 <Text variant="footnote" tone="muted">
-                    {note}
+                    {say(note)}
                 </Text>
             )}
         </View>

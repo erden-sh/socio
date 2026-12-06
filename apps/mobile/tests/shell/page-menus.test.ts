@@ -13,6 +13,7 @@ import {
     pageMenu,
     pagesNotSaved,
     parentChoices,
+    saidDeleteMessage,
     type ShownPage,
     subpagesOf,
     withPageWrites,
@@ -22,7 +23,7 @@ import type { UnsentWrite } from '../../src/sync/outbox';
 import type { OverlayItem } from '../../src/sync/outbox-overlay';
 import { PAGE_COVER_KIND, PAGE_DELETE_KIND, PAGE_MANAGE_REFUSALS, PAGE_MOVE_KIND } from '../../src/sync/page-manage';
 import { PAGE_CREATE_KIND } from '../../src/sync/page-save';
-import { enLabel } from '../helpers/words';
+import { en, enLabel } from '../helpers/words';
 
 // A Space's New page and page menus: the web's delete rule with the
 // server's subtree rule, the confirm's words, the menu, the move's choices,
@@ -90,32 +91,34 @@ describe('who may delete a page', () => {
 
 describe('the delete confirm', () => {
     it('says the web’s words and names each subpage', () => {
-        expect(deleteTitle({ title: '  ' })).toBe('Delete “Untitled page”?');
-        expect(deleteMessage([])).toBe(
+        expect(en(deleteTitle({ title: '  ' }))).toBe('Delete “Untitled page”?');
+        expect(saidDeleteMessage(deleteMessage([]), en)).toBe(
             'It’s removed for everyone in this Space, and links to it say it was deleted. Conversations about it stay in your chats.',
         );
-        expect(deleteMessage([{ title: 'Q1' }, { title: 'Jan' }])).toBe(
+        expect(saidDeleteMessage(deleteMessage([{ title: 'Q1' }, { title: 'Jan' }]), en)).toBe(
             'Its 2 subpages will be deleted with it. It’s removed for everyone in this Space, and links to it say it was deleted. Conversations about it stay in your chats.\n\n• Q1\n• Jan',
         );
-        expect(deleteMessage([{ title: 'Q1' }])).toMatch(/^Its subpage will be deleted with it\. /);
-        expect([deleteButton(0), deleteButton(2)]).toEqual(['Delete page', 'Delete pages']);
+        expect(saidDeleteMessage(deleteMessage([{ title: 'Q1' }]), en)).toMatch(
+            /^Its subpage will be deleted with it\. /,
+        );
+        expect([deleteButton(0), deleteButton(2)].map(en)).toEqual(['Delete page', 'Delete pages']);
     });
 });
 
 describe('a page row’s menu', () => {
     it('offers Move, Set cover, Turn into folder (CB-426) and Delete where allowed', () => {
-        expect(pageMenu(page('notes'), true).map((action) => action.label)).toEqual([
+        expect(pageMenu(page('notes'), true).map((action) => en(action.label))).toEqual([
             'Move',
             'Set cover',
             'Turn into folder',
             'Delete',
         ]);
-        expect(pageMenu(page('notes'), false).map((action) => action.label)).toEqual([
+        expect(pageMenu(page('notes'), false).map((action) => en(action.label))).toEqual([
             'Move',
             'Set cover',
             'Turn into folder',
         ]);
-        expect(pageMenu({ ...page('notes'), folder: true }, false).map((action) => action.label)).toEqual([
+        expect(pageMenu({ ...page('notes'), folder: true }, false).map((action) => en(action.label))).toEqual([
             'Move',
             'Set cover',
             'Turn into page',
@@ -124,7 +127,7 @@ describe('a page row’s menu', () => {
 
     it('offers Change cover and Remove cover for a page with one, or one uploading', () => {
         const covered = { cover: { id: 'e1', url: '/api/media/embeds/e1/content' }, coverUpload: null };
-        expect(pageMenu(covered, false).map((action) => action.label)).toEqual([
+        expect(pageMenu(covered, false).map((action) => en(action.label))).toEqual([
             'Move',
             'Change cover',
             'Remove cover',
@@ -295,7 +298,7 @@ describe('refused page writes', () => {
             'ops',
             resolve,
         );
-        expect(rows.map((row) => [row.id, row.text, row.again, row.pageId])).toEqual([
+        expect(rows.map((row) => [row.id, en(row.text), row.again, row.pageId])).toEqual([
             ['local-page-1', 'Couldn’t create “Ideas”. You can’t edit this page.', 'retry', 'local-page-1'],
             ['c1', expect.stringMatching(/^Couldn’t change the cover of “Roadmap”\. .+\.$/), 'retry', 'roadmap'],
             ['m1', 'Couldn’t move “Notes”. You no longer have access.', 'retry', 'notes'],

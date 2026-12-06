@@ -2,6 +2,7 @@ import { useNavigation } from '@react-navigation/native';
 
 import { MODULE_IDS } from '@socio/shared/modules';
 
+import { saidMenu } from '../chat/long-press';
 import { useSay } from '../i18n/use-t';
 import {
     useCollections,
@@ -150,7 +151,7 @@ function Spaces() {
                                         .join(' · ')}
                                     accessibilityLabel={item.label.map(say).join(', ')}
                                     accessibilityHint={item.opens ? say(OPENS_DATASET) : undefined}
-                                    accessibilityActions={item.opens ? [MOVE_ACTION] : undefined}
+                                    accessibilityActions={item.opens ? saidMenu([MOVE_ACTION], say) : undefined}
                                     onAccessibilityAction={() =>
                                         move.open({ id: item.id, title: say(item.title), from: null })
                                     }

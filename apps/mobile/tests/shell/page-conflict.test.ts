@@ -17,6 +17,7 @@ import {
     whatChangedSheet,
 } from '../../src/shell/page-conflict';
 import type { PageConflict } from '../../src/sync/page-conflicts';
+import { en } from '../helpers/words';
 
 // The conflict banner's words and Compare's rows, under Node.
 
@@ -46,21 +47,22 @@ describe('the page conflict banner', () => {
     it('names nobody, and counts the versions waiting', () => {
         expect(conflictBanner([])).toBeNull();
         const one = conflictBanner([conflict('a\n', 'b\n')]);
-        expect(one).toMatchObject({ heading: 'This page changed elsewhere', canCompare: true });
-        expect(one?.line).toBe(
+        expect(one).toMatchObject({ canCompare: true });
+        expect(en(one?.heading ?? null)).toBe('This page changed elsewhere');
+        expect(en(one?.line ?? null)).toBe(
             'Someone else saved changes while yours were waiting. Your version is safe on this phone.',
         );
         const two = conflictBanner([conflict('a\n', 'b\n'), { ...conflict('c\n', null), id: 'save-2' }]);
         expect(two?.conflict.id).toBe('save-1');
-        expect(two?.line).toContain('2 versions of yours are safe on this phone; this is the oldest.');
+        expect(en(two?.line ?? null)).toContain('2 versions of yours are safe on this phone; this is the oldest.');
         // An older build's conflict kept no texts: nothing to compare.
         expect(conflictBanner([conflict('a\n', null)])?.canCompare).toBe(false);
-        expect(MERGED_TOAST).toBe('Merged with changes made elsewhere');
+        expect(en(MERGED_TOAST)).toBe('Merged with changes made elsewhere');
     });
 
     it('compares theirs against yours, folding long unchanged stretches', () => {
         const rows = compareLines(conflict(lines(12, { 6: 'Mine' }), lines(12, { 6: 'Theirs' })));
-        expect(rows.map((row) => [row.kind, row.text])).toEqual([
+        expect(rows.map((row) => [row.kind, en(row.text)])).toEqual([
             ['same', '4 unchanged lines'],
             ['same', 'Line 4'],
             ['same', 'Line 5'],
@@ -70,14 +72,14 @@ describe('the page conflict banner', () => {
             ['same', 'Line 8'],
             ['same', '3 unchanged lines'],
         ]);
-        expect(rows.find((row) => row.kind === 'removed')?.label).toBe('Theirs');
-        expect(rows.find((row) => row.kind === 'added')?.label).toBe('Yours');
+        expect(en(rows.find((row) => row.kind === 'removed')?.label ?? null)).toBe('Theirs');
+        expect(en(rows.find((row) => row.kind === 'added')?.label ?? null)).toBe('Yours');
         expect(new Set(rows.map((row) => row.key)).size).toBe(rows.length);
     });
 
     it('shows a changed title first', () => {
         const rows = compareLines(conflict('Same\n', 'Same\n', { mine: 'Plans ', theirs: 'Roadmap' }));
-        expect(rows.map((row) => [row.kind, row.text, row.label])).toEqual([
+        expect(rows.map((row) => [row.kind, en(row.text), en(row.label)])).toEqual([
             ['removed', 'Roadmap', 'Their title'],
             ['added', 'Plans', 'Your title'],
             ['same', 'Same', null],
@@ -85,11 +87,11 @@ describe('the page conflict banner', () => {
     });
 
     it("shows what a clean merge changed under the person, as Compare's rows, with its own words", () => {
-        expect(SEE_WHAT_CHANGED).toBe('See what changed');
+        expect(en(SEE_WHAT_CHANGED)).toBe('See what changed');
         const before = { title: 'Roadmap', content: lines(12, { 9: 'Mine' }) };
         const after = { title: 'Roadmap 2026', content: lines(12, { 2: 'Theirs', 9: 'Mine' }) };
         const rows = mergeChangeLines({ before, after });
-        expect(rows.map((row) => [row.kind, row.text, row.label])).toEqual([
+        expect(rows.map((row) => [row.kind, en(row.text), en(row.label)])).toEqual([
             ['removed', 'Roadmap', 'Title before'],
             ['added', 'Roadmap 2026', 'Title now'],
             ['same', 'Line 0', null],
@@ -100,7 +102,7 @@ describe('the page conflict banner', () => {
             ['same', 'Line 4', null],
             ['same', '7 unchanged lines', null],
         ]);
-        expect(MERGE_WORDS.legend).toBe('− Before the merge · + Changed elsewhere');
+        expect(en(MERGE_WORDS.legend)).toBe('− Before the merge · + Changed elsewhere');
         // Nothing changed: no rows but the text itself.
         expect(mergeChangeLines({ before, after: before }).every((row) => row.kind === 'same')).toBe(true);
     });

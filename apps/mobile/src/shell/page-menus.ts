@@ -1,9 +1,11 @@
+import { PAGE_CONTENT_MAX, PAGE_TITLE_MAX } from '@socio/shared/pages/page-draft';
 import type { PageCover, PageSummary } from '@socio/shared/pages/page-library';
 import { isAdmin } from '@socio/shared/roles';
 import type { Space, User } from '@socio/shared/types';
 
-import { DELETE, effectiveOverlays, type MenuAction, type NotSaved } from '../chat/long-press';
-import type { UnsentWrite } from '../sync/outbox';
+import { ACTIONS, effectiveOverlays, type LineAction, type NotSaved } from '../chat/long-press';
+import { type Line, pageDialogs, pages as line, webPages, type Words } from '../i18n/words';
+import { UNSENT_GONE, type UnsentWrite } from '../sync/outbox';
 import type { OverlayItem } from '../sync/outbox-overlay';
 import {
     isFolder,
@@ -13,13 +15,12 @@ import {
     PAGE_FOLDER_KIND,
     PAGE_MANAGE_REFUSALS,
     PAGE_MOVE_KIND,
-    UNTITLED_PAGE,
+    PageWriteError,
 } from '../sync/page-manage';
-import { isLocalPage, PAGE_CREATE_KIND } from '../sync/page-save';
+import { isLocalPage, PAGE_CREATE_KIND, PAGE_SAVE_REFUSALS } from '../sync/page-save';
 import { PAGES } from '../sync/pages';
 
-import { pageTree, type TreeRow } from './space-library';
-import { unsentWhy } from './unsent';
+import { NEW_PAGE_LINE, pageTree, type TreeRow, UNTITLED_PAGE_LINE } from './space-library';
 
 // A Space's New page and page menus: each page row's long-press menu, also its
 // accessibility actions (Move, Set or Change cover, Remove cover, Delete), the
@@ -30,31 +31,46 @@ import { unsentWhy } from './unsent';
 // the ones the server refused, said with Retry, Copy and Discard. Folders
 // (CB-426): the web's "Turn into folder" and "Turn into page", for whoever opens
 // the page (the web offers it to everyone; the server checks), only once the
-// server sends the mark, and New folder. No React Native, so tests/shell runs it
-// under Node.
+// server sends the mark, and New folder. Every label is a key (words.ts): the phone's own of
+// `app.pages`, the web's page view's and dialogs' (`pages`, `pages.dialogs`) where the phone says
+// what the web says, and the shared Delete; a screen says them (`saidMenu`). A page's title is
+// data. No React Native, so tests/shell runs it under Node.
 
-export const MOVE: MenuAction = { name: 'move', label: 'Move' };
-export const SET_COVER: MenuAction = { name: 'set-cover', label: 'Set cover' };
+export const MOVE: LineAction = { name: 'move', label: line('menu.move') };
+export const SET_COVER: LineAction = { name: 'set-cover', label: line('menu.set-cover') };
 /** The web's words for a page that has one (`PageCover.tsx`). */
-export const CHANGE_COVER: MenuAction = { name: 'set-cover', label: 'Change cover' };
-export const REMOVE_COVER: MenuAction = { name: 'remove-cover', label: 'Remove cover' };
+export const CHANGE_COVER: LineAction = { name: 'set-cover', label: webPages('cover.change') };
+export const REMOVE_COVER: LineAction = { name: 'remove-cover', label: line('menu.remove-cover') };
+export const DELETE: LineAction = { name: 'delete', label: ACTIONS.delete, destructive: true };
 
 /** The web's words for the toggle (PageDocument.tsx's menu). */
-export const TURN_INTO_FOLDER: MenuAction = { name: 'turn-into-folder', label: 'Turn into folder' };
-export const TURN_INTO_PAGE: MenuAction = { name: 'turn-into-page', label: 'Turn into page' };
+export const TURN_INTO_FOLDER: LineAction = { name: 'turn-into-folder', label: webPages('document.menu.to-folder') };
+export const TURN_INTO_PAGE: LineAction = { name: 'turn-into-page', label: webPages('document.menu.to-page') };
 
-export const NEW_PAGE = 'New page';
-export const NEW_PAGE_LABEL = 'Title';
-export const COVER_REMOVED = 'Cover removed';
+/** New page's prompt: the library's New page, and its field. */
+export const NEW_PAGE = NEW_PAGE_LINE;
+export const NEW_PAGE_LABEL = line('new-page.label');
+export const COVER_REMOVED = webPages('cover.removed');
 /** The web's New folder dialog (NewFolderDialog.tsx). */
-export const NEW_FOLDER = 'New folder';
-export const NEW_FOLDER_LABEL = 'Folder name';
-export const NEW_FOLDER_LINE = 'A folder holds pages and other folders.';
-export const CREATE_FOLDER = 'Create folder';
+export const NEW_FOLDER = pageDialogs('folder.title');
+export const NEW_FOLDER_LABEL = pageDialogs('folder.name');
 
 /** A folder's + menu (CB-426): the web's New page and New folder in its contents. */
-export const NEW_PAGE_ACTION: MenuAction = { name: 'new-page', label: NEW_PAGE };
-export const NEW_FOLDER_ACTION: MenuAction = { name: 'new-folder', label: NEW_FOLDER };
+export const NEW_PAGE_ACTION: LineAction = { name: 'new-page', label: webPages('folder.new-page') };
+export const NEW_FOLDER_ACTION: LineAction = { name: 'new-folder', label: webPages('folder.new-folder') };
+
+/** The alert when a page write couldn't be queued on the phone. */
+export const WRITE_FAILED = line('write.failed');
+
+/**
+ * Why a page write wasn't queued (`PageWriteError`'s reason, never its English message): a title or
+ * text over the web's limits (the web's words), or a move to the Space the page is in.
+ */
+export function pageWriteLine(error: PageWriteError): Words {
+    return error.reason === 'same-space'
+        ? line('write.same-space')
+        : webPages('document.save-errors.invalid', { title: PAGE_TITLE_MAX, content: PAGE_CONTENT_MAX });
+}
 
 /**
  * What the page reader's bar offers (CB-426): a page has Edit, Ask about this page and, once the
@@ -65,8 +81,8 @@ export const NEW_FOLDER_ACTION: MenuAction = { name: 'new-folder', label: NEW_FO
 export interface ReaderBar {
     readonly edit: boolean;
     readonly ask: boolean;
-    readonly add: readonly MenuAction[];
-    readonly more: readonly MenuAction[];
+    readonly add: readonly LineAction[];
+    readonly more: readonly LineAction[];
 }
 
 export function readerBar(view: { readonly folder: boolean; readonly foldersKnown: boolean } | null): ReaderBar {
@@ -80,7 +96,7 @@ export function readerBar(view: { readonly folder: boolean; readonly foldersKnow
 }
 
 /** The toggle a page offers (CB-426), or null while the server sends no mark (a server before folders). */
-export function folderToggle(page: object): MenuAction | null {
+export function folderToggle(page: object): LineAction | null {
     if (!knowsFolders(page)) {
         return null;
     }
@@ -118,7 +134,7 @@ export function oneAtATime() {
     };
 }
 
-const titleOf = (page: Pick<PageSummary, 'title'>) => page.title.trim() || UNTITLED_PAGE;
+const titleOf = (page: Pick<PageSummary, 'title'>): Line => page.title.trim() || UNTITLED_PAGE_LINE;
 
 /** A page with this phone's writes laid over: whether one waits, and a cover being uploaded. */
 export interface ShownPage extends PageSummary {
@@ -253,7 +269,7 @@ export function deleteRule(
 export function pageMenu(
     page: Pick<ShownPage, 'cover' | 'coverUpload'> & { readonly folder?: boolean },
     deletable: boolean,
-): MenuAction[] {
+): LineAction[] {
     const covered = page.cover !== null || page.coverUpload !== null;
     const toggle = folderToggle(page);
     return [
@@ -267,33 +283,56 @@ export function pageMenu(
 
 // ---- Delete's confirm (the web's DeletePageDialog) -------------------------------
 
-export const deleteTitle = (page: Pick<PageSummary, 'title'>) => `Delete “${titleOf(page)}”?`;
+export const deleteTitle = (page: Pick<PageSummary, 'title'>): Words =>
+    pageDialogs('delete.title', { title: titleOf(page) });
 
-/** The web's description, then each subpage that goes with it. */
-export function deleteMessage(subpages: readonly Pick<PageSummary, 'title'>[]): string {
-    const n = subpages.length;
-    const lead = n === 0 ? '' : `Its ${n === 1 ? 'subpage' : `${n} subpages`} will be deleted with it. `;
-    const sentence = `${lead}It’s removed for everyone in this Space, and links to it say it was deleted. Conversations about it stay in your chats.`;
-    return n === 0 ? sentence : `${sentence}\n\n${subpages.map((item) => `• ${titleOf(item)}`).join('\n')}`;
+/** Delete's question: the web's description (after how many subpages go, if any), then each subpage's title. */
+export interface DeleteMessage {
+    readonly lead: Words;
+    readonly subpages: readonly Line[];
 }
 
-export const deleteButton = (subpages: number) => (subpages > 0 ? 'Delete pages' : 'Delete page');
+/** The web's description, then each subpage that goes with it. */
+export function deleteMessage(subpages: readonly Pick<PageSummary, 'title'>[]): DeleteMessage {
+    const description = pageDialogs('delete.description');
+    return {
+        lead:
+            subpages.length === 0
+                ? description
+                : line('delete.message', {
+                      subpages: pageDialogs('delete.subpages', { count: subpages.length }),
+                      description,
+                  }),
+        subpages: subpages.map(titleOf),
+    };
+}
+
+/** Delete's question as the system's alert takes it: the lead, then a line per subpage. */
+export function saidDeleteMessage(message: DeleteMessage, say: (line: Line) => string): string {
+    const lead = say(message.lead);
+    return message.subpages.length === 0
+        ? lead
+        : `${lead}\n\n${message.subpages.map((title) => `• ${say(title)}`).join('\n')}`;
+}
+
+/** The web's button: Delete page, or Delete pages with subpages (the page counts). */
+export const deleteButton = (subpages: number): Words => pageDialogs('delete.action', { count: subpages + 1 });
 
 // ---- Move's picker (the web's MovePageDialog, with a parent) ----------------------
 
-export const moveTitle = (page: Pick<PageSummary, 'title'>) => `Move “${titleOf(page)}”`;
-export const MOVE_TO = 'Move to';
-export const MOVE_UNDER = 'Put it';
-export const AT_TOP = 'At the top';
-export const NO_OTHER_SPACE = 'There is no other Space to move it to.';
+export const moveTitle = (page: Pick<PageSummary, 'title'>): Words =>
+    pageDialogs('move.title', { title: titleOf(page) });
+export const MOVE_TO = pageDialogs('move.to');
+export const MOVE_UNDER = line('move.under');
+export const AT_TOP = line('move.top');
+export const NO_OTHER_SPACE = pageDialogs('move.none');
 
 /** The web's line, with the parent the picker adds. */
-export function moveLine(subpages: number): string {
-    const along = subpages === 0 ? '' : `, with its ${subpages === 1 ? 'subpage' : `${subpages} subpages`}`;
-    return `It goes to the Space you pick, at the top or under one of its pages${along}. Its history goes with it, and links to it keep working.`;
-}
+export const moveLine = (subpages: number): Words =>
+    subpages === 0 ? line('move.line') : line('move.line-subpages', { count: subpages });
 
-export const moveButton = (subpages: number) => (subpages > 0 ? 'Move pages' : 'Move page');
+/** The web's button: Move page, or Move pages with subpages (the page counts). */
+export const moveButton = (subpages: number): Words => pageDialogs('move.action', { count: subpages + 1 });
 
 /** The Spaces a page may go to: every other one the workspace lists, as it lists them. */
 export const moveTargets = (spaces: readonly Space[], spaceId: string): Space[] =>
@@ -329,13 +368,47 @@ export interface PageNotSaved extends NotSaved {
     readonly spaceId: string;
 }
 
-const VERBS: Readonly<Record<string, string>> = {
-    [PAGE_CREATE_KIND]: 'Couldn’t create',
-    [PAGE_MOVE_KIND]: 'Couldn’t move',
-    [PAGE_DELETE_KIND]: 'Couldn’t delete',
-    [PAGE_COVER_KIND]: 'Couldn’t change the cover of',
-    [PAGE_FOLDER_KIND]: 'Couldn’t turn',
+/** What a refused write says, by its kind: the line takes the page's title and why. */
+const NOT_SAVED_KEYS: Readonly<Record<string, string>> = {
+    [PAGE_CREATE_KIND]: 'not-saved.create',
+    [PAGE_MOVE_KIND]: 'not-saved.move',
+    [PAGE_DELETE_KIND]: 'not-saved.delete',
+    [PAGE_COVER_KIND]: 'not-saved.cover',
 };
+
+/**
+ * Why a page write was refused, by the outbox's reason code (the Unsent list's words for the codes a
+ * page write gets), never the server's text; any other code says it wasn't sent.
+ */
+const WHY: Readonly<Record<string, string>> = {
+    [UNSENT_GONE]: 'gone',
+    'too-large': 'too-large',
+    'http-413': 'too-large',
+    content: 'invalid',
+    'http-400': 'invalid',
+    refused: 'refused',
+    'http-403': 'refused',
+    conflict: 'conflict',
+    [PAGE_SAVE_REFUSALS.deleted]: 'page-deleted',
+    [PAGE_SAVE_REFUSALS.refused]: 'page-refused',
+    [PAGE_SAVE_REFUSALS.invalid]: 'page-invalid',
+    [PAGE_SAVE_REFUSALS.noPage]: 'no-page',
+    [PAGE_SAVE_REFUSALS.folder]: 'page-is-folder',
+    [PAGE_MANAGE_REFUSALS.noParent]: 'no-parent',
+    [PAGE_MANAGE_REFUSALS.parentDeleted]: 'parent-deleted',
+    [PAGE_MANAGE_REFUSALS.moveTarget]: 'move-target',
+    [PAGE_MANAGE_REFUSALS.newSubpages]: 'new-subpages',
+    [PAGE_MANAGE_REFUSALS.hasSubpages]: 'has-subpages',
+    [PAGE_MANAGE_REFUSALS.deleteRefused]: 'delete-refused',
+    [PAGE_MANAGE_REFUSALS.coverTooLarge]: 'cover-too-large',
+    [PAGE_MANAGE_REFUSALS.coverType]: 'cover-type',
+    [PAGE_MANAGE_REFUSALS.coverGone]: 'cover-gone',
+    'upload-failed': 'upload-failed',
+    'upload-missing': 'upload-missing',
+};
+
+/** A refused page write's reason, as a line. */
+export const pageWhy = (reason: string): Words => line(`not-saved.why.${WHY[reason] ?? 'other'}`);
 
 const stringOf = (value: unknown): string | null => (typeof value === 'string' ? value : null);
 
@@ -370,7 +443,11 @@ export function pagesNotSaved(
             const page = pages.find((item) => item.id === pageId);
             const written = stringOf(payload.title);
             const title =
-                page !== undefined ? titleOf(page) : written !== null ? titleOf({ title: written }) : UNTITLED_PAGE;
+                page !== undefined
+                    ? titleOf(page)
+                    : written !== null
+                      ? titleOf({ title: written })
+                      : UNTITLED_PAGE_LINE;
             const content = stringOf(payload.content)?.trim() ?? '';
             const copy =
                 write.kind === PAGE_CREATE_KIND && written !== null
@@ -378,12 +455,18 @@ export function pagesNotSaved(
                         ? written
                         : `${written}\n\n${content}`
                     : null;
-            const into =
-                write.kind === PAGE_FOLDER_KIND ? (payload.folder === true ? ' into a folder' : ' into a page') : '';
+            const key =
+                write.kind === PAGE_FOLDER_KIND
+                    ? payload.folder === true
+                        ? 'not-saved.to-folder'
+                        : 'not-saved.to-page'
+                    : write.kind === PAGE_CREATE_KIND && payload.folder === true
+                      ? 'not-saved.create-folder'
+                      : NOT_SAVED_KEYS[write.kind]!;
             return [
                 {
                     id: write.id,
-                    text: `${write.kind === PAGE_CREATE_KIND && payload.folder === true ? 'Couldn’t create the folder' : VERBS[write.kind]} “${title}”${into}. ${unsentWhy(write.reason)}.`,
+                    text: line(key, { title, why: pageWhy(write.reason) }),
                     copy,
                     again:
                         write.kind === PAGE_DELETE_KIND && write.reason === PAGE_MANAGE_REFUSALS.newSubpages

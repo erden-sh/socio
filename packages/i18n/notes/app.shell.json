@@ -27,6 +27,7 @@
     "actions.cancel": "Button that closes a menu, a prompt, a question or a form (New room) without doing anything.",
     "actions.save": "Button of a one-field prompt (rename, a title) that saves what was typed.",
     "actions.undo": "Button that takes back what was just done: on a short notice at the bottom of the screen (archiving a chat), and on an approval request a socio's auto review approved.",
+    "actions.delete": "Choice in a long-press menu, in red: deletes what was pressed (a page in a Space's list). Short.",
     "actions.retry": "Button on a \"Couldn't save\" notice: tries the change again.",
     "actions.discard": "Button that drops what you wrote or chose: on a \"Couldn't save\" notice, and in the question asked when you leave a new room you started.",
     "actions.copy": "Button on a \"Couldn't save\" notice: copies what you wrote.",

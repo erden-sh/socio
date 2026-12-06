@@ -2,6 +2,7 @@ import { normalizeRole } from '@socio/shared/roles';
 import type { Dot } from '@socio/shared/types';
 
 import type { MenuAction } from '../chat/long-press';
+import { pages as line, spaces, webChat, webPages, type Words } from '../i18n/words';
 import type { PageChatContext, PageChatOutcome } from '../sync/page-conversation';
 import type { ShellWorkspace } from '../sync/shell';
 
@@ -20,27 +21,29 @@ import type { ShellWorkspace } from '../sync/shell';
 //   assistant isn't set up (`setup.missing`) says to connect it there.
 // - **A save still waiting** holds the open (the web saves first, `beforeChat`,
 //   and refuses with its line while it can't): the socio reads the saved page.
-// No React Native, so tests/shell runs it under Node.
+// Its words are keys (words.ts): the phone's own of `app.pages`, the web's page chat's (`pages`)
+// and its strip's (`chat`'s `page-context`) where the phone says what the web says. A socio's name
+// and the page's title are data. No React Native, so tests/shell runs it under Node.
 
-/** The bar button's words (the web's "Ask about this page"), and its menu's title. */
-export const PAGE_CHAT_LABEL = 'Ask about this page';
-export const PAGE_CHAT_HINT = 'Opens your conversation about this page with a socio';
-/** The web's heading over the open chat, the menu's title. */
-export const PAGE_CHAT_TITLE = 'Page conversation';
-/** The chat's banner: "Working on" and the page's title, which opens it. */
-export const PAGE_CONTEXT_LEAD = 'Working on';
-export const PAGE_CONTEXT_HINT = 'Opens the page';
+/** The bar button's words, for screen readers. */
+export const PAGE_CHAT_LABEL = line('reader.ask');
+export const PAGE_CHAT_HINT = line('reader.ask-hint');
+/** The web's heading over the open chat, the menu's and the alerts' title. */
+export const PAGE_CHAT_TITLE = webPages('chat.label');
+/** The chat's banner: the web's "Working on <pageLink>{{title}}</pageLink>"; the title opens the page. */
+export const pageContextLine = (title: string): Words => webChat('page-context', { title });
+export const PAGE_CONTEXT_HINT = spaces('library.opens-page');
 
 /** The web's ChatSetup lines, with "socio" for the web's "specialist". */
-export const NO_PAGE_SOCIO_ADMIN = 'Add a socio to work with this Space.';
-export const NO_PAGE_SOCIO = 'Ask an admin to add a socio to this Space.';
-export const PAGE_CHAT_SETUP = 'Connect your assistant to chat about this page.';
+export const NO_PAGE_SOCIO_ADMIN = line('chat.no-socio-admin');
+export const NO_PAGE_SOCIO = line('chat.no-socio');
+export const PAGE_CHAT_SETUP = webPages('chat.setup.connect');
 /** The web's `beforeChat` refusal: the page has a save that hasn't gone. */
-export const PAGE_CHAT_UNSAVED = 'Save or resolve your document changes before starting page chat.';
+export const PAGE_CHAT_UNSAVED = webPages('chat.save-first');
 
-export const PAGE_CHAT_NEEDS_CONNECTION = 'Needs a connection: the workspace opens page conversations.';
-export const PAGE_CHAT_NO_ANSWER = 'No answer from the workspace. Try again.';
-export const PAGE_CHAT_FAILED = 'Could not open page chat.';
+export const PAGE_CHAT_NEEDS_CONNECTION = line('chat.needs-connection');
+export const PAGE_CHAT_NO_ANSWER = line('chat.no-answer');
+export const PAGE_CHAT_FAILED = webPages('chat.failed');
 
 /** A socio the person may ask about the page. */
 export interface PageChatSocio {
@@ -53,7 +56,7 @@ export type PageChatEntry =
     /** Opens the chat with a socio: the only one at once, else from the menu. */
     | { readonly kind: 'socios'; readonly socios: readonly PageChatSocio[] }
     /** Something to set up first: its line, and whether the web is where to do it. */
-    | { readonly kind: 'setup'; readonly line: string; readonly web: boolean };
+    | { readonly kind: 'setup'; readonly line: Words; readonly web: boolean };
 
 const byOldest = (a: Dot, b: Dot) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
@@ -95,27 +98,29 @@ export const pageChatActions = (socios: readonly PageChatSocio[]): MenuAction[] 
 export const socioOfAction = (name: string): string | null =>
     name.startsWith(SOCIO_ACTION) && name.length > SOCIO_ACTION.length ? name.slice(SOCIO_ACTION.length) : null;
 
+const SIGN_IN_AGAIN = line('chat.sign-in');
+
 /** The words for an open that didn't go, by status (the route's errors carry no code), never the server's text. */
-const REFUSAL_COPY: Readonly<Record<string, string>> = {
-    'http-400': 'Choose a socio in this Space with access enabled.',
-    'http-401': 'Sign in again to do this',
-    'http-403': 'You can’t open this page’s conversation.',
-    'http-404': 'This page isn’t here any more.',
-    'http-409': 'This page conversation is being created. Try again shortly.',
-    'http-410': 'This page isn’t here any more.',
-    'http-429': 'Too many tries. Wait a moment.',
+const REFUSAL_COPY: Readonly<Record<string, Words>> = {
+    'http-400': line('chat.refused.choose-socio'),
+    'http-401': SIGN_IN_AGAIN,
+    'http-403': line('chat.refused.forbidden'),
+    'http-404': line('chat.refused.gone'),
+    'http-409': line('chat.refused.creating'),
+    'http-410': line('chat.refused.gone'),
+    'http-429': line('chat.refused.too-many'),
 };
 
 /** What an open says, or null when it worked. */
-export function pageChatCopy(outcome: PageChatOutcome): string | null {
+export function pageChatCopy(outcome: PageChatOutcome): Words | null {
     switch (outcome.kind) {
         case 'done':
             return null;
         case 'blocked':
             return outcome.reason === 'sign-in'
-                ? 'Sign in again to do this'
+                ? SIGN_IN_AGAIN
                 : outcome.reason === 'update'
-                  ? 'Update Socio to do this'
+                  ? line('chat.update')
                   : PAGE_CHAT_NEEDS_CONNECTION;
         case 'no-answer':
             return PAGE_CHAT_NO_ANSWER;
@@ -140,5 +145,18 @@ export function pageContextTap(routes: readonly StackRoute[], index: number, pag
     return under?.name === 'Page' && params.pageId === page.id && params.spaceId === page.spaceId ? 'back' : 'push';
 }
 
-/** The banner's words for screen readers: "Working on Roadmap". */
-export const pageContextLabel = (page: PageChatContext) => `${PAGE_CONTEXT_LEAD} ${page.title}`;
+/**
+ * The banner's words, said (`say(pageContextLine(title))`), cut at the web's `<pageLink>` tags: the
+ * words before the title, the title, and after, so the title is drawn as the link it is, wherever a
+ * language puts it. Words without the tags are all before. The screen reader's label is the three joined.
+ */
+export function pageContextParts(said: string): {
+    readonly before: string;
+    readonly title: string;
+    readonly after: string;
+} {
+    const match = /^([\s\S]*)<pageLink>([\s\S]*)<\/pageLink>([\s\S]*)$/.exec(said);
+    return match === null
+        ? { before: said, title: '', after: '' }
+        : { before: match[1] ?? '', title: match[2] ?? '', after: match[3] ?? '' };
+}

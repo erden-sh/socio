@@ -10,22 +10,26 @@ import { contentText } from '@socio/shared/chat/content-text';
 import { pageReviewCard } from '../chat/cards';
 import { chatSource } from '../chat/chat-source';
 import { outboxStateStore } from '../chat/composer';
+import { ACTIONS } from '../chat/long-press';
 import {
     DISCARD_EDITS,
     DISCARD_EDITS_CONFIRM,
     EDIT_DRAFT,
+    EDITS_FAILED,
     readReviewReceipt,
+    REVIEW_GONE,
     reviewDecision,
     reviewDraftShown,
     type ReviewReceipt,
     reviewSheetView,
+    SAVE_EDITS_AS_NEW,
+    SKIP,
     skipConfirm,
 } from '../chat/page-review';
 import { useSay } from '../i18n/use-t';
 import { useHasWorkspaceScope, useWorkspaceScope } from '../live';
 import { randomId } from '../platform/crypto';
 import { SAVED_AS_NEW } from '../shell/page-conflict';
-import { SAVE_AS_NEW_PAGE } from '../shell/unsent';
 import { reviewDraft } from '../sync/chat-drafts';
 import { overlaysOf } from '../sync/outbox-overlay';
 import { parseEditorDraft } from '../sync/page-drafts';
@@ -51,8 +55,6 @@ import { useSaveAsNewPage } from './page-conflict';
 // then saves. Discard edits (asks first) goes back to the socio's draft; Skip
 // with edits asks first too, since it clears them (`skipConfirm`). Edits
 // whose review was decided elsewhere stay, with Copy and Save as a new page.
-
-export const SKIP = 'Skip';
 
 const REVIEW_KINDS = [PAGE_REVIEW_VIEW];
 
@@ -91,7 +93,7 @@ function PageReview({ chat, call, dot }: { chat: string; call: string; dot: stri
         return (
             <View testID="page-review" className="bg-sheet p-5">
                 <Text variant="subheadline" tone="muted">
-                    This review isn’t in the chat any more.
+                    {say(REVIEW_GONE)}
                 </Text>
             </View>
         );
@@ -134,10 +136,10 @@ function PageReview({ chat, call, dot }: { chat: string; call: string; dot: stri
         navigation.navigate('PageReviewEditor', { chat, call, dot });
     };
     const discard = () =>
-        Alert.alert(DISCARD_EDITS_CONFIRM.title, DISCARD_EDITS_CONFIRM.message, [
-            { text: 'Cancel', style: 'cancel' },
+        Alert.alert(say(DISCARD_EDITS_CONFIRM.title), say(DISCARD_EDITS_CONFIRM.message), [
+            { text: say(ACTIONS.cancel), style: 'cancel' },
             {
-                text: DISCARD_EDITS_CONFIRM.action,
+                text: say(DISCARD_EDITS_CONFIRM.action),
                 style: 'destructive',
                 onPress: () => dropEdits(scope.drafts, chat, call, (error) => console.warn('[review]', error)),
             },
@@ -149,13 +151,13 @@ function PageReview({ chat, call, dot }: { chat: string; call: string; dot: stri
             decide(false);
             return;
         }
-        Alert.alert(confirm.title, confirm.message, [
-            { text: 'Cancel', style: 'cancel' },
-            { text: confirm.action, style: 'destructive', onPress: () => decide(false) },
+        Alert.alert(say(confirm.title), say(confirm.message), [
+            { text: say(ACTIONS.cancel), style: 'cancel' },
+            { text: say(confirm.action), style: 'destructive', onPress: () => decide(false) },
         ]);
     };
     const copy = () => {
-        Clipboard.setStringAsync(`${draft.title}\n\n${draft.content}`).catch((error: unknown) =>
+        Clipboard.setStringAsync(`${say(draft.title)}\n\n${draft.content}`).catch((error: unknown) =>
             console.warn('[review] not copied', error),
         );
     };
@@ -171,13 +173,13 @@ function PageReview({ chat, call, dot }: { chat: string; call: string; dot: stri
             })
                 .then((localId) => {
                     if (localId !== null) {
-                        AccessibilityInfo.announceForAccessibility(SAVED_AS_NEW);
+                        AccessibilityInfo.announceForAccessibility(say(SAVED_AS_NEW));
                         navigation.goBack();
                     }
                 })
                 .catch((error: unknown) => {
                     console.warn('[review] not saved as a new page', error);
-                    Alert.alert('That didn’t work', 'Your edits are still here. Try again.');
+                    Alert.alert(say(EDITS_FAILED.title), say(EDITS_FAILED.message));
                 });
         });
     const page = view.page;
@@ -190,26 +192,31 @@ function PageReview({ chat, call, dot }: { chat: string; call: string; dot: stri
                 <View className="flex-row items-center gap-2">
                     <AppSymbol name="file-text" color="muted-foreground" />
                     <Text variant="footnote" tone="muted" accessibilityRole="header" className="flex-1">
-                        {view.heading}
+                        {say(view.heading)}
                     </Text>
                 </View>
-                <Text variant="headline">{draft.title}</Text>
+                <Text variant="headline">{say(draft.title)}</Text>
                 {draft.content === '' ? null : <ReplyMarkdown text={draft.content} testID="page-review-draft" />}
             </View>
             <View className="grow" />
             <View className="gap-3 border-t border-border p-5" style={{ paddingBottom: 20 + insets.bottom }}>
                 {view.lines.map((line) => (
-                    <Text key={line.text} variant="footnote" tone={line.problem ? 'destructive' : 'muted'}>
-                        {line.text}
+                    <Text key={line.text.key} variant="footnote" tone={line.problem ? 'destructive' : 'muted'}>
+                        {say(line.text)}
                     </Text>
                 ))}
                 <View className="flex-row flex-wrap gap-2">
                     {view.save === null ? null : (
-                        <Button label={view.save} onPress={() => decide(true)} busy={busy} testID="page-review-save" />
+                        <Button
+                            label={say(view.save)}
+                            onPress={() => decide(true)}
+                            busy={busy}
+                            testID="page-review-save"
+                        />
                     )}
                     {view.edit ? (
                         <Button
-                            label={EDIT_DRAFT}
+                            label={say(EDIT_DRAFT)}
                             variant="secondary"
                             icon="pen-line"
                             onPress={edit}
@@ -219,7 +226,7 @@ function PageReview({ chat, call, dot }: { chat: string; call: string; dot: stri
                     ) : null}
                     {view.skip ? (
                         <Button
-                            label={SKIP}
+                            label={say(SKIP)}
                             variant="secondary"
                             onPress={skip}
                             disabled={busy}
@@ -238,18 +245,24 @@ function PageReview({ chat, call, dot }: { chat: string; call: string; dot: stri
                     {view.keep ? (
                         <>
                             <Button
-                                label={SAVE_AS_NEW_PAGE}
+                                label={say(SAVE_EDITS_AS_NEW)}
                                 variant="secondary"
                                 icon="file-plus"
                                 onPress={saveAsNew}
                                 testID="page-review-save-new"
                             />
-                            <Button label="Copy" variant="ghost" icon="copy" onPress={copy} testID="page-review-copy" />
+                            <Button
+                                label={say(ACTIONS.copy)}
+                                variant="ghost"
+                                icon="copy"
+                                onPress={copy}
+                                testID="page-review-copy"
+                            />
                         </>
                     ) : null}
                     {view.discard ? (
                         <Button
-                            label={DISCARD_EDITS}
+                            label={say(DISCARD_EDITS)}
                             variant="ghost"
                             onPress={discard}
                             disabled={busy}

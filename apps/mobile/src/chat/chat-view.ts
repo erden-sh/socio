@@ -35,12 +35,7 @@ export interface ChatView {
     readonly character: LocalId;
 }
 
-/**
- * "Open in your browser" in English for the page reader until its wave; a chat's cards and a room's
- * menu say `OPEN_IN_BROWSER_LINE`.
- */
-// TODO(i18n wave page reader): drop OPEN_IN_BROWSER once the page reader says OPEN_IN_BROWSER_LINE.
-export const OPEN_IN_BROWSER = 'Open in your browser';
+/** "Open in your browser": a chat's cards, a room's menu and the page reader's Ask about this page. */
 export const OPEN_IN_BROWSER_LINE = line('chat.open-in-browser');
 /** An approval card's link in a chat (the web's ApprovalCard `linkToPage`): the request's own page in the app (approval-card.tsx). */
 export const OPEN_IN_APPROVALS_LINE = line('chat.open-in-approvals');

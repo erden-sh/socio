@@ -17,7 +17,7 @@ import {
     candidateSaid,
     missingChatBubbles,
     nextCandidate,
-    NO_ACCESS,
+    NO_ACCESS_LINE,
     NOT_SENT,
     outboxStateStore,
     pendingBubbles,
@@ -233,7 +233,7 @@ describe('pending bubbles', () => {
         const gone = unsentOf(message('m-2', 'Gone'), 'gone');
         expect(enView(bubbles([], { unsent: [refused, gone] }))).toMatchObject([
             { writeId: 'm-1', caption: en(NOT_SENT), problem: true, actions: ['retry', 'edit'] },
-            { writeId: 'm-2', caption: NO_ACCESS, problem: true, actions: ['retry', 'edit'] },
+            { writeId: 'm-2', caption: en(NO_ACCESS_LINE), problem: true, actions: ['retry', 'edit'] },
         ]);
     });
 
@@ -484,7 +484,7 @@ describe('a new chat before the list has it', () => {
         const shown = missingChatBubbles(bubbles([waiting], { unsent: [gone] }));
         expect(shown.map(({ writeId, caption, actions }) => ({ writeId, caption: en(caption), actions }))).toEqual([
             { writeId: 'm-2', caption: 'Waiting to send', actions: [] },
-            { writeId: 'm-1', caption: NO_ACCESS, actions: ['delete'] },
+            { writeId: 'm-1', caption: en(NO_ACCESS_LINE), actions: ['delete'] },
         ]);
     });
 
