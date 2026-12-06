@@ -33,6 +33,8 @@ export const DATA_UNTRUSTED =
 type Refusal = { outcome: 'not_found' | 'error'; message: string; problems?: unknown };
 
 const size = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
+/** What the untrusted note adds to an answer that doesn't carry it yet. */
+const UNTRUSTED_BYTES = size({ untrusted: DATA_UNTRUSTED }) - 2;
 
 /** A cell for a preview: long text cut, with an ellipsis. */
 function cell(value: unknown) {
@@ -71,7 +73,22 @@ function previewOf(result: SpecResult) {
         untrusted: DATA_UNTRUSTED,
     });
     fit(rows, answer);
-    return answer();
+    return bounded(answer());
+}
+
+/**
+ * The last guard of a preview's size: one whose columns and figures alone
+ * are over `PREVIEW_BYTES`, with every row already gone, answers a refusal
+ * instead, so no preview is ever larger.
+ */
+function bounded<T extends object>(answer: T): T | Refusal {
+    return size(answer) > PREVIEW_BYTES - UNTRUSTED_BYTES
+        ? {
+              outcome: 'error',
+              message:
+                  'This answer is too large to preview, even without rows. Ask for fewer measures, windows or columns.',
+          }
+        : answer;
 }
 
 /** A block's answer as a dashboard preview summarizes it: status, row count, figures, a few rows. */
@@ -196,7 +213,7 @@ export function dataReads({ specs, dashboards }: { specs: DataSpecsShape; dashbo
                     }
                 }
                 cut = fit(blocks, answer) || cut;
-                return answer();
+                return bounded(answer());
             }),
     };
 }

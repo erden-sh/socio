@@ -59,7 +59,11 @@ async function fixture(scopes: AgentScope[] = ['data:read']) {
         owner: string,
         name: string,
         rows: Array<Record<string, unknown>>,
-        columns: ReadonlyArray<{ name: string; type: 'INTEGER' | 'REAL' | 'TEXT'; primaryKey?: boolean }> = COLUMNS,
+        columns: ReadonlyArray<{
+            name: string;
+            type: 'INTEGER' | 'REAL' | 'TEXT' | 'DATETIME';
+            primaryKey?: boolean;
+        }> = COLUMNS,
     ) => {
         const made = data.createDataset(owner, { name });
         const grant = data.setGrant(owner, { dotId: dot.id, datasetId: made.id, access: 'write' });
@@ -203,6 +207,43 @@ it('caps a query preview at its rows and its size, cutting long text first', asy
     });
     expect(narrow.value.rows).toHaveLength(PREVIEW_ROWS);
     expect(narrow.value.truncated).toBe(true);
+});
+
+it('refuses a preview whose columns and figures alone are over the size cap', async () => {
+    const f = await fixture();
+    const wide = await f.dataset(
+        'alice',
+        'Wide figures',
+        Array.from({ length: 8 }, (_, i) => ({
+            id: i + 1,
+            amount: 123456.78901234567,
+            day: `202${Math.floor(i / 2)}-06-01`,
+        })),
+        [
+            { name: 'id', type: 'INTEGER', primaryKey: true },
+            { name: 'amount', type: 'REAL' },
+            { name: 'day', type: 'DATETIME' },
+        ],
+    );
+    const answer = await f.call('preview_query', {
+        spec: {
+            source: {
+                dataset: wide,
+                table: 'payments',
+                verified: { any: [1, 3, 5, 7].map((value) => ({ field: 'id', op: 'eq', value })) },
+            },
+            measures: Array.from({ length: 20 }, (_, i) => ({
+                name: `measure_${i}_${'x'.repeat(63)}`.slice(0, 63),
+                op: 'sum',
+                field: 'amount',
+            })),
+            time: { field: 'day' },
+            windows: [0, 1, 2, 3].map((i) => ({ between: [`202${i}-01-01`, `202${i}-12-31`] })),
+            totals: true,
+        },
+    });
+    expect(answer).toMatchObject({ value: { outcome: 'error', untrusted: expect.any(String) } });
+    expect(Buffer.byteLength(JSON.stringify(answer.value))).toBeLessThanOrEqual(PREVIEW_BYTES);
 });
 
 it('lists, reads, validates and previews the person’s dashboards', async () => {
