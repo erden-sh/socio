@@ -363,7 +363,8 @@ export class NotificationService
      * they look at the room (`threadId`) itself, a toast while they're
      * elsewhere in Socio, else every channel they turned on, with what each
      * shows by their choice. Socios' daily limits don't count it: the
-     * caller sends each cause once (`room_notices`).
+     * caller sends each cause once (`room_notices`). Approvals send theirs
+     * the same way (`approval-pushes.ts`), to the push channel only.
      */
     async notifyPerson(input: PersonNotice): Promise<{ presence: Presence; channels: ChannelReport[] }> {
         const t = this.textFor(input.userId);
@@ -388,7 +389,7 @@ export class NotificationService
                 });
                 if (presence === 'in_app') {
                     await this.showInApp(input.userId, id, now, {
-                        title: t('notifications:titled', { from: input.from, title }),
+                        title: input.titleOnly ? title : t('notifications:titled', { from: input.from, title }),
                         body: message,
                         link: input.path,
                     });
@@ -400,17 +401,20 @@ export class NotificationService
             return { presence, channels: [] };
         }
         const views = await this.reaching(input.userId);
+        const tag = input.tag ?? input.threadId;
         const channels = await this.deliver(
             id,
             input.userId,
-            views.map((view) => view.id),
+            views.filter((view) => !input.channels || input.channels.includes(view.id)).map((view) => view.id),
             {
                 from: input.from,
                 title,
                 message,
                 path: input.path,
                 icon: input.icon ?? '/icons/icon-192.png',
-                ...(input.threadId ? { tag: input.threadId } : {}),
+                ...(tag ? { tag } : {}),
+                ...(input.titleOnly ? { titleOnly: true } : {}),
+                ...(input.hideText ? { hideText: true } : {}),
             },
         );
         return { presence, channels };

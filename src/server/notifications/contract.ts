@@ -105,6 +105,13 @@ export interface NotificationContentInput {
     icon?: string;
     image?: NotificationImage;
     tag?: string;
+    /** The title names its sender already: shown as it is, not "<from>: <title>". */
+    titleOnly?: boolean;
+    /**
+     * Only "<from> needs you" on every channel, whatever the person chose:
+     * the workspace's policy keeps message text out of notifications.
+     */
+    hideText?: boolean;
 }
 
 // ── Notices ──────────────────────────────────────────────────────────────
@@ -158,7 +165,7 @@ export interface QueuedAppNotice extends AppNotice {
     id: string;
 }
 
-/** A notice about a room for one of its members (`notifyPerson`, CB-216). */
+/** A notice for one person (`notifyPerson`): about a room (CB-216), or an approval waiting for them. */
 export interface PersonNotice {
     userId: string;
     /** The room it is about: looking at it counts as present. */
@@ -172,6 +179,14 @@ export interface PersonNotice {
     message: NoticeText;
     path: string;
     icon?: string;
+    /** Notifications with one tag replace each other; the room (`threadId`) when not given. */
+    tag?: string;
+    /** See `NotificationContentInput.titleOnly`. */
+    titleOnly?: boolean;
+    /** See `NotificationContentInput.hideText`. */
+    hideText?: boolean;
+    /** Only these channels (by id), of those the person turned on; all of them when not given. */
+    channels?: readonly string[];
 }
 
 // ── Presence ─────────────────────────────────────────────────────────────
@@ -252,7 +267,7 @@ export interface NotifierShape {
     readonly notify: (input: NotifyInput, limits?: NotificationDailyLimits) => Promise<NotifyResult>;
     /** A notice from Socio itself; Dots' daily limits don't count it. */
     readonly notifyFromApp: (input: AppNotice) => Promise<ChannelReport[]>;
-    /** A notice about a room for one of its members; the caller sends each cause once. */
+    /** A notice for one person (a room's member, an approval's person); the caller sends each cause once. */
     readonly notifyPerson: (input: PersonNotice) => Promise<{ presence: Presence; channels: ChannelReport[] }>;
 }
 

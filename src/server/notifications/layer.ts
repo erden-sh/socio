@@ -19,8 +19,10 @@ import { Context, Effect, Layer } from 'effect';
 
 import type { DataKeyring } from '@socio/foundation/keys/secret-box';
 
+import { Approvals } from '../approvals/contract.js';
 import type { ServerTextShape } from '../i18n/contract.js';
 
+import { approvalPushes, type ApprovalPushSources } from './approval-pushes.js';
 import {
     AppDeliveries,
     DEFAULT_PUSH_HOSTS,
@@ -128,3 +130,21 @@ export const NotificationsLive = Layer.mergeAll(
         NotificationsService.useSync((service) => PushKeys.of(service.push)),
     ),
 ).pipe(Layer.provideMerge(NotificationServiceLive));
+
+/**
+ * The pushes for approvals waiting for their person (`approvalPushes`): a
+ * listener on the approvals, registered when the layer is built, over
+ * `Notifier` and `NotificationsWorkspace`. The workspace's text policy and
+ * the log are the composition's.
+ */
+export const ApprovalPushesLive = (late: Pick<ApprovalPushSources, 'textShown' | 'log'>) =>
+    Layer.effectDiscard(
+        Effect.gen(function* () {
+            approvalPushes({
+                approvals: yield* Approvals,
+                notifier: yield* Notifier,
+                workspace: yield* NotificationsWorkspace,
+                ...late,
+            });
+        }),
+    );

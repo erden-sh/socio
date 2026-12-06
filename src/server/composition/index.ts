@@ -155,6 +155,8 @@ export function appGraph<B, RB>(root: Layer.Layer<B, never, RB>) {
             then(roomsLayers.notices),
         )
         .pipe(
+            // After the approvals' own notices: the approvals and the notifier exist.
+            then(notificationsLayers.approvalPushes),
             then(inferenceLayers.seed),
             then(inferenceLayers.shared),
             then(chatNameSuggestionsLayers.titles),
