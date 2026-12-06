@@ -51,7 +51,9 @@ describe('the workspace selector on the tab roots', () => {
         for (const width of [320, 375, 393, 430, 1024]) {
             for (const endItems of [0, 1]) {
                 const widest = workspaceSelectorMaxWidth(width, { endItems, inlineTitle: true });
-                expect(widest).toBe(Math.max(WORKSPACE_SELECTOR_MIN, width - workspaceBarReserve(endItems) - INLINE_TITLE_ROOM));
+                expect(widest).toBe(
+                    Math.max(WORKSPACE_SELECTOR_MIN, width - workspaceBarReserve(endItems) - INLINE_TITLE_ROOM),
+                );
                 expect(widest).toBeLessThan(workspaceSelectorMaxWidth(width, { endItems, inlineTitle: false }));
             }
         }
