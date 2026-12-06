@@ -483,3 +483,52 @@ it('marks the buckets that are still filling', async () => {
     expect(preview.value.rows).toHaveLength(2);
     expect(preview.value.partialRows).toEqual([1]);
 });
+
+it('keeps a dashboard comparison’s windows and which of them is still filling', async () => {
+    const f = await fixture();
+    const today = new Date().toISOString().slice(0, 10);
+    const lastYear = `${Number(today.slice(0, 4)) - 1}-01-15`;
+    const days = await f.dataset(
+        'alice',
+        'Acme years',
+        [
+            { id: 1, amount: 1, day: lastYear },
+            { id: 2, amount: 2, day: today },
+        ],
+        [
+            { name: 'id', type: 'INTEGER', primaryKey: true },
+            { name: 'amount', type: 'REAL' },
+            { name: 'day', type: 'DATETIME' },
+        ],
+    );
+    const definition = {
+        schema: 1,
+        title: 'Years',
+        timeZone: 'UTC',
+        sources: { sales: { dataset: days, table: 'payments' } },
+        layout: { rows: [{ blocks: ['kpis'] }] },
+        blocks: {
+            kpis: {
+                type: 'tiles',
+                title: 'Totals',
+                query: {
+                    source: 'sales',
+                    time: { field: 'day' },
+                    windows: ['ytd', 'previous_year'],
+                    measures: [{ name: 'total', op: 'sum', field: 'amount' }],
+                },
+                tiles: [{ measure: 'total:ytd', label: 'Total' }],
+            },
+        },
+    };
+    const { dashboard } = await f.dashboards.create('alice', { definition });
+    const block = (await f.call('preview_dashboard', { id: dashboard.id })).value.blocks[0];
+    expect(block.columns).toEqual([
+        expect.objectContaining({ name: 'total:ytd', window: 'ytd', partial: true }),
+        expect.not.objectContaining({ partial: true }),
+    ]);
+    expect(block.windows).toEqual([
+        expect.objectContaining({ label: 'ytd', partial: true }),
+        expect.objectContaining({ label: 'previous_year', partial: false }),
+    ]);
+});

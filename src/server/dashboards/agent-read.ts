@@ -73,6 +73,21 @@ const columnOf = (c: SpecColumn) => ({
     name: c.name,
     kind: c.kind,
     ...(c.currency ? { currency: c.currency, minorUnits: !!c.minorUnits } : {}),
+    // A comparison window's column, and whether that window contains today (still filling).
+    ...(c.window ? { window: c.window } : {}),
+    ...(c.partial ? { partial: true } : {}),
+});
+/**
+ * What reads an answer's figures right, beside them: the windows it covers
+ * (dates, and whether each is still filling), how many rows took their
+ * date from each fallback field, and the names of the people its person
+ * columns hold by id.
+ */
+const contextOf = (result: SpecResult) => ({
+    ...(result.window ? { window: result.window } : {}),
+    ...(result.windows ? { windows: result.windows } : {}),
+    ...(result.coverage ? { coverage: result.coverage } : {}),
+    ...(result.users ? { users: result.users } : {}),
 });
 
 /** A spec's answer as a preview: its columns, at most `PREVIEW_ROWS` rows, totals, and what was left out. */
@@ -83,8 +98,6 @@ function previewOf(result: SpecResult) {
         columns: result.columns.map((c) => ({
             ...columnOf(c),
             role: c.role,
-            ...(c.window ? { window: c.window } : {}),
-            ...(c.partial ? { partial: true } : {}),
         })),
         rows,
         rowsShown: rows.length,
@@ -92,7 +105,7 @@ function previewOf(result: SpecResult) {
         totals: result.totals,
         ...(result.excluded ? { excluded: result.excluded } : {}),
         timeZone: result.timeZone,
-        ...(result.window ? { window: result.window } : {}),
+        ...contextOf(result),
         /** More rows than shown: cut by the server's caps, the preview's row cap or its size. */
         truncated: result.truncated || result.rows.length > rows.length,
         untrusted: DATA_UNTRUSTED,
@@ -129,6 +142,7 @@ function blockSummary(answer: BlockAnswer) {
         rows: result.rows.length,
         truncated: result.truncated,
         columns: result.columns.map(columnOf),
+        ...contextOf(result),
         ...(result.totals ? { totals: rowValues({ values: result.totals }) } : {}),
         /** Rows left out of totals because they aren't verified: how many, and their sums. */
         ...(result.excluded ? { excluded: result.excluded } : {}),
