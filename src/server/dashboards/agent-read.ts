@@ -11,7 +11,7 @@
  */
 import { DataError } from '@socio/foundation/dataspace/data-error';
 import type { BlockAnswer, DashboardRunBody } from '@socio/shared/dashboards/api';
-import type { SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
+import type { SpecColumn, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 
 import type { DataReader, DataSpecsShape } from '../dataspace/contract.js';
 
@@ -50,13 +50,22 @@ function fit<T>(list: T[], whole: () => unknown): boolean {
     return cut;
 }
 
+/**
+ * A column as a preview names it: with a currency's code and whether its
+ * values are in minor units (cents), so 12345 reads as 123.45, not 12,345.
+ */
+const columnOf = (c: SpecColumn) => ({
+    name: c.name,
+    kind: c.kind,
+    ...(c.currency ? { currency: c.currency, minorUnits: !!c.minorUnits } : {}),
+});
+
 /** A spec's answer as a preview: its columns, at most `PREVIEW_ROWS` rows, totals, and what was left out. */
 function previewOf(result: SpecResult) {
     const rows = result.rows.slice(0, PREVIEW_ROWS).map(rowValues);
     const answer = () => ({
         columns: result.columns.map((c) => ({
-            name: c.name,
-            kind: c.kind,
+            ...columnOf(c),
             role: c.role,
             ...(c.window ? { window: c.window } : {}),
         })),
@@ -100,7 +109,7 @@ function blockSummary(answer: BlockAnswer) {
         status: 'ok' as const,
         rows: result.rows.length,
         truncated: result.truncated,
-        columns: result.columns.map((c) => c.name),
+        columns: result.columns.map(columnOf),
         ...(result.totals ? { totals: rowValues({ values: result.totals }) } : {}),
         sample: result.rows.slice(0, BLOCK_SAMPLE_ROWS).map(rowValues),
     };
@@ -193,7 +202,10 @@ export function dataReads({ specs, dashboards }: { specs: DataSpecsShape; dashbo
             guarded(async () => {
                 const run = await dashboards.run(reader, id, params ? { params } : {});
                 const blocks = Object.entries(run.blocks).map(([name, answer]) => ({ name, ...blockSummary(answer) }));
-                const checks = run.checks.map(({ format: _format, ...check }) => check);
+                // A check keeps its compared measure's unit, as its figures need it.
+                const checks = run.checks.map(({ format, ...check }) =>
+                    format?.currency ? { ...check, currency: format.currency, minorUnits: !!format.minorUnits } : check,
+                );
                 let cut = false;
                 const answer = () => ({
                     version: run.version,

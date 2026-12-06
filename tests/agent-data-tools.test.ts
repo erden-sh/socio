@@ -20,6 +20,7 @@ import { DEFAULT_MOCK_USERS } from '../src/server/auth/config.js';
 import { LegacyModuleContext } from '../src/server/composition/base.js';
 import { PREVIEW_BYTES, PREVIEW_ROWS, PREVIEW_TEXT } from '../src/server/dashboards/agent-read.js';
 import { dashboardDataReads, dashboardsService } from '../src/server/dashboards/module.js';
+import type { DataSpace } from '../src/server/dataspace/space.js';
 
 import { boardOf } from './helpers/board.js';
 import { makeTestRuntime } from './helpers/test-runtime.js';
@@ -103,7 +104,7 @@ async function fixture(scopes: AgentScope[] = ['data:read']) {
         // oxlint-disable-next-line typescript/no-explicit-any -- a tool's JSON answer, read field by field
         return { error: !!answer.isError, value: answer.structuredContent as Record<string, any> };
     };
-    return { client, call, dataset, dashboards: dashboardsService(context) };
+    return { client, call, dataset, data: data as unknown as DataSpace, dashboards: dashboardsService(context) };
 }
 
 const sum = (dataset: string) => ({
@@ -328,12 +329,75 @@ it('lists, reads, validates and previews the person’s dashboards', async () =>
     });
     const preview = await f.call('preview_dashboard', { id: dashboard.id });
     expect(preview.value).toMatchObject({
-        blocks: [{ name: 'kpis', status: 'ok', rows: 1, columns: ['total'], sample: [{ total: 12 }] }],
+        blocks: [
+            {
+                name: 'kpis',
+                status: 'ok',
+                rows: 1,
+                columns: [{ name: 'total', kind: 'number' }],
+                sample: [{ total: 12 }],
+            },
+        ],
         checks: [{ name: 'positive', status: 'pass', unmatched: 0 }],
         untrusted: expect.any(String),
     });
     expect(await f.call('preview_dashboard', { id: bobs.id })).toMatchObject({
         error: true,
         value: { outcome: 'not_found' },
+    });
+});
+
+it('keeps a currency’s unit beside its figures, so cents never read as whole amounts', async () => {
+    const f = await fixture();
+    const cents = await f.dataset(
+        'alice',
+        'Acme cents',
+        [
+            { id: 1, amount: 12000 },
+            { id: 2, amount: 345 },
+        ],
+        [
+            { name: 'id', type: 'INTEGER', primaryKey: true },
+            { name: 'amount', type: 'INTEGER' },
+        ],
+    );
+    expect(
+        await f.data.saveFieldSetting('alice', cents, 'payments', 'amount', {
+            schema: 1,
+            kind: 'currency',
+            settings: { currency: 'USD', minorUnits: true },
+            baseVersion: 0,
+        }),
+    ).toMatchObject({ ok: true });
+    const unit = { kind: 'currency', currency: 'USD', minorUnits: true };
+    const preview = await f.call('preview_query', { spec: sum(cents) });
+    expect(preview.value).toMatchObject({ columns: [{ name: 'total', ...unit }], rows: [{ total: 12345 }] });
+
+    const measure = { op: 'sum', field: 'amount' };
+    const definition = {
+        schema: 1,
+        title: 'Cents',
+        sources: { sales: { dataset: cents, table: 'payments' } },
+        layout: { rows: [{ blocks: ['kpis'] }] },
+        blocks: {
+            kpis: {
+                type: 'tiles',
+                title: 'Totals',
+                query: { source: 'sales', measures: [{ name: 'total', ...measure }] },
+                tiles: [{ measure: 'total', label: 'Total' }],
+            },
+        },
+        checks: [
+            {
+                name: 'same',
+                label: 'Same total',
+                compare: { left: { source: 'sales', measure }, right: { source: 'sales', measure } },
+            },
+        ],
+    };
+    const { dashboard } = await f.dashboards.create('alice', { definition });
+    expect((await f.call('preview_dashboard', { id: dashboard.id })).value).toMatchObject({
+        blocks: [{ name: 'kpis', columns: [{ name: 'total', ...unit }], sample: [{ total: 12345 }] }],
+        checks: [{ name: 'same', status: 'pass', left: 12345, currency: 'USD', minorUnits: true }],
     });
 });
