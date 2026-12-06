@@ -19,12 +19,14 @@ import { createHash, randomBytes } from 'node:crypto';
 
 import { DataError } from '@socio/foundation/dataspace/data-error';
 import {
+    DASHBOARD_AGENT_CODES,
     DASHBOARD_ROUTE_CODES,
     type CreateDashboardBody,
     type DashboardDetailBody,
     type DashboardDetailResponse,
     type DashboardListResponse,
     type DashboardResponse,
+    type DashboardAgentCode,
     type DashboardRouteCode,
     type DashboardRunBody,
     type DashboardRunResponse,
@@ -55,10 +57,19 @@ import {
 } from '@socio/shared/dashboards/resolve';
 import { specPath, type SpecProblem } from '@socio/shared/dataset-query/spec';
 
-import { readerOf, type DataReader, type DataSpecsShape } from '../dataspace/contract.js';
+import {
+    draftsOnly,
+    readerOf,
+    writerOf,
+    writerReader,
+    writerVia,
+    type DataReader,
+    type DataSpecsShape,
+    type DataWriter,
+} from '../dataspace/contract.js';
 
 import { columnProblems, type QueryAnswer } from './columns.js';
-import type { DashboardRepository, StoredDashboard } from './domain/repositories.js';
+import { viaOf, type DashboardRepository, type StoredDashboard } from './domain/repositories.js';
 import { DashboardRuns } from './runs.js';
 
 /** A refused request, answered as `{ error, code, … }` with `status`. */
@@ -66,7 +77,7 @@ export class DashboardError extends Error {
     constructor(
         message: string,
         readonly status: 400 | 403 | 404 | 409 | 413,
-        readonly code: DashboardRouteCode,
+        readonly code: DashboardRouteCode | DashboardAgentCode,
         readonly extra: Record<string, unknown> = {},
     ) {
         super(message);
@@ -164,6 +175,7 @@ export class Dashboards {
             ownerUserId: d.ownerUserId,
             status: d.status,
             ...(d.createdFor ? { createdFor: d.createdFor } : {}),
+            ...(viaOf(d.updatedVia) ? { updatedVia: viaOf(d.updatedVia)! } : {}),
             version: d.version,
             updatedAt: d.updatedAt,
             canEdit,
@@ -180,9 +192,9 @@ export class Dashboards {
         return d;
     }
 
-    private async editable(userId: string, id: string) {
-        const d = await this.visible(userId, id);
-        if (!this.edits(userId, d)) {
+    private async editable(who: string | DataReader, id: string) {
+        const d = await this.visible(who, id);
+        if (!this.edits(who, d)) {
             throw forbidden('You can see this dashboard but not change it.');
         }
         return d;
@@ -353,16 +365,30 @@ export class Dashboards {
      * `POST /dashboards`: a new draft for the person, personal or in a
      * Space they edit, at version 1.
      */
-    async create(userId: string, body: CreateDashboardBody): Promise<DashboardResponse> {
+    /**
+     * `POST /dashboards`: a new draft. An agent's or a socio's (step 14) is
+     * made for the person it acts for (`createdFor`), who alone sees it until
+     * they publish it (decision 9), and names what it came through (`via`).
+     * A socio adds one to a Space only where the person edits and the socio
+     * may use that Space in this chat; its definition is checked as the
+     * socio reads, so a source it can't reach is a problem.
+     */
+    async create(who: string | DataWriter, body: CreateDashboardBody): Promise<DashboardResponse> {
+        const writer = writerOf(who);
+        const reader = writerReader(writer);
+        const userId = writer.userId;
         const spaceId = body.spaceId ?? null;
-        if (spaceId !== null && !this.ports.spaces.editsSpace(userId, spaceId)) {
+        if (
+            spaceId !== null &&
+            !(this.ports.spaces.editsSpace(userId, spaceId) && this.reachesSpace(reader, spaceId))
+        ) {
             throw forbidden('You can add dashboards only to a Space you edit.');
         }
         const checked = checkDashboardDefinition(body.definition);
         if (!checked.ok) {
             throw invalid(checked.problems);
         }
-        const live = this.liveProblems(userId, checked.definition);
+        const live = this.liveProblems(reader, checked.definition);
         if (live.length) {
             throw invalid(live);
         }
@@ -371,7 +397,7 @@ export class Dashboards {
             id: `db_${randomBytes(12).toString('base64url')}`,
             ownerUserId: userId,
             spaceId,
-            createdFor: null,
+            createdFor: draftsOnly(writer) ? userId : null,
             title: checked.definition.title,
             definition: checked.definition,
             version: 1,
@@ -379,30 +405,44 @@ export class Dashboards {
             createdAt: at,
             updatedAt: at,
             updatedBy: userId,
+            updatedVia: writerVia(writer),
             publishedAt: null,
         };
         await this.ports.repo.insert(d);
-        return (await this.read(userId, d.id)).answer;
+        return (await this.read(reader, d.id)).answer;
     }
 
     /**
      * `PUT /dashboards/:id`: saves the definition while it is still at
      * `baseVersion`, else `409 dashboards.conflict` with the current one
-     * (no silent merge, no last write wins: decision 3).
+     * (no silent merge, no last write wins: decision 3). An agent or a
+     * socio changes drafts only (`403 dashboards.drafts_only`), and a draft
+     * published while it worked is not changed: that is a conflict.
      */
-    async update(userId: string, id: string, body: UpdateDashboardBody): Promise<DashboardResponse> {
-        const d = await this.editable(userId, id);
+    async update(who: string | DataWriter, id: string, body: UpdateDashboardBody): Promise<DashboardResponse> {
+        const writer = writerOf(who);
+        const reader = writerReader(writer);
+        const userId = writer.userId;
+        const agent = draftsOnly(writer);
+        const d = await this.editable(reader, id);
+        if (agent && d.status !== 'draft') {
+            throw new DashboardError(
+                'Agents change drafts only: this dashboard is published. Make a draft copy of it instead.',
+                403,
+                DASHBOARD_AGENT_CODES.draftsOnly,
+            );
+        }
         const conflict = async (current: StoredDashboard) =>
             new DashboardError(
                 'Someone saved this dashboard since you opened it. Keep yours, take theirs, or save yours as a new dashboard.',
                 409,
                 DASHBOARD_ROUTE_CODES.conflict,
-                { current: (await this.read(userId, current.id)).answer.dashboard },
+                { current: (await this.read(reader, current.id)).answer.dashboard },
             );
         if (d.version !== body.baseVersion) {
             throw await conflict(d);
         }
-        const problems = this.problems(userId, body.definition);
+        const problems = this.problems(reader, body.definition);
         if (problems.length) {
             throw invalid(problems);
         }
@@ -414,17 +454,19 @@ export class Dashboards {
                 definition: definition.definition,
                 updatedBy: userId,
                 updatedAt: this.now(),
+                updatedVia: writerVia(writer),
             },
             body.baseVersion,
+            { draftOnly: agent },
         );
         if (!saved) {
             const now = await this.ports.repo.get(id);
-            if (!now) {
+            if (!now || !this.sees(reader, now)) {
                 throw notFound();
             }
             throw await conflict(now);
         }
-        return (await this.read(userId, id)).answer;
+        return (await this.read(reader, id)).answer;
     }
 
     /** `POST /dashboards/:id/publish`: the person it is for makes a draft visible to the Space. */

@@ -57,6 +57,19 @@ export const DASHBOARD_ROUTE_CODES = {
 } as const;
 export type DashboardRouteCode = (typeof DASHBOARD_ROUTE_CODES)[keyof typeof DASHBOARD_ROUTE_CODES];
 
+/**
+ * The codes only an agent's or a socio's writes answer (step 14), never a
+ * route's: the routes write as the person, so the apps don't word them.
+ */
+export const DASHBOARD_AGENT_CODES = {
+    /**
+     * 403: an agent or a socio changes drafts only (decision 9): a published
+     * dashboard stays as it is; make a draft copy of it instead.
+     */
+    draftsOnly: 'dashboards.drafts_only',
+} as const;
+export type DashboardAgentCode = (typeof DASHBOARD_AGENT_CODES)[keyof typeof DASHBOARD_AGENT_CODES];
+
 /** A refused request: `error` in the reader's words, `code` from `DASHBOARD_ROUTE_CODES`. */
 export interface DashboardRefusal {
     error: string;
@@ -114,6 +127,8 @@ export interface DashboardSummary {
     status: DashboardStatus;
     /** The person an agent made the draft for, when it was. */
     createdFor?: string;
+    /** The agent or socio its last save came through, when one did (the person is `updatedBy`). */
+    updatedVia?: DashboardVia;
     /** Bumped by every save; an update names the version it started from. */
     version: number;
     updatedAt: number;
@@ -167,11 +182,21 @@ export interface DashboardValidation {
     problems: SpecProblem[];
 }
 
+/**
+ * The connected agent (its grant) or the socio a save came through, for
+ * the person it acted for: shown as "through <agent>".
+ */
+export interface DashboardVia {
+    kind: 'agent' | 'socio';
+    id: string;
+}
+
 export interface DashboardVersion {
     version: number;
     title: string;
     savedAt: number;
     savedBy: string;
+    via?: DashboardVia;
 }
 export interface DashboardVersionsResponse {
     schema: typeof DASHBOARDS_SCHEMA;

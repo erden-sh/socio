@@ -173,6 +173,39 @@ export interface DataSourceDescription extends Omit<DataSourceSummary, 'tables'>
 export const readerOf = (who: string | DataReader): DataReader =>
     typeof who === 'string' ? { kind: 'user', userId: who } : who;
 
+/**
+ * Who writes a definition, a dashboard or a view (CB-452, step 14): a
+ * person; a connected agent acting for one (`agent`, its grant); or one of
+ * their socios in a chat. An agent's or a socio's writes are drafts only
+ * the person sees (decision 9): a draft dashboard made for them, a
+ * personal view, or the person's draft of a shared view, never a shared
+ * save or a publish. Each names the agent or socio it came through (`via`).
+ */
+export type DataWriter =
+    | { kind: 'user'; userId: string; agent?: { grantId: string } }
+    | { kind: 'dot'; userId: string; dotId: string; threadId?: string };
+
+export const writerOf = (who: string | DataWriter): DataWriter =>
+    typeof who === 'string' ? { kind: 'user', userId: who } : who;
+
+/** A writer as it reads: the same person, agent or socio, with the same reach. */
+export const writerReader = (who: string | DataWriter): DataReader => {
+    const w = writerOf(who);
+    return w.kind === 'dot' ? w : { kind: 'user', userId: w.userId, ...(w.agent ? { agent: true as const } : {}) };
+};
+
+/** An agent or a socio, whose writes are drafts only (decision 9). */
+export const draftsOnly = (who: string | DataWriter) => {
+    const w = writerOf(who);
+    return w.kind === 'dot' || !!w.agent;
+};
+
+/** What a write came through, as stored: `agent:<grantId>`, `socio:<dotId>`, or null for the person's own. */
+export const writerVia = (who: string | DataWriter): string | null => {
+    const w = writerOf(who);
+    return w.kind === 'dot' ? `socio:${w.dotId}` : w.agent ? `agent:${w.agent.grantId}` : null;
+};
+
 // ── Rows ─────────────────────────────────────────────────────────────────
 
 /** Who deleted a row, when, and what it went with (CB-64). */

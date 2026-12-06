@@ -3,7 +3,7 @@ import { and, asc, desc, eq, inArray, isNull, or } from 'drizzle-orm';
 import type { SqliteData } from '@socio/data/open';
 import type { DashboardState } from '@socio/shared/dashboards/api';
 
-import type { DashboardRepository, StoredDashboard } from '../../domain/repositories.js';
+import { viaOf, type DashboardRepository, type StoredDashboard } from '../../domain/repositories.js';
 
 import { dashboards, dashboardState, dashboardVersions } from './schema.js';
 
@@ -21,6 +21,7 @@ const columns = {
     createdAt: d.createdAt,
     updatedAt: d.updatedAt,
     updatedBy: d.updatedBy,
+    updatedVia: d.updatedVia,
     publishedAt: d.publishedAt,
 };
 
@@ -70,6 +71,7 @@ export class SqliteDashboards implements DashboardRepository {
                     definition: dashboard.definition,
                     savedBy: dashboard.updatedBy,
                     savedAt: dashboard.updatedAt,
+                    savedVia: dashboard.updatedVia,
                 })
                 .run();
         });
@@ -77,15 +79,18 @@ export class SqliteDashboards implements DashboardRepository {
 
     save(
         id: string,
-        change: Pick<StoredDashboard, 'title' | 'definition' | 'updatedBy' | 'updatedAt'>,
+        change: Pick<StoredDashboard, 'title' | 'definition' | 'updatedBy' | 'updatedAt' | 'updatedVia'>,
         baseVersion: number,
+        { draftOnly = false }: { draftOnly?: boolean } = {},
     ) {
         return this.write('save dashboard', async () => {
             const version = baseVersion + 1;
             const { changes } = await this.db
                 .update(d)
                 .set({ ...change, version })
-                .where(and(live(id), eq(d.version, baseVersion)))
+                .where(
+                    and(live(id), eq(d.version, baseVersion), ...(draftOnly ? [eq(d.status, 'draft' as const)] : [])),
+                )
                 .run();
             if (Number(changes) === 0) {
                 return false;
@@ -99,6 +104,7 @@ export class SqliteDashboards implements DashboardRepository {
                     definition: change.definition,
                     savedBy: change.updatedBy,
                     savedAt: change.updatedAt,
+                    savedVia: change.updatedVia,
                 })
                 .run();
             return true;
@@ -109,7 +115,7 @@ export class SqliteDashboards implements DashboardRepository {
         return this.write('publish dashboard', async () => {
             const { changes } = await this.db
                 .update(d)
-                .set({ status: 'published', publishedAt: at, updatedAt: at, updatedBy: by })
+                .set({ status: 'published', publishedAt: at, updatedAt: at, updatedBy: by, updatedVia: null })
                 .where(and(live(id), eq(d.status, 'draft')))
                 .run();
             return Number(changes) > 0;
@@ -124,17 +130,22 @@ export class SqliteDashboards implements DashboardRepository {
     }
 
     async versions(id: string) {
-        return await this.db
+        const rows = await this.db
             .select({
                 version: dashboardVersions.version,
                 title: dashboardVersions.title,
                 savedAt: dashboardVersions.savedAt,
                 savedBy: dashboardVersions.savedBy,
+                savedVia: dashboardVersions.savedVia,
             })
             .from(dashboardVersions)
             .where(eq(dashboardVersions.dashboardId, id))
             .orderBy(desc(dashboardVersions.version))
             .all();
+        return rows.map(({ savedVia, ...row }) => {
+            const via = viaOf(savedVia);
+            return via ? { ...row, via } : row;
+        });
     }
 
     async state(id: string, userId: string) {
