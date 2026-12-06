@@ -112,6 +112,23 @@ try {
 }
 ```
 
+A whole dashboard is one component: `Dashboard` from
+`@socio/plugin-ui/blocks` runs a dashboard definition (the format the
+workspace's Dashboards page saves) through `queryHost` and draws it with
+the workspace's own blocks: tiles, charts, tables with row details,
+checks and text. It runs again when the definition or `params` change.
+
+```tsx
+import { Dashboard } from '@socio/plugin-ui/blocks';
+
+export function SalesPage({ channel }: { channel: string }) {
+    return <Dashboard definition={salesDashboard} params={{ channel }} />;
+}
+```
+
+Pass `run` (a `DashboardRunner`: `run` and `detail`) to run it some other
+way; the workspace runs its saved dashboards through its own routes.
+
 ## Page shell
 
 ```tsx

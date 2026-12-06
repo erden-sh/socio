@@ -348,6 +348,8 @@ The host keeps to the same rules as for every bridge message, and more:
 - Each frame keeps its own queries: ids are the frame's, never shared with another frame or another plugin. At most 8 run at once (`PLUGIN_QUERY_MAX_IN_FLIGHT`); one more is answered 429 `bridge.query_busy`, and an id already running 409 `bridge.query_duplicate_id`. When the frame goes (the person leaves the page, or the plugin sends `embed-refused`), its queries are canceled and nothing answers them.
 - A request that never reached the server is answered with status 0 and `bridge.query_failed`.
 
+A plugin page draws a whole dashboard with `Dashboard` from `@socio/plugin-ui/blocks` (step 15d): `<Dashboard definition={…} params={…} />` sends `{ "kind": "dashboard", … }` and each opened row's `{ "kind": "detail", … }` through `queryHost`, and draws the answer with the blocks the workspace's Dashboards page uses (`DashboardBlocks`, one implementation for both). A `run` prop (`DashboardRunner`) runs it some other way.
+
 `queryHost` resolves with `result` and rejects with a `PluginQueryError` (`status`, `code`, `message`). It refuses a body over the limit itself (`bridge.query_too_large`, nothing sent) and a query while 8 of its own are waiting (`bridge.query_busy`, nothing sent), stops waiting after `timeoutMs` (60 seconds by default; `bridge.query_timeout`), takes an `AbortSignal`, and rejects at once when the page isn't embedded. Its ids are unique per page.
 
 ## Who the plugin sees
