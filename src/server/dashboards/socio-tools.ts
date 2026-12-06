@@ -95,7 +95,8 @@ export function dashboardTools(reads: DataReads, turn: DotTurn): ToolDefinition[
                 id: id.describe('The dashboard id.'),
                 params: paramValues.optional().describe('Parameter values by name; defaults fill the rest.'),
             }),
-            execute: ({ id: dashboard, params }) => run(() => reads.previewDashboard(reader, dashboard, params)),
+            execute: ({ id: dashboard, params }) =>
+                run(() => reads.previewDashboard(reader, { id: dashboard }, params)),
         }),
     ];
 }

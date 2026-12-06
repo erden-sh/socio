@@ -10,7 +10,7 @@
  * `PREVIEW_BYTES` of JSON, long text cut first, then rows.
  */
 import { DataError } from '@socio/foundation/dataspace/data-error';
-import type { BlockAnswer, DashboardRunBody } from '@socio/shared/dashboards/api';
+import type { BlockAnswer, DashboardRunBody, DashboardRunResponse } from '@socio/shared/dashboards/api';
 import type { SpecColumn, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 
 import type { DataReader, DataSpecsShape } from '../dataspace/contract.js';
@@ -170,7 +170,9 @@ function finished<T extends object>(answer: T): T & { untrusted: string } {
 }
 
 /** A not-found or a refusal the agent can relay; anything else is the tool's generic failure. */
-async function guarded<T extends object>(work: () => T | Promise<T>): Promise<(T | Refusal) & { untrusted: string }> {
+export async function guarded<T extends object>(
+    work: () => T | Promise<T>,
+): Promise<(T | Refusal) & { untrusted: string }> {
     try {
         return finished<T | Refusal>(await work());
     } catch (error) {
@@ -189,6 +191,39 @@ async function guarded<T extends object>(work: () => T | Promise<T>): Promise<(T
         }
         throw error;
     }
+}
+
+/**
+ * A dashboard run as a preview summarizes it: each block's summary and
+ * each check, within `PREVIEW_BYTES` (the blocks' sample rows go first,
+ * then whole blocks). An unsaved definition's run has no version.
+ */
+function runSummary(run: Omit<DashboardRunResponse, 'version'> & { version?: number }) {
+    const blocks = Object.entries(run.blocks).map(([name, answer]) => ({ name, ...blockSummary(answer) }));
+    // A check keeps its compared measure's unit, as its figures need it.
+    const checks = run.checks.map(({ format, ...check }) =>
+        format?.currency ? { ...check, currency: format.currency, minorUnits: !!format.minorUnits } : check,
+    );
+    let cut = false;
+    const answer = () => ({
+        ...(run.version !== undefined ? { version: run.version } : {}),
+        params: run.params,
+        timeZone: run.timeZone,
+        blocks,
+        checks,
+        truncated: cut,
+        untrusted: DATA_UNTRUSTED,
+    });
+    for (const block of blocks) {
+        if ('sample' in block && size(answer()) > PREVIEW_BYTES) {
+            block.sample = [];
+            delete block.unverifiedRows;
+            delete block.partialRows;
+            cut = true;
+        }
+    }
+    cut = fit(blocks, answer) || cut;
+    return bounded(answer());
 }
 
 /** The seven read tools' work, for one reader at a time. */
@@ -234,36 +269,19 @@ export function dataReads({ specs, dashboards }: { specs: DataSpecsShape; dashbo
             }),
         validateDashboard: (reader: DataReader, definition: unknown) =>
             guarded(() => dashboards.validate(reader, definition)),
-        previewDashboard: (reader: DataReader, id: string, params?: DashboardRunBody['params']) =>
-            guarded(async () => {
-                const run = await dashboards.run(reader, id, params ? { params } : {});
-                const blocks = Object.entries(run.blocks).map(([name, answer]) => ({ name, ...blockSummary(answer) }));
-                // A check keeps its compared measure's unit, as its figures need it.
-                const checks = run.checks.map(({ format, ...check }) =>
-                    format?.currency ? { ...check, currency: format.currency, minorUnits: !!format.minorUnits } : check,
-                );
-                let cut = false;
-                const answer = () => ({
-                    version: run.version,
-                    params: run.params,
-                    timeZone: run.timeZone,
-                    blocks,
-                    checks,
-                    truncated: cut,
-                    untrusted: DATA_UNTRUSTED,
-                });
-                // Over the size: the blocks' sample rows go first, then whole blocks.
-                for (const block of blocks) {
-                    if ('sample' in block && size(answer()) > PREVIEW_BYTES) {
-                        block.sample = [];
-                        delete block.unverifiedRows;
-                        delete block.partialRows;
-                        cut = true;
-                    }
-                }
-                cut = fit(blocks, answer) || cut;
-                return bounded(answer());
-            }),
+        /** A saved dashboard by `id`, or an unsaved `definition` (step 14b), run and summarized. */
+        previewDashboard: (
+            reader: DataReader,
+            target: { id: string } | { definition: unknown },
+            params?: DashboardRunBody['params'],
+        ) =>
+            guarded(async () =>
+                runSummary(
+                    'id' in target
+                        ? await dashboards.run(reader, target.id, params ? { params } : {})
+                        : await dashboards.preview(reader, target.definition, params),
+                ),
+            ),
     };
 }
 

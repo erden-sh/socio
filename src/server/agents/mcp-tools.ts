@@ -39,7 +39,7 @@ import {
     READ_IMAGES_MAX,
     READ_IMAGES_MAX_BYTES,
 } from './board.js';
-import type { AgentDataReads, AgentDocsCatalog } from './contract.js';
+import type { AgentDataReads, AgentDataWrites, AgentDocsCatalog } from './contract.js';
 
 /** The scope each tool needs (CB-90); a grant lists only its own tools. */
 export const AGENT_TOOL_SCOPES = {
@@ -74,6 +74,12 @@ export const AGENT_TOOL_SCOPES = {
     read_dashboard: 'data:read',
     validate_dashboard: 'data:read',
     preview_dashboard: 'data:read',
+    // Views' list reads as the person: data:read, like the other reads (step 14b).
+    list_views: 'data:read',
+    create_dashboard: 'dashboards:write',
+    update_dashboard: 'dashboards:write',
+    create_view: 'dashboards:write',
+    update_view: 'dashboards:write',
 } as const satisfies Record<string, AgentScope>;
 export type AgentToolName = keyof typeof AGENT_TOOL_SCOPES;
 
@@ -226,6 +232,8 @@ export function agentMcpServer({
     origin,
     docs,
     data,
+    writes,
+    viewsOn = false,
     contribute,
 }: {
     workspace: AgentsWorkspace;
@@ -239,6 +247,10 @@ export function agentMcpServer({
     docs?: AgentDocsCatalog;
     /** The read-only data tools' work (`data:read`, CB-452); none without it. */
     data?: AgentDataReads;
+    /** The writing data tools' work (`dashboards:write`) and `list_views`, CB-452 step 14b; none without it. */
+    writes?: AgentDataWrites;
+    /** Whether the `dataset-views` flag is on for the person: the view tools are absent otherwise. */
+    viewsOn?: boolean;
     /**
      * Tools a plugin installed on this instance adds, after the built-in
      * ones. Absent when nothing is installed. The caller decides who may
@@ -859,6 +871,15 @@ export function agentMcpServer({
     if (data) {
         dataTools(tool, data, { kind: 'user', userId: person.id, agent: true });
     }
+    if (writes) {
+        dataWriteTools(
+            tool,
+            writes,
+            { kind: 'user', userId: person.id, agent: true },
+            { kind: 'user', userId: person.id, agent: { grantId: actor.grantId } },
+            viewsOn,
+        );
+    }
     contribute?.(server);
     return server;
 }
@@ -950,13 +971,131 @@ function dataTools(tool: ToolRegistrar, data: AgentDataReads, reader: Parameters
     tool(
         'preview_dashboard',
         {
-            description: `Run a saved dashboard as the person you act for and summarize each block (status, row count, totals, a few rows) and each check (pass, fail or unknown, with its figures). Not the rendered page. A block over data they can't read says no_access. ${DATA_UNTRUSTED_NOTE}`,
+            description: `Run a dashboard as the person you act for and summarize each block (status, row count, totals, a few rows) and each check (pass, fail or unknown, with its figures). Not the rendered page. Give a saved dashboard's id, or an unsaved definition to try before you save it: it is checked first (problems with JSON paths), run fresh, and saved nowhere. A block over data they can't read says no_access. ${DATA_UNTRUSTED_NOTE}`,
             inputSchema: {
-                id: sourceId.describe('The dashboard id.'),
+                id: sourceId.optional().describe('A saved dashboard’s id. Give this or definition.'),
+                definition: jsonObject
+                    .optional()
+                    .describe('An unsaved dashboard definition (schema 1). Give this or id.'),
                 params: paramValues.optional().describe('Parameter values by name; defaults fill the rest.'),
             },
             annotations: READ,
         },
-        ({ id, params }) => data.previewDashboard(reader, id, params),
+        ({ id, definition, params }) =>
+            (id === undefined) === (definition === undefined)
+                ? { outcome: 'error', message: 'Give either id or definition.' }
+                : data.previewDashboard(reader, id !== undefined ? { id } : { definition }, params),
+    );
+}
+
+const DRAFTS_ONLY_NOTE =
+    'What you make is a draft only the person you act for sees, until they publish it or save it for everyone: never publish or share it for them.';
+const tableName = z.string().trim().min(1).max(200);
+/** A view's definition as the tools take it: the server sets its dataset, table, id, version and visibility. */
+const viewDefinition = jsonObject.describe(
+    'The view: name, layout (table, list, board…), query (filter, sort), fields [{ field }], options. Its dataset, table, id, version and visibility are set for you.',
+);
+
+/**
+ * The data tools that write (`dashboards:write`, CB-452 step 14b), and
+ * `list_views` (`data:read`): drafts for the person, as the person,
+ * naming the agent (decision 9). The view tools only while the
+ * `dataset-views` flag is on for them.
+ */
+function dataWriteTools(
+    tool: ToolRegistrar,
+    writes: AgentDataWrites,
+    reader: Parameters<AgentDataWrites['listViews']>[0],
+    writer: Parameters<AgentDataWrites['createDashboard']>[0],
+    viewsOn: boolean,
+) {
+    tool(
+        'create_dashboard',
+        {
+            description: `Make a new dashboard from a definition (schema 1; check it first with validate_dashboard or preview_dashboard). ${DRAFTS_ONLY_NOTE} It reads as the person, and goes in one of their Spaces only if they edit it. ${DATA_UNTRUSTED_NOTE}`,
+            inputSchema: {
+                definition: jsonObject.describe('A dashboard definition (schema 1).'),
+                space: sourceId.optional().describe('A Space id the person edits; omit for their own dashboards.'),
+            },
+            annotations: WRITE,
+        },
+        ({ definition, space }) => writes.createDashboard(writer, { definition, ...(space ? { space } : {}) }),
+    );
+    tool(
+        'update_dashboard',
+        {
+            description: `Change a draft dashboard: send the whole new definition, or a JSON Patch (RFC 6902: add, remove, replace, move, copy, test) to the definition at baseVersion. Only drafts change: for a published dashboard, make a draft copy with create_dashboard. If someone saved since baseVersion, it answers a conflict with the version now: read it again. ${DRAFTS_ONLY_NOTE} ${DATA_UNTRUSTED_NOTE}`,
+            inputSchema: {
+                id: sourceId.describe('The dashboard id.'),
+                baseVersion: z.number().int().min(1).describe('The version you read (read_dashboard).'),
+                definition: jsonObject.optional().describe('The whole new definition. Give this or patch.'),
+                patch: z
+                    .array(jsonObject)
+                    .min(1)
+                    .max(500)
+                    .optional()
+                    .describe('JSON Patch operations on the definition, applied all or none. Give this or definition.'),
+            },
+            annotations: WRITE,
+        },
+        ({ id, baseVersion, definition, patch }) =>
+            writes.updateDashboard(writer, id, {
+                baseVersion,
+                ...(definition !== undefined ? { definition } : {}),
+                ...(patch !== undefined ? { patch } : {}),
+            }),
+    );
+    if (!viewsOn) {
+        return;
+    }
+    tool(
+        'list_views',
+        {
+            description: `List one table's views the person you act for can see: id, name, layout, visibility (personal or dataset) and version, and draftUpdatedAt when they have a draft of it. ${DATA_UNTRUSTED_NOTE}`,
+            inputSchema: {
+                source: sourceId.describe('The dataset id from list_data_sources.'),
+                table: tableName.describe('The table name.'),
+            },
+            annotations: READ,
+        },
+        ({ source, table }) => writes.listViews(reader, source, table),
+    );
+    tool(
+        'create_view',
+        {
+            description: `Make a personal view of a table for the person you act for: only they see it. ${DRAFTS_ONLY_NOTE} ${DATA_UNTRUSTED_NOTE}`,
+            inputSchema: {
+                source: sourceId.describe('The dataset id.'),
+                table: tableName.describe('The table name.'),
+                definition: viewDefinition,
+            },
+            annotations: WRITE,
+        },
+        ({ source, table, definition }) => writes.createView(writer, source, table, { definition }),
+    );
+    tool(
+        'update_view',
+        {
+            description: `Change a view at baseVersion. The person's own personal view is saved. A view shared with the dataset (or the default view) changes only as the person's draft of it, which they save for everyone; if they already have a draft, send its draftUpdatedAt (list_views) to replace it, or it answers draft_exists. ${DRAFTS_ONLY_NOTE} ${DATA_UNTRUSTED_NOTE}`,
+            inputSchema: {
+                source: sourceId.describe('The dataset id.'),
+                table: tableName.describe('The table name.'),
+                view: z.string().min(1).max(64).describe('The view id from list_views.'),
+                baseVersion: z.number().int().min(0).describe('The view’s version from list_views.'),
+                definition: viewDefinition,
+                draftUpdatedAt: z
+                    .number()
+                    .int()
+                    .optional()
+                    .describe('The person’s draft’s draftUpdatedAt, to replace that draft.'),
+            },
+            annotations: WRITE,
+        },
+        ({ source, table, view, baseVersion, definition, draftUpdatedAt }) =>
+            writes.updateView(writer, source, table, view, {
+                definition,
+                baseVersion,
+                ...(draftUpdatedAt !== undefined ? { draftUpdatedAt } : {}),
+            }),
     );
 }

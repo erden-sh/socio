@@ -17,7 +17,7 @@ import { SERVICE_KEY_PREFIX, type ServiceAccountsShape } from '../service-accoun
 
 import { agentByline } from './actor.js';
 import type { AgentsWorkspace } from './board.js';
-import type { AgentDataReads, AgentDocsCatalog, AgentTokenResolver } from './contract.js';
+import type { AgentDataReads, AgentDataWrites, AgentDocsCatalog, AgentTokenResolver } from './contract.js';
 import { AGENT_TOOL_SCOPES, agentMcpServer } from './mcp-tools.js';
 
 // One definition of the endpoint and its resource URL, shared with the
@@ -99,6 +99,8 @@ export interface AgentMcpSources {
     readonly flags?: Pick<FlagsShape, 'enabled'>;
     /** The read-only data tools' work (`data:read`); those tools are absent without it. */
     readonly data?: AgentDataReads;
+    /** The writing data tools' work (`dashboards:write`) and `list_views`; those tools are absent without it. */
+    readonly writes?: AgentDataWrites;
 }
 
 /**
@@ -236,6 +238,8 @@ export function mcpRoutes(platform: AgentMcpSources, origins?: string[]) {
                 origin,
                 docs: platform.docs,
                 ...(platform.data ? { data: platform.data } : {}),
+                ...(platform.writes ? { writes: platform.writes } : {}),
+                viewsOn: !!platform.flags?.enabled('dataset-views', person.id),
                 contribute: (mcp) =>
                     platform.plugins.contributeMcp(
                         mcp,
