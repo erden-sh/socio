@@ -22,6 +22,7 @@
         "action-changed": "Changes its socio action {{action}} from {{from}} to {{tier}}",
         "always-ask-dropped": "No longer shows the person’s card on every socio access request",
         "bridge-routes": "Gets deep links: its own pages get workspace addresses",
+        "bridge-query": "Its page can read workspace data as the person viewing it",
         "secret_required": "Asks for a new required secret {{name}}",
         "secret_optional": "Asks for a new optional secret {{name}}",
         "service-secret": "Gets the runtime secret {{name}} mounted into its service",

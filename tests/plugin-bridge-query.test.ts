@@ -1,7 +1,9 @@
 import { expect, it } from 'vitest';
 
+import { pluginUpdateAdditionLabel, pluginUpdateDiff } from '../packages/shared/src/plugins/plugin-update.js';
 import {
     PLUGIN_QUERY_MAX_BYTES,
+    type PluginManifest,
     parseHostToPlugin,
     parsePluginToHost,
 } from '../packages/shared/src/plugins/plugins.js';
@@ -55,4 +57,23 @@ it('takes the host’s result and error with exactly their keys', () => {
     expect(parseHostToPlugin({ ...error, status: '429' })).toBeUndefined();
     const { code: _code, ...noCode } = error;
     expect(parseHostToPlugin(noCode)).toBeUndefined();
+});
+
+it('flags an update that adds bridge.query for the admin to acknowledge', () => {
+    const base = {
+        id: 'charts',
+        name: 'Charts',
+        version: '1.0.0',
+        description: 'Charts.',
+        display: 'embed',
+    } as unknown as PluginManifest;
+    const next = { ...base, version: '2.0.0', bridge: { query: true } } as PluginManifest;
+    const additions = (from: PluginManifest, to: PluginManifest) => pluginUpdateDiff(from, to, {}).additions;
+    expect(additions(base, next)).toEqual([{ key: 'bridge.query', kind: 'bridge-query' }]);
+    expect(pluginUpdateAdditionLabel(additions(base, next)[0]!)).toBe(
+        'Its page can read workspace data as the person viewing it',
+    );
+    // Already declared, or dropped: nothing to acknowledge.
+    expect(additions({ ...base, bridge: { query: true } } as PluginManifest, next)).toEqual([]);
+    expect(additions(next, base)).toEqual([]);
 });

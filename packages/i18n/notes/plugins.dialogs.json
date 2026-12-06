@@ -19,6 +19,7 @@
     "additions.action-changed": "One addition: an action's access level changes. {{action}}, {{from}} and {{tier}} are technical names.",
     "additions.always-ask-dropped": "One addition: a socio's access request no longer always shows the person's approval card.",
     "additions.bridge-routes": "One addition: the plugin's own pages get addresses in the workspace (deep links).",
+    "additions.bridge-query": "One addition: the plugin's page, shown inside the workspace, may read workspace data with the access of the person looking at it.",
     "additions.secret": "One addition: it asks for a new secret, required or optional. {{name}} is the secret's technical name.",
     "additions.service-secret": "One addition: a secret given to its service at runtime. {{name}} is the secret's technical name.",
     "additions.dataset": "One addition: a new dataset need, to read or to read and write. {{name}} is the need's technical name.",
