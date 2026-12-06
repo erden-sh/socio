@@ -33,8 +33,6 @@ export const DATA_UNTRUSTED =
 type Refusal = { outcome: 'not_found' | 'error'; message: string; problems?: unknown };
 
 const size = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
-/** What the untrusted note adds to an answer that doesn't carry it yet. */
-const UNTRUSTED_BYTES = size({ untrusted: DATA_UNTRUSTED }) - 2;
 
 /** A cell for a preview: long text cut, with an ellipsis. */
 function cell(value: unknown) {
@@ -79,10 +77,11 @@ function previewOf(result: SpecResult) {
 /**
  * The last guard of a preview's size: one whose columns and figures alone
  * are over `PREVIEW_BYTES`, with every row already gone, answers a refusal
- * instead, so no preview is ever larger.
+ * instead, so no preview is ever larger. Its callers' answers already
+ * carry the untrusted note, so this is the whole answer's size.
  */
 function bounded<T extends object>(answer: T): T | Refusal {
-    return size(answer) > PREVIEW_BYTES - UNTRUSTED_BYTES
+    return size(answer) > PREVIEW_BYTES
         ? {
               outcome: 'error',
               message:

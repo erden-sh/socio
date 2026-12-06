@@ -209,6 +209,29 @@ it('caps a query preview at its rows and its size, cutting long text first', asy
     expect(narrow.value.truncated).toBe(true);
 });
 
+it('keeps a preview that fits just under the size cap whole', async () => {
+    const f = await fixture();
+    const columns = [
+        { name: 'id', type: 'INTEGER' as const, primaryKey: true },
+        { name: 'a', type: 'TEXT' as const },
+        { name: 'b', type: 'TEXT' as const },
+    ];
+    const rows = (length: number) =>
+        Array.from({ length: PREVIEW_ROWS }, (_, i) => ({ id: i + 1, a: 'a'.repeat(length), b: 'b'.repeat(length) }));
+    const spec = (dataset: string) => ({ spec: { source: { dataset, table: 'payments' } } });
+    // Measure one, then make one whose whole answer lands just under the cap.
+    const sample = await f.call('preview_query', spec(await f.dataset('alice', 'Sample', rows(300), columns)));
+    const base = Buffer.byteLength(JSON.stringify(sample.value));
+    const perChar = 2 * PREVIEW_ROWS;
+    const length = 300 + Math.floor((PREVIEW_BYTES - 60 - base) / perChar);
+    expect(length).toBeLessThanOrEqual(PREVIEW_TEXT);
+    const near = await f.call('preview_query', spec(await f.dataset('alice', 'Near', rows(length), columns)));
+    const bytes = Buffer.byteLength(JSON.stringify(near.value));
+    expect(bytes).toBeGreaterThan(PREVIEW_BYTES - 200);
+    expect(bytes).toBeLessThanOrEqual(PREVIEW_BYTES);
+    expect(near.value).toMatchObject({ rowsShown: PREVIEW_ROWS, truncated: false });
+});
+
 it('refuses a preview whose columns and figures alone are over the size cap', async () => {
     const f = await fixture();
     const wide = await f.dataset(
