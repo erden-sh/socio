@@ -3,7 +3,6 @@ import type { StaticScreenProps } from '@react-navigation/native';
 import * as Clipboard from 'expo-clipboard';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Alert, Platform, Pressable, ScrollView, View } from 'react-native';
-import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 
 import type { IssueDetail } from '@socio/shared/issues/issue-types';
 
@@ -68,6 +67,7 @@ import {
 } from '../ui';
 import { cx } from '../ui/cx';
 import { EmptyState, useWayBack } from '../ui/empty-state';
+import { KeyboardAvoidingScreen } from '../ui/keyboard-avoiding';
 import { KeyboardFooter } from '../ui/keyboard-footer';
 import { Squircle, SquircleImage } from '../ui/squircle';
 
@@ -183,7 +183,9 @@ function Detail({ issueKey: key }: { issueKey: string }) {
         );
     }
     return (
-        <KeyboardAvoidingView behavior="padding" automaticOffset style={{ flex: 1 }}>
+        // Lifted by the keyboard from where the page is as each keyboard comes (ui/keyboard-avoiding.tsx):
+        // an issue in the phone's copy lays out before its pushed screen is on screen.
+        <KeyboardAvoidingScreen>
             {/* Reminders' detail: an inset grouped page, its fields and links in groups. */}
             <GroupedRoot testID="issue-screen">
                 <ScrollView
@@ -236,7 +238,7 @@ function Detail({ issueKey: key }: { issueKey: string }) {
                 </ScrollView>
                 <CommentBox issueKey={key} detail={item.value} />
             </GroupedRoot>
-        </KeyboardAvoidingView>
+        </KeyboardAvoidingScreen>
     );
 }
 
@@ -1005,7 +1007,7 @@ function CommentBox({ issueKey: key, detail }: { issueKey: string; detail: Issue
             })
             .finally(() => setBusy(false));
     };
-    // The KeyboardAvoidingView lifts the page by the keyboard's height: the footer gives the bottom
+    // The KeyboardAvoidingScreen lifts the page by the keyboard's height: the footer gives the bottom
     // safe area (in a tab on Android, the tab bar's too) up as the keyboard comes, so the box sits on it.
     return (
         <KeyboardFooter testID="issue-composer-footer">

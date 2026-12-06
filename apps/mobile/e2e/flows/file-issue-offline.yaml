@@ -24,6 +24,13 @@ name: file-issue-offline
 - tapOn:
     id: file-issue-title
 - inputText: 'FI: Filed while the server was away'
+# The title as typed, before anything else: a keyboard that corrects words (an emulator's Gboard once
+# made it "FI: Field while…") fails here, not at the relaunch's check minutes later.
+- extendedWaitUntil:
+    visible:
+      id: file-issue-title
+      text: 'FI: Filed while the server was away'
+    timeout: 20000
 # Only after typing: on Android, hideKeyboard with no keyboard up presses Back.
 - hideKeyboard
 - scrollUntilVisible:
