@@ -1,7 +1,6 @@
 import { StackActions, useNavigation, usePreventRemove } from '@react-navigation/native';
 import { useRef, useState, useSyncExternalStore } from 'react';
 import { Platform, Pressable, ScrollView, type TextInputInstance, View } from 'react-native';
-import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { MODULE_IDS } from '@socio/shared/modules';
@@ -34,6 +33,7 @@ import {
 import { shellQuery, shellRows } from '../shell/queries';
 import { Button, Field, AppSymbol, keyboardScroll, Text, ToneTile } from '../ui';
 import { cx } from '../ui/cx';
+import { KeyboardAvoidingScreen } from '../ui/keyboard-avoiding';
 
 import { useActionMenu } from './action-menu';
 import { MODULE_ICONS } from './module-icons';
@@ -133,7 +133,7 @@ function NewSpace() {
                     />
                 </View>
             </View>
-            <KeyboardAvoidingView behavior="padding" automaticOffset style={{ flex: 1 }}>
+            <KeyboardAvoidingScreen>
                 <ScrollView
                     className="flex-1"
                     contentContainerClassName="gap-5 p-4"
@@ -222,7 +222,7 @@ function NewSpace() {
                         })}
                     </View>
                 </ScrollView>
-            </KeyboardAvoidingView>
+            </KeyboardAvoidingScreen>
         </View>
     );
 }

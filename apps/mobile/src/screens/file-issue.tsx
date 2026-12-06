@@ -2,7 +2,6 @@ import { StackActions, type StaticScreenProps, useNavigation, usePreventRemove }
 import { TextInputWrapper } from 'expo-paste-input';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, type TextInputInstance, View } from 'react-native';
-import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { MODULE_IDS } from '@socio/shared/modules';
@@ -58,6 +57,7 @@ import {
 import { highestIssue, ISSUE_DRAFT, IssueDraftError, type IssueFields } from '../sync/issue-create';
 import { Button, Field, keyboardScroll, Text, ToneTile } from '../ui';
 import { cx } from '../ui/cx';
+import { KeyboardAvoidingScreen } from '../ui/keyboard-avoiding';
 
 import { useActionMenu } from './action-menu';
 import { AttachMenu, AttachmentTray, type Tray, useCarriedFiles, useTray } from './attachments';
@@ -392,7 +392,7 @@ function Form(props: {
                     />
                 </View>
             </View>
-            <KeyboardAvoidingView behavior="padding" automaticOffset style={{ flex: 1 }}>
+            <KeyboardAvoidingScreen>
                 <ScrollView
                     className="flex-1"
                     contentContainerClassName="gap-5 p-4"
@@ -471,7 +471,7 @@ function Form(props: {
                     ) : null}
                     {props.children}
                 </ScrollView>
-            </KeyboardAvoidingView>
+            </KeyboardAvoidingScreen>
         </View>
     );
 }

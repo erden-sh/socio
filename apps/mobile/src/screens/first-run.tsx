@@ -1,12 +1,7 @@
 import { StackActions, useNavigation } from '@react-navigation/native';
 import { Fragment, type ReactNode, useState } from 'react';
 import { Platform, Pressable, View } from 'react-native';
-import {
-    KeyboardAvoidingView,
-    KeyboardController,
-    useKeyboardState,
-    useReanimatedKeyboardAnimation,
-} from 'react-native-keyboard-controller';
+import { KeyboardController, useKeyboardState, useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
 import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 import { type Edge, useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -38,6 +33,7 @@ import { newChatDraft } from '../sync/chat-drafts';
 import { enqueueNewChat, newestChat } from '../sync/new-chat';
 import { Banner, AppSymbol, Screen, Text } from '../ui';
 import { cx } from '../ui/cx';
+import { KeyboardAvoidingScreen } from '../ui/keyboard-avoiding';
 import { keyboardFooterInset } from '../ui/keyboard-scroll';
 
 import { useTray } from './attachments';
@@ -55,7 +51,7 @@ import { TAB_EDGES } from './tab-edges';
 // draws `<FirstRun>` while its view isn't null, with its header actions (the
 // workspace button, which opens the drawer, leads; the account button ends)
 // and anything under it. It sits in a tab, so the tab bar keeps the bottom
-// safe area clear (tab-edges.ts); a keyboard-controller KeyboardAvoidingView
+// safe area clear (tab-edges.ts); a KeyboardAvoidingScreen (ui/keyboard-avoiding.tsx)
 // keeps the composer above the keyboard. New chat, a page with the bottom
 // edge, pins its composer under the scrolling part instead (CB-466): in it,
 // with the bottom safe area kept while the keyboard was up, the composer was
@@ -212,8 +208,9 @@ export function FirstRun(props: {
     );
     return (
         // The composer rides above the keyboard (it once stayed under it on Android). The view finds
-        // its own place on screen, so a tab bar under it (Home's) counts.
-        <KeyboardAvoidingView behavior="padding" automaticOffset style={{ flex: 1 }}>
+        // its own place on screen, so a tab bar under it (Home's) counts, and finds it again as each
+        // keyboard comes, as every screen that lifts itself does (ui/keyboard-avoiding.tsx).
+        <KeyboardAvoidingScreen>
             {pinned ? (
                 <View className="flex-1 bg-screen" collapsable={false}>
                     {content}
@@ -224,7 +221,7 @@ export function FirstRun(props: {
             ) : (
                 content
             )}
-        </KeyboardAvoidingView>
+        </KeyboardAvoidingScreen>
     );
 }
 

@@ -12,9 +12,21 @@ import { keyboardOffsetInWindow } from './keyboard-scroll';
  * and lifts by the header's height too little (180 px at 420 dpi). Nothing lays the view out again, so
  * it kept that: an issue's comment box, which sits right on the keyboard (KeyboardFooter), stayed under
  * it. `keyboardWillShow` comes before the lift's first frame, and a place that hasn't changed changes
- * nothing.
+ * nothing. Every screen that lifts itself for the keyboard uses it (an issue, New chat and the first
+ * run, File an issue, New room, New Space, the page editors), so none reads its place only once: File
+ * an issue and New room, ready on their first frame too, read 0 for their sheet's own bar, and their
+ * forms ended 231 px (420 dpi) under the keyboard.
  */
-export function KeyboardAvoidingScreen({ children, testID }: { children: ReactNode; testID?: string }) {
+export function KeyboardAvoidingScreen({
+    children,
+    extraOffset = 0,
+    testID,
+}: {
+    children: ReactNode;
+    /** Room kept above the keyboard on top of the view's place (the page editor's toolbar, which rides on it). */
+    extraOffset?: number;
+    testID?: string;
+}) {
     const ref = useRef<View>(null);
     const layoutY = useRef(0);
     const [offset, setOffset] = useState(0);
@@ -42,7 +54,7 @@ export function KeyboardAvoidingScreen({ children, testID }: { children: ReactNo
         <KeyboardAvoidingView
             ref={ref}
             behavior="padding"
-            keyboardVerticalOffset={offset}
+            keyboardVerticalOffset={offset + extraOffset}
             onLayout={onLayout}
             style={{ flex: 1 }}
             testID={testID}

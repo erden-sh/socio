@@ -5,7 +5,18 @@ build's "What to Test" in TestFlight (AGENTS.md, Versions). An entry is `## <ver
 <YYYY-MM-DD>)`, or `(build pending)` until it is uploaded, then a short **What to test** list in plain
 words, grouped by screen.
 
-## 0.2.13 (build pending)
+## 0.2.14 (build pending)
+
+New issue and New room make room for the whole keyboard on Android.
+
+**What to test**
+
+New issue and New room (Android)
+
+- Open the Board, tap New issue, cancel, and tap New issue again. Tap Title, then Description, and type a few lines: what you type stays above the keyboard. In 0.2.13 the form made room for less than the keyboard's height when it opened this way.
+- Do the same in New room (Home, Rooms) with Name: it stays above the keyboard.
+
+## 0.2.13 (build 4634, 2026-12-06)
 
 The workspace switcher at the top left of every tab, and the issue comment box above the keyboard on Android.
 
