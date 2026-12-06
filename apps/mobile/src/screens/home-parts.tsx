@@ -184,7 +184,8 @@ export function WorkspaceBarButton({
             accessibilityLabel={say(workspacesLabel(name))}
             accessibilityHint={say(WORKSPACES_HINT)}
             onPress={drawer?.open}
-            className="min-h-11 flex-row items-center gap-2 active:opacity-70"
+            // The `logo` form keeps Material's 16 dp between a bar's navigation item and its title.
+            className={cx('min-h-11 flex-row items-center gap-2 active:opacity-70', form === 'logo' && 'pr-4')}
             style={{ maxWidth: workspaceSelectorMaxWidth(width, { endItems, inlineTitle }) }}
         >
             <WorkspaceLogo path={logo} size={32} />

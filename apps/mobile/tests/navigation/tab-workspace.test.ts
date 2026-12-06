@@ -76,6 +76,8 @@ describe('the workspace selector on the tab roots', () => {
         expect(bar).toContain('accessibilityHint={say(WORKSPACES_HINT)}');
         expect(bar).toContain('onPress={drawer?.open}');
         expect(bar).toContain("testID = 'open-workspaces',");
+        // Android's logo form keeps Material's gap before the title that follows it.
+        expect(bar).toContain("form === 'logo' && 'pr-4'");
         // The name truncates rather than pushing the end items.
         expect(bar).toMatch(/<Text\s+variant="headline"\s+numberOfLines=\{1\}\s+className="shrink"/);
         expect(src('screens/chats.tsx')).toContain(
