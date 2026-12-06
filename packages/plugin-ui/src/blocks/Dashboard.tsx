@@ -107,7 +107,7 @@ export function Dashboard({ definition, params, run, blockErrorText }: Dashboard
                 // default: figures for other settings than the page asked for are
                 // never shown under them.
                 const refused = Object.entries(current.params ?? {}).flatMap(([name, value]) =>
-                    JSON.stringify(next.params[name]) === JSON.stringify(value) ? [] : [name],
+                    sameValue(next.params[name], value) ? [] : [name],
                 );
                 if (refused.length) {
                     setFailed({ asked, message: t('dashboards:page.settings-refused', { names: refused.join(', ') }) });
@@ -176,6 +176,31 @@ export function Dashboard({ definition, params, run, blockErrorText }: Dashboard
                 {...(blockErrorText ? { blockErrorText } : {})}
             />
         </>
+    );
+}
+
+/**
+ * Whether two parameter values are the same, whatever their keys' order:
+ * the server writes a window's object in its own order.
+ */
+export function sameValue(a: unknown, b: unknown): boolean {
+    if (a === b) {
+        return true;
+    }
+    if (Array.isArray(a) || Array.isArray(b)) {
+        return (
+            Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((item, i) => sameValue(item, b[i]))
+        );
+    }
+    if (!a || !b || typeof a !== 'object' || typeof b !== 'object') {
+        return false;
+    }
+    const left = a as Record<string, unknown>;
+    const right = b as Record<string, unknown>;
+    const keys = Object.keys(left);
+    return (
+        keys.length === Object.keys(right).length &&
+        keys.every((key) => Object.hasOwn(right, key) && sameValue(left[key], right[key]))
     );
 }
 

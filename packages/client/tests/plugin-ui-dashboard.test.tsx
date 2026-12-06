@@ -7,6 +7,8 @@ import { Dashboard, type DashboardRunner } from '@socio/plugin-ui/blocks';
 import { salesDashboard, salesRun } from '@socio/shared/dashboards/definition-fixtures';
 import { westByCategory } from '@socio/shared/dashboards/fixtures';
 
+import { sameValue } from '../../plugin-ui/src/blocks/Dashboard';
+
 // `Dashboard` (CB-452, step 15d): the workspace's dashboard blocks, run
 // by a plugin page through `queryHost` by default, or by any `run`.
 
@@ -127,6 +129,22 @@ it('never draws figures for other settings than the page asked for', async () =>
     await until(() => !!slot('dashboard-failed'), 'the refusal');
     expect(slot('dashboard-failed')!.textContent).toContain('This dashboard doesn’t take these settings: channel.');
     expect(block('by_region')!.textContent).not.toContain('West');
+});
+
+it('takes a window the server writes in its own key order as the one asked for', async () => {
+    const period = { last_n: { unit: 'month' as const, count: 3 } };
+    render(<Dashboard definition={salesDashboard} params={{ period }} />);
+    await until(() => posted.length === 1, 'the run');
+    const { version: _version, ...inline } = salesRun;
+    answer(posted[0]!.id, {
+        result: { ...inline, params: { ...inline.params, period: { last_n: { count: 3, unit: 'month' } } } },
+    });
+    await until(() => block('by_region')!.textContent!.includes('West'), 'the table');
+    expect(slot('dashboard-failed')).toBeNull();
+    expect(sameValue({ a: [1, { b: 2, c: 3 }] }, { a: [1, { c: 3, b: 2 }] })).toBe(true);
+    expect(sameValue({ a: 1 }, { a: 1, b: 2 })).toBe(false);
+    expect(sameValue(['a', 'b'], ['b', 'a'])).toBe(false);
+    expect(sameValue(null, {})).toBe(false);
 });
 
 it('says a failed run once above a layout of text alone, with a retry', async () => {
