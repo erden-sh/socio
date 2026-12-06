@@ -31,11 +31,16 @@ describe('the session states’ words', () => {
             body: says('You were signed out. Everything on this phone is kept until you sign in again.'),
             wipeAt: null,
         });
-        // The erase date is said in the phone's zone: 09:00 UTC is January 1 from UTC−9 to UTC+14.
+        // The erase date is said in the phone's zone, as en-US's toLocaleDateString said it before.
+        const date = new Date(T0 + 60 * 86_400_000).toLocaleDateString('en-US', {
+            month: 'long',
+            day: 'numeric',
+            year: 'numeric',
+        });
         const leased = lockCopy({ ...row, leaseLockedAt: T0 + LEASE_LOCK_MS });
         expect(leased).toEqual({
             title: says('Sign in to see Acme'),
-            body: says('Sign in by January 1, 2027 or this phone’s copy is erased.'),
+            body: says(`Sign in by ${date} or this phone’s copy is erased.`),
             wipeAt: T0 + 60 * 86_400_000,
         });
         expect(leased.body).toEqual({ key: 'app.shell:lock.erase-by', values: { date: T0 + 60 * 86_400_000 } });

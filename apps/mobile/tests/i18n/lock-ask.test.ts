@@ -53,6 +53,10 @@ const row = {
     lastContact: T0,
     leaseLockedAt: null,
 };
+/** A day as en-US's `toLocaleDateString` said the lock's date before, in the phone's zone. */
+const englishDate = (ms: number) =>
+    new Date(ms).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+
 const ended = lockCopy(row);
 const leased = lockCopy({ ...row, leaseLockedAt: T0 + LEASE_LOCK_MS });
 const unnamed = lockCopy({ ...row, name: ' ' });
@@ -99,8 +103,8 @@ describe('the English the screens said before', () => {
         expect(say(en, ended.body)).toBe(
             'You were signed out. Everything on this phone is kept until you sign in again.',
         );
-        // 09:00 UTC is January 1 in any zone from UTC−9 to UTC+14.
-        expect(say(en, leased.body)).toBe('Sign in by January 1, 2027 or this phone’s copy is erased.');
+        // The erase date is said in the phone's zone (January 1, 2027 in UTC; December 31 in Honolulu).
+        expect(say(en, leased.body)).toBe(`Sign in by ${englishDate(WIPE_AT)} or this phone’s copy is erased.`);
         expect(say(en, SIGN_IN_LINE)).toBe('Sign in');
     });
 
