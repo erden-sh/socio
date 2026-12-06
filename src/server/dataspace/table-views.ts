@@ -108,6 +108,15 @@ import {
 import { canonicalJson } from '@socio/shared/jcs';
 import { csvRow } from '@socio/shared/text/csv';
 
+import {
+    draftsOnly,
+    readerOf,
+    writerOf,
+    writerReader,
+    writerVia,
+    type DataReader,
+    type DataWriter,
+} from './contract.js';
 import type { StoredDraft, StoredView, ViewRepository } from './domain/repositories.js';
 import { checkSpec, specFields } from './query-spec/check.js';
 import { compileSpec, type AfterValue, type SqlParam } from './query-spec/compile.js';
@@ -153,6 +162,11 @@ export interface TableViewSources {
     aggregate(userId: string, spec: QuerySpec, timeZone: string, at: number): Promise<SpecResult>;
     /** The workspace's people, deactivated ones too. */
     people(): ReadonlyArray<{ id: string; name: string; active: boolean }>;
+    /**
+     * A socio's reach into a dataset (step 14): its scratch dataset or a
+     * grant, else the data space's 404. Without it a socio reaches nothing.
+     */
+    socioReach?(socio: Extract<DataReader, { kind: 'dot' }>, datasetId: string): void;
     audit(
         userId: string,
         datasetId: string,
@@ -213,6 +227,14 @@ const under = (prefix: string, problems: SpecProblem[]) =>
     problems.map((p) => ({ ...p, path: `${prefix}${p.path.slice(1)}` }));
 
 const notFound = () => new DataError('View not found.', 404, 'dataspace.view_not_found');
+const datasetNotFound = () => new DataError('Dataset not found.', 404, 'dataspace.dataset_not_found');
+/** An agent's or a socio's shared save (decision 9): it saves for the person only. */
+const draftsOnlyRefusal = () =>
+    new DataError(
+        'Agents save views only for the person they act for: make a personal view, or change the person’s draft of this view.',
+        403,
+        'dataspace.view_drafts_only',
+    );
 
 /** The layouts this server reads rows for and saves (`ViewListResponse.layouts`): every one of schema 1. */
 const SERVED_LAYOUTS: readonly string[] = VIEW_LAYOUTS;
@@ -499,9 +521,36 @@ export class TableViews {
         this.now = sources.now ?? Date.now;
     }
 
+    /**
+     * The table as a reader opens it: a person's through the data space; a
+     * socio's only within its reach too (its scratch dataset or a grant),
+     * and never an analytical table, as its specs read (step 13).
+     */
+    private tableFor(who: string | DataReader, datasetId: string, table: string): ViewTable {
+        const reader = readerOf(who);
+        if (reader.kind === 'dot') {
+            if (!this.sources.socioReach) {
+                throw datasetNotFound();
+            }
+            this.sources.socioReach(reader, datasetId);
+        }
+        const t = this.sources.table(reader.userId, datasetId, table);
+        if (reader.kind === 'dot' && t.table.kind === 'analytical') {
+            throw notFound();
+        }
+        return t;
+    }
+
+    /** The audit's detail for a write: what it came through, when an agent or a socio made it. */
+    private through(who: string | DataWriter, detail?: string) {
+        const via = writerVia(who);
+        return via ? [detail, `through ${via}`].filter(Boolean).join('; ') : detail;
+    }
+
     /** `GET …/views`: the table's fields, the person's rights and the views they can see. */
-    list(userId: string, datasetId: string, table: string, schema: unknown): ViewListResponse {
-        const t = this.sources.table(userId, datasetId, table);
+    list(who: string | DataReader, datasetId: string, table: string, schema: unknown): ViewListResponse {
+        const userId = readerOf(who).userId;
+        const t = this.tableFor(who, datasetId, table);
         const drafts = new Set(this.repo.draftsOf(t.dataset.id, t.table.name, userId).map((d) => d.viewId));
         const summary = (view: ViewDefinition): ViewSummary => ({
             id: view.id,
@@ -1135,14 +1184,38 @@ export class TableViews {
 
     // Writes ---------------------------------------------------------------------
 
-    /** `PUT …/views/:viewId/draft`: the person's draft, whole. */
-    saveDraft(userId: string, datasetId: string, table: string, viewId: string, raw: unknown): ViewDraftSaved {
+    /**
+     * `PUT …/views/:viewId/draft`: the person's draft, whole. An agent or a
+     * socio (step 14) writes it for the person, but never over a draft the
+     * person already has unless it names that draft's `updatedAt`
+     * (`409 dataspace.view_draft_exists` with it otherwise), so a person's
+     * unsaved changes are never replaced by surprise. Each save's time is
+     * later than the one it replaces.
+     */
+    saveDraft(
+        who: string | DataWriter,
+        datasetId: string,
+        table: string,
+        viewId: string,
+        raw: unknown,
+        { draftUpdatedAt }: { draftUpdatedAt?: number } = {},
+    ): ViewDraftSaved {
+        const writer = writerOf(who);
+        const userId = writer.userId;
         const parsed = viewDraftRequest.safeParse(raw);
         if (!parsed.success) {
             throw invalid(issues(parsed.error));
         }
-        const t = this.sources.table(userId, datasetId, table);
-        this.resolve(t, userId, viewId);
+        const t = this.tableFor(writerReader(writer), datasetId, table);
+        const { draft: before } = this.resolve(t, userId, viewId);
+        if (draftsOnly(writer) && before && before.updatedAt !== draftUpdatedAt) {
+            throw new DataError(
+                'The person already has a draft of this view. Read it first, and replace it only with its time.',
+                409,
+                'dataspace.view_draft_exists',
+                { draftUpdatedAt: before.updatedAt },
+            );
+        }
         const definition = this.checked(t, { ...parsed.data.definition, version: parsed.data.baseVersion }, viewId);
         const draft: StoredDraft = {
             datasetId: t.dataset.id,
@@ -1151,7 +1224,7 @@ export class TableViews {
             userId,
             definition,
             baseVersion: parsed.data.baseVersion,
-            updatedAt: this.now(),
+            updatedAt: Math.max(this.now(), (before?.updatedAt ?? 0) + 1),
         };
         this.repo.saveDraftNow(draft);
         return {
@@ -1168,15 +1241,24 @@ export class TableViews {
         return { ok: true as const };
     }
 
-    /** `POST …/views`: a new view, personal, or shared for people who may save shared views. */
-    create(userId: string, datasetId: string, table: string, raw: unknown): ViewSaved {
+    /**
+     * `POST …/views`: a new view, personal, or shared for people who may
+     * save shared views. An agent's or a socio's is personal, for the person
+     * it acts for (decision 9), and never takes the place of their draft.
+     */
+    create(who: string | DataWriter, datasetId: string, table: string, raw: unknown): ViewSaved {
+        const writer = writerOf(who);
+        const userId = writer.userId;
         const parsed = viewCreateRequest.safeParse(raw);
         if (!parsed.success) {
             throw invalid(issues(parsed.error));
         }
-        const t = this.sources.table(userId, datasetId, table);
+        const t = this.tableFor(writerReader(writer), datasetId, table);
         const id = `v_${randomBytes(12).toString('base64url')}`;
         const definition = this.checked(t, { ...parsed.data.definition, id, version: 1 }, id);
+        if (draftsOnly(writer) && (definition.visibility !== 'personal' || parsed.data.fromDraft)) {
+            throw draftsOnlyRefusal();
+        }
         if (definition.visibility === 'dataset' && !t.rights.saveShared) {
             throw this.readOnly(t);
         }
@@ -1202,7 +1284,7 @@ export class TableViews {
             'view_create',
             'ok',
             this.target(t, definition),
-            definition.visibility,
+            this.through(writer, definition.visibility),
         );
         return { schema: answerSchema(parsed.data.schema), view: definition };
     }
@@ -1210,9 +1292,13 @@ export class TableViews {
     /**
      * `PUT …/views/:viewId`: saves a view while it is still at
      * `baseVersion`, else `409 view_conflict` with the difference. The
-     * person's draft of it goes once it saves.
+     * person's draft of it goes once it saves. An agent or a socio saves
+     * only the person's own personal views, as they are (decision 9): a
+     * shared view changes through the person's draft.
      */
-    save(userId: string, datasetId: string, table: string, viewId: string, raw: unknown): ViewSaved {
+    save(who: string | DataWriter, datasetId: string, table: string, viewId: string, raw: unknown): ViewSaved {
+        const writer = writerOf(who);
+        const userId = writer.userId;
         if (viewId === DEFAULT_VIEW_ID) {
             throw invalid([{ path: '$', message: 'The default view isn’t saved: save it as a new view.' }]);
         }
@@ -1220,10 +1306,13 @@ export class TableViews {
         if (!parsed.success) {
             throw invalid(issues(parsed.error));
         }
-        const t = this.sources.table(userId, datasetId, table);
+        const t = this.tableFor(writerReader(writer), datasetId, table);
         const { stored } = this.resolve(t, userId, viewId);
         const request = parsed.data;
         const changesVisibility = request.definition.visibility !== stored!.visibility;
+        if (draftsOnly(writer) && (stored!.visibility !== 'personal' || changesVisibility)) {
+            throw draftsOnlyRefusal();
+        }
         if (
             (stored!.visibility === 'dataset' && !t.rights.saveShared) ||
             (changesVisibility && (stored!.ownerUserId !== userId || !t.rights.saveShared))
@@ -1232,7 +1321,14 @@ export class TableViews {
         }
         const mine = this.checked(t, { ...request.definition, version: request.baseVersion }, viewId);
         const conflict = (current: StoredView) => {
-            this.sources.audit(userId, t.dataset.id, 'view_save', 'denied', this.target(t, mine), 'view_conflict');
+            this.sources.audit(
+                userId,
+                t.dataset.id,
+                'view_save',
+                'denied',
+                this.target(t, mine),
+                this.through(writer, 'view_conflict'),
+            );
             const theirs = this.loaded(t, current);
             const person = this.sources.people().find((p) => p.id === current.updatedBy);
             return new ViewRefusal(409, {
@@ -1266,14 +1362,20 @@ export class TableViews {
             }
             throw conflict(now);
         }
-        this.repo.deleteDraftNow(t.dataset.id, t.table.name, viewId, userId);
+        // A person's save takes the place of their draft; an agent's leaves it for them.
+        if (!draftsOnly(writer)) {
+            this.repo.deleteDraftNow(t.dataset.id, t.table.name, viewId, userId);
+        }
         this.sources.audit(
             userId,
             t.dataset.id,
             'view_save',
             'ok',
             this.target(t, mine),
-            `version ${request.baseVersion + 1}${request.overwrite ? `; overwrote version ${request.baseVersion}` : ''}`,
+            this.through(
+                writer,
+                `version ${request.baseVersion + 1}${request.overwrite ? `; overwrote version ${request.baseVersion}` : ''}`,
+            ),
         );
         return {
             schema: answerSchema(request.schema),

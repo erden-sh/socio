@@ -543,6 +543,7 @@ export class DataSpace implements DataSpaceShape {
                 return answer;
             },
             people: () => this.viewPeople(),
+            socioReach: (socio, id) => this.socioReach(socio, id),
             audit: (userId, datasetId, action, outcome, target, detail) =>
                 this.audit({ kind: 'user', userId }, action, outcome, {
                     datasetId,

@@ -4803,6 +4803,7 @@ export interface EnglishResources {
     'errors.dashboards': {
         bad_request: 'This request isn’t in the shape this route takes.';
         conflict: 'Someone saved this dashboard since you opened it. Keep yours, take theirs, or save yours as a new dashboard.';
+        drafts_only: 'Agents change drafts only: this dashboard is published. Make a draft copy of it instead.';
         forbidden: 'You can see this dashboard but not change it.';
         invalid: 'This dashboard has problems.';
         no_detail: 'This table’s rows have no detail to open.';
@@ -5111,6 +5112,8 @@ export interface EnglishResources {
         user_dataset_not_found: 'The user has no dataset by that name or id.';
         user_space_full: "Your data space is full ({{max, number}} MB). Delete datasets or files in the app's Data page.";
         user_too_many_datasets: 'The user has the most datasets allowed ({{max, number}}).';
+        view_draft_exists: 'The person already has a draft of this view. Read it first, and replace it only with its time.';
+        view_drafts_only: 'Agents save views only for the person they act for: make a personal view, or change the person’s draft of this view.';
         view_rate_limited: 'Too many view queries: at most {{max, number}} a minute. Wait a minute, or refresh less often.';
         view_row_too_large: 'A row is larger than one read sends: read it in Data instead.';
         view_analytical: '“{{table}}” is an analytical table: its views don’t read rows yet.';

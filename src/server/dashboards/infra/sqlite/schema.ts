@@ -20,6 +20,7 @@ export const dashboards = sqliteTable('dashboards', {
     createdAt: ms().notNull(),
     updatedAt: ms().notNull(),
     updatedBy: str().notNull(),
+    updatedVia: str(),
     publishedAt: ms(),
     deletedAt: ms(),
     deletedBy: str(),
@@ -34,6 +35,7 @@ export const dashboardVersions = sqliteTable(
         definition: json<unknown>().notNull(),
         savedBy: str().notNull(),
         savedAt: ms().notNull(),
+        savedVia: str(),
     },
     (table) => [primaryKey({ columns: [table.dashboardId, table.version] })],
 );

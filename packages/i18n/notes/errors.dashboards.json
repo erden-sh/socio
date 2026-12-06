@@ -1,6 +1,7 @@
 {
     "bad_request": "Dashboards: an app or agent sent a request in the wrong shape. Seen by integrations and developers more than people.",
     "conflict": "Dashboards: a person saved a dashboard someone else saved meanwhile. They choose to keep theirs, take the other person's, or save theirs as a new dashboard.",
+    "drafts_only": "Dashboards: a connected agent or a socio tried to change a published dashboard. Agents only change drafts, which the person then publishes; the agent can make a draft copy instead. Usually read by the agent, rarely by people.",
     "forbidden": "Dashboards: a person tried to change, publish or delete a dashboard they can only view, or to add one to a Space they can't edit.",
     "invalid": "Dashboards: a saved dashboard definition has problems; each problem is listed beside it (in English, with where it is).",
     "no_detail": "Dashboards: an app asked for the detail of a row in a block that isn't a table with a detail, or whose rows are placed by a date bucket, a segment or a range of values rather than one value of a field, or whose detail reads days in another time zone.",

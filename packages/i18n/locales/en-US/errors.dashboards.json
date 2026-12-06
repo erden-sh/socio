@@ -1,6 +1,7 @@
 {
     "bad_request": "This request isn’t in the shape this route takes.",
     "conflict": "Someone saved this dashboard since you opened it. Keep yours, take theirs, or save yours as a new dashboard.",
+    "drafts_only": "Agents change drafts only: this dashboard is published. Make a draft copy of it instead.",
     "forbidden": "You can see this dashboard but not change it.",
     "invalid": "This dashboard has problems.",
     "no_detail": "This table’s rows have no detail to open.",

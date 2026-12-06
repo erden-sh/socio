@@ -1,4 +1,11 @@
-import type { DashboardState, DashboardStatus, DashboardVersion } from '@socio/shared/dashboards/api';
+import type { DashboardState, DashboardStatus, DashboardVersion, DashboardVia } from '@socio/shared/dashboards/api';
+
+/** A stored `via` (`agent:<grantId>`, `socio:<dotId>`) as the API names it; nothing for a person's own save. */
+export function viaOf(stored: string | null | undefined): DashboardVia | undefined {
+    const at = stored?.indexOf(':') ?? -1;
+    const kind = at > 0 ? stored!.slice(0, at) : '';
+    return kind === 'agent' || kind === 'socio' ? { kind, id: stored!.slice(at + 1) } : undefined;
+}
 
 /** A dashboard as stored: its definition is checked before every write, and read leniently. */
 export interface StoredDashboard {
@@ -13,6 +20,8 @@ export interface StoredDashboard {
     createdAt: number;
     updatedAt: number;
     updatedBy: string;
+    /** The agent or socio the last save came through (`agent:<grantId>`, `socio:<dotId>`); null for the person's own. */
+    updatedVia: string | null;
     publishedAt: number | null;
 }
 
@@ -24,11 +33,16 @@ export interface DashboardRepository {
     candidates(userId: string, spaceIds: readonly string[]): Promise<StoredDashboard[]>;
     /** A new dashboard at version 1, with its first version. */
     insert(dashboard: StoredDashboard): Promise<void>;
-    /** The definition saved as `baseVersion + 1`, with its version row; false when it is no longer at `baseVersion`. */
+    /**
+     * The definition saved as `baseVersion + 1`, with its version row; false
+     * when it is no longer at `baseVersion`, or, with `draftOnly`, no longer
+     * a draft (published since it was read).
+     */
     save(
         id: string,
-        change: Pick<StoredDashboard, 'title' | 'definition' | 'updatedBy' | 'updatedAt'>,
+        change: Pick<StoredDashboard, 'title' | 'definition' | 'updatedBy' | 'updatedAt' | 'updatedVia'>,
         baseVersion: number,
+        options?: { draftOnly?: boolean },
     ): Promise<boolean>;
     /** A draft published by `by` at `at`; false when it isn't a live draft any more. */
     publish(id: string, by: string, at: number): Promise<boolean>;

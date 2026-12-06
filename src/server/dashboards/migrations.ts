@@ -55,5 +55,12 @@ export const dashboardsSchema: SchemaSet = {
         PRIMARY KEY(dashboardId, userId)
       );`,
         },
+        {
+            version: 2,
+            name: 'the agent or socio a dashboard save came through',
+            // Step 14: `agent:<grantId>` or `socio:<dotId>`; NULL for a person's own save.
+            up: `ALTER TABLE dashboards ADD COLUMN updatedVia TEXT;
+      ALTER TABLE dashboard_versions ADD COLUMN savedVia TEXT;`,
+        },
     ],
 };
