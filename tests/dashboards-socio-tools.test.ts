@@ -32,7 +32,7 @@ const COLUMNS = [
     { name: 'amount', type: 'REAL' },
 ] as const;
 
-async function fixture(flags: Record<string, boolean> = { dashboards: true }) {
+async function fixture(flags: Record<string, boolean> = { dashboards: true, 'dataset-views': true }) {
     const dir = mkdtempSync(join(tmpdir(), 'cb-socio-data-'));
     cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
     const { workspace, platform, edge, dispose } = await makeTestRuntime({
@@ -89,7 +89,7 @@ async function fixture(flags: Record<string, boolean> = { dashboards: true }) {
     return { platform, tools, call, dataset, dashboards: dashboardsService(context), spaceId: dot.spaceId! };
 }
 
-it('offers the seven tools only while the dashboards flag is on, and lists them as a capability', async () => {
+it('offers the data tools only while the dashboards flag is on, the view tools only with dataset views too, and lists them as a capability', async () => {
     const on = await fixture();
     expect(on.tools.map((tool) => tool.name)).toEqual([...DASHBOARD_TOOL_NAMES]);
     for (const name of DASHBOARD_TOOL_NAMES) {
@@ -99,6 +99,11 @@ it('offers the seven tools only while the dashboards flag is on, and lists them 
     for (const name of DASHBOARD_TOOL_NAMES) {
         expect(off.platform.flags.toolsOff('alice').has(name)).toBe(true);
     }
+    // The view tools (step 14c) also need dataset views on.
+    const noViews = await fixture({ dashboards: true });
+    expect(noViews.tools.map((tool) => tool.name)).toEqual(
+        DASHBOARD_TOOL_NAMES.filter((name) => !['list_views', 'create_view', 'update_view'].includes(name)),
+    );
     const capability = dashboardsModule.capabilities?.({} as never, {} as never) ?? [];
     expect(capability.map((c) => [c.id, c.tools])).toEqual([['dashboards', DASHBOARD_TOOL_NAMES]]);
 });
