@@ -1,7 +1,6 @@
 import { useNavigation, usePreventRemove } from '@react-navigation/native';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Keyboard, Platform, Pressable, ScrollView, View } from 'react-native';
-import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { MODULE_IDS } from '@socio/shared/modules';
@@ -55,6 +54,7 @@ import { shellQuery, shellRows, sociosQuery } from '../shell/queries';
 import type { RoomPeopleOutcome } from '../sync/room-create';
 import { AppSymbol, Button, Field, GroupedCard, keyboardScroll, SearchField, Text, ToneTile } from '../ui';
 import { cx } from '../ui/cx';
+import { KeyboardAvoidingScreen } from '../ui/keyboard-avoiding';
 
 import { useActionMenu } from './action-menu';
 import { MODULE_ICONS } from './module-icons';
@@ -220,7 +220,7 @@ function NewRoom() {
                     />
                 </View>
             </View>
-            <KeyboardAvoidingView behavior="padding" automaticOffset style={{ flex: 1 }}>
+            <KeyboardAvoidingScreen>
                 <ScrollView
                     className="flex-1"
                     contentContainerClassName="gap-5 p-4"
@@ -271,7 +271,7 @@ function NewRoom() {
                         onRemove={(id) => setUserIds((chosen) => toggleChoice(chosen, id))}
                     />
                 </ScrollView>
-            </KeyboardAvoidingView>
+            </KeyboardAvoidingScreen>
         </View>
     );
 }

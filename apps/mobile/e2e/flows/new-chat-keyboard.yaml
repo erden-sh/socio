@@ -1,0 +1,64 @@
+# New chat's composer on the keyboard when the screen is ready on its first frame, with workspace A
+# up (servers.mjs; run.mjs --credentials). Ada opens A's marker chat (chat-open.yaml), so the phone
+# holds the workspace's socios and chats, goes back to Home and opens New chat from a socio's row
+# twice: the second time its view comes from memory and lays out before Android attaches the pushed
+# screen. The page lifts by where it is on screen as the keyboard comes (KeyboardAvoidingScreen), not
+# by a place read once at that first layout, so with the keyboard up the box and Send sit above it:
+# Send takes the tap (a tap under the keyboard would land on a key) and the new chat opens.
+# New chat has no bar above it, so a place read that early was right too (0.2.13 passes): this
+# guards the screen the way issue-keyboard.yaml guards an issue's comment box.
+appId: ${APP_ID}
+name: new-chat-keyboard
+---
+- runFlow: chat-open.yaml
+- runFlow: common/back.yaml
+- extendedWaitUntil:
+    visible:
+      id: home-screen
+    timeout: 10000
+- scrollUntilVisible:
+    element:
+      id: 'socio-.+-new-chat'
+    direction: DOWN
+    timeout: 30000
+# The first open reads the socio's view; Back, then the second open is ready on its first frame.
+- tapOn:
+    id: 'socio-.+-new-chat'
+- extendedWaitUntil:
+    visible:
+      id: first-run-composer-input
+    timeout: 10000
+- runFlow: common/back.yaml
+- extendedWaitUntil:
+    visible:
+      id: home-screen
+    timeout: 10000
+- tapOn:
+    id: 'socio-.+-new-chat'
+- extendedWaitUntil:
+    visible:
+      id: first-run-composer-input
+    timeout: 10000
+- tapOn:
+    id: first-run-composer-input
+- inputText: 'NK: typed on the keyboard'
+- extendedWaitUntil:
+    visible:
+      id: first-run-composer-input
+      text: 'NK: typed on the keyboard'
+    timeout: 10000
+# Keyboard up: the pinned composer has given the bottom safe area up and sits on the keyboard.
+- assertVisible:
+    id: first-run-composer-send
+- takeScreenshot: new-chat-keyboard-up
+- tapOn:
+    id: first-run-composer-send
+- extendedWaitUntil:
+    visible:
+      id: chat-transcript
+    timeout: 30000
+- extendedWaitUntil:
+    visible:
+      text: '(?s).*NK: typed on the keyboard.*'
+    timeout: 30000
+- takeScreenshot: new-chat-keyboard-sent

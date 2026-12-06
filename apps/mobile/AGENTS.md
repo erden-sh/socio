@@ -2046,7 +2046,7 @@ Account sheet is a root stack route over them:
   list is empty, Home is New chat with the default socio (the picked one, else the oldest not
   archived), a socio picker at the top, the privacy line and the composer, which sends the
   socio's new-chat box as a new chat (`enqueueNewChat`) and opens it under its local id; the screen is in
-  keyboard-controller's `KeyboardAvoidingView` (`automaticOffset`), so the composer rides above the keyboard; the
+  a `KeyboardAvoidingScreen` (`ui/keyboard-avoiding.tsx`, below), so the composer rides above the keyboard; the
   keyboard is dismissed before the new chat opens (pushed with it up, iOS left the chat's composer where it had been). No model is the web's `NO_INFERENCE_MESSAGES`, from the workspace row's `setup.inference`
   (`State.configured` is research's). Home calls `useFirstRun()` and draws `<FirstRun>` while its view
   isn't null (`src/screens/first-run.tsx`), with its workspace and account buttons and its tiles.
@@ -2289,7 +2289,14 @@ Account sheet is a root stack route over them:
   bottom safe area up as the keyboard comes, under a `KeyboardAvoidingScreen` (`ui/keyboard-avoiding.tsx`), which
   reads the page's place on screen again as each keyboard comes: `automaticOffset` reads it once, and an
   issue in the phone's copy lays out before Android attaches its pushed screen (a top of 0), which left the box
-  under the keyboard (`tests/ui/issue-composer-keyboard.test.ts`; Maestro's `issue-keyboard.yaml` and `chaos-issues-queue.yaml`). A member edits the title and description of their own
+  under the keyboard (`tests/ui/issue-composer-keyboard.test.ts`; Maestro's `issue-keyboard.yaml` and `chaos-issues-queue.yaml`).
+  Every screen that lifts itself for the keyboard goes through it, never keyboard-controller's view
+  directly: New chat and the first run, File an issue, New room, New Space and the page editors
+  (`extraOffset`, the toolbar's height). File an issue and New room are ready on their first frame, so
+  with the keyboard up their forms ended 231 px (the sheet's own bar at 420 dpi) under it; their fields
+  sit high enough that none was covered yet, but anything lower would have been
+  (`tests/ui/keyboard-avoiding-screens.test.ts`, which also fails on a new `automaticOffset`; Maestro's
+  `new-chat-keyboard.yaml`). A member edits the title and description of their own
   issue in triage (`canEditText`, `editIssue`). Admins (shared's `canTriage`; the server decides) get
   `AdminFields` in place of the read-only fields (`screens/issue-admin.tsx`; the view's `admin`):
   status, priority, kind, area, labels, components (the File an issue picker, each tap one folded
@@ -3015,7 +3022,7 @@ names in the web's tokens:
   chat transcript too; `tests/ui/keyboard-scroll.test.ts` reads every screen for it. `Screen` scrolls
   the focused field above the keyboard: UIKit's insets on iOS, keyboard-controller's
   `KeyboardAwareScrollView` on Android, where nothing resizes; a screen under its own
-  KeyboardAvoidingView (the first run) passes `keyboardAware={false}`. Only the focused screen follows
+  KeyboardAvoidingScreen (the first run) passes `keyboardAware={false}`. Only the focused screen follows
   the keyboard (`keyboardFollow`, `useScreenFocused` in `src/navigation/screen-focus.ts`; CB-461): a
   list under a pushed page took the page editor's keyboard too, UIKit shifted it by the keyboard's
   travel, and it came back scrolled under the bar. Focus can't cover a tab switch (CB-462): it is native
@@ -3288,7 +3295,7 @@ The `PageEditor` route, no path, pushed from a page's Edit (`pageEditorAction`):
   (`screens/page-editor-webview.tsx`) or, when the web's `inspectMarkdown` says the rich editor can't keep
   the page (`socio-loaded`'s `supported`), Markdown source in a plain field with the web's reason; on
   request any page switches to source (after the WebView's last edit), and back only when the check
-  passes, checked again each time Visual editor is asked (a page that opened in required source mode too; text typed in source while the check is out is checked again before the rich editor shows, `session.ts`). In keyboard-controller's `KeyboardAvoidingView`; tentap's own keyboard handling is off
+  passes, checked again each time Visual editor is asked (a page that opened in required source mode too; text typed in source while the check is out is checked again before the rich editor shows, `session.ts`). In a `KeyboardAvoidingScreen` (`ui/keyboard-avoiding.tsx`); tentap's own keyboard handling is off
   (`avoidIosKeyboard: false`, no CustomKeyboard, so its Android `stable` mode never applies).
 - **Lazy:** only `page-editor-webview.tsx` imports tentap, react-native-webview and `EDITOR_HTML`, and
   only the route's screen reaches it, through a `require` inside `editorWebView()`, so none of it loads at
@@ -3363,7 +3370,7 @@ The `PageEditor` route, no path, pushed from a page's Edit (`pageEditorAction`):
   keyboard's accessory bar (CB-417): shown with the rich editor only while the keyboard is up
   (`useKeyboardState`), flush on it in keyboard-controller's `KeyboardStickyView`, the screen's width,
   thin, the system keyboard toolbar's look (`bg-muted`, a hairline above, no capsule or glass); the
-  body's `KeyboardAvoidingView` takes the bar's height as `keyboardVerticalOffset`, so the caret never
+  body's `KeyboardAvoidingScreen` takes the bar's height as `extraOffset`, so the caret never
   hides behind it, and with the keyboard down the page fills the screen. The buttons are the web toolbar's (Bold, Italic, the lists, Quote, Code block, Add link, Undo,
   Redo) with the slash menu's headings 1 to 3 and task list, in a row that scrolls sideways, Undo and
   Redo pinned at its end; each a 44 pt target with the web's label, a toggle's `checked` state and its

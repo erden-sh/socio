@@ -62,7 +62,7 @@ describe("an issue's comment box on the keyboard, in a tab", () => {
         const avoiding = read('ui/keyboard-avoiding.tsx');
         expect(avoiding).toContain("KeyboardEvents.addListener('keyboardWillShow', measure)");
         expect(avoiding).toContain('KeyboardControllerNative.viewPositionInWindow(tag)');
-        expect(avoiding).toContain('keyboardVerticalOffset={offset}');
+        expect(avoiding).toContain('keyboardVerticalOffset={offset + extraOffset}');
         expect(avoiding).not.toMatch(/^\s*automaticOffset/m);
     });
 });

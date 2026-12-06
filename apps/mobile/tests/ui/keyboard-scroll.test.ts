@@ -99,15 +99,15 @@ describe('the keyboard on scrolling screens (CB-418)', () => {
         expect(focus).toMatch(/addListener\('focus', \(\) => setFocused\(true\)\)/);
     });
 
-    it('is off only under a KeyboardAvoidingView of the screen’s own (the first run’s composer)', () => {
+    it('is off only under a KeyboardAvoidingScreen of the screen’s own (the first run’s composer)', () => {
         const users = readdirSync(join(src, 'screens')).filter((file) =>
             read(`screens/${file}`).includes('keyboardAware={false}'),
         );
         expect(users).toEqual(['first-run.tsx']);
-        // Its Screen is laid out first, then placed in the KeyboardAvoidingView (CB-466).
+        // Its Screen is laid out first, then placed in the KeyboardAvoidingScreen (CB-466).
         const firstRun = read('screens/first-run.tsx');
         expect(firstRun).toContain('keyboardAware={false}');
-        expect(firstRun).toMatch(/<KeyboardAvoidingView behavior="padding" automaticOffset[\s\S]*\{content\}/);
+        expect(firstRun).toMatch(/<KeyboardAvoidingScreen>[\s\S]*\{content\}/);
     });
 
     it('is never a tab root’s without a field: Search’s keyboard shows before the tab hears it lost focus (CB-462)', async () => {

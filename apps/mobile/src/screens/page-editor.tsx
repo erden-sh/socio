@@ -1,7 +1,7 @@
 import { StackActions, type StaticScreenProps, useNavigation } from '@react-navigation/native';
 import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
 import { Platform, TextInput, useWindowDimensions, View } from 'react-native';
-import { KeyboardAvoidingView, useKeyboardState } from 'react-native-keyboard-controller';
+import { useKeyboardState } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { PAGE_CONTENT_MAX, PAGE_TITLE_MAX } from '@socio/shared/pages/page-draft';
@@ -20,6 +20,7 @@ import type { EditorDraft, PageEditorDraft } from '../sync/page-drafts';
 import { heldFolder, isFolder, pendingFolder } from '../sync/page-manage';
 import { useColors, useScheme } from '../theme/scheme';
 import { Banner, Text } from '../ui';
+import { KeyboardAvoidingScreen } from '../ui/keyboard-avoiding';
 
 import { useOpenLink } from './open-link';
 import { PageToasts } from './page-conflict';
@@ -46,8 +47,9 @@ import type { EditorWebView as EditorWebViewType } from './page-editor-webview';
 // typing waits for the draft's debounce, iOS holds a background task.
 //
 // In the rich editor, the toolbar (page-editor-toolbar.tsx) sits under the
-// body and rides on the keyboard; the body's KeyboardAvoidingView adds the
-// bar's height to the keyboard's, so the caret never hides behind it.
+// body and rides on the keyboard; the body's KeyboardAvoidingScreen adds the
+// bar's height to the keyboard's, so the caret never hides behind it. It reads
+// its place under the header again as each keyboard comes (ui/keyboard-avoiding.tsx).
 
 let webViewModule: typeof import('./page-editor-webview') | null = null;
 /** tentap, react-native-webview and the editor's document, loaded on the first open. */
@@ -264,12 +266,7 @@ export function Editor({ target, open }: { target: EditorTarget; open: () => Pag
 
     return (
         <View testID="page-editor" className="flex-1 bg-screen" collapsable={false}>
-            <KeyboardAvoidingView
-                behavior="padding"
-                automaticOffset
-                keyboardVerticalOffset={source ? 0 : toolbarHeight}
-                style={{ flex: 1 }}
-            >
+            <KeyboardAvoidingScreen extraOffset={source ? 0 : toolbarHeight}>
                 {line.detail === null && advancedText === null && view.notice === null ? null : (
                     <UnderBar inset={barInset}>
                         {line.detail === null && advancedText === null ? null : (
@@ -351,7 +348,7 @@ export function Editor({ target, open }: { target: EditorTarget; open: () => Pag
                 </View>
                 {/* Saves go out from here, so their merges mostly land here: the toast sits above the toolbar. */}
                 {pageId === null ? null : <PageToasts pageId={pageId} notice={null} onHide={noToast} />}
-            </KeyboardAvoidingView>
+            </KeyboardAvoidingScreen>
             {source || !keyboardUp ? null : (
                 <EditorToolbar
                     session={session}

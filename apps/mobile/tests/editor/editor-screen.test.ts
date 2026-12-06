@@ -126,7 +126,7 @@ describe("the page editor's merge toast", () => {
         expect(text).toContain("import { PageToasts } from './page-conflict';");
         expect(text).toMatch(
             // A page's editor only: a review's draft has no page to merge.
-            /\{pageId === null \? null : <PageToasts pageId=\{pageId\} notice=\{null\} onHide=\{noToast\} \/>\}\s+<\/KeyboardAvoidingView>/,
+            /\{pageId === null \? null : <PageToasts pageId=\{pageId\} notice=\{null\} onHide=\{noToast\} \/>\}\s+<\/KeyboardAvoidingScreen>/,
         );
     });
 
