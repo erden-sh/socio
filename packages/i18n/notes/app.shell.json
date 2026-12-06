@@ -32,15 +32,18 @@
     "actions.copy": "Button on a \"Couldn't save\" notice: copies what you wrote.",
     "actions.ok": "Button of the alert that says why a prompt didn't save; it opens the prompt again.",
     "prompt.too-long": "Shown in a one-field prompt when the text is too long; {{max}} is the most characters it may have.",
-    "actions.not-now": "Button that puts something off for now: the banner saying a newer version of the app is ready.",
+    "actions.not-now": "Button that puts something off for now: the banner saying a newer version of the app is ready, and the question that asks to turn on notifications (asked again in 30 days).",
     "actions.done": "Button that closes a sheet or a list once you are through with it: a request's details, the list of socios or people to add to a new room.",
     "more.account": "Heading of the More tab's first section, and its one row: opens your account (who you are, the things waiting to be sent, Sign out).",
     "more.account-unsent": "What a screen reader says for the Account row in the More tab when things you wrote offline haven't been sent yet; {{count}} is how many.",
     "more.workspace": "Heading of the More tab's list of the workspace's features (Approvals, Schedules, Memories, Media, Settings…).",
     "more.later": "Shown on a feature's page in the More tab whose screens aren't in the app yet.",
     "banners.expired": "Banner at the top of a screen when this phone's sign-in to the workspace ran out: you can still read, but nothing is sent until you sign in.",
-    "banners.sign-in": "Button on the banner that says your sign-in ran out: signs you in to the workspace again. Short.",
+    "banners.sign-in": "Button on the banner that says your sign-in ran out, and on the lock screen (shown when a workspace's copy on the phone is locked): signs you in to the workspace again. Short.",
     "banners.update-needed": "Banner at the top of a screen when the workspace's server is older than this app needs: reading works, sending waits for the server's update.",
     "banners.update-ready": "Banner at the top of a screen when a newer version of the app is out; {{version}} is its number (\"0.2.9\"). The person can dismiss it with Not now.",
-    "banners.reconnecting": "Banner at the top of a screen while the app can't reach the workspace's server and keeps trying."
+    "banners.reconnecting": "Banner at the top of a screen while the app can't reach the workspace's server and keeps trying.",
+    "lock.title": "Heading of the lock screen, shown instead of a workspace when its copy on the phone is locked until you sign in again; {{name}} is the workspace's name, or its web address when it has none.",
+    "lock.ended": "Under the lock screen's heading when this phone was signed out of the workspace (an admin or another device ended the session). Nothing on the phone is deleted.",
+    "lock.erase-by": "Warning on the lock screen when the phone hasn't reached the workspace for too long: {{date}} is the day (month, day and year) its copy on this phone is erased unless you sign in before then."
 }

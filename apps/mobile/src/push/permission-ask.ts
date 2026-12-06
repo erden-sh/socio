@@ -1,5 +1,5 @@
 import type { Registry } from '../data/registry';
-import { settings, type Words } from '../i18n/words';
+import { settings, shell, type Words } from '../i18n/words';
 
 import type { PushPermission } from './subscription';
 
@@ -26,17 +26,16 @@ import type { PushPermission } from './subscription';
 //   never asks.
 // - The Inbox shows the denied row too, in Settings' words (src/shell/inbox.ts).
 
-// TODO(i18n wave notification ask): drop ASK_TEXT and ASK_COPY's English once notification-ask.tsx says
-// `app.settings`'s `notifications.turn-on-note` (Settings' row already does).
-/** The words of the explanation and of Settings' row: only what arrives today. */
-export const ASK_TEXT = 'Get told when someone mentions you, a socio replies in a room, or a socio sends a report.';
-
+/**
+ * The explanation's words, as keys: its body is Settings' "Turn on notifications" row's note (only
+ * what arrives today), so the two are translated once; Not now is the frame's.
+ */
 export const ASK_COPY = {
-    title: 'Turn on notifications?',
-    body: ASK_TEXT,
-    allow: 'Allow',
-    notNow: 'Not now',
-} as const;
+    title: settings('notifications.ask-title'),
+    body: settings('notifications.turn-on-note'),
+    allow: settings('notifications.allow'),
+    notNow: shell('actions.not-now'),
+} as const satisfies Record<string, Words>;
 
 /** How long Not now holds the ask back. */
 export const NOT_NOW_MS = 30 * 24 * 60 * 60 * 1000;
