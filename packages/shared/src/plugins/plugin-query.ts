@@ -13,8 +13,8 @@ import { z } from 'zod';
 import { dashboardDetailBody, dashboardRunBody } from '../dashboards/api.js';
 import { specRunBody } from '../dataset-query/result.js';
 
-/** The route a plugin page's query goes to, for an installed plugin's id. */
-export const pluginQueryPath = (pluginId: string) => `/api/dashboards/plugins/${encodeURIComponent(pluginId)}/query`;
+/** The route a plugin page's query goes to, under `/api`, for an installed plugin's id. */
+export const pluginQueryPath = (pluginId: string) => `/dashboards/plugins/${encodeURIComponent(pluginId)}/query`;
 
 export const pluginQueryBody = z.discriminatedUnion('kind', [
     specRunBody.extend({ kind: z.literal('spec') }).strict(),

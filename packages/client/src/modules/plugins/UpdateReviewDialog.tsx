@@ -135,6 +135,8 @@ function useAdditionLabel() {
                 return t('plugins.dialogs:additions.always-ask-dropped');
             case 'bridge-routes':
                 return t('plugins.dialogs:additions.bridge-routes');
+            case 'bridge-query':
+                return t('plugins.dialogs:additions.bridge-query');
             case 'secret':
                 return t('plugins.dialogs:additions.secret', {
                     name: addition.name,

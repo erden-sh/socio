@@ -38,6 +38,8 @@ export type PluginUpdateAddition =
     | { key: string; kind: 'always-ask-dropped' }
     /** Deep links (`bridge.routes`). */
     | { key: string; kind: 'bridge-routes' }
+    /** Reads workspace data as the viewer from its page (`bridge.query`, CB-452). */
+    | { key: string; kind: 'bridge-query' }
     /** A Socio Secret it reads (`secrets`), required or optional. */
     | { key: string; kind: 'secret'; name: string; required: boolean }
     /** A runtime secret mounted into its service (`service.secrets`). */
@@ -175,6 +177,11 @@ export function pluginUpdateDiff(
     if (next.bridge?.routes === true && installed.bridge?.routes !== true) {
         add({ key: 'bridge.routes', kind: 'bridge-routes' });
     }
+    // A new way for its page to read data as the person viewing it, beyond
+    // what the dataset needs' review covers (step 15c).
+    if (next.bridge?.query === true && installed.bridge?.query !== true) {
+        add({ key: 'bridge.query', kind: 'bridge-query' });
+    }
 
     // Secrets: Socio Secrets it reads (`secrets`), required or optional, and
     // runtime secrets mounted into its service (`service.secrets`), apart:
@@ -300,6 +307,8 @@ export function pluginUpdateAdditionLabel(addition: PluginUpdateAddition): strin
             return 'No longer shows the person’s card on every socio access request';
         case 'bridge-routes':
             return 'Gets deep links: its own pages get workspace addresses';
+        case 'bridge-query':
+            return 'Its page can read workspace data as the person viewing it';
         case 'secret':
             return `Asks for a new ${addition.required ? 'required' : 'optional'} secret ${addition.name}`;
         case 'service-secret':

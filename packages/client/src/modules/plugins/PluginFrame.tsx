@@ -2,7 +2,11 @@ import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Navigate, useLocation, useNavigate, useNavigationType, useParams } from 'react-router';
 
 import { useTranslation } from '@socio/i18n/react';
+import { readApiErrorBody } from '@socio/shared/api-error';
+import { PLUGIN_QUERY_CODES, pluginQueryPath } from '@socio/shared/plugins/plugin-query';
 import {
+    PLUGIN_QUERY_BRIDGE_CODES,
+    PLUGIN_QUERY_MAX_IN_FLIGHT,
     PLUGIN_SANDBOX,
     bridgeOpenMode,
     bridgeOrigin,
@@ -33,6 +37,42 @@ import { Button } from '@/components/ui/button';
 import { useThemeChoice } from '@/shell/theme';
 
 const READY_MS = 8000;
+
+/** A plugin page's query's answer, or its refusal as the bridge carries it. */
+type QueryAnswer = { ok: true; result: unknown } | { ok: false; status: number; code: string; error: string };
+
+/**
+ * `POST /api/dashboards/plugins/:id/query` on the person's session (CB-452,
+ * step 15c): a read, so unlike `api` it tells no other tab anything changed.
+ */
+async function runPluginQuery(pluginId: string, body: unknown, signal: AbortSignal): Promise<QueryAnswer> {
+    try {
+        const response = await fetch(`/api${pluginQueryPath(pluginId)}`, {
+            method: 'POST',
+            signal,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+        });
+        const data: unknown = await response.json();
+        if (response.ok) {
+            return { ok: true, result: data };
+        }
+        const refusal = readApiErrorBody(data);
+        return {
+            ok: false,
+            status: response.status,
+            code: refusal?.code ?? PLUGIN_QUERY_BRIDGE_CODES.failed,
+            error: refusal?.error ?? `Request failed (${response.status}).`,
+        };
+    } catch {
+        return {
+            ok: false,
+            status: 0,
+            code: PLUGIN_QUERY_BRIDGE_CODES.failed,
+            error: 'The query didn’t reach the workspace.',
+        };
+    }
+}
 
 /**
  * `/plugins/:id` and everything under it: the plugin's address, all of it
@@ -122,6 +162,17 @@ function ServicePlugin({ plugin }: { plugin: PluginLauncherEntry }) {
     const pluginIdStable = plugin.id;
     const origin = plugin.origin;
     const routes = plugin.routes;
+    const query = plugin.query === true;
+    // This frame's queries in flight, by the plugin's id for each (step 15c):
+    // never another frame's, and ended with the frame.
+    const queries = useRef(new Map<string, AbortController>());
+    const endQueries = useCallback(() => {
+        for (const controller of queries.current.values()) {
+            controller.abort();
+        }
+        queries.current.clear();
+    }, []);
+    useEffect(() => endQueries, [endQueries]);
     const openAllow = plugin.openAllow.join('\n');
     const openAnyHttps = plugin.openAnyHttps === true;
     const frame = useRef<HTMLIFrameElement>(null);
@@ -276,7 +327,47 @@ function ServicePlugin({ plugin }: { plugin: PluginLauncherEntry }) {
                     setConfirming(data.url);
                 }
             }
+            // Workspace data for the person (`bridge.query`, CB-452): answered
+            // only to the window that asked, at the frame's own origin, while
+            // it is still this frame's.
+            if (data.type === 'query') {
+                const asker = event.source as Window;
+                const answer = (message: HostToPluginMessage) => {
+                    const target = bridgeOrigin(origin);
+                    if (target && asker === frame.current?.contentWindow) {
+                        asker.postMessage(message, target);
+                    }
+                };
+                const refuse = (status: number, code: string, error: string) =>
+                    answer({ v: 1, source: 'socio-host', type: 'error', id: data.id, status, code, error });
+                const running = queries.current;
+                if (!query) {
+                    refuse(403, PLUGIN_QUERY_CODES.notDeclared, 'This plugin doesn’t ask to read workspace data.');
+                } else if (running.has(data.id)) {
+                    refuse(409, PLUGIN_QUERY_BRIDGE_CODES.duplicateId, 'A query with this id is already running.');
+                } else if (running.size >= PLUGIN_QUERY_MAX_IN_FLIGHT) {
+                    refuse(429, PLUGIN_QUERY_BRIDGE_CODES.busy, 'Too many queries at once: wait for one to finish.');
+                } else {
+                    const controller = new AbortController();
+                    running.set(data.id, controller);
+                    void runPluginQuery(pluginIdStable, data.body, controller.signal).then((outcome) => {
+                        if (running.get(data.id) === controller) {
+                            running.delete(data.id);
+                        }
+                        if (controller.signal.aborted) {
+                            return;
+                        }
+                        if (outcome.ok) {
+                            answer({ v: 1, source: 'socio-host', type: 'result', id: data.id, result: outcome.result });
+                        } else {
+                            refuse(outcome.status, outcome.code, outcome.error);
+                        }
+                    });
+                }
+            }
             if (data.type === 'embed-refused') {
+                // The iframe goes; its queries go with it.
+                endQueries();
                 setRefused(true);
                 setWaiting(false);
             }
@@ -293,7 +384,7 @@ function ServicePlugin({ plugin }: { plugin: PluginLauncherEntry }) {
         };
         window.addEventListener('message', onMessage);
         return () => window.removeEventListener('message', onMessage);
-    }, [origin, openAllow, openAnyHttps, navigate, pluginIdStable, routes, postTheme]);
+    }, [origin, openAllow, openAnyHttps, navigate, pluginIdStable, routes, query, postTheme, endQueries]);
 
     // The address moved and the app didn't (a workspace link into the open
     // plugin, Back or Forward): tell it where to go. Not for our own mirror,

@@ -916,6 +916,7 @@ it('lists every update addition in en-XA', async () => {
             { key: '21', kind: 'cpus', from: 1, to: 2 },
             { key: '22', kind: 'memory', from: 256, to: 512 },
             { key: '23', kind: 'volume', name: 'data' },
+            { key: '24', kind: 'bridge-query' },
         ],
         removedSettings: ['MODE'],
         openAnyHttps: true,

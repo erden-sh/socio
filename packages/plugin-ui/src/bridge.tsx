@@ -1,10 +1,14 @@
 /**
  * Iframe bridge client. The message schema lives in Socio's
  * `packages/shared/src/plugins/plugins.ts` (`parseHostToPlugin`, `bridgeOrigin`). This file
- * only mounts it: ready, theme, open, and deep links (route, navigate and
- * go-to, CB-446).
+ * only mounts it: ready, theme, open, deep links (route, navigate and
+ * go-to, CB-446), and workspace data for the person (query, CB-452).
  */
 import {
+    PLUGIN_QUERY_BRIDGE_CODES,
+    PLUGIN_QUERY_ID,
+    PLUGIN_QUERY_MAX_BYTES,
+    PLUGIN_QUERY_MAX_IN_FLIGHT,
     bridgeOrigin,
     parseHostToPlugin,
     pluginRoute,
@@ -35,7 +39,8 @@ export function postToPluginHost(
         | { type: 'open'; url: string }
         | { type: 'embed-refused' }
         | ({ type: 'route' } & PluginRoute)
-        | { type: 'navigate'; path: string; replace: boolean },
+        | { type: 'navigate'; path: string; replace: boolean }
+        | { type: 'query'; id: string; body: Record<string, unknown> },
 ) {
     const parentOrigin = pluginParentOrigin();
     if (!parentOrigin || window.parent === window) {
@@ -164,6 +169,10 @@ export function installPluginBridge(options: { onGoTo?: (route: PluginRoute) => 
         if (!data) {
             return;
         }
+        if (data.type === 'result' || data.type === 'error') {
+            // `queryHost`'s own listener answers these.
+            return;
+        }
         if (data.type === 'go-to') {
             const { path, query, hash } = data;
             (options.onGoTo ?? goToPluginRoute)({ path, query, hash });
@@ -176,4 +185,137 @@ export function installPluginBridge(options: { onGoTo?: (route: PluginRoute) => 
         unwatch();
         window.removeEventListener('message', onMessage);
     };
+}
+
+/** A query the host or the workspace refused: its status (0 when it never reached the server), code and English. */
+export class PluginQueryError extends Error {
+    constructor(
+        message: string,
+        readonly status: number,
+        readonly code: string,
+    ) {
+        super(message);
+        this.name = 'PluginQueryError';
+    }
+}
+
+/** The queries this page is waiting on, by id, and the one listener that answers them. */
+const waiting = new Map<string, { resolve: (value: unknown) => void; reject: (error: PluginQueryError) => void }>();
+let listening = false;
+let counter = 0;
+
+function listenForAnswers(parentOrigin: string) {
+    if (listening) {
+        return;
+    }
+    listening = true;
+    window.addEventListener('message', (event: MessageEvent) => {
+        if (event.origin !== parentOrigin || event.source !== window.parent) {
+            return;
+        }
+        const data = parseHostToPlugin(event.data);
+        if (!data || (data.type !== 'result' && data.type !== 'error')) {
+            return;
+        }
+        const pending = waiting.get(data.id);
+        if (!pending) {
+            return;
+        }
+        waiting.delete(data.id);
+        if (data.type === 'result') {
+            pending.resolve(data.result);
+        } else {
+            pending.reject(new PluginQueryError(data.error, data.status, data.code));
+        }
+    });
+}
+
+const newQueryId = () => {
+    counter += 1;
+    const random = typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}`;
+    return `q${counter}-${random}`.slice(0, 64);
+};
+
+/**
+ * Asks the host to read workspace data for the person (CB-452): `body` is
+ * what `POST /api/dashboards/plugins/:id/query` takes, a `spec`, an
+ * inline `dashboard` or a row's `detail`. Needs `bridge.query: true` in
+ * the manifest. Resolves with the route's answer; rejects with a
+ * `PluginQueryError`: the workspace's refusal (a dataset the plugin
+ * doesn't reach is `dataspace.dataset_not_found`, as one that doesn't
+ * exist), or the bridge's own (`PLUGIN_QUERY_BRIDGE_CODES`: at most
+ * `PLUGIN_QUERY_MAX_IN_FLIGHT` waiting at once, more rejected at once
+ * with `bridge.query_busy`; bodies up to
+ * `PLUGIN_QUERY_MAX_BYTES`, `timeoutMs` to wait, 60 s by default). Not
+ * embedded, it rejects at once.
+ */
+export function queryHost(
+    body: Record<string, unknown>,
+    options: { timeoutMs?: number; signal?: AbortSignal } = {},
+): Promise<unknown> {
+    const parentOrigin = pluginParentOrigin();
+    if (!parentOrigin || window.parent === window) {
+        return Promise.reject(
+            new PluginQueryError('This page isn’t open in the workspace.', 0, PLUGIN_QUERY_BRIDGE_CODES.failed),
+        );
+    }
+    let size: number;
+    try {
+        size = new TextEncoder().encode(JSON.stringify(body)).length;
+    } catch {
+        size = Infinity;
+    }
+    if (size > PLUGIN_QUERY_MAX_BYTES) {
+        return Promise.reject(
+            new PluginQueryError('This query is too large to send.', 0, PLUGIN_QUERY_BRIDGE_CODES.tooLarge),
+        );
+    }
+    // The host runs at most this many per frame; more wait for nothing.
+    if (waiting.size >= PLUGIN_QUERY_MAX_IN_FLIGHT) {
+        return Promise.reject(
+            new PluginQueryError(
+                'Too many queries at once: wait for one to finish.',
+                0,
+                PLUGIN_QUERY_BRIDGE_CODES.busy,
+            ),
+        );
+    }
+    listenForAnswers(parentOrigin);
+    const id = newQueryId();
+    if (!PLUGIN_QUERY_ID.test(id)) {
+        return Promise.reject(
+            new PluginQueryError('The query couldn’t be named.', 0, PLUGIN_QUERY_BRIDGE_CODES.failed),
+        );
+    }
+    return new Promise((resolve, reject) => {
+        const end = () => {
+            waiting.delete(id);
+            window.clearTimeout(timer);
+            options.signal?.removeEventListener('abort', aborted);
+        };
+        const timer = window.setTimeout(() => {
+            end();
+            reject(new PluginQueryError('The workspace didn’t answer in time.', 0, PLUGIN_QUERY_BRIDGE_CODES.timeout));
+        }, options.timeoutMs ?? 60_000);
+        const aborted = () => {
+            end();
+            reject(new PluginQueryError('The query was canceled.', 0, PLUGIN_QUERY_BRIDGE_CODES.failed));
+        };
+        if (options.signal?.aborted) {
+            aborted();
+            return;
+        }
+        options.signal?.addEventListener('abort', aborted);
+        waiting.set(id, {
+            resolve: (value) => {
+                end();
+                resolve(value);
+            },
+            reject: (error) => {
+                end();
+                reject(error);
+            },
+        });
+        postToPluginHost({ type: 'query', id, body });
+    });
 }

@@ -240,6 +240,7 @@ it('installs and runs the calendar with no runtime, apps host or Docker (bundled
             openAllow: [],
             openAnyHttps: false,
             routes: false,
+            query: false,
         },
     ]);
     expect(plugins.embedOrigin('/plugins/calendar')).toBeUndefined();

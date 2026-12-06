@@ -95,6 +95,23 @@ installPluginBridge({
 An app whose URL never changes (a memory router) can tell the host
 instead: `navigateInHost('/events/42?tab=a', { replace: true })`.
 
+## Workspace data
+
+With `bridge.query: true` in the manifest, the page can read workspace
+data for the person using it: the datasets the manifest binds, and those
+the person shared with the plugin. The workspace page runs the query on
+the person's session; see docs/PLUGINS.md, "Plugin page queries".
+
+```tsx
+import { PluginQueryError, queryHost } from '@socio/plugin-ui';
+
+try {
+    const result = await queryHost({ kind: 'spec', spec });
+} catch (error) {
+    if (error instanceof PluginQueryError) show(error.code, error.message);
+}
+```
+
 ## Page shell
 
 ```tsx
