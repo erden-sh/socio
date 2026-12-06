@@ -263,5 +263,20 @@ export const dataSchema: SchemaSet = {
             up: `CREATE TABLE data_dataset_files(datasetId TEXT NOT NULL, fileId TEXT NOT NULL, addedBy TEXT NOT NULL, addedAt INTEGER NOT NULL, PRIMARY KEY(datasetId, fileId));
       CREATE INDEX data_dataset_files_file ON data_dataset_files(fileId);`,
         },
+        {
+            // CB-452, build step 15: datasets a person shared with a
+            // plugin's pages, read-only. A plugin page's query reaches a
+            // dataset only through a live binding its installed manifest
+            // declares or one of these, and always as the person. Revoked,
+            // never deleted; uninstalling the plugin revokes them all.
+            // Expand only: a new table no older build reads.
+            version: 22,
+            name: 'plugin grants',
+            compatible:
+                'The unique index is on a table this migration creates, so no older build writes it and no row exists to refuse.',
+            up: `CREATE TABLE data_plugin_grants(id TEXT PRIMARY KEY, userId TEXT NOT NULL, pluginId TEXT NOT NULL, datasetId TEXT NOT NULL, createdAt INTEGER NOT NULL, revokedAt INTEGER, revokedBy TEXT);
+      CREATE UNIQUE INDEX data_plugin_grants_live ON data_plugin_grants(userId, pluginId, datasetId) WHERE revokedAt IS NULL;
+      CREATE INDEX data_plugin_grants_plugin ON data_plugin_grants(pluginId) WHERE revokedAt IS NULL;`,
+        },
     ],
 };

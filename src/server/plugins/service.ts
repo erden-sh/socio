@@ -148,6 +148,7 @@ interface RawInstall {
     manifest: string | PluginManifest;
     replicas: number;
     audience?: PluginAudience | null;
+    installedAt?: number;
 }
 
 const json = <T>(value: string | T, fallback: T): T => {
@@ -346,6 +347,7 @@ export class PluginService implements PluginsShape, PluginHostShape {
                 audience: row.audience === 'members' ? 'members' : 'admins',
                 mode: pluginMode(manifest),
                 revision: installRevision(manifest, json(row.config, {})),
+                ...(typeof row.installedAt === 'number' ? { installedAt: row.installedAt } : {}),
             };
         });
     }
@@ -1207,6 +1209,8 @@ export class PluginService implements PluginsShape, PluginHostShape {
         await this.identities.revoke(id);
         this.revokeDataTokens(id);
         this.unbindDatasets(id, by);
+        // What people shared with its pages ends too (step 15), awaited: a reinstall starts with nothing shared.
+        await this.datasets?.revokeGrants?.(id, by);
         this.refresh();
         await this.releaseNotes.forget(id);
         this.closeSockets(id);

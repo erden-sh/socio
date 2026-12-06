@@ -56,6 +56,19 @@ export interface SpecRunSources {
      */
     socioReach?(socio: Extract<DataReader, { kind: 'dot' }>, datasetId: string): void;
     /**
+     * Refuses (the data space's 404) a dataset a plugin's page can't reach
+     * for the person (step 15): neither a live binding its installed
+     * manifest declares nor a dataset the person shared with it. Without
+     * it, plugin pages read no specs.
+     */
+    pluginReach?(pluginId: string, userId: string, datasetId: string): void;
+    /**
+     * Audits a plugin page's query answered from the cache or a run
+     * already going (step 15): every plugin read is on the record, as the
+     * person's, through the plugin, whichever way it was answered.
+     */
+    auditPluginRead?(pluginId: string, userId: string, datasetId: string, detail: string): void;
+    /**
      * The data space's read-only query, as the reader (a socio as itself,
      * audited as its own): authorizer, runner process, timeout, row and byte caps.
      */
@@ -76,6 +89,8 @@ export interface SpecRunSources {
         datasetId: string,
         sql: string,
         params: Array<string | number | null>,
+        /** A plugin's page asking for the person (step 15), named in the audit. */
+        plugin?: string,
     ): Promise<QueryResult & { datasetId: string }>;
 }
 
@@ -139,14 +154,22 @@ export function withParams(spec: unknown, params: Record<string, FilterValue> | 
  * A dataset and its tables as the reader may read them: through the
  * person's own read access, and for a socio also its own reach (its
  * scratch dataset or a grant), without analytical tables, which socios
- * don't reach yet (CB-369). Throws the data space's 404 otherwise.
+ * don't reach yet (CB-369); for a plugin's page also the plugin's reach (a
+ * declared binding or the person's grant). Throws the data space's 404
+ * otherwise, the same as for a dataset that doesn't exist.
  */
 export function readerDetail(
-    sources: Pick<SpecRunSources, 'detailFor' | 'socioReach'>,
+    sources: Pick<SpecRunSources, 'detailFor' | 'socioReach' | 'pluginReach'>,
     reader: DataReader,
     datasetId: string,
 ): DatasetDetail {
     if (reader.kind !== 'dot') {
+        if (reader.plugin !== undefined) {
+            if (!sources.pluginReach) {
+                throw new DataError('Dataset not found.', 404, 'dataspace.dataset_not_found');
+            }
+            sources.pluginReach(reader.plugin, reader.userId, datasetId);
+        }
         return sources.detailFor(reader.userId, datasetId);
     }
     if (!sources.socioReach) {
@@ -224,6 +247,9 @@ export class SpecRunner {
         if (reader.kind === 'dot') {
             surface = 'agent';
             asker = 'socio';
+        } else if (reader.plugin !== undefined) {
+            surface = 'plugin_page';
+            asker = 'plugin';
         } else if (reader.agent) {
             surface = 'agent';
         }
@@ -318,13 +344,26 @@ export class SpecRunner {
                 cached,
                 truncated: entry.truncated,
             });
+        const plugin = reader.kind === 'user' ? reader.plugin : undefined;
+        /** A reused answer, audited when a plugin's page asked (step 15). */
+        const reused = (result: Entry['result'], how: string) => {
+            if (plugin !== undefined) {
+                this.sources.auditPluginRead?.(
+                    plugin,
+                    userId,
+                    source.dataset,
+                    `${how}: ${result.rows.length} row(s)${result.truncated ? ', truncated' : ''}`,
+                );
+            }
+            return { ...result, cached: true };
+        };
         const hit = this.cache.get(key);
         if (hit && !body.fresh && started - hit.at < this.ttl) {
             timing(
                 { readMs: 0, rows: hit.result.rows.length, bytes: hit.bytes, truncated: hit.result.truncated },
                 true,
             );
-            return { ...hit.result, cached: true };
+            return reused(hit.result, 'cached spec');
         }
         const pending = this.running.get(key);
         if (pending) {
@@ -333,7 +372,7 @@ export class SpecRunner {
                 { readMs: 0, rows: entry.result.rows.length, bytes: entry.bytes, truncated: entry.result.truncated },
                 true,
             );
-            return { ...entry.result, cached: true };
+            return reused(entry.result, 'shared spec run');
         }
         this.limit(this.rate, this.perMinute, userId, started);
         if (engine === 'duckdb') {
@@ -341,9 +380,11 @@ export class SpecRunner {
         }
         const read =
             engine === 'duckdb'
-                ? analyticsQuery!(userId, source.dataset, compiled.sql, compiled.params)
+                ? analyticsQuery!(userId, source.dataset, compiled.sql, compiled.params, plugin)
                 : this.sources.query(
-                      reader.kind === 'dot' ? reader : { kind: 'user', userId },
+                      reader.kind === 'dot'
+                          ? reader
+                          : { kind: 'user', userId, ...(plugin !== undefined ? { plugin } : {}) },
                       source.dataset,
                       compiled.sql,
                       compiled.params,

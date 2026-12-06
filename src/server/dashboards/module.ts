@@ -1,12 +1,16 @@
 import type { DatabaseSync } from 'node:sqlite';
 
+import { Hono } from 'hono';
+
 import { sqliteData } from '@socio/data/open';
+import type { AppEnv } from '@socio/foundation/http/app-env';
 import { operationsSettingsView } from '@socio/foundation/operations/settings-view';
 
 import { DataSpecs, DataTableViews } from '../dataspace/contract.js';
 import { Flags } from '../flags/contract.js';
 import type { ModuleContext, ServerModule } from '../modules/contract.js';
 import { OperationsConfig } from '../operations/contract.js';
+import { Plugins } from '../plugins/contract.js';
 import { WorkspaceSettings } from '../settings/contract.js';
 import { Conversations, Spaces } from '../workspace/contract.js';
 
@@ -14,6 +18,7 @@ import { dataReads, type DataReads } from './agent-read.js';
 import { dataWrites, type DataWrites } from './agent-write.js';
 import { SqliteDashboards } from './infra/sqlite/dashboards.js';
 import { dashboardsSchema } from './migrations.js';
+import { pluginQueryRoutes } from './plugin-query.js';
 import { dashboardRoutes } from './routes.js';
 import { Dashboards } from './service.js';
 import { DASHBOARD_TOOL_NAMES, dashboardTools } from './socio-tools.js';
@@ -66,7 +71,22 @@ export function dashboardDataWrites(context: Pick<ModuleContext, 'db' | 'service
  */
 export const dashboardsModule: ServerModule = {
     ...dashboardsSchema,
-    routes: (context) => dashboardRoutes(dashboardsService(context), context.services.get(Flags)),
+    routes: (context) => {
+        const app = new Hono<AppEnv>();
+        // A plugin page's read-only queries (step 15a), as the person; first,
+        // so a token's call is refused before the flag reads its person.
+        app.route(
+            '/',
+            pluginQueryRoutes({
+                dashboards: dashboardsService(context),
+                specs: context.services.get(DataSpecs),
+                plugins: context.services.get(Plugins),
+                flags: context.services.get(Flags),
+            }),
+        );
+        app.route('/', dashboardRoutes(dashboardsService(context), context.services.get(Flags)));
+        return app;
+    },
     // The socios' data tools (steps 13c and 14c): only while the `dashboards`
     // flag is on for the turn's person (the flag lists them, `toolsOff`); the
     // view tools also only while `dataset-views` is (a tool has one flag, so

@@ -148,7 +148,13 @@ import type {
 import { DEFAULT_DATA_LIMITS, type DataLimits } from './contract.js';
 import { datasetFileName, datasetFilePath, datasetFileType, UploadRate } from './dataset-files.js';
 import { readProblems, tablesAfter } from './domain/plugin-needs.js';
-import type { DataSpaceRepositories, DatasetSettings, FieldSettingRow, PluginBinding } from './domain/repositories.js';
+import type {
+    DataSpaceRepositories,
+    DatasetSettings,
+    FieldSettingRow,
+    PluginBinding,
+    PluginGrant,
+} from './domain/repositories.js';
 import type { DatasetSizeDays } from './domain/size-days.js';
 import { DatasetEngine, MAX_COLUMNS, batchRuns, type DatasetSizes } from './engine.js';
 import { sqliteDataSpaceRepositories } from './infra/sqlite/index.js';
@@ -1054,6 +1060,9 @@ export class DataSpace implements DataSpaceShape {
         const plugin = actor.kind !== 'system' && pluginToken(actor) ? actor.pluginId : undefined;
         // A data API token's is the token's, attributed to its maker.
         const api = actor.kind !== 'system' && apiToken(actor) ? actor.apiToken : undefined;
+        // A plugin page's read is the person's, through the plugin (step 15).
+        const through = actor.kind === 'user' && actor.plugin !== undefined ? `through plugin:${actor.plugin}` : '';
+        const detail = through ? (fields.detail ? `${through}: ${fields.detail}` : through) : fields.detail;
         // Queued behind another chain's unit of work, if one is open (CB-110).
         this.repos.audit.record({
             id: randomUUID(),
@@ -1074,7 +1083,7 @@ export class DataSpace implements DataSpaceShape {
             target: fields.target?.slice(0, 200) ?? null,
             action,
             outcome,
-            detail: fields.detail?.slice(0, 300) ?? null,
+            detail: detail?.slice(0, 300) ?? null,
             createdAt: now,
             area,
             // The chat a socio's tool acted in (CB-194).
@@ -1579,6 +1588,10 @@ export class DataSpace implements DataSpaceShape {
             this.endBinding(binding, by, 'uninstalled');
         }
         this.revokePluginTokens(pluginId);
+    }
+    /** Ends every person's grant to a plugin (its uninstall, step 15): a reinstall starts with nothing shared with it. */
+    async revokePluginGrants(pluginId: string, by = 'system') {
+        await this.repos.pluginGrants.revokeForPlugin(pluginId, Date.now(), by);
     }
     /**
      * Rebinds or unbinds one need of an installed plugin, an admin's act on
@@ -3205,6 +3218,13 @@ export class DataSpace implements DataSpaceShape {
      * Space they may read (CB-181), or the shared dataset of a company socio
      * whose area they may see (CB-229).
      */
+    /** `readable`, and for a plugin's page also the plugin's reach (`pluginReach`, step 15). */
+    private readableBy(actor: Extract<DataActor, { kind: 'user' }>, id: string) {
+        if (actor.plugin !== undefined) {
+            this.pluginReach(actor.plugin, actor.userId, id);
+        }
+        return this.readable(actor.userId, id);
+    }
     private readable(userId: string, id: string) {
         const row = this.row(id);
         if (
@@ -4290,6 +4310,85 @@ export class DataSpace implements DataSpaceShape {
             throw new DataError('Dataset not found.', 404, 'dataspace.dataset_not_found');
         }
     }
+    /**
+     * Refuses a dataset a plugin's page can't reach for the person (CB-452,
+     * step 15, decisions 8 and 14): it reaches a live binding its installed
+     * manifest declares, and the datasets the person shared with it, read
+     * only. Anything else is the same 404 as a dataset that doesn't exist,
+     * so a plugin can't tell one it isn't given from one that isn't there.
+     * The person's own read access is checked too (`readerDetail`,
+     * `readableBy`): the plugin never reads more than the person does.
+     */
+    pluginReach(pluginId: string, userId: string, datasetId: string): void {
+        const bound = this.pluginRows(pluginId).some(({ row }) => row.id === datasetId);
+        const grant = bound ? undefined : this.repos.pluginGrants.live(userId, pluginId, datasetId);
+        if (!bound && !(grant && this.ofThisInstall(pluginId, grant))) {
+            throw new DataError('Dataset not found.', 404, 'dataspace.dataset_not_found');
+        }
+    }
+    /**
+     * Whether a grant was made to the plugin's current install: one made
+     * before it (an older runtime uninstalled the plugin without revoking
+     * it, then it was installed again) shares nothing.
+     */
+    private ofThisInstall(pluginId: string, grant: PluginGrant) {
+        const since = this.pluginSource?.installedAt?.(pluginId);
+        return since !== undefined && grant.createdAt >= since;
+    }
+    /** A plugin page's read answered without running (the spec cache), on the record as the person's through the plugin. */
+    auditPluginRead(pluginId: string, userId: string, datasetId: string, detail: string): void {
+        this.audit({ kind: 'user', userId, plugin: pluginId }, 'query', 'ok', {
+            datasetId,
+            target: this.row(datasetId)?.name ?? null,
+            detail,
+        });
+    }
+    /**
+     * Shares a dataset the person reads with a plugin's pages, read-only
+     * (step 15); the live grant already there when it is shared. Throws the
+     * data space's 404 for a dataset they can't read. Whether the plugin is
+     * installed and theirs to use is its feature's to check.
+     */
+    async grantPlugin(userId: string, pluginId: string, datasetId: string): Promise<PluginGrant> {
+        const row = this.readable(userId, datasetId);
+        // One left from an earlier install shares nothing: it ends, and this one begins.
+        const stale = this.repos.pluginGrants.live(userId, pluginId, row.id);
+        if (stale && !this.ofThisInstall(pluginId, stale)) {
+            await this.repos.pluginGrants.revoke(userId, stale.id, Date.now(), 'system');
+        }
+        const grant = await this.repos.pluginGrants.grant({
+            id: randomUUID(),
+            userId,
+            pluginId,
+            datasetId: row.id,
+            createdAt: Date.now(),
+        });
+        this.audit({ kind: 'user', userId }, 'plugin_grant', 'ok', {
+            datasetId: row.id,
+            target: row.name,
+            detail: `shared read-only with plugin:${pluginId}`,
+        });
+        return grant;
+    }
+    /** Ends one of the person's grants to a plugin (step 15): its pages reach the dataset no more. Whether it was live. */
+    async revokePluginGrant(userId: string, grantId: string): Promise<boolean> {
+        const grant = this.repos.pluginGrants.liveFor(userId).find((item) => item.id === grantId);
+        if (!grant || !(await this.repos.pluginGrants.revoke(userId, grantId, Date.now(), userId))) {
+            return false;
+        }
+        this.audit({ kind: 'user', userId }, 'plugin_revoke', 'ok', {
+            datasetId: grant.datasetId,
+            target: this.row(grant.datasetId)?.name ?? null,
+            detail: `no longer shared with plugin:${grant.pluginId}`,
+        });
+        return true;
+    }
+    /** The person's live grants to plugins (step 15); to one plugin when `pluginId` is given. */
+    pluginGrantsOf(userId: string, pluginId?: string): PluginGrant[] {
+        return this.repos.pluginGrants
+            .liveFor(userId, pluginId)
+            .filter((grant) => this.ofThisInstall(grant.pluginId, grant));
+    }
     describe(actor: AgentActor, ref?: string) {
         this.limitRate(actor);
         const { row, access, scratch } = this.resolve(actor, ref, 'read');
@@ -4323,7 +4422,7 @@ export class DataSpace implements DataSpaceShape {
             if (!ref) {
                 throw new DataError('Choose a dataset.', 400, 'dataspace.dataset_required');
             }
-            row = this.readable(actor.userId, ref);
+            row = this.readableBy(actor, ref);
         } else {
             this.limitRate(actor);
             row = this.resolve(actor, ref, 'read').row;
@@ -4401,7 +4500,7 @@ export class DataSpace implements DataSpaceShape {
             if (!ref) {
                 throw new DataError('Choose a dataset.', 400, 'dataspace.dataset_required');
             }
-            row = this.readable(actor.userId, ref);
+            row = this.readableBy(actor, ref);
         } else {
             this.limitRate(actor);
             row = this.resolve(actor, ref, 'read').row;
@@ -5033,7 +5132,7 @@ export class DataSpace implements DataSpaceShape {
     ): Promise<QueryResult & { dataset: string; datasetId: string }> {
         let row: DatasetRow;
         if (actor.kind === 'user') {
-            row = this.readable(actor.userId, ref);
+            row = this.readableBy(actor, ref);
         } else {
             this.limitRate(actor);
             row = this.resolve(actor, ref, 'read').row;
@@ -5078,9 +5177,14 @@ export class DataSpace implements DataSpaceShape {
         id: string,
         sql: string,
         params: Array<string | number | null>,
+        plugin?: string,
     ): Promise<QueryResult & { dataset: string; datasetId: string }> {
-        const row = this.readable(userId, id);
-        const actor: DataActor = { kind: 'user', userId };
+        const actor: Extract<DataActor, { kind: 'user' }> = {
+            kind: 'user',
+            userId,
+            ...(plugin !== undefined ? { plugin } : {}),
+        };
+        const row = this.readableBy(actor, id);
         try {
             if (!this.analytics.enabled) {
                 throw new DataError(

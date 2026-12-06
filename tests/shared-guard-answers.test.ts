@@ -212,6 +212,7 @@ const GUARD_USES: Record<string, number> = {
     'src/server/composition/http/backup.ts': 4,
     'src/server/composition/http/settings.ts': 2,
     'src/server/computers/computer-routes.ts': 2,
+    'src/server/dashboards/plugin-query.ts': 2,
     'src/server/dashboards/routes.ts': 3,
     'src/server/dataspace/api-tokens.ts': 4,
     'src/server/dataspace/intake-tokens.ts': 4,

@@ -419,6 +419,11 @@ export const REFERENCES: Reference[] = [
     // A plugin need's binding (CB-451) goes with its dataset; who bound it is history.
     owns('data_plugin_bindings', 'datasetId', 'datasets'),
     history('data_plugin_bindings', 'boundBy', 'users'),
+    // A person's grant of a dataset to a plugin's pages (CB-452) goes with
+    // the person and with the dataset; who revoked it is history.
+    owns('data_plugin_grants', 'userId', 'users'),
+    owns('data_plugin_grants', 'datasetId', 'datasets'),
+    history('data_plugin_grants', 'revokedBy', 'users'),
     // A plugin's data budget (CB-473): the admin who set it is history.
     history('data_plugin_budgets', 'setBy', 'users'),
     // Admins' data API tokens: who made and who revoked each (`system` too).
