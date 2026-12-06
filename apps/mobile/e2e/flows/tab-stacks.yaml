@@ -176,19 +176,8 @@ name: tab-stacks
     visible:
       id: spaces-screen
     timeout: 10000
-# Search: the system's field (iOS: in the glass Search button's place).
-- runFlow:
-    file: common/tab.yaml
-    env:
-      TAB: Search
-- extendedWaitUntil:
-    visible:
-      id: search-screen
-    timeout: 10000
-- assertVisible:
-    id: open-workspaces-search
-- takeScreenshot: tab-stacks-search
-# More: the selector leads its bar too.
+# More (before Search, whose focused field on iOS covers the tab bar): the
+# selector leads its bar too.
 - runFlow:
     file: common/tab.yaml
     env:
@@ -198,3 +187,21 @@ name: tab-stacks
       id: open-workspaces-more
     timeout: 10000
 - takeScreenshot: tab-stacks-more
+# Search: the system's field (iOS: in the glass Search button's place).
+- runFlow:
+    file: common/tab.yaml
+    env:
+      TAB: Search
+- extendedWaitUntil:
+    visible:
+      id: search-screen
+    timeout: 10000
+# Android's bar leads with the selector; iOS's Search tab opens on its focused
+# field, which hides the bar as the system's search does.
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - assertVisible:
+          id: open-workspaces-search
+- takeScreenshot: tab-stacks-search
