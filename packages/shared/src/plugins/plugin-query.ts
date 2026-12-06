@@ -38,3 +38,31 @@ export const PLUGIN_QUERY_CODES = {
     sessionOnly: 'plugins.query_session_only',
 } as const;
 export type PluginQueryCode = (typeof PLUGIN_QUERY_CODES)[keyof typeof PLUGIN_QUERY_CODES];
+
+/** A dataset's sharing with plugins' pages, for the person asking (`GET /api/data/datasets/:id/plugins`, step 15b). */
+export const datasetPluginsPath = (datasetId: string, pluginId?: string) =>
+    `/data/datasets/${encodeURIComponent(datasetId)}/plugins${pluginId ? `/${encodeURIComponent(pluginId)}` : ''}`;
+
+/** A plugin whose pages read workspace data and that the person may use now. */
+export interface ShareablePlugin {
+    id: string;
+    name: string;
+}
+
+/** The person's own grant of the dataset to a plugin's pages, read-only. */
+export interface DatasetPluginGrant {
+    id: string;
+    pluginId: string;
+    /** The plugin's name, or its id once it is gone. */
+    name: string;
+    createdAt: number;
+    /** False while the plugin is disabled or the person may not use it: its pages read nothing meanwhile. */
+    available: boolean;
+}
+
+export interface DatasetPluginSharing {
+    /** Plugins it may be shared with: they ask to read workspace data, and the person may use them. */
+    plugins: ShareablePlugin[];
+    /** The person's own grants of this dataset, oldest first. Nobody else's are shown. */
+    grants: DatasetPluginGrant[];
+}

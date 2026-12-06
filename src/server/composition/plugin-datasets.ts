@@ -21,6 +21,14 @@ export function bindPluginDatasets(plugins: PluginService, data: DataSpaceShape)
         },
         name: (pluginId) => plugins.current(pluginId)?.manifest.name,
         installedAt: (pluginId) => plugins.current(pluginId)?.installedAt,
+        pageReaders: (userId) => {
+            const person = plugins.activeUser(userId);
+            return plugins
+                .list()
+                .map((row) => plugins.current(row.id))
+                .filter((row) => !!row && row.manifest.bridge?.query === true && plugins.mayUse(row, person))
+                .map((row) => ({ id: row!.id, name: row!.manifest.name }));
+        },
     });
     plugins.useDatasets({
         ensure: (pluginId, datasets, options) => data.ensurePluginDatasets(pluginId, datasets, options),

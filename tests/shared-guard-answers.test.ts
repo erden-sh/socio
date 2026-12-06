@@ -216,7 +216,7 @@ const GUARD_USES: Record<string, number> = {
     'src/server/dashboards/routes.ts': 3,
     'src/server/dataspace/api-tokens.ts': 4,
     'src/server/dataspace/intake-tokens.ts': 4,
-    'src/server/dataspace/routes.ts': 2,
+    'src/server/dataspace/routes.ts': 3,
     'src/server/domains/routes.ts': 3,
     'src/server/dots/dot-admin.ts': 3,
     'src/server/flags/contract.ts': 1,

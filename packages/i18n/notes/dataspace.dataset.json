@@ -77,5 +77,15 @@
     "query.result": "Under the result: how many rows it has and how long it took ({{ms}}, in milliseconds).",
     "query.result-truncated": "The same, when the result was cut short at the row limit.",
     "audit.title": "Heading of the dataset's audit trail.",
-    "audit.description": "Text under it."
+    "audit.description": "Text under it.",
+    "plugins.title": "Heading of a dataset page's card for sharing the dataset with plugins (add-ons installed in the workspace that have pages of their own).",
+    "plugins.description": "Text under it. The person's sharing is theirs alone: other people using the plugin don't see the data through it.",
+    "plugins.none": "Shown in the card when the person hasn't shared the dataset with any plugin.",
+    "plugins.unavailable": "Next to a plugin the dataset is shared with, while that plugin is turned off or not open to the person: its pages read nothing meanwhile.",
+    "plugins.choose": "Label of the menu of plugins the dataset can be shared with.",
+    "plugins.pick": "The menu's empty first entry, before a plugin is chosen.",
+    "plugins.share": "Button that shares the dataset with the chosen plugin.",
+    "plugins.share-failed": "Error toast when sharing failed.",
+    "plugins.stop": "Button next to a plugin the dataset is shared with; it ends the sharing. {{plugin}}: the plugin's name.",
+    "plugins.stop-failed": "Error toast when ending the sharing failed."
 }

@@ -3654,6 +3654,18 @@ export interface EnglishResources {
             title: 'Audit';
             description: 'Which socio read or wrote what, and when.';
         };
+        plugins: {
+            title: 'Plugins';
+            description: 'Share this dataset with a plugin to see it on the plugin’s pages. It can only read the data, only when you use it, and never more than you can read here.';
+            none: 'Not shared with any plugin.';
+            unavailable: 'Off for now';
+            choose: 'Share with';
+            pick: 'Choose a plugin';
+            share: 'Share';
+            'share-failed': 'Couldn’t share the dataset.';
+            stop: 'Stop sharing with {{plugin}}';
+            'stop-failed': 'Couldn’t stop sharing the dataset.';
+        };
     };
     'dataspace.dialogs': {
         delete: 'Delete';
@@ -5141,6 +5153,7 @@ export interface EnglishResources {
         upload_format: "Upload the file's bytes as application/octet-stream with {{header}}: 1.";
         dataset_file_not_found: 'No such file in this dataset.';
         file_not_in_dataset: '"{{file}}" is not a file of “{{dataset}}”: a file field names only files uploaded to its dataset.';
+        plugin_unavailable: 'That plugin isn’t available to you.';
     };
     'errors.docs': {
         query_too_long: 'Query too long.';

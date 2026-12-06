@@ -43,6 +43,33 @@ const charts = (query = true) => ({
     bridge: { query },
 });
 
+/** An analytical table a writer declares (CB-387): read by DuckDB. */
+const VISITS = {
+    table: 'visits',
+    kind: 'analytical',
+    columns: [
+        { name: 'event_day', type: 'DATE', notNull: true },
+        { name: 'space_id', type: 'TEXT', notNull: true },
+        { name: 'people', type: 'INTEGER' },
+    ],
+    partitionBy: { column: 'event_day', grain: 'day' },
+    retainDays: 30,
+};
+
+/** The other plugins the tests install: two writers of analytical tables, an embed reading one, and two more embeds. */
+const others = [
+    { ...manifest('counter', [{ name: 'visits', access: 'write', tables: [VISITS] }]), name: 'Counter' },
+    { ...manifest('tally', [{ name: 'visits', access: 'write', tables: [VISITS] }]), name: 'Tally' },
+    {
+        ...manifest('trends', [{ name: 'visits', access: 'read' }]),
+        name: 'Trends',
+        display: 'embed',
+        bridge: { query: true },
+    },
+    { ...manifest('maps'), name: 'Maps', display: 'embed', bridge: { query: true } },
+    { ...manifest('plainembed'), name: 'Plain embed', display: 'embed' },
+];
+
 type World = Awaited<ReturnType<typeof world>>;
 type Api = (
     path: string,
@@ -56,6 +83,7 @@ async function chartsWorld(flags: Record<string, boolean> = { dashboards: true }
         [
             charts(query),
             { ...manifest('writer', [{ name: 'events', access: 'write', tables: [EVENTS] }]), name: 'Writer' },
+            ...others,
         ],
         flags,
     );
@@ -398,4 +426,139 @@ it('keeps a grant and its revocation whatever an unrelated unit of work does', a
     await grants.grant({ id: 'g2', userId: 'alice', pluginId: 'charts', datasetId: 'd1', createdAt: 3 });
     expect(await unrelated(() => grants.revokeForPlugin('charts', 4, 'system'))).toBe(1);
     expect(grants.liveFor('alice')).toEqual([]);
+});
+
+/** A writer's analytical dataset with rows in it, by its token: its id. */
+async function visits(w: Awaited<ReturnType<typeof chartsWorld>>, writer: string, people: number[]) {
+    await w.f.platform.plugins.install(writer);
+    const issued = await w.f.exchange(w.f.delivered(writer), w.f.proof(writer));
+    expect(issued.status).toBe(200);
+    const response = await w.f.http.request(
+        'http://company-brain-app:4310/api/data/datasets/visits/tables/visits/append',
+        {
+            method: 'POST',
+            headers: { authorization: `Bearer ${issued.body.token}`, 'content-type': 'application/x-ndjson' },
+            body: people
+                .map((count, i) => JSON.stringify({ event_day: '2026-11-10', space_id: `s${i}`, people: count }))
+                .join('\n'),
+        },
+    );
+    expect(response.status).toBe(200);
+    return issued.body.datasets[0]!.id;
+}
+
+const visitsSpec = (dataset: string) => ({
+    kind: 'spec',
+    spec: { source: { dataset, table: 'visits' }, measures: [{ name: 'total', op: 'sum', field: 'people' }] },
+});
+
+it('reads an analytical table through DuckDB when bound or shared, and nothing else', async () => {
+    const w = await chartsWorld();
+    const counted = await visits(w, 'counter', [2, 3]);
+    const tallied = await visits(w, 'tally', [10]);
+    await w.f.platform.plugins.install('trends', {}, { bindings: { visits: { datasetId: counted } }, by: 'alice' });
+    const trends = (body: unknown) => query(w.alice, body, 'trends');
+
+    // Bound: read by DuckDB, as the person, audited through the plugin.
+    const bound = await trends(visitsSpec(counted));
+    expect([bound.status, bound.body.engine, totalOf(bound.body)]).toEqual([200, 'duckdb', 5]);
+    const audited = w.f.workspace.db
+        .prepare("SELECT detail FROM data_audit WHERE datasetId=? AND action='analytics_query' ORDER BY createdAt")
+        .all(counted) as Array<{ detail: string }>;
+    expect(audited.at(-1)?.detail).toMatch(/^through plugin:trends: query spec: /);
+
+    // Neither bound nor shared: as a dataset that doesn't exist.
+    const neither = await trends(visitsSpec(tallied));
+    expect(neither.status).toBe(404);
+    expect(neither).toEqual(await trends(visitsSpec('no-such-dataset')));
+
+    // Shared by Alice: read by DuckDB, until she stops.
+    expect((await w.alice(`/data/datasets/${tallied}/plugins/trends`, 'PUT')).status).toBe(200);
+    const shared = await trends(visitsSpec(tallied));
+    expect([shared.status, shared.body.engine, totalOf(shared.body)]).toEqual([200, 'duckdb', 10]);
+    expect((await w.alice(`/data/datasets/${tallied}/plugins/trends`, 'DELETE')).status).toBe(200);
+    expect(await trends(visitsSpec(tallied))).toEqual(neither);
+});
+
+it('shares a dataset from its page with a plugin the person may use, and only theirs', async () => {
+    const w = await chartsWorld();
+    await w.f.platform.plugins.install('maps');
+    await w.f.platform.plugins.install('plainembed');
+    const path = `/data/datasets/${w.own}/plugins`;
+    // Offered: installed embeds that read workspace data, by name; not one without bridge.query.
+    const before = await w.alice(path);
+    expect(before.body).toEqual({
+        plugins: [
+            { id: 'charts', name: 'Charts' },
+            { id: 'maps', name: 'Maps' },
+        ],
+        grants: [],
+    });
+    const shared = await w.alice(`${path}/maps`, 'PUT');
+    expect(shared.status).toBe(200);
+    expect(shared.body.grants).toEqual([
+        { id: expect.any(String), pluginId: 'maps', name: 'Maps', createdAt: expect.any(Number), available: true },
+    ]);
+    // Sharing again keeps the one grant.
+    expect(((await w.alice(`${path}/maps`, 'PUT')).body.grants as unknown[]).length).toBe(1);
+    expect(totalOf((await query(w.alice, spec(w.own), 'maps')).body)).toBe(3);
+
+    // Refused: a plugin without bridge.query, and one not installed.
+    for (const plugin of ['plainembed', 'nope']) {
+        const refused = await w.alice(`${path}/${plugin}`, 'PUT');
+        expect([refused.status, refused.body.code]).toEqual([404, 'dataspace.plugin_unavailable']);
+    }
+    // Bob's own dataset: nothing is offered while the plugins are open to admins only.
+    const bobs = `/data/datasets/${w.data.createDataset('bob', { name: 'Notes' }).id}/plugins`;
+    expect((await w.bob(bobs)).body).toEqual({ plugins: [], grants: [] });
+    expect((await w.bob(`${bobs}/maps`, 'PUT')).body.code).toBe('dataspace.plugin_unavailable');
+    await w.f.platform.plugins.setAudience('maps', 'members');
+    expect((await w.bob(bobs)).body.plugins).toEqual([{ id: 'maps', name: 'Maps' }]);
+    // Bob can't read Alice's dataset: as if it weren't there, whatever he asks.
+    for (const [method, sub] of [
+        ['GET', ''],
+        ['PUT', '/maps'],
+        ['DELETE', '/maps'],
+    ] as const) {
+        const answer = await w.bob(`${path}${sub}`, method);
+        expect([answer.status, answer.body.code]).toEqual([404, 'dataspace.dataset_not_found']);
+    }
+    // Disabled: listed as off, and its pages read nothing; shareable again once enabled.
+    await w.f.platform.plugins.setEnabled('maps', false);
+    const off = await w.alice(path);
+    expect(off.body.grants).toMatchObject([{ pluginId: 'maps', available: false }]);
+    expect((off.body.plugins as Array<{ id: string }>).map((p) => p.id)).toEqual(['charts']);
+    expect((await w.alice(`${path}/maps`, 'PUT')).body.code).toBe('dataspace.plugin_unavailable');
+    await w.f.platform.plugins.setEnabled('maps', true);
+
+    // Stopped: its pages reach it no more; stopping again changes nothing.
+    const stopped = await w.alice(`${path}/maps`, 'DELETE');
+    expect([stopped.status, stopped.body.grants]).toEqual([200, []]);
+    expect((await query(w.alice, spec(w.own), 'maps')).body.code).toBe('dataspace.dataset_not_found');
+    expect((await w.alice(`${path}/maps`, 'DELETE')).status).toBe(200);
+    expect(
+        w.f.workspace.db
+            .prepare(
+                "SELECT action, detail FROM data_audit WHERE datasetId=? AND action LIKE 'plugin_%' ORDER BY createdAt",
+            )
+            .all(w.own)
+            .map((row) => ({ ...row })),
+    ).toEqual([
+        { action: 'plugin_grant', detail: 'shared read-only with plugin:maps' },
+        { action: 'plugin_grant', detail: 'shared read-only with plugin:maps' },
+        { action: 'plugin_revoke', detail: 'no longer shared with plugin:maps' },
+    ]);
+});
+
+it('answers the sharing routes as absent while the dashboards flag is off', async () => {
+    const w = await chartsWorld({});
+    for (const [method, sub] of [
+        ['GET', ''],
+        ['PUT', '/charts'],
+        ['DELETE', '/charts'],
+    ] as const) {
+        const answer = await w.alice(`/data/datasets/${w.own}/plugins${sub}`, method);
+        expect([answer.status, answer.body.code]).toEqual([404, 'flags.unavailable']);
+    }
+    expect(w.data.pluginGrantsOf('alice')).toEqual([]);
 });

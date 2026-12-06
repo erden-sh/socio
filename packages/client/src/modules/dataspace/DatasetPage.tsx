@@ -31,6 +31,7 @@ import { AnalyticalRetentionControl, useRetentionLine } from './AnalyticalRetent
 import { AuditTable, DatasetKind } from './DataPage';
 import { FieldsPanel } from './FieldsPanel';
 import { fieldClass, formatTime } from './format';
+import { PluginSharing } from './PluginSharing';
 import { TableView } from './views/TableView';
 
 import {
@@ -146,6 +147,8 @@ export function DatasetPage({
     const placeUnder = useFlag('datasets-in-spaces');
     // A table's saved views instead of its raw rows (CB-451, step 8), with the flag on.
     const tableViews = useFlag('dataset-views');
+    // Sharing it with plugins' pages (CB-452, step 15b), with the flag on.
+    const dashboards = useFlag('dashboards');
     // Field settings saved on this page: the table view reads its fields again.
     const [fieldsSaved, setFieldsSaved] = useState(0);
     const navigate = useNavigate();
@@ -654,6 +657,8 @@ export function DatasetPage({
                         </CardContent>
                     )}
                 </Card>
+                {/* Sharing with plugins' pages (CB-452, step 15b): anyone who reads it, their own grants. */}
+                {dashboards && <PluginSharing datasetId={datasetId} />}
                 {/* The Fields panel (CB-451): the dataset's page is what its
           item in a Space opens; only people who may write it see it. */}
                 {placeUnder && owner && table && (
