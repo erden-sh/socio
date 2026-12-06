@@ -41,12 +41,18 @@ function cell(value: unknown) {
 const rowValues = (row: Pick<SpecRow, 'values'>) =>
     Object.fromEntries(Object.entries(row.values).map(([k, v]) => [k, cell(v)]));
 /**
- * The positions of the shown rows whose group holds rows that aren't
- * verified, when there are any: their figures aren't settled.
+ * The positions of the shown rows whose figures aren't settled, when there
+ * are any: groups holding rows that aren't verified, and buckets that
+ * contain today (still filling).
  */
-function unverifiedOf(source: readonly SpecRow[], shown: number) {
-    const at = source.slice(0, shown).flatMap((row, i) => (row.unverified ? [i] : []));
-    return at.length ? { unverifiedRows: at } : {};
+function unsettledOf(source: readonly SpecRow[], shown: number) {
+    const rows = source.slice(0, shown);
+    const unverified = rows.flatMap((row, i) => (row.unverified ? [i] : []));
+    const partial = rows.flatMap((row, i) => (row.partial ? [i] : []));
+    return {
+        ...(unverified.length ? { unverifiedRows: unverified } : {}),
+        ...(partial.length ? { partialRows: partial } : {}),
+    };
 }
 
 /** Drops items from the end of `list` until `whole()` fits in `PREVIEW_BYTES`; whether any went. */
@@ -78,10 +84,11 @@ function previewOf(result: SpecResult) {
             ...columnOf(c),
             role: c.role,
             ...(c.window ? { window: c.window } : {}),
+            ...(c.partial ? { partial: true } : {}),
         })),
         rows,
         rowsShown: rows.length,
-        ...unverifiedOf(source, rows.length),
+        ...unsettledOf(source, rows.length),
         totals: result.totals,
         ...(result.excluded ? { excluded: result.excluded } : {}),
         timeZone: result.timeZone,
@@ -126,7 +133,7 @@ function blockSummary(answer: BlockAnswer) {
         /** Rows left out of totals because they aren't verified: how many, and their sums. */
         ...(result.excluded ? { excluded: result.excluded } : {}),
         sample,
-        ...unverifiedOf(result.rows, sample.length),
+        ...unsettledOf(result.rows, sample.length),
     };
 }
 
@@ -236,6 +243,7 @@ export function dataReads({ specs, dashboards }: { specs: DataSpecsShape; dashbo
                     if ('sample' in block && size(answer()) > PREVIEW_BYTES) {
                         block.sample = [];
                         delete block.unverifiedRows;
+                        delete block.partialRows;
                         cut = true;
                     }
                 }

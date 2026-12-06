@@ -454,3 +454,32 @@ it('tells which preview figures aren’t verified, and what verification left ou
         excluded: { rows: 1, value: { total: 900 } },
     });
 });
+
+it('marks the buckets that are still filling', async () => {
+    const f = await fixture();
+    const today = new Date().toISOString().slice(0, 10);
+    const days = await f.dataset(
+        'alice',
+        'Acme days',
+        [
+            { id: 1, amount: 1, day: '2020-01-15' },
+            { id: 2, amount: 2, day: today },
+        ],
+        [
+            { name: 'id', type: 'INTEGER', primaryKey: true },
+            { name: 'amount', type: 'REAL' },
+            { name: 'day', type: 'DATETIME' },
+        ],
+    );
+    const preview = await f.call('preview_query', {
+        spec: {
+            source: { dataset: days, table: 'payments' },
+            time: { field: 'day', bucket: 'year' },
+            fill: false,
+            measures: [{ name: 'total', op: 'sum', field: 'amount' }],
+            timeZone: 'UTC',
+        },
+    });
+    expect(preview.value.rows).toHaveLength(2);
+    expect(preview.value.partialRows).toEqual([1]);
+});
