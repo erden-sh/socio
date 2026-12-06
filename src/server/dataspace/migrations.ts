@@ -272,6 +272,8 @@ export const dataSchema: SchemaSet = {
             // Expand only: a new table no older build reads.
             version: 22,
             name: 'plugin grants',
+            compatible:
+                'The unique index is on a table this migration creates, so no older build writes it and no row exists to refuse.',
             up: `CREATE TABLE data_plugin_grants(id TEXT PRIMARY KEY, userId TEXT NOT NULL, pluginId TEXT NOT NULL, datasetId TEXT NOT NULL, createdAt INTEGER NOT NULL, revokedAt INTEGER, revokedBy TEXT);
       CREATE UNIQUE INDEX data_plugin_grants_live ON data_plugin_grants(userId, pluginId, datasetId) WHERE revokedAt IS NULL;
       CREATE INDEX data_plugin_grants_plugin ON data_plugin_grants(pluginId) WHERE revokedAt IS NULL;`,

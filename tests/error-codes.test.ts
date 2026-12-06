@@ -74,7 +74,12 @@ const MOVED: Readonly<Record<string, readonly string[]>> = {
     settings: ['src/server/composition/http/settings.ts'],
     tasks: ['src/server/composition/http/turns.ts'],
     turns: ['src/server/composition/app/turns.ts', 'packages/shared/src/media/refs.ts'],
-    plugins: ['src/server/plugins', 'src/server/composition/http/plugins.ts'],
+    plugins: [
+        'src/server/plugins',
+        'src/server/composition/http/plugins.ts',
+        // A plugin page's data queries (step 15): the codes the dashboards route answers.
+        'packages/shared/src/plugins/plugin-query.ts',
+    ],
     'service-accounts': ['src/server/service-accounts', 'src/server/composition/http/service-accounts.ts'],
     apps: ['src/server/apps'],
     skills: ['src/server/skills'],
