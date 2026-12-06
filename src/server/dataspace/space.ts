@@ -4323,6 +4323,14 @@ export class DataSpace implements DataSpaceShape {
             throw new DataError('Dataset not found.', 404, 'dataspace.dataset_not_found');
         }
     }
+    /** A plugin page's read answered without running (the spec cache), on the record as the person's through the plugin. */
+    auditPluginRead(pluginId: string, userId: string, datasetId: string, detail: string): void {
+        this.audit({ kind: 'user', userId, plugin: pluginId }, 'query', 'ok', {
+            datasetId,
+            target: this.row(datasetId)?.name ?? null,
+            detail,
+        });
+    }
     /**
      * Shares a dataset the person reads with a plugin's pages, read-only
      * (step 15); the live grant already there when it is shared. Throws the

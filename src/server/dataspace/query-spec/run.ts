@@ -63,6 +63,12 @@ export interface SpecRunSources {
      */
     pluginReach?(pluginId: string, userId: string, datasetId: string): void;
     /**
+     * Audits a plugin page's query answered from the cache or a run
+     * already going (step 15): every plugin read is on the record, as the
+     * person's, through the plugin, whichever way it was answered.
+     */
+    auditPluginRead?(pluginId: string, userId: string, datasetId: string, detail: string): void;
+    /**
      * The data space's read-only query, as the reader (a socio as itself,
      * audited as its own): authorizer, runner process, timeout, row and byte caps.
      */
@@ -338,13 +344,26 @@ export class SpecRunner {
                 cached,
                 truncated: entry.truncated,
             });
+        const plugin = reader.kind === 'user' ? reader.plugin : undefined;
+        /** A reused answer, audited when a plugin's page asked (step 15). */
+        const reused = (result: Entry['result'], how: string) => {
+            if (plugin !== undefined) {
+                this.sources.auditPluginRead?.(
+                    plugin,
+                    userId,
+                    source.dataset,
+                    `${how}: ${result.rows.length} row(s)${result.truncated ? ', truncated' : ''}`,
+                );
+            }
+            return { ...result, cached: true };
+        };
         const hit = this.cache.get(key);
         if (hit && !body.fresh && started - hit.at < this.ttl) {
             timing(
                 { readMs: 0, rows: hit.result.rows.length, bytes: hit.bytes, truncated: hit.result.truncated },
                 true,
             );
-            return { ...hit.result, cached: true };
+            return reused(hit.result, 'cached spec');
         }
         const pending = this.running.get(key);
         if (pending) {
@@ -353,13 +372,12 @@ export class SpecRunner {
                 { readMs: 0, rows: entry.result.rows.length, bytes: entry.bytes, truncated: entry.result.truncated },
                 true,
             );
-            return { ...entry.result, cached: true };
+            return reused(entry.result, 'shared spec run');
         }
         this.limit(this.rate, this.perMinute, userId, started);
         if (engine === 'duckdb') {
             this.limit(this.analyticalRate, this.analyticalPerMinute, userId, started);
         }
-        const plugin = reader.kind === 'user' ? reader.plugin : undefined;
         const read =
             engine === 'duckdb'
                 ? analyticsQuery!(userId, source.dataset, compiled.sql, compiled.params, plugin)

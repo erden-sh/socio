@@ -158,6 +158,19 @@ it('reads a bound dataset as the person, audited as theirs through the plugin', 
     });
 });
 
+it('audits a plugin’s read the cache answers, as the person’s through the plugin', async () => {
+    const w = await chartsWorld();
+    // The person's own run fills the cache; the plugin's same spec is answered from it.
+    const { kind: _, ...own } = spec(w.bound);
+    expect((await w.alice('/data/specs/run', 'POST', own)).status).toBe(200);
+    const before = audit(w.f, w.bound).length;
+    const answer = await query(w.alice, spec(w.bound));
+    expect([answer.status, answer.body.cached]).toEqual([200, true]);
+    expect(audit(w.f, w.bound).slice(before)).toEqual([
+        { actorKind: 'user', actorId: 'alice', detail: 'through plugin:charts: cached spec: 1 row(s)' },
+    ]);
+});
+
 it('answers a dataset the plugin doesn’t reach exactly as one that doesn’t exist', async () => {
     const w = await chartsWorld();
     // Alice reads her own dataset, but hasn't shared it with the plugin.
