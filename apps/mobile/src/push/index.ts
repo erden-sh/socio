@@ -30,7 +30,6 @@ export {
 } from './subscription';
 export {
     ASK_COPY,
-    ASK_TEXT,
     askDecision,
     type AskDecision,
     type AskTrigger,

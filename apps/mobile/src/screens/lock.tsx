@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 
 import type { WorkspaceRow } from '../data/registry';
+import { useSay } from '../i18n/use-t';
 import { useRootState } from '../navigation/root-gate';
 import { readWorkspace } from '../platform/active-scope';
 import { signInAgain } from '../platform/session';
-import { lockCopy, SIGN_IN_AGAIN } from '../shell/session';
+import { lockCopy, SIGN_IN_LINE } from '../shell/session';
 import { Banner, Button, Screen, Text, ToneTile } from '../ui';
 
 import { Switcher } from './account';
@@ -40,6 +41,7 @@ function useLockedWorkspace(): WorkspaceRow | null {
 }
 
 export function LockScreen() {
+    const say = useSay();
     const row = useLockedWorkspace();
     if (row === null) {
         return <Screen testID="lock-screen">{null}</Screen>;
@@ -49,18 +51,18 @@ export function LockScreen() {
         <Screen testID="lock-screen">
             <ToneTile tone="slate" icon="lock-keyhole" />
             <Text accessibilityRole="header" variant="heading">
-                {copy.title}
+                {say(copy.title)}
             </Text>
             {copy.wipeAt === null ? (
                 <Text variant="subheadline" tone="muted">
-                    {copy.body}
+                    {say(copy.body)}
                 </Text>
             ) : (
                 <Banner tone="warning" testID="lease-deadline">
-                    {copy.body}
+                    {say(copy.body)}
                 </Banner>
             )}
-            <Button label={SIGN_IN_AGAIN} icon="log-in" onPress={() => signInAgain(row)} testID="lock-sign-in" />
+            <Button label={say(SIGN_IN_LINE)} icon="log-in" onPress={() => signInAgain(row)} testID="lock-sign-in" />
             <Switcher openId={row.id} onOpen={() => signInAgain(row)} />
         </Screen>
     );

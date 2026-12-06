@@ -1466,6 +1466,8 @@ export interface EnglishResources {
             unavailable: 'Notifications aren’t available in this build';
             'turn-on': 'Turn on notifications';
             'turn-on-note': 'Get told when someone mentions you, a socio replies in a room, or a socio sends a report.';
+            'ask-title': 'Turn on notifications?';
+            allow: 'Allow';
             off: 'Notifications are off';
             'off-note': 'Turn them on in your phone’s Settings to hear from your socios.';
             'this-phone': 'This phone';
@@ -1593,6 +1595,11 @@ export interface EnglishResources {
             'update-needed': 'This workspace needs a server update before you can send from the app. You can still read everything.';
             'update-ready': '$t(common:product) {{version}} is ready. Update when you can.';
             reconnecting: 'Reconnecting…';
+        };
+        lock: {
+            title: 'Sign in to see {{name}}';
+            ended: 'You were signed out. Everything on this phone is kept until you sign in again.';
+            'erase-by': 'Sign in by {{date, datetime(month: long; day: numeric; year: numeric)}} or this phone’s copy is erased.';
         };
     };
     'app.spaces': {

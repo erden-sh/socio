@@ -59,5 +59,10 @@
         "update-needed": "This workspace needs a server update before you can send from the app. You can still read everything.",
         "update-ready": "$t(common:product) {{version}} is ready. Update when you can.",
         "reconnecting": "Reconnecting…"
+    },
+    "lock": {
+        "title": "Sign in to see {{name}}",
+        "ended": "You were signed out. Everything on this phone is kept until you sign in again.",
+        "erase-by": "Sign in by {{date, datetime(month: long; day: numeric; year: numeric)}} or this phone’s copy is erased."
     }
 }

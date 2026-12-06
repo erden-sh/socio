@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { PushDevice } from '../../src/data/registry';
 import {
-    ASK_TEXT,
+    ASK_COPY,
     type AskInput,
     askDecision,
     createNotificationAsk,
@@ -76,7 +76,7 @@ describe('settingsRow', () => {
             kind: 'turn-on',
             title: says('Turn on notifications'),
             // The ask's own words, in Settings' namespace.
-            subtitle: says(ASK_TEXT),
+            subtitle: ASK_COPY.body,
         });
     });
 
@@ -104,8 +104,8 @@ describe('settingsRow', () => {
     });
 
     it('names only what arrives before approvals are pushed', () => {
-        expect(ASK_TEXT).toBe(
-            'Get told when someone mentions you, a socio replies in a room, or a socio sends a report.',
+        expect(ASK_COPY.body).toEqual(
+            says('Get told when someone mentions you, a socio replies in a room, or a socio sends a report.'),
         );
     });
 });

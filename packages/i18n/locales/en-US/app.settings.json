@@ -121,6 +121,8 @@
         "unavailable": "Notifications aren’t available in this build",
         "turn-on": "Turn on notifications",
         "turn-on-note": "Get told when someone mentions you, a socio replies in a room, or a socio sends a report.",
+        "ask-title": "Turn on notifications?",
+        "allow": "Allow",
         "off": "Notifications are off",
         "off-note": "Turn them on in your phone’s Settings to hear from your socios.",
         "this-phone": "This phone",

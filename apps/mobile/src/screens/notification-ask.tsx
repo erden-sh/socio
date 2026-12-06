@@ -2,6 +2,7 @@ import { useNavigation } from '@react-navigation/native';
 import { useEffect, useRef } from 'react';
 import { View } from 'react-native';
 
+import { useSay } from '../i18n/use-t';
 import { notificationAsk, useNotificationAsk } from '../platform/notification-ask';
 import { ASK_COPY } from '../push';
 import { Button, AppSymbol, Text } from '../ui';
@@ -12,6 +13,7 @@ import { Button, AppSymbol, Text } from '../ui';
 // in the shell's tabs, opens it when a trigger asks.
 
 export function NotificationAskScreen() {
+    const say = useSay();
     const navigation = useNavigation();
     const chose = useRef(false);
     useEffect(
@@ -36,17 +38,17 @@ export function NotificationAskScreen() {
             <View className="items-center gap-3">
                 <AppSymbol name="bell" size={32} color="primary" />
                 <Text accessibilityRole="header" variant="headline" className="text-center">
-                    {ASK_COPY.title}
+                    {say(ASK_COPY.title)}
                 </Text>
                 <Text variant="subheadline" tone="muted" className="text-center">
-                    {ASK_COPY.body}
+                    {say(ASK_COPY.body)}
                 </Text>
             </View>
             <View className="gap-2">
-                <Button label={ASK_COPY.allow} onPress={() => answer(true)} testID="notification-ask-allow" />
+                <Button label={say(ASK_COPY.allow)} onPress={() => answer(true)} testID="notification-ask-allow" />
                 <Button
                     variant="ghost"
-                    label={ASK_COPY.notNow}
+                    label={say(ASK_COPY.notNow)}
                     onPress={() => answer(false)}
                     testID="notification-ask-not-now"
                 />
