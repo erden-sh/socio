@@ -1227,6 +1227,17 @@ export class TableViews {
             updatedAt: Math.max(this.now(), (before?.updatedAt ?? 0) + 1),
         };
         this.repo.saveDraftNow(draft);
+        // A person's own draft isn't audited; one an agent or a socio writes for them names it.
+        if (draftsOnly(writer)) {
+            this.sources.audit(
+                userId,
+                t.dataset.id,
+                'view_draft',
+                'ok',
+                this.target(t, definition),
+                this.through(writer, before ? `replaced the draft of ${before.updatedAt}` : 'new draft'),
+            );
+        }
         return {
             schema: answerSchema(parsed.data.schema),
             draft: { definition, baseVersion: draft.baseVersion, updatedAt: draft.updatedAt },

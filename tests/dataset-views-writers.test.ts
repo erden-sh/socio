@@ -167,6 +167,19 @@ it('writes the person’s draft of a shared view, but never over one they have u
     });
     expect(replaced.draft.updatedAt).toBeGreaterThan(person.draft.updatedAt);
     expect(f.views.get('alice', f.granted, 'payments', shared.id, 1).draft?.definition.name).toBe('Agent again');
+    // Each draft the agent wrote is in the audit, naming it; the person's own aren't.
+    expect(f.audit(f.granted)).toEqual([
+        'view_create ok dataset',
+        'view_draft ok new draft; through agent:grant-1',
+        `view_draft ok replaced the draft of ${person.draft.updatedAt}; through agent:grant-1`,
+    ]);
+    // A socio's draft names it too.
+    f.views.saveDraft(f.socio, f.granted, 'payments', shared.id, draft('Socio’s idea'), {
+        draftUpdatedAt: replaced.draft.updatedAt,
+    });
+    expect(f.audit(f.granted).at(-1)).toBe(
+        `view_draft ok replaced the draft of ${replaced.draft.updatedAt}; through socio:${f.dotId}`,
+    );
     // The person's own draft writes replace theirs as before.
     expect(f.views.saveDraft('alice', f.granted, 'payments', shared.id, draft('Mine')).draft.definition.name).toBe(
         'Mine',
