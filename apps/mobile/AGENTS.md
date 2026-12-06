@@ -2279,7 +2279,11 @@ Account sheet is a root stack route over them:
   triage proposal read-only (`triage`, ISSUE_SECTIONS' `triage`: its tags, the suggested components the
   reader may see, the reason, who decided or what happens next) and the components as chips in the fields
   (CB-442, none from a server before them). The comment box is the chat's `Composer` on draft `issue-comments:<key>`
-  with the attachment tray (`commentWithFiles`). A member edits the title and description of their own
+  with the attachment tray (`commentWithFiles`). It sits in a `KeyboardFooter` (`ui/keyboard-footer.tsx`), which gives the
+  bottom safe area up as the keyboard comes, under a `KeyboardAvoidingScreen` (`ui/keyboard-avoiding.tsx`), which
+  reads the page's place on screen again as each keyboard comes: `automaticOffset` reads it once, and an
+  issue in the phone's copy lays out before Android attaches its pushed screen (a top of 0), which left the box
+  under the keyboard (`tests/ui/issue-composer-keyboard.test.ts`; Maestro's `issue-keyboard.yaml` and `chaos-issues-queue.yaml`). A member edits the title and description of their own
   issue in triage (`canEditText`, `editIssue`). Admins (shared's `canTriage`; the server decides) get
   `AdminFields` in place of the read-only fields (`screens/issue-admin.tsx`; the view's `admin`):
   status, priority, kind, area, labels, components (the File an issue picker, each tap one folded

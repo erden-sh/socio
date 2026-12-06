@@ -69,3 +69,13 @@ export function keyboardFooterInset(bottom: number, progress: number): number {
     'worklet';
     return bottom * (1 - Math.min(Math.max(progress, 0), 1));
 }
+
+/**
+ * The `keyboardVerticalOffset` that puts a KeyboardAvoidingView where it is on screen: its top in the
+ * window (`windowY`, keyboard-controller's `viewPositionInWindow`) less the top its layout gives it in its
+ * parent (`layoutY`, which the view's own sum already counts). Read again as each
+ * keyboard comes (`ui/keyboard-avoiding.tsx`), not once at the first layout.
+ */
+export function keyboardOffsetInWindow(windowY: number, layoutY: number): number {
+    return windowY - layoutY;
+}
