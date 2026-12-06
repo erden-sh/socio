@@ -187,6 +187,12 @@ export interface InstalledPlugin {
      * request reaches only a service running exactly this one.
      */
     revision: string;
+    /**
+     * When this install began (`plugin_installs.installedAt`): a reinstall
+     * is a new one. What people shared with an earlier one doesn't count
+     * (CB-452, step 15), whichever runtime uninstalled it.
+     */
+    installedAt?: number;
 }
 
 /** A plugin data call's caller, from the service's `x-cb-obo`. */

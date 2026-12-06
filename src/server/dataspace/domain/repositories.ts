@@ -500,8 +500,8 @@ export interface PluginGrantRepository {
     revoke(userId: string, id: string, at: number, by: string): Promise<boolean>;
     /** Revokes every live grant to the plugin (its uninstall); how many. */
     revokeForPlugin(pluginId: string, at: number, by: string): Promise<number>;
-    /** Whether the person has a live grant of the dataset to the plugin. */
-    live(userId: string, pluginId: string, datasetId: string): boolean;
+    /** The person's live grant of the dataset to the plugin, if any. */
+    live(userId: string, pluginId: string, datasetId: string): PluginGrant | undefined;
     /** The person's live grants, oldest first; to one plugin when `pluginId` is given. */
     liveFor(userId: string, pluginId?: string): PluginGrant[];
 }

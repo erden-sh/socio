@@ -20,6 +20,7 @@ export function bindPluginDatasets(plugins: PluginService, data: DataSpaceShape)
             return row && row.mode === 'service' ? (row.manifest.datasets ?? []) : undefined;
         },
         name: (pluginId) => plugins.current(pluginId)?.manifest.name,
+        installedAt: (pluginId) => plugins.current(pluginId)?.installedAt,
     });
     plugins.useDatasets({
         ensure: (pluginId, datasets, options) => data.ensurePluginDatasets(pluginId, datasets, options),

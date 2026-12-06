@@ -550,6 +550,12 @@ export interface PluginDatasetSource {
     declared(pluginId: string): ReadonlyArray<DeclaredNeed> | undefined;
     /** The plugin's name, for the Data page. */
     name(pluginId: string): string | undefined;
+    /**
+     * When its current install began; undefined when it isn't installed.
+     * A person's grant to it counts only from then on (step 15), so a
+     * grant an older runtime's uninstall left live never outlives it.
+     */
+    installedAt?(pluginId: string): number | undefined;
 }
 
 /** What a write did, or the approval it waits for. */

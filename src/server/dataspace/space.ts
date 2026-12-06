@@ -4321,9 +4321,19 @@ export class DataSpace implements DataSpaceShape {
      */
     pluginReach(pluginId: string, userId: string, datasetId: string): void {
         const bound = this.pluginRows(pluginId).some(({ row }) => row.id === datasetId);
-        if (!bound && !this.repos.pluginGrants.live(userId, pluginId, datasetId)) {
+        const grant = bound ? undefined : this.repos.pluginGrants.live(userId, pluginId, datasetId);
+        if (!bound && !(grant && this.ofThisInstall(pluginId, grant))) {
             throw new DataError('Dataset not found.', 404, 'dataspace.dataset_not_found');
         }
+    }
+    /**
+     * Whether a grant was made to the plugin's current install: one made
+     * before it (an older runtime uninstalled the plugin without revoking
+     * it, then it was installed again) shares nothing.
+     */
+    private ofThisInstall(pluginId: string, grant: PluginGrant) {
+        const since = this.pluginSource?.installedAt?.(pluginId);
+        return since !== undefined && grant.createdAt >= since;
     }
     /** A plugin page's read answered without running (the spec cache), on the record as the person's through the plugin. */
     auditPluginRead(pluginId: string, userId: string, datasetId: string, detail: string): void {
@@ -4341,6 +4351,11 @@ export class DataSpace implements DataSpaceShape {
      */
     async grantPlugin(userId: string, pluginId: string, datasetId: string): Promise<PluginGrant> {
         const row = this.readable(userId, datasetId);
+        // One left from an earlier install shares nothing: it ends, and this one begins.
+        const stale = this.repos.pluginGrants.live(userId, pluginId, row.id);
+        if (stale && !this.ofThisInstall(pluginId, stale)) {
+            await this.repos.pluginGrants.revoke(userId, stale.id, Date.now(), 'system');
+        }
         const grant = await this.repos.pluginGrants.grant({
             id: randomUUID(),
             userId,
@@ -4370,7 +4385,9 @@ export class DataSpace implements DataSpaceShape {
     }
     /** The person's live grants to plugins (step 15); to one plugin when `pluginId` is given. */
     pluginGrantsOf(userId: string, pluginId?: string): PluginGrant[] {
-        return this.repos.pluginGrants.liveFor(userId, pluginId);
+        return this.repos.pluginGrants
+            .liveFor(userId, pluginId)
+            .filter((grant) => this.ofThisInstall(grant.pluginId, grant));
     }
     describe(actor: AgentActor, ref?: string) {
         this.limitRate(actor);

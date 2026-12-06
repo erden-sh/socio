@@ -148,6 +148,7 @@ interface RawInstall {
     manifest: string | PluginManifest;
     replicas: number;
     audience?: PluginAudience | null;
+    installedAt?: number;
 }
 
 const json = <T>(value: string | T, fallback: T): T => {
@@ -346,6 +347,7 @@ export class PluginService implements PluginsShape, PluginHostShape {
                 audience: row.audience === 'members' ? 'members' : 'admins',
                 mode: pluginMode(manifest),
                 revision: installRevision(manifest, json(row.config, {})),
+                ...(typeof row.installedAt === 'number' ? { installedAt: row.installedAt } : {}),
             };
         });
     }

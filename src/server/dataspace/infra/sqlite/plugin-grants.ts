@@ -18,7 +18,7 @@ export class SqlitePluginGrants extends SqliteRepository implements PluginGrantR
                 .values({ ...row, revokedAt: null, revokedBy: null })
                 .onConflictDoNothing()
                 .run();
-            return this.liveRow(row.userId, row.pluginId, row.datasetId)!;
+            return this.live(row.userId, row.pluginId, row.datasetId)!;
         });
     }
 
@@ -44,20 +44,11 @@ export class SqlitePluginGrants extends SqliteRepository implements PluginGrantR
         });
     }
 
-    private liveRow(userId: string, pluginId: string, datasetId: string): PluginGrant | undefined {
+    live(userId: string, pluginId: string, datasetId: string): PluginGrant | undefined {
         return this.db
             .select()
             .from(g)
             .where(and(eq(g.userId, userId), eq(g.pluginId, pluginId), eq(g.datasetId, datasetId), isNull(g.revokedAt)))
-            .get();
-    }
-
-    live(userId: string, pluginId: string, datasetId: string) {
-        return !!this.db
-            .select({ id: g.id })
-            .from(g)
-            .where(and(eq(g.userId, userId), eq(g.pluginId, pluginId), eq(g.datasetId, datasetId), isNull(g.revokedAt)))
-            .limit(1)
             .get();
     }
 

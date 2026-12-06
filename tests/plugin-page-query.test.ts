@@ -245,6 +245,27 @@ it('refuses a plugin outside the person’s audience, disabled or uninstalled; u
     expect((await query(w.alice, spec(w.bound))).body.code).toBe('dataspace.dataset_not_found');
 });
 
+it('shares nothing with a reinstall when an older runtime uninstalled without revoking', async () => {
+    const w = await chartsWorld();
+    await w.data.grantPlugin('alice', 'charts', w.own);
+    expect((await query(w.alice, spec(w.own))).status).toBe(200);
+    // The previous release's uninstall: everything but the grants' revocation.
+    const host = (w.f.platform.plugins as unknown as { datasets: { revokeGrants?: unknown } }).datasets;
+    const revokeGrants = host.revokeGrants;
+    host.revokeGrants = undefined;
+    await w.f.platform.plugins.uninstall('charts');
+    host.revokeGrants = revokeGrants;
+    // A later install, a millisecond on at least.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await w.f.platform.plugins.install('charts', {}, { bindings: { events: null }, by: 'alice' });
+    const stale = await query(w.alice, spec(w.own));
+    expect([stale.status, stale.body.code]).toEqual([404, 'dataspace.dataset_not_found']);
+    expect(w.data.pluginGrantsOf('alice', 'charts')).toEqual([]);
+    // Shared again with this install, it reads.
+    await w.data.grantPlugin('alice', 'charts', w.own);
+    expect((await query(w.alice, spec(w.own))).status).toBe(200);
+});
+
 it('runs an inline dashboard and a row’s detail, and saves nothing', async () => {
     const w = await chartsWorld();
     const definition = dashboard(w.bound);
@@ -371,9 +392,9 @@ it('keeps a grant and its revocation whatever an unrelated unit of work does', a
         grants.grant({ id: 'g1', userId: 'alice', pluginId: 'charts', datasetId: 'd1', createdAt: 1 }),
     );
     expect(grant).toMatchObject({ id: 'g1', revokedAt: null });
-    expect(grants.live('alice', 'charts', 'd1')).toBe(true);
+    expect(grants.live('alice', 'charts', 'd1')?.id).toBe('g1');
     expect(await unrelated(() => grants.revoke('alice', 'g1', 2, 'alice'))).toBe(true);
-    expect(grants.live('alice', 'charts', 'd1')).toBe(false);
+    expect(grants.live('alice', 'charts', 'd1')).toBeUndefined();
     await grants.grant({ id: 'g2', userId: 'alice', pluginId: 'charts', datasetId: 'd1', createdAt: 3 });
     expect(await unrelated(() => grants.revokeForPlugin('charts', 4, 'system'))).toBe(1);
     expect(grants.liveFor('alice')).toEqual([]);
