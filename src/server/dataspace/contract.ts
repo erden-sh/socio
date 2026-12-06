@@ -556,6 +556,12 @@ export interface PluginDatasetSource {
      * grant an older runtime's uninstall left live never outlives it.
      */
     installedAt?(pluginId: string): number | undefined;
+    /**
+     * The installed plugins whose pages may read workspace data for the
+     * person now (step 15b): enabled, open to them, and asking for
+     * `bridge.query` in their manifest. Without it, nothing is shareable.
+     */
+    pageReaders?(userId: string): ReadonlyArray<{ id: string; name: string }>;
 }
 
 /** What a write did, or the approval it waits for. */

@@ -827,6 +827,26 @@ export function dataRoutes(
             }));
         }),
     );
+    // Sharing a dataset with plugins' pages (CB-452, step 15b): the person's
+    // own grants, read-only; a plugin page reads only what both the person
+    // reads and they shared with it. Behind `dashboards`: off, absent.
+    const pluginsPath = '/data/datasets/:id/plugins';
+    for (const path of [pluginsPath, `${pluginsPath}/*`]) {
+        app.use(path, userOnly, requireFlag(platform.flags, 'dashboards'));
+    }
+    app.get(
+        pluginsPath,
+        handle((c) => space.pluginSharing(c.get('user').id, param(c, 'id'))),
+    );
+    app.put(
+        `${pluginsPath}/:pluginId`,
+        handle((c) => space.sharePluginPage(c.get('user').id, param(c, 'id'), param(c, 'pluginId'))),
+    );
+    app.delete(
+        `${pluginsPath}/:pluginId`,
+        handle((c) => space.unsharePluginPage(c.get('user').id, param(c, 'id'), param(c, 'pluginId'))),
+    );
+
     // Dataset views (CB-451, table layout): saved views of a table, shared
     // and personal, their drafts, and their rows by keyset with signed
     // cursors and row stamps, as the person asking (`table-views.ts`).

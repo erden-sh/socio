@@ -317,5 +317,6 @@
     "upload_rate": "Too many uploads: at most {{max, number}} a minute. Wait a moment and try again.",
     "upload_format": "Upload the file's bytes as application/octet-stream with {{header}}: 1.",
     "dataset_file_not_found": "No such file in this dataset.",
-    "file_not_in_dataset": "\"{{file}}\" is not a file of “{{dataset}}”: a file field names only files uploaded to its dataset."
+    "file_not_in_dataset": "\"{{file}}\" is not a file of “{{dataset}}”: a file field names only files uploaded to its dataset.",
+    "plugin_unavailable": "That plugin isn’t available to you."
 }

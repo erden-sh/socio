@@ -95,6 +95,7 @@ import type {
     PluginNeedPlan,
     PluginTokenNeed,
 } from '@socio/shared/plugins/bindings';
+import type { DatasetPluginSharing } from '@socio/shared/plugins/plugin-query';
 import {
     pluginNeedAccess,
     type PluginDatasetAccess,
@@ -4382,6 +4383,53 @@ export class DataSpace implements DataSpaceShape {
             detail: `no longer shared with plugin:${grant.pluginId}`,
         });
         return true;
+    }
+    /**
+     * A dataset's sharing with plugins' pages, for a person who reads it
+     * (step 15b): the plugins it may be shared with, and their own grants
+     * of it. Throws the data space's 404 for a dataset they can't read.
+     */
+    pluginSharing(userId: string, datasetId: string): DatasetPluginSharing {
+        const row = this.readable(userId, datasetId);
+        const plugins = [...(this.pluginSource?.pageReaders?.(userId) ?? [])].sort((a, b) =>
+            a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+        );
+        const usable = new Set(plugins.map((plugin) => plugin.id));
+        return {
+            plugins,
+            grants: this.pluginGrantsOf(userId)
+                .filter((grant) => grant.datasetId === row.id)
+                .map((grant) => ({
+                    id: grant.id,
+                    pluginId: grant.pluginId,
+                    name: this.pluginSource?.name(grant.pluginId) ?? grant.pluginId,
+                    createdAt: grant.createdAt,
+                    available: usable.has(grant.pluginId),
+                })),
+        };
+    }
+    /**
+     * Shares a dataset with a plugin's pages from its page (step 15b): only
+     * a plugin the person may use now that asks to read workspace data;
+     * any other answers `dataspace.plugin_unavailable`.
+     */
+    async sharePluginPage(userId: string, datasetId: string, pluginId: string) {
+        this.readable(userId, datasetId);
+        if (!this.pluginSource?.pageReaders?.(userId).some((plugin) => plugin.id === pluginId)) {
+            throw new DataError('That plugin isn’t available to you.', 404, 'dataspace.plugin_unavailable');
+        }
+        await this.grantPlugin(userId, pluginId, datasetId);
+        return this.pluginSharing(userId, datasetId);
+    }
+    /** Stops sharing a dataset with a plugin's pages (step 15b), whether or not it is installed now. */
+    async unsharePluginPage(userId: string, datasetId: string, pluginId: string) {
+        const row = this.readable(userId, datasetId);
+        for (const grant of this.repos.pluginGrants.liveFor(userId, pluginId)) {
+            if (grant.datasetId === row.id) {
+                await this.revokePluginGrant(userId, grant.id);
+            }
+        }
+        return this.pluginSharing(userId, row.id);
     }
     /** The person's live grants to plugins (step 15); to one plugin when `pluginId` is given. */
     pluginGrantsOf(userId: string, pluginId?: string): PluginGrant[] {

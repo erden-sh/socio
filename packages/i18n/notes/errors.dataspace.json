@@ -317,5 +317,6 @@
     "upload_rate": "Someone uploaded too many files to datasets within a minute, from a dataset view's file field. {{max}}: how many uploads a minute are allowed.",
     "upload_format": "A file upload to a dataset was sent in the wrong format, which only a broken or outdated app does. {{header}}: the name of the HTTP header the app must send (keep it as is).",
     "dataset_file_not_found": "A file in a dataset view's file field can't be opened: it was deleted, or it was never one of this dataset's files.",
-    "file_not_in_dataset": "A write to a dataset (by a socio, an integration or a plugin) put a file id into a file field that isn't one of the dataset's own uploaded files. {{file}}: the file id; {{dataset}}: the dataset's name."
+    "file_not_in_dataset": "A write to a dataset (by a socio, an integration or a plugin) put a file id into a file field that isn't one of the dataset's own uploaded files. {{file}}: the file id; {{dataset}}: the dataset's name.",
+    "plugin_unavailable": "A dataset's page › Plugins › Share: the chosen plugin is turned off, uninstalled, not open to this person, or doesn't read workspace data on its pages."
 }
