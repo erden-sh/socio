@@ -205,6 +205,72 @@ export function roomMembers(key: string): Words {
     return { key: `${ROOM_MEMBERS}:${key}` };
 }
 
+/**
+ * The app's Home namespace: Home's tiles, its Socios, Rooms and Recent chats sections, its bar's
+ * buttons and ⋯ menu, its Diagnostics button, and New chat (the first run's screen too): the socio
+ * picker, the privacy line and the starters' group.
+ */
+export const HOME = 'app.home';
+
+/** A Home line: `key` in HOME. */
+export function home(key: string, values?: Words['values']): Words {
+    return values === undefined ? { key: `${HOME}:${key}` } : { key: `${HOME}:${key}`, values };
+}
+
+/** The product's name and the words the app shares with the web (`common`). */
+export const COMMON = 'common';
+
+/** A common line: `key` in COMMON (`product`). */
+export function common(key: string): Words {
+    return { key: `${COMMON}:${key}` };
+}
+
+/** The web's socio status words (`shell.dot-state`): Idle, Working, Paused, beside a socio on both. */
+export const SOCIO_STATE = 'shell.dot-state';
+
+/** A socio status line: `key` in SOCIO_STATE (`idle`, `working`, `paused`). */
+export function socioStateWord(key: string): Words {
+    return { key: `${SOCIO_STATE}:${key}` };
+}
+
+/**
+ * The web's Home page's namespace (`shell.home`): the line for a socio with no instructions, a socio's
+ * new-chat button and the scheduled tasks' count, which the phone's Home says as the web's does.
+ */
+export const WEB_HOME = 'shell.home';
+
+/** A web Home line: `key` in WEB_HOME (`ready`, `new-chat-with`, `counts.tasks`). */
+export function webHome(key: string, values?: Words['values']): Words {
+    return values === undefined ? { key: `${WEB_HOME}:${key}` } : { key: `${WEB_HOME}:${key}`, values };
+}
+
+/** The web's header's namespace (`shell`): Pause all socios and Resume all socios, which Home's ⋯ says too. */
+export const WEB_SHELL = 'shell';
+
+/** A web header line: `key` in WEB_SHELL (`header.pause`). */
+export function webShell(key: string): Words {
+    return { key: `${WEB_SHELL}:${key}` };
+}
+
+/**
+ * The web's issue tracker pieces outside the Issues page (`issues.slots`): Report issue, and the Issues
+ * card's open count and line, which Home's ⋯ and its Board tile say as the web's do.
+ */
+export const ISSUE_SLOTS = 'issues.slots';
+
+/** A web issue shortcut line: `key` in ISSUE_SLOTS (`report`, `widget.open`). */
+export function issueSlots(key: string, values?: Words['values']): Words {
+    return values === undefined ? { key: `${ISSUE_SLOTS}:${key}` } : { key: `${ISSUE_SLOTS}:${key}`, values };
+}
+
+/** The web's message box namespace (`chat.composer`): a new chat's starters, which New chat says too. */
+export const WEB_COMPOSER = 'chat.composer';
+
+/** A web message box line: `key` in WEB_COMPOSER (`new.starters.think`). */
+export function webComposer(key: string): Words {
+    return { key: `${WEB_COMPOSER}:${key}` };
+}
+
 /** A `t`, as the hook gives it (or an instance's, in tests). */
 export type Translate = (key: string, options?: Record<string, unknown>) => string;
 

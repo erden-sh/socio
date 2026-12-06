@@ -1,8 +1,7 @@
-import { NO_INFERENCE_MESSAGES } from '@socio/shared/inference';
 import type { Conversation, Dot, State } from '@socio/shared/types';
 
 import { chatInputLabel, chatPlaceholder } from '../chat/chat-header';
-import type { Words } from '../i18n/words';
+import { chat, home, type Line, webComposer, webHome, type Words } from '../i18n/words';
 import { DraftError, type Drafts, newChatDraft } from '../sync/chat-drafts';
 import type { ShellWorkspace } from '../sync/shell';
 
@@ -40,39 +39,79 @@ import { homeSocios, type SocioRow } from './home';
 //   never sends. They are off while no model is available (the web's
 //   `disabled={!usable}`).
 
-/** New chat's words in English, for a socio's page until its wave; the Chats tab's compose menu says `NEW_CHAT_ITEM`. */
-// TODO(i18n wave socio page): drop this English twin once socio.tsx says the `compose.new-chat` key.
-export const NEW_CHAT = 'New chat';
-/** A socio row's new-chat button (the web's `dot-new-chat`). */
-export const newChatWithLabel = (socio: string) => `New chat with ${socio}`;
+// Its words are lines (words.ts): `app.home` keys, and the web's where the phone says the same
+// (the starters, a socio's new-chat button, the no-model lines); a socio's name and instructions
+// are data, as they are.
+
+/** New chat, as a socio's page's compose button says it (the Chats tab's compose menu's `NEW_CHAT_ITEM`). */
+export const NEW_CHAT_LINE = chat('compose.new-chat');
+
+/** A socio row's new-chat button (the web's `dot-new-chat`, `shell.home:new-chat-with`). */
+export const newChatWithLabel = (socio: string): Words => webHome('new-chat-with', { name: socio });
 
 /** A short form of the web guide's privacy note (packages/client/src/modules/onboarding/guides.ts). */
-export const PRIVACY_LINE =
-    'A personal socio and its chats belong to you. A workspace socio is shared, and so are pages in Spaces.';
+export const PRIVACY_LINE = home('new-chat.privacy');
 
 /**
  * The web's new-chat starters (packages/client/src/views/ChatViews.tsx,
- * `starters`), in its order; tests/shell/first-run.test.ts reads the web's file
- * to keep them the same.
+ * `STARTERS`), in its order, by their keys in the web's `chat.composer:new.starters`;
+ * tests/shell/first-run.test.ts reads the web's file to keep them the same.
  */
-export const STARTERS = ['Help me think this through', 'Research a public page', 'Make a plan I can follow'] as const;
+export const STARTERS = ['think', 'research', 'plan'] as const;
+
+export type StarterKey = (typeof STARTERS)[number];
+
+/** A starter's words: the web's key. */
+export const starterLine = (key: StarterKey): Words => webComposer(`new.starters.${key}`);
 
 /** What a starter does, for screen readers. */
-export const STARTER_HINT = 'Puts this in the message box';
+export const STARTER_HINT = home('new-chat.starter-hint');
 
 /** The starters' group, for screen readers. */
-export const STARTERS_LABEL = 'Suggestions';
+export const STARTERS_LABEL = home('new-chat.starters');
+
+/** The socio picker's label: the socio the new chat is with. */
+export const pickerLabel = (name: string): Words => home('new-chat.picker', { name });
+
+/** What the socio picker does, for screen readers. */
+export const PICKER_HINT = home('new-chat.picker-hint');
+
+/** A socio's line in the picker: its description, after the web's "Personal" badge for someone's own. */
+export const pickerSubtitle = (socio: Pick<FirstRunSocio, 'personal' | 'blurb'>): Line =>
+    socio.personal ? home('new-chat.personal', { blurb: socio.blurb }) : socio.blurb;
+
+/** What a screen reader says for a socio in the picker: its name, Personal and chosen where they hold. */
+export function pickerRowLabel(socio: Pick<FirstRunSocio, 'name' | 'personal'>, chosen: boolean): Line {
+    if (!socio.personal && !chosen) {
+        return socio.name;
+    }
+    return home('new-chat.row', {
+        name: socio.name,
+        context: socio.personal && chosen ? 'both' : socio.personal ? 'personal' : 'chosen',
+    });
+}
+
+/** The chosen socio's name over New chat, with the "Personal" badge for someone's own. */
+export const chosenHeading = (socio: Pick<FirstRunSocio, 'name' | 'personal'>): Line =>
+    socio.personal ? home('new-chat.heading-personal', { name: socio.name }) : socio.name;
 
 export interface StarterPrompt {
+    readonly key: StarterKey;
     /** What fills the box, and what the card says. */
-    readonly text: string;
+    readonly line: Words;
     /** Off while no model is available to the person, as the web's are. */
     readonly enabled: boolean;
 }
 
+/** The no-model lines, by the code the workspace row gives: the chat failure's keys, which say the same. */
+export const NO_INFERENCE_COPY = {
+    connect: chat('failures.you.no-inference'),
+    operator: chat('failures.you.no-inference-operator'),
+} as const satisfies Record<'connect' | 'operator', Words>;
+
 /**
- * A tap on a starter: the socio's new-chat box holds exactly its text, in place
- * of what was there (the web's `setPrompt(text)`). Nothing is sent. False when
+ * A tap on a starter: the socio's new-chat box holds exactly its text (its words in the
+ * app's language), in place of what was there (the web's `setPrompt(text)`). Nothing is sent. False when
  * the draft is locked (a newer build's), which keeps what it holds.
  */
 export function fillStarter(drafts: Pick<Drafts, 'write'>, socioId: string, text: string): boolean {
@@ -101,9 +140,9 @@ export interface FirstRunView {
     readonly composerLabel: Words;
     /** The composer's placeholder, the web's "Message Sebas…". */
     readonly composerPlaceholder: Words;
-    readonly privacy: string;
-    /** NO_INFERENCE_MESSAGES' line when no model is available to the person, else null. */
-    readonly noInference: string | null;
+    readonly privacy: Words;
+    /** NO_INFERENCE_COPY's line when no model is available to the person, else null. */
+    readonly noInference: Words | null;
     /** The person may connect their own subscription (Account → Inference, on the web). */
     readonly canConnect: boolean;
     /** The web's starters, above the composer. */
@@ -127,11 +166,11 @@ function availability(workspace: Pick<ShellWorkspace, 'setup'> | null) {
         : null;
 }
 
-/** The web's NoInferenceNotice line for a new chat with `dot`, or null. */
+/** The web's NoInferenceNotice line for a new chat with `dot` (NO_INFERENCE_MESSAGES' words), or null. */
 export function noInferenceMessage(
     dot: Pick<Dot, 'inference'>,
     workspace: Pick<ShellWorkspace, 'setup'> | null,
-): string | null {
+): Words | null {
     if (dot.inference !== undefined && dot.inference !== null) {
         return null;
     }
@@ -139,7 +178,7 @@ export function noInferenceMessage(
     if (inference === null || inference.available !== false) {
         return null;
     }
-    return inference.byoAllowed === true ? NO_INFERENCE_MESSAGES.connect : NO_INFERENCE_MESSAGES.operator;
+    return inference.byoAllowed === true ? NO_INFERENCE_COPY.connect : NO_INFERENCE_COPY.operator;
 }
 
 /** The first-run screen's view, or null when Home shows its lists. */
@@ -189,6 +228,6 @@ export function newChatView({
         privacy: PRIVACY_LINE,
         noInference,
         canConnect: availability(workspace)?.byoAllowed === true,
-        starters: STARTERS.map((text) => ({ text, enabled: noInference === null })),
+        starters: STARTERS.map((key) => ({ key, line: starterLine(key), enabled: noInference === null })),
     };
 }

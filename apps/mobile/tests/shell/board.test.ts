@@ -36,6 +36,7 @@ import type { PendingIssue } from '../../src/sync/issue-create';
 import { issueSearchPath, searchIssues, shownIssueMatches } from '../../src/sync/issue-search';
 import type { OverlayItem } from '../../src/sync/outbox-overlay';
 import { SCHEMES, theme } from '../../src/theme/theme';
+import { en } from '../helpers/words';
 
 // The Board's view model: shared's filters
 // and order over the collection's rows with this device's writes laid over,
@@ -424,7 +425,7 @@ describe('the board’s tones', () => {
 
 describe('Home’s Board tile', () => {
     it('counts the open issues, and says what it is before any came', () => {
-        expect(homeTiles({ spaces: 0, state: null, openIssues: 4 })[0]!.caption).toBe('4 open');
+        expect(en(homeTiles({ spaces: 0, state: null, openIssues: 4 })[0]!.caption)).toBe('4 open');
         expect(homeTiles({ spaces: 0, state: null, openIssues: null })[0]!.caption).toBe(BOARD_LATER);
     });
 });

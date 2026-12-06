@@ -7,7 +7,7 @@ import type { Conversation, Dot } from '@socio/shared/types';
 
 import { accountView, signOutQuestion, switcherRows, workspaceSummary, workspaceUnread } from '../../src/shell/account';
 import { chatList, UNTITLED_CHAT } from '../../src/shell/chat-list';
-import { homeSocios, NO_INSTRUCTIONS, socioState } from '../../src/shell/home';
+import { homeSocios, NO_INSTRUCTIONS, NO_INSTRUCTIONS_LINE, socioState } from '../../src/shell/home';
 import { attentionCount, inboxView, NOTICE_DAY_MS } from '../../src/shell/inbox';
 import { LAST_SCREEN_KEY, lastScreen, SHELL_SCREENS } from '../../src/shell/last-screen';
 import { chatsQuery, noticesQuery, shellQuery, shellRows, sociosQuery, spacesQuery } from '../../src/shell/queries';
@@ -253,7 +253,7 @@ describe('what needs attention, at the top of Chats (the Inbox until CB-455)', (
 describe('Home’s socios', () => {
     it('lists the socios not archived, oldest first, Working while one of their tasks runs, else Idle', async () => {
         const { dots, shell } = await seeded();
-        expect(homeSocios(dots, shell.state)).toEqual([
+        expect(enView(homeSocios(dots, shell.state))).toEqual([
             {
                 id: 'sebas',
                 name: 'Sebas',
@@ -261,6 +261,8 @@ describe('Home’s socios', () => {
                 characterKind: 'stone crab',
                 blurb: 'Keeps the team on track.',
                 state: 'idle',
+                stateLine: 'Idle',
+                label: 'Sebas, Idle',
                 stateLabel: 'Idle',
                 accessibilityLabel: 'Sebas, Idle',
             },
@@ -271,10 +273,13 @@ describe('Home’s socios', () => {
                 characterKind: 'manatee',
                 blurb: NO_INSTRUCTIONS,
                 state: 'working',
+                stateLine: 'Working',
+                label: 'Manny, Working',
                 stateLabel: 'Working',
                 accessibilityLabel: 'Manny, Working',
             },
         ]);
+        expect(homeSocios(dots, shell.state)[1]!.blurb).toEqual(NO_INSTRUCTIONS_LINE);
     });
 
     it('shows every socio Paused while the workspace is paused, and Idle before the state row comes', async () => {

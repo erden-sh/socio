@@ -30,7 +30,11 @@ import { LOCALE_FILES } from './locale-files';
  * which an approval card says as the web's does; `rooms.dialogs` and `rooms.members` the web's New
  * room, invite and Members words the phone's say too; `rooms`, `approvals.card` and `approvals` the
  * web's room, approval card and Approvals page words the phone says as the web does (who is here,
- * "Ada asks to …", the decided lines), each translated once.
+ * "Ada asks to …", the decided lines), each translated once. `app.home` Home's tiles, sections, bar
+ * and ⋯ menu and New chat (the first run); `shell.dot-state`, `shell.home`, `shell`, `issues.slots`
+ * and `chat.composer` the web's words Home and New chat say as the web does (a socio's status, its
+ * new-chat button, the tasks' count, Pause all socios, Report issue, the Issues card's count, the
+ * starters).
  */
 export const APP_NAMESPACES = [
     'common',
@@ -52,6 +56,12 @@ export const APP_NAMESPACES = [
     'coding.card',
     'rooms.dialogs',
     'rooms.members',
+    'app.home',
+    'shell.dot-state',
+    'shell.home',
+    'shell',
+    'issues.slots',
+    'chat.composer',
 ] as const;
 
 export type AppNamespace = (typeof APP_NAMESPACES)[number];
