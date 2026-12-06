@@ -32,3 +32,7 @@
     padding: 14px 20px;
     font-size: 13px;
 }
+/* A plugin page's dashboard whose run failed: said once above the blocks. */
+.dashboard-failed {
+    margin-bottom: 16px;
+}

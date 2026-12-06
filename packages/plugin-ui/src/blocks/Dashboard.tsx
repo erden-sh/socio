@@ -100,9 +100,20 @@ export function Dashboard({ definition, params, run, blockErrorText }: Dashboard
         setFailed(undefined);
         runner.run(current.params ? { params: current.params } : {}).then(
             (next) => {
-                if (n === latest.current) {
-                    setAnswer({ asked, run: next });
+                if (n !== latest.current) {
+                    return;
                 }
+                // The server puts a value the definition doesn't offer back to its
+                // default: figures for other settings than the page asked for are
+                // never shown under them.
+                const refused = Object.entries(current.params ?? {}).flatMap(([name, value]) =>
+                    JSON.stringify(next.params[name]) === JSON.stringify(value) ? [] : [name],
+                );
+                if (refused.length) {
+                    setFailed({ asked, message: t('dashboards:page.settings-refused', { names: refused.join(', ') }) });
+                    return;
+                }
+                setAnswer({ asked, run: next });
             },
             (error: unknown) => {
                 if (n === latest.current) {
@@ -146,16 +157,25 @@ export function Dashboard({ definition, params, run, blockErrorText }: Dashboard
     if (!def) {
         return <BlockState state={{ status: 'error', message: t('dashboards:page.unreadable') }} />;
     }
+    const failure = failed?.asked === asked ? { message: failed.message, retry: runNow } : undefined;
     return (
-        <DashboardBlocks
-            def={def}
-            {...(shown ? { run: shown } : {})}
-            {...(failed?.asked === asked ? { failed: { message: failed.message, retry: runNow } } : {})}
-            loadDetail={loadDetail}
-            open={open}
-            onOpen={(block, keys) => setOpen((current) => ({ ...current, [block]: keys }))}
-            {...(blockErrorText ? { blockErrorText } : {})}
-        />
+        <>
+            {/* Every layout shows a failed run once, text-only ones too, with its retry. */}
+            {failure && (
+                <div className="dashboard-failed" data-slot="dashboard-failed">
+                    <BlockState state={{ status: 'error', message: failure.message, onRetry: failure.retry }} />
+                </div>
+            )}
+            <DashboardBlocks
+                def={def}
+                {...(shown ? { run: shown } : {})}
+                {...(failure ? { failed: failure } : {})}
+                loadDetail={loadDetail}
+                open={open}
+                onOpen={(block, keys) => setOpen((current) => ({ ...current, [block]: keys }))}
+                {...(blockErrorText ? { blockErrorText } : {})}
+            />
+        </>
     );
 }
 

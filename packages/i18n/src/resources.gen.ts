@@ -3429,6 +3429,7 @@ export interface EnglishResources {
             retry: 'Try again';
             'run-error': 'Couldn’t run this dashboard.';
             unreadable: 'This dashboard was saved by a newer version of Socio and can’t open here.';
+            'settings-refused': 'This dashboard doesn’t take these settings: {{names}}.';
             unsupported: 'This block needs a newer version of Socio.';
             warning: 'Look at this';
             parameters: 'Dashboard settings';

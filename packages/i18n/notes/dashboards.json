@@ -17,6 +17,7 @@
     "page.retry": "Button under the message that a dashboard couldn’t load: load it again.",
     "page.run-error": "The dashboard's figures failed to load.",
     "page.unreadable": "The stored dashboard is from a newer server and this page can't read it.",
+    "page.settings-refused": "On a plugin's page: the page asked for setting values the dashboard doesn't offer, so no figures are shown. {{names}} is a list of the settings' technical names.",
     "page.unsupported": "Shown in place of a block type this version doesn't know.",
     "page.warning": "Short mark on a figure the dashboard's author flagged (for example, below a target).",
     "page.parameters": "Accessible name of the row of controls above a dashboard (period, basis, region …).",

@@ -81,6 +81,7 @@ const answer = (id: string, data: { result: unknown } | { status: number; code: 
         );
     });
 const block = (name: string) => host.querySelector(`[data-block="${name}"]`);
+const slot = (name: string) => host.querySelector(`[data-slot="${name}"]`);
 
 it('runs an example plugin page’s dashboard through queryHost, and a row’s detail too', async () => {
     render(<SalesPage channel="online" />);
@@ -107,11 +108,43 @@ it('runs an example plugin page’s dashboard through queryHost, and a row’s d
     answer(posted[1]!.id, { result: { schema: 1, answer: { status: 'ok', result: westByCategory } } });
     await until(() => block('by_region')!.querySelectorAll('tr').length > 6, 'the detail rows');
 
-    // New settings run again; only the latest run is drawn.
-    render(<SalesPage channel="retail" />);
+    // New settings run again; only the latest run is drawn, once it answers for them.
+    render(<SalesPage channel="in_store" />);
     await until(() => posted.length === 3, 'the second run');
-    expect(posted[2]!.body).toMatchObject({ kind: 'dashboard', params: { channel: 'retail' } });
+    expect(posted[2]!.body).toMatchObject({ kind: 'dashboard', params: { channel: 'in_store' } });
     expect(block('kpis')!.querySelector('[aria-busy="true"]')).not.toBeNull();
+    answer(posted[2]!.id, { result: { ...inline, params: { ...inline.params, channel: 'in_store' } } });
+    await until(() => !block('kpis')!.querySelector('[aria-busy="true"]'), 'the second run drawn');
+    expect(slot('dashboard-failed')).toBeNull();
+});
+
+it('never draws figures for other settings than the page asked for', async () => {
+    // The server puts a choice the definition doesn't offer back to its default.
+    render(<SalesPage channel="retail" />);
+    await until(() => posted.length === 1, 'the run');
+    const { version: _version, ...inline } = salesRun;
+    answer(posted[0]!.id, { result: inline });
+    await until(() => !!slot('dashboard-failed'), 'the refusal');
+    expect(slot('dashboard-failed')!.textContent).toContain('This dashboard doesn’t take these settings: channel.');
+    expect(block('by_region')!.textContent).not.toContain('West');
+});
+
+it('says a failed run once above a layout of text alone, with a retry', async () => {
+    const textOnly = {
+        schema: 1,
+        title: 'Summary',
+        sources: {},
+        layout: { rows: [{ blocks: ['summary'] }] },
+        blocks: { summary: { type: 'text', title: 'Summary', markdown: 'All quiet.' } },
+    };
+    render(<Dashboard definition={textOnly} />);
+    await until(() => posted.length === 1, 'the run');
+    answer(posted[0]!.id, { status: 0, code: 'bridge.query_failed', error: 'The query didn’t reach the workspace.' });
+    await until(() => !!slot('dashboard-failed'), 'the failure');
+    expect(slot('dashboard-failed')!.textContent).toContain('The query didn’t reach the workspace.');
+    const retry = slot('dashboard-failed')!.querySelector('button')!;
+    act(() => retry.click());
+    await until(() => posted.length === 2, 'the retry');
 });
 
 it('shows the host’s refusal on every block, with a retry that asks again', async () => {
