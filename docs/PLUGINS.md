@@ -345,10 +345,10 @@ The host keeps to the same rules as for every bridge message, and more:
 
 - It takes a `query` only from the plugin's own iframe window (`event.source`) at the plugin's origin (`event.origin`), when `parsePluginToHost` accepts it: exactly `v`, `source`, `type`, `id` and `body`; an `id` as above; a `body` that is an object, at most 256 KB of JSON in UTF-8 (`PLUGIN_QUERY_MAX_BYTES`). Anything else is dropped without an answer.
 - It answers only that window, with `postMessage` to the plugin's exact origin (`bridgeOrigin`), never `*`, and only while that window is still the frame's.
-- Each frame keeps its own queries: ids are the frame's, never shared with another frame or another plugin. At most 8 run at once (`PLUGIN_QUERY_MAX_IN_FLIGHT`); one more is answered 429 `bridge.query_busy`, and an id already running 409 `bridge.query_duplicate_id`. When the frame goes (the person leaves the page), its queries are canceled and nothing answers them.
+- Each frame keeps its own queries: ids are the frame's, never shared with another frame or another plugin. At most 8 run at once (`PLUGIN_QUERY_MAX_IN_FLIGHT`); one more is answered 429 `bridge.query_busy`, and an id already running 409 `bridge.query_duplicate_id`. When the frame goes (the person leaves the page, or the plugin sends `embed-refused`), its queries are canceled and nothing answers them.
 - A request that never reached the server is answered with status 0 and `bridge.query_failed`.
 
-`queryHost` resolves with `result` and rejects with a `PluginQueryError` (`status`, `code`, `message`). It refuses a body over the limit itself (`bridge.query_too_large`, nothing sent), stops waiting after `timeoutMs` (60 seconds by default; `bridge.query_timeout`), takes an `AbortSignal`, and rejects at once when the page isn't embedded. Its ids are unique per page.
+`queryHost` resolves with `result` and rejects with a `PluginQueryError` (`status`, `code`, `message`). It refuses a body over the limit itself (`bridge.query_too_large`, nothing sent) and a query while 8 of its own are waiting (`bridge.query_busy`, nothing sent), stops waiting after `timeoutMs` (60 seconds by default; `bridge.query_timeout`), takes an `AbortSignal`, and rejects at once when the page isn't embedded. Its ids are unique per page.
 
 ## Who the plugin sees
 

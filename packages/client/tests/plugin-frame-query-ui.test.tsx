@@ -242,3 +242,17 @@ it('ends a frame’s queries with it: no answer reaches a later frame, whose ids
     await settled();
     expect(answers().map(({ message }) => message.result)).toEqual([{ from: 'second' }]);
 });
+
+it('ends the frame’s queries when the plugin refuses the embed and its iframe goes', async () => {
+    await mount();
+    fromFrame(ask('q1'));
+    await settled();
+    expect(requests[0]!.signal?.aborted).toBe(false);
+    fromFrame({ v: 1, source: 'socio-plugin', type: 'embed-refused' });
+    await settled();
+    expect(iframe()).toBeNull();
+    expect(requests[0]!.signal?.aborted).toBe(true);
+    await act(async () => requests[0]!.release(200, { late: true }));
+    await settled();
+    expect(answers()).toEqual([]);
+});

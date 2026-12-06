@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { PluginQueryError, queryHost } from '@socio/plugin-ui';
-import { PLUGIN_QUERY_MAX_BYTES } from '@socio/shared/plugins/plugins';
+import { PLUGIN_QUERY_MAX_BYTES, PLUGIN_QUERY_MAX_IN_FLIGHT } from '@socio/shared/plugins/plugins';
 
 // The plugin side of `query` (CB-452, step 15c): `queryHost` posts to the
 // parent at its exact origin, and settles only on that parent's answer
@@ -94,4 +94,18 @@ it('rejects at once when the page isn’t embedded', async () => {
     document.head.innerHTML = '';
     await expect(queryHost({ kind: 'spec' })).rejects.toMatchObject({ code: 'bridge.query_failed' });
     expect(posted).toEqual([]);
+});
+
+it('keeps at most PLUGIN_QUERY_MAX_IN_FLIGHT waiting, and takes another as one settles', async () => {
+    const asked = Array.from({ length: PLUGIN_QUERY_MAX_IN_FLIGHT }, () => queryHost({ kind: 'spec' }));
+    await expect(queryHost({ kind: 'spec' })).rejects.toMatchObject({ code: 'bridge.query_busy' });
+    expect(posted).toHaveLength(PLUGIN_QUERY_MAX_IN_FLIGHT);
+    for (const { message } of posted) {
+        fromHost(result(message.id, 'done'));
+    }
+    await Promise.all(asked);
+    const again = queryHost({ kind: 'spec' });
+    expect(posted).toHaveLength(PLUGIN_QUERY_MAX_IN_FLIGHT + 1);
+    fromHost(result(posted.at(-1)!.message.id, 'again'));
+    await expect(again).resolves.toBe('again');
 });

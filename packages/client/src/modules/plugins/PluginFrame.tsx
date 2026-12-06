@@ -166,15 +166,13 @@ function ServicePlugin({ plugin }: { plugin: PluginLauncherEntry }) {
     // This frame's queries in flight, by the plugin's id for each (step 15c):
     // never another frame's, and ended with the frame.
     const queries = useRef(new Map<string, AbortController>());
-    useEffect(() => {
-        const running = queries.current;
-        return () => {
-            for (const controller of running.values()) {
-                controller.abort();
-            }
-            running.clear();
-        };
+    const endQueries = useCallback(() => {
+        for (const controller of queries.current.values()) {
+            controller.abort();
+        }
+        queries.current.clear();
     }, []);
+    useEffect(() => endQueries, [endQueries]);
     const openAllow = plugin.openAllow.join('\n');
     const openAnyHttps = plugin.openAnyHttps === true;
     const frame = useRef<HTMLIFrameElement>(null);
@@ -368,6 +366,8 @@ function ServicePlugin({ plugin }: { plugin: PluginLauncherEntry }) {
                 }
             }
             if (data.type === 'embed-refused') {
+                // The iframe goes; its queries go with it.
+                endQueries();
                 setRefused(true);
                 setWaiting(false);
             }
@@ -384,7 +384,7 @@ function ServicePlugin({ plugin }: { plugin: PluginLauncherEntry }) {
         };
         window.addEventListener('message', onMessage);
         return () => window.removeEventListener('message', onMessage);
-    }, [origin, openAllow, openAnyHttps, navigate, pluginIdStable, routes, query, postTheme]);
+    }, [origin, openAllow, openAnyHttps, navigate, pluginIdStable, routes, query, postTheme, endQueries]);
 
     // The address moved and the app didn't (a workspace link into the open
     // plugin, Back or Forward): tell it where to go. Not for our own mirror,

@@ -8,6 +8,7 @@ import {
     PLUGIN_QUERY_BRIDGE_CODES,
     PLUGIN_QUERY_ID,
     PLUGIN_QUERY_MAX_BYTES,
+    PLUGIN_QUERY_MAX_IN_FLIGHT,
     bridgeOrigin,
     parseHostToPlugin,
     pluginRoute,
@@ -243,7 +244,8 @@ const newQueryId = () => {
  * `PluginQueryError`: the workspace's refusal (a dataset the plugin
  * doesn't reach is `dataspace.dataset_not_found`, as one that doesn't
  * exist), or the bridge's own (`PLUGIN_QUERY_BRIDGE_CODES`: at most
- * `PLUGIN_QUERY_MAX_IN_FLIGHT` at once, bodies up to
+ * `PLUGIN_QUERY_MAX_IN_FLIGHT` waiting at once, more rejected at once
+ * with `bridge.query_busy`; bodies up to
  * `PLUGIN_QUERY_MAX_BYTES`, `timeoutMs` to wait, 60 s by default). Not
  * embedded, it rejects at once.
  */
@@ -266,6 +268,16 @@ export function queryHost(
     if (size > PLUGIN_QUERY_MAX_BYTES) {
         return Promise.reject(
             new PluginQueryError('This query is too large to send.', 0, PLUGIN_QUERY_BRIDGE_CODES.tooLarge),
+        );
+    }
+    // The host runs at most this many per frame; more wait for nothing.
+    if (waiting.size >= PLUGIN_QUERY_MAX_IN_FLIGHT) {
+        return Promise.reject(
+            new PluginQueryError(
+                'Too many queries at once: wait for one to finish.',
+                0,
+                PLUGIN_QUERY_BRIDGE_CODES.busy,
+            ),
         );
     }
     listenForAnswers(parentOrigin);
