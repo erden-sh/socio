@@ -1,0 +1,88 @@
+/**
+ * The datasets a reader may query with specs, and one dataset's tables
+ * and fields (CB-452, step 13): what an agent's `list_data_sources` and
+ * `describe_source` answer. Never rows. A socio reads only what both the
+ * person and its own reach allow (`readerDetail`).
+ */
+import type { DatasetView } from '@socio/shared/data-types';
+import type { FieldSetting } from '@socio/shared/dataset-query/kinds';
+
+import type { DataReader, DataSourceDescription, DataSourceSummary } from '../contract.js';
+
+import { specFields } from './check.js';
+import { readerDetail, type SpecRunSources } from './run.js';
+
+export interface ReaderSources extends Pick<SpecRunSources, 'detailFor' | 'socioReach'> {
+    /** The datasets a person reads (`DataSpace.datasetsFor`). */
+    datasetsFor(userId: string): DatasetView[];
+    /** The datasets a socio reaches: its scratch dataset and its grants (`DataSpace.list`). */
+    list(socio: Extract<DataReader, { kind: 'dot' }>): ReadonlyArray<{ id: string }>;
+    fieldSettings(datasetId: string, table: string): FieldSetting[];
+}
+
+/** Who a dataset belongs to, as a kind: the reader's own, a Space's, a socio's scratch, or the workspace's. */
+function ownerOf(dataset: DatasetView, userId: string): DataSourceSummary['owner'] {
+    if (dataset.kind === 'scratch') {
+        return 'socio';
+    }
+    if (dataset.sharedSpaceId) {
+        return 'space';
+    }
+    return dataset.ownerUserId === userId ? 'person' : 'workspace';
+}
+
+const summary = (dataset: DatasetView, userId: string): DataSourceSummary => ({
+    id: dataset.id,
+    name: dataset.name,
+    description: dataset.description,
+    owner: ownerOf(dataset, userId),
+    spaceId: dataset.sharedSpaceId,
+    tables: dataset.tableCount,
+});
+
+/** The datasets the reader reads, by name. */
+export function readerSources(sources: ReaderSources, reader: DataReader): DataSourceSummary[] {
+    const datasets =
+        reader.kind === 'dot'
+            ? sources.list(reader).flatMap(({ id }) => {
+                  try {
+                      return [readerDetail(sources, reader, id).dataset];
+                  } catch {
+                      // A dataset the socio reaches but the person can't read.
+                      return [];
+                  }
+              })
+            : sources.datasetsFor(reader.userId);
+    return datasets
+        .map((dataset) => summary(dataset, reader.userId))
+        .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+}
+
+/** One dataset's tables, columns, kinds and settings as the reader reads them. Throws the data space's 404. */
+export function describeSource(sources: ReaderSources, reader: DataReader, datasetId: string): DataSourceDescription {
+    const detail = readerDetail(sources, reader, datasetId);
+    return {
+        ...summary(detail.dataset, reader.userId),
+        tables: detail.tables.map((table) => {
+            const settings = sources.fieldSettings(detail.dataset.id, table.name);
+            const byColumn = new Map(settings.map((s) => [s.column, s]));
+            return {
+                name: table.name,
+                rows: table.rowCount,
+                analytical: table.kind === 'analytical',
+                fields: [...specFields(table.columns, settings).values()].map((field) => {
+                    const column = table.columns.find((c) => c.name === field.name);
+                    const setting = byColumn.get(field.name);
+                    return {
+                        name: field.name,
+                        type: field.type,
+                        kind: field.kind,
+                        ...(column?.primaryKey ? { key: true } : {}),
+                        ...(setting?.label ? { label: setting.label } : {}),
+                        ...(setting?.kind === field.kind && setting.settings ? { settings: setting.settings } : {}),
+                    };
+                }),
+            };
+        }),
+    };
+}

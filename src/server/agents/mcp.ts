@@ -8,15 +8,16 @@ import { MCP_PATH, mcpResource, protectedResourceMetadataUrl } from '@socio/foun
 import { allowedHost } from '@socio/foundation/http/allowed-host';
 import type { AppEnv } from '@socio/foundation/http/app-env';
 import { RateLimits } from '@socio/foundation/http/rate-limits';
-import { isGrantableScope } from '@socio/shared/agents/scopes';
+import { isGrantableScope, scopeFlagOn } from '@socio/shared/agents/scopes';
 
+import type { FlagsShape } from '../flags/contract.js';
 import type { BoardShape } from '../issues/contract.js';
 import type { PluginsShape } from '../plugins/contract.js';
 import { SERVICE_KEY_PREFIX, type ServiceAccountsShape } from '../service-accounts/contract.js';
 
 import { agentByline } from './actor.js';
 import type { AgentsWorkspace } from './board.js';
-import type { AgentDocsCatalog, AgentTokenResolver } from './contract.js';
+import type { AgentDataReads, AgentDocsCatalog, AgentTokenResolver } from './contract.js';
 import { AGENT_TOOL_SCOPES, agentMcpServer } from './mcp-tools.js';
 
 // One definition of the endpoint and its resource URL, shared with the
@@ -94,6 +95,10 @@ export interface AgentMcpSources {
     /** The authorization side's resolver; the endpoint answers 503 without it. */
     readonly agentTokens?: AgentTokenResolver;
     readonly docs?: AgentDocsCatalog;
+    /** Whether a flag is on for a person: a scope behind one is usable only then (`AGENT_SCOPE_FLAGS`). */
+    readonly flags?: Pick<FlagsShape, 'enabled'>;
+    /** The read-only data tools' work (`data:read`); those tools are absent without it. */
+    readonly data?: AgentDataReads;
 }
 
 /**
@@ -203,7 +208,11 @@ export function mcpRoutes(platform: AgentMcpSources, origins?: string[]) {
                     400,
                 );
             }
-            const scopes = actor.scopes.filter((scope) => isGrantableScope(scope));
+            // A scope behind a flag that is off for the person (or with no flags to ask) is not usable now.
+            const scopes = actor.scopes.filter(
+                (scope) =>
+                    isGrantableScope(scope) && scopeFlagOn(scope, (flag) => !!platform.flags?.enabled(flag, person.id)),
+            );
             const missing = scopesMissing(body, platform.plugins.toolScopes(), scopes);
             if (missing.length) {
                 challenge([
@@ -226,6 +235,7 @@ export function mcpRoutes(platform: AgentMcpSources, origins?: string[]) {
                 person,
                 origin,
                 docs: platform.docs,
+                ...(platform.data ? { data: platform.data } : {}),
                 contribute: (mcp) =>
                     platform.plugins.contributeMcp(
                         mcp,

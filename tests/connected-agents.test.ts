@@ -150,7 +150,16 @@ async function metadataServer() {
 }
 
 /** An app on Better Auth, with a fake metadata host. */
-async function brain({ plugins = false, calendar = false }: { plugins?: boolean; calendar?: boolean } = {}) {
+async function brain({
+    plugins = false,
+    calendar = false,
+    flags,
+}: {
+    plugins?: boolean;
+    calendar?: boolean;
+    /** Flags on for everyone, on an internal deployment (a flag in development). */
+    flags?: Record<string, boolean>;
+} = {}) {
     const dir = mkdtempSync(join(tmpdir(), 'cb-agents-'));
     const path = join(dir, 'brain.sqlite');
     migrateDatabase(path, schemas, { backupDirectory: join(dir, 'backups') });
@@ -180,6 +189,7 @@ async function brain({ plugins = false, calendar = false }: { plugins?: boolean;
         database: path,
         config: {
             baseUrl: config.baseUrl,
+            ...(flags ? { deploymentKind: 'internal' as const, featureFlags: flags } : {}),
             ...(plugins
                 ? {
                       apps: appsSettingsFromEnv({ APPS_HOST: 'apps.example' }, ORIGIN),
@@ -361,6 +371,7 @@ it('is discoverable: protected resource metadata, then the authorization server,
             'pages:read',
             'pages:write',
             'docs:read',
+            'data:read',
             'plugins:read',
             'plugins:write',
             // The calendar was offered on every instance before CB-371, so an
@@ -1220,4 +1231,49 @@ it('gives a member’s agent the calendar’s tools within its own consented sco
     } finally {
         await after.close();
     }
+});
+
+it('offers data:read only while the dashboards flag is on for the person, and its tools read as them (CB-452)', async () => {
+    const DATA_TOOLS = [
+        'describe_source',
+        'list_dashboards',
+        'list_data_sources',
+        'preview_dashboard',
+        'preview_query',
+        'read_dashboard',
+        'validate_dashboard',
+    ];
+    const consentScopes = async (b: Brain, jar: Jar) => {
+        const { location } = await authorize(b, jar, authorizeQuery({ scope: 'data:read pages:read' }));
+        const consent = (await (
+            await b.call(jar, `/api/agent-consent?query=${encodeURIComponent(location.search.slice(1))}`)
+        ).json()) as { scopes: string[] };
+        return consent.scopes;
+    };
+    // Off: the consent screen leaves it out, and so does the grant.
+    const off = await brain();
+    const ada = await off.person('ada@example.com', 'Ada');
+    expect(await consentScopes(off, ada.jar)).toEqual(['pages:read']);
+    const offTokens = await connect(off, ada.jar, { scope: 'data:read pages:read' });
+    expect((await off.platform.agentGrants.resolve(offTokens.access_token, MCP))?.scopes).toEqual(['pages:read']);
+
+    // On: granted, and its tools read the person's datasets.
+    const on = await brain({ flags: { dashboards: true } });
+    const bea = await on.person('bea@example.com', 'Bea');
+    expect(await consentScopes(on, bea.jar)).toEqual(['data:read', 'pages:read']);
+    const tokens = await connect(on, bea.jar, { scope: 'data:read' });
+    const client = new Client({ name: 'data-reader', version: '1' });
+    await client.connect(
+        new StreamableHTTPClientTransport(new URL(MCP), {
+            requestInit: { headers: { Authorization: `Bearer ${tokens.access_token}` } },
+            fetch: async (url, init) => on.app.request(String(url), init),
+        }),
+    );
+    cleanups.push(() => client.close());
+    expect((await client.listTools()).tools.map((tool) => tool.name).sort()).toEqual(DATA_TOOLS);
+    const listed = await client.callTool({ name: 'list_data_sources', arguments: {} });
+    expect(listed.isError).toBeFalsy();
+    expect(listed.structuredContent).toMatchObject({ sources: expect.any(Array), untrusted: expect.any(String) });
+    const missing = await client.callTool({ name: 'describe_source', arguments: { source: 'ds_missing' } });
+    expect(missing).toMatchObject({ isError: true, structuredContent: { outcome: 'not_found' } });
 });

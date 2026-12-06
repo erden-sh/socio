@@ -48,6 +48,7 @@ import type { AgentActor } from '@socio/foundation/agents/actor';
 import { withErrorParams } from '@socio/foundation/http/error-body';
 import type { AgentGrantAdminView, AgentGrantView } from '@socio/shared/agent-grants';
 import type { ErrorParams } from '@socio/shared/api-error';
+import type { DashboardRunBody } from '@socio/shared/dashboards/api';
 import type { User } from '@socio/shared/types';
 
 // ── Plain types ──────────────────────────────────────────────────────────
@@ -58,6 +59,31 @@ import type { User } from '@socio/shared/types';
  * missing, expired, revoked, for another resource, or its person can't sign in.
  */
 export type AgentTokenResolver = (token: string, resource: string) => Promise<AgentActor | null>;
+
+/**
+ * A connected agent as a data reader (CB-452, step 13): its person, with
+ * the person's access. The data space's `DataReader` for an agent.
+ */
+export interface AgentReader {
+    kind: 'user';
+    userId: string;
+    agent: true;
+}
+
+/**
+ * The read-only data tools' work (`data:read`), which the composition
+ * fills from dashboards (`dashboards/agent-read.ts`). Each answers the
+ * tool's result, or `{ outcome: 'not_found' | 'error', message }`.
+ */
+export interface AgentDataReads {
+    listSources(reader: AgentReader): Promise<object>;
+    describeSource(reader: AgentReader, source: string): Promise<object>;
+    previewQuery(reader: AgentReader, body: { spec: unknown; timeZone?: string }): Promise<object>;
+    listDashboards(reader: AgentReader, space?: string): Promise<object>;
+    readDashboard(reader: AgentReader, id: string): Promise<object>;
+    validateDashboard(reader: AgentReader, definition: unknown): Promise<object>;
+    previewDashboard(reader: AgentReader, id: string, params?: DashboardRunBody['params']): Promise<object>;
+}
 
 /** The same audience-filtered catalog used by the web documentation. */
 export interface AgentDocsCatalog {

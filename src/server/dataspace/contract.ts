@@ -139,6 +139,36 @@ export type DataReader =
     | { kind: 'user'; userId: string; agent?: true }
     | { kind: 'dot'; userId: string; dotId: string; threadId?: string };
 
+/** A dataset a reader may query, as an agent's `list_data_sources` names it (step 13). */
+export interface DataSourceSummary {
+    id: string;
+    name: string;
+    description: string;
+    /** The reader's own, a Space's, a socio's scratch dataset, or the workspace's. */
+    owner: 'person' | 'space' | 'socio' | 'workspace';
+    spaceId: string | null;
+    tables: number;
+}
+
+/** A dataset's tables and fields, never its rows (`describe_source`). */
+export interface DataSourceDescription extends Omit<DataSourceSummary, 'tables'> {
+    tables: Array<{
+        name: string;
+        rows: number;
+        /** An analytical table (DuckDB); a socio doesn't see these yet. */
+        analytical: boolean;
+        fields: Array<{
+            name: string;
+            type: string;
+            /** The field's kind, from its setting or its type: what a spec's operators follow. */
+            kind: string;
+            key?: true;
+            label?: string;
+            settings?: Record<string, unknown>;
+        }>;
+    }>;
+}
+
 /** A person's id as a reader; a reader as itself. */
 export const readerOf = (who: string | DataReader): DataReader =>
     typeof who === 'string' ? { kind: 'user', userId: who } : who;
@@ -867,6 +897,10 @@ export class DataConfig extends Context.Service<DataConfig, DataConfigShape>()('
  */
 export interface DataSpecsShape {
     validate(reader: string | DataReader, body: SpecValidateBody): SpecValidation;
+    /** The datasets the reader may query, by name (an agent's `list_data_sources`). */
+    sources(reader: DataReader): DataSourceSummary[];
+    /** One dataset's tables and fields as the reader reads them, no rows; throws the data space's 404. */
+    describe(reader: DataReader, datasetId: string): DataSourceDescription;
     /**
      * A spec run as the person, through the same runner as
      * `POST /api/data/specs/run` (one cache, one per-viewer rate), for the

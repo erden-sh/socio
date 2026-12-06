@@ -538,6 +538,8 @@ export class BetterAuthProvider implements AuthProvider {
     private afterAnswer = new AsyncLocalStorage<(() => void)[]>();
     /** The workspace's name as its branding shows it (the composition's). */
     private workspaceName?: () => string;
+    /** A scope a person may grant now (`useScopeGate`); every scope without it. */
+    private scopeAllowed: (scope: string, userId: string) => boolean = () => true;
     private facts?: PeopleFacts;
     private assets?: PeopleAssets;
     private purger?: PersonPurge;
@@ -2934,7 +2936,9 @@ export class BetterAuthProvider implements AuthProvider {
             scopes: (params.get('scope') ?? '')
                 .split(' ')
                 .filter(
-                    (scope) => OAUTH_SCOPES.includes(scope) || !!this.settings.pluginScopes?.scopes.includes(scope),
+                    (scope) =>
+                        (OAUTH_SCOPES.includes(scope) || !!this.settings.pluginScopes?.scopes.includes(scope)) &&
+                        this.scopeAllowed(scope, user.id),
                 ),
 
             personName: user.name,
@@ -4785,6 +4789,11 @@ export class BetterAuthProvider implements AuthProvider {
     /** Where the workspace's name comes from (its branding), for Add a device's claim (CB-352). */
     useWorkspaceName(name: () => string) {
         this.workspaceName = name;
+    }
+
+    /** Which scopes a person may grant now (a scope behind a flag that is off for them is left out). */
+    useScopeGate(allows: (scope: string, userId: string) => boolean) {
+        this.scopeAllowed = allows;
     }
 
     /** After a device signed in through a device endpoint (CB-352): the audit and the person's notice. */
